@@ -40,6 +40,7 @@
 "stock.counting_place_moves_only_by_approval" = "{place} is the stocktake place, and stock reaches it only through a difference somebody has approved. Ask for the difference instead."
 "stock.place_issues_to_work" = "A customer's place and a production line are places stock is issued to work, so an expired batch may not go to either. That cannot be turned off for them."
 "stock.value_belongs_on_a_shelf" = "What was paid is recorded on the line where the stock lands, not on the place it came from or went to."
+"stock.value_against_the_quantity" = "What was paid goes the way the goods go: zero or more for stock coming in, zero or less for stock going back out. Check the sign of the value."
 "stock.consignment_is_not_valued" = "These goods belong to somebody else, so they carry no cost."
 "stock.value_needs_an_outside" = "What was paid belongs to stock crossing in or out: one of the two places has to be one of yours and the other outside. Moving stock between your own places pays nobody."
 "stock.value_task_failed" = "The stock value could not be worked out."

@@ -34,6 +34,7 @@
 "stock.counting_place_moves_only_by_approval" = "{place} sayım yeridir; stok oraya ancak onaylanmış bir sayım farkıyla girer ya da oradan çıkar. Bunun yerine sayım farkı talebi açın."
 "stock.place_issues_to_work" = "Müşteri yeri ve üretim hattı, stoğun işe verildiği yerlerdir; tarihi geçmiş bir parti ikisine de gidemez. Bu yerler için kapatılamaz."
 "stock.value_belongs_on_a_shelf" = "Ödenen tutar, stoğun girdiği kendi yerinizin satırına yazılır; geldiği ya da gittiği dış yerin satırına değil."
+"stock.value_against_the_quantity" = "Ödenen tutar malla aynı yöne gider: giren mal için sıfır ya da üstü, geri çıkan mal için sıfır ya da altı. Tutarın işaretine bakın."
 "stock.consignment_is_not_valued" = "Bu mallar başkasına ait; maliyet yazılmaz."
 "stock.value_needs_an_outside" = "Ödenen tutar, stoğun dışarıdan girmesine ya da dışarı dönmesine aittir: iki yerden biri sizin, diğeri dışarısı olmalı. Kendi yerleriniz arasındaki hareket kimseye ödeme değildir."
 "stock.value_task_failed" = "Stok değeri hesaplanamadı."

@@ -15,6 +15,7 @@ asks = ["Stoğum ne kadar ediyor?", "Belli bir gündeki stok değeri", "Deponun 
 
 ## Bilmekte fayda var
 - Fiyatlı her giriş eldekiyle ortalanır; çıkan mal o anın ortalamasıyla çıkar. Kendi raflarınız arasındaki bir aktarma hiçbir şeyi değiştirmez.
+- Ödenen tutar malın işaretini taşır. Girişte değer sıfır ya da üstüdür. Tedarikçiye geri giden malın değeri eksi yazılır, örneğin -100; böylece ortalamadan geri çıkar. Ters işaret reddedilir ve hiçbir şey hareket etmez.
 - Fiyatsız gelen mal sıfırla sayılır ve bu söylenir; asla bedava gösterilmez.
 - İrsaliye, kesildiği adımda maliyetini o anın ortalamasıyla deftere bildirir (621 borç, 153 alacak). Müşteriden rafa dönen mal maliyetini geri koyar.
 - Defter bunu bu sürümün çalışma alanınıza geldiği günden itibaren tutar. Daha önceki irsaliye ve mal kabulleri geriye dönük kaydedilmez: o gün raflarda olan, mali müşavirinizin yapacağı açılış kaydıdır.

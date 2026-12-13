@@ -11,6 +11,7 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
+use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
 use xlarge_module_stock::model::{Moving, NewLocation};
@@ -744,6 +745,149 @@ async fn goods_in_transit_keep_the_cost_they_left_at() -> Result<()> {
     assert_eq!(arrived.on_hand_qty, d("20"), "{arrived:?}");
     assert_eq!(arrived.on_hand_value, d("3000"), "{arrived:?}");
     assert_eq!(arrived.moving, Some(d("150")), "{arrived:?}");
+    Ok(())
+}
+
+/// The module's actions behind the registry's door, as a client reaches them.
+fn registry() -> Result<Registry> {
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    Ok(registry)
+}
+
+/// The running rows of one product: what is held and what it is worth.
+async fn running_cost(handle: &Handle, sku: &str) -> Result<Vec<serde_json::Value>> {
+    handle
+        .conn()
+        .query(
+            "SELECT <string> qty AS qty, <string> value AS value, <string> unvalued AS unvalued
+             FROM stock_cost WHERE product.sku = $sku",
+        )
+        .bind(("sku", sku.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+async fn new_product(handle: &Handle, sku: &str) -> Result<()> {
+    xlarge_module_products::actions::create(
+        handle,
+        xlarge_module_products::model::NewRecord {
+            sku: sku.into(),
+            name: sku.into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The money on a move carries its quantity's sign (ADR 0019): what comes in
+/// is worth something or nothing, and what goes back takes its worth with it.
+/// The other sign would leave goods on the shelf at a negative average, or
+/// send them away and raise the worth of what stayed.
+#[tokio::test]
+async fn the_money_on_a_move_carries_its_quantitys_sign() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    new_product(&handle, "SIGNED").await?;
+    let registry = registry()?;
+    let call = async |action: &str, from: &str, to: &str, qty: &str, value: &str| {
+        registry
+            .call(
+                &keeper,
+                action,
+                serde_json::json!({
+                    "sku": "SIGNED", "from": from, "to": to, "qty": qty, "value": value,
+                }),
+            )
+            .await
+    };
+    call("stock.receive", "SUPPLIER", "STOCK", "20", "200").await?;
+    let before = running_cost(&handle, "SIGNED").await?;
+    assert_eq!(before.len(), 1, "{before:?}");
+
+    for (action, from, to, value) in [
+        ("stock.receive", "SUPPLIER", "STOCK", "-100"),
+        ("stock.transfer", "STOCK", "SUPPLIER", "500"),
+    ] {
+        let refused = call(action, from, to, "10", value)
+            .await
+            .expect_err("money against its quantity");
+        assert_eq!(
+            refused.code, "stock.value_against_the_quantity",
+            "{action}: {refused:?}"
+        );
+        assert_eq!(refused.field.as_deref(), Some("value"), "{action}");
+        assert_eq!(
+            running_cost(&handle, "SIGNED").await?,
+            before,
+            "{action}: a refused move changed what the stock is worth"
+        );
+        assert_eq!(on_hand(&handle, "SIGNED", "STOCK").await?, d("20"));
+    }
+
+    // A return takes its worth back out, and goods may arrive for nothing.
+    call("stock.transfer", "STOCK", "SUPPLIER", "10", "-100").await?;
+    let returned = actions::cost(&handle, "SIGNED").await?;
+    assert_eq!(returned.on_hand_qty, d("10"), "{returned:?}");
+    assert_eq!(returned.on_hand_value, d("100"), "{returned:?}");
+    call("stock.receive", "SUPPLIER", "STOCK", "10", "0").await?;
+    let free = actions::cost(&handle, "SIGNED").await?;
+    assert_eq!(free.on_hand_qty, d("20"), "{free:?}");
+    assert_eq!(free.on_hand_value, d("100"), "{free:?}");
+    assert_eq!(free.unvalued, Decimal::ZERO, "{free:?}");
+    Ok(())
+}
+
+/// A workspace whose stock already stands at a negative average still
+/// receives what it has in transit: the cost the goods left at has the wrong
+/// sign for goods arriving, so they come in at the average of the shelf they
+/// reach, and the transfer is not stuck.
+#[tokio::test]
+async fn goods_that_left_at_a_negative_average_still_arrive() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    new_product(&handle, "BELOW").await?;
+    let registry = registry()?;
+    let call =
+        async |action: &str, body: serde_json::Value| registry.call(&keeper, action, body).await;
+    let moved = |from: &str, to: &str, qty: &str, value: &str| {
+        serde_json::json!({
+            "sku": "BELOW", "from": from, "to": to, "qty": qty, "value": value,
+        })
+    };
+    // Ten for 100.00, and one of them returned for 550.00: nine at -50.00.
+    call("stock.receive", moved("SUPPLIER", "STOCK", "10", "100")).await?;
+    call("stock.transfer", moved("STOCK", "SUPPLIER", "1", "-550")).await?;
+    let below = actions::cost(&handle, "BELOW").await?;
+    assert_eq!(below.moving, Some(d("-50")), "{below:?}");
+
+    let transfer = call(
+        "stock.new_transfer",
+        serde_json::json!({ "from": "STOCK", "to": "LAB" }),
+    )
+    .await?;
+    let id = transfer["id"].as_str().expect("a transfer").to_string();
+    call(
+        "stock.transfer_line",
+        serde_json::json!({ "id": id, "sku": "BELOW", "qty": "4" }),
+    )
+    .await?;
+    call("stock.send_transfer", serde_json::json!({ "id": id })).await?;
+    // Five at -50.00 stay, and five more for 1250.00 make ten at 100.00.
+    call("stock.receive", moved("SUPPLIER", "STOCK", "5", "1250")).await?;
+    let waiting = actions::cost(&handle, "BELOW").await?;
+    assert_eq!(waiting.moving, Some(d("100")), "{waiting:?}");
+
+    let received = call("stock.receive_transfer", serde_json::json!({ "id": id })).await?;
+    assert_eq!(received["state"], "received", "{received}");
+    assert_eq!(on_hand(&handle, "BELOW", "LAB").await?, d("4"));
+    let arrived = actions::cost(&handle, "BELOW").await?;
+    assert_eq!(arrived.on_hand_qty, d("14"), "{arrived:?}");
+    assert_eq!(arrived.on_hand_value, d("1400"), "{arrived:?}");
     Ok(())
 }
 

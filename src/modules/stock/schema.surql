@@ -1,3 +1,6 @@
+-- stock, schema version 46: the money on a move carries its quantity's sign.
+-- Lines written before it stay as they are.
+--
 -- stock, schema version 45 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 44 stay.
 --
@@ -185,7 +188,8 @@ DEFINE FIELD OVERWRITE unit ON stock_move TYPE option<record<uom>> READONLY;
 -- of the receipt, like the quantity, and a unit cost is a derivation — the
 -- previous system stored the derivation, could not correct it after a reversing
 -- move, and watched it drift. Here a wrong price is undone by a reversing move
--- carrying a negative value, and the average moves back by itself.
+-- carrying a negative value, and the average moves back by itself. The guard
+-- below refuses the other sign: money against its quantity.
 DEFINE FIELD OVERWRITE value ON stock_move TYPE option<decimal>;
 
 DEFINE FIELD OVERWRITE reason ON stock_move TYPE string
@@ -326,6 +330,17 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- full, answered an average of 3.33 where it had to answer 10.
         IF $after.value != NONE AND $after.location.kind != 'internal' {
             THROW '{"code":"stock.value_belongs_on_a_shelf","field":"value"}'
+        };
+
+        -- And it carries that line's sign (ADR 0019): what comes in is worth
+        -- something or nothing, and what goes back takes its worth with it.
+        -- A receipt of a negative value, or a return that paid in, left the
+        -- shelf at an average no purchase ever had. The signs are compared,
+        -- never multiplied: a product of two large decimals can overflow.
+        IF $after.value != NONE
+            AND (($after.value < 0dec AND $after.qty > 0dec)
+                 OR ($after.value > 0dec AND $after.qty < 0dec)) {
+            THROW '{"code":"stock.value_against_the_quantity","field":"value"}'
         };
 
         -- Consignment is somebody else's goods on our shelf. It is counted,

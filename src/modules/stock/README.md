@@ -155,7 +155,10 @@ Granting the module seeds, once ever:
   place invented stock with nobody's second yes.
 - **Money rides the line at our own end of a move** — with that line's sign —
   and a move with no outside end may not carry any
-  (`stock.value_belongs_on_a_shelf`, `stock.value_needs_an_outside`).
+  (`stock.value_belongs_on_a_shelf`, `stock.value_needs_an_outside`). The other
+  sign is refused (`stock.value_against_the_quantity`): a receipt of a negative
+  value, or a return of a positive one. Zero is accepted either way. Goods that
+  left for transit at a negative average arrive at the average of their moment.
 - **Consignment is counted and not valued.** A line with an owner keeps its
   own balance and stays out of the moving average and out of what a sales
   order may promise (`stock.consignment_is_not_valued`).

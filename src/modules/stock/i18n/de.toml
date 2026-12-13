@@ -40,6 +40,7 @@
 "stock.counting_place_moves_only_by_approval" = "{place} ist der Inventurort, und Bestand gelangt nur über eine freigegebene Differenz dorthin. Beantragen Sie stattdessen die Differenz."
 "stock.place_issues_to_work" = "Der Ort eines Kunden und eine Produktionslinie sind Orte, an die Bestand zur Verarbeitung ausgegeben wird, daher darf keine abgelaufene Charge an einen von beiden gehen. Das lässt sich für sie nicht abschalten."
 "stock.value_belongs_on_a_shelf" = "Was bezahlt wurde, wird auf der Zeile erfasst, an der der Bestand ankommt, nicht am Ort, von dem er kam oder an den er ging."
+"stock.value_against_the_quantity" = "Was bezahlt wurde, geht denselben Weg wie die Ware: null oder mehr für Bestand, der hereinkommt, null oder weniger für Bestand, der wieder hinausgeht. Prüfen Sie das Vorzeichen des Betrags."
 "stock.consignment_is_not_valued" = "Diese Ware gehört jemand anderem und trägt daher keinen Wert."
 "stock.value_needs_an_outside" = "Was bezahlt wurde, gehört zu Bestand, der herein- oder hinausgeht: Einer der beiden Orte muss einer Ihrer eigenen sein und der andere extern. Eine Bewegung zwischen Ihren eigenen Orten bezahlt niemanden."
 "stock.value_task_failed" = "Der Lagerwert konnte nicht berechnet werden."

@@ -81,7 +81,9 @@ Three things follow, and the third is the point:
   and the average went *further* wrong with every correction: 100 at 1000 and a
   full reversal answered 3.33 rather than coming back to 10. The rule is kept
   twice, by the writer and by the move guard (`stock.value_belongs_on_a_shelf`),
-  and `cost()` sums only lines at an internal place.
+  and `cost()` sums only lines at an internal place. The guard refuses the
+  other sign as well (`stock.value_against_the_quantity`, since 2026-12-13): a
+  receipt of −100 or a return of +500 moved the average to a price nobody paid.
 - The strict reading — *nothing on a move carries money* — would have made six
   rules this year owes unholdable, because a derivation with no priced input is
   not a derivation. The roadmap said "moves carry no cost" and ADR 0007
