@@ -267,6 +267,8 @@ it is published.
   switched off or read-only. The letter's record and all its files are kept
   first; the delivery is then refused and waits, and a later one makes the
   documents on the same record.
+- `mail.set_alias` refuses a lead, ticket or job opening target whose app
+  the workspace does not have (`entitlement.not_enabled`).
 - An upgrade whose file backfills two new fields below its `-- recompute`
   line no longer stops at the first: the fields stay loose until the recompute
   has run. A workspace with `mail_group` rows from before schema 84 refused

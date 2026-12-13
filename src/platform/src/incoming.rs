@@ -810,14 +810,20 @@ fn apps_of(target: &str) -> &'static [&'static str] {
     }
 }
 
+/// Refuse a target whose app the workspace does not have.
+fn has_apps(ctx: &Ctx, target: &str) -> Result<()> {
+    match apps_of(target).iter().find(|app| !ctx.workspace_has(app)) {
+        Some(app) => Err(AppError::forbidden("entitlement.not_enabled").with("module", *app)),
+        None => Ok(()),
+    }
+}
+
 /// Refuse a letter whose app the workspace does not have, or has left
 /// read-only. A lander writes around the registry, so this door asks what
 /// the registry asks before a write.
 pub(crate) fn may_land(ctx: &Ctx, target: &str) -> Result<()> {
+    has_apps(ctx, target)?;
     for app in apps_of(target) {
-        if !ctx.workspace_has(app) {
-            return Err(AppError::forbidden("entitlement.not_enabled").with("module", *app));
-        }
         ctx.refuse_read_only(app, "mail.receive")?;
     }
     Ok(())
@@ -1800,6 +1806,7 @@ pub fn definitions() -> Vec<crate::registry::ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: AliasSetting = crate::wire::read(input)?;
+                    has_apps(&ctx, asked.target.trim()).map_err(|err| err.on_field("target"))?;
                     serde_json::to_value(set_alias(ctx.handle(), asked).await?)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })

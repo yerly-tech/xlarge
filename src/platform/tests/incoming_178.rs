@@ -817,6 +817,26 @@ async fn a_mailbox_is_read_one_message_at_a_time_within_its_limits() -> Result<(
     Ok(())
 }
 
+/// An address is not pointed at an app the workspace does not have.
+#[tokio::test]
+async fn an_alias_to_an_app_the_workspace_does_not_have_is_refused() -> Result<()> {
+    let ready = ready().await?;
+    let refused = ready
+        .call(
+            &ready.manager,
+            "mail.set_alias",
+            serde_json::json!({
+                "local": "jobs", "target": "opening", "record": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            }),
+        )
+        .await
+        .expect_err("no such app here");
+    assert_eq!(refused.code, "entitlement.not_enabled");
+    assert_eq!(refused.field.as_deref(), Some("target"));
+    assert!(incoming::aliases(&ready.handle).await?.is_empty());
+    Ok(())
+}
+
 /// Letters to an app the workspace does not have wait without taking a later
 /// read's limit: the letters after them still land.
 #[tokio::test]
