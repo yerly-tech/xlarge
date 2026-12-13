@@ -58,7 +58,7 @@ jobs:
     # Cargo.toml, a workflow, docs) touches no crate here; the tag runs it all.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 21
+    timeout-minutes: 90
     env:
       # The shared runner is slower than a developer machine. The budget itself lives in the test.
       XLARGE_DEADLINE_FACTOR: "4"
