@@ -47,7 +47,7 @@ fn product_sources() -> Vec<PathBuf> {
                 ) {
                     stack.push(path);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(".rs") && name != "tests.rs" {
                 out.push(path);
             }
         }
@@ -1044,7 +1044,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          every value it sets is bound (spec 033)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "field",
         "the display field a module declared in its `module.toml` \
          (`[[similar]] display`, or the literal `name`); `plain_ident` keeps \
@@ -1052,14 +1052,14 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          caller reaches the name (spec 148, part C)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "wall",
         "`company::wall` answers a fixed predicate over a path written in \
          `company.rs`, and `true` stands for a shared table; company ids and \
          the open flag are bound (spec 189)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` from `db::READ_DEADLINE`, \
          which nothing outside the crate sets",
