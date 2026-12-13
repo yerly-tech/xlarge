@@ -42,6 +42,11 @@ async fn an_application_becomes_an_applicant() {
     xlarge_module_website::migrate(&handle)
         .await
         .expect("the website schema");
+    for module in ["website", "recruitment"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None)
+            .await
+            .expect("a grant");
+    }
     let ctx = xlarge_platform::context::Ctx::system(
         &db,
         &xlarge_platform::files::Store::in_memory(),
@@ -95,6 +100,7 @@ async fn an_application_becomes_an_applicant() {
     )
     .await
     .expect("published");
+    let platform = db.platform().await.expect("the platform");
     let app = app_router(api_for(
         db,
         Served::ByHost {
@@ -157,6 +163,15 @@ async fn an_application_becomes_an_applicant() {
     assert_eq!(rows[0]["phone"], "0555 000 00 00");
     assert_eq!(rows[0]["notes"], "Weekdays");
     assert!(rows[0]["cv"].is_null(), "{rows:?}");
+    let chain = xlarge_platform::audit::all(&handle)
+        .await
+        .expect("the chain");
+    assert!(
+        chain
+            .iter()
+            .any(|entry| entry.action == "recruitment.add_applicant"),
+        "{chain:?}"
+    );
 
     // A CV arrives in a multipart body and is kept about the applicant.
     let (content_type, body) = multipart(
@@ -218,6 +233,28 @@ async fn an_application_becomes_an_applicant() {
     );
     let (status, _, _) =
         send_multipart(&app, "/jobs/glass-blower/apply", &content_type, body).await;
+    assert_eq!(status, 404);
+    assert_eq!(applicants(&handle).await.len(), 2);
+
+    // A recruitment module that is read-only, as the end of a trial leaves
+    // it, and one that is switched off keep no application.
+    xlarge_platform::entitlement::mark_read_only(&platform, "acme", &["recruitment".to_string()])
+        .await
+        .expect("read-only");
+    let (status, _, _) = send_editor(&app, "POST", "/jobs/glass-blower", None, Some(&form)).await;
+    assert_eq!(status, 404);
+    assert_eq!(applicants(&handle).await.len(), 2);
+    xlarge_platform::entitlement::clear_read_only_in(
+        &platform,
+        "acme",
+        &["recruitment".to_string()],
+    )
+    .await
+    .expect("open again");
+    xlarge_platform::entitlement::revoke_in(&platform, "acme", "recruitment")
+        .await
+        .expect("off");
+    let (status, _, _) = send_editor(&app, "POST", "/jobs/glass-blower", None, Some(&form)).await;
     assert_eq!(status, 404);
     assert_eq!(applicants(&handle).await.len(), 2);
 
