@@ -157,7 +157,7 @@ pub async fn run(options: &Options, egress: Egress) -> Result<Report> {
     eval_rights(&mut registry)?;
 
     let capture = Capture::default();
-    let calls = Calls::default();
+    let calls = Calls::new(options.clock.clone());
     let tapped = egress
         .tapped({
             let capture = capture.clone();
