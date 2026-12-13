@@ -178,6 +178,9 @@ eval-148 model:
 [group('rust')]
 [doc("The whole suite, doctests included")]
 test:
+    # The values of scripts/rehearse/compare-datastores; its two servers are
+    # `just test-compare-datastores`.
+    python3 scripts/rehearse/compare_datastores_test.py Values Reading
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --workspace
     # Spec 166: the fixture product is outside the workspace, so the line
     # above does not build it. Same checkout, no fetch.
@@ -235,6 +238,9 @@ test-fast:
     # The doctests still run in `just test` and in CI. What is bought here is
     # that work the product's own rules reject does not reach a commit, so it
     # does not reach a push either.
+    # The values of scripts/rehearse/compare-datastores; its two servers are
+    # `just test-compare-datastores`.
+    python3 scripts/rehearse/compare_datastores_test.py Values Reading
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --workspace --lib --bins --tests
     # Spec 166: the fixture product is outside the workspace, so the line
     # above does not build it. Same checkout, no fetch.
@@ -533,6 +539,17 @@ start-memory binary="":
 [group('rust')]
 surreal-get version="":
     @scripts/surreal-pinned.sh {{version}}
+
+# Two SurrealDB servers compared record by record, read only, across versions (spec 230). Exit 0 only when nothing differs. The password is read from COMPARE_A_PASS and COMPARE_B_PASS, or XLARGE_DB_PASS for both, or a file: just compare-datastores http://127.0.0.1:8001 http://127.0.0.1:8002 --login-b FILE · what B has and A does not since a moment: --new-only 2026-12-13T09:00:00Z
+[group('rust')]
+[positional-arguments]
+compare-datastores a b *options:
+    @scripts/rehearse/compare-datastores "$@"
+
+# The tests of compare-datastores: its values, and two in-memory servers with three planted differences. The pinned server on both sides, or two others by path: just test-compare-datastores /path/to/surreal /path/to/another
+[group('rust')]
+test-compare-datastores surreal="" surreal_b="":
+    SURREAL="{{surreal}}" SURREAL_B="{{surreal_b}}" python3 scripts/rehearse/compare_datastores_test.py
 
 # What a request pays, over a socket against a real database (spec 003)
 #
