@@ -226,7 +226,7 @@ encoding_rs = "0.8.44"
 csv = "1.4"
 rust_decimal = { version = "1", features = ["serde-str"] }
 # Spreadsheets people open in Excel, written without an Excel anywhere.
-rust_xlsxwriter = "0.101"
+rust_xlsxwriter = "0.105"
 # Typesetting for PDFs (ADR 0008). `typst-as-lib` carries the file and font
 # plumbing that using typst as a library would otherwise need. The fonts are
 # our own explicit set, `xlarge_platform::fonts` (typst's defaults, copied from
