@@ -336,6 +336,8 @@ function Correctable(props: {
             (target instanceof HTMLElement && target.isContentEditable);
           if (event.key === "Enter" && (!lines || event.ctrlKey || event.metaKey)) {
             event.preventDefault();
+            // An IME confirming Enter is not a save; Safari reports 229.
+            if (event.isComposing || event.keyCode === 229) return;
             void save();
           }
         }}

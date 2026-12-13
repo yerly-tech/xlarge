@@ -40,6 +40,7 @@ it is published.
   only a screen whose module one of its lendings names.
 - The dictionaries CI test builds the `en-XA` pseudo-locale from every English message and flags German labels over 1.5× English on fixed-width controls (spec 210 §10).
 - The web client uses logical side classes and mirrors pointing icons, and `just lint` refuses a physical-side class (spec 210, question 6).
+- The web client keeps <meta name="color-scheme"> in step with the root theme class, so the browser-drawn controls follow the chosen light or dark scheme; report changes clone their input with structuredClone(), and inline edits and the command palette ignore the Enter that confirms an IME composition.
 
 - Two walks hold a connector's tokens to their bounds (spec 211 §5, §14): a
   token of one workspace is refused at another workspace's host on the same

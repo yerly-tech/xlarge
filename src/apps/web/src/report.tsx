@@ -132,7 +132,7 @@ export function ReportCard(props: { report: Report }) {
   );
 
   function copy(): Record<string, unknown> {
-    return JSON.parse(JSON.stringify(shown().input)) as Record<string, unknown>;
+    return structuredClone(shown().input) as Record<string, unknown>;
   }
 
   async function again(input: Record<string, unknown>): Promise<void> {
