@@ -235,8 +235,8 @@ extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb823
 
 [[module]]
 key = "payroll"
-schema_version = 6
-schema_sha256 = "f53b39bcde7429c43db0d25f9aac8438c1861c92230f7774eb565f9ca9455902"
+schema_version = 7
+schema_sha256 = "4dc165f093b65bb98dc40024b2afe6b2dc2b255c376ff3e0af55bc0c8e501e28"
 extends_sha256 = "e1a1136b43134ff1e5abc01818df46d40a7d882876a8855132b1cfee429ba81f"
 
 [[module]]
