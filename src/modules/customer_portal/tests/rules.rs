@@ -941,6 +941,7 @@ async fn an_upgrade_that_could_not_place_the_links_places_them_at_the_next_start
     // An index is built behind the server, and the schema is recorded by the
     // first start that finds it built.
     let until = tokio::time::Instant::now() + xlarge_platform::db::TEST_BUDGET;
+    // bounded: the assert below fails once TEST_BUDGET has passed
     loop {
         the_upgrade_stops(world).await;
         let recorded: Option<bool> = world
