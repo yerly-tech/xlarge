@@ -50,7 +50,7 @@ const ORDER_FIELDS: &str = "record::id(id) AS id, record::id(company ?? company:
      team, lot, materials, conversion, done_at, runs_good ?? 0dec AS runs_good, \
      runs_scrap ?? 0dec AS runs_scrap, version";
 
-fn today(ctx: &Ctx) -> String {
+pub(crate) fn today(ctx: &Ctx) -> String {
     ctx.today().date.format("%Y-%m-%d").to_string()
 }
 

@@ -463,8 +463,14 @@ enum BatchPick {
 /// shelf with enough of it, where the product is kept by batch. A split is
 /// not an error yet: the shelf may also be short, and that raises a resupply
 /// before anyone is told no single batch covers it.
-async fn a_batch(handle: &Handle, sku: &str, shelf: &str, qty: Decimal) -> Result<BatchPick> {
-    let batches = xlarge_module_stock::published::batches_on(handle, sku, shelf).await?;
+async fn a_batch(
+    handle: &Handle,
+    sku: &str,
+    shelf: &str,
+    qty: Decimal,
+    today: &str,
+) -> Result<BatchPick> {
+    let batches = xlarge_module_stock::published::batches_on(handle, sku, shelf, today).await?;
     if batches.is_empty() {
         return Ok(BatchPick::Open);
     }
@@ -489,7 +495,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     let mut parts = components(handle, &was.bill, was.qty).await?;
     let mut split: Option<String> = None;
     for part in &mut parts {
-        match a_batch(handle, &part.sku, &was.shelf, part.qty).await? {
+        match a_batch(handle, &part.sku, &was.shelf, part.qty, &today(ctx)).await? {
             BatchPick::Open => {}
             BatchPick::One(code) => part.lot = Some(code),
             BatchPick::Split if split.is_none() => split = Some(part.sku.clone()),
@@ -505,7 +511,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
         let unbatched =
             xlarge_module_stock::published::qty_of(handle, &part.sku, &was.shelf, None).await?;
         let batched: Decimal =
-            xlarge_module_stock::published::batches_on(handle, &part.sku, &was.shelf)
+            xlarge_module_stock::published::batches_on(handle, &part.sku, &was.shelf, &today(ctx))
                 .await?
                 .iter()
                 .map(|batch| batch.qty)

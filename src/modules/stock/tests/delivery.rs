@@ -34,6 +34,17 @@ fn d(text: &str) -> Decimal {
 /// A laboratory on 2 October 2026 with acid on its shelves in three batches —
 /// one expired — a sampling visit it sells as a service, and a customer.
 async fn ready() -> Result<World> {
+    ready_with(&[
+        ("A", "2026-12-31", "5"),
+        ("B", "2026-11-01", "3"),
+        ("C", "2026-09-01", "10"),
+    ])
+    .await
+}
+
+/// The same laboratory, with exactly the acid batches a test puts on its
+/// shelf: a code, its expiry day and how much arrived.
+async fn ready_with(batches: &[(&str, &str, &str)]) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -106,11 +117,7 @@ async fn ready() -> Result<World> {
         )
         .await?;
     }
-    for (code, expires, qty) in [
-        ("A", "2026-12-31", "5"),
-        ("B", "2026-11-01", "3"),
-        ("C", "2026-09-01", "10"),
-    ] {
+    for &(code, expires, qty) in batches {
         xlarge_module_stock::actions::find_or_create_lot(
             &handle,
             NewLot {
@@ -146,6 +153,18 @@ async fn ready() -> Result<World> {
         customer,
         keeper: keeper.id,
     })
+}
+
+/// The acid product id.
+async fn acid_id(world: &World) -> Result<String> {
+    use xlarge_module_stock::actions;
+    Ok(actions::scan(&world.handle, "ACID")
+        .await?
+        .iter()
+        .find(|hit| hit.what == "product")
+        .expect("acid")
+        .id
+        .clone())
 }
 
 /// A confirmed order for six of acid and a visit.
@@ -252,6 +271,86 @@ async fn the_pick_list_takes_the_soonest_to_expire_and_never_an_expired_batch() 
         "B expires first; C has expired"
     );
     assert!(view.shippable);
+    Ok(())
+}
+
+/// The removal day is the expiry day less the product removal-day count. From
+/// that day a batch leaves the pick list; it stays on the shelf and can still
+/// be scrapped. When only such a batch is left the ship is refused, naming the
+/// batch and its removal day.
+#[tokio::test]
+async fn a_batch_past_its_removal_day_leaves_the_pick_list_and_refuses_the_ship() -> Result<()> {
+    use xlarge_module_stock::levels;
+    let world = ready().await?;
+    let acid = acid_id(&world).await?;
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid.clone(), "removalDays": 45 }))
+            .expect("a setting"),
+    )
+    .await?;
+    let order = an_order(&world, "2").await?;
+    let view = delivery::view(&world.handle, &order.row.id, "2026-10-02").await?;
+    assert_eq!(
+        view.picks
+            .iter()
+            .map(|pick| pick.lot.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some("A")],
+        "the removal day of B, 17 September, has passed"
+    );
+
+    let on_shelf =
+        xlarge_module_stock::published::batches_on(&world.handle, "ACID", "STOCK", "2026-10-02")
+            .await?;
+    assert_eq!(
+        on_shelf
+            .iter()
+            .map(|batch| batch.code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["A"],
+        "a subcontractor is offered the same batches"
+    );
+
+    // Nought is the expiry day itself, so the pick list is what it was.
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid.clone(), "removalDays": 0 }))
+            .expect("a setting"),
+    )
+    .await?;
+    let before = delivery::view(&world.handle, &order.row.id, "2026-10-02").await?;
+    assert_eq!(before.picks[0].lot.as_deref(), Some("B"));
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid, "removalDays": 45 }))
+            .expect("a setting"),
+    )
+    .await?;
+    let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
+    assert_eq!(note.lines[0].lot.as_deref(), Some("A"));
+    assert_eq!(note.lines[0].qty, d("2"));
+
+    // B alone on the shelf: nothing this order may be shipped from, and the
+    // refusal names the batch and the day it left the list.
+    let only = ready_with(&[("B", "2026-11-01", "3")]).await?;
+    let acid = acid_id(&only).await?;
+    levels::set_item(
+        &only.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid, "removalDays": 45 }))
+            .expect("a setting"),
+    )
+    .await?;
+    let order = an_order(&only, "2").await?;
+    let refused = delivery::ship_order(&only.ctx, &order.row.id)
+        .await
+        .expect_err("past its removal day");
+    assert_eq!(refused.code, "stock.batch_past_removal");
+    assert_eq!(refused.params.get("lot").map(String::as_str), Some("B"));
+    assert_eq!(
+        refused.params.get("removalOn").map(String::as_str),
+        Some("2026-09-17")
+    );
     Ok(())
 }
 
@@ -781,7 +880,8 @@ async fn a_product_carries_its_chemical_identity_and_its_shelf_life_dates_a_batc
 /// follows the alert: ninety days reaches December, nought reaches only today
 /// (spec 178). With no alert the thirty-day window still stands.
 #[tokio::test]
-async fn a_product_warns_use_and_removal_days_before_its_expiry() -> Result<()> {
+async fn a_product_keeps_use_removal_and_alert_days_and_the_expiring_list_follows_the_alert()
+-> Result<()> {
     use xlarge_module_stock::{actions, batches, levels};
     let world = ready().await?;
     let acid = actions::scan(&world.handle, "ACID").await?;

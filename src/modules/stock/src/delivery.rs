@@ -490,6 +490,14 @@ pub async fn refuse_if_shipped(handle: &Handle, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// What one shelf offers for a product: the batches still offered, and the
+/// batches whose removal day has come or gone, with that day.
+#[derive(Default)]
+struct Shelves {
+    picks: Vec<Pick>,
+    withheld: Vec<(String, String)>,
+}
+
 /// The batches on one company's shelves for one product, the soonest to expire
 /// first, none that has expired by `today`.
 ///
@@ -502,10 +510,10 @@ async fn on_shelves(
     today: &str,
     variant: Option<&str>,
     company: &str,
-) -> Result<Vec<Pick>> {
+) -> Result<Shelves> {
     let scope = handle.company_scope();
     if scope.restricted && scope.current.as_deref() != Some(company) {
-        return Ok(Vec::new());
+        return Ok(Shelves::default());
     }
     #[derive(Deserialize, SurrealValue)]
     struct Row {
@@ -518,6 +526,7 @@ async fn on_shelves(
         arrived: Option<String>,
         path: String,
         removal: Option<String>,
+        removal_days: Option<i64>,
     }
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -533,6 +542,8 @@ async fn on_shelves(
                         location.parent.parent.parent.code,
                         location.parent.parent.code, location.parent.code, location.code
                     ], |$v| $v != NONE), ' / ') AS path,
+                    { LET $p = $this.product;
+                      (SELECT VALUE removal_days FROM stock_item WHERE product = $p LIMIT 1)[0] } AS removal_days,
                     IF product.category = NONE THEN location.removal
                     ELSE IF product.category.stock_removal = NONE THEN location.removal
                     ELSE product.category.stock_removal END AS removal
@@ -556,7 +567,20 @@ async fn on_shelves(
         .await
         .map_err(AppError::from)?;
     let mut rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
-    rows.retain(|row| row.expires_on.as_deref().is_none_or(|on| on >= today));
+    let mut withheld = Vec::new();
+    rows.retain(|row| {
+        let expired = row.expires_on.as_deref().is_some_and(|on| on < today);
+        if let Some(day) =
+            crate::published::removal_day(row.expires_on.as_deref(), row.removal_days)
+                .filter(|day| today >= day.as_str())
+        {
+            if !expired {
+                withheld.push((row.lot.clone().unwrap_or_default(), day));
+            }
+            return false;
+        }
+        !expired
+    });
     // A category's strategy is already folded into each line. Where the lines
     // do not agree, the list keeps the order it had: soonest expiry, then shelf.
     let way = crate::removal::agreed(rows.iter().map(|row| row.removal.as_deref()));
@@ -579,24 +603,33 @@ async fn on_shelves(
             },
         )
     });
-    Ok(rows
-        .into_iter()
-        .map(|row| Pick {
-            line: String::new(),
-            description: String::new(),
-            sku: String::new(),
-            lot: row.lot,
-            place: row.place,
-            expires_on: row.expires_on,
-            qty: row.qty,
-            product: product.to_string(),
-            lot_id: row.lot_id,
-            location: row.location,
-            variant: variant.map(str::to_string),
-            counts: None,
-            reserve: None,
-        })
-        .collect())
+    Ok(Shelves {
+        picks: rows
+            .into_iter()
+            .map(|row| Pick {
+                line: String::new(),
+                description: String::new(),
+                sku: String::new(),
+                lot: row.lot,
+                place: row.place,
+                expires_on: row.expires_on,
+                qty: row.qty,
+                product: product.to_string(),
+                lot_id: row.lot_id,
+                location: row.location,
+                variant: variant.map(str::to_string),
+                counts: None,
+                reserve: None,
+            })
+            .collect(),
+        withheld,
+    })
+}
+
+/// What the pick list offers, and the first batch a removal day kept off it.
+struct Picked {
+    picks: Vec<Pick>,
+    withheld: Option<(String, String)>,
 }
 
 /// What to take off the shelves for every line still to ship, today.
@@ -605,8 +638,9 @@ async fn pick_list(
     order: &OrderToDeliver,
     states: &[LineState],
     today: &str,
-) -> Result<Vec<Pick>> {
+) -> Result<Picked> {
     let mut picks = Vec::new();
+    let mut withheld = None;
     // What earlier lines of the same product already took from a batch.
     let mut taken: BTreeMap<(Option<String>, String), Decimal> = BTreeMap::new();
     for state in states.iter().filter(|state| state.to_ship > Decimal::ZERO) {
@@ -621,9 +655,12 @@ async fn pick_list(
             let mut possible = state.to_ship;
             for part in &parts {
                 let mut free = Decimal::ZERO;
-                for found in
-                    on_shelves(handle, &part.component, today, None, &order.company).await?
-                {
+                let shelves =
+                    on_shelves(handle, &part.component, today, None, &order.company).await?;
+                if withheld.is_none() {
+                    withheld = shelves.withheld.into_iter().next();
+                }
+                for found in shelves.picks {
                     let key = (found.lot_id.clone(), found.location.clone());
                     let left = found.qty - taken.get(&key).copied().unwrap_or_default();
                     if left > Decimal::ZERO {
@@ -638,9 +675,12 @@ async fn pick_list(
             let mut first = true;
             for part in &parts {
                 let mut need = possible * part.qty;
-                for found in
-                    on_shelves(handle, &part.component, today, None, &order.company).await?
-                {
+                let shelves =
+                    on_shelves(handle, &part.component, today, None, &order.company).await?;
+                if withheld.is_none() {
+                    withheld = shelves.withheld.into_iter().next();
+                }
+                for found in shelves.picks {
                     if need <= Decimal::ZERO {
                         break;
                     }
@@ -669,15 +709,18 @@ async fn pick_list(
         let mut needs = state.to_ship;
         let shelf_variant =
             crate::actions::receipt_variant(handle, product, line.variant.as_deref()).await?;
-        for found in on_shelves(
+        let shelves = on_shelves(
             handle,
             product,
             today,
             shelf_variant.as_deref(),
             &order.company,
         )
-        .await?
-        {
+        .await?;
+        if withheld.is_none() {
+            withheld = shelves.withheld.into_iter().next();
+        }
+        for found in shelves.picks {
             if needs <= Decimal::ZERO {
                 break;
             }
@@ -698,7 +741,7 @@ async fn pick_list(
             });
         }
     }
-    Ok(picks)
+    Ok(Picked { picks, withheld })
 }
 
 async fn deliveries_of(handle: &Handle, order: &str) -> Result<Vec<DeliveryRef>> {
@@ -719,17 +762,21 @@ pub async fn view(handle: &Handle, id: &str, today: &str) -> Result<OrderDeliver
     let order = order_named(handle, id).await?;
     let lines = line_states(handle, &order).await?;
     let confirmed = order.state == "confirmed";
-    let picks = if confirmed {
+    let picked = if confirmed {
         pick_list(handle, &order, &lines, today).await?
     } else {
-        Vec::new()
+        Picked {
+            picks: Vec::new(),
+            withheld: None,
+        }
     };
+    let shippable = confirmed && !picked.picks.is_empty();
     Ok(OrderDelivery {
         reservable: confirmed
             && lines.iter().any(|line| {
                 line.kind.as_deref() == Some("stocked") && line.reserved < line.to_ship
             }),
-        shippable: confirmed && !picks.is_empty(),
+        shippable,
         draft: order.state == "draft",
         placed: order.state != "draft",
         deliveries: deliveries_of(handle, &order.id).await?,
@@ -737,7 +784,7 @@ pub async fn view(handle: &Handle, id: &str, today: &str) -> Result<OrderDeliver
         code: order.code,
         state: order.state,
         lines,
-        picks,
+        picks: picked.picks,
     })
 }
 
@@ -995,8 +1042,16 @@ pub async fn ship_weighed(
     let order = order_named(handle, id).await?;
     let today = ctx.today().to_string();
     let states = line_states(handle, &order).await?;
-    let picks = pick_list(handle, &order, &states, &today).await?;
-    ship(ctx, &order, picks, weight_kg, parcels).await
+    let picked = pick_list(handle, &order, &states, &today).await?;
+    if picked.picks.is_empty()
+        && let Some((lot, removal_on)) = picked.withheld
+    {
+        return Err(AppError::new("stock.batch_past_removal")
+            .with("lot", lot)
+            .with("removalOn", removal_on)
+            .on_field("order"));
+    }
+    ship(ctx, &order, picked.picks, weight_kg, parcels).await
 }
 
 /// Ship one line by hand: the batch and shelf a person chose.
@@ -1031,6 +1086,7 @@ pub async fn ship_line(ctx: &Ctx, input: ShipLine) -> Result<Delivery> {
         &order.company,
     )
     .await?
+    .picks
     .into_iter()
     .find(|shelf| shelf.place.eq_ignore_ascii_case(&from) && shelf.lot.as_deref() == lot)
     .ok_or_else(|| AppError::not_found("stock.not_on_that_shelf").on_field("from"))?;

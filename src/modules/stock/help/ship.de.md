@@ -18,7 +18,7 @@ Für einen bestätigten Kundenauftrag reserviert das Lager, was in den Regalen l
 
 ## Gut zu wissen
 - Nur für einen bestätigten Auftrag wird reserviert oder geliefert.
-- Die Pickliste nimmt zuerst die Chargen, die am frühesten ablaufen, und nie eine abgelaufene.
+- Die Pickliste nimmt zuerst die Chargen, die am frühesten ablaufen, und nie eine abgelaufene oder eine, deren Entnahmetag des Produkts vorbei ist.
 - Eine Position liefert nie mehr, als sie noch braucht. Was fehlt, kann später mit einer weiteren Lieferung folgen, sobald die Ware da ist.
 - Ein Lieferschein wird wie IRS-2026-0001 nummeriert, einmal geschrieben und nie geändert.
 - Ein Auftrag mit bereits gelieferter Ware kann nicht storniert werden.

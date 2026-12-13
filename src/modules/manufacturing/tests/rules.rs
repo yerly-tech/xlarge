@@ -32,6 +32,10 @@ fn code(err: &AppError) -> &str {
     err.code.as_str()
 }
 
+fn today(world: &World) -> String {
+    world.owner.today().date.format("%Y-%m-%d").to_string()
+}
+
 async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
     let handle = db.tenant(&TenantId::parse(tenant)?).await?;
     identity::create_user(
@@ -482,7 +486,7 @@ async fn completing_uses_the_components_and_makes_the_goods_at_what_they_cost() 
         .expect_err("which batch");
     assert_eq!(code(&refused), "manufacturing.pick_a_batch");
     // The batches offered, the earliest to expire first.
-    let shown = making::order(&world.handle, &order.id).await?;
+    let shown = making::order(&world.handle, &order.id, &today(&world)).await?;
     assert!(
         shown.parts[0].batches.starts_with("B-SOON"),
         "{}",
@@ -505,7 +509,9 @@ async fn completing_uses_the_components_and_makes_the_goods_at_what_they_cost() 
     // A and B fewer by what was copied; A out of the batch picked.
     assert_eq!(on_the_shelf(&world.handle, "A").await?, d("16"));
     assert_eq!(on_the_shelf(&world.handle, "B").await?, d("3"));
-    let late = xlarge_module_stock::published::batches_on(&world.handle, "A", "STOCK").await?;
+    let late =
+        xlarge_module_stock::published::batches_on(&world.handle, "A", "STOCK", &today(&world))
+            .await?;
     assert!(
         late.iter()
             .any(|batch| batch.code == "B-LATE" && batch.qty == d("6")),
@@ -2193,14 +2199,16 @@ async fn a_done_order_comes_apart_and_reverses_the_build_s_books_entry_once() ->
     assert_eq!(on_the_shelf(&world.handle, "KIT").await?, d("0"));
     assert_eq!(on_the_shelf(&world.handle, "A").await?, d("20"));
     assert_eq!(on_the_shelf(&world.handle, "B").await?, d("5"));
-    let late = xlarge_module_stock::published::batches_on(&world.handle, "A", "STOCK").await?;
+    let late =
+        xlarge_module_stock::published::batches_on(&world.handle, "A", "STOCK", &today(&world))
+            .await?;
     assert!(
         late.iter()
             .any(|batch| batch.code == "B-LATE" && batch.qty == d("10")),
         "{late:?}"
     );
     assert!(
-        xlarge_module_stock::published::batches_on(&world.handle, "KIT", "STOCK")
+        xlarge_module_stock::published::batches_on(&world.handle, "KIT", "STOCK", &today(&world))
             .await?
             .is_empty()
     );
@@ -2463,7 +2471,7 @@ async fn a_draft_splits_into_two_and_two_drafts_of_one_bill_merge() -> Result<()
     assert_eq!(gone.qty, d("12"));
 
     let wide = an_order(&world, "100").await?;
-    let found = making::availability(&world.handle, &wide.id).await?;
+    let found = making::availability(&world.handle, &wide.id, &today(&world)).await?;
     let line = |sku: &str| {
         found
             .items
@@ -2478,7 +2486,7 @@ async fn a_draft_splits_into_two_and_two_drafts_of_one_bill_merge() -> Result<()
     assert_eq!(line("B").on_hand, d("5"));
     assert!(line("B").short);
     let wide = making::confirm(&world.owner, at(&wide)).await?;
-    let copied = making::availability(&world.handle, &wide.id).await?;
+    let copied = making::availability(&world.handle, &wide.id, &today(&world)).await?;
     let line = |sku: &str| {
         copied
             .items
