@@ -193,7 +193,9 @@ pub async fn pull_loopback(addr: std::net::SocketAddr, path: &str) -> Result<Vec
 /// The letter waits until its record, its note and its
 /// files are written; a delivery that failed part-way is finished by the next
 /// one, on the same record. While another delivery holds it, this one is
-/// refused as busy, so the provider sends it again.
+/// refused as busy, so the provider sends it again. A letter whose app the
+/// workspace does not have, or has left read-only, is refused and waits the
+/// same way: nothing is written until the app is open.
 pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<Landed> {
     if body.len() > LARGEST {
         return Err(AppError::new("mail.inbound_too_big"));
@@ -319,6 +321,7 @@ async fn open_record(
     {
         return Ok(record.to_string());
     }
+    incoming::may_land(ctx, &alias.target)?;
     let arrived = Arrived {
         from_address: letter.from_address.clone(),
         from_name: letter.from_name.clone(),

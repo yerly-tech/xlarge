@@ -786,6 +786,31 @@ pub(crate) fn table_of(target: &str) -> Option<&'static str> {
     }
 }
 
+/// The apps a letter to this target writes in. A channel is the platform's
+/// own, and every workspace has it.
+fn apps_of(target: &str) -> &'static [&'static str] {
+    match target {
+        "lead" => &["crm"],
+        // A ticket may open a partner for its sender.
+        "ticket" => &["helpdesk", "partners"],
+        "opening" => &["recruitment"],
+        _ => &[],
+    }
+}
+
+/// Refuse a letter whose app the workspace does not have, or has left
+/// read-only. A lander writes around the registry, so this door asks what
+/// the registry asks before a write.
+pub(crate) fn may_land(ctx: &Ctx, target: &str) -> Result<()> {
+    for app in apps_of(target) {
+        if !ctx.workspace_has(app) {
+            return Err(AppError::forbidden("entitlement.not_enabled").with("module", *app));
+        }
+        ctx.refuse_read_only(app, "mail.receive")?;
+    }
+    Ok(())
+}
+
 /// Whether a record is already written under this id: an earlier read wrote
 /// it and stopped before it said so. A table this workspace does not have
 /// yet holds no record.
