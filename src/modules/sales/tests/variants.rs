@@ -248,3 +248,28 @@ async fn an_old_line_reads_as_the_default_variant() -> Result<()> {
     );
     Ok(())
 }
+
+/// The extra is whole minor units of the workspace's own currency: 1,500 of
+/// them are 1,500 yen and one and a half dinars.
+#[tokio::test]
+async fn a_variant_s_extra_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, price) in [("JPY", "1600"), ("KWD", "101.5"), ("TRY", "115")] {
+        let world = rules::ready_in(currency).await?;
+        let shirt = shirt(&world).await?;
+        let quote = actions::create(
+            &world.ctx,
+            NewQuote {
+                partner: world.customer.clone(),
+                currency: None,
+                valid_until: None,
+                note: None,
+                prepayment_percent: None,
+            },
+        )
+        .await?;
+        let sized =
+            actions::add_line(&world.ctx, product_line(&quote.row.id, Some(&shirt.medium))).await?;
+        assert_eq!(sized.line.row.unit_price, d(price), "{currency}");
+    }
+    Ok(())
+}

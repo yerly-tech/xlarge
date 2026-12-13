@@ -15,7 +15,7 @@ use xlarge_module_sales::model::{NewLine, NewQuote, Quote};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
-use super::rules::{World, ready};
+use super::rules::{World, ready, ready_in};
 
 fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
@@ -29,6 +29,7 @@ impl UnitCost for Fixed {
         &'a self,
         _handle: &'a Handle,
         _product: &'a str,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         let cost = self.0;
         Box::pin(async move { Ok(cost) })
@@ -43,6 +44,7 @@ impl UnitCost for Counting {
         &'a self,
         _handle: &'a Handle,
         _product: &'a str,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move { Ok(Some(100)) })
@@ -204,5 +206,34 @@ async fn the_same_product_is_asked_once() -> Result<()> {
     cost::fill_from(&world.ctx, &quote.row.currency, &mut quote.lines, &asked).await?;
     assert_eq!(asked.0.load(Ordering::SeqCst), 1);
     assert_eq!(quote.lines[0].margin, quote.lines[1].margin);
+    Ok(())
+}
+
+/// A yen has no smaller unit and a dinar has a thousand: the net and the cost
+/// meet in the whole minor units of the workspace's own currency.
+#[tokio::test]
+async fn a_margin_is_in_the_minor_units_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, price, cost, margin) in [
+        // Two at 1,500 yen, each costing 1,000 yen.
+        ("JPY", "1500", 1_000, 1_000),
+        // Two at 1.255 dinar, each costing 1.000 dinar.
+        ("KWD", "1.255", 1_000, 510),
+        ("TRY", "12.55", 1_000, 510),
+    ] {
+        let world = ready_in(currency).await?;
+        let quote = actions::create(&world.ctx, quote_for(&world.customer, None)).await?;
+        let added = actions::add_line(&world.ctx, product_line(&quote, "2", price)).await?;
+        let mut quote = actions::get(&world.handle, &added.line.row.quote).await?;
+        assert_eq!(quote.row.currency, currency);
+        cost::fill_from(
+            &world.ctx,
+            &quote.row.currency,
+            &mut quote.lines,
+            &Fixed(Some(cost)),
+        )
+        .await?;
+        assert_eq!(quote.lines[0].margin, Some(margin), "{currency}");
+        assert_eq!(quote.lines[0].margin_text, margin.to_string(), "{currency}");
+    }
     Ok(())
 }

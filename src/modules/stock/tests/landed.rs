@@ -26,6 +26,11 @@ struct World {
 }
 
 async fn ready() -> Result<World> {
+    ready_in(None).await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: Option<&str>) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -35,7 +40,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: currency.map(str::to_string),
             state: None,
         },
     )
@@ -180,7 +185,7 @@ async fn a_landed_cost_is_spread_by_quantity_and_added_once() -> Result<()> {
     );
 
     let acid_id = acid_product(&world, "ACID").await;
-    let acid_cost = xlarge_module_stock::unit_cost::moving_kurus(&world.handle, &acid_id)
+    let acid_cost = xlarge_module_stock::unit_cost::moving_kurus(&world.handle, &acid_id, 2)
         .await?
         .expect("a cost");
     assert_eq!(acid_cost, 10_200, "1000 + 20 over ten units is 102.00");
@@ -219,6 +224,82 @@ async fn a_landed_cost_is_spread_by_quantity_and_added_once() -> Result<()> {
     assert_eq!(payloads.len(), 1, "one entry for the document");
     assert_eq!(payloads[0]["kind"], "receipt.stock");
     assert_eq!(payloads[0]["amount"], "30");
+    Ok(())
+}
+
+/// The amount is whole minor units of the workspace's own currency: a yen has
+/// no smaller unit and a dinar has a thousand. The stock, the books and the
+/// value screen all read it at those places.
+#[tokio::test]
+async fn a_landed_cost_is_posted_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, acid_value, base_value, books) in [
+        ("JPY", "3000", "1500", "3000"),
+        ("KWD", "1002", "501", "3"),
+        ("TRY", "1020", "510", "30"),
+    ] {
+        let world = ready_in(Some(currency)).await?;
+        let acid = receipt(&world, "ACID", "10", "1000").await?;
+        let base = receipt(&world, "BASE", "5", "500").await?;
+        let made = landed::add(
+            &world.handle,
+            &world.keeper,
+            "2026-10-02",
+            NewLanded {
+                code: "NAV-1".into(),
+                kind: "freight".into(),
+                method: "qty".into(),
+                amount: 3_000,
+                moves: vec![acid, base],
+                note: None,
+            },
+        )
+        .await?;
+        let posted = landed::post(
+            &world.ctx,
+            At {
+                id: made.id,
+                version: made.version,
+            },
+        )
+        .await?;
+        assert_eq!(posted.lines[0].amount, 2_000, "{currency}");
+        assert_eq!(posted.lines[1].amount, 1_000, "{currency}");
+
+        let mut response = world
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE value FROM stock_cost ORDER BY value DESC;
+                 SELECT VALUE payload FROM _outbox;",
+            )
+            .await
+            .map_err(xlarge_platform::error::AppError::from)?;
+        let values: Vec<Decimal> = response
+            .take(0)
+            .map_err(xlarge_platform::error::AppError::from)?;
+        assert_eq!(values, [d(acid_value), d(base_value)], "{currency}");
+        let payloads: Vec<serde_json::Value> = response
+            .take(1)
+            .map_err(xlarge_platform::error::AppError::from)?;
+        let amount = payloads[0]["amount"].as_str().expect("an amount");
+        assert_eq!(d(amount), d(books), "{currency}");
+
+        let worth = xlarge_module_stock::worth::on_day(
+            &world.handle,
+            chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day"),
+            world.ctx.timezone(),
+        )
+        .await?;
+        let of = |sku: &str| {
+            worth
+                .iter()
+                .find(|row| row.sku == sku)
+                .expect("a row")
+                .value
+        };
+        assert_eq!(of("ACID"), d(acid_value), "{currency}");
+        assert_eq!(of("BASE"), d(base_value), "{currency}");
+    }
     Ok(())
 }
 

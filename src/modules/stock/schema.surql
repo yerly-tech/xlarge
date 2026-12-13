@@ -1,3 +1,6 @@
+-- stock, schema version 46: a posted landed cost keeps how many places its
+-- currency has. Versions 1 to 45 stay.
+--
 -- stock, schema version 45 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 44 stay.
 --
@@ -1424,6 +1427,12 @@ DEFINE FIELD OVERWRITE method ON stock_landed_cost TYPE string
     ASSERT $value IN ['equal', 'qty', 'weight', 'value'];
 -- Whole minor currency units, never a fraction of one.
 DEFINE FIELD OVERWRITE amount ON stock_landed_cost TYPE int ASSERT $value > 0;
+-- stock, schema version 46: how many decimal places the amount was posted at,
+-- the workspace's own currency's (none for a yen, three for a dinar). None is
+-- a draft, or a document posted before this field, which went out at two
+-- places whatever the currency. Those rows are not rewritten.
+DEFINE FIELD OVERWRITE places ON stock_landed_cost TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE state ON stock_landed_cost TYPE string DEFAULT 'draft'
     ASSERT $value IN ['draft', 'posted'];
 DEFINE FIELD OVERWRITE day ON stock_landed_cost TYPE string

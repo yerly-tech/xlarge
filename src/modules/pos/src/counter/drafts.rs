@@ -419,7 +419,8 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
     let vat = vat.ok_or_else(|| AppError::new("pos.no_vat").with("sku", product.sku.clone()))?;
     // A rule, or the catalog when none matches. A typed price other than that
     // standard is still a manager's. The line keeps the catalog price beside it.
-    // The variant's extra, in whole kurus, is part of the standard.
+    // The variant's extra, in minor units of the workspace's own currency, is
+    // part of the standard.
     let ruled = xlarge_module_sales::published::ruled_price(
         ctx,
         &product.id,
@@ -436,7 +437,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
     let extra = if picked.extra == 0 {
         Decimal::ZERO
     } else {
-        Decimal::new(picked.extra, 2)
+        Decimal::new(picked.extra, currency(ctx).await?.1)
     };
     let standard = base + extra;
     let price = match input.price {

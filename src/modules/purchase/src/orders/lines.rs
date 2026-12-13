@@ -8,8 +8,8 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
 use super::{
-    approve_again, day_named, discount_named, get, money, places_of, refused_while_locked, row,
-    tidy, variant_of, vat_named,
+    approve_again, base_of, day_named, discount_named, get, money, places_of, refused_while_locked,
+    row, tidy, variant_of, vat_named,
 };
 use crate::blankets::{self, ADJUST, ADJUST_AFTER, RELEASE_LINE};
 use crate::model::{LineChange, LineView, NewLine, Order};
@@ -77,7 +77,10 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<LineView> {
             .await?
         }
     };
-    let extra = rust_decimal::Decimal::new(variant.price_extra, 2);
+    // The extra is the catalog's, in minor units of the workspace's own
+    // currency.
+    let base_places = places_of(handle, &base_of(ctx).await?).await?;
+    let extra = Decimal::new(variant.price_extra, base_places);
     let unit_price = match catalog {
         Some(price) => price + extra,
         None => input.unit_price,

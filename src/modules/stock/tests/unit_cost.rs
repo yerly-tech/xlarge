@@ -93,25 +93,25 @@ async fn the_moving_average_is_the_unit_cost_and_an_unpriced_one_is_unknown() ->
     let bare = product(&handle, "BARE").await?;
     let free = product(&handle, "FREE").await?;
 
-    assert_eq!(unit_cost::moving_kurus(&handle, &acid).await?, None);
-    assert_eq!(unit_cost::moving_kurus(&handle, "  ").await?, None);
+    assert_eq!(unit_cost::moving_kurus(&handle, &acid, 2).await?, None);
+    assert_eq!(unit_cost::moving_kurus(&handle, "  ", 2).await?, None);
 
     receive(&handle, &who, &bare, "4", None).await?;
-    let unpriced = unit_cost::moving_kurus(&handle, &bare).await?;
+    let unpriced = unit_cost::moving_kurus(&handle, &bare, 2).await?;
     assert_eq!(unpriced, None);
     assert_ne!(unpriced, Some(0));
 
     // Four kilograms paid 10 lira: 2.50 a unit, 250 kuruş.
     receive(&handle, &who, &acid, "4", Some("10")).await?;
-    assert_eq!(unit_cost::moving_kurus(&handle, &acid).await?, Some(250));
+    assert_eq!(unit_cost::moving_kurus(&handle, &acid, 2).await?, Some(250));
 
     // A recorded value of nothing is a real zero, not the unknown answer.
     receive(&handle, &who, &free, "4", Some("0")).await?;
-    assert_eq!(unit_cost::moving_kurus(&handle, &free).await?, Some(0));
+    assert_eq!(unit_cost::moving_kurus(&handle, &free, 2).await?, Some(0));
 
     // 10.00 lira net on two units at 250 kuruş: cost 500, margin 500.
     let margin =
-        xlarge_module_sales::cost::line_margin(Decimal::from(10), Decimal::from(2), Some(250))?;
+        xlarge_module_sales::cost::line_margin(Decimal::from(10), Decimal::from(2), Some(250), 2)?;
     assert_eq!(margin, Some(500));
     Ok(())
 }

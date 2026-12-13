@@ -29,6 +29,11 @@ struct World {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -38,7 +43,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -587,5 +592,49 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
         shipping_price(&orders::get(&world.handle, &order).await?),
         d("15.00")
     );
+    Ok(())
+}
+
+/// A fee is whole minor units of the workspace's own currency: 1,500 of them
+/// are 1,500 yen and one and a half dinars. So is the amount it starts from.
+#[tokio::test]
+async fn a_carrier_s_fee_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    // The goods are two at 10: 20 yen, 20,000 fils or 2,000 kuruş.
+    for (currency, goods, price) in [
+        ("JPY", 20, "1500"),
+        ("KWD", 20_000, "1.5"),
+        ("TRY", 2_000, "15"),
+    ] {
+        let world = ready_in(currency).await?;
+        carriers::save(
+            &world.handle,
+            Save {
+                code: "YK".into(),
+                name: "Domestic carrier".into(),
+                product: "POST".into(),
+            },
+        )
+        .await?;
+        carriers::set_rule(
+            &world.handle,
+            "YK",
+            vec![
+                band("amount", 0, 1),
+                band("amount", goods, 1500),
+                band("amount", goods + 1, 2),
+            ],
+        )
+        .await?;
+        let order = draft(&world).await?;
+        let charged = carriers::charge(
+            &world.ctx,
+            Charge {
+                order,
+                carrier: "YK".into(),
+            },
+        )
+        .await?;
+        assert_eq!(charged.unit_price, d(price), "{currency}");
+    }
     Ok(())
 }

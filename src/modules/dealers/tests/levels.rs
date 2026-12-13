@@ -70,10 +70,10 @@ async fn a_dealer_who_also_has_a_partner_level_pays_the_partner_list() -> Result
     let discount = cards::discount_of(&world.handle, "gold").await?;
     let dealer = cards::for_tier(d("100"), discount, 2);
     assert_eq!(
-        xlarge_module_sales::cost::kurus_of(before.expect("the default list"))?,
+        xlarge_module_sales::cost::kurus_of(before.expect("the default list"), 2)?,
         1_000
     );
-    assert_eq!(xlarge_module_sales::cost::kurus_of(dealer)?, 5_000);
+    assert_eq!(xlarge_module_sales::cost::kurus_of(dealer, 2)?, 5_000);
 
     let list = levels::save_price_list(
         &world.owner,
@@ -116,7 +116,7 @@ async fn a_dealer_who_also_has_a_partner_level_pays_the_partner_list() -> Result
     )
     .await?;
     assert_eq!(
-        xlarge_module_sales::cost::kurus_of(after.expect("the partner list"))?,
+        xlarge_module_sales::cost::kurus_of(after.expect("the partner list"), 2)?,
         700
     );
     Ok(())
