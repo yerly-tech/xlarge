@@ -2734,3 +2734,60 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
         refused_wrongly.join("\n")
     );
 }
+
+/// A module's schema is one `schema.surql`, not a numbered series (ADR 0009),
+/// and the record of what carries a version (ADR 0004) has to say the same: a
+/// contributor who reads that its version is a sequence of migration files
+/// writes one, and nothing here would ever run it.
+#[test]
+fn a_module_has_no_migrations_folder_and_adr_0004_promises_none() {
+    let mut found = Vec::new();
+    let mut folders_read = 0usize;
+    let mut waiting = vec![root().join("src/modules")];
+    while let Some(folder) = waiting.pop() {
+        folders_read += 1;
+        for entry in std::fs::read_dir(&folder).expect("a folder under src/modules") {
+            let path = entry.expect("an entry under src/modules").path();
+            if !path.is_dir() {
+                continue;
+            }
+            if path.file_name().is_some_and(|name| name == "migrations") {
+                found.push(format!(
+                    "{}: a module's schema is its one `schema.surql`; nothing runs this folder",
+                    path.display()
+                ));
+            }
+            waiting.push(path);
+        }
+    }
+    assert!(
+        folders_read > module_folders().len(),
+        "only {folders_read} folders read under src/modules; this would pass by reading nothing"
+    );
+
+    let adr = root().join("docs/adr/0004-what-gets-a-version-number.md");
+    let text = std::fs::read_to_string(&adr).expect("ADR 0004");
+    // The table only: the note below it quotes the row it replaced.
+    let row = text
+        .lines()
+        .find(|line| line.starts_with("| Database schema"))
+        .expect("the database schema row in ADR 0004's table");
+    if row.contains("sequential migration files") {
+        found.push(format!(
+            "ADR 0004 still gives the schema's version to numbered files: {row}"
+        ));
+    }
+    for named in ["`schema.surql`", "`module.toml`"] {
+        if !row.contains(named) {
+            found.push(format!(
+                "ADR 0004's schema row does not name {named}: {row}"
+            ));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "{} finding(s):\n{}",
+        found.len(),
+        found.join("\n")
+    );
+}
