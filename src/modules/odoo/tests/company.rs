@@ -293,3 +293,57 @@ async fn a_dry_run_is_loaded_only_in_the_company_it_was_made_in() -> Result<()> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_number_is_free_in_a_company_that_does_not_hold_it() -> Result<()> {
+    let world = World::new().await?;
+    let the = world.owner_in("the").await?;
+    let sample = std::fs::read_to_string(fixture("invoices.csv")).expect("the sample invoices");
+    let load = async |ctx: &Ctx, invoices: String| -> Result<Value> {
+        let invoices = invoices.into_bytes();
+        Ok(json!({
+            "files": [
+                {"role": "partners", "file": world.attach(ctx, "partners.csv").await?},
+                {"role": "products", "file": world.attach(ctx, "products.csv").await?},
+                {"role": "invoices", "file": world.hold(ctx, "invoices.csv", invoices, "text/csv").await?},
+            ]
+        }))
+    };
+    let body = load(&the, sample.clone()).await?;
+    world
+        .registry
+        .call(&the, "odoo.preview", body.clone())
+        .await?;
+    let report = world.registry.call(&the, "odoo.commit", body).await?;
+    assert_eq!(row(&report, "invoices", "invoice_1")["outcome"], "created");
+
+    // INV/2024/0001 again, under another External ID.
+    let other = sample.replace("invoice_1,", "invoice_9,");
+    let body = load(&the, other.clone()).await?;
+    let preview = world.registry.call(&the, "odoo.preview", body).await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_9")["outcome"],
+        "would refuse",
+        "{preview}"
+    );
+    assert_eq!(
+        row(&preview, "invoices", "invoice_9")["code"],
+        "invoice.number_taken"
+    );
+
+    let south = world.owner_in("south").await?;
+    let body = load(&south, other).await?;
+    let preview = world
+        .registry
+        .call(&south, "odoo.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_9")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let report = world.registry.call(&south, "odoo.commit", body).await?;
+    assert_eq!(row(&report, "invoices", "invoice_9")["outcome"], "created");
+    assert_eq!(companies(&world.handle, "invoice").await?, ["south", "the"]);
+    Ok(())
+}

@@ -3,26 +3,27 @@
 //! A posted customer invoice with a residual becomes an issued invoice whose
 //! number is the one Odoo showed. A credit note is refused. A vendor bill is
 //! skipped. A residual of zero is settled and skipped. Drafts and cancelled
-//! invoices are refused. Nothing is written here.
+//! invoices are refused, and so is whatever the invoice module would refuse to
+//! write. Nothing is written here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
 
 use xlarge_module_currency::published::offered;
+use xlarge_module_invoice::published::{BroughtInvoice, BroughtLine, check_brought};
 use xlarge_module_products::published::by_id as product_by_id;
 use xlarge_module_products::published::by_sku;
 use xlarge_module_tax::published::for_sale_at;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
-use xlarge_platform::formula;
-use xlarge_platform::money::Rounding;
 
 use crate::plan::{self, InvoiceDraft, InvoiceLineDraft, InvoiceName, Part};
 use crate::sheet::Table;
 
 pub async fn plan(
-    handle: &Handle,
+    ctx: &Ctx,
     table: &Table,
     file: &str,
     partners: &BTreeSet<String>,
@@ -115,7 +116,7 @@ pub async fn plan(
             }
             _ => {
                 if let Some(doc) = current.take() {
-                    finish(handle, file, doc, partners, skus, base, &mut part).await?;
+                    finish(ctx, file, doc, partners, skus, base, &mut part).await?;
                 }
                 if id.is_empty() {
                     part.rows.push(plan::done(
@@ -159,7 +160,7 @@ pub async fn plan(
         }
     }
     if let Some(doc) = current {
-        finish(handle, file, doc, partners, skus, base, &mut part).await?;
+        finish(ctx, file, doc, partners, skus, base, &mut part).await?;
     }
     Ok(part)
 }
@@ -237,7 +238,7 @@ fn agrees(kept: &str, cell: &str) -> bool {
 }
 
 async fn finish(
-    handle: &Handle,
+    ctx: &Ctx,
     file: &str,
     doc: Doc,
     partners: &BTreeSet<String>,
@@ -245,6 +246,7 @@ async fn finish(
     base: &str,
     part: &mut Part,
 ) -> Result<()> {
+    let handle = ctx.handle();
     let kind = match plan::fold_letters(&doc.kind).as_str() {
         "outinvoice" | "customerinvoice" => "sale",
         "outrefund" | "creditnote" | "customercreditnote" => "credit",
@@ -351,12 +353,7 @@ async fn finish(
         refuse_invoice(part, file, &doc, "currency", "invoice.needs_a_rate");
         return Ok(());
     }
-    let places = xlarge_module_currency::published::by_code(handle, &currency)
-        .await?
-        .and_then(|found| u32::try_from(found.places).ok())
-        .unwrap_or(2);
     let mut lines = Vec::new();
-    let mut gross = Decimal::ZERO;
     let mut rate_text: Option<String> = None;
     let mut rates_differ = false;
     let mut listed_withholding = false;
@@ -425,7 +422,6 @@ async fn finish(
         line_mark.push('|');
         line_mark.push_str(&percent.normalize().to_string());
         line_mark.push(';');
-        gross += line_gross(qty, price, percent, places)?;
         lines.push(InvoiceLineDraft {
             sku,
             description,
@@ -433,10 +429,6 @@ async fn finish(
             unit_price: price,
             vat_code: rate.code,
         });
-    }
-    if !same_money(gross, total, places) {
-        refuse_invoice(part, file, &doc, "total", "odoo.total_disagrees");
-        return Ok(());
     }
     let paid = total - residual;
     let total_text = total.normalize().to_string();
@@ -468,7 +460,7 @@ async fn finish(
             return Ok(());
         }
         None => {
-            part.invoices.push(InvoiceDraft {
+            let draft = InvoiceDraft {
                 external_id: doc.id.clone(),
                 partner: doc.partner.clone(),
                 number: doc.number.clone(),
@@ -479,7 +471,24 @@ async fn finish(
                 paid,
                 lines,
                 fingerprint: mark,
-            });
+            };
+            if part.invoice_numbers.contains(&draft.number) {
+                refuse_invoice(part, file, &doc, "number", "odoo.number_twice");
+                return Ok(());
+            }
+            // The write's own check, so nothing is counted here that it would
+            // refuse. A partner this load would create has no id yet.
+            let partner = plan::linked(handle, "partner", &draft.partner).await?;
+            if let Err(err) = check_brought(ctx, &draft.brought(partner)).await {
+                if err.status >= 500 {
+                    return Err(err);
+                }
+                let field = err.field.unwrap_or_default();
+                refuse_invoice(part, file, &doc, &field, &err.code);
+                return Ok(());
+            }
+            part.invoice_numbers.insert(draft.number.clone());
+            part.invoices.push(draft);
             plan::done("invoices", file, doc.at, &doc.id, plan::CREATE, None, None)
         }
     };
@@ -501,6 +510,33 @@ async fn finish(
     }
     part.rows.push(row);
     Ok(())
+}
+
+impl InvoiceDraft {
+    /// The invoice as the invoice module takes it. The dry run checks this and
+    /// the commit writes it.
+    pub fn brought(&self, partner: Option<String>) -> BroughtInvoice {
+        BroughtInvoice {
+            partner,
+            number: self.number.clone(),
+            currency: self.currency.clone(),
+            written_on: self.written_on.clone(),
+            due_on: self.due_on.clone(),
+            total: self.total,
+            paid: self.paid,
+            lines: self
+                .lines
+                .iter()
+                .map(|line| BroughtLine {
+                    sku: line.sku.clone(),
+                    description: line.description.clone(),
+                    qty: line.qty,
+                    unit_price: line.unit_price,
+                    vat_code: line.vat_code.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 fn refuse_invoice(part: &mut Part, file: &str, doc: &Doc, field: &str, code: &str) {
@@ -541,28 +577,6 @@ fn iso(text: &str) -> bool {
             .iter()
             .all(|part| part.chars().all(|c| c.is_ascii_digit()))
         && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
-}
-
-fn same_money(left: Decimal, right: Decimal, places: u32) -> bool {
-    let mut left = left;
-    let mut right = right;
-    left.rescale(places);
-    right.rescale(places);
-    left == right
-}
-
-fn line_gross(qty: Decimal, price: Decimal, rate: Decimal, places: u32) -> Result<Decimal> {
-    // The same rounding a sale line uses at a zero discount: net, then VAT,
-    // each half up at the currency's places.
-    let hundred = Decimal::ONE_HUNDRED;
-    let mut net = Rounding::HalfUp.apply(formula::multiply(qty, price)?, places);
-    let mut vat = Rounding::HalfUp.apply(
-        formula::divide(formula::multiply(net, rate)?, hundred)?,
-        places,
-    );
-    net.rescale(places);
-    vat.rescale(places);
-    Ok(net + vat)
 }
 
 enum Resolved {

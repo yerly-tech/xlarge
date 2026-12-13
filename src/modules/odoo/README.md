@@ -14,8 +14,11 @@ products, accounts and open customer invoices that dry run accepted,
 stores a PDF with the invoice it names, and posts one opening entry on
 the day the owner types. A second load of the same files leaves them
 and does not post the entry again. A credit note is refused. A vendor
-bill is skipped. The screen attaches those files, takes the opening
-day, and calls the same dry run and the same commit.
+bill is skipped. Each invoice is asked of the invoice module's
+`check_brought`, the check its write makes: the shape of its number, the
+number free in the company, no payment dated after today, and the total
+under the workspace's tax policy. The screen attaches those files, takes
+the opening day, and calls the same dry run and the same commit.
 
 | | |
 |---|---|

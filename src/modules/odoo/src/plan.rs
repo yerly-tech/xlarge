@@ -168,6 +168,8 @@ pub struct Part {
     pub products: Vec<ProductDraft>,
     pub accounts: Vec<AccountDraft>,
     pub invoices: Vec<InvoiceDraft>,
+    /// The numbers of those invoices, each taken once in a file.
+    pub invoice_numbers: BTreeSet<String>,
     pub pdfs: Vec<PdfDraft>,
     /// External id to SKU, for a product this file would create or leave.
     pub skus: BTreeMap<String, String>,

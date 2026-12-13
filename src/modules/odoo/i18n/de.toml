@@ -39,7 +39,7 @@
 "odoo.missing_partner" = "Dieser Partner ist in dieser Ladung nicht dabei."
 "odoo.missing_product" = "Dieses Produkt ist in dieser Ladung nicht dabei."
 "odoo.negative" = "Ein negativer Betrag wird abgelehnt."
-"odoo.total_disagrees" = "Die Positionen ergeben nicht die Rechnungssumme."
+"odoo.number_twice" = "Eine andere Rechnung in dieser Datei trägt diese Nummer bereits."
 "odoo.unknown_tax" = "Diesen Verkaufssatz gibt es hier nicht."
 "odoo.residual_above_total" = "Der offene Betrag ist höher als die Rechnungssumme."
 "odoo.line_without_invoice" = "Diese Zeile nennt keine Rechnung."

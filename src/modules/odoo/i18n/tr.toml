@@ -39,7 +39,7 @@
 "odoo.missing_partner" = "Bu cari bu yüklemede yok."
 "odoo.missing_product" = "Bu ürün bu yüklemede yok."
 "odoo.negative" = "Eksi bir tutar reddedilir."
-"odoo.total_disagrees" = "Satırlar fatura toplamını vermiyor."
+"odoo.number_twice" = "Bu dosyadaki başka bir fatura bu numarayı zaten taşıyor."
 "odoo.unknown_tax" = "Bu satış oranı burada yok."
 "odoo.residual_above_total" = "Açık tutar fatura toplamından büyük."
 "odoo.line_without_invoice" = "Bu satır bir fatura adlandırmaz."
