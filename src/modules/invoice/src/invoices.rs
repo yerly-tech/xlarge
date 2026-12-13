@@ -2,10 +2,10 @@
 //!
 //! A draft, written by hand or once from a confirmed sales order, with the
 //! customer as they are on that day (docs/invariants.md 385) and a due day from
-//! its payment terms (394). Issued, it takes its profile — e-Fatura for a
-//! customer marked as an e-invoice user, export for one abroad, e-Archive for
-//! anybody else — and its number from that profile's gapless yearly series:
-//! three letters, the year and nine digits (386–389). An invoice in another
+//! its payment terms (394), counted again from the issue day when it is issued
+//! (411). Issued, it takes its profile — e-Fatura for a customer marked as an
+//! e-invoice user, export for one abroad, e-Archive for anybody else — and its
+//! number from that profile's gapless yearly series: three letters, the year and nine digits (386–389). An invoice in another
 //! currency keeps the Central Bank's buying rate of its issue day, typed in
 //! until spec 023 fetches it, with its kind and its day (the Yerly Tech
 //! session). Issued, it changes no more; it may be cancelled before it is
@@ -102,7 +102,7 @@ pub(crate) async fn places_of(handle: &Handle, currency: &str) -> Result<u32> {
         .unwrap_or(2))
 }
 
-fn day_after(day: &str, days: i64) -> Result<String> {
+pub(crate) fn day_after(day: &str, days: i64) -> Result<String> {
     let start = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
         .map_err(|_| AppError::internal("invoice.bad_day"))?;
     Ok((start + chrono::Duration::days(days))

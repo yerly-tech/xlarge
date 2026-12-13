@@ -101,6 +101,8 @@ pub async fn mirror_if_company(handle: &Handle, invoice_id: &str, today: &str) -
         .await?
         .ok_or_else(|| AppError::new("invoice.company_has_no_partner"))?;
     let lines = lines_of(handle, invoice_id).await?;
+    // The day the issued invoice will be due, not the draft's.
+    let due_on = crate::invoices::day_after(today, found.payment_days)?;
     bills
         .mirror(
             handle,
@@ -110,7 +112,7 @@ pub async fn mirror_if_company(handle: &Handle, invoice_id: &str, today: &str) -
                 company: buyer,
                 currency: found.currency,
                 issued_on: today.to_string(),
-                due_on: found.due_on,
+                due_on,
                 lines,
             },
         )

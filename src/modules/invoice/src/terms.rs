@@ -2,10 +2,11 @@
 //! discount (2/10 net 30 is 2 percent within 10 days), and installments of a
 //! percentage due after a number of days. Applying it to a draft copies that
 //! onto the invoice. The due day is the latest installment, counted from the
-//! day the invoice was written. Amounts are worked out when the invoice is
-//! read, in whole minor units of its currency (kuruş for the lira). Every
-//! installment but the latest is the percentage, rounded down; the latest
-//! takes whatever is left, so the installments add up to the invoice.
+//! day a draft was written and, once issued, from the issue day. Amounts are
+//! worked out when the invoice is read, in whole minor units of its currency
+//! (kuruş for the lira). Every installment but the latest is the percentage,
+//! rounded down; the latest takes whatever is left, so the installments add up
+//! to the invoice.
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -202,8 +203,12 @@ pub async fn schedule_of(
         return Ok(None);
     }
     let places = u32::try_from(row.places).unwrap_or(2);
+    // The day the terms count from is the stored due day less its days: the
+    // day a draft was written, the day an invoice was issued. An invoice
+    // issued before issuing moved the due day keeps the days it printed.
+    let anchor = invoices::day_after(&row.due_on, -row.payment_days)?;
     let mut schedule = compute(
-        &row.written_on,
+        &anchor,
         total,
         places,
         &lines,
