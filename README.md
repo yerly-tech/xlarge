@@ -200,6 +200,7 @@ Yerly XL is built on the work of these projects. Thank you.
 
 - [SurrealDB](https://surrealdb.com): the database.
 - [Solid](https://www.solidjs.com): the web interface.
+- [A2UI](https://a2ui.org): the open protocol every screen travels in, between the server and each client.
 - [Rust](https://www.rust-lang.org), [Tokio](https://tokio.rs) and [axum](https://github.com/tokio-rs/axum): the server.
 - [Typst](https://typst.app): invoices, reports and every printed document.
 - [Ratatui](https://ratatui.rs/): the `xlarge` installer's screen.

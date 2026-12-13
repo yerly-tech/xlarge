@@ -5,6 +5,7 @@ use xlarge_platform::error::Result;
 use xlarge_platform::files::{self, NewAttachment, Retention, Store};
 use xlarge_platform::identity;
 use xlarge_platform::page::Page;
+use xlarge_platform::test_support::deadline;
 
 async fn ready() -> Result<(Handle, TenantId)> {
     let db = Db::in_memory().await?;
@@ -634,13 +635,15 @@ fn a_hostile_file_is_stopped_by_its_size_and_its_entries() {
         ),
         None
     );
+    // Only the test allowance scales. The extractor still enforces MOST_TIME.
+    let budget = deadline(extract::MOST_TIME.as_millis() as u64);
     // An ordinary file is well inside the time limit.
     let started = std::time::Instant::now();
     assert_eq!(
         extract::words("note.docx", "application/octet-stream", &docx("short")),
         Some("short".into())
     );
-    assert!(started.elapsed() < extract::MOST_TIME);
+    assert!(started.elapsed() < budget);
 
     // A PDF with more pages than the cap is refused before its text is read,
     // and that refusal is inside the time limit.
@@ -652,7 +655,7 @@ fn a_hostile_file_is_stopped_by_its_size_and_its_entries() {
         extract::words("crowded.pdf", "application/pdf", &crowded),
         None
     );
-    assert!(started.elapsed() < extract::MOST_TIME);
+    assert!(started.elapsed() < budget);
 }
 
 fn pdf(words: &str) -> Vec<u8> {

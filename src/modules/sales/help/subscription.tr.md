@@ -18,6 +18,7 @@ Abonelik, bir müşterinin bir ürünü belirli bir fiyattan her ay ya da her y�
 
 ## Bilmeniz gerekenler
 - Günü gelen dönemler saatte bir kontrol edilir ve siparişleri taslak olarak yazılır. Fiyatı ve KDV'yi kontrol edip siparişi siz onaylarsınız.
+- Bir aboneliğin siparişi yazılamazsa, örneğin KDV oranı kaldırıldıysa, o abonelik atlanır ve diğerleri yazılmaya devam eder. Atlanan abonelik her saat yeniden denenir; neden giderilince siparişi yazılır.
 - Her dönem için yalnızca bir sipariş yazılır; abonelik ekranı yazılan siparişleri dönemleriyle listeler.
 - Abonelik açıkken **Miktar**, **Birim fiyat**, **Her** ve **Not** değerlerinin üzerine tıklayarak değiştirebilirsiniz.
 - İptal edilen abonelik artık değişmez ve sipariş yazmaz; gerekirse yenisini başlatın.

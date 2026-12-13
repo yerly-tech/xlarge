@@ -697,6 +697,32 @@ async fn old_portal_links_migrate_to_the_issuing_members_company() -> Result<()>
     Ok(())
 }
 
+/// Put the table back the way a workspace from before links had a company has
+/// it: no company, no live key, and the module asking to be applied again.
+async fn before_links_had_a_company(handle: &Handle) -> Result<()> {
+    run(
+        handle,
+        "REMOVE INDEX IF EXISTS portal_link_one_live ON portal_link;
+         REMOVE INDEX IF EXISTS portal_link_partner ON portal_link;
+         REMOVE FIELD IF EXISTS live_key ON portal_link;
+         REMOVE FIELD IF EXISTS company ON portal_link;
+         DELETE type::record('_default_filled', ['portal_link', 'company']);
+         UPDATE _schema_version:customer_portal SET fingerprint = NONE;",
+    )
+    .await
+}
+
+async fn run(handle: &Handle, statements: &'static str) -> Result<()> {
+    handle
+        .conn()
+        .query(statements)
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 async fn old_links_take_their_company(arrives: Arrives) -> Result<()> {
     let two = two_companies().await?;
     let world = &two.world;
@@ -713,23 +739,7 @@ async fn old_links_take_their_company(arrives: Arrives) -> Result<()> {
     .id;
     identity::add_company_member(&world.handle, "subsidiary", &only_b).await?;
 
-    // Put the table back the way a workspace from before this change has it:
-    // no company, no live key, and the module asking to be applied again.
-    world
-        .handle
-        .conn()
-        .query(
-            "REMOVE INDEX IF EXISTS portal_link_one_live ON portal_link;
-             REMOVE INDEX IF EXISTS portal_link_partner ON portal_link;
-             REMOVE FIELD IF EXISTS live_key ON portal_link;
-             REMOVE FIELD IF EXISTS company ON portal_link;
-             DELETE type::record('_default_filled', ['portal_link', 'company']);
-             UPDATE _schema_version:customer_portal SET fingerprint = NONE;",
-        )
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+    before_links_had_a_company(&world.handle).await?;
 
     let (_, hash_a) = identity::new_link_secret();
     let (_, hash_b) = identity::new_link_secret();
@@ -802,5 +812,185 @@ async fn old_links_take_their_company(arrives: Arrives) -> Result<()> {
         .take(0)
         .map_err(AppError::from)?;
     assert_eq!(again, companies);
+    Ok(())
+}
+
+/// A link from before links had a company, issued by the other company's
+/// manager for our customer, and the session the customer opened with it.
+async fn an_old_link_and_its_session(two: &TwoCompanies) -> Result<(String, String)> {
+    let world = &two.world;
+    before_links_had_a_company(&world.handle).await?;
+    let (secret, hash) = identity::new_link_secret();
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE portal_link:old SET partner = type::record('partner', $partner),
+                 secret_hash = $hash, expires_at = time::now() + 90d,
+                 issued_by = (SELECT VALUE id FROM app_user WHERE email = 'other@example.com')[0]",
+        )
+        .bind(("partner", world.ours.0.clone()))
+        .bind(("hash", hash))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let token = opened(world, &secret).await?;
+    assert!(
+        admits(world, &token).await,
+        "the session is open before the upgrade"
+    );
+    Ok((secret, token))
+}
+
+/// The token a customer's browser is given for this link.
+async fn opened(world: &World, secret: &str) -> Result<String> {
+    let opened = actions::open(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "link": secret })).expect("a link"),
+    )
+    .await?;
+    Ok(opened.session["token"]
+        .as_str()
+        .expect("a session")
+        .to_string())
+}
+
+/// Whether this token still opens the workspace.
+async fn admits(world: &World, token: &str) -> bool {
+    Ctx::open(&world.db, &Store::in_memory(), "acme", token)
+        .await
+        .is_ok()
+}
+
+/// The upgrade stopped by the failure a test put in its way, and nothing else.
+async fn the_upgrade_stops(world: &World) {
+    let stopped = xlarge_module_customer_portal::migrate(&world.handle)
+        .await
+        .expect_err("the upgrade went through a write that was refused");
+    assert_eq!(stopped.code, "test.the_disk_is_full");
+}
+
+async fn company_of_the_old_link(handle: &Handle) -> Result<Option<String>> {
+    handle
+        .conn()
+        .query(
+            "LET $company = portal_link:old.company;
+             RETURN IF $company = NONE THEN NONE ELSE record::id($company) END;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(1)
+        .map_err(AppError::from)
+}
+
+/// The sessions could not be ended: the next start ends them. A start after
+/// that, a later version of the schema included, signs nobody out.
+#[tokio::test]
+async fn an_upgrade_that_could_not_end_the_sessions_ends_them_at_the_next_start() -> Result<()> {
+    let two = two_companies().await?;
+    let world = &two.world;
+    let (secret, token) = an_old_link_and_its_session(&two).await?;
+    run(
+        &world.handle,
+        r#"DEFINE EVENT a_full_disk ON TABLE session WHEN $event = "UPDATE"
+           THEN { THROW '{"code":"test.the_disk_is_full"}' }"#,
+    )
+    .await?;
+    the_upgrade_stops(world).await;
+    run(&world.handle, "REMOVE EVENT a_full_disk ON TABLE session").await?;
+
+    xlarge_module_customer_portal::migrate(&world.handle).await?;
+    assert!(
+        !admits(world, &token).await,
+        "a session opened before the upgrade outlived it"
+    );
+    assert_eq!(
+        company_of_the_old_link(&world.handle).await?.as_deref(),
+        Some("subsidiary")
+    );
+
+    let after = opened(world, &secret).await?;
+    run(
+        &world.handle,
+        "UPDATE _schema_version:customer_portal SET fingerprint = NONE",
+    )
+    .await?;
+    xlarge_module_customer_portal::migrate(&world.handle).await?;
+    assert!(
+        admits(world, &after).await,
+        "a later version signed a customer out"
+    );
+    Ok(())
+}
+
+/// The links could not be given a company, and the schema was recorded as
+/// applied meanwhile: the next start still gives them one, so the company
+/// that issued a link can withdraw it, and ends the sessions.
+#[tokio::test]
+async fn an_upgrade_that_could_not_place_the_links_places_them_at_the_next_start() -> Result<()> {
+    let two = two_companies().await?;
+    let world = &two.world;
+    let (secret, token) = an_old_link_and_its_session(&two).await?;
+    run(
+        &world.handle,
+        r#"DEFINE EVENT a_full_disk ON TABLE portal_link WHEN $event = "UPDATE"
+           THEN { THROW '{"code":"test.the_disk_is_full"}' }"#,
+    )
+    .await?;
+    // An index is built behind the server, and the schema is recorded by the
+    // first start that finds it built.
+    let until = tokio::time::Instant::now() + xlarge_platform::db::TEST_BUDGET;
+    // bounded: the assert below fails once TEST_BUDGET has passed
+    loop {
+        the_upgrade_stops(world).await;
+        let recorded: Option<bool> = world
+            .handle
+            .conn()
+            .query("RETURN _schema_version:customer_portal.fingerprint != NONE")
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        if recorded == Some(true) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the schema was never recorded as applied"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    run(
+        &world.handle,
+        "REMOVE EVENT a_full_disk ON TABLE portal_link",
+    )
+    .await?;
+
+    xlarge_module_customer_portal::migrate(&world.handle).await?;
+    assert_eq!(
+        company_of_the_old_link(&world.handle).await?.as_deref(),
+        Some("subsidiary"),
+        "the link has no company, or not its issuer's"
+    );
+    assert!(
+        !admits(world, &token).await,
+        "a session opened before the upgrade outlived it"
+    );
+
+    let withdrawn = actions::withdraw(
+        two.other.handle(),
+        serde_json::from_value(serde_json::json!({ "partner": world.ours.0 })).expect("a partner"),
+    )
+    .await?;
+    assert!(
+        withdrawn.is_some(),
+        "the company that issued the link cannot withdraw it"
+    );
+    let dead = opened(world, &secret).await;
+    assert_eq!(
+        dead.err().map(|err| err.code),
+        Some("customer_portal.no_such_link".to_string())
+    );
     Ok(())
 }

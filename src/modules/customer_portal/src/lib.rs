@@ -144,6 +144,10 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// company takes that company, and every other row takes `company:the`. An
 /// open portal session is ended, because it was opened before a link named a
 /// company and cannot be given the right scope.
+///
+/// Whether that is left to do is asked of the links at every start, not of
+/// `applied`: the schema is recorded before the pass runs, so a pass that
+/// failed was otherwise never run again.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
     // A link's company is `give_old_links_a_company`'s to write, from who
@@ -157,17 +161,18 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
         &[("portal_link", "company")],
     )
     .await?;
-    // Sessions end only when a link had no company: a later version (7, the
-    // sign-up's tables) does not sign every customer out.
-    if applied && give_old_links_a_company(handle).await? {
-        identity::end_all_portal_sessions(handle).await?;
-    }
+    give_old_links_a_company(handle).await?;
     Ok(applied)
 }
 
-/// The company each link written before version 6 belongs to. Whether any
-/// link had none.
-async fn give_old_links_a_company(handle: &Handle) -> Result<bool> {
+/// The company each link written before version 6 belongs to, once every open
+/// portal session is ended.
+///
+/// The sessions go first. A failure there or in the links then leaves a link
+/// with no company, which is what the next start looks for, and it does both
+/// again. With no such link nobody is signed out: a later version (7, the
+/// sign-up's tables) ends no session.
+async fn give_old_links_a_company(handle: &Handle) -> Result<()> {
     let mut response = handle
         .conn()
         .query(
@@ -178,7 +183,10 @@ async fn give_old_links_a_company(handle: &Handle) -> Result<bool> {
         .await
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
-    let had_none = !rows.is_empty();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    identity::end_all_portal_sessions(handle).await?;
     for row in rows {
         let id = row["id"].as_str().unwrap_or_default().to_string();
         let company = match row["issued_by"].as_str().filter(|user| !user.is_empty()) {
@@ -215,7 +223,7 @@ async fn give_old_links_a_company(handle: &Handle) -> Result<bool> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    Ok(had_none)
+    Ok(())
 }
 
 /// Apply what this module adds to other modules' tables.

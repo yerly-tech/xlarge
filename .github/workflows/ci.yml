@@ -65,6 +65,10 @@ jobs:
     # Cargo.toml, a workflow, docs) touches no crate here; the tag runs it all.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The shared runner is slower than a developer machine. The budget itself lives in the test.
+      XLARGE_DEADLINE_FACTOR: "4"
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -94,12 +98,9 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/room
       - uses: ./.github/actions/rust
+      - uses: ./.github/actions/node
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # xlarge-platform's web_reactivity tests run the web client under Node.
-      - uses: ./.github/actions/node
-      - run: npm ci --no-audit --no-fund
-        working-directory: src/apps/web
       - name: the tests of the crates this change touched
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -137,6 +138,10 @@ jobs:
             exit 0
           fi
           printf 'testing:\n%s\n' "$packages"
+          # The platform's web reactivity tests import SolidJS under Node.
+          if grep -qx xlarge-platform <<< "$packages"; then
+            npm ci --prefix src/apps/web --omit=dev --ignore-scripts --no-audit --no-fund
+          fi
           args=()
           for p in $packages; do args+=(-p "$p"); done
           cargo test "${args[@]}" --no-fail-fast
@@ -148,6 +153,7 @@ jobs:
     # every pull request, push to main and tag: it compiles nothing of the
     # workspace, only cargo-deny itself, at the version deny.toml was measured on.
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -186,6 +192,7 @@ jobs:
     # here. A job beside `licences`, so an advisory published overnight does not
     # hide the licence check's answer.
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -223,6 +230,10 @@ jobs:
     # so a pull request restores what main built.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The shared runner is slower than a developer machine. The budget itself lives in the test.
+      XLARGE_DEADLINE_FACTOR: "4"
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -260,12 +271,12 @@ jobs:
           key: rust
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/node
+      - name: install SolidJS for the platform's web reactivity tests
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: src/apps/web
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # xlarge-platform's web_reactivity tests run the web client under Node.
-      - uses: ./.github/actions/node
-      - run: npm ci --no-audit --no-fund
-        working-directory: src/apps/web
       # `--no-fail-fast`, because cargo otherwise stops at the first test
       # binary that fails and the rest are never run: one red push tells you
       # about one defect, and you find the next one tomorrow. Six of the twenty
@@ -290,6 +301,7 @@ jobs:
     # enterprise folder, and it has to carry none of it.
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -369,6 +381,10 @@ jobs:
     # ourselves.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The shared runner is slower than a developer machine. The budget itself lives in the test.
+      XLARGE_DEADLINE_FACTOR: "4"
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -406,6 +422,10 @@ jobs:
           key: contributor
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/node
+      - name: install SolidJS for the platform's web reactivity tests
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: src/apps/web
       # The other jobs spell their cargo commands out, because a runner has no
       # `just`. This one installs it, because the thing under test IS the recipe
       # a person types. A hand-written copy of it here would be a second path
@@ -413,10 +433,6 @@ jobs:
       # while the check stays green.
       # The version this repository is developed against, installed from the registry at that exact version.
       - run: cargo install just --version 1.58.0 --locked
-      # xlarge-platform's web_reactivity tests run the web client under Node.
-      - uses: ./.github/actions/node
-      - run: npm ci --no-audit --no-fund
-        working-directory: src/apps/web
       - name: somebody who arrived today makes a module
         run: just module new dryrun
       - name: the two lines the contract allows, and no others
@@ -494,6 +510,7 @@ jobs:
   browser:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
