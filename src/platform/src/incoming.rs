@@ -232,7 +232,8 @@ pub struct Fetched {
     pub landed: i64,
     pub skipped: i64,
     pub unmatched: i64,
-    /// Not read this time, past the read's limits: the next read takes them.
+    /// Not landed this time: past the read's limits, or to an app that is
+    /// closed to this workspace. A later read takes them.
     pub waiting: i64,
 }
 
@@ -678,6 +679,8 @@ enum One {
     Landed,
     Skipped,
     Unmatched,
+    /// Its app is closed to this workspace: it waits for a later read.
+    Waiting,
 }
 
 async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
@@ -728,6 +731,13 @@ async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
         }
         Err(err) => {
             let _ = release(ctx.handle(), &letter.message_id).await;
+            // One closed app does not stop the letters after this one.
+            if matches!(
+                err.code.as_str(),
+                "entitlement.not_enabled" | "entitlement.read_only"
+            ) {
+                return Ok(One::Waiting);
+            }
             Err(err)
         }
     }
@@ -844,6 +854,7 @@ async fn land_on(
     {
         return landed_as(&alias.target, letter.record.clone());
     }
+    may_land(ctx, &alias.target)?;
     let (id, about, kept) = match alias.target.as_str() {
         "channel" => {
             let id = reply_on(ctx, alias.record.as_deref().unwrap_or(""), letter).await?;
@@ -924,6 +935,45 @@ async fn already_among(handle: &Handle, ids: Vec<String>) -> Result<HashSet<Stri
         .map_err(AppError::from)?;
     let rows: Vec<String> = found.take(0).map_err(AppError::from)?;
     Ok(rows.into_iter().collect())
+}
+
+#[derive(Debug, SurrealValue)]
+struct WaitingRow {
+    message_id: String,
+    alias: String,
+}
+
+/// The ids among these that an earlier read gave back because their app is
+/// closed, and whose alias still names a closed app. They are not fetched
+/// again: they are the oldest letters, and would take every night's limit
+/// before the letters after them.
+async fn waiting_for_an_app(ctx: &Ctx, ids: Vec<String>) -> Result<HashSet<String>> {
+    let closed: Vec<String> = aliases(ctx.handle())
+        .await?
+        .into_iter()
+        .filter(|alias| may_land(ctx, &alias.target).is_err())
+        .map(|alias| alias.local)
+        .collect();
+    if ids.is_empty() || closed.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut found = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT message_id, alias FROM mail_fetched
+             WHERE message_id IN $ids AND done = false AND landed = NONE
+                 AND claimed_at = NONE AND alias != NONE",
+        )
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<WaitingRow> = found.take(0).map_err(AppError::from)?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| closed.contains(&row.alias))
+        .map(|row| row.message_id)
+        .collect())
 }
 
 fn letter_of(message: &mail_parser::Message<'_>, message_id: String, bytes: &[u8]) -> Arrived {
@@ -1525,11 +1575,17 @@ where
             listed.iter().map(|one| one.key.clone()).collect(),
         )
         .await?;
+        let closed =
+            waiting_for_an_app(ctx, listed.iter().map(|one| one.key.clone()).collect()).await?;
         let (mut bodies, mut taken) = (0_usize, 0_usize);
         let mut rest = listed.into_iter();
         while let Some(one) = rest.next() {
             if known.contains(&one.key) {
                 fetched.skipped += 1;
+                continue;
+            }
+            if closed.contains(&one.key) {
+                fetched.waiting += 1;
                 continue;
             }
             let size = one.size.map_or(limits.largest, |size| {
@@ -1576,6 +1632,7 @@ where
                 One::Landed => fetched.landed += 1,
                 One::Skipped => fetched.skipped += 1,
                 One::Unmatched => fetched.unmatched += 1,
+                One::Waiting => fetched.waiting += 1,
             }
         }
     }
@@ -1832,6 +1889,9 @@ mod claim {
         )
         .await
         .expect("tenant");
+        crate::entitlement::grant(&db, "acme", "crm", None, None)
+            .await
+            .expect("crm");
         let handle = db
             .tenant(&TenantId::parse("acme").expect("id"))
             .await

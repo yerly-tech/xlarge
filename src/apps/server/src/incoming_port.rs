@@ -610,4 +610,117 @@ mod tests {
         assert_eq!(landed["target"], "ticket", "{landed}");
         assert_eq!(rows(&server, "ticket").await, 1);
     }
+
+    /// Speaks just enough IMAP to list these letters and hand them over, for
+    /// as many connections as the test opens.
+    async fn a_mailbox(letters: Vec<String>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let letters = letters.clone();
+                tokio::spawn(async move { speak(socket, &letters).await });
+            }
+        });
+        port
+    }
+
+    async fn speak(socket: tokio::net::TcpStream, letters: &[String]) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let _ = write.write_all(b"* OK IMAP4rev1 Service Ready\r\n").await;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let mut words = line.split_whitespace();
+            let tag = words.next().unwrap_or("A").to_string();
+            let command = words.next().unwrap_or("").to_ascii_uppercase();
+            let mut answer = String::new();
+            if command == "SELECT" {
+                answer.push_str(&format!("* {} EXISTS\r\n", letters.len()));
+            } else if command == "FETCH" {
+                let set = words.next().unwrap_or("1");
+                let (first, last) = set.split_once(':').unwrap_or((set, set));
+                let first: usize = first.parse().expect("a number");
+                let last: usize = last.parse().expect("a number");
+                for number in first..=last {
+                    let letter = &letters[number - 1];
+                    if line.contains("RFC822.SIZE") {
+                        let header = letter
+                            .lines()
+                            .find(|line| line.starts_with("Message-ID:"))
+                            .expect("an id");
+                        answer.push_str(&format!(
+                            "* {number} FETCH (RFC822.SIZE {} INTERNALDATE \"14-Nov-2026 08:00:00 +0000\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{header}\r\n\r\n)\r\n",
+                            letter.len(),
+                            header.len() + 4
+                        ));
+                    } else {
+                        answer.push_str(&format!(
+                            "* {number} FETCH (BODY[] {{{}}}\r\n{letter})\r\n",
+                            letter.len()
+                        ));
+                    }
+                }
+            }
+            answer.push_str(&format!("{tag} OK {command} completed\r\n"));
+            let _ = write.write_all(answer.as_bytes()).await;
+        }
+    }
+
+    fn mailed(to: &str, id: &str) -> String {
+        format!(
+            "From: Ada <ada@example.com>\r\nTo: {to}@acme.test\r\nSubject: A press\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease call.\r\n"
+        )
+    }
+
+    /// The night's read goes past a letter whose app is closed: the letter
+    /// after it lands, and the first one waits until its app is open.
+    #[tokio::test]
+    async fn a_mailbox_read_goes_past_a_letter_to_a_closed_app() {
+        let server = ready().await;
+        let token = server.owner().await;
+        alias(&server, &token, "sales", "lead").await;
+        alias(&server, &token, "help", "ticket").await;
+        let port = a_mailbox(vec![
+            mailed("sales", "night-1@example.com"),
+            mailed("help", "night-2@example.com"),
+        ])
+        .await;
+        xlarge_platform::incoming::allow_inside(&format!("127.0.0.1:{port}")).expect("allowed");
+        done(
+            &server,
+            &token,
+            "mail.set_box",
+            serde_json::json!({
+                "host": "127.0.0.1", "port": port, "security": "none",
+                "account": "inbox@acme.test", "password": "a mailbox password",
+                "folder": "INBOX",
+            }),
+        )
+        .await;
+        close(&server, "crm").await;
+
+        for night in 1..=2 {
+            let fetched = done(&server, &token, "mail.fetch", serde_json::json!({})).await;
+            assert_eq!(fetched["waiting"], 1, "night {night}: {fetched}");
+            assert_eq!(fetched["landed"], i32::from(night == 1), "{fetched}");
+            assert_eq!(fetched["skipped"], i32::from(night == 2), "{fetched}");
+            assert_eq!(
+                rows(&server, "crm_lead").await,
+                0,
+                "a closed app was written"
+            );
+            assert_eq!(rows(&server, "ticket").await, 1);
+            assert!(waits_free(&server, "night-1@example.com").await);
+        }
+
+        open_again(&server, "crm").await;
+        let fetched = done(&server, &token, "mail.fetch", serde_json::json!({})).await;
+        assert_eq!(fetched["landed"], 1, "{fetched}");
+        assert_eq!(fetched["waiting"], 0, "{fetched}");
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+        assert_eq!(rows(&server, "ticket").await, 1);
+    }
 }

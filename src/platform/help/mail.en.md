@@ -21,5 +21,6 @@ Every mail the workspace sends to somebody outside it is listed here, newest fir
 - The same report is never mailed twice to the same address.
 - An address is cleared from this list 90 days after its mail went; erasing the person it is for clears the address and the words at once.
 - Sign-in codes and invitations are not listed here: they go at once.
+- A letter that arrives at an alias whose app is switched off or read-only is not filed: it waits in the mailbox and is filed when the app is open again.
 - A mail belongs to one company: the company of the record it is about, or else the company its sender was working in. A manager of some of the companies sees, corrects and sends only those companies' mail; the owner sees every company's.
 - Each company of the workspace has its own reply address. A manager sets it only for a company they belong to, never for another one; a mail goes with the address of the company it belongs to.
