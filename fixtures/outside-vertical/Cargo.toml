@@ -4,7 +4,7 @@
 # lock, its module crates, and a server binary that adds them to the
 # community server through the declared seams only (docs/module-contract.md,
 # "Building a vertical outside this repository"). A vertical in service pins
-# `xlarge`, `xlarge-platform` and each community module by git at one
+# `xlarge-server`, `xlarge-platform` and each community module by git at one
 # immutable community tag; this fixture writes the pin as a path to the same
 # checkout, so nothing is fetched.
 #
@@ -40,7 +40,7 @@ path = "src/main.rs"
 
 [dependencies]
 apiary-hives = { path = "hives" }
-xlarge = { path = "../../src/apps/server" }
+xlarge = { package = "xlarge-server", path = "../../src/apps/server" }
 xlarge-platform = { path = "../../src/platform" }
 
 [dev-dependencies]

@@ -15,7 +15,6 @@
 //! written. Caddy has no row in that file, so its version is not invented
 //! here: it is whatever pin the release carries, checked the same way.
 
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -34,12 +33,14 @@ use crate::update::{self, ReleaseSource, RollbackPlan, Updated};
 use crate::{Error, transport::stamped};
 
 mod backups;
+#[cfg(any(test, feature = "fake"))]
 mod fake_host;
 mod helpers;
 mod services;
 mod setup;
 mod updates;
 
+#[cfg(any(test, feature = "fake"))]
 pub use fake_host::FakeHost;
 use helpers::*;
 
@@ -297,7 +298,7 @@ fn halt_after(_name: &str) -> bool {
 
 #[cfg(test)]
 thread_local! {
-    static HALT_AFTER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static HALT_AFTER: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]

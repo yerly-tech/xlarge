@@ -11,6 +11,8 @@ pub mod backup;
 pub mod check;
 pub mod docker;
 pub mod doctor;
+// Tests only: the published package leaves the file out.
+#[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod firewall;
 pub mod fleet;
@@ -165,8 +167,8 @@ mod tests {
             "os: [ubuntu-latest, macos-latest, windows-latest]",
             "runs-on: ubuntu-latest",
             "if: runner.os == 'Linux'",
-            "cargo check -p xlarge --bin xlarge-server",
-            "cargo test -p xlarge-harbor --lib --tests --no-fail-fast",
+            "cargo check -p xlarge-server --bin xlarge-server",
+            "cargo test -p xlarge-installer --lib --tests --no-fail-fast",
             "fake host",
             "not the hand walk",
             "self-host-drill.yml",

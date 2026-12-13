@@ -5,17 +5,19 @@ Humans: read CONTRIBUTING.md. This file is the short version for coding agents.
 
 ## 1. Layout
 - Cargo workspace at the root. `src/platform` (crate `xlarge-platform`: registry, schema, i18n, import),
-  `src/door` (`xlarge-door`, the request guard), `src/apps/server` (crate `xlarge`: OAuth, /mcp, the walks
+  `src/door` (`xlarge-door`, the request guard), `src/apps/server` (crate `xlarge-server`, library `xlarge`:
+  OAuth, /mcp, the walks
   `*_walks.rs`, helpers in `walk_helpers.rs`), `src/apps/web` (SolidJS; Playwright tests in `src/apps/web/tests`),
   `src/modules/<name>` (crate `xlarge-module-<name>`: `module.toml`, `src/`, `tests/`), `src/catalog`,
-  `src/harbor`, `src/release`, `src/verticals/*`.
+  `src/harbor` (`xlarge-installer`) and `src/apps/harbor` (`xlarge`), the two crates published on crates.io,
+  `src/release`, `src/verticals/*`.
 - `fixtures/mounted-product` and `fixtures/outside-vertical` are outside the workspace, each with its own Cargo.lock.
 - Recipes: `Justfile` (project) and `stack.just` (Rust and web). `just --list` shows them all.
 
 ## 2. Commands (from the repo root)
 - `just fmt` — apply rustfmt to the workspace and both fixtures (`cargo fmt -p <crate>` formats nothing).
 - `just lint` — clippy `-D warnings` with `--locked` (workspace and both fixtures), rustfmt check, web `tsc`, colour tokens.
-- `just test-lib <crate>` — one crate's lib tests with the stack they need (`just test-lib` = `cargo test -p xlarge --lib`).
+- `just test-lib <crate>` — one crate's lib tests with the stack they need (`just test-lib` = `cargo test -p xlarge-server --lib`).
 - `cargo test -p xlarge-module-<m> --test it` — one module's integration tests.
 - `just test-fast` — whole workspace and fixtures without doctests (the commit hook runs it). `just test` — everything.
 - `just e2e` — browser walks; set `XLARGE_E2E_PORT` to a free port (default 3001). `just screenshots <label>`.
@@ -23,10 +25,10 @@ Humans: read CONTRIBUTING.md. This file is the short version for coding agents.
 - Calling `cargo test` yourself: give it `RUST_MIN_STACK=16777216` (debug walks overflow the default stack).
 
 ## 3. How to work
-- Narrow test while you work (`cargo test -p <crate> <name>`, e.g. `cargo test -p xlarge --lib connector_walks::`),
-  the full gate once at the end. `cargo test -p xlarge --lib` alone takes about 8 minutes on a loaded machine.
+- Narrow test while you work (`cargo test -p <crate> <name>`, e.g. `cargo test -p xlarge-server --lib connector_walks::`),
+  the full gate once at the end. `cargo test -p xlarge-server --lib` alone takes about 8 minutes on a loaded machine.
 - Run long things in the foreground with output to a file, then read the end:
-  `just test-lib xlarge > target/t.log 2>&1; tail -40 target/t.log`. Do not start them in the background and poll.
+  `just test-lib xlarge-server > target/t.log 2>&1; tail -40 target/t.log`. Do not start them in the background and poll.
 - Commit after each working step. The pre-commit hook runs `scripts/check-english-source.sh` and `just test-fast`.
 
 ## 4. Time limits and a busy machine

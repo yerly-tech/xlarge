@@ -94,9 +94,9 @@ jobs:
         if: runner.os == 'Linux'
       - uses: ./.github/actions/rust
       - name: the server compiles on this OS
-        run: cargo check -p xlarge --bin xlarge-server
+        run: cargo check -p xlarge-server --bin xlarge-server
       - name: harbor tests on a fake host
-        run: cargo test -p xlarge-harbor --lib --tests --no-fail-fast
+        run: cargo test -p xlarge-installer --lib --tests --no-fail-fast
 
   compose:
     name: compose (ubuntu only)
@@ -135,4 +135,4 @@ jobs:
       # host. The Compose install, update, rollback and restore on a real
       # Docker is the rest of task 12.
       - name: harbor tests on a fake host, not a stack
-        run: cargo test -p xlarge-harbor --lib --tests --no-fail-fast
+        run: cargo test -p xlarge-installer --lib --tests --no-fail-fast

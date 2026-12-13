@@ -24,7 +24,7 @@ implement them all.
    the error stream and runs the same command, so a script's JSON on the
    standard output is unchanged.
 
-   The Rust package names stay. The server crate is `xlarge`, which the
+   The Rust package names stay (amended 2026-12-13, below). The server crate is `xlarge`, which the
    enterprise build and the signer depend on, and the faces crate is
    `xlharbor`. Two packages in one workspace cannot both be named `xlarge`.
    The bins are what changed.
@@ -106,6 +106,26 @@ The Compose rollback in spec 147, which restored digests and left the new
 data in place, is replaced by decision 4 for the Compose runtime. Native
 uses the same steps once it exists.
 
-The faces crate stays `xlharbor` in Cargo, so `cargo test -p xlharbor` is
-still the faces and `cargo test -p xlarge --bin xlarge-server` is the server.
+`cargo test -p xlarge` is the faces and `cargo test -p xlarge-server` is the
+server (amended 2026-12-13, below).
 The binary a shell runs is `xlarge` or `xlarge-server`.
+
+## Amended 2026-12-13: the package names
+
+`cargo install xlarge` has to give the `xlarge` command, and a name on
+crates.io belongs to the crate that does the work. So the packages are renamed;
+the binaries, the library names and the folders are not:
+
+| Folder | Package | Library | Was |
+|---|---|---|---|
+| `src/apps/harbor` | `xlarge` | `xlharbor` | `xlharbor` |
+| `src/harbor` | `xlarge-installer` | `xlarge_harbor` | `xlarge-harbor` |
+| `src/apps/server` | `xlarge-server` | `xlarge` | `xlarge` |
+
+The first two are published on crates.io, `xlarge-installer` first because
+`xlarge` depends on it. Every other crate stays `publish = false`. A build that
+depends on the server library writes
+`xlarge = { package = "xlarge-server", … }`, and its code does not change.
+The published packages carry no tests, no fake machine and no test signing key:
+those files are behind the `fake` feature, which only this repository's tests
+turn on.

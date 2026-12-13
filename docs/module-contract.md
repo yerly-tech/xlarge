@@ -104,7 +104,9 @@ fetching nothing.
 A vertical (`xlarge-lims` first) is a Cargo workspace of its own: its module
 crates, its kinds, a lock, and a server binary that is the community server
 with its set added (spec 207, "Build, boundary and composition"). It depends on
-`xlarge` (the community server library, `src/apps/server`), `xlarge-platform`,
+`xlarge-server` (the community server, `src/apps/server`; its library is named
+`xlarge`, so a vertical writes `xlarge = { package = "xlarge-server", … }` and
+`xlarge::…` in its code), `xlarge-platform`,
 and the community module crates it composes or its modules depend on; a
 product that mounts modules without being this server also takes
 `xlarge-door` (above). In service each is a git dependency at one immutable

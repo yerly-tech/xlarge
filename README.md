@@ -161,7 +161,7 @@ machine needs room too: a full `just contributor-check` leaves about 100 GB in
 `target/` (114 test binaries of about 500 MB each), so keep 120 GB of disk
 free. For memory, this is what was measured on 2026-12-12, and nothing is
 promised for a machine not named here. The heaviest target is the server crate's
-unit tests (`-p xlarge --lib`, 613 tests in one process). On an Apple-silicon
+unit tests (`-p xlarge-server --lib`, 613 tests in one process). On an Apple-silicon
 laptop with 24 GB they peaked at 7.2 GB with four test threads and 6.4 GB with
 one. On a clean Linux aarch64 virtual machine with 8 GB they went past 7 GB with
 four; with `RUST_TEST_THREADS=1` and a 4 GB swap file they passed, at 6.5 GB.

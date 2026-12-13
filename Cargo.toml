@@ -94,7 +94,8 @@ xlarge-catalog = { path = "src/catalog" }
 xlarge-door = { path = "src/door" }
 xlarge-meaning = { path = "src/meaning" }
 xlarge-scripts = { path = "src/scripts" }
-xlarge-harbor = { path = "src/harbor" }
+# The version beside the path is what `xlarge` asks crates.io for once published.
+xlarge-installer = { path = "src/harbor", version = "0.1.0" }
 # Harbor's terminal UI (spec 147, ADR 0043). Ratatui 0.30 split into a
 # workspace of crates; the main crate re-exports what a screen needs, and the
 # crossterm feature brings the backend in the version named below. Both pinned

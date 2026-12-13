@@ -297,7 +297,7 @@ source = "crates:minisign-verify"
 # it reads are unchanged; edition, licence (MIT) and the zero dependencies are
 # unchanged too. Nothing was edited here: the patch to Cargo.toml is the pin,
 # and the lock moved with cargo update -p minisign-verify. Measured on 0.3.0:
-# xlarge-harbor's 70 tests pass, the pre-hashed fixture in signature.rs among
+# xlarge-installer's 70 tests pass, the pre-hashed fixture in signature.rs among
 # them (a good signature verifies, one changed byte is refused).
 pin = "0.3.0"
 pinned_in = "Cargo.lock"

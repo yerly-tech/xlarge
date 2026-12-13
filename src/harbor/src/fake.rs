@@ -592,7 +592,7 @@ fn read_tree(root: &Path, dir: &Path, into: &mut BTreeMap<String, Vec<u8>>) -> R
     Ok(())
 }
 
-/// A release manifest signed with the test key in `update.rs`'s tests, pinned
+/// A release manifest signed with the test key in `update/test_key.rs`, pinned
 /// here so the command line's and the MCP face's tests check a real Minisign
 /// signature without a signer of their own. `update`'s tests prove the test
 /// key still writes exactly these bytes.

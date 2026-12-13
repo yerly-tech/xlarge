@@ -5,8 +5,8 @@
 //! it with this build. It is not part of `just test-fast`: it compiles an old tree.
 //!
 //! ```text
-//! cargo build -p xlarge --bin xlarge-server
-//! cargo test -p xlarge --test migration_rehearsal -- --ignored --nocapture
+//! cargo build -p xlarge-server --bin xlarge-server
+//! cargo test -p xlarge-server --test migration_rehearsal -- --ignored --nocapture
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1584,7 +1584,7 @@ fn rehearsal_from_e6df71c0() {
     let head = head_binary(&root);
     assert!(
         head.is_file(),
-        "build this tree first: cargo build -p xlarge --bin xlarge-server (looked at {})",
+        "build this tree first: cargo build -p xlarge-server --bin xlarge-server (looked at {})",
         head.display()
     );
 

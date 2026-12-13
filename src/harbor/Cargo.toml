@@ -1,11 +1,31 @@
 [package]
-name = "xlarge-harbor"
+name = "xlarge-installer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-publish = false
+publish = true
 license.workspace = true
+# Only so that cargo puts the licence's text in the package.
+license-file = "../../LICENSE"
+repository.workspace = true
+homepage = "https://xl.yerly.app"
+description = "The library behind the xlarge command, which installs, checks, backs up and updates a self-hosted Yerly XL. Install the command with: cargo install xlarge"
+readme = "README.md"
+keywords = ["erp", "self-hosted", "installer", "backup", "docker"]
+categories = ["command-line-utilities"]
+# What crates.io gets: no tests, no fakes, no test keys.
+include = [
+    "/src/**/*.rs",
+    "!/src/fake.rs",
+    "!/src/native/fake_host.rs",
+    "!/src/update/test_key.rs",
+    "!/src/**/tests.rs",
+    "!/src/**/tests/**",
+    "/src/golden/*.json",
+    "/i18n/*.toml",
+    "/README.md",
+]
 # One test binary, tests/it.rs, not one per file in tests/.
 autotests = false
 
@@ -13,7 +33,15 @@ autotests = false
 name = "xlarge_harbor"
 path = "src/lib.rs"
 
+[features]
+# The fake machine, Docker and host, and the test signing keys, for the tests of
+# this repository's crates. The published package leaves their files out, so the
+# feature builds only in this repository.
+fake = []
+
 [dev-dependencies]
+# tests/it.rs links this library from outside, where `cfg(test)` is off.
+xlarge-installer = { path = ".", features = ["fake"] }
 # A test signs a release manifest the way the release tooling will, so the good
 # update path is proven against a real Minisign signature (spec 147, task 5).
 # blake2 hashes for Minisign's pre-hashed mode. It is already in the tree.
