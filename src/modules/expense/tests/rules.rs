@@ -22,13 +22,17 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -40,6 +44,10 @@ async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     identity::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::seed(&handle).await?;
+    // A claim is in the workspace's own currency, and its VAT is rounded at
+    // the places that currency has.
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::seed(&handle).await?;
     xlarge_module_expense::migrate(&handle).await?;
     xlarge_module_expense::seed(&handle).await?;
     Ok(handle)
@@ -70,8 +78,12 @@ async fn signed_in(db: &Db, handle: &Handle, key: &str, email: &str, role: Role)
 }
 
 async fn ready() -> Result<Ready> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ready> {
     let db = Db::in_memory().await?;
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
     let other_manager = signed_in(&db, &handle, "acme", "max@example.com", Role::Manager).await?;
     let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
@@ -1095,5 +1107,42 @@ async fn a_line_outside_the_session_reads_as_no_such_line() -> Result<()> {
     let kept = claims::line(&ready.ada, &line_id).await?;
     assert_eq!(kept.row.note.as_deref(), Some("taxi"));
     assert_eq!(kept.row.gross, d("1200"));
+    Ok(())
+}
+
+/// 1000 with twenty per cent in it holds 166.666... of VAT, kept at the places
+/// the claim's currency has, on a new line and on one changed.
+#[tokio::test]
+async fn a_line_s_vat_is_at_the_places_of_the_claim_s_currency() -> Result<()> {
+    for (currency, net, vat, changed) in [
+        ("JPY", "833", "167", "83"),
+        ("KWD", "833.333", "166.667", "83.333"),
+        ("TRY", "833.33", "166.67", "83.33"),
+    ] {
+        let ready = ready_in(currency).await?;
+        let claim = a_claim(&ready.ada, "Visit").await?;
+        assert_eq!(claim.listed.row.currency, currency);
+        let claim = claims::add_line(
+            &ready.ada,
+            a_line(&claim, "2026-10-02", "travel", "1000", Some("KDV20A")),
+        )
+        .await?;
+        assert_eq!(claim.lines[0].net, d(net), "{currency}");
+        assert_eq!(claim.lines[0].vat, d(vat), "{currency}");
+        let line = claims::update_line(
+            &ready.ada,
+            LineChange {
+                id: claim.lines[0].id.clone(),
+                day: None,
+                category: None,
+                gross: Some(d("500")),
+                vat_code: None,
+                note: None,
+                file: None,
+            },
+        )
+        .await?;
+        assert_eq!(line.row.vat, d(changed), "{currency}");
+    }
     Ok(())
 }

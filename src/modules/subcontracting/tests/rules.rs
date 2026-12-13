@@ -26,13 +26,17 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -90,10 +94,14 @@ struct Shop {
 /// A painter who is a supplier; 20 of A on the shelf at 10.00 each; a bill
 /// making one KIT from 2 of A.
 async fn shop() -> Result<Shop> {
+    shop_in("TRY").await
+}
+
+async fn shop_in(currency: &str) -> Result<Shop> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
     for sku in ["KIT", "A"] {
         xlarge_module_products::actions::create(
@@ -917,5 +925,50 @@ async fn the_lists_turn_the_page_and_a_search_still_finds_the_later_row() -> Res
     assert_eq!(portal_next.rows.len(), 1);
     assert_ne!(portal_page.rows[0].row.id, portal_next.rows[0].row.id);
     assert!(portal_next.next_cursor.is_none());
+    Ok(())
+}
+
+/// Three at a fee of 1.5215 is 4.5645, owed at the places the workspace's
+/// currency has; the goods carry the same figure.
+#[tokio::test]
+async fn a_fee_is_owed_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, fee, worth) in [
+        ("JPY", "5", "65"),
+        ("KWD", "4.565", "64.565"),
+        ("TRY", "4.56", "64.56"),
+    ] {
+        let shop = shop_in(currency).await?;
+        let painter = orders::register(
+            &shop.owner,
+            NewSubcontractor {
+                partner: shop.painter.clone(),
+                specialty: None,
+                note: None,
+            },
+        )
+        .await?;
+        let order = orders::create(
+            &shop.owner,
+            NewOrder {
+                subcontractor: painter.id,
+                bill: shop.bill.clone(),
+                qty: d("3"),
+                fee: d("1.5215"),
+                shelf: None,
+                note: None,
+            },
+        )
+        .await?;
+        let sent = orders::send(&shop.owner, at(&order)).await?;
+        let received = orders::receive(&shop.owner, at(&sent)).await?;
+        assert_eq!(received.row.worth, Some(d(worth)), "{currency}");
+        let due: Vec<Due> = books_due(&shop.handle)
+            .await?
+            .into_iter()
+            .filter(|one| one.kind == books::kind::SUBCONTRACT_FEE)
+            .collect();
+        assert_eq!(due.len(), 1, "{currency}: {due:?}");
+        assert_eq!(due[0].amount, d(fee), "{currency}");
+    }
     Ok(())
 }

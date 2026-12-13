@@ -422,11 +422,11 @@ pub async fn update(ctx: &Ctx, change: ClaimChange) -> Result<Claim> {
     claim(ctx, &was.id).await
 }
 
-/// What a line's gross is made of at a rate: its VAT, rounded to the cent,
-/// and the net that is left.
-pub fn split(gross: Decimal, rate: Decimal) -> (Decimal, Decimal) {
+/// What a line's gross is made of at a rate: its VAT, rounded at the places
+/// the claim's currency has, and the net that is left.
+pub fn split(gross: Decimal, rate: Decimal, places: u32) -> (Decimal, Decimal) {
     let vat = (gross * rate / (Decimal::ONE_HUNDRED + rate))
-        .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+        .round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     (gross - vat, vat)
 }
 
@@ -463,6 +463,8 @@ async fn a_receipt(handle: &Handle, file: Option<String>) -> Result<Option<(Stri
 /// submit at the same moment meets it there.
 pub(crate) struct Writing {
     pub claim: String,
+    /// The claim's own currency, whose places the VAT is rounded at.
+    pub currency: String,
     pub day: String,
     pub category: String,
     pub gross: Decimal,
@@ -481,7 +483,8 @@ pub(crate) async fn write_line(ctx: &Ctx, writing: Writing) -> Result<String> {
         Some((code, rate)) => (Some(code), rate),
         None => (None, Decimal::ZERO),
     };
-    let (net, vat) = split(writing.gross, rate);
+    let places = xlarge_module_sales::published::places_of(handle, &writing.currency).await?;
+    let (net, vat) = split(writing.gross, rate, places);
     let id = ids::new_id();
     let (open, companies) = company::bound(handle);
     handle
@@ -538,6 +541,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Claim> {
         ctx,
         Writing {
             claim: was.id.clone(),
+            currency: was.currency.clone(),
             day,
             category,
             gross: input.gross,
@@ -634,7 +638,8 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<Line> {
         Some((code, rate)) => (Some(code), rate),
         None => (None, Decimal::ZERO),
     };
-    let (net, vat) = split(gross, rate);
+    let places = xlarge_module_sales::published::places_of(handle, &of.currency).await?;
+    let (net, vat) = split(gross, rate, places);
     let file = match change.file {
         Some(file) => a_receipt(handle, Some(file)).await?,
         None => was.file.clone().zip(was.file_name.clone()),

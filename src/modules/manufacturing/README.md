@@ -9,7 +9,7 @@ what they cost, and the books told what the operations added.
 | Edition | community |
 | Group | daily work |
 | Depends on | products, stock; uses equipment, purchase, employees, attendance |
-| Schema version | 11 |
+| Schema version | 12 |
 
 ## The rules the database keeps
 

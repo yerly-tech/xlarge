@@ -16,7 +16,7 @@ use crate::model::{
 };
 
 use super::boms::all_centres;
-use super::{ORDER_FIELDS, SERIES, a_day, at_two, bill_row, not_now, stale};
+use super::{ORDER_FIELDS, SERIES, a_day, at_places, bill_row, not_now, stale};
 
 // ─────────────────────────────── orders ──────────────────────────────
 
@@ -34,17 +34,23 @@ pub async fn order_row(handle: &Handle, id: &str) -> Result<OrderRow> {
         .map_err(AppError::from)?;
     let row: Option<OrderRow> = response.take(0).map_err(AppError::from)?;
     let mut row = row.ok_or_else(|| AppError::not_found("manufacturing.no_such_order"))?;
-    // Amounts written with the cents the database drops (`48` for 48.00).
-    row.materials = row.materials.map(at_two);
-    row.conversion = row.conversion.map(at_two);
+    // Amounts written with the zeroes the database drops (`48` for 48.00), at
+    // the places the order was completed with. One completed before an order
+    // kept them was counted at two.
+    let places = row
+        .places
+        .and_then(|places| u32::try_from(places).ok())
+        .unwrap_or(2);
+    row.materials = row.materials.map(|amount| at_places(amount, places));
+    row.conversion = row.conversion.map(|amount| at_places(amount, places));
     Ok(row)
 }
 
-/// What the operations add: Σ minutes × rate ÷ 60, to the cent; an
+/// What the operations add: Σ minutes × rate ÷ 60, at `places`; an
 /// operation done counts the minutes it really took, one skipped none, one
 /// never recorded its planned ones (spec 093).
-pub fn operations_cost(steps: &[CopiedStep]) -> Decimal {
-    at_two(
+pub fn operations_cost(steps: &[CopiedStep], places: u32) -> Decimal {
+    at_places(
         steps
             .iter()
             .map(|step| {
@@ -56,6 +62,7 @@ pub fn operations_cost(steps: &[CopiedStep]) -> Decimal {
                 minutes * step.rate / Decimal::from(60)
             })
             .sum(),
+        places,
     )
 }
 
@@ -137,7 +144,7 @@ pub async fn on_step(ctx: &Ctx, input: crate::model::OnStep, to: &str) -> Result
         .bind("me", ctx.principal().user.clone())
         .run()
         .await?;
-    self::order(handle, &input.id).await
+    self::order(ctx, &input.id).await
 }
 
 /// Minutes the centre works on `day`. The calendar bound to the centre
@@ -271,8 +278,10 @@ pub async fn load(ctx: &Ctx) -> Result<Vec<crate::model::Load>> {
 
 /// An order, its copy, and for each component kept by batch the batches on
 /// its shelf, the earliest to expire first.
-pub async fn order(handle: &Handle, id: &str) -> Result<Order> {
+pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
+    let handle = ctx.handle();
     let row = order_row(handle, id).await?;
+    let places = xlarge_module_stock::published::base_places(ctx).await?;
     let mut parts = Vec::new();
     for (at, part) in row.copied_parts.iter().enumerate() {
         let on_shelf =
@@ -301,7 +310,7 @@ pub async fn order(handle: &Handle, id: &str) -> Result<Order> {
         done: row.state == "done",
         operations_cost: row
             .conversion
-            .unwrap_or_else(|| operations_cost(&row.copied_steps)),
+            .unwrap_or_else(|| operations_cost(&row.copied_steps, places)),
         steps: row
             .copied_steps
             .iter()
