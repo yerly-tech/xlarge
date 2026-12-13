@@ -644,7 +644,7 @@ async fn an_account_the_chart_has_not_refuses_the_posting_by_name() -> Result<()
 #[tokio::test]
 async fn a_return_to_a_supplier_posts_its_vat_as_calculated() -> Result<()> {
     let world = ready().await?;
-    let id = published::return_to_supplier(
+    let (id, written) = published::return_to_supplier(
         &world.ctx,
         published::ReturnToSupplier {
             partner: world.supplier.clone(),
@@ -664,6 +664,15 @@ async fn a_return_to_a_supplier_posts_its_vat_as_calculated() -> Result<()> {
         },
     )
     .await?;
+    world
+        .handle
+        .guarded(written.statement)
+        .bind(written.bind, written.values)
+        .bind("return_code", "TIA-2026-0001")
+        .bind("xl_open", true)
+        .bind("xl_companies", Vec::<String>::new())
+        .run()
+        .await?;
     let draft = invoices::get(&world.handle, &id).await?;
     invoices::issue(
         &world.ctx,

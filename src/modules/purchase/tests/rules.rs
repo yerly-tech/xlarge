@@ -1123,6 +1123,157 @@ async fn a_return_to_the_supplier_moves_the_stock_out_and_writes_the_iade_invoic
     Ok(())
 }
 
+/// What a refused return would leave behind: its lines on the stock ledger,
+/// its invoice and its own row.
+async fn left_by_returns(world: &World) -> Result<(i64, i64, i64)> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "RETURN count(SELECT id FROM stock_move WHERE reason = 'return');
+             RETURN count(SELECT id FROM invoice WHERE kind = 'return');
+             RETURN count(SELECT id FROM purchase_return);",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let moves: Option<i64> = response.take(0).map_err(AppError::from)?;
+    let invoices: Option<i64> = response.take(1).map_err(AppError::from)?;
+    let returns: Option<i64> = response.take(2).map_err(AppError::from)?;
+    Ok((
+        moves.unwrap_or_default(),
+        invoices.unwrap_or_default(),
+        returns.unwrap_or_default(),
+    ))
+}
+
+/// An order of `qty` received in one go onto STOCK: its receipt.
+async fn received_in_full(world: &World, qty: &str) -> Result<String> {
+    let order = an_order(world, qty, "KG", "12").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(world, &world.manager, &order.row.id).await?;
+    orders::receive(&world.buyer, acid_on(&order.lines[0].id, qty)).await?;
+    let receipts: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM purchase_receipt
+             WHERE order_line = type::record('purchase_order_line', $line)",
+        )
+        .bind(("line", order.lines[0].id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(receipts.into_iter().next().expect("its receipt"))
+}
+
+fn sending_back(receipt: &str, qty: &str) -> xlarge_module_purchase::model::NewReturn {
+    xlarge_module_purchase::model::NewReturn {
+        receipt: receipt.to_string(),
+        qty: d(qty),
+        reason: "Broken seal".into(),
+        supplier_invoice_number: "ABC2026000000123".into(),
+        supplier_invoice_date: "2026-10-01".into(),
+    }
+}
+
+/// The supplier's card, saying what they are to the workspace.
+async fn partner_is(world: &World, kind: &str) -> Result<()> {
+    let card = xlarge_module_partners::actions::get(&world.handle, &world.supplier).await?;
+    xlarge_module_partners::actions::update(
+        &world.handle,
+        &card.id,
+        serde_json::from_value(serde_json::json!({ "version": card.version, "kind": kind }))
+            .expect("a change of kind"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// A return whose invoice is refused sends no goods back, however often it is
+/// tried: the supplier's card says customer, so there is nobody to write the
+/// return invoice to. With the card put right the receipt's ten go back once,
+/// under the first number of the series, and no more than them.
+#[tokio::test]
+async fn a_return_whose_invoice_is_refused_moves_no_goods() -> Result<()> {
+    use xlarge_module_purchase::returns;
+    let world = ready().await?;
+    let receipt = received_in_full(&world, "10").await?;
+    received_in_full(&world, "20").await?;
+    assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("30"));
+
+    partner_is(&world, "customer").await?;
+    for _ in 0..2 {
+        let refused = returns::send_back(&world.buyer, sending_back(&receipt, "10"))
+            .await
+            .expect_err("no supplier to write the invoice to");
+        assert_eq!(refused.code, "invoice.not_a_supplier");
+        assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("30"));
+        assert_eq!(left_by_returns(&world).await?, (0, 0, 0));
+    }
+
+    partner_is(&world, "supplier").await?;
+    let back = returns::send_back(&world.buyer, sending_back(&receipt, "10")).await?;
+    assert!(back.code.ends_with("-0001"), "{}", back.code);
+    assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("20"));
+    let refused = returns::send_back(&world.buyer, sending_back(&receipt, "10"))
+        .await
+        .expect_err("the receipt's goods all went back");
+    assert_eq!(refused.code, "purchase.returns_more_than_received");
+    assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("20"));
+    // Two lines: off the shelf and onto the supplier's place.
+    assert_eq!(left_by_returns(&world).await?, (2, 1, 1));
+    Ok(())
+}
+
+/// A return stopped at its own row, after its goods and its invoice were
+/// written, leaves none of them and gives its number back. Sent again, the
+/// goods go back once, with one sealed invoice that names the return.
+#[tokio::test]
+async fn a_return_stopped_half_way_leaves_nothing() -> Result<()> {
+    use xlarge_module_purchase::returns;
+    let world = ready().await?;
+    let receipt = received_in_full(&world, "10").await?;
+    // The stop: the return's own write fails, as a crash or the receipt's
+    // rule there would, after the goods and the invoice.
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT stopped_here ON TABLE purchase_return WHEN $event = 'CREATE'
+             THEN { THROW '{\"code\":\"test.stopped_here\"}' };",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let stopped = returns::send_back(&world.buyer, sending_back(&receipt, "4"))
+        .await
+        .expect_err("the return was stopped");
+    assert_eq!(stopped.code, "test.stopped_here");
+    assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("10"));
+    assert_eq!(left_by_returns(&world).await?, (0, 0, 0));
+
+    world
+        .handle
+        .conn()
+        .query("REMOVE EVENT stopped_here ON TABLE purchase_return;")
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let back = returns::send_back(&world.buyer, sending_back(&receipt, "4")).await?;
+    assert!(back.code.ends_with("-0001"), "{}", back.code);
+    assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("6"));
+    assert_eq!(left_by_returns(&world).await?, (2, 1, 1));
+    let invoice = back.invoice.clone().expect("its invoice");
+    let written = xlarge_module_invoice::invoices::get(&world.handle, &invoice).await?;
+    assert!(written.draft && !written.editable);
+    assert_eq!(
+        written.row.note,
+        Some(format!("{}: Broken seal", back.code))
+    );
+    Ok(())
+}
+
 /// Two people changing one order at the version they both read: one note is
 /// kept and the other is told the order moved, not that it was saved (spec
 /// 072).

@@ -60,6 +60,7 @@ pub struct ReturnToSupplier {
     /// The supplier's own invoice this return undoes: its number and day.
     pub refers_to_number: String,
     pub refers_to_date: String,
+    /// Why; the invoice's note says the return's number before it.
     pub note: Option<String>,
     pub lines: Vec<ReturnLine>,
 }
@@ -77,10 +78,13 @@ pub struct ReturnLine {
     pub vat_rate: Decimal,
 }
 
-/// The return invoice, written as a sealed draft to be issued from its own
-/// screen; its id.
-pub async fn return_to_supplier(ctx: &Ctx, input: ReturnToSupplier) -> Result<String> {
-    crate::invoices::write_return(ctx, input).await
+/// The return invoice, a sealed draft to be issued from its own screen: its
+/// id, and what to run. Handed back unwritten, so the goods, the return and
+/// its invoice are one transaction. The caller sets `$return_code`, the
+/// return's number, before the statement, which opens the note with it, and
+/// binds `xl_open` and `xl_companies`.
+pub async fn return_to_supplier(ctx: &Ctx, input: ReturnToSupplier) -> Result<(String, Written)> {
+    crate::invoices::return_write(ctx, input).await
 }
 
 /// An invoice's number, once issued.

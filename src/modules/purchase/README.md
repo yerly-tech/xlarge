@@ -162,6 +162,8 @@ the store's next step, and the order written from it).
   with a reason and the supplier's own invoice number and day. Stock leaves
   that receipt's batch at the cost it came in at, prorated. The return writes
   an IADE invoice to the supplier, to be issued from the invoice's own screen.
+  The number, the stock move, the invoice and the return are one transaction:
+  a return refused anywhere leaves none of them.
 - Requests for quotation, the line-by-line comparison and reading them
   through the API are the request section above (`purchase.rfqs`). The
   supplier scorecard is the scoring paragraph above (`purchase.scorecard`).

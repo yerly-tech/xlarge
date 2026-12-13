@@ -280,6 +280,11 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- A return to a supplier happens whole or not at all. Its number, stock's
+  move, the return invoice and the return itself are one transaction. They
+  were written one after another, so a return whose invoice was refused (the
+  supplier's card had been changed to a customer's) had already sent the goods
+  back, again on every try, with no return to count them against the receipt.
 - Goods received for a purchase order arrive once. Stock's move, the
   receipt, what the books are owed and the order's state are one transaction,
   so a receipt stopped half way leaves no goods on the shelf, and of two

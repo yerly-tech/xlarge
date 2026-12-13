@@ -355,6 +355,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          is `series::period_at`'s, the year of the day (spec 026)",
     ),
     (
+        "modules/invoice/src/invoices/drafts.rs",
+        "DRAFT_WRITTEN",
+        "a `const &str` of this file: a draft's CREATE, every value read from the \
+         bound `$invoice_draft`, shared with the return to a supplier (spec 025)",
+    ),
+    (
         "modules/invoice/src/invoices/figures.rs",
         "KEEP_FIGURES",
         "a `const &str` of this file: each line's kept net, VAT and withholding, \
@@ -625,6 +631,20 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "take",
         "`series::taking(...)` for a material request's number, as for a purchase \
          order's (spec 019)",
+    ),
+    (
+        "modules/purchase/src/returns.rs",
+        "drafted",
+        "`published::return_to_supplier`'s statement, which is the invoice \
+         module's `RETURN_WRITTEN`: this code's own words; every value is read \
+         from the bound `$invoice_draft` or a `LET` of this body (spec 025)",
+    ),
+    (
+        "modules/purchase/src/returns.rs",
+        "moves",
+        "`published::return_move`'s statement, which is stock's \
+         `actions::return_moves_statement()`: the literal statements of one move \
+         run per row of the bound `$moves`; every value is bound (spec 025)",
     ),
     (
         "modules/purchase/src/returns.rs",

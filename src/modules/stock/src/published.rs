@@ -249,16 +249,33 @@ async fn receipt_moving(
     })
 }
 
+/// The move of goods going back to a supplier, not yet written
+/// ([`return_move`]).
+pub struct ReturnMove {
+    /// The statements that write the move, every value a parameter of `binds`
+    /// but `$return_code`, the return's number, which the caller's transaction
+    /// sets before them.
+    pub statement: String,
+    /// The parameters of `statement`, `$moves` among them.
+    pub binds: Vec<(&'static str, serde_json::Value)>,
+}
+
 /// Goods going back to the supplier they came from (spec 025): one move off
 /// the shelf onto the supplier's place, of the batch they arrived in, carrying
 /// the cost they arrived at, which takes them out of the average as their
 /// receipt put them in. What is not on the shelf is refused as any move is.
-pub async fn send_back(
+///
+/// Checked and named here and handed back unwritten, as [`receipt_move`] does:
+/// the caller runs it in the one transaction that also writes the return and
+/// its invoice, so a return refused there sends no goods back. The return's
+/// number is taken in that transaction too, so the statement reads it from
+/// `$return_code`, which the caller sets above it.
+pub async fn return_move(
     handle: &Handle,
     by: &str,
     sending: crate::model::SendingBack,
     on_day: &str,
-) -> Result<()> {
+) -> Result<ReturnMove> {
     let mut response = handle
         .conn()
         .query(
@@ -280,9 +297,8 @@ pub async fn send_back(
         }
         None => None,
     };
-    crate::actions::move_stock_booked(
+    let mut row = crate::actions::prepared(
         handle,
-        by,
         "return",
         crate::model::Moving {
             sku: sending.sku,
@@ -295,18 +311,17 @@ pub async fn send_back(
             // written positive it read as a receipt and the average rose by
             // the value of the goods that had just gone back.
             value: Some(-sending.value),
-            reference: Some(sending.reference),
+            reference: None,
         },
-        on_day,
-        None,
-        (
-            xlarge_platform::books::kind::DELIVERY_COST,
-            xlarge_platform::books::kind::RETURN_COST,
-        ),
-        variant,
     )
-    .await
-    .map(|_| ())
+    .await?;
+    row["variant_id"] = serde_json::json!(variant);
+    let mut binds = crate::actions::move_binds(handle, by, on_day)?;
+    binds.push(("moves", serde_json::Value::Array(vec![row])));
+    Ok(ReturnMove {
+        statement: crate::actions::return_moves_statement(),
+        binds,
+    })
 }
 
 /// The first customer place, which goods sold go to and come back from.

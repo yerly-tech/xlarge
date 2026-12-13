@@ -105,6 +105,36 @@ pub(crate) async fn draft_down_payment(
     .await
 }
 
+/// The statement that writes a draft, its values read from the one bound
+/// `$invoice_draft` that [`draft_values`] makes.
+pub(super) const DRAFT_WRITTEN: &str =
+    "IF $invoice_draft.occupies AND ($invoice_draft.order ?? NONE) != NONE {
+         CREATE type::record('invoice_of_order', $invoice_draft.order) SET
+             invoice = type::record('invoice', $invoice_draft.id);
+     };
+     CREATE type::record('invoice', $invoice_draft.id) SET
+         company = type::record('company', $invoice_draft.company),
+         state = 'draft', partner = type::record('partner', $invoice_draft.partner),
+         sales_order = IF ($invoice_draft.order ?? NONE) = NONE THEN NONE
+                       ELSE type::record('sales_order', $invoice_draft.order) END,
+         currency = $invoice_draft.currency, base_currency = $invoice_draft.base,
+         places = $invoice_draft.places,
+         salesperson = IF ($invoice_draft.salesperson ?? NONE) = NONE THEN NONE
+                       ELSE type::record('app_user', $invoice_draft.salesperson) END,
+         payment_days = $invoice_draft.days, written_on = $invoice_draft.today,
+         due_on = $invoice_draft.due, note = $invoice_draft.note ?? NONE,
+         customer_name = $invoice_draft.name,
+         customer_tax_number = $invoice_draft.tax_number ?? NONE,
+         customer_tax_office = $invoice_draft.tax_office ?? NONE,
+         customer_address = $invoice_draft.address ?? NONE,
+         customer_city = $invoice_draft.city ?? NONE,
+         customer_country = $invoice_draft.country,
+         customer_e_invoice = $invoice_draft.e_invoice,
+         created_by = type::record('app_user', $invoice_draft.by),
+         kind = $invoice_draft.kind,
+         refers_to_number = $invoice_draft.refers_number ?? NONE,
+         refers_to_date = $invoice_draft.refers_date ?? NONE;";
+
 pub(super) async fn write(
     ctx: &Ctx,
     customer: &Customer,
@@ -114,6 +144,33 @@ pub(super) async fn write(
     note: Option<String>,
     from: Drafted<'_>,
 ) -> Result<String> {
+    let occupies = matches!(from, Drafted::FromOrder(..));
+    let (id, values) = draft_values(ctx, customer, currency, base, days, note, from).await?;
+    ctx.handle()
+        .guarded(DRAFT_WRITTEN)
+        .bind("invoice_draft", values)
+        .run()
+        .await
+        .map_err(|err| {
+            if occupies && (err.code == "db.duplicate" || err.code.contains("exists")) {
+                AppError::conflict("invoice.order_has_an_invoice").on_field("order")
+            } else {
+                err
+            }
+        })?;
+    Ok(id)
+}
+
+/// A draft's id and the values [`DRAFT_WRITTEN`] reads, nothing written yet.
+pub(super) async fn draft_values(
+    ctx: &Ctx,
+    customer: &Customer,
+    currency: &str,
+    base: &str,
+    days: i64,
+    note: Option<String>,
+    from: Drafted<'_>,
+) -> Result<(String, serde_json::Value)> {
     let id = match &from {
         Drafted::ByHand(id) => id.clone(),
         _ => ids::new_id(),
@@ -142,66 +199,33 @@ pub(super) async fn write(
     // One drafted from an order, and a down-payment invoice, take the
     // order's company (spec 189, spec 191).
     let company = company::write_company(ctx.handle(), asked)?;
-    ctx.handle()
-        .guarded(
-            "IF $occupies AND ($order ?? NONE) != NONE {
-                 CREATE type::record('invoice_of_order', $order) SET
-                     invoice = type::record('invoice', $id);
-             };
-             CREATE type::record('invoice', $id) SET
-                 company = type::record('company', $company),
-                 state = 'draft', partner = type::record('partner', $partner),
-                 sales_order = IF ($order ?? NONE) = NONE THEN NONE
-                               ELSE type::record('sales_order', $order) END,
-                 currency = $currency, base_currency = $base, places = $places,
-                 salesperson = IF ($salesperson ?? NONE) = NONE THEN NONE
-                               ELSE type::record('app_user', $salesperson) END,
-                 payment_days = $days,
-                 written_on = $today, due_on = $due, note = $note ?? NONE,
-                 customer_name = $name, customer_tax_number = $tax_number ?? NONE,
-                 customer_tax_office = $tax_office ?? NONE, customer_address = $address ?? NONE,
-                 customer_city = $city ?? NONE, customer_country = $country,
-                 customer_e_invoice = $e_invoice, created_by = type::record('app_user', $by),
-                 kind = $kind,
-                 refers_to_number = $refers_number ?? NONE, refers_to_date = $refers_date ?? NONE;",
-        )
-        .bind(
-            "refers_number",
-            returning.map(|(number, _)| number.to_string()),
-        )
-        .bind("refers_date", returning.map(|(_, day)| day.to_string()))
-        .bind("id", id.clone())
-        .bind("company", company)
-        .bind("order", order.map(|(order, _)| order.to_string()))
-        .bind("salesperson", order.map(|(_, person)| person.to_string()))
-        .bind("places", places)
-        .bind("partner", customer.id.clone())
-        .bind("currency", currency.to_string())
-        .bind("base", base.to_string())
-        .bind("days", days)
-        .bind("today", today.clone())
-        .bind("due", day_after(&today, days)?)
-        .bind("note", note)
-        .bind("name", customer.name.clone())
-        .bind("tax_number", customer.tax_number.clone())
-        .bind("tax_office", customer.tax_office.clone())
-        .bind("address", customer.address.clone())
-        .bind("city", customer.city.clone())
-        .bind("country", customer.country.clone())
-        .bind("e_invoice", customer.e_invoice)
-        .bind("by", ctx.principal().user.clone())
-        .bind("kind", kind.to_string())
-        .bind("occupies", occupies)
-        .run()
-        .await
-        .map_err(|err| {
-            if occupies && (err.code == "db.duplicate" || err.code.contains("exists")) {
-                AppError::conflict("invoice.order_has_an_invoice").on_field("order")
-            } else {
-                err
-            }
-        })?;
-    Ok(id)
+    let values = serde_json::json!({
+        "id": id,
+        "company": company,
+        "order": order.map(|(order, _)| order),
+        "salesperson": order.map(|(_, person)| person),
+        "occupies": occupies,
+        "partner": customer.id,
+        "currency": currency,
+        "base": base,
+        "places": places,
+        "days": days,
+        "today": today,
+        "due": day_after(&today, days)?,
+        "note": note,
+        "name": customer.name,
+        "tax_number": customer.tax_number,
+        "tax_office": customer.tax_office,
+        "address": customer.address,
+        "city": customer.city,
+        "country": customer.country,
+        "e_invoice": customer.e_invoice,
+        "by": ctx.principal().user,
+        "kind": kind,
+        "refers_number": returning.map(|(number, _)| number),
+        "refers_date": returning.map(|(_, day)| day),
+    });
+    Ok((id, values))
 }
 
 /// An issued invoice brought from another program (spec 164).
