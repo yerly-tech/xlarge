@@ -51,7 +51,7 @@ fn line_on(id: &str, price: Option<&str>) -> NewLine {
 }
 
 fn kurus(price: Decimal) -> i64 {
-    kurus_of(price).expect("a price in kuruş")
+    kurus_of(price, 2).expect("a price in kuruş")
 }
 
 async fn save(world: &rules::World, input: PriceRuleChange) -> Result<PriceRule> {
@@ -193,5 +193,26 @@ async fn the_first_rule_prices_a_quote_an_order_and_not_a_typed_or_foreign_price
         .await?
         .check();
     assert!(gone.is_err(), "a price rule is archived, not deleted");
+    Ok(())
+}
+
+/// A ruled price is whole minor units of the workspace's own currency: no
+/// half yen, and the third place of a dinar is kept.
+#[tokio::test]
+async fn a_rule_prices_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, basis, amount, list, price) in [
+        ("JPY", "list", "50", "801", "401"),
+        ("JPY", "fixed", "1500", "800", "1500"),
+        ("KWD", "list", "50", "2.510", "1.255"),
+        ("KWD", "fixed", "1.255", "800", "1.255"),
+        ("TRY", "list", "50", "8.01", "4.01"),
+        ("TRY", "fixed", "1.255", "800", "1.26"),
+    ] {
+        let world = rules::ready_in(currency).await?;
+        save(&world, change(10, basis, amount)).await?;
+        let found =
+            prices::for_sale(&world.ctx, "visit", None, Decimal::ONE, Some(d(list))).await?;
+        assert_eq!(found, Some(d(price)), "{currency} {basis} {amount}");
+    }
     Ok(())
 }

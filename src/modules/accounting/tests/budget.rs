@@ -26,6 +26,11 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -33,13 +38,15 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     xlarge_module_accounting::migrate(&handle).await?;
     xlarge_module_accounting::extend(&handle).await?;
     ledger::seed(&handle).await?;
@@ -640,5 +647,72 @@ async fn an_archived_budget_stops_watching_until_it_is_back() -> Result<()> {
     )
     .await?;
     assert_eq!(all.rows.len(), 1);
+    Ok(())
+}
+
+/// A cost centre's portions are whole minor units of the books' currency, on
+/// the screen and in the rule that refuses an entry: 60 yen are 60, and 60
+/// dinars are sixty thousand fils.
+#[tokio::test]
+async fn a_cost_centre_s_budget_reads_the_places_of_the_books_currency() -> Result<()> {
+    for (currency, one) in [("JPY", 1), ("KWD", 1_000), ("TRY", 100)] {
+        let world = ready_in(currency).await?;
+        let office = an_account(&world, "770.01", "expense").await?;
+        let made = a_budget(&world, "Office 2026", "block").await?;
+        let mut response = world
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM analytic_account WHERE code = 'GEN' LIMIT 1")
+            .await?;
+        let centre: Option<String> = response.take(0)?;
+        let centre = centre.expect("the seeded cost centre");
+        budget::add_line(
+            &world.ctx,
+            NewLine {
+                budget: made.id.clone(),
+                account: office.clone(),
+                analytic: Some(centre.clone()),
+                amount: d("100"),
+            },
+        )
+        .await?;
+        let cash = ledger::by_code(&world.handle, "100")
+            .await?
+            .expect("cash")
+            .id;
+        let post = async |number: &str, amount: i64| -> Result<()> {
+            let whole = amount.to_string();
+            let body = format!(
+                "[{}, {}]",
+                raw_line("office", &whole, "0", Some(("centre", amount * one))),
+                raw_line("cash", "0", &whole, None)
+            );
+            world
+                .handle
+                .conn()
+                .query(format!(
+                    "CREATE journal_entry SET number = '{number}', day = '2026-09-15',
+                         period = '2026-09', description = 'On GEN', source = 'manual',
+                         journal = 'general', company = type::record('company', 'the'),
+                         lines = {body}, created_by = $by"
+                ))
+                .bind(("by", world.ctx.principal().user.clone()))
+                .bind(("office", office.clone()))
+                .bind(("cash", cash.clone()))
+                .bind(("centre", centre.clone()))
+                .await?
+                .check()
+                .map_err(AppError::from)?;
+            Ok(())
+        };
+        post("YEV-2026-000778", 60).await?;
+        assert_eq!(lines(&world).await?[0].actual, d("60"), "{currency}");
+        let err = post("YEV-2026-000779", 41)
+            .await
+            .expect_err("101 of the cost centre is past 100");
+        assert_eq!(err.code, "accounting.budget_exceeded", "{currency}");
+        post("YEV-2026-000780", 40).await?;
+        assert_eq!(lines(&world).await?[0].actual, d("100"), "{currency}");
+    }
     Ok(())
 }

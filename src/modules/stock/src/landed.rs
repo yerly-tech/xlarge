@@ -303,6 +303,10 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
         })
         .collect();
     let shares = allocate(now.amount, &weights)?;
+    // The amount is in minor units of the workspace's own currency, and how
+    // many of those make one is that currency's: none for a yen. The document
+    // keeps the count it was posted at.
+    let places = xlarge_module_sales::published::base_places(ctx).await?;
     // One added value per product, in minor currency units, and the lines as they will read.
     let mut per_product: BTreeMap<String, i64> = BTreeMap::new();
     let mut lines = Vec::new();
@@ -316,11 +320,11 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
             serde_json::json!({
                 "product": product,
                 "company": now.company.clone(),
-                "delta": Decimal::new(*kurus, 2).to_string(),
+                "delta": Decimal::new(*kurus, places).to_string(),
             })
         })
         .collect();
-    let total = Decimal::new(now.amount, 2);
+    let total = Decimal::new(now.amount, places);
     let books_day = ctx.today().to_string();
     let books = books::statement();
     let (open, companies) = company::bound(handle);
@@ -338,7 +342,8 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
                    AND {READ_IN};
              }};
              UPDATE type::record('stock_landed_cost', $id) SET
-                 state = 'posted', posted_at = time::now(), version = version + 1
+                 state = 'posted', places = $places, posted_at = time::now(),
+                 version = version + 1
              WHERE {READ_IN};
              LET $books_document = 'stock_landed_cost:' + $id;
              LET $books_reference = $code;
@@ -352,6 +357,7 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
         .bind("products", products)
         .bind("code", now.code.clone())
         .bind("amount", total.to_string())
+        .bind("places", i64::from(places))
         .bind("books_day", books_day)
         .bind("books_kind", books::kind::RECEIPT_STOCK)
         .bind("books_reference", now.code.clone())

@@ -199,6 +199,9 @@ pub struct OrderRow {
     pub lot: Option<String>,
     pub materials: Option<Decimal>,
     pub conversion: Option<Decimal>,
+    /// The places of the books' currency both were counted at; none on an
+    /// order not completed, or completed before this was kept (two).
+    pub places: Option<i64>,
     pub done_at: Option<chrono::DateTime<chrono::Utc>>,
     pub version: i64,
 }

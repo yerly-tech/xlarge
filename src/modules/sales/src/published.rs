@@ -5,6 +5,7 @@
 //! question, and the crate that holds the cost implements it. So does the
 //! delivery price a carrier's rule puts on a draft order (spec 178, A35).
 
+pub use crate::actions::places_of;
 pub use crate::cost::{UnitCost, ask, cost_of_qty, kurus_of};
 pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
@@ -19,6 +20,13 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+
+/// How many places the workspace's own currency has: what the unit cost, a
+/// price rule and a variant's extra are counted in.
+pub async fn base_places(ctx: &Ctx) -> Result<u32> {
+    let base = crate::actions::base_of(ctx).await?;
+    crate::actions::places_of(ctx.handle(), &base).await
+}
 
 /// The company an accepted quote belongs to, for the laboratory request it opens.
 pub async fn company_of_quote(handle: &Handle, id: &str) -> Result<Option<String>> {

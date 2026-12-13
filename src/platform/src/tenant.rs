@@ -409,6 +409,12 @@ pub async fn get_by_handle(ctx: &crate::context::Ctx) -> Result<Tenant> {
         })
 }
 
+/// How many decimal places this workspace's own currency is written to.
+pub async fn base_places(ctx: &crate::context::Ctx) -> Result<u32> {
+    let base = get_by_handle(ctx).await?.base_currency;
+    Ok(crate::money::places_of(&base))
+}
+
 /// Whether this workspace is a sandbox, one with a lifetime — the demo's.
 pub async fn is_sandbox(ctx: &crate::context::Ctx) -> Result<bool> {
     let platform = ctx.platform().await?;

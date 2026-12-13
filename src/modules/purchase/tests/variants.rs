@@ -70,7 +70,7 @@ async fn acid_with_size(world: &rules::World) -> Result<Acid> {
         NewSupplierPrice {
             product: "ACID".into(),
             partner: world.supplier.clone(),
-            currency: Some("TRY".into()),
+            currency: None,
             min_qty: d("1"),
             unit_price: d("100"),
             lead_days: None,
@@ -364,5 +364,28 @@ async fn an_old_receipt_returns_from_the_default_variant() -> Result<()> {
     let receipt = receipts_of(&world, &line).await?.remove(0);
     returns::send_back(&world.buyer, sending(&receipt, "2")).await?;
     assert_eq!(held(&world, &acid).await?, (d("0"), d("0")));
+    Ok(())
+}
+
+/// The extra is whole minor units of the workspace's own currency: 1,500 of
+/// them are 1,500 yen and one and a half dinars.
+#[tokio::test]
+async fn a_variant_s_extra_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, price) in [("JPY", "1600"), ("KWD", "101.5"), ("TRY", "115")] {
+        let world = rules::ready_in(currency).await?;
+        let acid = acid_with_size(&world).await?;
+        let order = orders::create(
+            &world.buyer,
+            NewOrder {
+                partner: world.supplier.clone(),
+                currency: None,
+                note: None,
+            },
+        )
+        .await?;
+        let sized =
+            orders::add_line(&world.buyer, line_on(&order.row.id, Some(&acid.medium))).await?;
+        assert_eq!(sized.line.unit_price, d(price), "{currency}");
+    }
     Ok(())
 }

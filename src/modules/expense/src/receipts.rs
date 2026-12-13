@@ -108,6 +108,7 @@ pub async fn read_with(ctx: &Ctx, provider: &dyn Provider, reading: Reading) -> 
         ctx,
         Writing {
             claim: was.id.clone(),
+            currency: was.currency.clone(),
             day: found
                 .day
                 .unwrap_or_else(|| ctx.today().date.format("%Y-%m-%d").to_string()),

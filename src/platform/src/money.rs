@@ -17,6 +17,7 @@
 //! silently, so `Money` has no such method: every rounding names its policy.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 use rust_decimal::Decimal;
 use rust_decimal::RoundingStrategy;
@@ -187,9 +188,46 @@ impl fmt::Display for Money {
     }
 }
 
+/// What answers how many places a currency is written to. The platform keeps
+/// no list of currencies; the host wires the one the product carries.
+static PLACES: OnceLock<fn(&str) -> Option<u32>> = OnceLock::new();
+
+/// The host calls this from `registry`, once, when it mounts the modules. A
+/// second call is ignored and answers false.
+pub fn wire_places(places: fn(&str) -> Option<u32>) -> bool {
+    PLACES.set(places).is_ok()
+}
+
+/// How many decimal places an amount in this currency is written to: none for
+/// the yen, two for the lira, three for the Kuwaiti dinar. Two for a code the
+/// list does not know, and where no list is wired.
+pub fn places_of(currency: &str) -> u32 {
+    PLACES
+        .get()
+        .and_then(|places| places(currency.trim()))
+        .unwrap_or(2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one test in this binary that wires a list: before it two, after it
+    /// the list's answer, and two for a code the list does not know.
+    #[test]
+    fn a_currency_is_written_to_the_places_the_wired_list_says() {
+        assert_eq!(places_of("JPY"), 2);
+        assert!(wire_places(|code| match code {
+            "JPY" => Some(0),
+            "KWD" => Some(3),
+            _ => None,
+        }));
+        assert_eq!(places_of("JPY"), 0);
+        assert_eq!(places_of(" KWD "), 3);
+        assert_eq!(places_of("TRY"), 2);
+        assert!(!wire_places(|_| Some(4)), "a second list is ignored");
+        assert_eq!(places_of("TRY"), 2);
+    }
 
     fn try_lira(amount: &str) -> Money {
         Money::parse(amount, "try").expect("a lira amount")

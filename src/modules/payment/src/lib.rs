@@ -145,6 +145,14 @@ pub async fn extend(handle: &Handle) -> Result<bool> {
     schema::apply_when_changed(handle, &format!("{}__extends", manifest.key), EXTENDS).await
 }
 
+/// What the host wires: the currency list, for this crate's own tests.
+#[cfg(test)]
+pub(crate) fn wire_test_places() {
+    xlarge_platform::money::wire_places(|code| {
+        xlarge_module_currency::iso::find(code).map(|currency| currency.places)
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

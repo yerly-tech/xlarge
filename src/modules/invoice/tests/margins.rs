@@ -33,6 +33,11 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -42,7 +47,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -170,6 +175,7 @@ impl UnitCost for OneCost {
         &'a self,
         handle: &'a Handle,
         product: &'a str,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         let _ = handle;
         let known = self.id.clone();
@@ -385,5 +391,28 @@ async fn a_product_letter_is_sent_once_when_its_invoice_is_issued() -> Result<()
         .await?
         .rows;
     assert_eq!(both.len(), 2, "the next invoice sends the letter once more");
+    Ok(())
+}
+
+/// What was sold and what was bought are whole minor units of the workspace's
+/// own currency: a hundred yen is a hundred, a hundred dinars a hundred
+/// thousand fils.
+#[tokio::test]
+async fn a_product_margin_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, sold) in [("JPY", 200), ("KWD", 200_000), ("TRY", 20_000)] {
+        let world = ready_in(currency).await?;
+        product(world.ctx.handle(), "COLA").await?;
+        issue(&world, &world.customer, &[("COLA", "2", "100")]).await?;
+        let rows = margins::product_margins(
+            &world.ctx,
+            MarginQuery {
+                start: "2026-09-30".into(),
+                end: "2026-09-30".into(),
+            },
+        )
+        .await?;
+        let cola = rows.iter().find(|row| row.product == "COLA").expect("cola");
+        assert_eq!(cola.sold, sold, "{currency}");
+    }
     Ok(())
 }

@@ -27,6 +27,10 @@ pub(super) struct World {
 }
 
 async fn ready_on(at: &str) -> Result<World> {
+    opened(at, None).await
+}
+
+async fn opened(at: &str, currency: Option<&str>) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed(at).expect("an instant"));
@@ -36,7 +40,7 @@ async fn ready_on(at: &str) -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: currency.map(str::to_string),
             state: None,
         },
     )
@@ -111,6 +115,11 @@ async fn ready_on(at: &str) -> Result<World> {
 
 pub(super) async fn ready() -> Result<World> {
     ready_on("2026-09-30T09:00:00Z").await
+}
+
+/// The same workspace, its books in `currency`.
+pub(super) async fn ready_in(currency: &str) -> Result<World> {
+    opened("2026-09-30T09:00:00Z", Some(currency)).await
 }
 
 /// The test panels a laboratory's build brings, as this test stands in for

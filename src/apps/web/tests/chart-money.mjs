@@ -1,7 +1,7 @@
 /** A chart's money caption stays the kuruş string. The float is only the bar's height. */
 import { readdirSync, readFileSync } from "node:fs";
 
-const { barFigure, moneyChartPoints } = await import("../src/figures.ts");
+const { barFigure, fromKurus, moneyChartPoints, placesOf } = await import("../src/figures.ts");
 
 // 900719925474099301 kuruş is 9007199254740993.01, which a float cannot hold.
 const huge = "900719925474099301";
@@ -21,6 +21,21 @@ if (bar.label === String(bar.height)) throw new Error("the bar label was the flo
 
 const negative = moneyChartPoints([{ label: "Loss", value: "-150" }]);
 if (negative[0]?.caption !== "-1.50") throw new Error(`negative caption was ${negative[0]?.caption}`);
+
+// Whole minor units are major units at the places the currency has: 2000 is
+// 2,000 yen, 20 lira and 2 dinars.
+for (const [currency, raw, major] of [
+  ["JPY", "2000", "2000"],
+  ["JPY", "-5", "-5"],
+  ["KWD", "2000", "2.000"],
+  ["KWD", "7", "0.007"],
+  ["TRY", "2000", "20.00"],
+  ["TRY", "7", "0.07"],
+  ["not a currency", "2000", "20.00"],
+]) {
+  const found = fromKurus(raw, placesOf(currency));
+  if (found !== major) throw new Error(`${raw} minor units of ${currency} were ${found}, not ${major}`);
+}
 
 const src = new URL("../src/", import.meta.url);
 const components = new URL("components/", src);

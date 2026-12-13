@@ -433,9 +433,11 @@ async fn invoiced_of(
             .ok_or_else(|| AppError::new("formula.overflow"))?;
         return Ok((0, profit));
     };
+    let places = xlarge_module_sales::published::base_places(ctx).await?;
     let mut invoiced = 0_i64;
     for entry in hours.iter().filter(|entry| entry.billed_by.is_some()) {
-        let kurus = xlarge_module_sales::published::kurus_of(entry.hours * price.unit_price)?;
+        let kurus =
+            xlarge_module_sales::published::kurus_of(entry.hours * price.unit_price, places)?;
         invoiced = invoiced
             .checked_add(kurus)
             .ok_or_else(|| AppError::new("formula.overflow"))?;

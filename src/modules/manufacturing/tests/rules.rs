@@ -49,13 +49,17 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
 }
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -138,10 +142,14 @@ async fn receive(
 /// A bill making 10 of KIT from 2 kg of A and 1 of B a run, through 30
 /// minutes at a work centre at 120.00 an hour; A in two batches, B loose.
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
     product(&handle, "KIT", "PCS", true).await?;
     product(&handle, "A", "KG", true).await?;
@@ -482,7 +490,7 @@ async fn completing_uses_the_components_and_makes_the_goods_at_what_they_cost() 
         .expect_err("which batch");
     assert_eq!(code(&refused), "manufacturing.pick_a_batch");
     // The batches offered, the earliest to expire first.
-    let shown = making::order(&world.handle, &order.id).await?;
+    let shown = making::order(&world.owner, &order.id).await?;
     assert!(
         shown.parts[0].batches.starts_with("B-SOON"),
         "{}",
@@ -550,14 +558,14 @@ fn line(share: &str) -> Byproduct {
 
 #[test]
 fn a_by_product_share_is_cut_down_to_the_cent_and_the_goods_keep_the_rest() {
-    let (values, goods) = making::cost_shares(d("0.01"), &[line("50"), line("50")]);
+    let (values, goods) = making::cost_shares(d("0.01"), &[line("50"), line("50")], 2);
     assert_eq!(values, vec![d("0.00"), d("0.00")]);
     assert_eq!(goods, d("0.01"));
-    let (values, goods) = making::cost_shares(d("168.00"), &[line("33.33"), line("33.33")]);
+    let (values, goods) = making::cost_shares(d("168.00"), &[line("33.33"), line("33.33")], 2);
     assert_eq!(values, vec![d("55.99"), d("55.99")]);
     assert_eq!(goods, d("56.02"));
     assert_eq!(values.iter().copied().sum::<Decimal>() + goods, d("168.00"));
-    let (values, goods) = making::cost_shares(d("84.00"), &[]);
+    let (values, goods) = making::cost_shares(d("84.00"), &[], 2);
     assert!(values.is_empty());
     assert_eq!(goods, d("84.00"));
 }
@@ -2489,5 +2497,60 @@ async fn a_draft_splits_into_two_and_two_drafts_of_one_bill_merge() -> Result<()
     assert_eq!(line("A").required, d("20"));
     assert_eq!(line("B").required, d("10"));
     assert!(line("B").short);
+    Ok(())
+}
+
+/// An operation of a minute at 100 an hour beside the half hour at 120: the
+/// operations cost 61.666..., kept at the places the books' currency has, and
+/// a by-product's third is cut down to the same places.
+#[tokio::test]
+async fn an_order_costs_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, preview, conversion, offcut, kit) in [
+        ("JPY", "62", "62", "28", "58"),
+        ("KWD", "61.667", "61.667", "28.552", "57.115"),
+        ("TRY", "61.67", "61.67", "28.55", "57.12"),
+    ] {
+        let world = ready_in(currency).await?;
+        product(&world.handle, "OFFCUT", "KG", false).await?;
+        making::add_centre(
+            &world.handle,
+            serde_json::from_value(json!({ "code": "check", "name": "Checking", "rate": "100" }))
+                .expect("a centre"),
+        )
+        .await?;
+        let bill = making::add_byproduct(
+            &world.handle,
+            serde_json::from_value(json!({
+                "id": world.bill.id, "version": world.bill.version,
+                "product": "OFFCUT", "qty": "1", "share": "33.33"
+            }))
+            .expect("a line"),
+        )
+        .await?;
+        making::add_step(
+            &world.handle,
+            serde_json::from_value(json!({
+                "id": bill.row.id, "version": bill.row.version,
+                "name": "Check", "centre": "CHECK", "minutes": "1"
+            }))
+            .expect("a step"),
+        )
+        .await?;
+        let order = started(&world, "10").await?;
+        let shown = making::order(&world.owner, &order.id).await?;
+        assert_eq!(shown.operations_cost, d(preview), "{currency}");
+        let done =
+            making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+        assert_eq!(done.row.materials, Some(d("24")), "{currency}");
+        assert_eq!(done.row.conversion, Some(d(conversion)), "{currency}");
+        assert_eq!(done.operations_cost, d(conversion), "{currency}");
+        let due = due_for(&world.handle, &format!("mfg_order:{}", order.id)).await?;
+        assert_eq!(due.len(), 1, "{currency}: {due:?}");
+        assert_eq!(due[0]["amount"], json!(conversion), "{currency}");
+        let made = xlarge_module_stock::actions::cost(&world.handle, "KIT").await?;
+        let side = xlarge_module_stock::actions::cost(&world.handle, "OFFCUT").await?;
+        assert_eq!(made.on_hand_value, d(kit), "{currency}");
+        assert_eq!(side.on_hand_value, d(offcut), "{currency}");
+    }
     Ok(())
 }

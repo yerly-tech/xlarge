@@ -194,3 +194,17 @@ async fn an_old_line_without_a_variant_still_reads() -> Result<()> {
     assert_eq!(again.row.lines[0].qty, d("2"));
     Ok(())
 }
+
+/// The extra is whole minor units of the workspace's own currency: 1,500 of
+/// them are 1,500 yen and one and a half dinars.
+#[tokio::test]
+async fn a_variant_s_extra_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, price) in [("JPY", "1600"), ("KWD", "101.5"), ("TRY", "115")] {
+        let world = rules::ready_in(currency).await?;
+        shirt(&world).await?;
+        let sale = open(&world).await?;
+        let sized = counter::add_line(&world.clerk, line(&sale, "TS-M")).await?;
+        assert_eq!(sized.row.lines[0].price, d(price), "{currency}");
+    }
+    Ok(())
+}

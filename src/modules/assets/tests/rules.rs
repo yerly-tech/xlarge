@@ -36,13 +36,23 @@ fn the_readme_names_the_manifest_schema_version() {
 }
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
+    // What the host wires: how many places a currency is written to.
+    xlarge_platform::money::wire_places(|code| match code {
+        "JPY" => Some(0),
+        "KWD" => Some(3),
+        _ => Some(2),
+    });
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -101,11 +111,15 @@ async fn a_card(handle: &Handle, name: &str) -> Result<String> {
 }
 
 async fn ready() -> Result<Ready> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ready> {
     // The middle of October 2026: the month just ended is September.
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
     let ada = a_card(&handle, "Ada Lovelace").await?;
     let ben = a_card(&handle, "Ben Okri").await?;
@@ -568,5 +582,80 @@ async fn one_workspaces_assets_and_their_depreciation_are_another_workspaces_nev
         .await,
         "assets.no_such_asset",
     );
+    Ok(())
+}
+
+/// 1000 over three months, at the places the workspace's currency has: the
+/// plan, the worth and what the books are told.
+#[tokio::test]
+async fn a_plan_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, month, last, worth) in [
+        ("JPY", "333", "334", "667"),
+        ("KWD", "333.333", "333.334", "666.667"),
+        ("TRY", "333.33", "333.34", "666.67"),
+    ] {
+        let ready = ready_in(currency).await?;
+        let desk = register::create(
+            &ready.manager,
+            NewAsset {
+                code: "DESK-1".into(),
+                name: "Desk".into(),
+                category: "computers".into(),
+                acquired_on: "2026-08-20".into(),
+                cost: d("1000"),
+                salvage: None,
+                life_months: 3,
+                note: None,
+            },
+        )
+        .await?;
+        let amounts: Vec<Decimal> = desk.plan.iter().map(|one| one.amount).collect();
+        assert_eq!(amounts, [d(month), d(month), d(last)], "{currency}");
+        assert_eq!(desk.listed.book_value, d(worth), "{currency}");
+        let posted = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+        assert_eq!(posted.amount, d(month), "{currency}");
+        let due = books_due(&ready.handle).await?;
+        assert_eq!(due.len(), 1, "{currency}: {due:?}");
+        assert_eq!(due[0].amount, d(month), "{currency}");
+    }
+    Ok(())
+}
+
+/// A month told to the books in hundredths of a yen before stays as it was
+/// told; the months after it are whole, and the last takes what is left.
+#[tokio::test]
+async fn a_month_already_in_the_books_keeps_its_amount_and_the_plan_adds_up() -> Result<()> {
+    let ready = ready_in("JPY").await?;
+    let desk = register::create(
+        &ready.manager,
+        NewAsset {
+            code: "DESK-1".into(),
+            name: "Desk".into(),
+            category: "computers".into(),
+            acquired_on: "2026-08-20".into(),
+            cost: d("1000"),
+            salvage: None,
+            life_months: 3,
+            note: None,
+        },
+    )
+    .await?;
+    let id = desk.listed.row.id.clone();
+    ready
+        .handle
+        .guarded(
+            "CREATE type::record('asset_depreciation', string::concat($asset, '_2026-09')) SET
+                 asset = type::record('fixed_asset', $asset), month = '2026-09',
+                 amount = 333.33dec;",
+        )
+        .bind("asset", &id)
+        .run()
+        .await?;
+    let desk = register::asset(&ready.manager, &id).await?;
+    let amounts: Vec<Decimal> = desk.plan.iter().map(|one| one.amount).collect();
+    assert_eq!(amounts, [d("333.33"), d("333"), d("333.67")]);
+    assert_eq!(desk.plan[2].accumulated, d("1000"));
+    assert_eq!(desk.plan[2].book_value, d("0"));
+    assert_eq!(desk.listed.book_value, d("666.67"));
     Ok(())
 }

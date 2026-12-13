@@ -198,9 +198,10 @@ fn signed(kind: &str, debit: Decimal, credit: Decimal) -> Decimal {
 }
 
 /// The actuals of one stored line, read from the journal the way the block
-/// event reads them: VUK rows over the line's days, portions in kurus over
-/// 100, nothing stored beside the line.
-fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
+/// event reads them: VUK rows over the line's days, portions in whole minor
+/// units of the books' currency, which has `places`, nothing stored beside the
+/// line.
+fn usage(line: &StoredLine, flat: &[FlatLine], places: u32) -> Decimal {
     let sign = if is_credit_normal(&line.account_kind) {
         -Decimal::ONE
     } else {
@@ -214,7 +215,7 @@ fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
                 .filter(|bit| &bit.account == cost_centre)
                 .map(|bit| bit.kurus)
                 .sum();
-            sign * Decimal::new(kurus, 2)
+            sign * Decimal::new(kurus, places)
         }
         None => {
             let (debit, credit) = own
@@ -282,9 +283,10 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
         }
         _ => Vec::new(),
     };
+    let places = crate::intake::places(ctx).await?;
     let mut lines = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
-        let actual = usage(&row, &flat);
+        let actual = usage(&row, &flat, places);
         let remaining = row.amount - actual;
         lines.push(Line {
             id: row.id,
@@ -480,6 +482,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
     if taken.is_some() {
         return Err(AppError::conflict("accounting.budget_line_exists").on_field("account"));
     }
+    // The journal's own event reads a cost centre's portions with these: the
+    // database does not know the books' currency.
+    let places = crate::intake::places(ctx).await?;
     let id = ids::new_id();
     handle
         .guarded(
@@ -488,13 +493,14 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
                  account = type::record('account', $account),
                  analytic = IF ($analytic ?? NONE) = NONE THEN NONE
                      ELSE type::record('analytic_account', $analytic) END,
-                 amount = type::decimal($amount);",
+                 amount = type::decimal($amount), places = $places;",
         )
         .bind("id", id.clone())
         .bind("budget", budget.id.clone())
         .bind("account", account)
         .bind("analytic", analytic)
         .bind("amount", input.amount.to_string())
+        .bind("places", i64::from(places))
         .run()
         .await
         .map_err(|err| match err.params.get("index").map(String::as_str) {
@@ -517,15 +523,18 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<Line> {
     if change.amount <= Decimal::ZERO {
         return Err(AppError::new("accounting.amount_below_zero").on_field("amount"));
     }
+    let places = crate::intake::places(ctx).await?;
     handle
         .guarded(format!(
             "LET $changed = (UPDATE type::record('budget_line', $id) SET
-                 amount = type::decimal($amount), version = version + 1
+                 amount = type::decimal($amount), places = $places,
+                 version = version + 1
              WHERE version = $version RETURN VALUE id);
              IF array::len($changed) = 0 {{ THROW '{MOVED}' }};"
         ))
         .bind("id", change.id.clone())
         .bind("amount", change.amount.to_string())
+        .bind("places", i64::from(places))
         .bind("version", change.version)
         .run()
         .await?;

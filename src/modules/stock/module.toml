@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 45
+schema_version = 46
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -282,7 +282,7 @@ quantities = [
   # it names: the document's amount, each line's share, and the facts it spreads
   # by. Money is whole minor currency units.
   "stock_item.weight_kg",
-  "stock_landed_cost.amount", "stock_landed_cost.version",
+  "stock_landed_cost.amount", "stock_landed_cost.places", "stock_landed_cost.version",
   "stock_landed_cost_line.position", "stock_landed_cost_line.qty",
   "stock_landed_cost_line.weight_kg", "stock_landed_cost_line.base_value",
   "stock_landed_cost_line.amount",

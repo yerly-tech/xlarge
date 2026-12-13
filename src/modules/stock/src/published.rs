@@ -18,6 +18,9 @@ use crate::SHELF_AND;
 use crate::model::LotStatus;
 /// What purchase hands stock with goods that arrive (spec 019).
 pub use crate::model::{RateUsed, Receiving, Selling, SendingBack};
+/// How many places the workspace's own currency has: what the shelf's worth
+/// is counted in, for a module that puts goods on it at a cost of its own.
+pub use xlarge_module_sales::published::base_places;
 
 /// A delivery as an e-despatch file names it (spec 178). No plate and no tax
 /// number: those are not on the note. The caller writes the file.

@@ -90,6 +90,11 @@ macro_rules! wiring_in_this_build {
             // owns; loyalty answers (spec 178, ADR 0050). Named in
             // `coupon_port`, so this file still names each module once.
             crate::coupon_port::wire();
+            // A module with no currency of its own to ask (assets, workplace,
+            // payment) asks the platform how many places one is written to.
+            // The currency list answers (ADR 0050). Named in `places_port`,
+            // so this file still names each module once.
+            crate::places_port::wire();
             // A dashboard tile asks for an account figure through the port
             // the platform owns. Accounting answers from the trial balance
             // (spec 178, ADR 0050). Named in `figures_port`, so this file

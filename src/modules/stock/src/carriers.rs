@@ -369,9 +369,9 @@ pub(crate) fn fee_kurus(kind: &str, bands: &[(i64, i64)], measure: i64) -> Resul
     }
 }
 
-/// Whole kuruş as the currency's major units. A kuruş is a hundredth of a lira.
-fn lira_of(kurus: i64) -> Decimal {
-    Decimal::new(kurus, 2)
+/// Whole minor units as the major units of a currency with `places`.
+fn major_of(minor: i64, places: u32) -> Decimal {
+    Decimal::new(minor, places)
 }
 
 fn check_bands(bands: &[Band]) -> Result<()> {
@@ -507,34 +507,40 @@ async fn rule_price(
         .iter()
         .map(|band| (band.from_value, band.fee_kurus))
         .collect();
+    // A carrier is only charged on an order in the workspace's own currency,
+    // so the order's places are the rule's too.
+    let currency = xlarge_module_sales::published::order_currency(handle, order)
+        .await?
+        .unwrap_or_default();
+    let places = xlarge_module_sales::published::places_of(handle, &currency).await?;
     let lines = xlarge_module_sales::published::line_prices(handle, order).await?;
     let measure = match kind.as_str() {
         "weight" => weight_grams(handle, &lines, skip).await?,
         "fixed" => 0,
-        _ => goods_kurus(&lines, skip)?,
+        _ => goods_kurus(&lines, skip, places)?,
     };
-    Ok(Some(lira_of(fee_kurus(&kind, &pairs, measure)?)))
+    Ok(Some(major_of(fee_kurus(&kind, &pairs, measure)?, places)))
 }
 
 fn goods_kurus(
     lines: &[xlarge_module_sales::published::OrderLineMeasure],
     skip: &str,
+    places: u32,
 ) -> Result<i64> {
     let mut total = 0_i64;
     for line in lines {
         if line.id == skip {
             continue;
         }
-        // Two places: a kuruş is a hundredth of a lira (`cost::kurus_of`).
         let (net, _) = xlarge_module_sales::published::line_amounts(
             line.qty,
             line.unit_price,
             line.discount,
             line.vat_rate,
-            2,
+            places,
         )?;
         total = total
-            .checked_add(xlarge_module_sales::published::kurus_of(net)?)
+            .checked_add(xlarge_module_sales::published::kurus_of(net, places)?)
             .ok_or_else(|| AppError::new("formula.overflow"))?;
     }
     Ok(total)
@@ -728,7 +734,9 @@ mod tests {
             4000
         );
         assert_eq!(fee_kurus("free", &[(3000, 4000)], 3000).expect("a fee"), 0);
-        assert_eq!(super::lira_of(1500).to_string(), "15.00");
-        assert_eq!(super::lira_of(0).to_string(), "0.00");
+        assert_eq!(super::major_of(1500, 2).to_string(), "15.00");
+        assert_eq!(super::major_of(1500, 0).to_string(), "1500");
+        assert_eq!(super::major_of(1500, 3).to_string(), "1.500");
+        assert_eq!(super::major_of(0, 2).to_string(), "0.00");
     }
 }

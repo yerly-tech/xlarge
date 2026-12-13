@@ -88,6 +88,9 @@ struct Landed {
     product: String,
     company: String,
     kurus: i64,
+    /// The places the document was posted at: two for one posted before it
+    /// kept them, which is what it was posted at.
+    places: u32,
     posted_at: String,
 }
 
@@ -106,7 +109,9 @@ fn landed_after(last: &Last, landed: &[Landed], product: &str, company: &str) ->
                 && chrono::DateTime::parse_from_rfc3339(&row.posted_at)
                     .is_ok_and(|posted| posted > last_at)
         })
-        .fold(Decimal::ZERO, |sum, row| sum + Decimal::new(row.kurus, 2))
+        .fold(Decimal::ZERO, |sum, row| {
+            sum + Decimal::new(row.kurus, row.places)
+        })
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -185,12 +190,13 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
             "SELECT record::id(product) AS product,
                     record::id(landed.company ?? type::record('company', 'the')) AS company,
                     math::sum(amount) AS kurus,
+                    landed.places ?? 2 AS places,
                     time::format(landed.posted_at, '%+') AS posted_at
              FROM stock_landed_cost_line
              WHERE landed.state = 'posted' AND landed.day <= $day
                AND ($xl_open = true OR \
                     record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
-             GROUP BY product, company, posted_at;",
+             GROUP BY product, company, places, posted_at;",
         )
         .bind(("day", day))
         .bind(("xl_open", open))

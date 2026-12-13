@@ -19,6 +19,11 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<Ctx> {
+    ready_in("TRY").await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: &str) -> Result<Ctx> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-01T09:00:00Z").expect("an instant"));
@@ -28,13 +33,15 @@ async fn ready() -> Result<Ctx> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     xlarge_module_partners::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::actions::seed(&handle).await?;
@@ -347,5 +354,33 @@ async fn a_draft_already_written_is_not_posted_twice() -> Result<()> {
     assert_eq!(autopost::post_drafts(&ctx).await?, 1);
     assert_eq!(entries(&ctx).await?.len(), 1);
     assert_eq!(autopost::post_drafts(&ctx).await?, 0);
+    Ok(())
+}
+
+/// A held entry keeps the places of the books' currency.
+#[tokio::test]
+async fn a_held_entry_is_at_the_places_of_the_books_currency() -> Result<()> {
+    for (currency, amount) in [("JPY", "1001"), ("KWD", "1000.555"), ("TRY", "1000.56")] {
+        let ctx = ready_in(currency).await?;
+        autopost::hold_simple(
+            &ctx,
+            SimpleEntry {
+                day: Some("2026-12-01".into()),
+                description: "Rent for December".into(),
+                debit_account: "100".into(),
+                credit_account: "102".into(),
+                amount: d("1000.555"),
+                partner: None,
+            },
+        )
+        .await?;
+        let mut response = ctx
+            .handle()
+            .conn()
+            .query("SELECT VALUE <string> lines[0].debit FROM journal_draft")
+            .await?;
+        let held: Vec<String> = response.take(0)?;
+        assert_eq!(d(&held[0].replace("dec", "")), d(amount), "{currency}");
+    }
     Ok(())
 }

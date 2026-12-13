@@ -2,9 +2,10 @@
 //! decisions 3 and 4).
 //!
 //! The plan is read, never kept: month n's depreciation is (cost − salvage)
-//! ÷ life, rounded to the cent, and the last month takes what is left, so
-//! the months add up to the amount exactly. A month that rounding would
-//! leave at zero or below is not in the plan. It runs from the month after
+//! ÷ life, rounded at the places the workspace's own currency has, and the
+//! last month takes what is left, so the months add up to the amount exactly.
+//! A month in the books already keeps the amount it was posted at. A month
+//! that rounding would leave at zero or below is not in the plan. It runs from the month after
 //! the asset was acquired, and none from the month it was retired in. What
 //! is kept is each month told to the books, once per asset and month: its row's id is
 //! the asset and the month, written in the same transaction as the entry due,
@@ -70,12 +71,13 @@ pub fn month_ended(today: &str) -> String {
 
 /// Each month's share of `to_take`: every one above zero, and they sum to it.
 ///
-/// The ordinary month is the share rounded to the cent when that leaves a
+/// The ordinary month is the share rounded at `places` when that leaves a
 /// positive last month, so 12,000 over 36 stays 333.33 and then 333.45.
 /// When that rounding would pass the total, the ordinary month steps down
-/// one cent. When that step would be zero, one cent goes on as many early
-/// months as the total allows, and the last of those keeps any fraction.
-fn shares(to_take: Decimal, life: i64) -> Vec<Decimal> {
+/// one minor unit. When that step would be zero, one minor unit goes on as
+/// many early months as the total allows, and the last of those keeps any
+/// fraction.
+fn shares(to_take: Decimal, life: i64, places: u32) -> Vec<Decimal> {
     if to_take <= Decimal::ZERO {
         return Vec::new();
     }
@@ -83,27 +85,27 @@ fn shares(to_take: Decimal, life: i64) -> Vec<Decimal> {
     if life == 1 {
         return vec![to_take];
     }
-    let cent = Decimal::new(1, 2);
+    let unit = Decimal::new(1, places);
     let each = (to_take / Decimal::from(life))
-        .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+        .round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     let ahead = Decimal::from(life - 1);
-    let ordinary = [each, each - cent]
+    let ordinary = [each, each - unit]
         .into_iter()
         .find(|month| *month > Decimal::ZERO && *month * ahead < to_take);
     if let Some(ordinary) = ordinary {
         return spread(ordinary, life, to_take);
     }
-    // One cent on as many early months as the money allows.
+    // One minor unit on as many early months as the money allows.
     let mut count = 0_i64;
     let mut left = to_take;
-    while count < life && left >= cent {
+    while count < life && left >= unit {
         count += 1;
-        left -= cent;
+        left -= unit;
     }
     if count == 0 {
         return vec![to_take];
     }
-    spread(cent, count, to_take)
+    spread(unit, count, to_take)
 }
 
 /// `count` months of `ordinary`, the last one carrying what is left of `to_take`.
@@ -120,13 +122,17 @@ fn spread(ordinary: Decimal, count: i64, to_take: Decimal) -> Vec<Decimal> {
     amounts
 }
 
-/// The plan, month by month: what each takes off, what it has taken by then
-/// and what is left, and which are in the books.
-pub fn plan(row: &AssetRow, posted: &[String]) -> Vec<PlanMonth> {
+/// The plan, month by month, at `places`: what each takes off, what it has
+/// taken by then and what is left, and which are in the books. Those keep the
+/// amount they were posted at, and the last month takes what all the others
+/// left.
+pub fn plan(row: &AssetRow, posted: &[PostedMonth], places: u32) -> Vec<PlanMonth> {
     let Ok((year, month)) = a_month(&row.acquired_on[..7.min(row.acquired_on.len())]) else {
         return Vec::new();
     };
-    let shares = shares(row.cost - row.salvage, row.life_months);
+    let to_take = row.cost - row.salvage;
+    let shares = shares(to_take, row.life_months, places);
+    let last = shares.len();
     // Retired, no month from the month it was retired in.
     let until = row
         .retired_on
@@ -135,7 +141,7 @@ pub fn plan(row: &AssetRow, posted: &[String]) -> Vec<PlanMonth> {
     let mut out = Vec::new();
     let mut at = month_after(year, month);
     let mut accumulated = Decimal::ZERO;
-    for amount in shares {
+    for (n, share) in shares.into_iter().enumerate() {
         let month = label(at.0, at.1);
         if until
             .as_deref()
@@ -143,9 +149,15 @@ pub fn plan(row: &AssetRow, posted: &[String]) -> Vec<PlanMonth> {
         {
             break;
         }
+        let told = posted.iter().find(|one| one.month == month);
+        let amount = match told {
+            Some(told) => told.amount,
+            None if n + 1 == last => to_take - accumulated,
+            None => share,
+        };
         accumulated += amount;
         out.push(PlanMonth {
-            posted: posted.contains(&month),
+            posted: told.is_some(),
             month,
             amount,
             accumulated,
@@ -157,21 +169,28 @@ pub fn plan(row: &AssetRow, posted: &[String]) -> Vec<PlanMonth> {
 }
 
 /// What it is worth today by its plan: its cost less the months ended.
-pub fn book_value(row: &AssetRow, posted: &[String], today: &str) -> Decimal {
+pub fn book_value(row: &AssetRow, posted: &[PostedMonth], places: u32, today: &str) -> Decimal {
     let this_month = &today[..7.min(today.len())];
-    plan(row, posted)
+    plan(row, posted, places)
         .iter()
         .rev()
         .find(|month| month.month.as_str() < this_month)
         .map_or(row.cost, |month| month.book_value)
 }
 
+/// A month of an asset in the books, and what it was posted at.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, SurrealValue)]
+pub struct PostedMonth {
+    pub month: String,
+    pub amount: Decimal,
+}
+
 /// The months of an asset in the books.
-pub async fn posted_months(handle: &Handle, asset: &str) -> Result<Vec<String>> {
+pub async fn posted_months(handle: &Handle, asset: &str) -> Result<Vec<PostedMonth>> {
     let mut found = handle
         .conn()
         .query(
-            "SELECT VALUE month FROM asset_depreciation
+            "SELECT month, amount FROM asset_depreciation
                  WHERE asset = type::record('fixed_asset', $asset) ORDER BY month",
         )
         .bind(("asset", asset.to_string()))
@@ -231,10 +250,11 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
         amount: Decimal::ZERO,
     };
     let entry = books::statement();
+    let places = xlarge_platform::tenant::base_places(ctx).await?;
     for item in rows {
         let row = register::row(handle, &item.id).await?;
         let posted = posted_months(handle, &row.id).await?;
-        let Some(this) = plan(&row, &posted)
+        let Some(this) = plan(&row, &posted, places)
             .into_iter()
             .find(|one| one.month == month)
         else {
@@ -329,7 +349,7 @@ mod tests {
 
     #[test]
     fn the_plan_adds_up_to_the_cent_and_starts_the_month_after() {
-        let months = plan(&an_asset("12000.00", "0", 36, "2026-01-15", None), &[]);
+        let months = plan(&an_asset("12000.00", "0", 36, "2026-01-15", None), &[], 2);
         assert_eq!(months.len(), 36);
         assert_eq!(months[0].month, "2026-02");
         assert_eq!(months[0].amount, Decimal::new(33333, 2));
@@ -340,13 +360,14 @@ mod tests {
         assert_eq!(sum, Decimal::new(1_200_000, 2));
         assert_eq!(months[35].book_value, Decimal::ZERO);
         // With a salvage, what is left at the end is the salvage.
-        let months = plan(&an_asset("1000", "100", 12, "2026-12-01", None), &[]);
+        let months = plan(&an_asset("1000", "100", 12, "2026-12-01", None), &[], 2);
         assert_eq!(months[0].month, "2027-01");
         assert_eq!(months[11].book_value, Decimal::from(100));
         // Retired in a month, none from that month.
         let months = plan(
             &an_asset("1200", "0", 12, "2026-01-10", Some("2026-05-20")),
             &[],
+            2,
         );
         assert_eq!(
             months.iter().map(|m| m.month.as_str()).collect::<Vec<_>>(),
@@ -356,17 +377,17 @@ mod tests {
 
     #[test]
     fn a_small_cost_over_a_long_life_stays_above_zero_and_still_adds_up() {
-        let small = plan(&an_asset("0.20", "0", 36, "2026-01-15", None), &[]);
+        let small = plan(&an_asset("0.20", "0", 36, "2026-01-15", None), &[], 2);
         assert!(small.iter().all(|month| month.amount > Decimal::ZERO));
         let sum: Decimal = small.iter().map(|month| month.amount).sum();
         assert_eq!(sum, Decimal::new(20, 2));
         assert_eq!(small.last().expect("a month").book_value, Decimal::ZERO);
-        let one = plan(&an_asset("1", "0", 120, "2026-01-15", None), &[]);
+        let one = plan(&an_asset("1", "0", 120, "2026-01-15", None), &[], 2);
         assert!(one.iter().all(|month| month.amount > Decimal::ZERO));
         let sum: Decimal = one.iter().map(|month| month.amount).sum();
         assert_eq!(sum, Decimal::ONE);
         // The acceptance case stays exact: 333.33, then 333.45.
-        let kept = plan(&an_asset("12000.00", "0", 36, "2026-01-15", None), &[]);
+        let kept = plan(&an_asset("12000.00", "0", 36, "2026-01-15", None), &[], 2);
         assert_eq!(kept.len(), 36);
         assert_eq!(kept[0].amount, Decimal::new(33333, 2));
         assert_eq!(kept[35].amount, Decimal::new(33345, 2));

@@ -25,6 +25,11 @@ pub(super) struct World {
 }
 
 pub(super) async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -32,7 +37,7 @@ pub(super) async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -451,5 +456,20 @@ async fn analytic_report_reads_one_ledger() -> Result<()> {
         .await?;
     assert_eq!(through["ledger"], "TFRS_IFRS");
     assert_eq!(through["rows"][0]["kurus"], 700);
+    Ok(())
+}
+
+/// A printed total has the places of the books' currency.
+#[tokio::test]
+async fn a_printed_total_is_at_the_places_of_the_books_currency() -> Result<()> {
+    for (currency, total) in [("JPY", "0"), ("KWD", "0.000"), ("TRY", "0.00")] {
+        let world = ready_in(currency).await?;
+        let trial = statements::trial_balance(&world.ctx, days()).await?;
+        let closing = trial.printed["closing"].to_string();
+        assert!(
+            closing.contains(&format!("\"{total}\"")),
+            "{currency}: {closing}"
+        );
+    }
     Ok(())
 }

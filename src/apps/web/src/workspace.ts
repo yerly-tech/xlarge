@@ -8,6 +8,7 @@
 
 import { createSignal } from "solid-js";
 import { applyStars } from "./menu";
+import { fromKurus, placesOf } from "./figures";
 import { headers, token } from "./session";
 // Formatting and words read the same language, or a screen says one thing and
 // shows another.
@@ -248,6 +249,13 @@ export function money(value: unknown, currency?: string): string {
       maximumFractionDigits: FRACTION_CEILING,
     }).format(exact as unknown as number)} ${code}`;
   }
+}
+
+/** An amount kept in whole minor units, in its currency or the workspace's:
+ *  1250 is 12.50 lira, 1,250 yen and 1.250 dinars. */
+export function minorUnits(value: unknown, currency?: string): string {
+  const code = currency ?? workspace()?.workspace.baseCurrency ?? "TRY";
+  return money(fromKurus(value, placesOf(code)), code);
 }
 
 /**

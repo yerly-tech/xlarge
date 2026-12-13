@@ -12,10 +12,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::money::places_of;
 
 /// The providers this round ships an adapter for.
 pub const PROVIDERS: [&str; 2] = ["iyzico", "stripe"];
@@ -335,8 +337,8 @@ impl Cards for Providers {
                     let body = serde_json::json!({
                         "locale": "tr",
                         "conversationId": charge.description,
-                        "price": kurus_words(charge.amount_kurus),
-                        "paidPrice": kurus_words(charge.amount_kurus),
+                        "price": kurus_words(charge.amount_kurus, &charge.currency),
+                        "paidPrice": kurus_words(charge.amount_kurus, &charge.currency),
                         "currency": charge.currency,
                         "cardToken": token,
                         "paymentGroup": "PRODUCT",
@@ -528,12 +530,11 @@ fn tail(digits: &str) -> String {
     digits[len.saturating_sub(4)..].to_string()
 }
 
-/// Whole minor currency units as the decimal words a provider asks for: `12345` is
-/// `"123.45"`. Never a float, and never rounded twice.
-pub fn kurus_words(kurus: i64) -> String {
-    let lira = kurus / 100;
-    let cents = kurus % 100;
-    format!("{lira}.{cents:02}")
+/// Whole minor units of a currency as the decimal words a provider asks for:
+/// `12345` is `"123.45"` in lira, `"12345"` in yen and `"12.345"` in Kuwaiti
+/// dinars. Never a float, and never rounded twice.
+pub fn kurus_words(kurus: i64, currency: &str) -> String {
+    Decimal::new(kurus, places_of(currency)).to_string()
 }
 
 fn encode(text: &str) -> String {
@@ -1055,6 +1056,37 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&calls[0].body).expect("json");
         assert_eq!(body["price"], "9.99");
         assert_eq!(body["cardToken"], "iyz-token");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn iyzico_is_asked_at_the_places_of_the_currency() -> Result<()> {
+        crate::wire_test_places();
+        for (currency, words) in [("JPY", "1234"), ("KWD", "1.234"), ("TRY", "12.34")] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let port = at(
+                200,
+                r#"{"status":"success","paymentId":"pay-1"}"#,
+                seen.clone(),
+            );
+            port.charge(
+                "iyzico",
+                "iyz-token",
+                &Charge {
+                    amount_kurus: 1234,
+                    currency: currency.into(),
+                    description: "A coffee".into(),
+                    idempotency_key: None,
+                },
+                Some("k"),
+                DEFAULT_IYZICO,
+            )
+            .await?;
+            let calls = seen.lock().expect("seen");
+            let body: serde_json::Value = serde_json::from_slice(&calls[0].body).expect("json");
+            assert_eq!(body["price"], words, "{currency}");
+            assert_eq!(body["paidPrice"], words, "{currency}");
+        }
         Ok(())
     }
 
