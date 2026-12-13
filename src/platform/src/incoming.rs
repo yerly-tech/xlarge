@@ -804,6 +804,8 @@ fn apps_of(target: &str) -> &'static [&'static str] {
         // A ticket may open a partner for its sender.
         "ticket" => &["helpdesk", "partners"],
         "opening" => &["recruitment"],
+        // What a webhook letter's files become.
+        "document" => &["documents"],
         _ => &[],
     }
 }

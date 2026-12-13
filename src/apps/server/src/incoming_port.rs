@@ -723,4 +723,43 @@ mod tests {
         assert_eq!(rows(&server, "crm_lead").await, 1);
         assert_eq!(rows(&server, "ticket").await, 1);
     }
+
+    /// Files on a letter make no document where the documents app is closed.
+    /// The record and every file on it are kept, the letter waits, and the
+    /// delivery after the app is open makes the documents on that record.
+    #[tokio::test]
+    async fn a_file_on_a_letter_makes_no_document_in_a_closed_documents_app() {
+        let server = ready().await;
+        let token = server.owner().await;
+        alias(&server, &token, "sales", "lead").await;
+        close(&server, "documents").await;
+        let documents = rows(&server, "document").await;
+        let files = rows(&server, "attachment").await;
+
+        let letter = posted(
+            "sales",
+            "files-1@example.com",
+            &[("one.txt", "b25l"), ("two.txt", "dHdv")],
+        );
+        let (status, refused) = asked(&server, &token, "mail.receive", letter.clone()).await;
+        assert_eq!(
+            refused["code"], "entitlement.read_only",
+            "{status} {refused}"
+        );
+        assert_eq!(refused["params"]["module"], "documents", "{refused}");
+        assert_eq!(rows(&server, "document").await, documents);
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+        assert_eq!(
+            rows(&server, "attachment").await,
+            files + 2,
+            "a file was lost"
+        );
+        assert!(waits_free(&server, "files-1@example.com").await);
+
+        open_again(&server, "documents").await;
+        done(&server, &token, "mail.receive", letter).await;
+        assert_eq!(rows(&server, "document").await, documents + 2);
+        assert_eq!(rows(&server, "attachment").await, files + 2);
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+    }
 }

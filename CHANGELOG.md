@@ -263,6 +263,10 @@ it is published.
   `waiting` and goes on to the next one. The letter lands once the app is
   open again, and one that waits is not fetched again before that, so it
   takes no part of a night's limit.
+- A file on a webhook letter makes no document in a documents app that is
+  switched off or read-only. The letter's record and all its files are kept
+  first; the delivery is then refused and waits, and a later one makes the
+  documents on the same record.
 - An upgrade whose file backfills two new fields below its `-- recompute`
   line no longer stops at the first: the fields stay loose until the recompute
   has run. A workspace with `mail_group` rows from before schema 84 refused
