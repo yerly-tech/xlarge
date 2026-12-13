@@ -24,3 +24,4 @@ Sie können einem Kunden einen Link zu einer Seite geben, auf der er seine eigen
 - Eine über den Link geöffnete Seite bleibt acht Stunden offen und zeigt keine andere Seite des Labors.
 - Zum Ausstellen und Zurückziehen braucht es das Recht, Portallinks der Kunden auszustellen und zurückzuziehen.
 - Ein mit dem Kunden geteiltes Projekt zeigt seine Aufgaben und wie viele erledigt sind. Der Stundensatz und die erfassten Stunden bleiben von dieser Seite weg.
+- Solange die App Kundenportal oder Partner nur lesbar ist, nimmt die Registrierung auf der Site niemanden auf und sendet keine E-Mail. Ein bereits gesendeter Link wird nicht verbraucht: Er funktioniert innerhalb seines Tages weiter, sobald die App wieder offen ist.

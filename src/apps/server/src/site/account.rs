@@ -73,12 +73,25 @@ pub(super) async fn account_sign_up_post(
             HTML,
             xlarge_module_customer_portal::account::sign_up_sent(language),
         ),
-        Err(err) => document(
-            StatusCode::BAD_REQUEST,
-            HTML,
-            xlarge_module_customer_portal::account::sign_up_page(language, Some(err.code.as_str())),
-        ),
+        Err(err) => sign_up_refused(language, err.code.as_str()),
     }
+}
+
+/// A refused sign-up: the not-now page while the portal or partners is
+/// read-only, and the form with the reason for anything else.
+fn sign_up_refused(language: &str, code: &str) -> Response {
+    if code == "entitlement.read_only" {
+        return document(
+            StatusCode::SERVICE_UNAVAILABLE,
+            HTML,
+            xlarge_module_customer_portal::account::sign_up_not_now(language),
+        );
+    }
+    document(
+        StatusCode::BAD_REQUEST,
+        HTML,
+        xlarge_module_customer_portal::account::sign_up_page(language, Some(code)),
+    )
 }
 
 /// The page the mailed link opens: a button, so that a mail scanner opening
@@ -108,22 +121,26 @@ pub(super) async fn account_sign_up_confirm(
     tenant: Option<Extension<TenantId>>,
     Form(fields): Form<HashMap<String, String>>,
 ) -> Response {
-    let Some(handle) = portal_workspace(&api, tenant.as_ref()).await else {
+    if portal_workspace(&api, tenant.as_ref()).await.is_none() {
+        return missing_page(&headers);
+    }
+    let Some(tenant) = tenant.as_ref() else {
+        return missing_page(&headers);
+    };
+    let Ok(ctx) =
+        xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await
+    else {
         return missing_page(&headers);
     };
     let language = language_of(&headers);
     let token = fields.get("t").map(String::as_str).unwrap_or("");
-    match xlarge_module_customer_portal::account::confirm_sign_up(&handle, token).await {
+    match xlarge_module_customer_portal::account::confirm_sign_up(&ctx, token).await {
         Ok(issued) => document(
             StatusCode::OK,
             HTML,
             xlarge_module_customer_portal::account::sign_up_done(language, &issued.secret_link),
         ),
-        Err(err) => document(
-            StatusCode::BAD_REQUEST,
-            HTML,
-            xlarge_module_customer_portal::account::sign_up_page(language, Some(err.code.as_str())),
-        ),
+        Err(err) => sign_up_refused(language, err.code.as_str()),
     }
 }
 

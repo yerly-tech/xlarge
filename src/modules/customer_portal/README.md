@@ -131,7 +131,9 @@ the log only when `XLARGE_CODE_TO_LOG` is set, as a sign-in code.
   answered or expired. Answering makes the partner, keeps that the box was
   ticked and the path, and shows the portal link once; it opens the same
   way a link the laboratory issued does. Nobody in the laboratory is named
-  on it.
+  on it. While the portal or partners is read-only, both posts answer 503
+  with a page that says sign-up is closed for now: nothing is mailed, kept or
+  made, and a link already mailed is not spent.
 
 ## The customer's invoices (spec 020)
 

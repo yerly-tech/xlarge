@@ -129,6 +129,7 @@
 "customer_portal.sign_up.confirm_title" = "Registrierung abschließen"
 "customer_portal.sign_up.confirm_button" = "Registrierung abschließen"
 "customer_portal.sign_up.expired" = "Dieser Link ist abgelaufen oder wurde bereits verwendet. Registrieren Sie sich erneut."
+"customer_portal.sign_up.not_now" = "Die Registrierung ist zurzeit geschlossen. Bitte versuchen Sie es später erneut. Ein Link, den Sie bereits per E-Mail haben, wurde nicht verbraucht: Er funktioniert innerhalb seines Tages weiter, sobald die Registrierung wieder offen ist."
 "customer_portal.mail.sign_up.subject" = "Registrierung abschließen"
 "customer_portal.mail.sign_up.body" = "Öffnen Sie diesen Link, um die Registrierung abzuschließen: {link} Er gilt {hours} Stunden und kann einmal verwendet werden. Wenn Sie ihn nicht angefordert haben, können Sie diese Nachricht ignorieren."
 "audit.action.customer_portal.add_address" = "Ein Kunde hat eine Adresse hinzugefügt"

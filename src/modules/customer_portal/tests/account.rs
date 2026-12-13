@@ -359,12 +359,12 @@ async fn signing_up_keeps_the_tick_and_the_path_and_opens_a_link() -> Result<()>
     let token = token_in(&mails[0]);
     assert!(token.len() >= 32, "{token}");
 
-    let err = account::confirm_sign_up(&world.handle, "not-the-token")
+    let err = account::confirm_sign_up(&machine, "not-the-token")
         .await
         .expect_err("a guessed token");
     assert_eq!(err.code, "customer_portal.sign_up.expired");
 
-    let issued = account::confirm_sign_up(&world.handle, &token).await?;
+    let issued = account::confirm_sign_up(&machine, &token).await?;
     let opened = actions::open(
         &world.handle,
         serde_json::from_value(serde_json::json!({ "link": issued.secret_link })).expect("a link"),
@@ -403,7 +403,7 @@ async fn signing_up_keeps_the_tick_and_the_path_and_opens_a_link() -> Result<()>
     assert!(done.contains(&issued.secret_link));
 
     // The mailed link is spent once used.
-    let err = account::confirm_sign_up(&world.handle, &token)
+    let err = account::confirm_sign_up(&machine, &token)
         .await
         .expect_err("a spent token");
     assert_eq!(err.code, "customer_portal.sign_up.expired");
@@ -447,7 +447,7 @@ async fn signing_up_with_an_address_on_file_says_nothing_and_makes_nothing() -> 
         .expect("a partner"),
     )
     .await?;
-    let err = account::confirm_sign_up(&world.handle, &token)
+    let err = account::confirm_sign_up(&machine, &token)
         .await
         .expect_err("the address is on file now");
     assert_eq!(err.code, "customer_portal.sign_up.expired");
@@ -536,7 +536,7 @@ async fn a_sign_up_link_past_its_day_opens_nothing() -> Result<()> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    let err = account::confirm_sign_up(&world.handle, &token)
+    let err = account::confirm_sign_up(&machine, &token)
         .await
         .expect_err("past its day");
     assert_eq!(err.code, "customer_portal.sign_up.expired");

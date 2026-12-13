@@ -24,3 +24,4 @@ Bir müşteriye, kendi numunelerini, raporlarını, tekliflerini, faturalarını
 - Bağlantıyla açılan sayfa sekiz saat açık kalır ve laboratuvarın başka hiçbir ekranını göstermez.
 - Bağlantı vermek ve geri almak için müşterilere portal bağlantısı verme yetkisi gerekir.
 - Müşteriyle paylaşılan bir proje, görevlerini ve kaçının bittiğini gösterir. Saat ücreti ve yazılan saatler o sayfada durmaz.
+- Müşteri portalı ya da Cariler yalnızca okunur durumdayken siteden kimse kayıt olamaz ve e-posta gönderilmez. Daha önce gönderilmiş bir bağlantı kullanılmış sayılmaz: uygulama yeniden açılınca, bir günlük süresi içinde yine çalışır.

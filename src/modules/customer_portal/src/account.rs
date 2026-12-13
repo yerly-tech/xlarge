@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 use xlarge_module_partners::published::{NewPlace, Partner, PartnerEdit};
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::Listing;
 use xlarge_platform::registry::{ActionDef, ActionKind};
@@ -244,6 +243,17 @@ pub fn sign_up_sent(language: &str) -> String {
     )
 }
 
+/// What a sign-up is answered with while the portal or partners is read-only,
+/// from the form and from the mailed link alike. It holds no form: there is
+/// nothing to send yet.
+pub fn sign_up_not_now(language: &str) -> String {
+    let title = escape(&word(language, "customer_portal.sign_up.title"));
+    let closed = escape(&word(language, "customer_portal.sign_up.not_now"));
+    format!(
+        "<!DOCTYPE html><html lang=\"{language}\"><head><meta charset=\"utf-8\"><title>{title}</title></head><body><h1>{title}</h1><p>{closed}</p></body></html>"
+    )
+}
+
 /// The page the mailed link opens. It spends nothing: a mail scanner opens
 /// links, and only the button's post finishes the sign-up.
 pub fn sign_up_gate(language: &str, token: &str) -> String {
@@ -285,11 +295,20 @@ pub const ASK_AGAIN: &str = "1d";
 /// How long a mailed sign-up link waits to be answered.
 pub const SIGN_UP_HOURS: i64 = 24;
 
-/// Sign up, the first half. The box must be ticked. Nothing is made yet: a
-/// link to finish is mailed to the address, and only answering it makes the
-/// partner and the portal link. An address already on file is answered the
-/// same way, and nothing is mailed or kept for it, so the form tells a
-/// stranger nothing about who is a customer.
+/// A sign-up writes in two modules, a partner and a portal link, and its door
+/// goes around the registry, so both are asked here before anything is kept,
+/// mailed or spent.
+fn refuse_while_read_only(ctx: &Ctx) -> Result<()> {
+    ctx.refuse_read_only("customer_portal", "customer_portal.sign_up")?;
+    ctx.refuse_read_only("partners", "partners.create")
+}
+
+/// Sign up, the first half. While the portal or partners is read-only it is
+/// refused, whoever the address belongs to. The box must be ticked. Nothing
+/// is made yet: a link to finish is mailed to the address, and only answering
+/// it makes the partner and the portal link. An address already on file is
+/// answered the same way, and nothing is mailed or kept for it, so the form
+/// tells a stranger nothing about who is a customer.
 pub async fn ask_sign_up(
     ctx: &Ctx,
     name: &str,
@@ -298,6 +317,7 @@ pub async fn ask_sign_up(
     base: &str,
     language: &str,
 ) -> Result<()> {
+    refuse_while_read_only(ctx)?;
     if !ticked(accepted) {
         return Err(AppError::new("customer_portal.consent").on_field("accepted"));
     }
@@ -390,9 +410,13 @@ pub async fn ask_sign_up(
 
 /// Sign up, the second half: the mailed link, answered. The link is spent
 /// once, lives [`SIGN_UP_HOURS`], and makes nothing for an address that
-/// joined the file meanwhile. What is kept is the partner, the path
+/// joined the file meanwhile. While the portal or partners is read-only it is
+/// refused before the link is spent, so the same link still finishes the
+/// sign-up once both are open again. What is kept is the partner, the path
 /// `/privacy`, and a portal link shown once.
-pub async fn confirm_sign_up(handle: &Handle, token: &str) -> Result<Issued> {
+pub async fn confirm_sign_up(ctx: &Ctx, token: &str) -> Result<Issued> {
+    refuse_while_read_only(ctx)?;
+    let handle = ctx.handle();
     let expired = || AppError::new("customer_portal.sign_up.expired");
     let token = token.trim();
     if token.is_empty() {
