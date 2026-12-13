@@ -683,8 +683,15 @@ async fn each_question_gets_its_own_ask_budget() {
 /// a call is made.
 #[tokio::test]
 async fn a_provider_that_never_answers_is_recorded_as_an_unanswered_call() {
-    let send = |_outgoing: Outgoing| {
-        Box::pin(async {
+    let clock = ManualClock::new();
+    let clock_for_send = clock.clone();
+    let send = move |_outgoing: Outgoing| {
+        let clock = clock_for_send.clone();
+        Box::pin(async move {
+            // The provider hangs after spending the ask's whole one-second
+            // budget on its scripted clock: the judge of the call, not the
+            // wall time a loaded machine took before it started.
+            clock.advance(Duration::from_secs(1));
             tokio::time::sleep(Duration::from_secs(5)).await;
             Ok(Answer {
                 status: 200,
@@ -695,6 +702,7 @@ async fn a_provider_that_never_answers_is_recorded_as_an_unanswered_call() {
     let mut options = options();
     options.seconds = 1;
     options.limit = Some(1);
+    options.clock = Some(clock.clone());
     let report = eval148::run(&options, wire_of(send))
         .await
         .expect("the run");
@@ -711,11 +719,10 @@ async fn a_provider_that_never_answers_is_recorded_as_an_unanswered_call() {
     );
     assert_eq!(call.status, None);
     assert_eq!(call.bytes, 0);
-    // The ask's one-second budget is on the scripted clock, which no reply
-    // moves: preparing the question on a loaded machine spends none of it
-    // (1959 ms before any call in a gate, 2026-12-10, so no call was made).
-    // The whole second is the call's own limit, and the call waited it out.
-    assert!(call.millis >= 900, "{call:?}");
+    // The call's one-second limit and the harness's measure read the same
+    // scripted clock: the reply spends the second on it, so a loaded
+    // machine's time before the call cannot shorten the recorded call.
+    assert_eq!(call.millis, 1_000, "{call:?}");
     assert_eq!(answer.spent.tokens_in + answer.spent.tokens_out, 0);
 }
 
