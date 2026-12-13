@@ -82,6 +82,8 @@ until = 2026-12-31
 # replacement is on the other side of it. They are not rows above because
 # doctor only triages vulnerabilities, and a row for a notice is reported as a
 # row nothing needs.
+# The two cargo-deny ignores below are under `notices`, not `triaged`, so the
+# doctor list stays vulnerabilities only.
 #
 # atomic-polyfill 1.0.3  in the lock through an optional dependency no build here turns on (checked 2026-11-15)
 # bincode 1.3.3          typst-library -> syntect; moves with typst
@@ -93,6 +95,15 @@ until = 2026-12-31
 # ttf-parser 0.25.1      typst's fontdb; moves with typst
 # unsafe-libyaml 0.2.11  typst-library -> serde_yaml 0.9; moves with typst
 # yaml-rust 0.4.5        typst-library -> syntect; moves with typst
+[[notices]]
+id = "RUSTSEC-2026-0543"
+crate = "chrono"
+why = "chrono is marked unmaintained, not vulnerable; surrealdb, object_store and async-imap need it too, so leaving it is a planned move, not a removal"
+
+[[notices]]
+id = "RUSTSEC-2026-0555"
+crate = "chrono-tz"
+why = "chrono-tz is marked unmaintained, not vulnerable; it goes with chrono in the same planned move"
 
 # url 2.5.8 -> 2.5.9 (2026-11-28). RUSTSEC-2026-0592 was a stack overflow in
 # Url::origin() on nested blob: URLs; the workspace now locks 2.5.9, which

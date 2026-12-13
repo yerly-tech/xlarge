@@ -34,11 +34,14 @@ fn ids(rows: &toml::Value, reason: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn deny_toml_ignores_exactly_the_triaged_advisories() {
-    let triaged = ids(&read_toml("docs/advisories.toml")["triaged"], "why");
+fn deny_toml_ignores_exactly_the_explained_advisories() {
+    let docs = read_toml("docs/advisories.toml");
+    let triaged = ids(&docs["triaged"], "why");
+    let notices = ids(&docs["notices"], "why");
+    let explained: BTreeSet<String> = triaged.union(&notices).cloned().collect();
     let ignored = ids(&read_toml("deny.toml")["advisories"]["ignore"], "reason");
     assert_eq!(
-        triaged, ignored,
-        "docs/advisories.toml (left) and deny.toml's [advisories] ignore (right) differ"
+        explained, ignored,
+        "docs/advisories.toml and deny.toml [advisories] ignore differ"
     );
 }

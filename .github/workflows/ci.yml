@@ -1,17 +1,22 @@
-# The same checks a person runs before saving work, on GitHub's machines.
+# The same checks a person runs before saving work, on a GitHub machine.
 # Runs on every pull request and on main: rustfmt, clippy over the whole
-# workspace, and the tests of the crates the change touched (the `changed`
-# job). A release tag, or a run by hand, gets everything below: the whole
-# suite, the community build, a newcomer's module and the browser walks.
+# workspace, the tests of the crates the change touched (the `changed` job),
+# and then the whole suite and the contributor check (the `rust` and
+# `contributor` jobs). A release tag, or a run by hand, gets everything below:
+# the same, the community build, a module from the template and the browser
+# walks.
 #
 # The point is not that a machine repeats what `just lint && just test` does. It
 # is that a release is checked on a clean machine, and that the community build
 # is checked: a community binary that accidentally compiles an enterprise module
 # would be a licence problem nobody noticed for a year.
 #
-# Why the whole suite waits for a tag: `README.md` ("Build and test") measures
-# it at about 100 GB of `target/`, and a hosted runner has about 30 GB after
-# `room`. The crates a change touched fit; the rest is checked before a release.
+# `README.md` ("Build and test") measures the whole suite at about 100 GB of
+# `target/`, and a hosted runner has about 30 GB after `room`. The `rust` and
+# `contributor` jobs restore the target and cargo registry cache saved on main,
+# so a pull request builds only what the change touched (plus a cold-cache run
+# in the job that made it). They save the cache on main alone, so a pull
+# request never writes one.
 
 name: checks
 
@@ -209,7 +214,10 @@ jobs:
       - run: cargo deny check advisories
 
   rust:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # The whole suite and the lints, on every pull request and push to main,
+    # and still on a tag or by hand. The cache in its steps is saved on main,
+    # so a pull request restores what main built.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
@@ -240,6 +248,14 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/room
       - uses: ./.github/actions/rust
+      # Restored before anything compiles. It holds `target/` and the cargo
+      # registry, and only a run on main writes it: a pull request reads what
+      # main built and never fills the cache with its own tree.
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          key: rust
+          cache-targets: "true"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # `--no-fail-fast`, because cargo otherwise stops at the first test
@@ -335,7 +351,7 @@ jobs:
     # CONTRIBUTING.md tells somebody who arrived today that a module costs
     # `just module new <key>` and two lines, and that everything else they write
     # lives inside their own folder. This job is that sentence, carried out
-    # against a clean checkout before every release.
+    # against a clean checkout on every pull request, push to main and release.
     #
     # It is here because a promise made to people who have not arrived yet is
     # the one nobody notices going stale. The template is excluded from the
@@ -343,7 +359,7 @@ jobs:
     # the last time it produced code that did not compile, it stayed broken for
     # a whole phase and the first contributor to find out was a module we wrote
     # ourselves.
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
@@ -374,6 +390,14 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/room
       - uses: ./.github/actions/rust
+      # Its own cache, keyed by this job, so the module scaffold build does
+      # not replace the whole suite cache. Saved on main, read by a pull
+      # request.
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          key: contributor
+          cache-targets: "true"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The other jobs spell their cargo commands out, because a runner has no
       # `just`. This one installs it, because the thing under test IS the recipe
       # a person types. A hand-written copy of it here would be a second path
