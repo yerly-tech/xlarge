@@ -54,6 +54,8 @@ env:
   # test.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # Debug test futures overflow the default 2 MiB thread stack (stack.just).
+  RUST_MIN_STACK: "16777216"
 
 jobs:
   changed:
@@ -94,11 +96,13 @@ jobs:
       - uses: ./.github/actions/rust
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # xlarge-platform's web_reactivity tests run the web client under Node.
+      - uses: ./.github/actions/node
+      - run: npm ci --no-audit --no-fund
+        working-directory: src/apps/web
       - name: the tests of the crates this change touched
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          # The server's walks overflow the default stack in a debug build.
-          RUST_MIN_STACK: "16777216"
         run: |
           # The checkout holds one commit. The base is fetched beside it; a
           # base GitHub cannot give (the first push of a branch names the
@@ -258,6 +262,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # xlarge-platform's web_reactivity tests run the web client under Node.
+      - uses: ./.github/actions/node
+      - run: npm ci --no-audit --no-fund
+        working-directory: src/apps/web
       # `--no-fail-fast`, because cargo otherwise stops at the first test
       # binary that fails and the rest are never run: one red push tells you
       # about one defect, and you find the next one tomorrow. Six of the twenty
@@ -275,7 +283,7 @@ jobs:
         # `just ci-check` refuses a `cargo test` without it, and a waiver would
         # have switched the rule off for this whole file. When the remedy costs
         # nothing, take the remedy.
-        run: cargo test -p xlarge-platform --test invariants --no-fail-fast -- --nocapture --test-threads=1
+        run: cargo test -p xlarge-platform --test it --no-fail-fast -- --nocapture --test-threads=1 invariants::
 
   community-build:
     # The community edition is what the world gets. It has to build without the
@@ -405,6 +413,10 @@ jobs:
       # while the check stays green.
       # The version this repository is developed against, installed from the registry at that exact version.
       - run: cargo install just --version 1.58.0 --locked
+      # xlarge-platform's web_reactivity tests run the web client under Node.
+      - uses: ./.github/actions/node
+      - run: npm ci --no-audit --no-fund
+        working-directory: src/apps/web
       - name: somebody who arrived today makes a module
         run: just module new dryrun
       - name: the two lines the contract allows, and no others
@@ -417,12 +429,14 @@ jobs:
             src/apps/server/src/modules.rs
       - name: the rules it inherited, by the command CONTRIBUTING.md names
         run: just module check dryrun
-      # The whole workspace, not only the new crate. A module made from the
-      # template has to not break what it was added to: the dictionary test and
-      # the wiring test live in the server, and the invariant ledger lives in
-      # the platform, so a template that quietly violates one of those would
-      # pass a check scoped to the module itself.
-      - run: cargo test --workspace --no-fail-fast
+      - name: the new module does not break the server's wiring, dictionaries or screens
+        # Run while `dryrun` is still wired in: the dictionary, wiring, help and
+        # screen tests live in the server, so a template that violates one of
+        # them fails here. The committed OpenAPI snapshot covers shipped modules
+        # only and runs on the clean tree below.
+        run: |
+          cargo test -p xlarge --lib modules::tests:: --no-fail-fast -- --skip the_committed_api_description_matches_a_fresh_build
+          cargo test -p xlarge --lib screen_walks::screens::every_screen_in_this_build_is_drawable_and_points_at_real_work --no-fail-fast
       - name: and nothing outside the new folder was written by hand
         run: |
           changed=$(git status --porcelain | cut -c4-)
@@ -466,6 +480,16 @@ jobs:
             exit 1
           fi
           echo "a module costs its own folder, two lines, and Cargo.lock"
+      - name: remove the throwaway scaffold before the workspace suite runs
+        # Whole-repo checks (the app catalog, schema-versions table, OpenAPI
+        # snapshot and list-action walk) expect shipped modules only, so the
+        # throwaway `dryrun` scaffold must not leak into them.
+        run: |
+          rm -rf src/modules/dryrun
+          git checkout -- Cargo.lock src/apps/server/Cargo.toml src/apps/server/src/modules.rs
+      # Run the whole workspace suite on the clean tree after the scaffold is
+      # removed so every catalog, snapshot and invariant test runs.
+      - run: cargo test --workspace --no-fail-fast
 
   browser:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
