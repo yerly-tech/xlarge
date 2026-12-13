@@ -156,10 +156,10 @@ best_sql_ms() {
 
 PAGE='SELECT number, day, description FROM journal_entry ORDER BY id DESC LIMIT 50;'
 BLOCK='SELECT number, day, description, { LET $entry = $this.id;
-         (SELECT VALUE number FROM journal_entry WHERE reverses = $entry LIMIT 1)[0] } AS reversed_by
+         (SELECT VALUE number FROM journal_entry WHERE reverses = $entry ORDER BY id LIMIT 1)[0] } AS reversed_by
        FROM journal_entry ORDER BY id DESC LIMIT 50;'
 PARENT='SELECT number, day, description,
-         (SELECT VALUE number FROM journal_entry WHERE reverses = $parent.id LIMIT 1)[0] AS reversed_by
+         (SELECT VALUE number FROM journal_entry WHERE reverses = $parent.id ORDER BY id LIMIT 1)[0] AS reversed_by
        FROM journal_entry ORDER BY id DESC LIMIT 50;'
 
 measure() { # measure <slot> <rows>

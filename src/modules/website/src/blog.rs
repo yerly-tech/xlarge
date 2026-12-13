@@ -389,7 +389,7 @@ pub async fn article(handle: &Handle, blog_slug: &str, slug: &str) -> Result<Opt
             "SELECT {POST_FIELDS} FROM blog_post
              WHERE blog.slug_key = fn::fold_key($blog) AND slug_key = fn::fold_key($slug)
                AND {WHEN_PUBLIC}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("blog", blog_slug.to_string()))
         .bind(("slug", slug.to_string()))

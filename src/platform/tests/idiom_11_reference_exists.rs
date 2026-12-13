@@ -405,7 +405,7 @@ async fn deleting_a_product_a_move_points_at() -> Result<()> {
                DEFINE INDEX stock_move_product ON stock_move FIELDS product;
                DEFINE EVENT product_still_used ON TABLE product WHEN $event = "DELETE"
                    THEN {
-                       IF (SELECT VALUE id FROM stock_move WHERE product = $before.id LIMIT 1)[0] {
+                       IF (SELECT VALUE id FROM stock_move WHERE product = $before.id ORDER BY id LIMIT 1)[0] {
                            THROW '{"code":"product.still_referenced","field":"product"}'
                        }
                    };

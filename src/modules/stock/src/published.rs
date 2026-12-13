@@ -524,7 +524,7 @@ async fn shelf_named(handle: &Handle, company: Option<&str>) -> Result<Option<St
             "SELECT VALUE code FROM stock_location
              WHERE code = 'STOCK' AND kind = 'internal' AND archived = false
                AND ($open = true OR record::id(warehouse.company ?? type::record('company', 'the')) = $company)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("open", open))
         .bind(("company", company.clone()))
@@ -1445,7 +1445,7 @@ pub async fn supply_of(handle: &Handle, product: &str) -> Result<String> {
         .conn()
         .query(
             "SELECT supply FROM stock_item
-             WHERE product = type::record('product', $id) LIMIT 1",
+             WHERE product = type::record('product', $id) ORDER BY id LIMIT 1",
         )
         .bind(("id", product.to_string()))
         .await

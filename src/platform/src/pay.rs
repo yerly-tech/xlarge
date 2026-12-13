@@ -479,7 +479,7 @@ async fn conversation_for_token(platform: &Handle, token: &str) -> Result<Option
     let mut response = platform
         .conn()
         .query(
-            "SELECT conversation_id FROM hosted_payment WHERE checkout_token = $checkout LIMIT 1",
+            "SELECT conversation_id FROM hosted_payment WHERE checkout_token = $checkout ORDER BY id LIMIT 1",
         )
         .bind(("checkout", token.to_string()))
         .await
@@ -785,7 +785,7 @@ pub async fn open_transfer(platform: &Handle, tenant: &str) -> Result<Option<Tra
         .query(
             "SELECT tenant, reference, period, amount_kurus, asked_on, expires_on, state, iban, holder
              FROM transfer_request
-             WHERE tenant = $tenant AND state = 'asked' LIMIT 1",
+             WHERE tenant = $tenant AND state = 'asked' ORDER BY id LIMIT 1",
         )
         .bind(("tenant", tenant.to_string()))
         .await

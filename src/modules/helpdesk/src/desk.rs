@@ -416,7 +416,7 @@ pub async fn partner_for_mail(
             "SELECT VALUE record::id(partner) FROM ticket
                  WHERE company = type::record('company', $company)
                    AND record::id(partner) IN $ids
-                 LIMIT 1",
+                 ORDER BY id LIMIT 1",
         )
         .bind(("company", company_id))
         .bind(("ids", found))

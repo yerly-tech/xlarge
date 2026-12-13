@@ -211,7 +211,7 @@ async fn thread_by_lead(handle: &Handle, lead: &str) -> Result<Option<ThreadRow>
         .query(format!(
             "SELECT record::id(id) AS id, record::id(company_ref ?? type::record('company', 'the')) AS company_ref, user_id, phone, profile_name, record::id(lead) AS lead
              FROM crm_whatsapp_thread
-             WHERE lead = type::record('crm_lead', $lead) AND {READ_IN_REF} LIMIT 1"
+             WHERE lead = type::record('crm_lead', $lead) AND {READ_IN_REF} ORDER BY id LIMIT 1"
         ))
         .bind(("lead", lead.to_string()))
         .bind(("xl_open", open))
@@ -484,7 +484,7 @@ async fn unfinished(handle: &Handle, thread: &str, body: &str) -> Result<Option<
                      AND {READ_IN_REF}
                )
                AND {READ_IN_REF}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("thread", thread.to_string()))
         .bind(("body", body.to_string()))

@@ -456,7 +456,7 @@ async fn signing_key(handle: &Handle) -> Result<p256::ecdsa::SigningKey> {
 async fn secret_row(handle: &Handle) -> Result<String> {
     let mut response = handle
         .conn()
-        .query("SELECT sealed FROM push_secret LIMIT 1")
+        .query("SELECT sealed FROM push_secret ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
@@ -473,7 +473,7 @@ async fn secret_row(handle: &Handle) -> Result<String> {
 async fn public_key(handle: &Handle) -> Result<Option<String>> {
     let mut response = handle
         .conn()
-        .query("SELECT public FROM push_vapid LIMIT 1")
+        .query("SELECT public FROM push_vapid ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;

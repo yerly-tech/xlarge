@@ -71,7 +71,7 @@ pub const SEARCH_ANALYZER: &str = "DEFINE ANALYZER OVERWRITE xlarge_search \
 /// schema as text has to learn a second format.
 pub const RECOMPUTE_MARKER: &str = "-- recompute";
 
-/// SurrealDB 3.x carries its own value model rather than serde, so a type that
+/// SurrealDB carries its own value model rather than serde, so a type that
 /// crosses the driver derives `SurrealValue`. serde stays for the wire.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, SurrealValue)]
 pub struct AppliedVersion {
@@ -82,6 +82,8 @@ pub struct AppliedVersion {
     /// before fingerprints were kept, which is taken as "not known to be
     /// current" — so every workspace older than this takes its files once.
     pub fingerprint: Option<String>,
+    /// Missing on schemas applied by a 3.x build.
+    pub index_format: Option<i64>,
 }
 
 /// Apply `surql` for `module` if the file has changed since it was last
@@ -173,13 +175,21 @@ async fn apply_once(
             || (row.version == version && row.fingerprint.as_deref() == Some(fingerprint.as_str()))
     });
     if current {
-        return Ok(false);
+        return upgrade_indexes(
+            handle,
+            module,
+            surql,
+            found.filter(|row| row.version == version),
+        )
+        .await;
     }
     // Whether this database carried the module before. A row here is the only
     // thing that tells a workspace being born from one being brought forward,
     // and the recompute below is only ever the second of those.
     let upgrading = found.is_some();
-    let version = found.map_or(version, |row| row.version.max(version));
+    let version = found
+        .as_ref()
+        .map_or(version, |row| row.version.max(version));
     // Both halves are this same file — part of the program, read by
     // `include_str!`, never a request — and both are named in the list a query
     // body's contents have to be justified on
@@ -209,10 +219,14 @@ async fn apply_once(
     if !built {
         return Ok(true);
     }
+    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
+        rebuild_indexes(handle, surql).await?;
+    }
     let record = AppliedVersion {
         module: module.to_string(),
         version,
         applied_at: chrono::Utc::now(),
+        index_format: Some(4),
         fingerprint: Some(fingerprint),
     };
     record_applied(handle, module, record).await?;
@@ -223,6 +237,59 @@ async fn apply_once(
         "schema applied"
     );
     Ok(true)
+}
+
+/// An unchanged file still needs the storage upgrade. Keep its schema version
+/// and application date, and record completion only after every rebuild succeeds.
+async fn upgrade_indexes(
+    handle: &Handle,
+    module: &str,
+    surql: &str,
+    found: Option<AppliedVersion>,
+) -> Result<bool> {
+    let Some(mut row) = found.filter(|row| row.index_format.is_none()) else {
+        return Ok(false);
+    };
+    rebuild_indexes(handle, surql).await?;
+    row.index_format = Some(4);
+    record_applied(handle, module, row).await?;
+    Ok(true)
+}
+
+/// 3.x term counts, decimal encodings and datetime ordering can be stale.
+/// Read only compiled schema identifiers. Each rebuild runs outside a transaction.
+async fn rebuild_indexes(handle: &Handle, surql: &str) -> Result<()> {
+    let (definitions, _) = split_recompute(surql);
+    let (rest, indexes) = crate::surql::overwritten_indexes(definitions);
+    let fields: Vec<_> = defaults::fields_of(&rest)
+        .into_iter()
+        .filter(|field| {
+            field
+                .kind
+                .as_deref()
+                .is_some_and(|kind| kind.contains("datetime") || kind.contains("decimal"))
+        })
+        .map(|field| (field.name(), field.table))
+        .collect();
+    for index in indexes {
+        let needs_rebuild = index
+            .text
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .any(|word| {
+                matches!(word, "FULLTEXT" | "HNSW" | "DISKANN")
+                    || fields
+                        .iter()
+                        .any(|(name, table)| name == word && table == &index.table)
+            });
+        if needs_rebuild {
+            define(
+                handle,
+                &format!("REBUILD INDEX {} ON {};", index.name, index.table),
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Say which modules a workspace carried, after a restore took its version
@@ -248,6 +315,7 @@ pub async fn carried_before(handle: &Handle, modules: &[String]) -> Result<()> {
             module: module.clone(),
             version: 0,
             applied_at: chrono::Utc::now(),
+            index_format: Some(4),
             fingerprint: None,
         };
         let _: Option<AppliedVersion> = handle
@@ -366,6 +434,7 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS module ON {VERSION_TABLE} TYPE string;
              DEFINE FIELD IF NOT EXISTS version ON {VERSION_TABLE} TYPE int;
              DEFINE FIELD IF NOT EXISTS applied_at ON {VERSION_TABLE} TYPE datetime;
+             DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;"
         ),
     )
@@ -503,7 +572,7 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
         .and_then(|row| row.fingerprint.as_deref())
         .is_some_and(|already| already == fingerprint)
     {
-        return Ok(false);
+        return upgrade_indexes(handle, module, surql, found).await;
     }
     let upgrading = found.is_some();
     // The same two halves as `apply`, named the same way.
@@ -526,12 +595,16 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
     if !built {
         return Ok(true);
     }
+    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
+        rebuild_indexes(handle, surql).await?;
+    }
     let record = AppliedVersion {
         module: module.to_string(),
         // Kept so that a person reading the row can see how many times this
         // file has moved. Nothing compares it.
         version: found.map(|row| row.version).unwrap_or(0) + 1,
         applied_at: chrono::Utc::now(),
+        index_format: Some(4),
         fingerprint: Some(fingerprint.clone()),
     };
     record_applied(handle, module, record).await?;

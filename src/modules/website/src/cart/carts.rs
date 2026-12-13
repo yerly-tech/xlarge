@@ -317,7 +317,7 @@ async fn line_of(
                        variant = NONE
                        OR variant = type::record('product_variant', $variant)
                    )
-                 LIMIT 1",
+                 ORDER BY id LIMIT 1",
             )
             .bind(("cart", cart_id.to_string()))
             .bind(("listing", listing.to_string()))

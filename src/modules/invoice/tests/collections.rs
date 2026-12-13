@@ -304,7 +304,7 @@ async fn a_payment_never_takes_more_than_is_open_and_is_voided_never_deleted() -
             &world.handle,
             "CREATE invoice_payment SET invoice = type::record('invoice', $id),
                  paid_on = '2026-09-30', amount = 1dec, method = 'cash',
-                 created_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 created_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
             &invoice.row.id,
         )
         .await,
@@ -1176,7 +1176,7 @@ async fn withholding_reduces_what_is_open_and_a_payment_above_it_is_refused() ->
             &world.handle,
             "CREATE invoice_payment SET invoice = type::record('invoice', $id),
                  paid_on = '2026-09-30', amount = 120dec, method = 'transfer',
-                 created_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 created_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
             &invoice.row.id,
         )
         .await,

@@ -34,7 +34,7 @@ pub async fn by_code(handle: &Handle, code: &str) -> Result<Option<EquipmentRef>
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {REF_FIELDS} FROM equipment WHERE code_key = fn::fold_key($code) {} LIMIT 1",
+            "SELECT {REF_FIELDS} FROM equipment WHERE code_key = fn::fold_key($code) {} ORDER BY id LIMIT 1",
             READ_AND
         ))
         .bind(("code", code.trim().to_string()))

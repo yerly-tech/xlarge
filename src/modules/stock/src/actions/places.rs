@@ -41,7 +41,7 @@ const LOCATION_LIST_FIELDS: &str = "record::id(id) AS id, code, code_key, name, 
 pub async fn held_place(handle: &Handle, partner: &str, name: &str) -> Result<String> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner LIMIT 1")
+        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner ORDER BY id LIMIT 1")
         .bind(("partner", partner.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -64,7 +64,7 @@ pub async fn held_place(handle: &Handle, partner: &str, name: &str) -> Result<St
         .await?;
     let mut response = handle
         .conn()
-        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner LIMIT 1")
+        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner ORDER BY id LIMIT 1")
         .bind(("partner", partner.to_string()))
         .await
         .map_err(AppError::from)?;

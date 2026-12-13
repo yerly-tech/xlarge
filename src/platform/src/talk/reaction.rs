@@ -80,7 +80,7 @@ async fn holding(
              WHERE message = type::record($message_table, $message)
                AND person = type::record('app_user', $person)
                AND emoji = $emoji
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("table", table.to_string()))
         .bind(("message_table", message_table.to_string()))

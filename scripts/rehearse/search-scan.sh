@@ -81,7 +81,7 @@ seed() {
   local start kg who partner
   kg=$(sql "SELECT VALUE record::id(id) FROM uom WHERE code = 'KG' LIMIT 1;" "$tenant" | one_value)
   [ -n "$kg" ] && [ "$kg" != "UNREADABLE" ] || fail "the workspace has no KG unit"
-  who=$(sql "SELECT VALUE record::id(id) FROM app_user LIMIT 1;" "$tenant" | one_value)
+  who=$(sql "SELECT VALUE record::id(id) FROM app_user ORDER BY id LIMIT 1;" "$tenant" | one_value)
   [ -n "$who" ] && [ "$who" != "UNREADABLE" ] || fail "the workspace has nobody in it"
 
   say "seeding $rows partners"
@@ -99,7 +99,7 @@ seed() {
     batch "$tenant" sample "$start" "$(step "" $((start + 10000)) "$rows")" \
       "{ code: 'S-' + string::repeat('0', 6 - string::len(<string> \$n)) + <string> \$n, description: 'Sample ' + <string> \$n, source: 'customer', sampled_by: 'customer', state: 'received', version: 1 }"
   done
-  partner=$(sql "SELECT VALUE record::id(id) FROM partner LIMIT 1;" "$tenant" | one_value)
+  partner=$(sql "SELECT VALUE record::id(id) FROM partner ORDER BY id LIMIT 1;" "$tenant" | one_value)
   [ -n "$partner" ] && [ "$partner" != "UNREADABLE" ] || fail "the seeded partners are not there"
   say "seeding $rows invoices"
   for start in $(seq 0 10000 $((rows - 1))); do

@@ -216,7 +216,7 @@ pub fn defaulted(definitions: &str) -> Vec<Defaulted> {
 }
 
 /// Every `DEFINE FIELD` in a schema file's definitions, with a default or not.
-fn fields_of(definitions: &str) -> Vec<Defaulted> {
+pub(super) fn fields_of(definitions: &str) -> Vec<Defaulted> {
     crate::surql::statements(definitions)
         .into_iter()
         .filter_map(|statement| read_field(&statement))

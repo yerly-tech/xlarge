@@ -250,7 +250,7 @@ async fn a_plan_has_one_open_request_and_finishing_moves_both_marks() -> Result<
 
     let request: String = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM maintenance_request LIMIT 1")
+        .query("SELECT VALUE record::id(id) FROM maintenance_request ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?
         .take::<Vec<String>>(0)

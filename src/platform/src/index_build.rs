@@ -121,7 +121,7 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
             );
         }
         if index.unique {
-            build_now(handle, index, &fingerprint).await?;
+            build_now(handle, index, &fingerprint, &found).await?;
         } else {
             build_behind(handle, index, fingerprint);
             all_built = false;
@@ -132,7 +132,12 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
 
 /// Built before the server answers. A refusal (a duplicate under a UNIQUE
 /// index) stops the boot and names the index.
-async fn build_now(handle: &Handle, index: &IndexStatement, fingerprint: &str) -> Result<()> {
+async fn build_now(
+    handle: &Handle,
+    index: &IndexStatement,
+    fingerprint: &str,
+    previous: &Found,
+) -> Result<()> {
     let started = std::time::Instant::now();
     if let Err(err) =
         crate::db::define_again_on_conflict(handle.conn(), &format!("{};", index.text)).await
@@ -147,8 +152,20 @@ async fn build_now(handle: &Handle, index: &IndexStatement, fingerprint: &str) -
         );
         return Err(err.with("index", format!("{}.{}", index.table, index.name)));
     }
-    mark(handle, index, false);
     let shown = found(handle, index).await?.shown;
+    // A 4.x OVERWRITE can reuse a healthy index. If we lost the fingerprint
+    // and the definition did not change, verify uniqueness over all rows again
+    // before trusting the index and recording a new fingerprint.
+    if previous.kept_fingerprint.is_none() && previous.shown.is_some() && previous.shown == shown {
+        let rebuild = format!("REBUILD INDEX {} ON {};", index.name, index.table);
+        crate::db::define_again_on_conflict(handle.conn(), &rebuild)
+            .await
+            .map_err(|err| {
+                mark(handle, index, true);
+                err.with("index", format!("{}.{}", index.table, index.name))
+            })?;
+    }
+    mark(handle, index, false);
     keep(handle, index, fingerprint, shown.as_deref()).await?;
     let rows = rows(handle, &index.table).await;
     tracing::info!(

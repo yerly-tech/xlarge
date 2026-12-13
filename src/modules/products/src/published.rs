@@ -552,7 +552,7 @@ pub async fn default_variant(handle: &Handle, product: &str) -> Result<Option<Va
         .query(format!(
             "SELECT {VARIANT_REF} FROM product_variant
              WHERE product = type::record('product', $product)
-               AND combination_key = '' LIMIT 1"
+               AND combination_key = '' ORDER BY id LIMIT 1"
         ))
         .bind(("product", product.to_string()))
         .await

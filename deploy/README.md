@@ -60,7 +60,7 @@ port on another interface.
 
 Four pieces, installed the usual way for the machine.
 
-1. **SurrealDB.** Install 3.3.5 and run it against a file store, listening on
+1. **SurrealDB.** Install 4.1.0 and run it against a file store, listening on
    localhost only. The pinned SurrealDB reads its root login from the
    environment, so the password is not in the command line or its process list:
 
@@ -75,13 +75,12 @@ Four pieces, installed the usual way for the machine.
    sql` command below. Do not use `--pass`: every local user can read a command
    line while that command runs.
 
-   **Do not turn the syncing off.** SurrealDB 3.3 writes every commit to disk
-   before it answers (`SyncMode::Every`, its default; checked in surrealdb-kvs
-   3.3.0, and the same in 3.3.4 and 3.3.5), and a `sync=never` or `sync=<interval>` in the connection string
-   trades that for speed: a commit the product has already confirmed, and an
-   entry already in the audit chain, can be gone after a power cut. Older versions defaulted the other way and had
-   to be told `SURREAL_SYNC_DATA=true`; this one does not, and the only way back
-   to the unsafe setting is to ask for it.
+   **Keep durable sync enabled.** A power cut must not lose a confirmed
+   commit or an entry in the audit chain.
+
+   Before upgrading an existing 3.x store, verify an export and test on a
+   copy. The [one-way upgrade](https://surrealdb.com/docs/operate/upgrading/3x-to-4x)
+   is disabled by default. This deployment does not opt in.
 
    Then give the server a user of its own that can reach only the product's
    namespace, and keep the root password for yourself:

@@ -468,7 +468,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
                 "SELECT VALUE record::id(id) FROM budget_line
                  WHERE budget = type::record('budget', $budget) AND account = type::record('account', $account)
                    AND (IF analytic = NONE THEN 'none' ELSE record::id(analytic) END) = ($given ?? 'none')
-                 LIMIT 1",
+                 ORDER BY id LIMIT 1",
             )
             .bind(("budget", budget.id.clone()))
             .bind(("account", account.clone()))
