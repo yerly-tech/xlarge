@@ -1,4 +1,4 @@
-//! Signing up for the hosted service with a company address (spec 084).
+//! Signing up for the hosted service with an email address (spec 084).
 //!
 //! A server started with a free list (`XLARGE_FREE_MODULES`), a domain, the
 //! operator's legal pages (`XLARGE_LEGAL`) and the version of the terms a
@@ -6,10 +6,10 @@
 //! the front page's form posts there, and the edge sends that one path to this
 //! server when the front page itself is the demo's.
 //!
-//! A person gives a company address, the company's name, the workspace's name
+//! A person gives an address, a tax number, the company's name, the workspace's name
 //! (its address, `<name>.<domain>`) and, if they like, its kind of business,
 //! and accepts the terms and the privacy notice by their version. An address
-//! at a free-mail or throwaway service is refused before any code is sent; so
+//! at a throwaway service is refused before any code is sent; so
 //! is a name that is taken, a second workspace for one address, a fourth for
 //! one company domain and a day that is full. A code goes to the address; when
 //! it comes back the workspace is made as its kind with the free modules, its
@@ -51,26 +51,28 @@ const RESERVED: [&str; 34] = [
     "ns1", "ns2",
 ];
 
-/// Free-mail services, and throwaway ones: one domain a line (`free-mail/`).
-static FREE_MAIL: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
-    [
-        include_str!("../free-mail/free.txt"),
-        include_str!("../free-mail/throwaway.txt"),
-    ]
-    .iter()
-    .flat_map(|text| text.lines())
-    .map(str::trim)
-    .filter(|line| !line.is_empty() && !line.starts_with('#'))
-    .collect()
-});
+fn domains(list: &'static str) -> BTreeSet<&'static str> {
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
 
-/// Whether an address's domain, or one it is under, is a free-mail or a
-/// throwaway service: `mail.yandex.com.tr` is Yandex's as `yandex.com.tr` is.
+static FREE_MAIL: LazyLock<BTreeSet<&str>> =
+    LazyLock::new(|| domains(include_str!("../free-mail/free.txt")));
+static THROWAWAY: LazyLock<BTreeSet<&str>> =
+    LazyLock::new(|| domains(include_str!("../free-mail/throwaway.txt")));
+
 pub fn free_mail(domain: &str) -> bool {
+    listed(domain, &FREE_MAIL)
+}
+
+/// A listed service includes its subdomains.
+fn listed(domain: &str, services: &BTreeSet<&str>) -> bool {
     let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
     let mut rest = domain.as_str();
     loop {
-        if FREE_MAIL.contains(rest) {
+        if services.contains(rest) {
             return true;
         }
         match rest.split_once('.') {
@@ -79,6 +81,24 @@ pub fn free_mail(domain: &str) -> bool {
         }
     }
 }
+
+/// Use the same offline VKN and TCKN checks as the partners module.
+fn tax_number(country: &str, given: &str) -> Result<String> {
+    let value = given.trim();
+    if country == "tr" {
+        let digits = value.replace(['-', '.'], "");
+        return xlarge_module_partners::actions::tax_number_checked(Some(digits))
+            .ok()
+            .flatten()
+            .ok_or_else(|| AppError::new("sign_up.bad_tr_tax").on_field("taxNumber"));
+    }
+    if !(4..=20).contains(&value.chars().count()) {
+        return Err(AppError::new("sign_up.bad_tax").on_field("taxNumber"));
+    }
+    Ok(value.to_owned())
+}
+
+type MailLookup = Arc<dyn Fn(String) -> futures::future::BoxFuture<'static, bool> + Send + Sync>;
 
 /// A workspace's name as a person writes it, `acme-lab`, to its key,
 /// `acme_lab`: lower-case letters, digits and single hyphens, three to thirty,
@@ -111,8 +131,8 @@ struct Pending {
     name: String,
     company: String,
     kind: Option<String>,
-    /// The country package, already accepted. `tr` is the only one.
-    country: String,
+    /// Only Turkey has an accounting package in this build.
+    country: Option<String>,
     /// The apps the trial turns on first. Empty when this server has no plans.
     apps: Vec<String>,
     /// `tr`, `en` or `de`: the language the trial's mail is written in.
@@ -130,6 +150,7 @@ pub struct SignUp {
     /// Where the operator's privacy and terms pages are.
     legal: String,
     limits: Limits,
+    accepts_mail: MailLookup,
     /// The codes on their way, by address.
     codes: Arc<Mutex<HashMap<String, Pending>>>,
     /// When each caller, and each address, last asked for a code.
@@ -137,7 +158,7 @@ pub struct SignUp {
     /// One workspace made at a time on this server; the database's turn
     /// (`xlarge_platform::sign_up::RESERVE`) holds the limits across servers.
     making: Arc<tokio::sync::Mutex<()>>,
-    /// Plans are on: a sign-up starts a trial and does not need a free list.
+    /// Plans allow a trial for each new business without a free list.
     plans: bool,
 }
 
@@ -150,6 +171,9 @@ impl SignUp {
                 per_day,
                 ..Limits::default()
             },
+            accepts_mail: Arc::new(|domain| {
+                Box::pin(async move { xlarge_platform::dns_txt::accepts_mail(&domain).await })
+            }),
             codes: Arc::default(),
             asked: Arc::default(),
             making: Arc::default(),
@@ -157,7 +181,14 @@ impl SignUp {
         }
     }
 
-    /// This server gives each workspace a plan, so a sign-up starts a trial.
+    #[cfg(any(test, debug_assertions))]
+    #[must_use]
+    pub fn with_mail_lookup(mut self, lookup: MailLookup) -> Self {
+        self.accepts_mail = lookup;
+        self
+    }
+
+    /// This server gives each workspace a plan, with one trial per business.
     #[must_use]
     pub fn with_plans(mut self, plans: bool) -> Self {
         self.plans = plans;
@@ -350,8 +381,11 @@ struct Asking {
     workspace: String,
     #[serde(default)]
     kind: Option<String>,
-    /// The country package. `tr` is the only one this build loads. Empty is
-    /// the same refusal as any other id.
+    #[serde(default)]
+    tax_number: String,
+    #[serde(default)]
+    accept_no_trial: bool,
+    /// Tax jurisdiction. Only Turkey also selects an accounting package.
     #[serde(default)]
     country: String,
     /// Apps ticked by hand. Absent, and a kind's own apps are used. Present
@@ -374,7 +408,7 @@ struct Bringing {
     code: String,
 }
 
-/// Send a code to a company address, once everything else about the sign-up
+/// Send a code to an address, once everything else about the sign-up
 /// is known to be possible.
 pub async fn ask_code(
     State(api): State<Api>,
@@ -391,8 +425,8 @@ pub async fn ask_code(
         return Err(AppError::new("field.not_an_email").on_field("email").into());
     }
     let (local, domain) = email.split_once('@').unwrap_or_default();
-    if free_mail(domain) {
-        return Err(AppError::new("sign_up.free_mail")
+    if listed(domain, &THROWAWAY) {
+        return Err(AppError::new("sign_up.disposable")
             .with("domain", domain)
             .on_field("email")
             .into());
@@ -422,9 +456,17 @@ pub async fn ask_code(
     if asking.terms.trim() != sign_up.terms {
         return Err(AppError::new("sign_up.terms").on_field("terms").into());
     }
-    // Asked before a code goes out. An unknown id, including an empty one,
-    // makes no workspace.
-    let country = xlarge_platform::country::accept(&asking.country)?;
+    let jurisdiction = asking.country.trim().to_ascii_lowercase();
+    if jurisdiction != "other"
+        && !(jurisdiction.len() == 2 && jurisdiction.bytes().all(|b| b.is_ascii_lowercase()))
+    {
+        return Err(AppError::new("country.unknown")
+            .with("country", jurisdiction)
+            .on_field("country")
+            .into());
+    }
+    let tax_number = tax_number(&jurisdiction, &asking.tax_number)?;
+    let country = (jurisdiction == xlarge_platform::country::PACKAGE).then_some(jurisdiction);
     let (apps, language) = if sign_up.plans {
         let apps = crate::workspace::trial_selection(kind.as_deref(), asking.apps.as_deref())?;
         let language = xlarge_platform::plan::normalize_language(asking.language.as_deref());
@@ -436,10 +478,13 @@ pub async fn ask_code(
         tenant: key.as_str().to_string(),
         email: email.clone(),
         domain: domain.to_string(),
+        free_mail: free_mail(domain),
+        tax_number,
+        plans: sign_up.plans,
         terms: sign_up.terms.clone(),
     };
     // Taken, too many or the day full: said before anybody waits for a mail.
-    kept::could(&api.db, &asked, sign_up.limits).await?;
+    let trial = kept::could(&api.db, &asked, sign_up.limits).await?;
     let client = xlarge_door::http::caller(
         api.client_header.as_ref(),
         &headers,
@@ -449,6 +494,15 @@ pub async fn ask_code(
     let now = api.db.clock().now();
     if !sign_up.may_ask(&client, &email, now) {
         return Err(AppError::too_many("sign_up.too_many").into());
+    }
+    if !(sign_up.accepts_mail)(domain.to_string()).await {
+        return Err(AppError::new("sign_up.no_mail")
+            .with("domain", domain)
+            .on_field("email")
+            .into());
+    }
+    if sign_up.plans && !trial && !asking.accept_no_trial {
+        return Err(AppError::new("sign_up.no_trial").into());
     }
     let code = identity::six_digits();
     sign_up
@@ -525,8 +579,8 @@ pub async fn make(
         taken
     };
     let one_at_a_time = sign_up.making.lock().await;
-    kept::reserve(&api.db, &pending.asked, sign_up.limits).await?;
-    let made = match open(&api, &pending).await {
+    let trial = kept::reserve(&api.db, &pending.asked, sign_up.limits).await?;
+    let made = match open(&api, &pending, trial).await {
         Ok(made) => made,
         Err(err) => {
             tracing::error!(tenant = pending.asked.tenant, code = %err.code, "a signed-up workspace could not be made");
@@ -542,10 +596,9 @@ pub async fn make(
 
 /// The workspace made as its kind with the free modules, its owner the
 /// address, the terms written in its own chain, and its owner signed in.
-async fn open(api: &Api, pending: &Pending) -> Result<Made> {
+async fn open(api: &Api, pending: &Pending, trial: bool) -> Result<Made> {
     let key = TenantId::parse(&pending.asked.tenant)?;
-    let plans = api.sign_up.as_ref().is_some_and(|sign_up| sign_up.plans);
-    if plans {
+    if trial {
         crate::provision_trial(
             &api.db,
             NewTenant {
@@ -556,13 +609,13 @@ async fn open(api: &Api, pending: &Pending) -> Result<Made> {
                 state: Some(TenantState::Trial),
             },
             pending.kind.as_deref(),
-            Some(&pending.country),
+            pending.country.as_deref(),
             &pending.apps,
             &pending.language,
         )
         .await?;
     } else {
-        crate::provision_as(
+        crate::admin::provision_with_plan(
             &api.db,
             NewTenant {
                 key: key.as_str().to_string(),
@@ -572,7 +625,8 @@ async fn open(api: &Api, pending: &Pending) -> Result<Made> {
                 state: Some(TenantState::Active),
             },
             pending.kind.as_deref(),
-            Some(&pending.country),
+            pending.country.as_deref(),
+            pending.asked.plans,
         )
         .await?;
     }
@@ -756,8 +810,6 @@ mod tests {
             "yandex.com.tr",
             "mail.yandex.com.tr",
             "hotmail.com.tr",
-            "mailinator.com",
-            "0-mail.com",
         ] {
             assert!(free_mail(domain), "{domain}");
         }
@@ -770,6 +822,28 @@ mod tests {
         ] {
             assert!(!free_mail(domain), "{domain}");
         }
+    }
+
+    #[test]
+    fn vkn_checks_the_last_digit_and_preserves_leading_zeroes() {
+        assert_eq!(tax_number("tr", "001 000-0009").unwrap(), "0010000009");
+        assert!(tax_number("tr", "0010000008").is_err());
+        assert!(tax_number("tr", "").is_err());
+    }
+
+    #[test]
+    fn tckn_checks_both_digits_and_the_first_digit() {
+        assert_eq!(tax_number("tr", "10000000146").unwrap(), "10000000146");
+        for invalid in ["10000000156", "10000000147", "00000000000"] {
+            assert!(tax_number("tr", invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn foreign_numbers_keep_their_spelling() {
+        assert_eq!(tax_number("de", "  De-12 34 ").unwrap(), "De-12 34");
+        assert!(tax_number("other", " 123 ").is_err());
+        assert!(tax_number("other", "123456789012345678901").is_err());
     }
 
     #[test]

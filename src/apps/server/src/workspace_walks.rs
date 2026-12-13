@@ -700,9 +700,9 @@ async fn a_visitor_keeps_their_sandbox_an_hour_with_the_code_sent_to_them() {
     );
 }
 
-/// **Signing up with a company address** (spec 084): the bare domain of
+/// **Signing up with a personal address** (spec 084): the bare domain of
 /// a server with a free list and the terms says what its form needs, and
-/// nothing anywhere else; a free-mail or throwaway address, terms not
+/// nothing anywhere else; an unreachable or throwaway address, terms not
 /// accepted, a name taken or the service's own are refused before any
 /// code is sent; the code brought back makes the workspace as its kind
 /// with only the free modules, its owner the address, signed in at its own
@@ -759,11 +759,12 @@ async fn a_company_address_signs_up_and_opens_its_workspace_with_the_free_module
         },
         turns: crate::workspaces::Turns::default(),
         demo: None,
-        sign_up: Some(crate::sign_up::SignUp::new(
-            "2026-10-12".into(),
-            "https://legal.test/xl/".into(),
-            2,
-        )),
+        sign_up: Some(
+            crate::sign_up::SignUp::new("2026-10-12".into(), "https://legal.test/xl/".into(), 2)
+                .with_mail_lookup(std::sync::Arc::new(|domain| {
+                    Box::pin(async move { domain != "missing.test" })
+                })),
+        ),
         client_header: None,
         legal: None,
         site_domain: None,
@@ -793,7 +794,7 @@ async fn a_company_address_signs_up_and_opens_its_workspace_with_the_free_module
     let asking = |email: &str, workspace: &str, terms: &str| {
         serde_json::json!({
             "email": email, "name": "Ayşe Kaya", "company": "Beta Kimya A.Ş.",
-            "workspace": workspace, "kind": "retail", "country": "tr", "terms": terms,
+            "workspace": workspace, "kind": "retail", "country": "tr", "taxNumber": "1234567890", "terms": terms,
         })
     };
     let code_for = |email: &str| {
@@ -820,22 +821,16 @@ async fn a_company_address_signs_up_and_opens_its_workspace_with_the_free_module
     // Refused before a code.
     for (email, workspace, terms, refused) in [
         (
-            "ayse@gmail.com",
+            "ayse@missing.test",
             "beta-lab",
             "2026-10-12",
-            "sign_up.free_mail",
-        ),
-        (
-            "ayse@mail.yandex.com.tr",
-            "beta-lab",
-            "2026-10-12",
-            "sign_up.free_mail",
+            "sign_up.no_mail",
         ),
         (
             "ayse@mailinator.com",
             "beta-lab",
             "2026-10-12",
-            "sign_up.free_mail",
+            "sign_up.disposable",
         ),
         ("ayse@beta-kimya.com.tr", "beta-lab", "", "sign_up.terms"),
         (
@@ -974,7 +969,7 @@ async fn a_company_address_signs_up_and_opens_its_workspace_with_the_free_module
         assert_eq!(status, answer, "{asked}");
     }
 
-    // The same address again, then another of the company's, then the
+    // The same address again, then a personal address, then the
     // day is full.
     let (_, body) = send(
         "POST",
@@ -988,16 +983,16 @@ async fn a_company_address_signs_up_and_opens_its_workspace_with_the_free_module
         "POST",
         "xl.test",
         "/api/v1/sign-up/code",
-        Some(asking("mehmet@beta-kimya.com.tr", "beta-two", "2026-10-12")),
+        Some(asking("mehmet@gmail.com", "beta-two", "2026-10-12")),
     )
     .await;
     assert_eq!(status, 200, "{sent}");
-    let code = code_for("mehmet@beta-kimya.com.tr").expect("a code");
+    let code = code_for("mehmet@gmail.com").expect("a code");
     let (status, made) = send(
         "POST",
         "xl.test",
         "/api/v1/sign-up",
-        Some(serde_json::json!({ "email": "mehmet@beta-kimya.com.tr", "code": code })),
+        Some(serde_json::json!({ "email": "mehmet@gmail.com", "code": code })),
     )
     .await;
     assert_eq!(status, 200, "{made}");

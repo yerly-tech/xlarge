@@ -184,7 +184,8 @@ pub async fn migrate(db: &Db) -> Result<bool> {
     // database that has been running since last week to take the new
     // statements; the statements themselves are written so that applying them
     // twice changes nothing.
-    crate::schema::apply(&handle, "platform", 20, SCHEMA).await
+    // Version 21 remembers tax numbers and trial claims for hosted sign-up.
+    crate::schema::apply(&handle, "platform", 21, SCHEMA).await
 }
 
 /// Give a workspace a last day. After it, the sweep on a server that serves

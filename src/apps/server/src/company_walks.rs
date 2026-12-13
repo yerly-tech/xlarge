@@ -372,6 +372,9 @@ async fn signed_up(fixture: &Fixture, key: &str, kind: Option<&str>) -> TenantId
             tenant: key.into(),
             email: format!("owner@{key}.example"),
             domain: format!("{key}.example"),
+            tax_number: "1234567890".into(),
+            plans: false,
+            free_mail: false,
             terms: "2026-10-12".into(),
         },
         sign_up::Limits {
