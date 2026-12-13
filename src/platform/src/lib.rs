@@ -134,6 +134,8 @@ pub mod surql;
 pub mod takeout;
 pub mod talk;
 pub mod tenant;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod tiers;
 pub mod web_push;
 pub mod webhooks;
