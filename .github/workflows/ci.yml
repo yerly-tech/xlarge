@@ -283,7 +283,7 @@ jobs:
         # `just ci-check` refuses a `cargo test` without it, and a waiver would
         # have switched the rule off for this whole file. When the remedy costs
         # nothing, take the remedy.
-        run: cargo test -p xlarge-platform --test it --no-fail-fast -- --nocapture --test-threads=1 invariants::
+        run: 'cargo test -p xlarge-platform --test it --no-fail-fast -- --nocapture --test-threads=1 invariants::'
 
   community-build:
     # The community edition is what the world gets. It has to build without the
