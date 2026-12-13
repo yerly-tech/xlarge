@@ -18,4 +18,5 @@ Statt Kunden oder Artikel einzeln einzugeben, können Sie sie aus einer CSV-Date
 - Sie können nur laden, was Sie auch von Hand anlegen dürften.
 - **Dieser Ladevorgang** zeigt geladene, wartende und abgelehnte Zeilen und den Grund jeder Ablehnung.
 - Korrigieren Sie abgelehnte Zeilen und laden Sie sie erneut; bereits geladene werden nicht doppelt geschrieben.
+- Dieselbe Datei wird einmal geladen. Ein Kontoauszug, dessen Zeilen zu einer Firma gehören, kann in jeder Firma einmal geladen werden; gehören Sie zu mehreren Firmen, zählt Ihr Ladevorgang für alle.
 - Kreuzen Sie **Nicht geladene Zeilen als Datei zurückgeben** an und wählen Sie die Sprache: Ist der Ladevorgang beendet, gibt **Nicht geladene Zeilen herunterladen** sie mit dem Grund jeder Zeile zurück, zum Korrigieren und erneuten Laden.

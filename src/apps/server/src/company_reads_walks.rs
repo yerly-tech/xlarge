@@ -203,7 +203,7 @@ async fn one_row_in_each_company(
 }
 
 /// Somebody who is in this company and in no other.
-async fn only_in(fixture: &Fixture, company: &str) -> Ctx {
+pub(crate) async fn only_in(fixture: &Fixture, company: &str) -> Ctx {
     let handle = fixture.db.tenant(&fixture.tenant).await.expect("a handle");
     let email = format!("{company}@example.com");
     let user = identity::create_user(

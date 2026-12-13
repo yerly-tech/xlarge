@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::company;
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
@@ -202,6 +203,44 @@ pub(super) const PROBLEM_FIELDS: &str = "record::id(job) + ':' + <string>n AS id
      record::id(job) AS job, n, state, code, field, \
      field_label ?? field AS field_label";
 
+/// What a load of this file writes as its claim, and every claim that already
+/// holds the file back from it.
+///
+/// A record every company shares goes in once in the workspace, and so does
+/// its file: `action:checksum`. A record behind the company wall goes in once
+/// in each company, so the claim of somebody in one company ends in that
+/// company. Somebody in several may put a row in any of them — a statement
+/// line goes to the company of the account it names, whichever they are
+/// working in — so their claim names none and holds the file everywhere, and
+/// a claim of any company they reach holds it back from them. A claim written
+/// before claims named a company reads the same way: nobody can say where its
+/// rows went.
+async fn claims(handle: &Handle, action: &str, checksum: &str) -> Result<(String, Vec<String>)> {
+    let everywhere = format!("{action}:{checksum}");
+    let walled = registry()?
+        .subject_of(action)
+        .is_some_and(|subject| company::places(subject.kind));
+    if !walled {
+        return Ok((everywhere.clone(), vec![everywhere]));
+    }
+    let (open, mine) = company::bound(handle);
+    let reached = if open {
+        crate::identity::companies(handle).await?
+    } else {
+        mine
+    };
+    let mut held: Vec<String> = reached
+        .iter()
+        .map(|company| format!("{everywhere}:{company}"))
+        .collect();
+    let claim = match held.as_slice() {
+        [only] => only.clone(),
+        _ => everywhere.clone(),
+    };
+    held.push(everywhere);
+    Ok((claim, held))
+}
+
 /// The check: read the file, match its columns, and write the job with every
 /// row waiting or failed. Nothing is written for the target.
 pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
@@ -263,11 +302,11 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
     }
     // What the database is about to refuse on its own, said in words and with
     // the job that holds the file, which an index cannot say.
-    let claim = format!("{}:{}", target.action, file.checksum);
+    let (claim, held) = claims(handle, &target.action, &file.checksum).await?;
     let already: Vec<String> = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM import_job WHERE claim = $claim LIMIT 1")
-        .bind(("claim", claim.clone()))
+        .query("SELECT VALUE record::id(id) FROM import_job WHERE claim IN $held LIMIT 1")
+        .bind(("held", held))
         .await
         .map_err(AppError::from)?
         .take(0)

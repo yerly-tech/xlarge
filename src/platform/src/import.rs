@@ -35,7 +35,8 @@
 //! button together cannot both load it — because loading 997 partners a
 //! second time is the obvious mistake after fixing three; a job given up
 //! before it made anything, and with no row nobody can account for, releases
-//! its file to be loaded again.
+//! its file to be loaded again. Where the rows belong to one company, a bank's
+//! statement lines, the same file loads once in each company (`job::claims`).
 //!
 //! **What a file may be.** CSV, in UTF-8 (a byte-order mark is fine) or in
 //! Windows-1254 — what Turkish Excel's plain CSV save writes — separated by

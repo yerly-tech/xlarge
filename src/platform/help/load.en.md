@@ -18,4 +18,5 @@ Instead of typing customers or products one by one, you can load them from a CSV
 - You can load only what you may make by hand.
 - **This load** shows the rows loaded, waiting and refused, and why each was refused.
 - Correct the refused rows and load them again; rows already loaded are not written twice.
+- The same file is loaded once. A bank statement, whose lines belong to one company, may be loaded once in each company; if you belong to several companies, your load counts for all of them.
 - Tick **Hand back the rows that do not go in, as a file** and choose its language: when the load is over, **Download the rows that did not go in** gives them back with each one's reason, to correct and load again. The file goes after the load, like your own.
