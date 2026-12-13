@@ -548,3 +548,29 @@ pub async fn for_customer(handle: &Handle, partner: &str) -> Result<Vec<Invoice>
     }
     Ok(out)
 }
+
+/// Whether `partner` has an issued sale invoice for `sales_order`, looked up
+/// directly on `invoice_sales_order` however many invoices came after it.
+pub async fn has_issued_for_order(
+    handle: &Handle,
+    partner: &str,
+    sales_order: &str,
+) -> Result<bool> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(partner) FROM invoice
+             WHERE sales_order = type::record('sales_order', $order)
+               AND state = 'issued'
+               AND (kind ?? 'sale') = 'sale'{READ_AND}"
+        ))
+        .bind(("order", sales_order.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let partners: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(partners.iter().any(|found| found == partner))
+}
