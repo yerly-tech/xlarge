@@ -23,7 +23,7 @@ on:
       previous:
         description: "The build a workshop upgrades from"
         required: false
-        default: "aff9cf1e"
+        default: "7bf65e6"
 
 # One drill at a time: two would fight over the runner's ports for nothing.
 concurrency:

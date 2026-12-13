@@ -87,6 +87,7 @@ it is published.
 
 ### Changed
 
+- The English and Turkish READMEs open with a global headline, link straight to `https://xl.yerly.app`, carry the Ratatui badge and add an Acknowledgements section; the self-host drill's default previous build is now `7bf65e6`, the first published commit.
 - The community core is FSL-1.1-ALv2, the Functional Source License with the Apache 2.0 future licence: `LICENSE` is its text, `LICENSES/Apache-2.0.txt` the future licence's, the workspace and fixtures say `FSL-1.1-ALv2`, `deny.toml` allows it for our own crates, `NOTICE` names the SurrealDB Business Source License limit, and `TRADEMARKS.md` says what the names Yerly XL and Yerly permit. Contributions are accepted under the Yerly XL CLA (`CLA.md`, `CLA-corporate.md`), recorded in `.github/cla-signers.txt`; the pull request template asks for it instead of a sign-off (ADR 0029, amended 2026-12-13).
 - The README opens with what the product is, why, its modules and its status; the Turkish README says the same.
 - The Odoo import screen is called Import from Odoo (Odoo'dan aktarım, Import aus Odoo), and its module README says Yerly XL is not affiliated with Odoo S.A.

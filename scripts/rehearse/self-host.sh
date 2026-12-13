@@ -17,7 +17,7 @@
 # was made for root and the server is not root, so a logo, an attachment and a
 # spreadsheet were all refused `files.not_written`.
 #
-#   just rehearse self-host                     # upgrades from aff9cf1e
+#   just rehearse self-host                     # upgrades from 7bf65e6
 #   PREVIOUS=<commit> just rehearse self-host   # from another
 #
 # Like `docker.sh`, this uses nothing on the machine but Docker, git, openssl
@@ -36,9 +36,9 @@ mkdir -p "$WORK_ROOT"
 WORK="$(mktemp -d "$WORK_ROOT/xlarge-self-host.XXXXXXXX")"
 PROJECT="xlarge-drill"
 PORT="${PORT:-3012}"
-# The build a workshop is upgraded from: a build that knows the core kinds,
-# before the changes this branch carries (2026-12-01).
-PREVIOUS="${PREVIOUS:-aff9cf1e}"
+# The build a workshop is upgraded from: the first published commit in this
+# repository.
+PREVIOUS="${PREVIOUS:-7bf65e6}"
 BASE="http://127.0.0.1:$PORT"
 
 say() { printf "\n== %s\n" "$*"; }

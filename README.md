@@ -4,9 +4,9 @@
     <img src="docs/brand/yerly-xl-logo.svg" width="220" alt="Yerly XL">
   </picture>
 </p>
-<h3 align="center">The ERP for Turkish small businesses.<br>Run it free on your own server, or let us host it.</h3>
+<h3 align="center">The open-source ERP where people and AI agents work side by side. Built in Rust.<br>Run it free on your own server, or let us host it.</h3>
 <p align="center">
-  <a href="https://yerly.tech/xl">Website</a> ·
+  <a href="https://xl.yerly.app">Website</a> ·
   <a href="docs/self-host.md">Self-host</a> ·
   <a href="docs/apps.md">Modules</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -16,6 +16,7 @@
   <img alt="CI" src="https://github.com/yerly-tech/xlarge/actions/workflows/ci.yml/badge.svg">
   <img alt="Licence: FSL-1.1-ALv2" src="https://img.shields.io/badge/licence-FSL--1.1--ALv2-0b2a4a">
   <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
+  <a href="https://ratatui.rs/"><img alt="Built With Ratatui" src="https://img.shields.io/badge/Built_With_Ratatui-000?logo=ratatui&logoColor=fff"></a>
 </p>
 
 Support is GitHub Issues, GitHub Discussions and
@@ -119,7 +120,7 @@ care of. Sign-up is closed until the legal terms are published
 [xl.yerly.app](https://xl.yerly.app) is the public demo: a laboratory sandbox
 that is gone by the next day, not a workspace to keep. To ask about the hosted
 service, write to [info@yerly.tech](mailto:info@yerly.tech); more is at
-[yerly.tech/xl](https://yerly.tech/xl).
+[xl.yerly.app](https://xl.yerly.app).
 
 The commercial offerings are hosted too: the hosted operation (hosting,
 support, compliance and the contracted connections to providers) and the
@@ -192,6 +193,19 @@ running. `just e2e` runs the Playwright walks and needs a browser installed.
 just                         # list everything
 just contributor-check       # are the tools there, and is the tree green?
 ```
+
+## Acknowledgements
+
+Yerly XL is built on the work of these projects. Thank you.
+
+- [SurrealDB](https://surrealdb.com): the database.
+- [Solid](https://www.solidjs.com): the web interface.
+- [Rust](https://www.rust-lang.org), [Tokio](https://tokio.rs) and [axum](https://github.com/tokio-rs/axum): the server.
+- [Typst](https://typst.app): invoices, reports and every printed document.
+- [Ratatui](https://ratatui.rs/): the `xlarge` installer's screen.
+- [Rhai](https://rhai.rs): scripts users write.
+- [candle](https://github.com/huggingface/candle): AI models that run on your own machine.
+- [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com) and [Playwright](https://playwright.dev): building and testing the web app.
 
 ## Licence
 

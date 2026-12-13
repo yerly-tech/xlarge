@@ -4,9 +4,9 @@
     <img src="docs/brand/yerly-xl-logo.svg" width="220" alt="Yerly XL">
   </picture>
 </p>
-<h3 align="center">Türkiye'deki küçük işletmelerin ERP'si.<br>Kendi sunucunuzda ücretsiz çalıştırın ya da barındırmayı bize bırakın.</h3>
+<h3 align="center">İnsanların ve yapay zekâ ajanlarının yan yana çalıştığı açık kaynaklı ERP. Rust ile yazıldı.<br>Kendi sunucunuzda ücretsiz çalıştırın ya da barındırmayı bize bırakın.</h3>
 <p align="center">
-  <a href="https://yerly.tech/xl">Web sitesi</a> ·
+  <a href="https://xl.yerly.app">Web sitesi</a> ·
   <a href="docs/self-host.md">Kendi sunucunuzda</a> ·
   <a href="docs/apps.md">Modüller</a> ·
   <a href="CHANGELOG.md">Değişiklikler</a> ·
@@ -16,6 +16,7 @@
   <img alt="CI" src="https://github.com/yerly-tech/xlarge/actions/workflows/ci.yml/badge.svg">
   <img alt="Lisans: FSL-1.1-ALv2" src="https://img.shields.io/badge/licence-FSL--1.1--ALv2-0b2a4a">
   <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e">
+  <a href="https://ratatui.rs/"><img alt="Built With Ratatui" src="https://img.shields.io/badge/Built_With_Ratatui-000?logo=ratatui&logoColor=fff"></a>
 </p>
 
 Destek: GitHub Issues, GitHub Discussions ve
@@ -123,7 +124,7 @@ kayıt kapalıdır ([`docs/plans.md`](docs/plans.md)). Bugün
 [xl.yerly.app](https://xl.yerly.app) herkese açık demodur: ertesi gün silinen
 bir laboratuvar deneme alanı, saklanacak bir çalışma alanı değil. Barındırılan
 hizmet için [info@yerly.tech](mailto:info@yerly.tech) adresine yazın; daha
-fazlası [yerly.tech/xl](https://yerly.tech/xl) sayfasında.
+fazlası [xl.yerly.app](https://xl.yerly.app) sayfasında.
 
 ## Destek ve katkı
 
@@ -137,6 +138,19 @@ Katkı yapmak isterseniz [`CONTRIBUTING.md`](CONTRIBUTING.md) ile başlayın.
 kabul ettiğinizde birleştirilir.
 Geliştirici belgeleri İngilizcedir; bir çeviri katkısı da memnuniyetle
 karşılanır.
+
+## Teşekkürler
+
+Yerly XL bu projelerin emeği üzerine kurulu. Teşekkürler.
+
+- [SurrealDB](https://surrealdb.com): veritabanı.
+- [Solid](https://www.solidjs.com): web arayüzü.
+- [Rust](https://www.rust-lang.org), [Tokio](https://tokio.rs) ve [axum](https://github.com/tokio-rs/axum): sunucu.
+- [Typst](https://typst.app): faturalar, raporlar ve basılan her belge.
+- [Ratatui](https://ratatui.rs/): `xlarge` kurulum aracının ekranı.
+- [Rhai](https://rhai.rs): kullanıcıların yazdığı betikler.
+- [candle](https://github.com/huggingface/candle): kendi makinenizde çalışan yapay zekâ modelleri.
+- [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com) ve [Playwright](https://playwright.dev): web uygulamasını derlemek ve test etmek.
 
 ## Lisans
 
