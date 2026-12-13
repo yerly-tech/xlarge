@@ -104,6 +104,9 @@ pub fn step_traces(answered: &turn::Answered) -> Vec<StepTrace> {
 struct Pending {
     model: String,
     started: Instant,
+    /// Where the ask's scripted clock stood when the call started, when the
+    /// run has one: the call is measured on the same clock as its budget.
+    started_at: Option<Duration>,
     millis: Option<u64>,
     status: Option<u16>,
     bytes: usize,
@@ -112,9 +115,15 @@ struct Pending {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct Calls(Arc<Mutex<Vec<Pending>>>);
+pub(super) struct Calls(Arc<Mutex<Vec<Pending>>>, Option<ManualClock>);
 
 impl Calls {
+    /// Calls measured on the run's scripted clock, or on the wall clock when
+    /// the run has none.
+    pub(super) fn new(clock: Option<ManualClock>) -> Self {
+        Self(Arc::default(), clock)
+    }
+
     pub(super) fn observe(&self, observed: Observed) {
         let model = serde_json::from_slice::<Value>(&observed.outgoing.body)
             .ok()
@@ -131,6 +140,7 @@ impl Calls {
             None => calls.push(Pending {
                 model,
                 started: Instant::now(),
+                started_at: self.1.as_ref().map(ManualClock::elapsed),
                 millis: None,
                 status: None,
                 bytes: 0,
@@ -174,9 +184,16 @@ impl Calls {
             .iter()
             .skip(at)
             .map(|call| {
-                let millis = call.millis.unwrap_or_else(|| {
-                    u64::try_from(call.started.elapsed().as_millis()).unwrap_or(u64::MAX)
-                });
+                let millis =
+                    call.millis
+                        .unwrap_or_else(|| match (self.1.as_ref(), call.started_at) {
+                            (Some(clock), Some(at)) => {
+                                u64::try_from(clock.elapsed().saturating_sub(at).as_millis())
+                                    .unwrap_or(u64::MAX)
+                            }
+                            _ => u64::try_from(call.started.elapsed().as_millis())
+                                .unwrap_or(u64::MAX),
+                        });
                 CallTrace {
                     model: call.model.clone(),
                     millis,
