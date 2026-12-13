@@ -34,6 +34,7 @@ hex = { workspace = true }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 rust_decimal = { workspace = true }
 xlarge-catalog = { workspace = true }

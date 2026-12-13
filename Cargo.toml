@@ -245,7 +245,7 @@ typst-pdf = "0.15"
 typst-layout = "0.15"
 # The QR code on a sample's label. SVG only, which Typst draws as it is: the
 # default features would bring an image codec the product has no use for.
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 # The second step's sealed secrets and its codes (spec 031): AES-256-GCM, and
 # HMAC-SHA-1 as RFC 6238 asks. Not a new crate: the bucket's client and the
 # mail's TLS already build it, so naming it here adds no code to the binary.

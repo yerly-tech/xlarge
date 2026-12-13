@@ -5,7 +5,8 @@
 //! period change at the version read. When its day comes, the daily job writes
 //! that period's sales order as a draft for a person to confirm — its VAT and
 //! price are looked at before it reserves stock or opens work — and moves the
-//! day on by one period; a person can write the next one now. One order per
+//! day on by one period; a person can write the next one now. One that cannot
+//! be written is left for the next run and the others go on. One order per
 //! subscription and period, held by a record whose id is the pair. The list
 //! says what the active ones bring in a month (MRR) and how many are active
 //! and how many are drafts.
@@ -138,6 +139,25 @@ pub struct Figures {
     pub draft: i64,
     /// Active ones in another currency with no rate yet: left out of `mrr`.
     pub unrated: i64,
+}
+
+/// What one run of the job did: the orders it wrote, and the subscriptions
+/// whose next order could not be written.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renewed {
+    pub written: usize,
+    /// The ids of the orders written, in the order they were written.
+    pub orders: Vec<String>,
+    pub failed: Vec<NotRenewed>,
+}
+
+/// A subscription that was due and got no order, and why.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotRenewed {
+    pub id: String,
+    pub code: String,
 }
 
 fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
@@ -404,9 +424,9 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Subscription> {
 }
 
 /// Write the order for the next period of an active subscription, and move its
-/// day on. Nothing is written for a period that already has its order: the
-/// record named after the pair is there, and the answer is the same.
-async fn write_next(ctx: &Ctx, found: &SubscriptionRow) -> Result<()> {
+/// day on. Answers the order's id, or none for a period that already has its
+/// order: the record named after the pair is there, and nothing is written.
+async fn write_next(ctx: &Ctx, found: &SubscriptionRow) -> Result<Option<String>> {
     let handle = ctx.handle();
     if found.state != "active" {
         return Err(AppError::new("sales.subscription_not_active").on_field("state"));
@@ -424,7 +444,7 @@ async fn write_next(ctx: &Ctx, found: &SubscriptionRow) -> Result<()> {
         .map_err(AppError::from)?;
     let there: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
     if !there.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let vat = vat_named(handle, &found.vat_code).await?;
     // The order is its subscription's company's, not the session's: the daily
@@ -461,11 +481,11 @@ async fn write_next(ctx: &Ctx, found: &SubscriptionRow) -> Result<()> {
         .bind("period_on", period_on)
         .bind("next_on", next_on)
         .bind("vat_rate", vat.rate.to_string())
-        .bind("id", id)
+        .bind("id", id.clone())
         .bind("by", ctx.principal().user.clone())
         .run()
-        .await
-        .map(|_| ())
+        .await?;
+    Ok(Some(id))
 }
 
 /// "Write it now": the next period's order for one active subscription.
@@ -477,27 +497,59 @@ pub async fn write_now(ctx: &Ctx, at: ById) -> Result<Subscription> {
 
 /// The daily job: for every active subscription whose day has come, the order
 /// of each period due up to today. Run twice on a day, it writes nothing more.
-pub async fn renew(ctx: &Ctx) -> Result<usize> {
+/// One whose order cannot be written is named in the answer and the others go
+/// on. A person's own call sees the companies they are in and no other.
+pub async fn renew(ctx: &Ctx) -> Result<Renewed> {
     let handle = ctx.handle();
     let today = ctx.today().to_string();
-    let mut written = 0;
+    let (open, companies) = company::bound(handle);
+    let mut done = Renewed::default();
+    // Still due after this run was through with them: left out of the next
+    // read of the list, or it would never come back empty.
+    let mut left: Vec<String> = Vec::new();
     loop {
         let mut response = handle
+            .company_read()
             .conn()
             .query(format!(
                 "SELECT {FIELDS} FROM sales_subscription
-                 WHERE state = 'active' AND next_on <= $today ORDER BY next_on LIMIT 100"
+                 WHERE state = 'active' AND next_on <= $today
+                   AND record::id(id) NOT IN $left AND {READ_IN}
+                 ORDER BY next_on LIMIT 100"
             ))
             .bind(("today", today.clone()))
+            .bind(("left", left.clone()))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies.clone()))
             .await
             .map_err(AppError::from)?;
         let due: Vec<SubscriptionRow> = response.take(0).map_err(AppError::from)?;
         if due.is_empty() {
-            return Ok(written);
+            return Ok(done);
         }
-        for found in &due {
-            write_next(ctx, found).await?;
-            written += 1;
+        for found in due {
+            match write_next(ctx, &found).await {
+                Ok(Some(order)) => {
+                    done.written += 1;
+                    done.orders.push(order);
+                }
+                // Another writer had this period first, and its day moves on
+                // with that order: a later period is the next run's.
+                Ok(None) => left.push(found.id),
+                Err(err) => {
+                    tracing::warn!(
+                        tenant = ctx.tenant().as_str(),
+                        subscription = found.id,
+                        code = err.code,
+                        "a subscription's order could not be written; the others go on"
+                    );
+                    left.push(found.id.clone());
+                    done.failed.push(NotRenewed {
+                        id: found.id,
+                        code: err.code,
+                    });
+                }
+            }
         }
     }
 }
@@ -720,7 +772,17 @@ pub fn definitions() -> Vec<ActionDef> {
             summary: "Write the orders of every active subscription whose day has come",
             personal: &[],
             handler: |ctx, _input| {
-                Box::pin(async move { out(&serde_json::json!({ "written": renew(&ctx).await? })) })
+                Box::pin(async move {
+                    let done = renew(&ctx).await?;
+                    let answer = out(&done)?;
+                    // Looked for every hour: a run that wrote no order and
+                    // failed at none has nothing to tell the chain.
+                    Ok(if done.written == 0 && done.failed.is_empty() {
+                        xlarge_platform::registry::unchanged(answer)
+                    } else {
+                        answer
+                    })
+                })
             },
         },
     ]

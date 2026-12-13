@@ -9,6 +9,9 @@ publish = false
 # One test binary, tests/it.rs, not one per file in tests/.
 autotests = false
 
+[features]
+test-support = []
+
 [dependencies]
 # The agent's model (spec 033): rig behind `agents::provider::Provider`.
 rig-core = { workspace = true }
@@ -113,6 +116,8 @@ webauthn-rs = { version = "=0.6.3", default-features = false, features = ["dange
 toml = { workspace = true }
 
 [dev-dependencies]
+# Integration tests link the platform as a library, without cfg(test).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 futures = { workspace = true }
 # A signing certificate and key made in the certificate test, so no key is kept in the tree.
 rcgen = { workspace = true }

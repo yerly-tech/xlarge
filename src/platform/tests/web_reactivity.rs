@@ -2,10 +2,17 @@
 
 use std::process::Command;
 
+use xlarge_platform::test_support::deadline;
+
 fn run_web(script: &str) {
+    run_web_with_args(script, &[]);
+}
+
+fn run_web_with_args(script: &str, args: &[String]) {
     let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/web");
     let run = Command::new("node")
         .args(["--conditions=browser", "--experimental-strip-types", script])
+        .args(args)
         .current_dir(&web)
         .output()
         .expect("node runs the web test");
@@ -49,7 +56,10 @@ fn a_write_whose_body_is_not_json_is_shell_failed() {
 
 #[test]
 fn a_fetch_that_never_returns_is_aborted_after_the_named_wait() {
-    run_web("tests/request-wait.mjs");
+    run_web_with_args(
+        "tests/request-wait.mjs",
+        &[deadline(400).as_millis().to_string()],
+    );
 }
 
 #[test]
