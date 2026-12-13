@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 33 |
+| Schema version | 34 |
 
 ## What it holds
 

@@ -41,6 +41,8 @@ async fn ready() -> Result<World> {
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     xlarge_module_partners::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::actions::seed(&handle).await?;

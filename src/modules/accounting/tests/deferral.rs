@@ -18,6 +18,11 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<Ctx> {
+    ready_in("TRY").await
+}
+
+/// The same workspace, its books in `currency`.
+async fn ready_in(currency: &str) -> Result<Ctx> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -25,13 +30,15 @@ async fn ready() -> Result<Ctx> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     xlarge_module_partners::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::actions::seed(&handle).await?;
@@ -447,5 +454,86 @@ async fn another_companys_deferral_stays_behind_the_company_session() -> Result<
     .await?;
     assert_eq!(recognized.posted, 0);
     assert!(entry_companies(&ctx).await?.is_empty());
+    Ok(())
+}
+
+/// A share is whole minor units of the books' currency: a yen is not split,
+/// and a dinar keeps its third place. The last month takes the rest.
+#[tokio::test]
+async fn a_share_is_at_the_places_of_the_books_currency() -> Result<()> {
+    for (currency, share, last) in [
+        ("JPY", "333", "334"),
+        ("KWD", "333.333", "333.334"),
+        ("TRY", "333.33", "333.34"),
+    ] {
+        let ctx = ready_in(currency).await?;
+        deferral::add(&ctx, spread("expense", "770", "1000", "2026-01", 3)).await?;
+        deferral::recognize(
+            &ctx,
+            RecognizeAsk {
+                day: "2026-03-31".into(),
+            },
+        )
+        .await?;
+        let mut response = ctx
+            .handle()
+            .conn()
+            .query("SELECT period, amount FROM deferral_slice ORDER BY period")
+            .await?;
+        let slices: Vec<serde_json::Value> = response.take(0)?;
+        let amounts: Vec<Decimal> = slices
+            .iter()
+            .map(|row| d(row["amount"].as_str().expect("an amount")))
+            .collect();
+        assert_eq!(amounts, vec![d(share), d(share), d(last)], "{currency}");
+    }
+    Ok(())
+}
+
+/// A schedule whose first month went out at two places, before the books'
+/// places were read, still adds up: the posted month stays as it is and the
+/// last one takes what is left.
+#[tokio::test]
+async fn a_schedule_begun_at_two_places_still_adds_up() -> Result<()> {
+    let ctx = ready_in("JPY").await?;
+    let made = deferral::add(&ctx, spread("expense", "770", "1000", "2026-01", 3)).await?;
+    let entry = ledger::add_simple_entry(
+        &ctx,
+        xlarge_module_accounting::model::SimpleEntry {
+            day: Some("2026-01-01".into()),
+            description: "January, as it was posted".into(),
+            debit_account: "770".into(),
+            credit_account: "180".into(),
+            amount: d("333.33"),
+            partner: None,
+        },
+    )
+    .await?
+    .id;
+    ctx.handle()
+        .conn()
+        .query(
+            "CREATE deferral_slice SET deferral = type::record('deferral', $deferral),
+                 period = '2026-01', amount = 333.33dec,
+                 entry = type::record('journal_entry', $entry)",
+        )
+        .bind(("deferral", made.id.clone()))
+        .bind(("entry", entry))
+        .await?
+        .check()?;
+    deferral::recognize(
+        &ctx,
+        RecognizeAsk {
+            day: "2026-03-31".into(),
+        },
+    )
+    .await?;
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query("RETURN <string> math::sum((SELECT VALUE amount FROM deferral_slice))")
+        .await?;
+    let total: Option<String> = response.take(0)?;
+    assert_eq!(d(&total.expect("a total").replace("dec", "")), d("1000"));
     Ok(())
 }

@@ -142,7 +142,7 @@ pub async fn hold_simple(ctx: &Ctx, input: SimpleEntry) -> Result<Held> {
     if day.as_str() <= ctx.today().to_string().as_str() {
         return Err(AppError::new("accounting.hold_is_for_a_future_day").on_field("day"));
     }
-    let amount = Rounding::HalfUp.apply(input.amount, 2);
+    let amount = Rounding::HalfUp.apply(input.amount, crate::intake::places(ctx).await?);
     if amount <= Decimal::ZERO {
         return Err(AppError::new("accounting.amount_below_zero").on_field("amount"));
     }
