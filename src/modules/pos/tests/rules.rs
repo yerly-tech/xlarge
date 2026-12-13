@@ -2521,3 +2521,26 @@ async fn the_customer_display_shows_the_current_sale_live() -> Result<()> {
     assert!(after.items.is_empty());
     Ok(())
 }
+
+/// A tip is kept at the places the till's currency has.
+#[tokio::test]
+async fn a_tip_is_at_the_places_of_the_till_s_currency() -> Result<()> {
+    use xlarge_module_pos::model::Tipping;
+    use xlarge_module_pos::restaurant;
+
+    for (currency, kept) in [("JPY", "5"), ("KWD", "4.565"), ("TRY", "4.56")] {
+        let world = ready_in(currency).await?;
+        let order = a_sale_of(&world, "1").await?;
+        let tipped = restaurant::tip(
+            &world.owner,
+            Tipping {
+                id: order.row.id.clone(),
+                version: order.row.version,
+                tip: d("4.5645"),
+            },
+        )
+        .await?;
+        assert_eq!(tipped.row.tip, d(kept), "{currency}");
+    }
+    Ok(())
+}

@@ -77,7 +77,8 @@ async fn name_of(handle: &Handle, card: Option<&str>) -> Result<Option<String>> 
 async fn listed(ctx: &Ctx, row: AssetRow) -> Result<Listed> {
     let holder_name = name_of(ctx.handle(), row.holder.as_deref()).await?;
     let posted = plan::posted_months(ctx.handle(), &row.id).await?;
-    let book_value = plan::book_value(&row, &posted, &today(ctx));
+    let places = xlarge_platform::tenant::base_places(ctx).await?;
+    let book_value = plan::book_value(&row, &posted, places, &today(ctx));
     Ok(Listed {
         row,
         holder_name,
@@ -90,7 +91,8 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
     let posted = plan::posted_months(handle, &row.id).await?;
-    let months = plan::plan(&row, &posted);
+    let places = xlarge_platform::tenant::base_places(ctx).await?;
+    let months = plan::plan(&row, &posted, places);
     let mut found = handle
         .conn()
         .query(

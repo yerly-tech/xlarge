@@ -21,13 +21,23 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
+    // What the host wires: how many places a currency is written to.
+    xlarge_platform::money::wire_places(|code| match code {
+        "JPY" => Some(0),
+        "KWD" => Some(3),
+        _ => Some(2),
+    });
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -78,8 +88,12 @@ struct World {
 }
 
 async fn world() -> Result<World> {
+    world_in("TRY").await
+}
+
+async fn world_in(currency: &str) -> Result<World> {
     let db = Db::in_memory().await?;
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     person(&handle, "manager@acme.test", Role::Manager).await?;
     for n in 1..=3 {
         person(&handle, &format!("staff{n}@acme.test"), Role::Staff).await?;
@@ -911,5 +925,26 @@ async fn workplace_rows_stay_behind_their_company() -> Result<()> {
         cleaning::task(&only_the, &task.row.id).await,
         "workplace.no_such_task",
     );
+    Ok(())
+}
+
+/// Three heads at 1.5215 each is 4.5645, at the places the workspace's
+/// currency has, on the day and in the month.
+#[tokio::test]
+async fn a_catering_s_cost_is_at_the_places_of_the_workspace_s_currency() -> Result<()> {
+    for (currency, cost) in [("JPY", "5"), ("KWD", "4.565"), ("TRY", "4.56")] {
+        let world = world_in(currency).await?;
+        let manager = world.on(WEDNESDAY, "manager@acme.test").await?;
+        let served: NewCatering = serde_json::from_value(serde_json::json!({
+            "day": "2026-10-14", "what": "Tea", "headcount": 3, "unitCost": "1.5215",
+        }))
+        .expect("a catering");
+        let expected: rust_decimal::Decimal = cost.parse().expect("an amount");
+        let one = catering::create(&manager, served).await?;
+        assert_eq!(one.cost, expected, "{currency}");
+        let october = catering::month(&manager, MonthFilter::default()).await?;
+        assert_eq!(october.cost, expected, "{currency}");
+        assert_eq!(october.currency, currency);
+    }
     Ok(())
 }

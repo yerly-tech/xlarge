@@ -33,9 +33,10 @@ the books once per asset and month.
 - A hand-over moves the asset's holder at the version read, ending the
   custody before and starting the new in the same transaction: the asset's
   row is the guard (`just rehearse fleet`).
-- The plan is read, never kept: (cost − salvage) ÷ life to the cent, the
-  last month taking what is left, from the month after acquisition, none
-  from the month it was retired in.
+- The plan is read, never kept: (cost − salvage) ÷ life at the places the
+  workspace's currency has, the last month taking what is left, from the
+  month after acquisition, none from the month it was retired in. A month in
+  the books keeps the amount it was posted at.
 - The nightly run tells the books the month just ended, once per asset and
   month (`asset.depreciation`: the category's expense account against its
   accumulated depreciation), the month's row and the entry due in one

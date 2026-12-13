@@ -74,11 +74,7 @@ fn at_places(amount: Decimal, places: u32) -> Decimal {
 /// goods keep. A share is a percentage of the cost. Each line is cut down
 /// at the places the books' currency has; the finished goods keep the rest,
 /// so the parts add back up to the cost (spec 178).
-pub fn cost_shares(
-    total: Decimal,
-    lines: &[Byproduct],
-    places: u32,
-) -> (Vec<Decimal>, Decimal) {
+pub fn cost_shares(total: Decimal, lines: &[Byproduct], places: u32) -> (Vec<Decimal>, Decimal) {
     let mut taken = Decimal::ZERO;
     let values = lines
         .iter()

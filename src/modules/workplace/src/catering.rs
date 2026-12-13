@@ -33,9 +33,14 @@ async fn supplier_name(ctx: &Ctx, supplier: Option<&str>) -> Result<Option<Strin
 }
 
 async fn shown(ctx: &Ctx, row: CateringRow) -> Result<Catered> {
+    let places = xlarge_platform::tenant::base_places(ctx).await?;
+    at_places(ctx, row, places).await
+}
+
+async fn at_places(ctx: &Ctx, row: CateringRow, places: u32) -> Result<Catered> {
     Ok(Catered {
         supplier_name: supplier_name(ctx, row.supplier.as_deref()).await?,
-        cost: Rounding::HalfUp.apply(Decimal::from(row.headcount) * row.unit_cost, 2),
+        cost: Rounding::HalfUp.apply(Decimal::from(row.headcount) * row.unit_cost, places),
         row,
     })
 }
@@ -92,9 +97,13 @@ pub async fn month(ctx: &Ctx, filter: MonthFilter) -> Result<Month> {
         .await
         .map_err(AppError::from)?;
     let rows: Vec<CateringRow> = found.take(0).map_err(AppError::from)?;
+    let currency = xlarge_platform::tenant::get_by_handle(ctx)
+        .await?
+        .base_currency;
+    let places = xlarge_platform::money::places_of(&currency);
     let mut served = Vec::with_capacity(rows.len());
     for row in rows {
-        served.push(shown(ctx, row).await?);
+        served.push(at_places(ctx, row, places).await?);
     }
     let heads = served.iter().map(|one| one.row.headcount).sum();
     let cost = served.iter().map(|one| one.cost).sum();
@@ -102,9 +111,7 @@ pub async fn month(ctx: &Ctx, filter: MonthFilter) -> Result<Month> {
         month,
         heads,
         cost,
-        currency: xlarge_platform::tenant::get_by_handle(ctx)
-            .await?
-            .base_currency,
+        currency,
         served,
     })
 }

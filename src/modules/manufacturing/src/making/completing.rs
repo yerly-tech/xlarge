@@ -188,7 +188,8 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
     // By-products take their share of the cost, cut down at those places. The
     // finished goods keep the rest, and both go onto the shelf.
-    let (by_values, goods_value) = cost_shares(materials + conversion, &order.copied_byproducts, places);
+    let (by_values, goods_value) =
+        cost_shares(materials + conversion, &order.copied_byproducts, places);
     // The goods, in the batch asked for; a product kept by batch with none
     // asked is refused by stock, and is made in a batch named by the order.
     let mut lot = lot_asked.clone();

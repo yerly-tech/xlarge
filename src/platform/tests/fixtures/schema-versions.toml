@@ -7,8 +7,8 @@
 
 [[module]]
 key = "accounting"
-schema_version = 33
-schema_sha256 = "6a3ac56f69541b0747ba27087b0cd9c3df75b53b0d983d6fee1f76ae9b335092"
+schema_version = 34
+schema_sha256 = "039301a3eb1caf1c97af63f715752bf1824de2b4b2f288b0a36a165af5121264"
 extends_sha256 = "d33969d828d373e43846a5e447071a6ab3b1859bd5026c08cabfc0aaae3b6682"
 
 [[module]]
@@ -193,8 +193,8 @@ extends_sha256 = "667c2d1583a3e544c3631703179078c656cba17114d0b5b910aae362214317
 
 [[module]]
 key = "manufacturing"
-schema_version = 11
-schema_sha256 = "4ece3b0e27de6ee2ec70f2423497c0845a4750c7913477b0a74518e9fad48f50"
+schema_version = 12
+schema_sha256 = "729f65a66f1016076f0067cc5c9070841e1ccc39f364fd273b6792df749c5dd4"
 extends_sha256 = "0a9fb403381bca11216f5c91dae24fc44ee074e141511fda620b721f629e13f9"
 
 [[module]]
@@ -325,8 +325,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 45
-schema_sha256 = "011d77b73acbe871088835ef5f6e4cb61b53b059b4097b59b5fd60a115c43759"
+schema_version = 46
+schema_sha256 = "72c16163ccff742e0f5f7ff7b063d8a34a46b5d67d41d2a00b9ab30ee2bdff65"
 extends_sha256 = "6cc0d9248b0043f118f767c78c6d7d2cbda81e21f6a5b0bc573470342d789465"
 
 [[module]]

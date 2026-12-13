@@ -127,10 +127,7 @@ impl Adapter {
         if amount_kurus <= 0 {
             return Err(AppError::new("payment.refund_state"));
         }
-        let major = amount_kurus / 100;
-        let minor = amount_kurus % 100;
-        let _ = currency;
-        Ok(format!("{major}.{minor:02}"))
+        Ok(crate::cards::kurus_words(amount_kurus, currency))
     }
 
     async fn call(
@@ -1007,6 +1004,45 @@ mod tests {
                     adapter.name(),
                     calls[1].url
                 );
+            }
+        }
+        Ok(())
+    }
+
+    /// PayPal and Mollie take the amount as words, in major units at the
+    /// places the currency is written to: an amount in yen has no point, one
+    /// in dinars has three places behind it.
+    #[tokio::test]
+    async fn an_amount_is_written_at_the_places_of_its_currency() -> Result<()> {
+        crate::wire_test_places();
+        for (currency, words) in [("JPY", "1234"), ("KWD", "1.234"), ("TRY", "12.34")] {
+            for (shape, started_at) in [
+                (Shape::PayPal, "/purchase_units/0/amount/value"),
+                (Shape::Mollie, "/amount/value"),
+            ] {
+                let (adapter, seen) = named(shape);
+                let asked = Order {
+                    currency: currency.into(),
+                    ..order()
+                };
+                let started = adapter.start(&asked).await?;
+                adapter
+                    .refund(&Refund {
+                        reference: started.reference,
+                        amount_kurus: 1234,
+                        currency: currency.into(),
+                    })
+                    .await?;
+                let calls = seen.lock().expect("seen");
+                for (call, at) in calls.iter().zip([started_at, "/amount/value"]) {
+                    let body: serde_json::Value =
+                        serde_json::from_slice(&call.body).expect("a JSON body");
+                    assert_eq!(
+                        body.pointer(at).and_then(serde_json::Value::as_str),
+                        Some(words),
+                        "{currency}: {body}"
+                    );
+                }
             }
         }
         Ok(())
