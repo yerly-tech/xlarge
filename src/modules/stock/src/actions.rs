@@ -14,6 +14,7 @@ mod moving;
 mod places;
 mod publishing;
 
+pub(crate) use adjusting::{Difference, difference};
 pub use adjusting::{ask_to_adjust, ask_to_adjust_variant, place_waiting_requests};
 pub use issuing::{ISSUING, after_the_crowd, issue};
 pub use lot_life::{lot_events, record_lot_event};

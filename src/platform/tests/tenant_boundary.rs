@@ -1066,6 +1066,14 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/approval.rs",
+        "WRITE_REQUESTS",
+        "a `const &str` of this file: a request's CREATE and its steps', one per \
+         row of the bound `$asks`; every value is read from that row. A const \
+         because `requests_in` hands the same words to a module's own \
+         transaction",
+    ),
+    (
+        "platform/src/approval.rs",
         "body",
         "the decision's transaction, assembled a few lines above from this \
          file's own literal and one `EffectDef.body`. An effect is \

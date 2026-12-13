@@ -1096,6 +1096,102 @@ async fn every_decision_lands_in_the_chain_with_the_decider_named() -> Result<()
     Ok(())
 }
 
+/// Several requests written by the caller's own transaction: both are there
+/// with their steps when it commits, neither is when it stops after them, and
+/// one that nobody could decide refuses them all before anything is written.
+#[tokio::test]
+async fn requests_are_written_by_the_callers_transaction_or_not_at_all() -> Result<()> {
+    let (db, handle) = ready().await?;
+    let asker = acting_as(&db, &handle, "asker@example.com").await?;
+    for (subject, steps) in [
+        ("stock.adjustment", vec!["manager", "owner"]),
+        ("stock.write_off", vec!["owner"]),
+    ] {
+        approval::ensure_default_policy(&handle, subject, &steps).await?;
+    }
+    let asking = |subject: &'static str, of: &'static str| approval::Asking {
+        subject,
+        transition: None,
+        about: Some("stock_move:one"),
+        amount: amount(of),
+        action: "stock.post_adjustment",
+        input: serde_json::json!({ "qty": of, "lot": null }),
+    };
+    let written = async || -> Result<Vec<serde_json::Value>> {
+        handle
+            .conn()
+            .query(
+                "SELECT record::id(id) AS id, subject, amount, input, state,
+                        record::id(requested_by) AS asker, record::id(company) AS company,
+                        (SELECT VALUE needs_role FROM approval_step
+                         WHERE request = $parent.id ORDER BY position) AS steps
+                 FROM approval_request ORDER BY id",
+            )
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)
+    };
+    let both = async || {
+        approval::requests_in(
+            &asker,
+            vec![
+                (asking("stock.adjustment", "2"), None),
+                (asking("stock.write_off", "3"), Some("the")),
+            ],
+        )
+        .await
+    };
+
+    let stopped = both().await?;
+    let mut stopping = handle
+        .guarded(stopped.statement)
+        .and("THROW '{\"code\":\"stock.count_is_closed\"}';");
+    for (key, value) in stopped.binds {
+        stopping = stopping.bind(key, value);
+    }
+    assert!(stopping.run().await.is_err());
+    assert!(
+        written().await?.is_empty(),
+        "a stopped transaction left one"
+    );
+
+    let kept = both().await?;
+    let mut keeping = handle.guarded(kept.statement);
+    for (key, value) in kept.binds {
+        keeping = keeping.bind(key, value);
+    }
+    keeping.run().await?;
+    let rows = written().await?;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for ((row, id), (subject, of, steps)) in rows.iter().zip(&kept.ids).zip([
+        ("stock.adjustment", "2", vec!["manager", "owner"]),
+        ("stock.write_off", "3", vec!["owner"]),
+    ]) {
+        assert_eq!(row["id"], *id);
+        assert_eq!(row["subject"], subject);
+        assert_eq!(row["amount"], of);
+        assert_eq!(row["input"]["qty"], of);
+        assert_eq!(row["state"], "pending");
+        assert_eq!(row["asker"], asker.principal().user);
+        assert_eq!(row["company"], "the");
+        assert_eq!(row["steps"], serde_json::json!(steps));
+    }
+
+    let refused = approval::requests_in(
+        &asker,
+        vec![
+            (asking("stock.adjustment", "2"), None),
+            (asking("stock.unheard_of", "1"), None),
+        ],
+    )
+    .await
+    .expect_err("nobody has said who decides the second");
+    assert_eq!(refused.code, "approvals.nobody_has_said_who_decides");
+    assert_eq!(written().await?.len(), 2);
+    Ok(())
+}
+
 /// A gate nobody configured is recorded as such rather than passed over.
 ///
 /// A refusal is not written to the chain — `Registry::call` records what

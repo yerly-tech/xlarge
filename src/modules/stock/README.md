@@ -192,7 +192,10 @@ Granting the module seeds, once ever:
 - **A stocktake difference is asked for, not posted.** `stock.ask_to_adjust`
   opens an approval; only a second person's yes runs `stock.adjust`, inside the
   decision's own transaction (the approvals extension point). Who may decide is
-  data — the workspace's policy — so it cannot be a schema rule.
+  data — the workspace's policy — so it cannot be a schema rule. Closing a
+  stocktake writes its requests, the lines that name them and the closed state
+  in one transaction, so each difference is asked for once and a cancelled
+  stocktake asks for none; a line counted again meanwhile is `stock.stale`.
 - **Cost is derived, never stored**: the value of everything received over the
   quantity received, counted over the lines at our own places. A reversing move
   carries a negative value on the same line that gives the goods back, so the
