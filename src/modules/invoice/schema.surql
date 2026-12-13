@@ -1,5 +1,6 @@
--- invoice, schema version 29 (comments only): a note names the rule it
--- keeps, not an internal review id. Versions 1 to 28 stay.
+-- invoice, schema version 30 (comments only): the due day is counted from
+-- the issue day once an invoice is issued. Version 29 (comments only): a note
+-- names the rule it keeps, not an internal review id. Versions 1 to 28 stay.
 --
 -- invoice, schema version 28: invoices and the workspace's fiscal identity
 -- (spec 020); payments, returns and what is open (spec 026); withholding on
@@ -462,7 +463,8 @@ DEFINE FIELD OVERWRITE rate_day ON invoice TYPE option<string>
 DEFINE FIELD OVERWRITE issued_on ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 -- Payment terms in days, never below nought (409), and the due day they give
--- from the day it was written (394), which issuing leaves alone (411).
+-- from the day it was written (394). Issuing leaves the days alone and counts
+-- the due day again from the issue day (411); issued, neither moves.
 -- A named term (spec 178) copies its discount and its name here and its
 -- installments onto invoice_payment_line. The due day is the latest of them.
 DEFINE FIELD OVERWRITE payment_days ON invoice TYPE int DEFAULT 0 ASSERT $value >= 0;
