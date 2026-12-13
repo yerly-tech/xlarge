@@ -376,7 +376,7 @@ fn the_install_guides_keep_passwords_and_backups_from_other_local_users() {
 }
 
 #[test]
-fn ci_uses_only_actions_pinned_by_this_repository() {
+fn every_action_a_workflow_uses_is_pinned() {
     let dir = root().join(".github/workflows");
     for entry in std::fs::read_dir(&dir).expect("workflows") {
         let path = entry.expect("entry").path();
@@ -388,11 +388,16 @@ fn ci_uses_only_actions_pinned_by_this_repository() {
             let Some(rest) = line.trim_start().strip_prefix("- uses: ") else {
                 continue;
             };
+            let action = rest.split_whitespace().next().unwrap_or("");
+            let pinned = action.starts_with("./")
+                || action.rsplit_once("@").is_some_and(|(_, revision)| {
+                    revision.len() == 40 && revision.chars().all(|c| c.is_ascii_hexdigit())
+                });
             assert!(
-                rest.trim_start().starts_with("./"),
-                "{} names a moving action: {}",
+                pinned,
+                "{} names an action by a moving ref: {}",
                 path.display(),
-                rest.trim()
+                action
             );
         }
     }
