@@ -161,8 +161,10 @@ vertical's tests read back).
 A module table is readable by alert rules unless it is in the private set
 (`xlarge_platform::surql::PRIVATE`, spec 177). Every other workspace table is
 `PERMISSIONS FOR select FULL`, so a rule may read it and may not write it. A
-private table is `PERMISSIONS NONE`. The schema test names a table with
-neither clause, and a secret-shaped field whose table is missing from that set.
+private table is `PERMISSIONS NONE`. A company-tagged table carries
+`company::RULE` instead, or `company::RULE_READ_ONLY` when only the module's
+actions may write it, as a payroll run. The schema test names a table with
+none of these, and a secret-shaped field whose table is missing from that set.
 
 ## The ten extension points
 

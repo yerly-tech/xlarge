@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 use xlarge_platform::company::{self, TAGGED};
 use xlarge_platform::surql::PRIVATE;
 
+/// Company-tagged tables a company session reads and never writes. A payroll
+/// run closes only with its entry for the books, in one transaction.
+const READ_ONLY: &[&str] = &["payroll_run"];
+
 #[test]
 fn every_workspace_table_is_select_full_or_none_and_a_secret_field_is_named() {
     let mut failures = Vec::new();
@@ -21,6 +25,8 @@ fn every_workspace_table_is_select_full_or_none_and_a_secret_field_is_named() {
         if let Some(table) = table_name(&code) {
             let wanted = if PRIVATE.contains(&table.as_str()) {
                 "PERMISSIONS NONE"
+            } else if READ_ONLY.contains(&table.as_str()) {
+                company::RULE_READ_ONLY
             } else if TAGGED.contains(&table.as_str()) && table.starts_with("crm_") {
                 company::RULE_REF
             } else if TAGGED.contains(&table.as_str()) {

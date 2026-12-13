@@ -9,7 +9,7 @@ worked out to the cent; payslips; and the books told on close.
 | Edition | community |
 | Group | organisation |
 | Depends on | employees; uses attendance for the working days meal and travel are paid for |
-| Schema version | 6 |
+| Schema version | 7 |
 
 ## No rate in the code
 
@@ -57,6 +57,10 @@ period (`payroll.accept`).
   each move at the version read; a company has one run of a month not
   cancelled (`payroll_month`, unique on company and month). A reviewed or
   closed run's lines are frozen.
+- A person's company session reads the runs of its companies and writes none:
+  a run is made, moved and closed only by the module's actions, so it does not
+  close without telling the books. Server code on the editor connection is not
+  held by this; there it stays the actions' rule.
 - A run is neither reviewed nor closed while an earlier month of the same
   company and year is still open (`payroll.earlier_open`, naming it): the
   earlier month would otherwise be left out of the year cumulative tax base.

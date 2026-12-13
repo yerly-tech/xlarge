@@ -362,6 +362,10 @@ first told the customer the wrong thing (invariant 859).
   creation of an earlier month could let both through; every create, review
   and close of a company's year now writes one `payroll_year` row first.
   Payroll schema version 5.
+- A person's company session reads payroll runs and no longer writes them. The
+  database let it set a reviewed run to closed, which closed the month for
+  good with nothing told to the books; a run is now written only by payroll's
+  own actions. Payroll schema version 7.
 
 - `xlarge restore` never deletes a workspace before its backup is proved good.
   Every restore used to end in `tenant.exists` with the live data already gone.
