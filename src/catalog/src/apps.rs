@@ -5,9 +5,7 @@
 //! costs is the price list (spec 146), not this catalog.
 //! The words live in `i18n/` because they are a dictionary, and the shape
 //! lives in `apps.toml`. The front page and the pricing page read
-//! [`catalog`]. Nothing here decides an amount. [`LABORATORY_ALL`] is the
-//! one bundle a price line may name (spec 146): every enterprise app, as an
-//! alternative to buying those apps one by one.
+//! [`catalog`]. Nothing here decides an amount. [`declared_bundles`] lists the hosted bundles.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -616,31 +614,39 @@ fn close(set: &mut BTreeSet<String>, present: &[ModuleFact], allow_enterprise: b
     }
 }
 
-/// The whole laboratory, sold as one line rather than one line per app.
-pub const LABORATORY_ALL: &str = "laboratory_all";
+pub use xlarge_platform::prices::{LABORATORY_PRO, LABORATORY_STANDARD};
 
 /// The bundles a price line may name. A solution preset is not one of these.
 pub fn declared_bundles() -> &'static [&'static str] {
-    &[LABORATORY_ALL]
+    &[LABORATORY_STANDARD, LABORATORY_PRO]
 }
 
-/// The apps a bundle covers, or none when `bundle` is not declared.
-///
-/// `laboratory_all` is every enterprise app. Buying it is a choice: the
-/// migration of a `kurumsal` plan lists those apps, and does not switch them
-/// to this line.
+/// Project supplies the portal's shared tasks. Quality is required by QC.
 pub fn bundle_apps(bundle: &str) -> Option<BTreeSet<String>> {
-    if bundle != LABORATORY_ALL {
-        return None;
+    let mut apps = BTreeSet::from([
+        "laboratory",
+        "portal",
+        "instruments",
+        "esign",
+        "sales",
+        "stock",
+        "invoice",
+        "project",
+    ]);
+    match bundle {
+        LABORATORY_STANDARD => {}
+        LABORATORY_PRO => apps.extend([
+            "accreditation",
+            "eln",
+            "qc",
+            "quality",
+            "stability",
+            "refstd",
+            "readiness",
+        ]),
+        _ => return None,
     }
-    Some(
-        catalog()
-            .apps
-            .iter()
-            .filter(|app| app.edition == "enterprise")
-            .map(|app| app.key.clone())
-            .collect(),
-    )
+    Some(apps.into_iter().map(str::to_owned).collect())
 }
 
 /// Why a price line does not name something this catalog sells.

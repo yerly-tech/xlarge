@@ -4,7 +4,14 @@ A workspace on the hosted service pays for each app it uses beyond one free app 
 
 ## What is free, and what is paid
 
-The core plus one app the workspace picks are free. Each further app has a monthly price. The month's total of ordinary apps stays within the cap. A commercial app (one of the commercial offerings, edition `enterprise` in the catalog) has its own price and sits outside that cap unless the list says otherwise. `laboratory_all` is one line for the whole laboratory.
+The core plus one app the workspace picks are free. Each further app has a monthly price. The month's total of ordinary apps stays within the cap. A commercial app (one of the commercial offerings, edition `enterprise` in the catalog) has its own price and sits outside that cap unless the list says otherwise. The two hosted laboratory bundles sit outside the cap and have unlimited users.
+
+| Bundle | Month | Quarter | Year |
+| --- | ---: | ---: | ---: |
+| Laboratory Standard (`laboratory_standard`) | $199 | $497.50 | $1,791 |
+| Laboratory Pro (`laboratory_pro`) | $600 | $1,500 | $5,400 |
+
+Standard includes samples, methods, results, reports, the customer portal, instruments and calibration, e-signature, sales, stock, invoices and projects. Pro adds accreditation and certificates of analysis, the laboratory notebook, quality and quality control, stability, reference standards and audit readiness. Hosted startup moves existing `laboratory_all` subscriptions and their price lines to Pro without changing paid dates or rates.
 
 The trial still names a plan on `workspace_plan` (spec 145): `standart` for 30 days, or `kurumsal` when the kind of business is a laboratory and this build has the commercial apps. That laboratory trial turns on every commercial app this build carries, as well as the apps the visitor chose. Those commercial apps are not on the bill. A café's trial turns none of them on, and naming one is refused. On day 30 the plan becomes `ucretsiz` and one app stays. Those names are how the trial runs. They are not a price. A commercial app this build does not carry is not turned on. `kurumsal` on a community build is standard.
 
@@ -26,7 +33,7 @@ Every number is a row in the platform database (`price_list`, `price_line`). A v
 
 The source currency is USD. TRY, EUR and USD are fixed amounts on the version, in integer minor units, and are not converted at checkout. The billing country picks the currency: Turkey is TRY, a country in the EU is EUR, and anywhere else is USD. `GET /api/v1/prices` is public and answers the published list in that currency. With nothing published the currency is still chosen and the list is empty. The amounts are exclusive of VAT (spec 145, question 6). The site says so beside each figure.
 
-The quarter is two and a half months of the monthly figure, the year is nine, each rounded up to a whole lira (or dollar, or euro). Nothing else changes a price: there is no period percentage and no workspace discount.
+The quarter is two and a half months of the monthly figure, the year is nine, each rounded up to a whole lira (or dollar, or euro). The public feed follows this rounding. USD laboratory bundles retain cents in quotes and payments. Nothing else changes a price: there is no period percentage and no workspace discount.
 
 A workspace keeps the version it bought until `paid_until`. After that day the published version applies. With no version named, nothing is charged.
 
