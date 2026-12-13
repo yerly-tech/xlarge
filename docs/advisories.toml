@@ -115,3 +115,18 @@ until = 2026-12-31
 # No npm advisory was known or triaged on 2026-11-28: the machine that wrote
 # this change has no network access to the npm advisory service, so it did not
 # claim a clean audit it could not run.
+
+# chrono and chrono-tz are marked unmaintained (RUSTSEC-2026-0543, -0555): no
+# vulnerability is reported. surrealdb, object_store and async-imap need chrono
+# as well, so leaving it is one planned move with those crates, not a removal.
+[[triaged]]
+id = "RUSTSEC-2026-0543"
+crate = "chrono"
+why = "marked unmaintained, not vulnerable; surrealdb, object_store and async-imap need it too, so leaving it is a planned move with them"
+until = 2027-02-20
+
+[[triaged]]
+id = "RUSTSEC-2026-0555"
+crate = "chrono-tz"
+why = "marked unmaintained, not vulnerable; it goes with chrono in the same planned move"
+until = 2027-02-20
