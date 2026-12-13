@@ -382,7 +382,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&making::order(ctx.handle(), &at.id).await?)
+                    out(&making::order(ctx.handle(), &at.id, &making::today(&ctx)).await?)
                 })
             },
         },
@@ -533,7 +533,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&making::availability(ctx.handle(), &at.id).await?)
+                    out(&making::availability(ctx.handle(), &at.id, &making::today(&ctx)).await?)
                 })
             },
         },

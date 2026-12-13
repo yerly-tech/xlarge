@@ -1005,11 +1005,44 @@ pub struct BatchOnShelf {
     pub qty: Decimal,
 }
 
-pub async fn batches_on(handle: &Handle, sku: &str, shelf: &str) -> Result<Vec<BatchOnShelf>> {
+/// The day a batch comes off the pick lists: its expiry day less the product
+/// removal days. None when the batch has no expiry day or the product names
+/// no removal days: only a day can be counted back from.
+pub fn removal_day(expires_on: Option<&str>, removal_days: Option<i64>) -> Option<String> {
+    let expires_on = expires_on?;
+    let removal_days = removal_days?;
+    let expires = chrono::NaiveDate::parse_from_str(expires_on, "%Y-%m-%d").ok()?;
+    Some(
+        (expires - chrono::Duration::days(removal_days))
+            .format("%Y-%m-%d")
+            .to_string(),
+    )
+}
+
+/// A batch on a shelf as the query reads it, with the removal days of its
+/// product that decide when it leaves the pick lists.
+#[derive(serde::Deserialize, SurrealValue)]
+struct OnShelf {
+    code: String,
+    expires_on: Option<String>,
+    qty: Decimal,
+    removal_days: Option<i64>,
+}
+
+pub async fn batches_on(
+    handle: &Handle,
+    sku: &str,
+    shelf: &str,
+    today: &str,
+) -> Result<Vec<BatchOnShelf>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT lot.code AS code, lot.expires_on AS expires_on, qty FROM stock_on_hand
+            "SELECT lot.code AS code, lot.expires_on AS expires_on, qty,
+                    { LET $p = $this.product;
+                      (SELECT VALUE removal_days FROM stock_item WHERE product = $p LIMIT 1)[0] }
+                        AS removal_days
+             FROM stock_on_hand
              WHERE product.sku = $sku AND location.code = $shelf AND lot != NONE AND qty > 0dec
                AND owner = NONE",
         )
@@ -1017,7 +1050,19 @@ pub async fn batches_on(handle: &Handle, sku: &str, shelf: &str) -> Result<Vec<B
         .bind(("shelf", shelf.to_string()))
         .await
         .map_err(AppError::from)?;
-    let mut batches: Vec<BatchOnShelf> = response.take(0).map_err(AppError::from)?;
+    let mut rows: Vec<OnShelf> = response.take(0).map_err(AppError::from)?;
+    rows.retain(|batch| {
+        removal_day(batch.expires_on.as_deref(), batch.removal_days)
+            .is_none_or(|day| today < day.as_str())
+    });
+    let mut batches: Vec<BatchOnShelf> = rows
+        .into_iter()
+        .map(|batch| BatchOnShelf {
+            code: batch.code,
+            expires_on: batch.expires_on,
+            qty: batch.qty,
+        })
+        .collect();
     // The earliest to expire first, one with no day last.
     batches.sort_by(|a, b| match (&a.expires_on, &b.expires_on) {
         (Some(x), Some(y)) => x.cmp(y).then_with(|| a.code.cmp(&b.code)),

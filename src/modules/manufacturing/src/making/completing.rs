@@ -129,9 +129,14 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     // so a person who forgot one is told without the order moving.
     for part in &using {
         if part.lot.is_none()
-            && !xlarge_module_stock::published::batches_on(handle, &part.sku, &order.shelf)
-                .await?
-                .is_empty()
+            && !xlarge_module_stock::published::batches_on(
+                handle,
+                &part.sku,
+                &order.shelf,
+                &today(ctx),
+            )
+            .await?
+            .is_empty()
         {
             return Err(AppError::new("manufacturing.pick_a_batch")
                 .with("sku", &part.sku)
@@ -309,5 +314,5 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("books_amount", conversion.to_string())
         .run()
         .await?;
-    self::order(handle, &input.id).await
+    self::order(handle, &input.id, &today(ctx)).await
 }

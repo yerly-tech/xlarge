@@ -18,7 +18,7 @@ Onaylanan bir satış siparişi için stok, raflardaki malı ayırır ve bir top
 
 ## Bilmeniz gerekenler
 - Yalnızca onaylanmış sipariş için mal ayrılır ve sevk edilir.
-- Toplama listesi önce son kullanma tarihi en yakın partileri seçer; tarihi geçmiş parti listeye girmez.
+- Toplama listesi önce son kullanma tarihi en yakın partileri seçer; tarihi geçmiş ya da ürünün raftan kaldırma gününü geçmiş parti listeye girmez.
 - Bir satır için kalan ihtiyacından fazlası sevk edilmez. Eksik kalan, mal geldiğinde ayrı bir sevkle gönderilebilir.
 - İrsaliye IRS-2026-0001 gibi numaralanır, bir kez yazılır ve değişmez.
 - Malı sevk edilmiş sipariş iptal edilemez.
