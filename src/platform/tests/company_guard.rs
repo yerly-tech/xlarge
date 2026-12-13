@@ -358,6 +358,13 @@ const EXCEPTIONS: &[Exception] = &[
         reason: "the response joins app_user for who started, completed and ticked it, and that table grants a record session no reads. READ_IN and its binds keep the company wall on the editor connection",
     },
     Exception {
+        file: "invoice/src/invoices/drafts.rs",
+        item: "DRAFT_WRITTEN",
+        reason: "a draft's CREATE, shared by a draft written alone and the return invoice a \
+                 purchase return writes in its own transaction. Its company is bound by \
+                 draft_values, which takes it from write_company",
+    },
+    Exception {
         file: "invoice/src/collections.rs",
         item: "PAYMENT_RECORDED",
         reason: "the bank module runs this statement inside its own transaction. \

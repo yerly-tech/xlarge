@@ -636,7 +636,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "modules/purchase/src/returns.rs",
         "drafted",
         "`published::return_to_supplier`'s statement, which is the invoice \
-         module's `RETURN_WRITTEN`: this code's own words; every value is read \
+         module's `return_written()`: this code's own words; every value is read \
          from the bound `$invoice_draft` or a `LET` of this body (spec 025)",
     ),
     (
