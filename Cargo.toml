@@ -108,12 +108,8 @@ crossterm = { version = "=0.29.0" }
 # key ring, nothing to phone home (ADR 0016). MIT.
 minisign-verify = { version = "=0.3.0" }
 # Live CPU and memory on macOS and Windows (spec 182). Linux keeps `/proc`.
-# The same pin and the `system` feature SurrealDB already builds, so the
-# workspace stays on one copy. The calls were read from sysinfo 0.37.2's
-# source on this machine: `RefreshKind::nothing`, `with_cpu_usage`,
-# `with_ram`, `new_with_specifics`, `global_cpu_usage`, `total_memory`,
-# `available_memory`, and `MINIMUM_CPU_UPDATE_INTERVAL`.
-sysinfo = { version = "=0.37.2", default-features = false, features = ["system"] }
+# SurrealDB still requires sysinfo 0.37.2. Harbor only needs the system feature.
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
 # The hash Minisign signs over in its pre-hashed mode, for Harbor's tests, which
 # sign a release manifest with a key that exists only in the test (task 5). The
 # tree already carries it (SurrealDB); naming it adds no code to any binary.

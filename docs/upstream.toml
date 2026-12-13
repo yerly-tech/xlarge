@@ -310,10 +310,10 @@ check = "the public-key and signature formats, the pre-hashed mode, and whether 
 [[watch]]
 name = "sysinfo"
 source = "crates:sysinfo"
-pin = "0.37.2"
+pin = "0.40.5"
 pinned_in = "Cargo.lock"
 why = "the home screen's CPU and memory on macOS and Windows (spec 182); the same numbers in `status --json` and the MCP `status`"
-check = "RefreshKind, CpuRefreshKind::with_cpu_usage, MemoryRefreshKind::with_ram, global_cpu_usage, total_memory, available_memory, and MINIMUM_CPU_UPDATE_INTERVAL; the `system` feature still excludes disk, network, and process lists"
+check = "RefreshKind, CpuRefreshKind::with_usage, MemoryRefreshKind::with_ram, global_cpu_usage, total_memory, available_memory, and MINIMUM_CPU_UPDATE_INTERVAL; the `system` feature still excludes disk, network, and process lists"
 
 [[watch]]
 name = "playwright"

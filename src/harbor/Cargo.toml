@@ -65,7 +65,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 # macOS and Windows live CPU and memory (spec 182). Linux still reads
-# `/proc`. The pin is the workspace one, which matches SurrealDB.
+# `/proc`.
 sysinfo = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
