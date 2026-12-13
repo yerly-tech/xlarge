@@ -323,7 +323,9 @@ DEFINE FIELD OVERWRITE secret ON sign_up_key TYPE string;
 -- unique index on the workspace and its day refuses the second in the one
 -- statement that writes it, however many ask at once. Who asked is their
 -- account's id, never their address. `lease_until` is how long the server
--- that is making it holds it; past it, another may take it over.
+-- that is making it holds it; past it, another may take it over, and only
+-- the server still holding it may finish or remove the file. `told_at` is
+-- when the bell and the mail went, so a restart says so at its next round.
 DEFINE TABLE OVERWRITE owner_takeout SCHEMAFULL;
 DEFINE FIELD OVERWRITE tenant ON owner_takeout TYPE string;
 DEFINE FIELD OVERWRITE day ON owner_takeout TYPE string;
@@ -332,6 +334,7 @@ DEFINE FIELD OVERWRITE asked_at ON owner_takeout TYPE datetime READONLY;
 DEFINE FIELD OVERWRITE state ON owner_takeout TYPE string
     ASSERT $value IN ['waiting', 'making', 'ready', 'failed', 'gone'];
 DEFINE FIELD OVERWRITE lease_until ON owner_takeout TYPE option<datetime>;
+DEFINE FIELD OVERWRITE told_at ON owner_takeout TYPE option<datetime>;
 DEFINE FIELD OVERWRITE made_at ON owner_takeout TYPE option<datetime>;
 DEFINE FIELD OVERWRITE until ON owner_takeout TYPE option<datetime>;
 DEFINE FIELD OVERWRITE bytes ON owner_takeout TYPE option<int>;
