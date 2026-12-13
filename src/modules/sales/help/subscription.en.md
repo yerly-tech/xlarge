@@ -18,6 +18,7 @@ A subscription is a customer taking one product at a set price every month or ev
 
 ## Good to know
 - Periods whose day has come are looked for every hour, and their orders are written as drafts. You check the price and VAT and confirm the order yourself.
+- If one subscription's order cannot be written, for example because its VAT rate was put away, it is skipped and the others go on. It is tried again every hour, and its order is written once the cause is put right.
 - Each period gets one order only; the subscription's screen lists the orders it wrote, with their periods.
 - While the subscription is open, click **Quantity**, **Unit price**, **Every** or **Note** to change them.
 - A cancelled subscription no longer changes or writes orders; start a new one if needed.
