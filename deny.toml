@@ -25,6 +25,8 @@ ignore = [
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 is only in surrealdb's WebAssembly JWT backend, which no build here compiles" },
     { id = "RUSTSEC-2026-0454", reason = "needs Rust code that calls reblessive itself, and none here does; fixed in surrealdb 4.0.0" },
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 is only in surrealdb's WebAssembly JWT backend, and its AVX-512 code needs a nightly compiler" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained, not vulnerable; surrealdb, object_store and async-imap need it too, so leaving it is a planned move, not a removal" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is marked unmaintained, not vulnerable; it goes with chrono in the same planned move" },
 ]
 
 [licenses]

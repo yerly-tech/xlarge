@@ -397,7 +397,9 @@ fn live_of(machine: &sysinfo::System) -> Live {
 }
 
 /// `sysinfo` reports a fraction. Non-finite and anything outside 0 to 100
-/// become the ends. The rest is truncated, with no cast.
+/// become the ends. The rest is truncated, with no cast. Linux reads
+/// /proc instead, so there only the test calls it.
+#[cfg(any(not(target_os = "linux"), test))]
 fn percent_from_usage(usage: f32) -> u8 {
     if !usage.is_finite() || usage <= 0.0 {
         return 0;
