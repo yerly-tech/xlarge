@@ -76,6 +76,44 @@ pub async fn ask_to_adjust_variant(
     input: Moving,
     variant: Option<String>,
 ) -> Result<String> {
+    let difference = difference(ctx, input, variant).await?;
+    approval::ask_in(ctx, difference.asking(), Some(&difference.company)).await
+}
+
+/// A stocktake difference, resolved and not asked for yet.
+pub(crate) struct Difference {
+    product: String,
+    direction: &'static str,
+    qty: Decimal,
+    input: serde_json::Value,
+    /// The company whose shelf it changes.
+    pub(crate) company: String,
+}
+
+impl Difference {
+    /// What the approval is asked: one subject, judged on its direction and on
+    /// what reaches the ledger.
+    pub(crate) fn asking(&self) -> Asking<'_> {
+        Asking {
+            subject: "stock.adjustment",
+            transition: Some(self.direction),
+            about: Some(&self.product),
+            // Judged on what reaches the ledger: two tonnes typed as `2` is
+            // 2000 kilograms to a policy with a threshold of 100.
+            amount: Some(self.qty),
+            action: "stock.adjust",
+            input: self.input.clone(),
+        }
+    }
+}
+
+/// Resolve one difference: its product, places, batch and variant, and the
+/// company of its shelf, which the person must be in.
+pub(crate) async fn difference(
+    ctx: &Ctx,
+    input: Moving,
+    variant: Option<String>,
+) -> Result<Difference> {
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("stock.quantity_must_be_positive").on_field("qty"));
     }
@@ -102,32 +140,25 @@ pub async fn ask_to_adjust_variant(
         "decrease"
     };
 
-    approval::ask_in(
-        ctx,
-        Asking {
-            subject: "stock.adjustment",
-            transition: Some(direction),
-            about: Some(&product),
-            // Judged on what reaches the ledger: two tonnes typed as `2` is
-            // 2000 kilograms to a policy with a threshold of 100.
-            amount: Some(qty),
-            action: "stock.adjust",
-            input: serde_json::json!({
-                "product": product,
-                "variant": variant,
-                "lot": lot,
-                "from": from,
-                "to": to,
-                "qty": qty.to_string(),
-                // The unit that number is in, by id: checked again when the
-                // request is approved, which can be days later.
-                "unit": unit,
-                "sku": input.sku.trim(),
-                // The stocktake that found it, when one did (spec 017).
-                "reference": tidy(input.reference.clone()),
-            }),
-        },
-        Some(&company),
-    )
-    .await
+    let asked = serde_json::json!({
+        "product": product,
+        "variant": variant,
+        "lot": lot,
+        "from": from,
+        "to": to,
+        "qty": qty.to_string(),
+        // The unit that number is in, by id: checked again when the
+        // request is approved, which can be days later.
+        "unit": unit,
+        "sku": input.sku.trim(),
+        // The stocktake that found it, when one did (spec 017).
+        "reference": tidy(input.reference.clone()),
+    });
+    Ok(Difference {
+        product,
+        direction,
+        qty,
+        input: asked,
+        company,
+    })
 }

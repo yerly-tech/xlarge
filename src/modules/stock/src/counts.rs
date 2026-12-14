@@ -14,16 +14,17 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::approval;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::{ids, series};
 
 use crate::actions::{
-    ask_to_adjust_variant, location_by_code, lot_by_code, product_named, return_variant,
+    Difference, difference, location_by_code, lot_by_code, product_named, return_variant,
 };
 use crate::model::Moving;
 use crate::transfers::shelf_company;
@@ -362,8 +363,15 @@ async fn location_code(handle: &Handle, code: &str) -> Result<String> {
 /// Close a stocktake: one stocktake difference for each counted line that
 /// differs from what the books held when it was counted, from the counting
 /// place onto the shelf for a surplus and the other way for a shortfall. A
-/// line that agrees, or was never counted, raises nothing. Run again after a
-/// refusal half way, it raises only what is still missing.
+/// line that agrees, or was never counted, raises nothing.
+///
+/// The close, the requests and the lines that name them are one transaction:
+/// of two people closing at once, or one closing and one cancelling, the
+/// second is told the stocktake is closed and has asked for nothing. A line
+/// counted again since the sheet was read here is `stock.stale`, because what
+/// would be asked for is no longer what the line says. A line that already
+/// names a request, from a close that stopped half way before this was one
+/// transaction, is not asked for again.
 pub async fn close_count(ctx: &Ctx, id: &str) -> Result<Count> {
     let handle = ctx.handle();
     let found = count(handle, id).await?;
@@ -371,44 +379,74 @@ pub async fn close_count(ctx: &Ctx, id: &str) -> Result<Count> {
         return Err(AppError::new("stock.count_is_closed"));
     }
     let counting_place = counting_place(handle).await?;
+    let mut differing: Vec<(&CountLine, Difference)> = Vec::new();
     for line in &found.lines {
-        let (Some(difference), None) = (line.difference, &line.request) else {
+        let (Some(off), None) = (line.difference, &line.request) else {
             continue;
         };
-        if difference.is_zero() {
+        if off.is_zero() {
             continue;
         }
-        let (from, to) = if difference > Decimal::ZERO {
+        let (from, to) = if off > Decimal::ZERO {
             (counting_place.clone(), line.place.clone())
         } else {
             (line.place.clone(), counting_place.clone())
         };
-        let request = ask_to_adjust_variant(
-            ctx,
-            Moving {
-                sku: line.sku.clone(),
-                lot: line.lot.clone(),
-                from,
-                to,
-                qty: difference.abs(),
-                unit: None,
-                value: None,
-                reference: Some(found.code.clone()),
-            },
-            line.variant.clone(),
-        )
-        .await?;
-        handle
-            .conn()
-            .query("UPDATE type::record('stock_count_line', $line) SET request = $request")
-            .bind(("line", line.id.clone()))
-            .bind(("request", request))
-            .await
-            .map_err(AppError::from)?
-            .check()
-            .map_err(AppError::from)?;
+        let moving = Moving {
+            sku: line.sku.clone(),
+            lot: line.lot.clone(),
+            from,
+            to,
+            qty: off.abs(),
+            unit: None,
+            value: None,
+            reference: Some(found.code.clone()),
+        };
+        differing.push((line, difference(ctx, moving, line.variant.clone()).await?));
     }
-    set_state(handle, id, "closed", Some(ctx.today().to_string())).await?;
+    let requests = approval::requests_in(
+        ctx,
+        differing
+            .iter()
+            .map(|(_, difference)| (difference.asking(), Some(difference.company.as_str())))
+            .collect(),
+    )
+    .await?;
+    let raised: Vec<serde_json::Value> = differing
+        .iter()
+        .zip(&requests.ids)
+        .map(|((line, _), request)| {
+            serde_json::json!({
+                "id": line.id, "request": request,
+                "counted": line.counted, "book": line.book,
+            })
+        })
+        .collect();
+    let mut closing = stepping(handle, id, "closed", Some(ctx.today().to_string()))
+        .and(requests.statement)
+        .and(
+            "LET $differing = (SELECT VALUE id FROM stock_count_line
+                 WHERE count = type::record('stock_count', $id) AND request = NONE
+                   AND counted != NONE AND counted != book);
+             IF array::len($differing) != array::len($raised) {
+                 THROW '{\"code\":\"stock.stale\"}'
+             };
+             FOR $line IN $raised {
+                 LET $named = (UPDATE type::record('stock_count_line', $line.id)
+                     SET request = $line.request
+                     WHERE request = NONE AND counted = type::decimal($line.counted)
+                       AND book = type::decimal($line.book)
+                     RETURN VALUE id);
+                 IF array::len($named) = 0 {
+                     THROW '{\"code\":\"stock.stale\"}'
+                 }
+             };",
+        )
+        .bind("raised", raised);
+    for (key, bound) in requests.binds {
+        closing = closing.bind(key, bound);
+    }
+    closing.run().await?;
     count(handle, id).await
 }
 
@@ -418,13 +456,14 @@ pub async fn cancel_count(ctx: &Ctx, id: &str) -> Result<Count> {
     if !count(handle, id).await?.open {
         return Err(AppError::new("stock.count_is_closed"));
     }
-    set_state(handle, id, "cancelled", None).await?;
+    stepping(handle, id, "cancelled", None).run().await?;
     count(handle, id).await
 }
 
-/// Close or cancel a stocktake of this request's companies; another
-/// company's is not there.
-async fn set_state(handle: &Handle, id: &str, state: &str, on: Option<String>) -> Result<()> {
+/// The transaction that closes or cancels a stocktake of this request's
+/// companies, not run yet; another company's is not there. Only an open one
+/// moves on, so whoever comes second is refused before anything is written.
+fn stepping<'a>(handle: &'a Handle, id: &str, state: &str, on: Option<String>) -> Guarded<'a> {
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
@@ -438,14 +477,11 @@ async fn set_state(handle: &Handle, id: &str, state: &str, on: Option<String>) -
                  THROW '{{\"code\":\"stock.count_is_closed\"}}'
              }};"
         ))
-        .bind("id", id.to_string())
+        .bind("id", id.trim().to_string())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("state", state.to_string())
         .bind("on", on)
-        .run()
-        .await
-        .map(|_| ())
 }
 
 /// The counting place's code: the other side of every stocktake difference.

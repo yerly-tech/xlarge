@@ -6,7 +6,8 @@
 //! otherwise. It bills every receipt of the order nobody billed before, each
 //! once, and tells the books in the same transaction: its VAT (191 against
 //! 320) and what it asks beyond or below what the goods were received at
-//! (153). Nothing is sent anywhere: e-invoices from suppliers wait for the
+//! (153), which the same transaction puts on the stock value of those goods.
+//! Nothing is sent anywhere: e-invoices from suppliers wait for the
 //! integrator's account.
 //!
 //! Three guards, all in the database: one supplier's number is entered once
@@ -32,6 +33,9 @@ use crate::orders::{base_of, money, places_of, row, tidy};
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Unbilled {
     id: String,
+    product: String,
+    variant: Option<String>,
+    place: String,
     qty: Decimal,
     value: Decimal,
     unit_price: Decimal,
@@ -44,7 +48,9 @@ async fn unbilled(handle: &Handle, order: &str) -> Result<Vec<Unbilled>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, qty, value, order_line.unit_price AS unit_price,
+            "SELECT record::id(id) AS id, record::id(order_line.product) AS product,
+                    IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
+                    place, qty, value, order_line.unit_price AS unit_price,
                     order_line.discount AS discount, order_line.vat_rate AS vat_rate
              FROM purchase_receipt
              WHERE order_line.purchase_order = type::record('purchase_order', $order)
@@ -233,7 +239,33 @@ pub async fn enter(ctx: &Ctx, input: NewSupplierInvoice) -> Result<SupplierInvoi
 
     let id = ids::new_id();
     let books = books::statement();
-    handle
+    // The books put the difference on 153, so the goods are worth it too:
+    // stock's own statement, run in the bill's transaction.
+    let shares = xlarge_module_stock::published::billed(
+        handle,
+        &ctx.principal().user,
+        &xlarge_module_stock::published::BilledDifference {
+            bill: format!("supplier_invoice:{id}"),
+            reference: number.clone(),
+            company: company.clone(),
+            day: day.clone(),
+            difference,
+            places: base_places,
+            receipts: receipts
+                .iter()
+                .map(|receipt| xlarge_module_stock::published::BilledReceipt {
+                    document: format!("receipt:{}", receipt.id),
+                    product: receipt.product.clone(),
+                    variant: receipt.variant.clone(),
+                    place: receipt.place.clone(),
+                    qty: receipt.qty,
+                    value: receipt.value,
+                })
+                .collect(),
+        },
+    )?;
+    let revalued = &shares.statement;
+    let mut written = handle
         .guarded(format!(
             "CREATE type::record('purchase_invoice', $id) SET
                  company = type::record('company', $company),
@@ -262,6 +294,7 @@ pub async fn enter(ctx: &Ctx, input: NewSupplierInvoice) -> Result<SupplierInvoi
                  LET $books_kind = $price_kind;
                  LET $books_amount = math::abs(type::decimal($net_base) - type::decimal($received));
                  {books};
+                 {revalued};
              }};"
         ))
         .bind("id", id.clone())
@@ -292,7 +325,11 @@ pub async fn enter(ctx: &Ctx, input: NewSupplierInvoice) -> Result<SupplierInvoi
         .bind("price_kind", price_kind)
         .bind("books_day", day)
         .bind("books_reference", number)
-        .bind("books_partner", Some(order.partner))
+        .bind("books_partner", Some(order.partner));
+    for (key, bound) in shares.binds {
+        written = written.bind(key, bound);
+    }
+    written
         .run()
         .await
         .map_err(|err| match err.params.get("index").map(String::as_str) {

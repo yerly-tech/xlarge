@@ -14,6 +14,9 @@ mod trace;
 
 /// What purchase hands stock with goods that arrive (spec 019).
 pub use crate::model::{RateUsed, Receiving, Selling, SendingBack};
+/// What purchase hands stock when a supplier's bill is not what its receipts
+/// came in at, and the statement it gets back to run with the bill.
+pub use crate::value_share::{BilledDifference, BilledReceipt, ValueShares, billed};
 pub use places::*;
 pub use planning::*;
 pub use receiving::*;

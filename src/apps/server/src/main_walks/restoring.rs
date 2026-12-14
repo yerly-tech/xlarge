@@ -518,6 +518,63 @@ async fn a_restored_workspace_goes_on_numbering_where_it_left_off() -> Result<()
     Ok(())
 }
 
+/// An invoice kept from before this build asked a created invoice to be whole
+/// comes back from its takeout as it was: the rows are loaded with `OPTION
+/// IMPORT`, which runs no event. The restored workspace asks it of the next.
+#[tokio::test]
+async fn a_restore_keeps_an_issued_invoice_from_before_it_had_to_be_whole() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision(&db, acme()).await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    let invoice = |id: &str| {
+        format!(
+            "CREATE invoice:{id} SET partner = partner:a, currency = 'TRY', base_currency = 'TRY',
+                 written_on = '2026-09-30', due_on = '2026-10-30', customer_name = 'Deniz Su',
+                 state = 'issued', created_by = app_user:clerk;"
+        )
+    };
+    handle
+        .conn()
+        .query(format!(
+            "OPTION IMPORT;
+             CREATE app_user:clerk SET email = 'clerk@example.com', name = 'Clerk', role = 'operator';
+             CREATE partner:a SET code = 'C1', name = 'Deniz Su', kind = 'customer';
+             {}",
+            invoice("old")
+        ))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let (restored, _) = restore(&db, &store, "acme_back", "Acme", &takeout, "acme.xlarge").await?;
+    let back = db.tenant(&restored.id()?).await?;
+    let states: Vec<String> = back
+        .conn()
+        .query("SELECT VALUE state FROM invoice:old WHERE number = NONE")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(states, ["issued"], "the old row is as it was");
+
+    let refused = back
+        .conn()
+        .query(invoice("new"))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)
+        .expect_err("a new one has no number");
+    assert!(
+        format!("{refused:?}").contains("invoice.not_numbered"),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
 /// A restore gives back what was asked for, and does not lay fresh
 /// defaults over it.
 ///

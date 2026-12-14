@@ -2212,6 +2212,280 @@ async fn a_supplier_payment_posts_320_against_the_money_and_a_closed_month_refus
     Ok(())
 }
 
+/// The same workspace with the books open: accounting granted, its chart and
+/// its posting profiles sown.
+async fn ready_with_books() -> Result<World> {
+    let mut world = ready().await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "accounting", None, None).await?;
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    xlarge_module_accounting::extend(&world.handle).await?;
+    xlarge_module_accounting::ledger::seed(&world.handle).await?;
+    xlarge_module_accounting::posting::seed(&world.handle).await?;
+    world.buyer = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
+    world.manager = acting_as(&world.db, &world.handle, "manager@example.com").await?;
+    world.boss = acting_as(&world.db, &world.handle, "boss@example.com").await?;
+    Ok(world)
+}
+
+/// Ten kilograms of acid ordered at 100 and received: 1000 on the shelf.
+async fn ten_received(world: &World) -> Result<String> {
+    let order = an_order(world, "10", "KG", "100").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(world, &world.manager, &order.row.id).await?;
+    orders::receive(&world.buyer, acid_on(&order.lines[0].id, "10")).await?;
+    Ok(order.row.id)
+}
+
+async fn billed(world: &World, order: &str, number: &str, net: &str) -> Result<String> {
+    let bill = xlarge_module_purchase::supplier_invoices::enter(
+        &world.buyer,
+        xlarge_module_purchase::model::NewSupplierInvoice {
+            id: order.into(),
+            number: number.into(),
+            day: world.buyer.today().to_string(),
+            net: Some(Some(d(net))),
+            vat: None,
+        },
+    )
+    .await?;
+    Ok(bill.id)
+}
+
+/// Goods off the shelf to a customer, at the average of their moment.
+async fn delivered(world: &World, qty: &str) -> Result<()> {
+    xlarge_module_stock::published::sell(
+        &world.handle,
+        &world.buyer.principal().user,
+        xlarge_module_stock::published::Selling {
+            sku: "ACID".into(),
+            lot: None,
+            shelf: "STOCK".into(),
+            qty: d(qty),
+            reference: "SALE".into(),
+        },
+        &world.buyer.today().to_string(),
+    )
+    .await
+}
+
+/// After a posting run: what 153 holds, what 621 does, and what stock's own
+/// valuation says the shelves are worth today.
+async fn books_and_shelves(world: &World) -> Result<(Decimal, Decimal, Decimal)> {
+    let ran = post_due(world).await?;
+    assert!(ran.refused.is_empty(), "{ran:?}");
+    let books = xlarge_module_accounting::statements::trial_balance(
+        &world.boss,
+        xlarge_module_accounting::statements::Range::default(),
+    )
+    .await?;
+    let balance = |code: &str| {
+        books
+            .rows
+            .iter()
+            .filter(|row| row.code == code)
+            .map(|row| row.balance)
+            .sum::<Decimal>()
+    };
+    let worth = xlarge_module_stock::worth::on_day(
+        &world.handle,
+        world.buyer.today().date,
+        world.buyer.timezone(),
+    )
+    .await?
+    .iter()
+    .map(|row| row.value)
+    .sum();
+    Ok((balance("153"), balance("621"), worth))
+}
+
+/// What a supplier's bill asks beyond or below the receipt is on the shelf as
+/// it is in the books: the valuation and 153 move by the same amount, the
+/// average with them, and what is sold afterwards leaves both at nought.
+#[tokio::test]
+async fn a_bill_s_price_difference_moves_the_stock_value_with_153() -> Result<()> {
+    for (net, unit) in [("1050", "105"), ("950", "95")] {
+        let world = ready_with_books().await?;
+        let order = ten_received(&world).await?;
+        assert_eq!(
+            books_and_shelves(&world).await?,
+            (d("1000"), d("0"), d("1000"))
+        );
+        billed(&world, &order, "SUP-1", net).await?;
+        assert_eq!(
+            books_and_shelves(&world).await?,
+            (d(net), d("0"), d(net)),
+            "153, 621 and the shelves after a bill of {net}"
+        );
+        let cost = xlarge_module_stock::actions::cost(&world.handle, "ACID").await?;
+        assert_eq!(cost.moving, Some(d(unit)), "{cost:?}");
+
+        delivered(&world, "10").await?;
+        assert_eq!(
+            books_and_shelves(&world).await?,
+            (d("0"), d(net), d("0")),
+            "everything sold at the billed cost"
+        );
+    }
+    Ok(())
+}
+
+/// Four of the ten were sold before the bill came. The whole difference goes
+/// onto the six still there, as a landed cost does, and leaves with them.
+#[tokio::test]
+async fn a_bill_after_some_goods_left_is_carried_by_what_is_still_there() -> Result<()> {
+    for (net, shelf) in [("1050", "650"), ("950", "550")] {
+        let world = ready_with_books().await?;
+        let order = ten_received(&world).await?;
+        delivered(&world, "4").await?;
+        billed(&world, &order, "SUP-1", net).await?;
+        assert_eq!(
+            books_and_shelves(&world).await?,
+            (d(shelf), d("400"), d(shelf)),
+            "153, 621 and the shelves after a bill of {net}"
+        );
+        delivered(&world, "6").await?;
+        assert_eq!(
+            books_and_shelves(&world).await?,
+            (d("0"), d(net), d("0")),
+            "the last six take the difference with them"
+        );
+    }
+    Ok(())
+}
+
+/// What the shelf cannot carry is the cost of the goods that already left:
+/// all of it when nothing is there, and the part that would take the value
+/// below nought when the bill is cheaper than what remains is worth.
+#[tokio::test]
+async fn a_difference_the_shelf_cannot_carry_goes_to_the_cost_of_goods() -> Result<()> {
+    for (sold, net) in [("10", "1050"), ("10", "950"), ("9", "850")] {
+        let world = ready_with_books().await?;
+        let order = ten_received(&world).await?;
+        delivered(&world, sold).await?;
+        let bill = billed(&world, &order, "SUP-1", net).await?;
+        assert_eq!(
+            books_and_shelves(&world).await?,
+            (d("0"), d(net), d("0")),
+            "153, 621 and the shelves with {sold} sold and a bill of {net}"
+        );
+        // The supplier is owed what the paper says, whatever was sold.
+        let price = posted_lines(&world.handle, &format!("supplier_invoice:{bill}:price")).await?;
+        let owed: Decimal = price
+            .iter()
+            .filter(|line| line.0 == "320")
+            .map(|line| line.2 - line.1)
+            .sum();
+        assert_eq!(owed, d(net) - d("1000"), "{price:?}");
+        // The next receipt starts from its own price.
+        ten_received(&world).await?;
+        let cost = xlarge_module_stock::actions::cost(&world.handle, "ACID").await?;
+        let left = d("10") - d(sold);
+        assert_eq!(
+            (cost.on_hand_qty, cost.on_hand_value),
+            (d("10") + left, d("1000")),
+            "{cost:?}"
+        );
+    }
+    Ok(())
+}
+
+/// One bill for goods of two products: the difference is spread by what each
+/// receipt was worth, the last one takes the remainder, and the sum is the
+/// difference to the minor unit.
+#[tokio::test]
+async fn a_bill_s_difference_is_spread_over_its_receipts_by_their_value() -> Result<()> {
+    let world = ready_with_books().await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "BASE".into(),
+            name: "Sodium hydroxide".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await?;
+    let order = an_order(&world, "10", "KG", "100").await?;
+    let second = orders::add_line(
+        &world.buyer,
+        NewLine {
+            id: order.row.id.clone(),
+            product: "BASE".into(),
+            variant: None,
+            qty: d("10"),
+            unit: Some("KG".into()),
+            unit_price: d("50"),
+            discount: None,
+            expected_on: None,
+            vat_code: "KDV20A".into(),
+            description: None,
+        },
+    )
+    .await?;
+    let order = orders::get(&world.handle, &order.row.id).await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    orders::receive(&world.buyer, acid_on(&order.lines[0].id, "10")).await?;
+    orders::receive(&world.buyer, acid_on(&second.line.id, "10")).await?;
+
+    // 1000 and 500 received, 1500.10 billed: 0.06 and 0.04.
+    billed(&world, &order.row.id, "SUP-1", "1500.10").await?;
+    let acid = xlarge_module_stock::actions::cost(&world.handle, "ACID").await?;
+    let base = xlarge_module_stock::actions::cost(&world.handle, "BASE").await?;
+    assert_eq!(
+        (acid.on_hand_value, base.on_hand_value),
+        (d("1000.06"), d("500.04"))
+    );
+    assert_eq!(
+        books_and_shelves(&world).await?,
+        (d("1500.10"), d("0"), d("1500.10"))
+    );
+    Ok(())
+}
+
+/// The bill, its books entry and the stock value are one transaction: stopped
+/// after the stock value moved, none of them is there.
+#[tokio::test]
+async fn a_bill_stopped_half_way_leaves_the_stock_value_alone() -> Result<()> {
+    let world = ready_with_books().await?;
+    let order = ten_received(&world).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT stopped_here ON TABLE stock_value_share WHEN $event = 'CREATE'
+             THEN { THROW '{\"code\":\"test.stopped\"}' };",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let err = billed(&world, &order, "SUP-1", "1050")
+        .await
+        .expect_err("stopped");
+    assert_eq!(err.code, "test.stopped");
+    assert_eq!(
+        books_and_shelves(&world).await?,
+        (d("1000"), d("0"), d("1000"))
+    );
+    world
+        .handle
+        .conn()
+        .query("REMOVE EVENT stopped_here ON TABLE stock_value_share;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    billed(&world, &order, "SUP-1", "1050").await?;
+    assert_eq!(
+        books_and_shelves(&world).await?,
+        (d("1050"), d("0"), d("1050"))
+    );
+    Ok(())
+}
+
 /// A discount is a percent taken off the line, half up at the currency's
 /// places, and a line still open past its day is late (spec 178).
 #[tokio::test]

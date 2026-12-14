@@ -95,7 +95,10 @@ What the laboratory buys, and what people ask for (spec 019).
   `once_per_order`, unique too: such an order is billed once. In the same
   transaction the books are told its VAT (`supplier.vat`, 191 against 320)
   and what it asks beyond or below what the goods were received at
-  (`supplier.dearer` or `supplier.cheaper`, against 153). Kept as entered.
+  (`supplier.dearer` or `supplier.cheaper`, against 153). The same transaction
+  puts that difference on the stock value of the billed receipts, through the
+  statement stock hands over (`published::billed`), so 153 and the valuation
+  move together. Kept as entered.
   A payment term copied onto it (`purchase_invoice_term`) gives the
   installments from that day: percentages and days, whole minor units, the
   remainder on the latest. Applying it again replaces that schedule.
