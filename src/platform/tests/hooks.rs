@@ -689,33 +689,28 @@ fn a_read_has_thirty_seconds_unless_a_test_says_otherwise() {
 /// The database cuts off a statement that carries a `TIMEOUT` by itself, with
 /// a code of its own, and answers the next question.
 ///
-/// SurrealDB has no server-side timeout (issue #7192): without this, one
-/// expensive question holds a thread for as long as it likes, on a server
-/// every workspace shares. Two thousand rows, each asking about all two
-/// thousand, take about two and a half seconds on 3.2.4, and longer on a busy
-/// machine: never less than the fifth of one it is given.
+/// The old correlated count can use a hash probe on 4.0.2 and finish well
+/// inside 200ms. A sleep inside the SELECT outlasts its budget on any machine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_statement_that_runs_too_long_is_cut_off_and_says_so() -> Result<()> {
     let db = Db::in_memory().await?;
     let ctx = ready(&db).await?;
-    ctx.handle()
-        .conn()
-        .query("INSERT INTO slow (SELECT VALUE { v: $this } FROM array::range(0, 2000))")
-        .await?
-        .check()?;
     let err = ctx
         .handle()
         .conn()
-        .query(
-            "SELECT count() FROM slow WHERE
-                 (SELECT VALUE count() FROM slow WHERE v = $parent.v GROUP ALL) != []
-             GROUP ALL TIMEOUT 200ms",
-        )
+        .query("SELECT VALUE sleep(1s) FROM [1] TIMEOUT 200ms")
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)
         .expect_err("a statement past its TIMEOUT");
     assert_eq!(err.code, "db.took_too_long");
-    ctx.handle().conn().query("RETURN 1").await?.check()?;
+    let answer: Option<i64> = ctx
+        .handle()
+        .conn()
+        .query("RETURN 1")
+        .await?
+        .check()?
+        .take(0)?;
+    assert_eq!(answer, Some(1));
     Ok(())
 }

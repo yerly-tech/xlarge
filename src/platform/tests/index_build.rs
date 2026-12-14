@@ -1,10 +1,8 @@
 //! A schema file sent again rebuilds only the indexes that need it (spec 139).
 //!
-//! On SurrealDB 3.3.4 `DEFINE INDEX … OVERWRITE` over an index that is there
-//! rebuilds it from every row, the same definition included. `INFO FOR INDEX`
-//! says how many rows a build started over (`initial`), which is how these
-//! tests tell an index left alone from one built again: rows written after
-//! the first build are counted only by a second.
+//! SurrealDB 4.0.2 can reuse a healthy index on `OVERWRITE`. `INFO FOR INDEX`
+//! says how many rows a build started over (`initial`). Rows inserted after
+//! the first build count only if the platform actually rebuilt the index.
 
 use std::time::Duration;
 
@@ -71,6 +69,32 @@ DEFINE INDEX OVERWRITE ib_note_once ON ib_note FIELDS text UNIQUE;
 
 const FIVE_NOTES: &str = "FOR $n IN 1..=5 { CREATE ib_note SET text = <string> $n };";
 
+async fn wait_for_note_fingerprint(handle: &Handle, columns: &str) -> Result<()> {
+    // Until its turn comes the old index stands, `ready` over none of the five:
+    // the fingerprint, written once the new one is `ready`, is what says the
+    // new one was built. Ten seconds at most; another test's build may be
+    // ahead of it in the turn.
+    let mut rebuilt = false;
+    for _ in 0..200 {
+        let kept: Vec<serde_json::Value> = handle
+            .conn()
+            .query("SELECT VALUE shown FROM _index_fingerprint:['ib_note', 'ib_note_text']")
+            .await?
+            .take(0)?;
+        if kept
+            .first()
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s.contains(columns))
+        {
+            rebuilt = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(rebuilt, "the changed index's fingerprint was never written");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_file_changed_elsewhere_rebuilds_none_of_its_indexes() -> Result<()> {
     let handle = a_workspace().await?;
@@ -103,28 +127,7 @@ async fn a_file_changed_elsewhere_rebuilds_none_of_its_indexes() -> Result<()> {
         "ib_note_text ON ib_note FIELDS text, seen;",
     );
     assert!(schema::apply(&handle, "ib_notes", 1, &moved).await?);
-    // Until its turn comes the old index stands, `ready` over none of the five:
-    // the fingerprint, written once the new one is `ready`, is what says the
-    // new one was built. Ten seconds at most; another test's build may be
-    // ahead of it in the turn.
-    let mut rebuilt = false;
-    for _ in 0..200 {
-        let kept: Vec<serde_json::Value> = handle
-            .conn()
-            .query("SELECT VALUE shown FROM _index_fingerprint:['ib_note', 'ib_note_text']")
-            .await?
-            .take(0)?;
-        if kept
-            .first()
-            .and_then(|s| s.as_str())
-            .is_some_and(|s| s.contains("text, seen"))
-        {
-            rebuilt = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(rebuilt, "the changed index's fingerprint was never written");
+    wait_for_note_fingerprint(&handle, "text, seen").await?;
     assert_eq!(ready(&handle, "ib_note_text", "ib_note").await?, Some(5));
     assert_eq!(
         building(&handle, "ib_note_once", "ib_note").await?,
@@ -151,6 +154,55 @@ async fn a_lost_fingerprint_rebuilds_and_never_skips() -> Result<()> {
         building(&handle, "ib_note_once", "ib_note").await?,
         ("ready".to_string(), Some(5))
     );
+    let duplicate = rows(&handle, "CREATE ib_note SET text = '1'")
+        .await
+        .expect_err("duplicate text");
+    assert_eq!(duplicate.code, "db.duplicate");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_ordinary_fingerprint_rebuilds_in_the_background() -> Result<()> {
+    let handle = a_workspace().await?;
+    assert!(schema::apply(&handle, "ib_notes", 1, NOTES).await?);
+    rows(&handle, FIVE_NOTES).await?;
+    rows(
+        &handle,
+        "DELETE _index_fingerprint:['ib_note', 'ib_note_text'];",
+    )
+    .await?;
+    let changed = format!("{NOTES}DEFINE FIELD OVERWRITE kind ON ib_note TYPE option<string>;\n");
+    assert!(schema::apply(&handle, "ib_notes", 1, &changed).await?);
+    wait_for_note_fingerprint(&handle, "text").await?;
+    assert_eq!(ready(&handle, "ib_note_text", "ib_note").await?, Some(5));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_unique_replacement_leaves_the_old_rule_in_force() -> Result<()> {
+    let handle = a_workspace().await?;
+    assert!(schema::apply(&handle, "ib_notes", 1, NOTES).await?);
+    rows(
+        &handle,
+        "CREATE ib_note SET text = 'a', seen = true;
+         CREATE ib_note SET text = 'b', seen = true;",
+    )
+    .await?;
+    let changed = NOTES.replace("FIELDS text UNIQUE", "FIELDS seen UNIQUE");
+    let refused = schema::apply(&handle, "ib_notes", 2, &changed)
+        .await
+        .expect_err("two notes have the same seen flag");
+    assert_eq!(refused.params["index"], "ib_note.ib_note_once");
+    assert_eq!(
+        building(&handle, "ib_note_once", "ib_note").await?.0,
+        "ready"
+    );
+    let duplicate = rows(&handle, "CREATE ib_note SET text = 'a'")
+        .await
+        .expect_err("duplicate text");
+    assert_eq!(duplicate.code, "db.duplicate");
+    rows(&handle, "DELETE ib_note WHERE text = 'b'").await?;
+    assert!(schema::apply(&handle, "ib_notes", 2, &changed).await?);
     Ok(())
 }
 

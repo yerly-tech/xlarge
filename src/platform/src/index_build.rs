@@ -130,13 +130,28 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
     Ok(all_built)
 }
 
+/// On 4.0.2 OVERWRITE can reuse a healthy index even when we lost its
+/// fingerprint. REBUILD alone would trust whatever definition is there.
+/// Replace it with the file's definition in one transaction so a failed
+/// UNIQUE build leaves the old rule in force.
+fn replacement(index: &IndexStatement) -> String {
+    let mode = if index.unique { "" } else { " CONCURRENTLY" };
+    format!(
+        "REMOVE INDEX IF EXISTS {} ON {}; {}{mode}",
+        index.name, index.table, index.text
+    )
+}
+
+async fn rebuild(handle: &Handle, index: &IndexStatement) -> Result<()> {
+    handle.guarded(replacement(index)).run().await?;
+    Ok(())
+}
+
 /// Built before the server answers. A refusal (a duplicate under a UNIQUE
 /// index) stops the boot and names the index.
 async fn build_now(handle: &Handle, index: &IndexStatement, fingerprint: &str) -> Result<()> {
     let started = std::time::Instant::now();
-    if let Err(err) =
-        crate::db::define_again_on_conflict(handle.conn(), &format!("{};", index.text)).await
-    {
+    if let Err(err) = rebuild(handle, index).await {
         mark(handle, index, true);
         tracing::error!(
             database = handle.database(),
@@ -178,12 +193,7 @@ fn build_behind(handle: &Handle, index: &IndexStatement, fingerprint: String) {
     tokio::spawn(async move {
         let _turn = TURN.lock().await;
         let started = std::time::Instant::now();
-        let sent = crate::db::define_again_on_conflict(
-            handle.conn(),
-            &format!("{} CONCURRENTLY;", index.text),
-        )
-        .await;
-        if let Err(err) = sent {
+        if let Err(err) = rebuild(&handle, &index).await {
             mark(&handle, &index, true);
             tracing::error!(
                 database = handle.database(),

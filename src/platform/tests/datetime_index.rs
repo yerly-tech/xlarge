@@ -1,8 +1,6 @@
-//! A datetime index stores RFC 3339 and drops trailing zeros, so a range over
-//! it is not time order (ADR 0043). One table shows the miss. Every range this
-//! product scans is then two rows in that same millisecond, one of them on a
-//! whole millisecond, and the row the field comparison says is inside the
-//! range is the row the scan returns.
+//! On 3.3.4 a datetime index could miss the earlier of two instants in the
+//! same millisecond (ADR 0043). Check the new index format against the
+//! product's nanosecond companion, then exercise the product's ranges.
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -22,8 +20,7 @@ use xlarge_platform::tenant::{self, NewTenant};
 use xlarge_platform::{door, erasure, jobs, leads, report_schedules, talk, webhooks};
 
 /// `2026-01-01T00:00:05.120Z`, then 200µs and 500µs later. The first is a whole
-/// millisecond. Its index key drops the trailing zero (`…05.12Z`) and sorts
-/// after the other two.
+/// millisecond. Its old text key sorted after the other two.
 fn triple() -> (DateTime<Utc>, DateTime<Utc>, DateTime<Utc>) {
     let whole = "2026-01-01T00:00:05.120Z"
         .parse::<DateTime<Utc>>()
@@ -39,7 +36,7 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
 }
 
-/// SurrealDB 3.3.4 ignores an index until `INFO FOR INDEX` says `ready`.
+/// Wait for the planner to be able to use the index.
 async fn wait_ready(handle: &Handle, index: &str, table: &str) -> Result<()> {
     for _ in 0..200 {
         let info: Vec<serde_json::Value> = handle
@@ -71,13 +68,11 @@ async fn labels(handle: &Handle, sql: &str, bound: DateTime<Utc>) -> Result<Vec<
     response.take(0).map_err(Into::into)
 }
 
-/// The miss, on a table that is not one of ours. Once the index is `ready`,
-/// `at <= bound` is an index scan and returns nothing: the whole-millisecond
-/// key sorts after the bound, and the later instant is after the bound as
-/// well. The same two rows on an integer index return the earlier one, which
-/// is what the comparison means.
+/// SurrealDB 4.0.2 keys new datetime indexes by seconds and nanoseconds.
+/// Both indexes must include the whole millisecond and exclude the later
+/// instant, even though it falls within that same millisecond.
 #[tokio::test]
-async fn a_datetime_index_misses_a_whole_millisecond_and_nanoseconds_do_not() -> Result<()> {
+async fn datetime_and_nanosecond_indexes_both_find_the_whole_millisecond() -> Result<()> {
     let db = Db::in_memory().await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     let (whole, bound, later) = triple();
@@ -96,9 +91,7 @@ async fn a_datetime_index_misses_a_whole_millisecond_and_nanoseconds_do_not() ->
         )
         .await?
         .check()?;
-    // The planner ignores an index until its build is `ready` and reads the
-    // table instead, which compares the instants correctly. The miss is the
-    // scan, so the rows go in only once both indexes are ready.
+    // A table scan would have passed even on 3.3.4.
     wait_ready(&handle, "skew_at", "skew").await?;
     wait_ready(&handle, "kept_at", "kept").await?;
     handle
@@ -114,14 +107,12 @@ async fn a_datetime_index_misses_a_whole_millisecond_and_nanoseconds_do_not() ->
         .await?
         .check()?;
 
-    // A bound parameter can be planned off the index. The literal is what the
-    // 3.3.0 measurement scanned, and what 3.3.4 encodes with AutoSi.
+    // Keep the literal bound that reproduced the miss on 3.3.4.
     let bound_lit = stamp(bound);
+    let range = format!("SELECT VALUE label FROM skew WHERE at <= d'{bound_lit}' ORDER BY label");
     let plan: Vec<serde_json::Value> = handle
         .conn()
-        .query(format!(
-            "SELECT * FROM skew WHERE at <= d'{bound_lit}' EXPLAIN"
-        ))
+        .query(format!("{range} EXPLAIN"))
         .await?
         .take(0)?;
     let plan_text = plan
@@ -134,17 +125,8 @@ async fn a_datetime_index_misses_a_whole_millisecond_and_nanoseconds_do_not() ->
         "the range was not planned over the datetime index: {plan_text}"
     );
 
-    let scanned = labels(
-        &handle,
-        &format!("SELECT VALUE label FROM skew WHERE at <= d'{bound_lit}' ORDER BY label"),
-        bound,
-    )
-    .await?;
-    assert_eq!(
-        scanned,
-        Vec::<String>::new(),
-        "the whole-millisecond key sorts after the bound, so the scan returns nothing"
-    );
+    let scanned = labels(&handle, &range, bound).await?;
+    assert_eq!(scanned, ["whole"]);
 
     let kept = labels(
         &handle,
@@ -244,7 +226,7 @@ async fn workspace() -> Result<(Db, Handle, Ctx)> {
 }
 
 /// The start of the current second, while that second still has most of
-/// itself left. A whole second sorts after every later instant in it.
+/// itself left. The old text key sorted after every later instant in it.
 async fn start_of_this_second() -> DateTime<Utc> {
     // The open part of a second is 220ms of each 1000. Two seconds of tries
     // is enough; past that the clock is not moving and the test should say so.

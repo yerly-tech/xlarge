@@ -405,8 +405,9 @@ async fn a_decimal_loses_its_places_in_the_database_and_text_keeps_them() -> Res
     Ok(())
 }
 
-/// A unique index over several fields holds nothing where one of them is
-/// empty, measured on surrealdb 3.3.0 (spec 009). Two approval tiers for one
+/// A composite unique index allows duplicates when a field is NONE. On
+/// 4.0.2 these rows get separate entries keyed by record id. As measured
+/// on SurrealDB 3.3.0 (spec 009), two approval tiers for one
 /// subject at one amount, neither narrowed to a transition, were both let in
 /// by `approval_policy_subject`, while the same two narrowed to one transition
 /// collided (docs/invariants.md 157). A field computed to a value where the
@@ -452,7 +453,7 @@ async fn a_unique_index_over_an_empty_field_holds_nothing() -> Result<()> {
         write("CREATE tier:b SET subject = 's', amount = 1000dec")
             .await
             .is_ok(),
-        "the same key twice, with an empty field in it, was let in: the index holds nothing there"
+        "an absent transition must leave the tuple outside the uniqueness check"
     );
     write("CREATE tier:c SET subject = 's', transition = 't', amount = 1000dec").await?;
     assert!(
@@ -476,19 +477,24 @@ async fn a_unique_index_over_an_empty_field_holds_nothing() -> Result<()> {
             .is_err()
     );
 
-    // A row from before the computed field takes it on its next write.
-    write(
-        "DEFINE TABLE late SCHEMAFULL;
-         DEFINE FIELD transition ON late TYPE option<string>;
-         DEFINE FIELD n ON late TYPE int DEFAULT 0;
-         CREATE late:one SET n = 1;
-         DEFINE FIELD scope ON late TYPE string VALUE $this.transition ?? '';
-         UPDATE late:one SET n = 2;",
-    )
-    .await?;
+    // Level 4 requires a migration to add a required field to a populated
+    // SCHEMAFULL table. Use the same upgrade as approval_policy. The old
+    // row gets its scope on the write that changes n, without setting scope.
+    let before = "DEFINE TABLE OVERWRITE late SCHEMAFULL;
+                  DEFINE FIELD OVERWRITE transition ON late TYPE option<string>;
+                  DEFINE FIELD OVERWRITE n ON late TYPE int DEFAULT 0;";
+    assert!(schema::apply(&handle, "late", 1, before).await?);
+    write("CREATE late:one SET n = 1").await?;
+    let after = format!(
+        "{before}
+         DEFINE FIELD OVERWRITE scope ON late TYPE string VALUE $this.transition ?? '';
+         -- recompute
+         UPDATE late SET n = 2 WHERE n = 1;"
+    );
+    assert!(schema::apply(&handle, "late", 2, &after).await?);
     let mut response = handle
         .conn()
-        .query("SELECT VALUE scope FROM late:one")
+        .query("SELECT VALUE scope FROM late:one WHERE n = 2")
         .await?;
     let scope: Vec<String> = response.take(0)?;
     assert_eq!(scope, [""]);

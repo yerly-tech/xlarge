@@ -1291,6 +1291,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/index_build.rs",
+        "replacement(index)",
+        "the index name, table and definition come from the compiled schema. \
+         `surql::overwritten_indexes` accepts only plain names and the platform \
+         chooses whether to append CONCURRENTLY (spec 139)",
+    ),
+    (
+        "platform/src/index_build.rs",
         "questions(index)",
         "`INFO FOR TABLE` and `INFO FOR INDEX` over an index of a schema file \
          compiled into the program (spec 139); `surql::overwritten_indexes` \

@@ -95,3 +95,13 @@ the workaround this replaces.
 Order-by on a datetime, and an index that is only used for equality or for
 `ORDER BY`, stay on the datetime. The value's own order is chronological.
 This decision is about ranges.
+
+## SurrealDB 4.0.2
+
+New datetime indexes now sort chronologically. From index format 4 onward
+the key holds whole seconds and subsecond nanoseconds as ordered integers
+(`surrealdb-expr-4.0.2/src/val/datetime.rs:294-318`). Older indexes can still
+have text keys. The platform keeps its nanosecond companions.
+`datetime_and_nanosecond_indexes_both_find_the_whole_millisecond` checks
+that the datetime index scan and the companion query now both return only
+the earlier row in the example above.

@@ -245,13 +245,14 @@ there stops the apply before the fingerprint is written, so a fold that makes
 two rows collide leaves the workspace refusing to come up to date and naming
 them, rather than holding a duplicate nobody can see.
 
-**An index is sent again only when it changed.** On SurrealDB 3.3.4 a `DEFINE
-INDEX … OVERWRITE` over an index that is there builds it again from every row,
-the same definition included, so a file sent whole rebuilt every index in it
-(spec 139). The platform takes a file's `DEFINE INDEX OVERWRITE` statements out
-and sends each after the rest, only when its fingerprint (table, name, the
-statement with its spaces folded) differs, SurrealDB no longer shows the same
-definition, or its build is not `ready`. Write one index to a statement with
+**An index is rebuilt only when needed.** The platform takes a file's
+`DEFINE INDEX OVERWRITE` statements out and sends each after the rest
+(spec 139). On upgrade it rebuilds an index if its fingerprint (table, name,
+the statement with its spaces folded) is missing or differs, SurrealDB no
+longer shows the same definition, or its build is not `ready`. SurrealDB
+4.0.2 can reuse a healthy index on `OVERWRITE`, so the platform removes and
+defines the index in one transaction. If a replacement `UNIQUE` index fails
+to build, the prior rule stays in force. Write one index to a statement with
 plain names; a quoted name is sent every time, as before. A new or changed
 ordinary index on a workspace in use builds `CONCURRENTLY` behind a server that
 answers, and its file is offered again at each boot until it is `ready`; a

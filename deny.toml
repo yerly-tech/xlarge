@@ -53,10 +53,9 @@ allow = [
 confidence-threshold = 0.8
 # SurrealDB is under the Business Source License 1.1, not an open-source
 # licence: no use as a Database Service, Apache-2.0 from its Change Date
-# (2030-01-01 for SurrealDB 3.0, 2029-09-17 for surrealdb-protocol's SurrealDB
-# 2.0). NOTICE says so, and the release and the image carry the full text
-# (SurrealDB-BUSL-1.1.txt). Each crate is named, so a new BUSL crate fails
-# here until somebody decides about it.
+# (2030-11-03 for SurrealDB 4.0). NOTICE says so, and the release and the image
+# carry the full text (SurrealDB-BUSL-1.1.txt). Each crate is named, so a new
+# BUSL crate fails here until somebody decides about it.
 exceptions = [
     # Public-domain dedications and a zero-clause BSD: no condition to carry,
     # named one by one rather than allowed for every crate.
@@ -64,6 +63,9 @@ exceptions = [
     { allow = ["0BSD"], crate = "quoted_printable" },
     { allow = ["0BSD", "CC0-1.0"], crate = "roman-numerals-rs" },
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # The Boost licence asks for its text with source copies only, not with a
+    # built program. SurrealDB's in-memory store (surrealmx) brings it.
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
     { allow = ["BUSL-1.1"], crate = "surrealdb" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-catalog" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-cnf" },
