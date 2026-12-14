@@ -1,3 +1,6 @@
+-- stock, schema version 46: a reservation names the size it holds. Versions
+-- 1 to 45 stay.
+--
 -- stock, schema version 45 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 44 stay.
 --
@@ -906,10 +909,16 @@ DEFINE EVENT OVERWRITE stock_location_nests_among_shelves ON TABLE stock_locatio
 -- reservation that would is refused here, whoever writes it. Shipping lowers
 -- it; cancelling the order sets it to nought.
 -- stock, schema version 35: the check is per company. Rows are not rewritten.
+-- stock, schema version 46: a reservation names the size it holds. The sum
+-- held for a product and size never passes what that size has on the
+-- shelves, so one size is never promised another size's stock. Rows written
+-- before this read as the product's default.
 DEFINE TABLE OVERWRITE stock_reservation SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE sales_order ON stock_reservation TYPE record<sales_order> READONLY;
 DEFINE FIELD OVERWRITE product ON stock_reservation TYPE record<product> READONLY
     ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE variant ON stock_reservation TYPE option<record<product_variant>>
+    READONLY ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE qty ON stock_reservation TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE at ON stock_reservation TYPE datetime DEFAULT time::now();
@@ -922,13 +931,13 @@ DEFINE EVENT OVERWRITE stock_reservation_within_the_shelves ON TABLE stock_reser
         -- company:the, the same way a shelf with no warehouse does.
         LET $company = $after.sales_order.company ?? type::record('company', 'the');
         LET $held = (SELECT math::sum(qty) AS q FROM stock_reservation
-                     WHERE product = $after.product
+                     WHERE product = $after.product AND variant = $after.variant
                            AND (sales_order.company ?? type::record('company', 'the')) = $company
                      GROUP ALL)[0].q ?? 0dec;
         -- Consignment is on the shelf and is not ours to promise (spec 178).
         LET $there = (SELECT math::sum(qty) AS q FROM stock_on_hand
-                      WHERE product = $after.product AND location.kind = 'internal'
-                            AND owner = NONE
+                      WHERE product = $after.product AND variant = $after.variant
+                            AND location.kind = 'internal' AND owner = NONE
                             AND (location.warehouse.company ?? type::record('company', 'the')) = $company
                       GROUP ALL)[0].q ?? 0dec;
         IF $held > $there {
