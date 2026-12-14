@@ -120,19 +120,39 @@ pub async fn turn_on_asked(ctx: &Ctx, key: &str) -> Result<()> {
 
 pub(super) async fn switch_on(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
     when_a_plan_decides(ctx).await?;
-    let manifests = modules::manifests()?;
-    let manifest = manifests
-        .iter()
-        .find(|m| m.key == key && !entitlement::is_platform(&m.key))
-        .ok_or_else(|| AppError::not_found("workspace.no_such_module").with("module", key))?;
-    if manifest.edition != Edition::Community {
-        return Err(AppError::forbidden("workspace.not_in_this_edition").with("module", key));
-    }
-    if Free::of(ctx).await?.paid(manifest) {
-        return Err(AppError::forbidden("workspace.paid").with("module", key));
-    }
-    let switched = switched_on(ctx, &given(&manifests, &[key.to_string()])).await?;
+    let keys = owner_modules(ctx.db(), &[key.to_owned()]).await?;
+    let switched = switched_on(ctx, &keys).await?;
     Ok(serde_json::json!({ "id": key, "switched": switched }))
+}
+
+/// Validate a selection before spending a demo slot. The same rules and
+/// dependency order apply to a single switch on the owner's screen.
+pub(crate) async fn owner_modules(db: &Db, keys: &[String]) -> Result<Vec<String>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let manifests = modules::manifests()?;
+    let free = Free::on(db).await?;
+    for key in keys {
+        let manifest = manifests
+            .iter()
+            .find(|m| m.key == *key && !entitlement::is_platform(&m.key))
+            .ok_or_else(|| AppError::not_found("workspace.no_such_module").with("module", key))?;
+        if manifest.edition != Edition::Community {
+            return Err(AppError::forbidden("workspace.not_in_this_edition").with("module", key));
+        }
+        if free.paid(manifest) {
+            return Err(AppError::forbidden("workspace.paid").with("module", key));
+        }
+    }
+    Ok(given(&manifests, keys))
+}
+
+/// One owner transaction for the selection already checked by owner_modules.
+pub(crate) async fn add_to_demo(ctx: &Ctx, keys: &[String]) -> Result<()> {
+    when_a_plan_decides(ctx).await?;
+    switched_on(ctx, keys).await?;
+    Ok(())
 }
 
 pub(super) async fn switch_off(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {

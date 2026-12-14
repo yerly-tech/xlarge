@@ -13,6 +13,7 @@ it is published.
 
 ### Added
 
+- A public site can open a private demo directly through `/start`, with a chosen kind, sample language and extra apps or modules. The demo server prepares up to four workspaces in advance. Each visitor gets the full ten minutes from handoff, or an hour with the e-mail code.
 - Hosted sign-up accepts personal email, checks mail routing and requires a tax number. Each business gets one trial and can open further workspaces on the free plan.
 
 - `cargo install xlarge` is prepared: the installer's command is now the package `xlarge` and its library `xlarge-installer`, both ready for crates.io with no tests, fakes or test signing keys in them. The server's package is `xlarge-server`; its library keeps the name `xlarge`, so a build that depends on it writes `xlarge = { package = "xlarge-server", … }` and changes no code. Binaries and commands are the same.
