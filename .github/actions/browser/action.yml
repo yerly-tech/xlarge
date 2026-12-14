@@ -58,6 +58,10 @@ runs:
     - run: ${{ inputs.command }}
       shell: bash
       working-directory: src/apps/web
+    - name: what the page showed, when a walk failed
+      if: failure()
+      run: tail -n +1 src/apps/web/test-results/*/error-context.md | head -n 400 || true
+      shell: bash
     - name: what the server said, when a walk failed
       if: failure()
       run: tail -n 80 target/tmp/passkey-server.log || true

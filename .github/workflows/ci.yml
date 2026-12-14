@@ -689,4 +689,8 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/browser
         with:
-          command: npx playwright test --grep @path --reporter=line
+          # The client built for release and served by the server, the way the
+          # image serves it. The development server compiles a screen when it
+          # is first opened, and on a runner that outlasted the five seconds a
+          # walk waits for it (2026-12-14: every walk that opened a document).
+          command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line
