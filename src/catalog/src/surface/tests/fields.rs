@@ -395,3 +395,53 @@ edit = { input = "text" }
         assert!(complaint.contains(says), "{row}: {complaint}");
     }
 }
+
+/// A form may take its boxes from a read: the read lists one
+/// `{ name, label, input, example, checks }` per box, and the client draws a
+/// `Field` for each.
+#[test]
+fn a_form_takes_its_boxes_from_a_read_on_the_screen() {
+    let screen = |boxes: &str| {
+        format!(
+            r#"
+surface = "lab.formula"
+title = "lab.title.formula"
+
+[[reads]]
+action = "lab.formula_inputs"
+key = "inputs"
+
+[[components]]
+id = "root"
+type = "Form"
+submit = "lab.formula_save"
+boxes = "{boxes}"
+"#
+        )
+    };
+    let def = SurfaceDef::parse(&screen("/inputs")).expect("parses");
+    def.validate().expect("boxes from the read");
+    let root = components_of(&def)
+        .into_iter()
+        .find(|component| component.id == "root")
+        .expect("the form");
+    assert_eq!(
+        root.properties["boxes"],
+        serde_json::json!({ "@path": "/inputs" }),
+        "a form names the read as a path into the data model"
+    );
+    let complaint = refused(&screen("/nowhere"));
+    assert!(complaint.contains("fills only"), "{complaint}");
+    assert!(complaint.contains("/nowhere"), "{complaint}");
+
+    let not_a_form = r#"
+surface = "lab.card"
+title = "lab.title.card"
+[[components]]
+id = "root"
+type = "Card"
+boxes = "/inputs"
+"#;
+    let complaint = refused(not_a_form);
+    assert!(complaint.contains("only a form"), "{complaint}");
+}

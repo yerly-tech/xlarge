@@ -201,8 +201,25 @@ pub fn start(db: Db, store: Store) {
 pub(crate) async fn round(db: &Db, store: &Store) -> Result<()> {
     takeout::sweep(db, store).await?;
     let platform = db.platform().await?;
+    // A takeout finished before a restart, or by a round whose telling
+    // failed, is told at this round.
+    for made in takeout::untold(&platform).await? {
+        if let Err(err) = tell(db, store, &made).await {
+            tracing::error!(
+                tenant = made.tenant,
+                takeout = made.id,
+                error = %err,
+                "an owner could not be told about their takeout"
+            );
+        }
+    }
     while let Some(taken) = takeout::claim(&platform, db.clock().now()).await? {
         let made = takeout::make(db, store, &taken).await?;
+        // A worker whose lease ran out gets the row as it now is; if another
+        // worker is still making it, that worker tells the owner.
+        if !matches!(made.state.as_str(), "ready" | "failed") {
+            continue;
+        }
         if let Err(err) = tell(db, store, &made).await {
             tracing::error!(
                 tenant = made.tenant,
@@ -237,26 +254,28 @@ async fn tell(db: &Db, store: &Store, made: &Takeout) -> Result<()> {
         .once_about("workspace.takeout", made.id.clone()),
     )
     .await?;
-    if !ready {
-        return Ok(());
+    if ready {
+        let owner = identity::get_by_id(ctx.handle(), &made.asked_by).await?;
+        let params = [("day", made.day.as_str()), ("days", days.as_str())];
+        outgoing::queue(
+            &ctx,
+            Outgoing {
+                kind: "takeout".into(),
+                about: made.id.clone(),
+                address: owner.email,
+                subject: in_every_language("takeout.mail.subject", &[])
+                    .replace("\n\n---\n\n", SUBJECT_JOIN),
+                body: in_every_language("takeout.mail.body", &params),
+                files: Vec::new(),
+                draft: false,
+                for_whom: None,
+            },
+        )
+        .await?;
     }
-    let owner = identity::get_by_id(ctx.handle(), &made.asked_by).await?;
-    let params = [("day", made.day.as_str()), ("days", days.as_str())];
-    outgoing::queue(
-        &ctx,
-        Outgoing {
-            kind: "takeout".into(),
-            about: made.id.clone(),
-            address: owner.email,
-            subject: in_every_language("takeout.mail.subject", &[])
-                .replace("\n\n---\n\n", SUBJECT_JOIN),
-            body: in_every_language("takeout.mail.body", &params),
-            files: Vec::new(),
-            draft: false,
-            for_whom: None,
-        },
-    )
-    .await?;
+    // Only now is the owner told: a restart between the file and this mark
+    // finds the takeout at the next round and says so again, once.
+    takeout::told(&db.platform().await?, &made.id, db.clock().now()).await?;
     Ok(())
 }
 

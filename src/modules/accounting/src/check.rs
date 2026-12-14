@@ -48,7 +48,7 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
         let wanted = document.live && document.gross > Decimal::ZERO;
         let (day, kind) = match (&standing, wanted) {
             (None, true) => (document.day.clone(), "not_posted"),
-            (Some(posted), true) if posted.gross != document.gross => {
+            (Some(posted), true) if !posted.says(&document) => {
                 (ctx.today().to_string(), "amount_differs")
             }
             (Some(_), false) => (

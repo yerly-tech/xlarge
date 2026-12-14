@@ -866,6 +866,16 @@ pub(crate) async fn provision_as(
     vertical: Option<&str>,
     country: Option<&str>,
 ) -> Result<(Tenant, usize)> {
+    provision_with_plan(db, input, vertical, country, xlarge_platform::plan::on()).await
+}
+
+pub(crate) async fn provision_with_plan(
+    db: &Db,
+    input: NewTenant,
+    vertical: Option<&str>,
+    country: Option<&str>,
+    plans: bool,
+) -> Result<(Tenant, usize)> {
     if let Some(key) = vertical
         && !workspace::kinds()?.iter().any(|known| known.key == key)
     {
@@ -898,7 +908,7 @@ pub(crate) async fn provision_as(
     // Plans (spec 145): a new workspace is the free plan and the core, and
     // its kind is remembered without the modules the kind would have added.
     // A server with no plan grants the community modules, as before.
-    if xlarge_platform::plan::on() {
+    if plans {
         workspace::begin_on_free(db, &handle, &record.key, vertical).await?;
     } else {
         grant_community(db, &handle, &record.key, vertical).await?;

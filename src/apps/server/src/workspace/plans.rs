@@ -150,13 +150,7 @@ pub async fn seed_prices(db: &Db, hosted: bool) -> Result<bool> {
             .collect(),
     };
     let platform = db.platform().await?;
-    xlarge_platform::prices::seed_opening(
-        &platform,
-        &apps,
-        xlarge_catalog::apps::LABORATORY_ALL,
-        &known,
-    )
-    .await
+    xlarge_platform::prices::seed_opening(&platform, &apps, &known).await
 }
 
 /// The browser walk's workspace, so the subscription screen can show the
@@ -179,7 +173,7 @@ pub async fn plant_walk_billing(db: &Db, tenant: &str) -> Result<()> {
         tenant,
         xlarge_platform::prices::Billing {
             apps: Vec::new(),
-            bundles: vec![xlarge_catalog::apps::LABORATORY_ALL.to_string()],
+            bundles: vec![xlarge_catalog::apps::LABORATORY_PRO.to_string()],
             free_app: None,
             period: "month".into(),
             paid_until: Some("2027-12-31".into()),

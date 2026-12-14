@@ -1,5 +1,13 @@
--- invoice, schema version 30: an invoice created already issued or already
--- cancelled carries what issuing a draft asks for. Versions 1 to 29 stay.
+-- invoice, schema version 32: an invoice created already issued or already
+-- cancelled carries what issuing a draft asks for. Versions 1 to 31 stay.
+--
+-- invoice, schema version 31: a return to a supplier (kind = 'return') is not
+-- a customer receivable: its computed `owed` is nought, and customer payments
+-- and customer returns against it are refused.
+--
+-- invoice, schema version 30: index `invoice` on `sales_order` and `state` so
+-- looking up whether an order already has an issued invoice reads directly
+-- by order without scanning a customer's invoice history.
 --
 -- invoice, schema version 29 (comments only): a note names the rule it
 -- keeps, not an internal review id.
@@ -181,6 +189,11 @@ DEFINE FIELD OVERWRITE salesperson ON invoice TYPE option<record<app_user>>;
 -- that a payment never takes more than is open reads it, and so do the
 -- overdue alerts, which ask `owed > 0dec`.
 DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
+    -- A return to a supplier (kind = 'return') settles supplier payables in
+    -- the ledger; nothing is owed by a customer on it.
+    IF ($this.kind ?? 'sale') = 'return' {
+        RETURN 0dec;
+    };
     LET $invoice = $this.id;
     LET $places = $this.places ?? 2;
     -- A field redefinition does not rewrite rows from before the decimal
@@ -521,6 +534,7 @@ DEFINE FIELD OVERWRITE created_by ON invoice TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE created_at ON invoice TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON invoice TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE invoice_partner ON invoice FIELDS partner, state;
+DEFINE INDEX OVERWRITE invoice_sales_order ON invoice FIELDS sales_order, state;
 DEFINE EVENT OVERWRITE invoice_moves_forward ON TABLE invoice
     WHEN $event = "UPDATE" AND $before.state != $after.state
     THEN {
@@ -579,7 +593,7 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
 -- another currency (405), a buyer abroad for an export (406). A brought
 -- invoice (spec 164) keeps the number it arrived with and no profile: it is
 -- not an e-invoice of this product, and no series number is taken for it.
--- A row created past the draft is asked the same (schema version 30). A
+-- A row created past the draft is asked the same (schema version 32). A
 -- backup is loaded with OPTION IMPORT, which runs no event.
 DEFINE EVENT OVERWRITE invoice_is_whole_when_issued ON TABLE invoice
     WHEN ($event = "UPDATE" AND $after.state = 'issued' AND $before.state = 'draft')
@@ -862,6 +876,9 @@ DEFINE EVENT OVERWRITE invoice_payment_within_what_is_open ON TABLE invoice_paym
         IF $after.invoice.state != 'issued' {
             THROW '{"code":"invoice.not_issued","field":"invoice"}'
         };
+        IF ($after.invoice.kind ?? 'sale') = 'return' {
+            THROW '{"code":"invoice.return_is_not_a_receivable","field":"invoice"}'
+        };
         IF $after.invoice.owed < 0dec {
             THROW '{"code":"invoice.pays_more_than_open","field":"amount"}'
         };
@@ -933,6 +950,9 @@ DEFINE EVENT OVERWRITE invoice_return_is_recorded_once ON TABLE invoice_return
     THEN {
         IF $after.invoice.state != 'issued' {
             THROW '{"code":"invoice.not_issued","field":"invoice"}'
+        };
+        IF ($after.invoice.kind ?? 'sale') = 'return' {
+            THROW '{"code":"invoice.return_is_not_a_receivable","field":"invoice"}'
         };
         IF count(SELECT id FROM invoice_return
                  WHERE partner = $after.partner AND kind = $after.kind AND number = $after.number

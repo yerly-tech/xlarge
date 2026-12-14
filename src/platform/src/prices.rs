@@ -4,7 +4,8 @@
 //! arithmetic is integer, and it lives here so a screen and the company door
 //! cannot each invent a rounding. The console stores one monthly price per
 //! line. A quarter is two and a half months, a year is nine, both rounded
-//! up to a whole major unit. A list is a version. A workspace keeps the
+//! up to a whole major unit except USD laboratory bundles billed in cents.
+//! A list is a version. A workspace keeps the
 //! version it bought until `paid_until`; after that day the published list
 //! is the one that applies. No bought version means nothing is charged: a
 //! trial and a grandfathered workspace stay that way until somebody names a
@@ -126,8 +127,12 @@ pub fn prepaid(monthly: i64, tenths: i64) -> i64 {
     if monthly <= 0 || tenths <= 0 {
         return 0;
     }
-    let kurus = (monthly.saturating_mul(tenths) + 9) / 10;
+    let kurus = prepaid_minor(monthly, tenths);
     ((kurus + 99) / 100).saturating_mul(100)
+}
+
+fn prepaid_minor(monthly: i64, tenths: i64) -> i64 {
+    monthly.saturating_mul(tenths.max(0)).saturating_add(9) / 10
 }
 
 /// A new version, before it is stored. Publishing is a separate step.
@@ -370,11 +375,25 @@ pub async fn publish(platform: &Handle, version: i64, who: &str) -> Result<Price
     Ok(after)
 }
 
+pub const LABORATORY_STANDARD: &str = "laboratory_standard";
+pub const LABORATORY_PRO: &str = "laboratory_pro";
+
+fn laboratory_standard() -> LineDraft {
+    LineDraft {
+        app: None,
+        bundle: Some(LABORATORY_STANDARD.into()),
+        usd: 19_900,
+        lira: 994_668,
+        eur: 18_209,
+        outside_cap: true,
+    }
+}
+
 /// The first price list (spec 146, spec 171). One ordinary price, one
-/// enterprise price, the cap and the laboratory bundle. Minor units. The
+/// enterprise price, the cap and the laboratory bundles. Minor units. The
 /// quarter and the year follow from the month. The numbers live here and
 /// nowhere else.
-pub fn opening_list(apps: &[AppFact], bundle: &str) -> ListDraft {
+pub fn opening_list(apps: &[AppFact]) -> ListDraft {
     const ORDINARY_USD: i64 = 700;
     const ORDINARY_LIRA: i64 = 34_900;
     const ORDINARY_EUR: i64 = 650;
@@ -415,9 +434,10 @@ pub fn opening_list(apps: &[AppFact], bundle: &str) -> ListDraft {
             }
         })
         .collect();
+    lines.push(laboratory_standard());
     lines.push(LineDraft {
         app: None,
-        bundle: Some(bundle.to_string()),
+        bundle: Some(LABORATORY_PRO.into()),
         usd: LABORATORY_USD,
         lira: LABORATORY_LIRA,
         eur: LABORATORY_EUR,
@@ -438,20 +458,44 @@ pub fn opening_list(apps: &[AppFact], bundle: &str) -> ListDraft {
     }
 }
 
-/// Publish the opening list when this database has no price list. A draft
-/// or a published list is left as it is. Returns whether this call published.
-pub async fn seed_opening(
-    platform: &Handle,
-    apps: &[AppFact],
-    bundle: &str,
-    known: &Known,
-) -> Result<bool> {
+/// Upgrade legacy laboratory lines, then publish only on an empty database.
+pub async fn seed_opening(platform: &Handle, apps: &[AppFact], known: &Known) -> Result<bool> {
+    migrate_laboratory(platform).await?;
     if !load_all(platform).await?.is_empty() {
         return Ok(false);
     }
-    let saved = save_draft(platform, opening_list(apps, bundle), known, "seed").await?;
+    let saved = save_draft(platform, opening_list(apps), known, "seed").await?;
     publish(platform, saved.version, "seed").await?;
     Ok(true)
+}
+
+/// Rename the purchased line in every version, including retired versions
+/// still pinned by paid workspaces. Keep negotiated rates and entitlements.
+async fn migrate_laboratory(platform: &Handle) -> Result<()> {
+    let standard = laboratory_standard();
+    platform
+        .conn()
+        .query(
+            "BEGIN TRANSACTION;
+             FOR $old IN (SELECT version FROM price_line WHERE bundle = 'laboratory_all') {
+                 CREATE price_line SET version = $old.version, bundle = $standard,
+                     usd = $usd, lira = $lira, eur = $eur, outside_cap = true;
+             };
+             UPDATE price_line SET bundle = $pro WHERE bundle = 'laboratory_all';
+             UPDATE workspace_billing SET bundles = array::union(
+                 array::complement(bundles, ['laboratory_all']), [$pro]
+             ) WHERE bundles CONTAINS 'laboratory_all';
+             COMMIT TRANSACTION;",
+        )
+        .bind(("standard", LABORATORY_STANDARD))
+        .bind(("pro", LABORATORY_PRO))
+        .bind(("usd", standard.usd))
+        .bind(("lira", standard.lira))
+        .bind(("eur", standard.eur))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(())
 }
 
 async fn remember_list(
@@ -1014,7 +1058,7 @@ pub fn quote(
     let cap = list.cap(currency);
     let ordinary = ordinary_before.min(cap);
     let monthly = ordinary + outside;
-    Ok(Quote {
+    let mut quoted = Quote {
         version: Some(list.version),
         currency: currency.code().into(),
         ordinary_before_cap: ordinary_before,
@@ -1022,9 +1066,15 @@ pub fn quote(
         outside,
         cap,
         monthly,
-        period_total: period_total(monthly, &billing.period),
+        period_total: monthly,
         lines,
-    })
+    };
+    quoted.period_total = match billing.period.as_str() {
+        "quarter" => quoted.prepaid(QUARTER_TENTHS),
+        "year" => quoted.prepaid(YEAR_TENTHS),
+        _ => monthly,
+    };
+    Ok(quoted)
 }
 
 fn zero(currency: Currency) -> Quote {
@@ -1113,13 +1163,24 @@ fn in_trial(since: &str, today: &str, trial_days: i64) -> bool {
     crate::plan::add_days(since, trial_days).is_some_and(|end| today < end.as_str())
 }
 
-/// `monthly` for the months in the period (spec 171). A quarter is 2.5
-/// months, a year is 9, each rounded up to a whole major unit.
-fn period_total(monthly: i64, period: &str) -> i64 {
-    match period {
-        "quarter" => prepaid(monthly, QUARTER_TENTHS),
-        "year" => prepaid(monthly, YEAR_TENTHS),
-        _ => monthly,
+impl Quote {
+    /// USD laboratory bundles keep their cents. Round the remaining month
+    /// as before, after the ordinary cap has been applied.
+    pub fn prepaid(&self, tenths: i64) -> i64 {
+        let exact: i64 = self
+            .lines
+            .iter()
+            .filter(|line| {
+                self.currency == "USD"
+                    && line.outside_cap
+                    && matches!(
+                        line.bundle.as_deref(),
+                        Some(LABORATORY_STANDARD | LABORATORY_PRO)
+                    )
+            })
+            .map(|line| line.amount)
+            .sum();
+        prepaid(self.monthly - exact, tenths) + prepaid_minor(exact, tenths)
     }
 }
 

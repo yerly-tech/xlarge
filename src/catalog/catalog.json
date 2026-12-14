@@ -191,6 +191,9 @@
         "answer": {
           "type": "string"
         },
+        "boxes": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
         "children": {
           "$ref": "common_types.json#/$defs/ChildList"
         },

@@ -1,12 +1,14 @@
 //! The inbound door (spec 175, task 2).
 //!
 //! Meta calls this server. A verification GET answers the challenge only when
-//! `hub.mode` is `subscribe` and the verify token matches the sealed one, in
-//! constant time. A POST is signed with HMAC-SHA256 over the raw bytes, using
-//! the sealed App Secret, and the hex after `sha256=` is compared in constant
-//! time before any JSON is read. A bad signature, a switched-off channel or
-//! no connection keeps nothing and is refused. A kept call, a call already
-//! kept, and a call for some other phone number id answer 200.
+//! `hub.mode` is `subscribe` and the verify token matches one of the open
+//! companies' sealed tokens, in constant time. A POST is signed with
+//! HMAC-SHA256 over the raw bytes, using an open company's sealed App Secret,
+//! and the hex after `sha256=` is compared in constant time before any JSON
+//! is read; each change is routed to the company whose phone number id
+//! matches. A bad signature, a switched-off channel or no connection keeps
+//! nothing and is refused. A kept call, a call already kept, and a call for
+//! some other phone number id answer 200.
 //!
 //! The write goes through `crm.receive_whatsapp`. The chain is told that a
 //! message arrived, never what it said: the number, the user id, the profile
@@ -69,11 +71,17 @@ pub async fn verify(
     token: Option<&str>,
     challenge: Option<&str>,
 ) -> Result<DoorAnswer> {
-    let Some(connection) = whatsapp::connection(handle).await? else {
+    let connections = whatsapp::connections(handle).await?;
+    if connections.is_empty() {
         return Ok(refused(404));
-    };
-    // Hash both sides so a short token is not a faster compare.
-    let token_ok = tokens_match(&connection.verify_token, token.unwrap_or(""));
+    }
+    // Hash both sides so a short token is not a faster compare, and check
+    // every open channel without short-circuiting.
+    let given = token.unwrap_or("");
+    let mut token_ok = false;
+    for connection in &connections {
+        token_ok |= tokens_match(&connection.verify_token, given);
+    }
     let mode_ok = mode == Some("subscribe");
     let challenge = challenge.unwrap_or("");
     if mode_ok && token_ok && printable_challenge(challenge) {
@@ -99,11 +107,18 @@ pub async fn post(
         tracing::debug!(reason = "size", "whatsapp.refused");
         return Ok(refused(413));
     }
-    let Some(connection) = whatsapp::connection(ctx.handle()).await? else {
+    let connections = whatsapp::connections(ctx.handle()).await?;
+    if connections.is_empty() {
         tracing::debug!(reason = "closed", "whatsapp.refused");
         return Ok(refused(404));
-    };
-    if !signature_matches(&connection.app_secret, raw, signature) {
+    }
+    let mut signed = Vec::new();
+    for connection in connections {
+        if signature_matches(&connection.app_secret, raw, signature) {
+            signed.push(connection);
+        }
+    }
+    if signed.is_empty() {
         tracing::debug!(reason = "signature", "whatsapp.refused");
         return Ok(refused(403));
     }
@@ -114,31 +129,48 @@ pub async fn post(
             return Ok(refused(403));
         }
     };
-    let mut asked = accept(&connection.phone_number_id, parsed);
-    asked.company = Some(connection.company);
-    if asked.messages.is_empty() && asked.statuses.is_empty() {
-        return Ok(kept_answer());
-    }
-    match registry
-        .call(
-            ctx,
-            "crm.receive_whatsapp",
-            serde_json::to_value(&asked)
-                .map_err(|_| AppError::internal("crm.whatsapp_unreadable"))?,
-        )
-        .await
-    {
-        Ok(_) => Ok(kept_answer()),
-        Err(err) if err.code == "action.not_allowed" => {
-            tracing::debug!(code = err.code.as_str(), "whatsapp.refused");
-            Ok(refused(403))
+    let mut deliveries = Vec::new();
+    for connection in &signed {
+        let mut asked = accept(&connection.phone_number_id, &parsed);
+        if asked.messages.is_empty() && asked.statuses.is_empty() {
+            continue;
         }
-        Err(err) => {
-            // A genuine message that could not be kept, so Meta retries.
-            tracing::debug!(code = err.code.as_str(), "whatsapp.not_kept");
-            Ok(refused(503))
+        // Two open companies sharing both the App Secret and the phone number
+        // id cannot be told apart: keep nothing rather than deliver twice.
+        let owners = signed
+            .iter()
+            .filter(|other| other.phone_number_id == connection.phone_number_id)
+            .count();
+        if owners > 1 {
+            tracing::debug!(reason = "ambiguous", "whatsapp.not_kept");
+            return Ok(refused(503));
+        }
+        asked.company = Some(connection.company.clone());
+        deliveries.push(asked);
+    }
+    for asked in deliveries {
+        match registry
+            .call(
+                ctx,
+                "crm.receive_whatsapp",
+                serde_json::to_value(&asked)
+                    .map_err(|_| AppError::internal("crm.whatsapp_unreadable"))?,
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(err) if err.code == "action.not_allowed" => {
+                tracing::debug!(code = err.code.as_str(), "whatsapp.refused");
+                return Ok(refused(403));
+            }
+            Err(err) => {
+                // A genuine message that could not be kept, so Meta retries.
+                tracing::debug!(code = err.code.as_str(), "whatsapp.not_kept");
+                return Ok(refused(503));
+            }
         }
     }
+    Ok(kept_answer())
 }
 
 /// What one kept call did. `lead` is the first lead this call touched, so
@@ -334,12 +366,12 @@ struct IncomingStatus {
 /// Changes for another phone number id are ignored. A message with neither a
 /// user id nor a number is ignored: no anonymous lead. Other kinds keep a
 /// marker and no content.
-fn accept(phone_number_id: &str, envelope: Envelope) -> Asked {
+fn accept(phone_number_id: &str, envelope: &Envelope) -> Asked {
     let mut messages = Vec::new();
     let mut statuses = Vec::new();
-    for entry in envelope.entry {
-        for change in entry.changes {
-            let Some(value) = change.value else {
+    for entry in &envelope.entry {
+        for change in &entry.changes {
+            let Some(value) = change.value.as_ref() else {
                 continue;
             };
             if value
@@ -987,38 +1019,66 @@ async fn write_on_thread(
     Ok(())
 }
 
+fn state_rank(state: &str) -> i64 {
+    match state {
+        "sent" => 1,
+        "failed" => 2,
+        "delivered" => 3,
+        "read" => 4,
+        _ => 0,
+    }
+}
+
 async fn keep_status(handle: &Handle, company: &str, status: &IncomingStatus) -> Result<bool> {
     company::write_company(handle, Some(company))?;
     if !acceptable_status(status) {
         return Ok(false);
     }
-    handle
+    let rank = state_rank(&status.state);
+    let mut committed = handle
         .guarded(
-            "UPDATE crm_whatsapp_receipt SET state = $state, at = type::datetime($at)
-                 WHERE reply = $reply AND company_ref = type::record('company', $company);
-             LET $have = array::len(SELECT id FROM crm_whatsapp_receipt
-                 WHERE reply = $reply AND company_ref = type::record('company', $company) LIMIT 1);
-             IF $have = 0 {
+            "LET $was = (SELECT state, at FROM crm_whatsapp_receipt
+                 WHERE reply = $reply AND company_ref = type::record('company', $company) LIMIT 1)[0];
+             LET $at_dt = type::datetime($at);
+             LET $was_rank = IF $was = NONE THEN 0
+                 ELSE IF $was.state = 'read' THEN 4
+                 ELSE IF $was.state = 'delivered' THEN 3
+                 ELSE IF $was.state = 'failed' THEN 2
+                 ELSE 1 END;
+             LET $advance = IF $was = NONE {
+                 true
+             } ELSE {
+                 ($rank > $was_rank AND $at_dt >= $was.at)
+                     OR ($rank = $was_rank AND $at_dt > $was.at)
+             };
+             IF $was = NONE {
                  CREATE crm_whatsapp_receipt SET
                      company_ref = type::record('company', $company),
                      reply = $reply,
                      state = $state,
-                     at = type::datetime($at);
+                     at = $at_dt;
+             } ELSE IF $advance {
+                 UPDATE crm_whatsapp_receipt SET state = $state, at = $at_dt
+                     WHERE reply = $reply AND company_ref = type::record('company', $company);
              };
-             LET $thread = (SELECT VALUE record::id(thread) FROM crm_whatsapp_reply
-                 WHERE meta_id = $reply AND company_ref = type::record('company', $company) LIMIT 1)[0];
-             IF $thread != NONE {
-                 UPDATE type::record('crm_whatsapp_thread', $thread) SET version = version + 1
-                 WHERE company_ref = type::record('company', $company);
-             };",
+             IF $advance {
+                 LET $thread = (SELECT VALUE record::id(thread) FROM crm_whatsapp_reply
+                     WHERE meta_id = $reply AND company_ref = type::record('company', $company) LIMIT 1)[0];
+                 IF $thread != NONE {
+                     UPDATE type::record('crm_whatsapp_thread', $thread) SET version = version + 1
+                     WHERE company_ref = type::record('company', $company);
+                 };
+             };
+             RETURN $advance;",
         )
         .bind("company", company)
         .bind("reply", &status.reply)
         .bind("state", &status.state)
+        .bind("rank", rank)
         .bind("at", &status.at)
         .run()
         .await?;
-    Ok(true)
+    Ok(committed.answer::<Option<bool>>()?.unwrap_or(false))
 }
 
 fn title_of(name: &Option<String>, phone: &Option<String>, user_id: &Option<String>) -> String {

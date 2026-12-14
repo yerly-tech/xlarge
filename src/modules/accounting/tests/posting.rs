@@ -692,6 +692,12 @@ async fn a_return_to_a_supplier_posts_its_vat_as_calculated() -> Result<()> {
             ("391".into(), d("0"), d("20"), None),
         ]
     );
+    let owed = xlarge_module_accounting::statements::receivables(&world.ctx).await?;
+    assert_eq!(
+        (owed.total, owed.partners),
+        (d("0"), 0),
+        "a supplier return settles payables and adds nothing to customer receivables"
+    );
     Ok(())
 }
 
@@ -1324,6 +1330,58 @@ async fn an_existing_profile_keeps_the_account_the_owner_named() -> Result<()> {
         ),
         ("", "debit", false)
     );
+    Ok(())
+}
+
+/// A workspace whose supplier returns credited 153 with the IADE's whole net
+/// gains the rate's gain and loss lines, once, and keeps the stock account
+/// the owner named.
+#[tokio::test]
+async fn an_existing_supplier_return_profile_gains_the_rates_lines_once() -> Result<()> {
+    let world = ready().await?;
+    let lines = json!([
+        { "side": "debit", "amount": "gross", "account": "320.01", "partner": true },
+        { "side": "credit", "amount": "net", "account": "153.01", "partner": false },
+        { "side": "credit", "amount": "vat", "account": "391", "partner": false },
+    ]);
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE type::record('posting_profile', 'return.supplier') SET lines = $lines, version += 1",
+        )
+        .bind(("lines", lines))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    posting::seed(&world.handle).await?;
+    let profile = posting::profile(&world.handle, "return.supplier").await?;
+    let lines: Vec<(&str, &str, &str)> = profile
+        .lines
+        .iter()
+        .map(|line| {
+            (
+                line.side.as_str(),
+                line.amount.as_str(),
+                line.account.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            ("debit", "owed", "320.01"),
+            ("credit", "other", "153.01"),
+            ("credit", "vat", "391"),
+            ("debit", "withheld", ""),
+            ("credit", "gain", "646"),
+            ("debit", "loss", "656"),
+        ]
+    );
+    posting::seed(&world.handle).await?;
+    let again = posting::profile(&world.handle, "return.supplier").await?;
+    assert_eq!(again.version, profile.version);
     Ok(())
 }
 

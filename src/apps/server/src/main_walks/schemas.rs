@@ -532,6 +532,262 @@ async fn an_event_this_build_no_longer_defines_goes_at_the_next_boot() -> Result
     Ok(())
 }
 
+type WarningFields = Vec<(String, String)>;
+
+/// Capture WARN events emitted while `future` runs on this test thread.
+async fn warnings_during<F, T>(future: F) -> (T, Vec<WarningFields>)
+where
+    F: std::future::Future<Output = T>,
+{
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    #[derive(Default)]
+    struct Fields(WarningFields);
+
+    impl tracing::field::Visit for Fields {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .push((field.name().to_string(), format!("{value:?}")));
+        }
+    }
+
+    struct Warnings(Arc<Mutex<Vec<WarningFields>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Warnings {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if *event.metadata().level() != tracing::Level::WARN {
+                return;
+            }
+            let mut fields = Fields::default();
+            event.record(&mut fields);
+            if let Ok(mut list) = self.0.lock() {
+                list.push(fields.0);
+            }
+        }
+    }
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let dispatch =
+        tracing::Dispatch::new(tracing_subscriber::registry().with(Warnings(captured.clone())));
+    let guard = tracing::dispatcher::set_default(&dispatch);
+    let outcome = future.await;
+    drop(guard);
+    tracing::callsite::rebuild_interest_cache();
+    let warnings = captured.lock().expect("captured warnings").clone();
+    (outcome, warnings)
+}
+
+async fn table_events(handle: &xlarge_platform::db::Handle, table: &str) -> Result<Vec<String>> {
+    let about: Option<serde_json::Value> = handle
+        .conn()
+        .query(format!("INFO FOR TABLE {table}"))
+        .await?
+        .take(0)?;
+    Ok(about
+        .unwrap_or_default()
+        .get("events")
+        .and_then(serde_json::Value::as_object)
+        .map(|events| events.keys().cloned().collect())
+        .unwrap_or_default())
+}
+
+/// A rollback to an older server build never removes a guard that a newer
+/// module schema defined — on the module's own tables or on another module's —
+/// and logs one warning naming the module and both versions.
+#[tokio::test]
+async fn a_newer_module_schema_keeps_its_events_at_boot_and_logs_one_warning() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let keeper = a_stocked_workspace(&db).await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+
+    let stock_build = xlarge_module_stock::manifest()?.schema_version;
+    let stock_stored = stock_build + 1;
+    let partners_build = xlarge_module_partners::manifest()?.schema_version;
+    let partners_stored = partners_build + 1;
+
+    // Simulate a workspace upgraded by a newer build for `stock` and
+    // `partners`, while `uom` stays at this build's version.
+    handle
+        .conn()
+        .query(
+            "UPDATE _schema_version:stock SET version = $stock_stored;
+             UPDATE _schema_version:partners SET version = $partners_stored;
+             DEFINE EVENT OVERWRITE stock_move_newer_guard ON TABLE stock_move
+                 WHEN true THEN { THROW '{\"code\":\"stock.newer_guard\"}' };
+             DEFINE EVENT OVERWRITE stock_transfer_newer_guard ON TABLE stock_transfer
+                 WHEN false THEN {};
+             DEFINE EVENT OVERWRITE stock_newer_product_guard ON TABLE product
+                 WHEN false THEN {};
+             DEFINE EVENT OVERWRITE partner_newer_guard ON TABLE partner
+                 WHEN false THEN {};
+             DEFINE EVENT OVERWRITE uom_old_rule ON TABLE uom
+                 WHEN false THEN {};",
+        )
+        .bind(("stock_stored", stock_stored))
+        .bind(("partners_stored", partners_stored))
+        .await?
+        .check()?;
+
+    let (booted, warnings) = warnings_during(bring_up_to_date(&handle)).await;
+    booted?;
+
+    // Every event of the newer `stock` schema survives — both on its own
+    // tables and on `product` (whose own module `products` is not newer).
+    let move_events = table_events(&handle, "stock_move").await?;
+    assert!(
+        move_events.iter().any(|e| e == "stock_move_newer_guard"),
+        "a newer stock event on stock_move was removed at boot: {move_events:?}"
+    );
+    let transfer_events = table_events(&handle, "stock_transfer").await?;
+    assert!(
+        transfer_events
+            .iter()
+            .any(|e| e == "stock_transfer_newer_guard"),
+        "a newer stock event on stock_transfer was removed at boot: {transfer_events:?}"
+    );
+    let product_events = table_events(&handle, "product").await?;
+    assert!(
+        product_events
+            .iter()
+            .any(|e| e == "stock_newer_product_guard"),
+        "a newer stock event on product was removed at boot: {product_events:?}"
+    );
+    // And the surviving guard still fires on writes.
+    let refused = xlarge_module_stock::actions::move_stock(
+        &handle,
+        &keeper,
+        "receipt",
+        one("SUPPLIER", "STOCK", "1"),
+        "2026-09-18",
+    )
+    .await
+    .expect_err("the newer stock guard stopped refusing after boot");
+    assert_eq!(refused.code, "stock.newer_guard");
+
+    // A newer module whose table name does not carry the module key
+    // (`partner` under `partners`) keeps its events too.
+    let partner_events = table_events(&handle, "partner").await?;
+    assert!(
+        partner_events.iter().any(|e| e == "partner_newer_guard"),
+        "a newer partners event on partner was removed at boot: {partner_events:?}"
+    );
+
+    // A module at this build's version still drops events this build no longer
+    // defines.
+    let uom_events = table_events(&handle, "uom").await?;
+    assert!(
+        !uom_events.iter().any(|e| e == "uom_old_rule"),
+        "an obsolete event on a current-version module was not removed: {uom_events:?}"
+    );
+
+    // Exactly one warning per newer module, naming the module and both versions.
+    let matching = |module: &str, stored: u32, build: u32| {
+        warnings
+            .iter()
+            .filter(|fields| {
+                let has = |needle: &str| {
+                    fields
+                        .iter()
+                        .any(|(_, v)| v.trim_matches('"') == needle || v.contains(needle))
+                };
+                has(module) && has(&stored.to_string()) && has(&build.to_string())
+            })
+            .count()
+    };
+    assert_eq!(
+        matching("stock", stock_stored, stock_build),
+        1,
+        "expected one warning naming stock and both versions ({stock_stored}, {stock_build}): {warnings:?}"
+    );
+    assert_eq!(
+        matching("partners", partners_stored, partners_build),
+        1,
+        "expected one warning naming partners and both versions ({partners_stored}, {partners_build}): {warnings:?}"
+    );
+    Ok(())
+}
+
+/// By the same rule, a workspace whose stored platform (`identity`) schema is
+/// newer than this build's keeps its platform table events, functions and
+/// parameters at boot, and logs one warning naming `identity` and both
+/// versions.
+#[tokio::test]
+async fn a_newer_platform_schema_keeps_its_tables_functions_and_params_at_boot() -> Result<()> {
+    let db = Db::in_memory().await?;
+    provision(&db, acme()).await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+
+    let build = identity::SCHEMA_VERSION;
+    let stored = build + 1;
+    handle
+        .conn()
+        .query(
+            "UPDATE _schema_version:identity SET version = $stored;
+             DEFINE EVENT OVERWRITE app_user_newer_guard ON TABLE app_user
+                 WHEN false THEN {};
+             DEFINE FUNCTION OVERWRITE fn::newer_platform_helper() { RETURN 1; };
+             DEFINE PARAM OVERWRITE $newer_platform_param VALUE 1;
+             DEFINE EVENT OVERWRITE uom_old_rule ON TABLE uom
+                 WHEN false THEN {};",
+        )
+        .bind(("stored", stored))
+        .await?
+        .check()?;
+
+    let (booted, warnings) = warnings_during(bring_up_to_date(&handle)).await;
+    booted?;
+
+    let user_events = table_events(&handle, "app_user").await?;
+    assert!(
+        user_events.iter().any(|e| e == "app_user_newer_guard"),
+        "a newer platform event on app_user was removed at boot: {user_events:?}"
+    );
+    handle
+        .conn()
+        .query("RETURN fn::newer_platform_helper()")
+        .await?
+        .check()?;
+    let param: Vec<serde_json::Value> = handle
+        .conn()
+        .query("RETURN $newer_platform_param")
+        .await?
+        .take(0)?;
+    assert_eq!(
+        param,
+        vec![serde_json::json!(1)],
+        "a newer platform param was removed at boot"
+    );
+
+    // Current-version modules still have obsolete events removed.
+    let uom_events = table_events(&handle, "uom").await?;
+    assert!(
+        !uom_events.iter().any(|e| e == "uom_old_rule"),
+        "an obsolete event on a current-version module was not removed: {uom_events:?}"
+    );
+
+    let count = warnings
+        .iter()
+        .filter(|fields| {
+            let has = |needle: &str| {
+                fields
+                    .iter()
+                    .any(|(_, v)| v.trim_matches('"') == needle || v.contains(needle))
+            };
+            has("identity") && has(&stored.to_string()) && has(&build.to_string())
+        })
+        .count();
+    assert_eq!(
+        count, 1,
+        "expected one warning naming identity and both versions ({stored}, {build}): {warnings:?}"
+    );
+    Ok(())
+}
+
 /// A module is granted after what it depends on, and what something
 /// granted depends on cannot be taken away from under it.
 #[tokio::test]

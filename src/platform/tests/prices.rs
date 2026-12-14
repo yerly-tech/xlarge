@@ -26,7 +26,10 @@ fn known() -> Known {
     }
     Known {
         apps,
-        bundles: ["laboratory_all"].into_iter().map(str::to_string).collect(),
+        bundles: ["laboratory_standard", "laboratory_pro"]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
     }
 }
 
@@ -388,7 +391,7 @@ fn a_bought_version_holds_until_paid_until_and_no_version_charges_nothing() {
 
     let mut covered_apps = BTreeMap::new();
     covered_apps.insert(
-        "laboratory_all".into(),
+        "laboratory_pro".into(),
         ["accreditation"].into_iter().map(str::to_string).collect(),
     );
     let mut bundled = priced(
@@ -397,7 +400,7 @@ fn a_bought_version_holds_until_paid_until_and_no_version_charges_nothing() {
         vec![
             line("sales", 700, 700, 700, false),
             line("accreditation", 5_900, 5_900, 5_900, true),
-            bundle("laboratory_all", 60_000, true),
+            bundle("laboratory_pro", 60_000, true),
         ],
     );
     for line in &mut bundled.lines {
@@ -405,7 +408,7 @@ fn a_bought_version_holds_until_paid_until_and_no_version_charges_nothing() {
     }
     bill.price_version = Some(2);
     bill.apps = vec!["sales".into(), "accreditation".into()];
-    bill.bundles = vec!["laboratory_all".into()];
+    bill.bundles = vec!["laboratory_pro".into()];
     bill.grandfathered = false;
     let once = prices::quote(
         std::slice::from_ref(&bundled),
@@ -457,7 +460,7 @@ async fn a_draft_is_published_once_and_the_history_names_who() -> Result<()> {
             note: None,
             lines: vec![LineDraft {
                 app: Some("sales".into()),
-                bundle: Some("laboratory_all".into()),
+                bundle: Some("laboratory_pro".into()),
                 usd: 700,
                 lira: 700,
                 eur: 700,
@@ -475,7 +478,7 @@ async fn a_draft_is_published_once_and_the_history_names_who() -> Result<()> {
     let neither = prices::accept_line(None, None, &names).expect_err("neither");
     assert_eq!(neither.code, "price.line_names_one");
     assert!(prices::accept_line(Some("sales"), None, &names).is_ok());
-    assert!(prices::accept_line(None, Some("laboratory_all"), &names).is_ok());
+    assert!(prices::accept_line(None, Some("laboratory_pro"), &names).is_ok());
 
     let draft = ListDraft {
         currency_source: "usd".into(),
@@ -499,7 +502,7 @@ async fn a_draft_is_published_once_and_the_history_names_who() -> Result<()> {
             },
             LineDraft {
                 app: None,
-                bundle: Some("laboratory_all".into()),
+                bundle: Some("laboratory_pro".into()),
                 usd: 60_000,
                 lira: 2_999_000,
                 eur: 54_900,
@@ -729,13 +732,16 @@ fn opening_known() -> Known {
             .into_iter()
             .map(str::to_string)
             .collect(),
-        bundles: ["laboratory_all"].into_iter().map(str::to_string).collect(),
+        bundles: ["laboratory_standard", "laboratory_pro"]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
     }
 }
 
 #[test]
 fn the_opening_list_is_the_desk_s_table() {
-    let list = prices::opening_list(&opening_apps(), "laboratory_all");
+    let list = prices::opening_list(&opening_apps());
     assert_eq!(list.proposed_by, "agent");
     assert_eq!(
         list.sources.as_deref(),
@@ -769,13 +775,92 @@ fn the_opening_list_is_the_desk_s_table() {
     let bundle = list
         .lines
         .iter()
-        .find(|line| line.bundle.as_deref() == Some("laboratory_all"))
+        .find(|line| line.bundle.as_deref() == Some("laboratory_pro"))
         .expect("the bundle");
     assert!(bundle.app.is_none());
     assert_eq!(
         (bundle.usd, bundle.lira, bundle.eur, bundle.outside_cap),
         (60_000, 2_999_000, 54_900, true)
     );
+}
+
+async fn check_laboratory_prices(name: &str, month: i64, quarter: i64, year: i64) -> Result<()> {
+    let db = Db::in_memory().await?;
+    tenant::migrate(&db).await?;
+    let platform = db.platform().await?;
+    prices::seed_opening(&platform, &opening_apps(), &opening_known()).await?;
+    let lists = prices::load_all(&platform).await?;
+    let mut bill = billing(&[]);
+    bill.bundles.push(name.into());
+    for (period, expected) in [("month", month), ("quarter", quarter), ("year", year)] {
+        bill.period = period.into();
+        let quote = prices::quote(&lists, &bill, &[], "2026-06-01", 30, &BTreeMap::new())?;
+        assert_eq!(quote.outside, month);
+        assert_eq!(quote.period_total, expected);
+        if period != "month" {
+            assert_eq!(
+                xlarge_platform::pay::transfer_amount(&quote, period)?,
+                expected
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn laboratory_standard_keeps_the_half_dollar() -> Result<()> {
+    check_laboratory_prices("laboratory_standard", 19_900, 49_750, 179_100).await
+}
+
+#[tokio::test]
+async fn laboratory_pro_prices() -> Result<()> {
+    check_laboratory_prices("laboratory_pro", 60_000, 150_000, 540_000).await
+}
+
+#[tokio::test]
+async fn legacy_laboratory_keeps_its_version_and_rate_on_pro() -> Result<()> {
+    let db = Db::in_memory().await?;
+    tenant::migrate(&db).await?;
+    let platform = db.platform().await?;
+    let mut names = opening_known();
+    names.bundles = BTreeSet::from(["laboratory_all".into()]);
+    let mut draft = prices::opening_list(&opening_apps());
+    draft.lines.retain(|line| line.bundle.is_none());
+    draft.lines.push(LineDraft {
+        app: None,
+        bundle: Some("laboratory_all".into()),
+        usd: 58_000,
+        lira: 2_999_000,
+        eur: 54_900,
+        outside_cap: true,
+    });
+    prices::save_draft(&platform, draft.clone(), &names, "test").await?;
+    prices::publish(&platform, 1, "test").await?;
+    prices::save_draft(&platform, draft, &names, "test").await?;
+    prices::publish(&platform, 2, "test").await?;
+    let mut bill = billing(&["sales"]);
+    bill.bundles.push("laboratory_all".into());
+    prices::keep_billing(&platform, "lab", bill.clone(), "test").await?;
+    for _ in 0..2 {
+        assert!(!prices::seed_opening(&platform, &opening_apps(), &opening_known()).await?);
+    }
+    bill.bundles = vec!["laboratory_pro".into()];
+    assert_eq!(prices::billing_of(&platform, "lab").await?, Some(bill));
+    let lists = prices::load_all(&platform).await?;
+    assert_eq!(lists.len(), 2);
+    for list in lists {
+        let mut bundles: Vec<_> = list
+            .lines
+            .iter()
+            .filter_map(|line| Some((line.bundle.as_deref()?, line.usd)))
+            .collect();
+        bundles.sort_unstable();
+        assert_eq!(
+            bundles,
+            [("laboratory_pro", 58_000), ("laboratory_standard", 19_900)]
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -785,26 +870,20 @@ async fn the_opening_list_is_published_only_on_an_empty_database() -> Result<()>
     let platform = db.platform().await?;
     let apps = opening_apps();
     let names = opening_known();
-    assert!(prices::seed_opening(&platform, &apps, "laboratory_all", &names).await?);
+    assert!(prices::seed_opening(&platform, &apps, &names).await?);
     let published = prices::published(&platform).await?.expect("published");
     assert_eq!(published.version, 1);
     assert_eq!(published.state, "published");
     assert_eq!(published.published_by.as_deref(), Some("seed"));
     assert_eq!(published.proposed_by, "agent");
-    assert!(!prices::seed_opening(&platform, &apps, "laboratory_all", &names).await?);
+    assert!(!prices::seed_opening(&platform, &apps, &names).await?);
     assert_eq!(prices::load_all(&platform).await?.len(), 1);
 
     let db = Db::in_memory().await?;
     tenant::migrate(&db).await?;
     let platform = db.platform().await?;
-    prices::save_draft(
-        &platform,
-        prices::opening_list(&apps, "laboratory_all"),
-        &names,
-        "agent",
-    )
-    .await?;
-    assert!(!prices::seed_opening(&platform, &apps, "laboratory_all", &names).await?);
+    prices::save_draft(&platform, prices::opening_list(&apps), &names, "agent").await?;
+    assert!(!prices::seed_opening(&platform, &apps, &names).await?);
     let lists = prices::load_all(&platform).await?;
     assert_eq!(lists.len(), 1);
     assert_eq!(lists[0].state, "draft");
