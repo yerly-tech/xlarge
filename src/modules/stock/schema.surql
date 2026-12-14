@@ -1,3 +1,6 @@
+-- stock, schema version 46: what a supplier's bill asks beyond or below its
+-- receipts is added to the stock value (`stock_value_share`, below).
+--
 -- stock, schema version 45 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 44 stay.
 --
@@ -1465,6 +1468,38 @@ DEFINE EVENT OVERWRITE stock_landed_cost_line_is_a_drafts ON TABLE stock_landed_
          OR ($event = "UPDATE" AND $before.landed.state = 'posted')
          OR $event = "DELETE"
     THEN { THROW '{"code":"stock.landed_cost_not_a_draft"}' };
+
+-- stock, schema version 46: a supplier's bill on the stock value.
+--
+-- A bill that asks more or less than its receipts were received at moves 153
+-- by the difference, so it moves the goods' worth too: one row per billed
+-- receipt, `value` what its share added to the running value (`stock_cost`)
+-- or took off it, and `left_already` the part the shelf could not carry,
+-- which the same transaction sends from 153 to the cost of goods. Written
+-- once, with the bill; a day's value reads it as it reads a landed cost.
+DEFINE TABLE OVERWRITE stock_value_share SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON stock_value_share TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
+DEFINE FIELD OVERWRITE product ON stock_value_share TYPE record<product> READONLY
+    ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE variant ON stock_value_share TYPE option<record<product_variant>> READONLY;
+-- The bill and the receipt as the books name them, and the supplier's number.
+DEFINE FIELD OVERWRITE bill ON stock_value_share TYPE string READONLY;
+DEFINE FIELD OVERWRITE document ON stock_value_share TYPE string READONLY;
+DEFINE FIELD OVERWRITE reference ON stock_value_share TYPE string READONLY;
+-- The day the books put the difference on.
+DEFINE FIELD OVERWRITE day ON stock_value_share TYPE string READONLY
+    ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE value ON stock_value_share TYPE decimal READONLY;
+DEFINE FIELD OVERWRITE left_already ON stock_value_share TYPE decimal READONLY;
+DEFINE FIELD OVERWRITE by ON stock_value_share TYPE record<app_user> READONLY;
+DEFINE FIELD OVERWRITE at ON stock_value_share TYPE datetime DEFAULT time::now() READONLY;
+-- A receipt takes one share of a bill.
+DEFINE INDEX OVERWRITE stock_value_share_once ON stock_value_share FIELDS bill, document UNIQUE;
+DEFINE EVENT OVERWRITE stock_value_share_is_written_once ON TABLE stock_value_share
+    WHEN $event = "UPDATE" OR $event = "DELETE"
+    THEN { THROW '{"code":"stock.cost_is_derived"}' };
 
 -- stock, schema version 29 (spec 178, A35): a carrier's delivery price.
 --

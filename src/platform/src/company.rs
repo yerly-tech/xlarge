@@ -33,7 +33,8 @@ use crate::identity::DEFAULT_COMPANY;
 /// cards stay shared lists. A subscription carries the company its orders
 /// belong to. A warehouse belongs to one company. A stock
 /// move, a picking and a valuation line follow that warehouse. A landed cost
-/// belongs to the company of the receipts it spreads over. A pick list
+/// belongs to the company of the receipts it spreads over, and a bill's share
+/// of the stock value to the company whose shelf the receipt went onto. A pick list
 /// belongs to the company of the transfers it groups. A transfer between
 /// shelves belongs to the company of the shelf it leaves, and a stocktake
 /// to the company of the shelf it counts; their lines are reached through
@@ -92,6 +93,7 @@ pub const TAGGED: &[&str] = &[
     "stock_move_cost",
     "stock_cost",
     "stock_landed_cost",
+    "stock_value_share",
     "stock_pick_batch",
     "stock_transfer",
     "stock_count",

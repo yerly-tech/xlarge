@@ -107,6 +107,15 @@ arrive here as a move.
   shelf to another, `TRF-2026-0001`; a draft gathers lines, sending moves them
   into in transit, receiving moves them onto the second shelf at the cost they
   left with, even if another receipt moved the average while they waited.
+- **A bill's share of the stock value** (`stock_value_share`): a supplier's
+  bill that is not what its receipts were received at moves 153, so it moves
+  the stock value by the same amount. Purchase runs stock's statement in the
+  bill's transaction (`published::billed`): the difference is spread over the
+  billed receipts by their value and added to the running value, as a landed
+  cost is, so what is still on the shelf carries it. An empty shelf carries
+  nothing and no share takes the running value below nought; what the shelf
+  cannot carry goes from 153 to the cost of goods (`delivery.cost`, or
+  `return.cost` for a cheaper bill, document `supplier_invoice:<id>:left`).
 
 ## What a workspace starts with
 

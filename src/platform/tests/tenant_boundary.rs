@@ -653,6 +653,15 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the stock move and the return invoice can name it (spec 025)",
     ),
     (
+        "modules/purchase/src/supplier_invoices.rs",
+        "revalued",
+        "`published::billed`'s statement, which is stock's `value_share::statement`: \
+         this code's own words around the platform's books statement; every value is \
+         read from a bound `$value_share…` parameter or a `LET` of that text. Spliced \
+         in so a bill, what it tells the books and what it adds to the stock value \
+         are one transaction",
+    ),
+    (
         "modules/purchase/src/rfqs.rs",
         "take",
         "`series::taking(...)` for a request for quotation's number, as for a \

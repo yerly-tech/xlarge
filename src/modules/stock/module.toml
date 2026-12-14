@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 45
+schema_version = 46
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -286,6 +286,10 @@ quantities = [
   "stock_landed_cost_line.position", "stock_landed_cost_line.qty",
   "stock_landed_cost_line.weight_kg", "stock_landed_cost_line.base_value",
   "stock_landed_cost_line.amount",
+  # What a supplier's bill added to the stock value or took off it, receipt by
+  # receipt, and the part of it the shelf could not carry: facts of the moment
+  # the bill was entered, since what was on the shelf then is not kept.
+  "stock_value_share.value", "stock_value_share.left_already",
 ]
 
 # Rule number to the phase that will hold it, or to the module it really
