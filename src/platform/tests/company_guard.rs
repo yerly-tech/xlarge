@@ -605,19 +605,13 @@ const FILTERED_FIRST: &[(&str, &[&str])] = &[
     ),
     (
         "service/src/jobs.rs",
-        &[
-            "update",
-            "reschedule",
-            "start",
-            "add",
-            "remove_line",
-            "completion_state",
-            "completion_write",
-            "complete",
-            "cancel",
-            "invoice",
-        ],
+        &["update", "reschedule", "start", "cancel", "invoice"],
     ),
+    (
+        "service/src/jobs/completion.rs",
+        &["completion_state", "completion_write", "complete"],
+    ),
+    ("service/src/jobs/lines.rs", &["add", "remove_line"]),
     ("workplace/src/cafeteria.rs", &["update"]),
     ("workplace/src/catering.rs", &["update", "delete"]),
     (

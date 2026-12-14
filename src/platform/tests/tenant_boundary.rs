@@ -838,7 +838,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         COMPANY_PREDICATE,
     ),
     (
-        "modules/service/src/jobs.rs",
+        "modules/service/src/jobs/completion.rs",
         "set",
         "`completion_write`'s private callers build only field assignments from \
          fixed words and numeric progress already read or computed here; record \
