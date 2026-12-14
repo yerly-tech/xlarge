@@ -16,6 +16,7 @@ type KeptFilter = {
   id: string;
   name: string;
   shared: boolean;
+  mine?: boolean;
   version: number;
   spec?: {
     query?: string;
@@ -494,12 +495,12 @@ function ListArrange(props: {
                 <button type="button" class="xl-button" onClick={() => void save()}>
                   {props.ctx.t("list.save_filter")}
                 </button>
-                <Show when={chosen()}>
+                <Show when={chosenRow()?.mine === true}>
                   <button type="button" class="xl-list-tool" onClick={() => void drop()}>
                     {props.ctx.t("list.drop")}
                   </button>
                 </Show>
-                <Show when={canShare() && chosen()}>
+                <Show when={canShare() && chosenRow()?.mine === true && chosenRow()?.shared === false}>
                   <button type="button" class="xl-list-tool" onClick={() => void publish()}>
                     {props.ctx.t("list.publish")}
                   </button>

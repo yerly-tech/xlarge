@@ -15,6 +15,7 @@ use std::time::Instant;
 use xlarge_platform::db::{Db, TenantId};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::schema;
+use xlarge_platform::test_support::deadline;
 
 async fn tenant(db: &Db, name: &str) -> Result<xlarge_platform::db::Handle> {
     db.tenant(&TenantId::parse(name)?).await
@@ -299,7 +300,7 @@ async fn opening_a_database_for_one_test_is_fast() -> Result<()> {
         .check()?;
     let elapsed = started.elapsed();
     assert!(
-        elapsed.as_millis() < 1000,
+        elapsed < deadline(1_000),
         "took {elapsed:?}, which is too slow for a test"
     );
     Ok(())

@@ -293,6 +293,7 @@ one — is `docs/review-checklist.md`. Who reviews yours is
 | A small module to read end to end | `src/modules/uom/` |
 | A module that reaches into another one | `docs/examples/module-hello/` |
 | Running it on your own machine | `deploy/README.md` |
+| Trying every screen like a user | [docs/screen-map.md](docs/screen-map.md) |
 
 ## Licence and the CLA
 

@@ -1,0 +1,483 @@
+use rust_decimal::Decimal;
+use xlarge_platform::db::Handle;
+use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::event;
+
+use crate::model::{LotStatus, Selling};
+
+/// A delivery as an e-despatch file names it (spec 178). No plate and no tax
+/// number: those are not on the note. The caller writes the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DespatchLine {
+    pub position: i64,
+    pub description: String,
+    pub qty: Decimal,
+    pub unit: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DespatchSource {
+    pub id: String,
+    pub code: String,
+    pub shipped_on: String,
+    pub partner_name: String,
+    pub lines: Vec<DespatchLine>,
+}
+
+/// One delivery note, for the module that writes the UBL-TR despatch file.
+pub async fn despatch_source(handle: &Handle, id: &str) -> Result<DespatchSource> {
+    let note = crate::delivery::delivery(handle, id).await?;
+    Ok(DespatchSource {
+        id: note.id,
+        code: note.code,
+        shipped_on: note.shipped_on,
+        partner_name: note.partner_name,
+        lines: note
+            .lines
+            .into_iter()
+            .map(|line| DespatchLine {
+                position: line.position,
+                description: line.description,
+                qty: line.qty,
+                unit: line.unit,
+            })
+            .collect(),
+    })
+}
+
+/// What a lot is, right now.
+///
+/// Its own action because the laboratory asks it before attaching a lot to a
+/// result, and a refusal that can say *when* it expired is worth more than one
+/// that says no.
+pub async fn lot_status(handle: &Handle, lot: &str, on_day: &str) -> Result<LotStatus> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, code, expires_on, record::id(product) AS product,
+                    IF expires_on != NONE AND expires_on < $on_day
+                        THEN 'expired' ELSE 'usable' END AS status
+             FROM type::record('stock_lot', $lot)",
+        )
+        .bind(("lot", lot.to_string()))
+        .bind(("on_day", on_day.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<LotStatus> = response.take(0).map_err(AppError::from)?;
+    rows.into_iter()
+        .next()
+        .ok_or_else(|| AppError::not_found("stock.no_such_lot").on_field("lot"))
+}
+
+/// Goods arriving from a supplier, as purchase receives them (spec 019): the
+/// batch found or made with its days, then one move out of the supplier's
+/// place onto the shelf, converted to the product's own unit, carrying what
+/// was paid without VAT — which is what moves the average cost (docs/
+/// invariants.md 220, 221, 242, 337) — and the rate it was turned into the
+/// workspace's currency at, when it was.
+pub async fn receive(
+    handle: &Handle,
+    by: &str,
+    receiving: crate::model::Receiving,
+    on_day: &str,
+) -> Result<()> {
+    let rate = receiving.rate.clone();
+    let variant = shelved_variant(handle, &receiving).await?;
+    let moving = receipt_moving(handle, receiving, on_day).await?;
+    let sku = moving.sku.clone();
+    crate::actions::move_stock_booked(
+        handle,
+        by,
+        "receipt",
+        moving,
+        on_day,
+        rate,
+        (
+            xlarge_platform::books::kind::DELIVERY_COST,
+            xlarge_platform::books::kind::RETURN_COST,
+        ),
+        variant,
+    )
+    .await?;
+    event::announce(handle, "stock.received", serde_json::json!({ "sku": sku })).await;
+    Ok(())
+}
+
+/// A receipt's move checked and named as [`receive`] makes it, not yet
+/// written: its statement and what it binds, for the caller to run in the one
+/// transaction that also writes the document the goods arrive on. Purchase
+/// writes its receipt there, so goods never reach the shelf without one, and
+/// a second receipt at the same moment that would pass the order's line takes
+/// no goods either.
+pub struct ReceiptMove {
+    /// The statements that write the move, every value a parameter of `binds`.
+    pub statement: String,
+    /// The parameters of `statement`, `$moves` among them.
+    pub binds: Vec<(&'static str, serde_json::Value)>,
+    /// The variant the goods are shelved on, as the move stores it: none is
+    /// the product's own default (spec 187). The receipt keeps it, so its
+    /// return leaves from the same shelf.
+    pub variant: Option<String>,
+    sku: String,
+}
+
+impl ReceiptMove {
+    /// Tell who listens that goods arrived, once the transaction committed.
+    pub async fn announce(&self, handle: &Handle) {
+        event::announce(
+            handle,
+            "stock.received",
+            serde_json::json!({ "sku": self.sku }),
+        )
+        .await;
+    }
+}
+
+/// The move of [`ReceiptMove`]. The batch is found or made before, as
+/// [`receive`] does: a batch with no goods yet is a batch the next receipt
+/// finds, so a transaction that then fails leaves nothing wrong behind.
+pub async fn receipt_move(
+    handle: &Handle,
+    by: &str,
+    receiving: crate::model::Receiving,
+    on_day: &str,
+) -> Result<ReceiptMove> {
+    let rate = receiving.rate.clone();
+    let variant = shelved_variant(handle, &receiving).await?;
+    let moving = receipt_moving(handle, receiving, on_day).await?;
+    let sku = moving.sku.clone();
+    let mut row = crate::actions::prepared(handle, "receipt", moving).await?;
+    row["variant_id"] = serde_json::json!(variant);
+    if let Some(rate) = rate {
+        row["rate_currency"] = rate.currency.into();
+        row["rate"] = rate.rate.to_string().into();
+        row["rate_day"] = rate.day.into();
+    }
+    let mut binds = crate::actions::move_binds(handle, by, on_day)?;
+    binds.push(("moves", serde_json::Value::Array(vec![row])));
+    Ok(ReceiptMove {
+        statement: crate::actions::moves_statement(),
+        binds,
+        variant,
+        sku,
+    })
+}
+
+/// The variant a receipt shelves, as [`crate::actions::receipt_variant`]
+/// names it: the default is stored as no variant, never as its own id. A
+/// receipt that names none is the product's own shelf.
+async fn shelved_variant(
+    handle: &Handle,
+    receiving: &crate::model::Receiving,
+) -> Result<Option<String>> {
+    let Some(asked) = receiving
+        .variant
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(None);
+    };
+    let product = crate::actions::product_named(handle, &receiving.sku).await?;
+    crate::actions::receipt_variant(handle, &product.id, Some(asked)).await
+}
+
+/// The batch found or made, and the supplier's place the goods come from.
+async fn receipt_moving(
+    handle: &Handle,
+    receiving: crate::model::Receiving,
+    on_day: &str,
+) -> Result<crate::model::Moving> {
+    let lot = match receiving
+        .lot
+        .as_deref()
+        .map(str::trim)
+        .filter(|lot| !lot.is_empty())
+    {
+        Some(code) => Some(
+            crate::actions::find_or_create_lot_on(
+                handle,
+                crate::model::NewLot {
+                    sku: receiving.sku.clone(),
+                    code: code.to_string(),
+                    produced_on: receiving.produced_on.clone(),
+                    expires_on: receiving.expires_on.clone(),
+                },
+                Some(on_day),
+            )
+            .await?
+            .code,
+        ),
+        None => None,
+    };
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE code FROM stock_location
+             WHERE kind = 'supplier' AND archived = false ORDER BY code LIMIT 1",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let from: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let from = from
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::new("stock.no_supplier_place"))?;
+    Ok(crate::model::Moving {
+        sku: receiving.sku,
+        lot,
+        from,
+        to: receiving.to,
+        qty: receiving.qty,
+        unit: receiving.unit,
+        value: Some(receiving.value),
+        reference: Some(receiving.reference),
+    })
+}
+
+/// The move of goods going back to a supplier, not yet written
+/// ([`return_move`]).
+pub struct ReturnMove {
+    /// The statements that write the move, every value a parameter of `binds`
+    /// but `$return_code`, the return's number, which the caller's transaction
+    /// sets before them.
+    pub statement: String,
+    /// The parameters of `statement`, `$moves` among them.
+    pub binds: Vec<(&'static str, serde_json::Value)>,
+}
+
+/// Goods going back to the supplier they came from (spec 025): one move off
+/// the shelf onto the supplier's place, of the batch they arrived in, carrying
+/// the cost they arrived at, which takes them out of the average as their
+/// receipt put them in. What is not on the shelf is refused as any move is.
+///
+/// Checked and named here and handed back unwritten, as [`receipt_move`] does:
+/// the caller runs it in the one transaction that also writes the return and
+/// its invoice, so a return refused there sends no goods back. The return's
+/// number is taken in that transaction too, so the statement reads it from
+/// `$return_code`, which the caller sets above it.
+pub async fn return_move(
+    handle: &Handle,
+    by: &str,
+    sending: crate::model::SendingBack,
+    on_day: &str,
+) -> Result<ReturnMove> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE code FROM stock_location
+             WHERE kind = 'supplier' AND archived = false ORDER BY code LIMIT 1",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let to: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let to = to
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::new("stock.no_supplier_place"))?;
+    // The shelf the receipt put them on: a size, or the product's own.
+    let variant = match sending.variant.as_deref() {
+        Some(shelved) => {
+            let product = crate::actions::product_named(handle, &sending.sku).await?;
+            crate::actions::return_variant(handle, &product.id, Some(shelved)).await?
+        }
+        None => None,
+    };
+    let mut row = crate::actions::prepared(
+        handle,
+        "return",
+        crate::model::Moving {
+            sku: sending.sku,
+            lot: sending.lot,
+            from: sending.from,
+            to,
+            qty: sending.qty,
+            unit: sending.unit,
+            // The value rides the leaving line, whose quantity is negative:
+            // written positive it read as a receipt and the average rose by
+            // the value of the goods that had just gone back.
+            value: Some(-sending.value),
+            reference: None,
+        },
+    )
+    .await?;
+    row["variant_id"] = serde_json::json!(variant);
+    let mut binds = crate::actions::move_binds(handle, by, on_day)?;
+    binds.push(("moves", serde_json::Value::Array(vec![row])));
+    Ok(ReturnMove {
+        statement: crate::actions::return_moves_statement(),
+        binds,
+    })
+}
+
+/// The first customer place, which goods sold go to and come back from.
+async fn customer_place(handle: &Handle) -> Result<String> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE code FROM stock_location
+             WHERE kind = 'customer' AND archived = false ORDER BY code LIMIT 1",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
+    found
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::new("stock.no_customer_place"))
+}
+
+/// Goods sold over a counter (spec 088): one move off the shelf to the
+/// customer place, refused as any move is when the shelf has not got them,
+/// which tells the books what they cost at the average of their moment
+/// (`delivery.cost`, as a move by hand does).
+pub async fn sell(handle: &Handle, by: &str, selling: Selling, on_day: &str) -> Result<()> {
+    let to = customer_place(handle).await?;
+    crate::actions::move_stock(
+        handle,
+        by,
+        "issue",
+        crate::model::Moving {
+            sku: selling.sku,
+            lot: selling.lot,
+            from: selling.shelf,
+            to,
+            qty: selling.qty,
+            unit: None,
+            value: None,
+            reference: Some(selling.reference),
+        },
+        on_day,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Goods of a counter sale undone, back onto the shelf they left (spec 088):
+/// the books put their cost back (`return.cost`).
+pub async fn unsell(handle: &Handle, by: &str, selling: Selling, on_day: &str) -> Result<()> {
+    let from = customer_place(handle).await?;
+    crate::actions::move_stock(
+        handle,
+        by,
+        "return",
+        crate::model::Moving {
+            sku: selling.sku,
+            lot: selling.lot,
+            from,
+            to: selling.shelf,
+            qty: selling.qty,
+            unit: None,
+            value: None,
+            reference: Some(selling.reference),
+        },
+        on_day,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Goods thrown away: off a shelf into a scrap place (spec 178). `to` is the
+/// scrap place's code. The books are told what the shelf line cost, as a
+/// scrap made by hand is.
+pub async fn scrap(
+    handle: &Handle,
+    by: &str,
+    selling: Selling,
+    to: &str,
+    on_day: &str,
+) -> Result<()> {
+    crate::actions::move_stock(
+        handle,
+        by,
+        "scrap",
+        crate::model::Moving {
+            sku: selling.sku,
+            lot: selling.lot,
+            from: selling.shelf,
+            to: to.to_string(),
+            qty: selling.qty,
+            unit: None,
+            value: None,
+            reference: Some(selling.reference),
+        },
+        on_day,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// What the books are told when goods go out to a customer and come back
+/// (spec 090): two of `books::kind::ALL`.
+#[derive(Debug, Clone, Copy)]
+pub struct BooksKinds {
+    pub out: &'static str,
+    pub back: &'static str,
+}
+
+/// Goods used on a service job (spec 090): one move off the job's shelf to
+/// the customer place, refused as any move is when the shelf has not got
+/// them, which tells the books their cost by the kind named.
+pub async fn issue(
+    handle: &Handle,
+    by: &str,
+    selling: Selling,
+    on_day: &str,
+    kinds: BooksKinds,
+) -> Result<()> {
+    let to = customer_place(handle).await?;
+    crate::actions::move_stock_booked(
+        handle,
+        by,
+        "issue",
+        crate::model::Moving {
+            sku: selling.sku,
+            lot: selling.lot,
+            from: selling.shelf,
+            to,
+            qty: selling.qty,
+            unit: None,
+            value: None,
+            reference: Some(selling.reference),
+        },
+        on_day,
+        None,
+        (kinds.out, kinds.back),
+        None,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Goods of a service job put back on the shelf they left (spec 090): the
+/// books put their cost back by the kind named.
+pub async fn put_back(
+    handle: &Handle,
+    by: &str,
+    selling: Selling,
+    on_day: &str,
+    kinds: BooksKinds,
+) -> Result<()> {
+    let from = customer_place(handle).await?;
+    crate::actions::move_stock_booked(
+        handle,
+        by,
+        "return",
+        crate::model::Moving {
+            sku: selling.sku,
+            lot: selling.lot,
+            from,
+            to: selling.shelf,
+            qty: selling.qty,
+            unit: None,
+            value: None,
+            reference: Some(selling.reference),
+        },
+        on_day,
+        None,
+        (kinds.out, kinds.back),
+        None,
+    )
+    .await
+    .map(|_| ())
+}

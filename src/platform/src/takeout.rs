@@ -43,7 +43,11 @@ pub struct Takeout {
     pub asked_at: String,
     /// `waiting`, `making`, `ready`, `failed` or `gone`.
     pub state: String,
+    /// The lease this server took it with; only its holder may finish it.
+    pub lease_until: Option<String>,
     pub made_at: Option<String>,
+    /// When the bell and the mail were sent, so a restart tells it again.
+    pub told_at: Option<String>,
     /// When it is removed.
     pub until: Option<String>,
     pub bytes: Option<i64>,
@@ -53,7 +57,9 @@ pub struct Takeout {
 
 const FIELDS: &str = "record::id(id) AS id, tenant, day, asked_by, \
      <string> asked_at AS asked_at, state, \
+     IF lease_until = NONE THEN NONE ELSE <string> lease_until END AS lease_until, \
      IF made_at = NONE THEN NONE ELSE <string> made_at END AS made_at, \
+     IF told_at = NONE THEN NONE ELSE <string> told_at END AS told_at, \
      IF until = NONE THEN NONE ELSE <string> until END AS until, \
      bytes, files, downloads";
 
@@ -220,12 +226,57 @@ pub async fn claim(platform: &Handle, now: DateTime<Utc>) -> Result<Option<Takeo
     Ok(None)
 }
 
+/// The takeouts whose owner has not been told yet: ready or failed after a
+/// server stopped between finishing one and saying so. The next round tells
+/// them again.
+pub async fn untold(platform: &Handle) -> Result<Vec<Takeout>> {
+    let mut response = platform
+        .conn()
+        .query(format!(
+            "SELECT {FIELDS} FROM owner_takeout
+             WHERE state IN ['ready', 'failed'] AND told_at = NONE
+             ORDER BY made_at LIMIT 50"
+        ))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
+/// Say that the owner has been told about a takeout, so a restart does not
+/// tell them again. Only an untold one is written, so two servers telling at
+/// once leave one mark.
+pub async fn told(platform: &Handle, id: &str, now: DateTime<Utc>) -> Result<()> {
+    platform
+        .conn()
+        .query(
+            "UPDATE type::record('owner_takeout', $id)
+             SET told_at = <datetime>$now
+             WHERE state IN ['ready', 'failed'] AND told_at = NONE",
+        )
+        .bind(("id", id.to_string()))
+        .bind(("now", now))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 /// Make a takeout this server claimed: the workspace written to a file on
 /// this machine's disk, then put in the store a part at a time, then said to
 /// be ready for its days. A takeout that could not be made is marked failed,
 /// and answered as it now is either way; its half-written file is removed.
+/// Only the server still holding the lease it was taken with may finish it
+/// or remove its file; one whose lease ran out leaves the work to the server
+/// that took it over.
 pub async fn make(db: &Db, store: &Store, takeout: &Takeout) -> Result<Takeout> {
     let platform = db.platform().await?;
+    let Some(lease) = takeout.lease_until.clone() else {
+        // Not taken by `claim`: there is no lease to finish with.
+        return one(&platform, &takeout.tenant, &takeout.id).await;
+    };
     let part = std::env::temp_dir().join(format!(
         "xlarge-takeout-{}-{}.part",
         takeout.tenant, takeout.id
@@ -242,7 +293,6 @@ pub async fn make(db: &Db, store: &Store, takeout: &Takeout) -> Result<Takeout> 
                 error = %err,
                 "an owner's takeout could not be made"
             );
-            let _ = store.delete(&key_of(&takeout.tenant, &takeout.id)).await;
             ("failed", None, None)
         }
     };
@@ -252,12 +302,15 @@ pub async fn make(db: &Db, store: &Store, takeout: &Takeout) -> Result<Takeout> 
             "LET $made = UPDATE type::record('owner_takeout', $id)
                  SET state = $state, lease_until = NONE, made_at = <datetime>$now,
                      until = IF $state = 'ready' THEN <datetime>$now + {KEPT_DAYS}d ELSE NONE END,
-                     files = $files, bytes = $bytes;
+                     files = $files, bytes = $bytes
+                 WHERE state = 'making' AND lease_until = <datetime>$lease
+                     AND lease_until > <datetime>$now;
              SELECT {FIELDS} FROM $made[0].id;"
         ))
         .bind(("id", takeout.id.clone()))
         .bind(("state", state))
         .bind(("now", now))
+        .bind(("lease", lease))
         .bind(("files", files))
         .bind(("bytes", bytes))
         .await
@@ -265,7 +318,18 @@ pub async fn make(db: &Db, store: &Store, takeout: &Takeout) -> Result<Takeout> 
         .check()
         .map_err(AppError::from)?;
     let found: Option<Takeout> = response.take(1).map_err(AppError::from)?;
-    found.ok_or_else(|| AppError::not_found("takeout.not_found"))
+    let Some(found) = found else {
+        tracing::warn!(
+            tenant = takeout.tenant,
+            takeout = takeout.id,
+            "a takeout was finished by a server whose lease had gone"
+        );
+        return one(&platform, &takeout.tenant, &takeout.id).await;
+    };
+    if state == "failed" {
+        let _ = store.delete(&key_of(&takeout.tenant, &takeout.id)).await;
+    }
+    Ok(found)
 }
 
 /// The file itself: the workspace's takeout into `part`, flushed to the disk,
