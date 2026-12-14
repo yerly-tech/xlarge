@@ -154,7 +154,7 @@ const FIELDS: &str = "key, prefix, padding, reset, show_period, period, next";
 /// count and its shape, because changing either one behind a customer's back
 /// would change numbers that are already printed on paper.
 pub async fn ensure(handle: &Handle, input: NewSeries) -> Result<Series> {
-    if let Some(existing) = get(handle, &input.key).await? {
+    if let Some(existing) = crate::db::again_on_conflict(|| get(handle, &input.key)).await? {
         return Ok(existing);
     }
     let key = input.key.clone();
@@ -164,28 +164,34 @@ pub async fn ensure(handle: &Handle, input: NewSeries) -> Result<Series> {
         // hundred partners of a workspace, made at once — both found none, and
         // the database let one of them make it. The other is answered with the
         // one that was made: what it asked for is there.
-        Err(refused) => get(handle, &key).await?.ok_or(refused),
+        Err(refused) => crate::db::again_on_conflict(|| get(handle, &key))
+            .await?
+            .ok_or(refused),
     }
 }
 
 async fn create(handle: &Handle, input: NewSeries) -> Result<Series> {
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "CREATE type::record('number_series', $key) SET
-                 key = $key, prefix = $prefix, padding = $padding,
-                 reset = $reset, show_period = $show_period,
-                 period = '', next = 0
-             RETURN {FIELDS}"
+    // Guarded for its retry, like taking a number: two callers declaring one
+    // series at the same moment write the same row, and the loser is told
+    // `db.conflict`. Run again, the declaration finds the row the winner made.
+    let mut committed = handle
+        .guarded(format!(
+            "IF !record::exists(type::record('number_series', $key)) {{
+                 CREATE type::record('number_series', $key) SET
+                     key = $key, prefix = $prefix, padding = $padding,
+                     reset = $reset, show_period = $show_period,
+                     period = '', next = 0;
+             }};
+             RETURN (SELECT {FIELDS} FROM type::record('number_series', $key))[0];"
         ))
-        .bind(("key", input.key.clone()))
-        .bind(("prefix", input.prefix))
-        .bind(("padding", input.padding))
-        .bind(("reset", input.reset.as_str().to_string()))
-        .bind(("show_period", input.show_period))
-        .await
-        .map_err(AppError::from)?;
-    let row: Option<Series> = response.take(0).map_err(AppError::from)?;
+        .bind("key", input.key.clone())
+        .bind("prefix", input.prefix)
+        .bind("padding", input.padding)
+        .bind("reset", input.reset.as_str().to_string())
+        .bind("show_period", input.show_period)
+        .run()
+        .await?;
+    let row: Option<Series> = committed.answer()?;
     row.ok_or_else(|| AppError::internal("series.not_created"))
 }
 
