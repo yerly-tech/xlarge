@@ -50,6 +50,10 @@ DEFINE INDEX OVERWRITE tenant_key_unique ON tenant FIELDS key UNIQUE;
 -- A workspace with a last day: a sandbox somebody made to try the product
 -- (ADR 0026). Absent for every workspace a business keeps. A sweep on the
 -- server that serves it removes it once the day has passed.
+-- An unclaimed demo has no visitor clock. Its marker survives a restart
+-- so unfinished preparations can be discarded without touching live trials.
+DEFINE FIELD OVERWRITE demo_pending ON tenant TYPE option<bool>;
+DEFINE FIELD OVERWRITE demo_started_at ON tenant TYPE option<datetime>;
 DEFINE FIELD OVERWRITE expires_at ON tenant TYPE option<datetime>;
 -- Nanoseconds, written here rather than by `fn::at_ns`: that function lives
 -- in the workspace database, and a name is defined in one file (ADR 0043).

@@ -393,8 +393,11 @@ DEFINE FIELD OVERWRITE lines.*.side ON posting_profile TYPE string
 -- 10, spec 130: a payroll's social security), and `remainder` what is left
 -- of the net after it. `owed` is the gross less the VAT a customer
 -- withholds, and `withheld` is that VAT (schema version 13, spec 163).
+-- `gain` is what the net has beyond `other`, and `loss` what `other` has
+-- beyond the net: what a supplier return in another currency made or lost by
+-- the rate (schema version 34).
 DEFINE FIELD OVERWRITE lines.*.amount ON posting_profile TYPE string
-    ASSERT $value IN ['gross', 'net', 'vat', 'other', 'remainder', 'owed', 'withheld', 'fee'];
+    ASSERT $value IN ['gross', 'net', 'vat', 'other', 'remainder', 'owed', 'withheld', 'fee', 'gain', 'loss'];
 -- `*` is the document's own account (spec 113): an expense category's, or
 -- the bank an expense was paid from; `**` its other own account (spec 114):
 -- an asset category's accumulated depreciation.
@@ -411,9 +414,11 @@ DEFINE EVENT OVERWRITE posting_profile_balances ON TABLE posting_profile
         -- `owed` counts as `gross`: it is the gross less what was withheld.
         -- `withheld` counts as nothing, so its own line does not have to be
         -- matched by another. The amounts still have to add up when posted.
+        -- `gain` and `loss` are the remainder above nought and below it, one
+        -- at a time: `gain` counts as the remainder, `loss` as nothing.
         LET $vat = ['gross', 'owed', 'vat'];
         LET $other = ['gross', 'owed', 'net', 'other'];
-        LET $remainder = ['gross', 'owed', 'net', 'remainder'];
+        LET $remainder = ['gross', 'owed', 'net', 'remainder', 'gain'];
         LET $debits = $after.lines[WHERE side = 'debit'];
         LET $credits = $after.lines[WHERE side = 'credit'];
         IF array::len($debits[WHERE amount IN $vat]) != array::len($credits[WHERE amount IN $vat])
