@@ -258,7 +258,12 @@ async fn checked(ctx: &Ctx, input: &crate::published::BroughtInvoice) -> Result<
     let handle = ctx.handle();
     let customer = match input.partner.as_deref() {
         Some(partner) => Some(customer_named(handle, partner).await?),
-        None => None,
+        None => {
+            if let Some(kind) = input.partner_kind.as_deref() {
+                customer_kind(Some(kind))?;
+            }
+            None
+        }
     };
     let base = base_of(ctx).await?;
     let currency = currency_named(handle, Some(&input.currency), &base).await?;
@@ -291,21 +296,28 @@ pub async fn check_brought(ctx: &Ctx, input: &crate::published::BroughtInvoice) 
 
 /// One number is one invoice of one company, cancelled ones included: what
 /// the `invoice_number` index holds, said by name before the write meets it.
+/// A row written before the company field stores no company and reads as the
+/// first one, so that company also asks about a stored `NONE`.
 async fn number_is_free(handle: &Handle, number: &str) -> Result<()> {
     let company = company::write_company(handle, None)?;
-    let (open, companies) = company::bound(handle);
+    let (open, allowed) = company::bound(handle);
+    let filter = if company == xlarge_platform::identity::DEFAULT_COMPANY {
+        "company IN [type::record('company', $company), NONE]"
+    } else {
+        "company = type::record('company', $company)"
+    };
     let found: Vec<String> = handle
         .company_read()
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM invoice
-             WHERE company = type::record('company', $company) AND number = $number{READ_AND}
+             WHERE {filter} AND number = $number{READ_AND}
              LIMIT 1"
         ))
         .bind(("company", company))
         .bind(("number", number.to_string()))
         .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
+        .bind(("xl_companies", allowed))
         .await
         .map_err(AppError::from)?
         .take(0)

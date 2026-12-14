@@ -701,3 +701,196 @@ async fn the_dry_run_adds_the_lines_up_as_the_write_does() -> Result<()> {
     refused(&preview, "invoice_2", code, "total");
     Ok(())
 }
+
+#[tokio::test]
+async fn the_dry_run_refuses_an_invoice_to_a_supplier_the_load_would_create() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let supply = [one_hundred("invoice_1", "INV/2024/0001", "2024-06-01")
+        .replace("partner_acme", "partner_bolt")];
+    let body = load_of(&world, &owner, &supply, "40").await?;
+    let preview = world
+        .registry
+        .call(&owner, "odoo.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "partners", "partner_bolt")["outcome"],
+        "would create"
+    );
+    refused(&preview, "invoice_1", "invoice.not_a_customer", "partner");
+    let report = world.registry.call(&owner, "odoo.commit", body).await?;
+    assert_eq!(
+        row(&report, "partners", "partner_bolt")["outcome"],
+        "created"
+    );
+    let invoice = row(&report, "invoices", "invoice_1");
+    assert_eq!(invoice["outcome"], "refused", "{report}");
+    assert_eq!(invoice["code"], "invoice.not_a_customer", "{report}");
+    assert_eq!(invoice["field"], "partner", "{report}");
+    assert_eq!(count(&world.handle, "invoice").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_both_partner_the_load_would_create_stays_accepted() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let partners = "\
+External ID,Name,Tax ID,Email,Phone,Street,City,Customer,Supplier,Related Company/External ID
+partner_both,Both,,,,,,yes,yes,
+";
+    let partners = world
+        .hold(
+            &owner,
+            "partners-both.csv",
+            partners.as_bytes().to_vec(),
+            "text/csv",
+        )
+        .await?;
+    let products = world.attach(&owner, "products.csv").await?;
+    let row_text = one_hundred("invoice_1", "INV/2024/0001", "2024-06-01")
+        .replace("partner_acme", "partner_both");
+    let invoices = format!("{HEADING}\n{row_text}\n");
+    let invoices = world
+        .hold(
+            &owner,
+            "invoices-both.csv",
+            invoices.into_bytes(),
+            "text/csv",
+        )
+        .await?;
+    let body = json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "products", "file": products},
+            {"role": "invoices", "file": invoices},
+        ]
+    });
+    let preview = world
+        .registry
+        .call(&owner, "odoo.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_1")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let report = world.registry.call(&owner, "odoo.commit", body).await?;
+    assert_eq!(
+        row(&report, "partners", "partner_both")["outcome"],
+        "created",
+        "{report}"
+    );
+    assert_eq!(
+        row(&report, "invoices", "invoice_1")["outcome"],
+        "created",
+        "{report}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_existing_partner_keeps_its_stored_kind_when_the_file_changes_it() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let partners = world.attach(&owner, "partners.csv").await?;
+    let products = world.attach(&owner, "products.csv").await?;
+    let first = json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "products", "file": products},
+        ]
+    });
+    world
+        .registry
+        .call(&owner, "odoo.preview", first.clone())
+        .await?;
+    let report = world.registry.call(&owner, "odoo.commit", first).await?;
+    assert_eq!(
+        row(&report, "partners", "partner_acme")["outcome"],
+        "created"
+    );
+    assert_eq!(
+        row(&report, "partners", "partner_bolt")["outcome"],
+        "created"
+    );
+
+    let changed = std::fs::read_to_string(fixture("partners.csv"))
+        .expect("partners")
+        .replace(
+            "partner_acme,Acme,1234567890,,,,,yes,no,",
+            "partner_acme,Acme,1234567890,,,,,no,yes,",
+        )
+        .replace(
+            "partner_bolt,Bolt,10000000146,,,,,no,yes,",
+            "partner_bolt,Bolt,10000000146,,,,,yes,no,",
+        );
+    let partners = world
+        .hold(
+            &owner,
+            "partners-changed.csv",
+            changed.into_bytes(),
+            "text/csv",
+        )
+        .await?;
+    let invoices = [
+        one_hundred("invoice_1", "INV/2024/0001", "2024-06-01"),
+        one_hundred("invoice_2", "INV/2024/0002", "2024-06-02")
+            .replace("partner_acme", "partner_bolt"),
+    ];
+    let invoices = format!("{HEADING}\n{}\n", invoices.join("\n"));
+    let invoices = world
+        .hold(
+            &owner,
+            "invoices-changed.csv",
+            invoices.into_bytes(),
+            "text/csv",
+        )
+        .await?;
+    let body = json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "invoices", "file": invoices},
+        ]
+    });
+    let preview = world
+        .registry
+        .call(&owner, "odoo.preview", body.clone())
+        .await?;
+    for id in ["partner_acme", "partner_bolt"] {
+        assert_eq!(
+            row(&preview, "partners", id)["outcome"],
+            "would refuse",
+            "{preview}"
+        );
+        assert_eq!(row(&preview, "partners", id)["code"], "odoo.disagrees");
+    }
+    assert_eq!(
+        row(&preview, "invoices", "invoice_1")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let refused_row = row(&preview, "invoices", "invoice_2");
+    assert_eq!(refused_row["outcome"], "would refuse", "{preview}");
+    assert_eq!(refused_row["code"], "invoice.not_a_customer", "{preview}");
+    assert_eq!(refused_row["field"], "partner", "{preview}");
+
+    let report = world.registry.call(&owner, "odoo.commit", body).await?;
+    for id in ["partner_acme", "partner_bolt"] {
+        assert_eq!(
+            row(&report, "partners", id)["outcome"],
+            "refused",
+            "{report}"
+        );
+    }
+    assert_eq!(
+        row(&report, "invoices", "invoice_1")["outcome"],
+        "created",
+        "{report}"
+    );
+    let refused_row = row(&report, "invoices", "invoice_2");
+    assert_eq!(refused_row["outcome"], "refused", "{report}");
+    assert_eq!(refused_row["code"], "invoice.not_a_customer", "{report}");
+    assert_eq!(refused_row["field"], "partner", "{report}");
+    Ok(())
+}

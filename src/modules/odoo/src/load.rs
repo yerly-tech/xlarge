@@ -531,10 +531,20 @@ async fn plan_loaded(ctx: &Ctx, loaded: &[Held], strict: bool) -> Result<Vec<Pla
         }
     }
     let mut partners = BTreeSet::new();
+    let mut planned_partners: BTreeMap<String, Option<String>> = BTreeMap::new();
     if let Some(part) = masters.get("partners") {
         for row in &part.rows {
             if row.outcome == plan::CREATE || row.outcome == plan::LEAVE {
                 partners.insert(row.external_id.clone());
+                let kind = if row.outcome == plan::CREATE {
+                    part.partners
+                        .iter()
+                        .find(|draft| draft.external_id == row.external_id)
+                        .map(|draft| draft.kind.clone())
+                } else {
+                    None
+                };
+                planned_partners.insert(row.external_id.clone(), kind);
             }
         }
     }
@@ -549,7 +559,7 @@ async fn plan_loaded(ctx: &Ctx, loaded: &[Held], strict: bool) -> Result<Vec<Pla
         let base = xlarge_platform::tenant::get_by_handle(ctx)
             .await?
             .base_currency;
-        match crate::invoices::plan(ctx, table, &held.name, &partners, &skus, &base).await {
+        match crate::invoices::plan(ctx, table, &held.name, &planned_partners, &skus, &base).await {
             Ok(part) => {
                 masters.insert("invoices".to_string(), part);
             }
@@ -821,7 +831,7 @@ async fn apply_invoices(ctx: &Ctx, part: plan::Part) -> Result<Vec<Row>> {
                 out.push(settled(ctx, row).await?);
                 continue;
             };
-            match bring_invoice(ctx, draft.brought(Some(partner))).await {
+            match bring_invoice(ctx, draft.brought(Some(partner), None)).await {
                 Ok(id) => link(ctx, "invoice", &external_id, &id, &fingerprint).await?,
                 Err(err) => refuse_row(&mut row, err),
             }

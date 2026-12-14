@@ -26,7 +26,7 @@ pub async fn plan(
     ctx: &Ctx,
     table: &Table,
     file: &str,
-    partners: &BTreeSet<String>,
+    partners: &BTreeMap<String, Option<String>>,
     skus: &BTreeMap<String, String>,
     base: &str,
 ) -> Result<Part> {
@@ -241,7 +241,7 @@ async fn finish(
     ctx: &Ctx,
     file: &str,
     doc: Doc,
-    partners: &BTreeSet<String>,
+    partners: &BTreeMap<String, Option<String>>,
     skus: &BTreeMap<String, String>,
     base: &str,
     part: &mut Part,
@@ -476,10 +476,16 @@ async fn finish(
                 refuse_invoice(part, file, &doc, "number", "odoo.number_twice");
                 return Ok(());
             }
-            // The write's own check, so nothing is counted here that it would
-            // refuse. A partner this load would create has no id yet.
+            // The same check the write makes, so nothing is counted here that
+            // it would refuse. A partner this load would create has no id yet;
+            // the kind it would be given lets the same check refuse a supplier.
             let partner = plan::linked(handle, "partner", &draft.partner).await?;
-            if let Err(err) = check_brought(ctx, &draft.brought(partner)).await {
+            let partner_kind = if partner.is_none() {
+                partners.get(&draft.partner).cloned().flatten()
+            } else {
+                None
+            };
+            if let Err(err) = check_brought(ctx, &draft.brought(partner, partner_kind)).await {
                 if err.status >= 500 {
                     return Err(err);
                 }
@@ -515,9 +521,10 @@ async fn finish(
 impl InvoiceDraft {
     /// The invoice as the invoice module takes it. The dry run checks this and
     /// the commit writes it.
-    pub fn brought(&self, partner: Option<String>) -> BroughtInvoice {
+    pub fn brought(&self, partner: Option<String>, partner_kind: Option<String>) -> BroughtInvoice {
         BroughtInvoice {
             partner,
+            partner_kind,
             number: self.number.clone(),
             currency: self.currency.clone(),
             written_on: self.written_on.clone(),
@@ -616,8 +623,12 @@ async fn resolve_product(
     Ok(Resolved::Free("Line".to_string()))
 }
 
-async fn partner_ready(handle: &Handle, known: &BTreeSet<String>, id: &str) -> Result<bool> {
-    if known.contains(id) {
+async fn partner_ready(
+    handle: &Handle,
+    known: &BTreeMap<String, Option<String>>,
+    id: &str,
+) -> Result<bool> {
+    if known.contains_key(id) {
         return Ok(true);
     }
     Ok(plan::linked(handle, "partner", id).await?.is_some())
