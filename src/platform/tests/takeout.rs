@@ -123,6 +123,54 @@ async fn a_takeout_is_asked_once_a_day_made_once_and_kept_seven_days() -> Result
     Ok(())
 }
 
+/// A worker whose lease ran out may not remove or replace what the worker
+/// that took the takeout over finished.
+#[tokio::test]
+async fn a_worker_whose_lease_ran_out_leaves_the_finished_takeout_alone() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(at("2026-10-13T09:00:00Z"));
+    let store = Store::in_memory();
+    a_workspace(&db, "acme").await?;
+    let platform = db.platform().await?;
+    let now = db.clock().now();
+    let asked = takeout::ask(&platform, "acme", "u1", "2026-10-13", now).await?;
+
+    // The first worker takes it, and its lease runs out while it is writing.
+    let first = takeout::claim(&platform, now).await?.expect("one to make");
+    let later = db.clone().with_clock(at("2026-10-13T12:00:00Z"));
+    // A second worker takes it over and finishes it.
+    let second = takeout::claim(&platform, later.clock().now())
+        .await?
+        .expect("a lease run out");
+    assert_eq!(second.id, first.id);
+    let made = takeout::make(&later, &store, &second).await?;
+    assert_eq!(made.state, "ready");
+    let key = takeout::key_of(&made.tenant, &made.id);
+    let finished = store.get(&key).await?;
+
+    // The first worker write then fails, after its lease has gone. A path
+    // that is a folder makes writing the part fail.
+    let part =
+        std::env::temp_dir().join(format!("xlarge-takeout-{}-{}.part", first.tenant, first.id));
+    std::fs::create_dir_all(&part).expect("a part path that cannot be written");
+    let after = db.clone().with_clock(at("2026-10-13T13:00:00Z"));
+    let stale = takeout::make(&after, &store, &first).await?;
+    let _ = std::fs::remove_dir(&part);
+
+    assert_eq!(stale.state, "ready", "the stale worker answer");
+    assert_eq!(
+        takeout::one(&platform, "acme", &asked.id).await?.state,
+        "ready",
+        "the stale worker marked its replacement takeout failed"
+    );
+    assert!(
+        store.get(&key).await? == finished,
+        "the stale worker removed or replaced the file its replacement finished"
+    );
+    Ok(())
+}
+
 /// Eight asks for one workspace at once, each with a session of its own and a
 /// pause between the checks and the row: one takeout after every round with
 /// the unique index, and more than one in some round without it.

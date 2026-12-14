@@ -13,7 +13,7 @@ use xlarge_platform::error::{AppError, Result};
 pub use crate::down::issue_down_payment;
 pub use crate::intercompany::{Bills, Mirror, MirrorLine};
 pub use crate::model::{Invoice, PaymentInstallment, PaymentSchedule};
-pub use crate::purchases::{Bought, Purchases};
+pub use crate::purchases::{Bought, Purchases, SentBack};
 pub use crate::terms::PaymentTerm;
 
 /// What a counter receipt prints of the workspace (spec 020, spec 088): the
@@ -49,6 +49,16 @@ pub async fn despatch_letters(handle: &Handle) -> Result<String> {
 /// A customer's issued invoices, newest first.
 pub async fn issued_for_customer(handle: &Handle, partner: &str) -> Result<Vec<Invoice>> {
     crate::invoices::for_customer(handle, partner).await
+}
+
+/// Whether `partner` already has an issued sale invoice for `sales_order`,
+/// looked up directly by order however many invoices came after it.
+pub async fn has_issued_for_order(
+    handle: &Handle,
+    partner: &str,
+    sales_order: &str,
+) -> Result<bool> {
+    crate::invoices::has_issued_for_order(handle, partner, sales_order).await
 }
 
 /// Goods going back to the supplier they were bought from (spec 025).

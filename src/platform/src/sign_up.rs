@@ -1,7 +1,7 @@
 //! Who signed up for the hosted service, and the limits on it (spec 084).
 //!
 //! A workspace made by sign-up leaves one row here, in the platform's
-//! database: its key, the company's domain, the version of the terms and the
+//! database: its key, the tax number, email domain, the version of the terms and the
 //! privacy notice its owner accepted, when, and a pseudonym of the address
 //! that signed up — never the address, which lives in the workspace as its
 //! owner's account. The pseudonym is keyed with a secret of this database's
@@ -45,6 +45,10 @@ pub struct Asked {
     pub email: String,
     /// The company's domain, the part of the address after `@`.
     pub domain: String,
+    /// Validated number, with the original spelling for foreign VAT numbers.
+    pub tax_number: String,
+    pub free_mail: bool,
+    pub plans: bool,
     /// The version of the terms and the privacy notice accepted.
     pub terms: String,
 }
@@ -80,7 +84,7 @@ macro_rules! checks {
                  WHERE address = $address AND tenant NOTINSIDE $gone) > 0 {
              THROW '{\"code\":\"sign_up.address_taken\",\"field\":\"email\"}';
          };
-         IF array::len(SELECT VALUE id FROM sign_up
+         IF !$free_mail AND array::len(SELECT VALUE id FROM sign_up
                  WHERE domain = $domain AND tenant NOTINSIDE $gone) >= $per_domain {
              THROW string::concat('{\"code\":\"sign_up.domain_full\",\"field\":\"email\",',
                  '\"params\":{\"most\":\"', <string>$per_domain, '\"}}');
@@ -89,12 +93,14 @@ macro_rules! checks {
                  WHERE at > <datetime>$now - 1d) >= $per_day {
              THROW '{\"code\":\"sign_up.day_full\"}';
          };
+         LET $trial = $plans AND array::len(SELECT VALUE id FROM business_trial
+             WHERE tax_key = $tax_key OR (!$free_mail AND domain = $domain) LIMIT 1) = 0;
         "
     };
 }
 
 /// Whether a sign-up could be made now: the checks, writing nothing.
-const CHECK: &str = concat!(checks!(), "RETURN true;");
+const CHECK: &str = concat!(checks!(), "RETURN $trial;");
 
 /// The server's turn, which every reservation takes first.
 macro_rules! take_turn {
@@ -111,28 +117,39 @@ pub const RESERVE: &str = concat!(
     take_turn!(),
     checks!(),
     "CREATE sign_up SET tenant = $tenant, address = $address, domain = $domain,
-         terms = $terms, at = <datetime>$now;
-     RETURN true;"
+         terms = $terms, at = <datetime>$now, tax_number = $tax_number;
+     IF $trial {
+         CREATE type::record('business_trial', $tenant) SET tax_key = $tax_key,
+             domain = IF $free_mail { NONE } ELSE { $domain };
+     };
+     RETURN $trial;"
 );
 
 /// Whether this sign-up could be made now, before a code is sent: the same
 /// checks the reservation makes, so a person hears "taken" before they wait
-/// for a mail.
-pub async fn could(db: &Db, asked: &Asked, limits: Limits) -> Result<()> {
+/// for a mail. A successful result says whether the trial is available.
+pub async fn could(db: &Db, asked: &Asked, limits: Limits) -> Result<bool> {
     run(db, CHECK, asked, limits).await
 }
 
 /// Take the new workspace's place: the row written, in one transaction with
 /// the checks, before the workspace is made. `release` gives it back when the
-/// making fails.
-pub async fn reserve(db: &Db, asked: &Asked, limits: Limits) -> Result<()> {
+/// making fails. Returns whether this reservation claimed a trial.
+pub async fn reserve(db: &Db, asked: &Asked, limits: Limits) -> Result<bool> {
     run(db, RESERVE, asked, limits).await
 }
 
 /// Run one of the bodies above with a sign-up's values.
-async fn run(db: &Db, body: &str, asked: &Asked, limits: Limits) -> Result<()> {
+async fn run(db: &Db, body: &str, asked: &Asked, limits: Limits) -> Result<bool> {
     let platform = db.platform().await?;
-    let address = pseudonym(&platform, &asked.email).await?;
+    let secret = server_secret(&platform).await?;
+    let address = pseudonym(&secret, &asked.email);
+    let normalized: String = asked
+        .tax_number
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '.'))
+        .collect();
+    let tax_key = pseudonym(&secret, &format!("tax:{normalized}"));
     let now: DateTime<Utc> = db.clock().now();
     platform
         .guarded(body)
@@ -140,24 +157,26 @@ async fn run(db: &Db, body: &str, asked: &Asked, limits: Limits) -> Result<()> {
         .bind("address", address)
         .bind("domain", asked.domain.trim().to_lowercase())
         .bind("terms", &asked.terms)
+        .bind("free_mail", asked.free_mail)
+        .bind("plans", asked.plans)
+        .bind("tax_number", &asked.tax_number)
+        .bind("tax_key", tax_key)
         .bind("now", now)
         .bind("per_day", limits.per_day)
         .bind("per_domain", limits.per_domain)
         .run()
-        .await?;
-    Ok(())
+        .await?
+        .answer::<Option<bool>>()?
+        .ok_or_else(|| AppError::internal("db.unreachable"))
 }
 
 /// Give a place back: the workspace could not be made.
 pub async fn release(db: &Db, tenant: &str) -> Result<()> {
     db.platform()
         .await?
-        .conn()
-        .query("DELETE sign_up WHERE tenant = $tenant")
-        .bind(("tenant", tenant.to_string()))
-        .await
-        .and_then(|response| response.check())
-        .map_err(AppError::from)?;
+        .guarded("DELETE sign_up WHERE tenant = $tenant; DELETE type::record('business_trial', $tenant);")
+        .bind("tenant", tenant)
+        .run().await?;
     Ok(())
 }
 
@@ -244,12 +263,10 @@ pub async fn sweep(db: &Db) -> Result<()> {
     Ok(())
 }
 
-/// An address as this database keeps it: keyed with its own secret, made the
-/// first time one is needed.
-async fn pseudonym(platform: &Handle, email: &str) -> Result<String> {
-    let secret = server_secret(platform).await?;
-    let keyed = [secret.as_str(), "\n", email.trim().to_lowercase().as_str()].concat();
-    Ok(["a_", &crate::identity::digest_of(&keyed)[..32]].concat())
+/// Keyed comparison for an address or a normalized tax number.
+fn pseudonym(secret: &str, value: &str) -> String {
+    let keyed = [secret, "\n", value.trim().to_lowercase().as_str()].concat();
+    ["a_", &crate::identity::digest_of(&keyed)[..32]].concat()
 }
 
 /// The server's key for those pseudonyms, made the first time it is asked for.

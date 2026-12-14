@@ -140,6 +140,10 @@ async fn a_filter_is_one_persons_until_a_manager_shares_it() -> Result<()> {
         .filter_map(|row| row["name"].as_str())
         .collect();
     assert_eq!(names, ["Everyone"]);
+    assert_eq!(listed["filters"][0]["mine"], false);
+
+    let as_manager = filters::list(&manager, "crm.leads").await.expect("list");
+    assert_eq!(as_manager["filters"][0]["mine"], true);
 
     let mut registry = Registry::new();
     registry

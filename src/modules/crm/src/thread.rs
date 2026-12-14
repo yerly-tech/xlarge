@@ -720,8 +720,8 @@ fn whatsapp_link(phone: Option<&str>) -> Option<String> {
 /// the ear ring that fills a screen keeps the whole object. `show` answers
 /// the same, with the rows and what the open card follows.
 async fn sighting(ctx: &Ctx, asked: &Asked) -> Result<(Option<ThreadRow>, serde_json::Value)> {
-    let channel = whatsapp::connection(ctx.handle()).await?.is_some();
     let Some(thread) = locate(ctx.handle(), asked, false).await? else {
+        let channel = whatsapp::connection(ctx.handle()).await?.is_some();
         let phone = card_phone(ctx.handle(), asked).await?;
         let link = whatsapp_link(phone.as_deref());
         return Ok((
@@ -743,6 +743,9 @@ async fn sighting(ctx: &Ctx, asked: &Asked) -> Result<(Option<ThreadRow>, serde_
             }),
         ));
     };
+    let channel = whatsapp::connection_in(ctx.handle(), &thread.company_ref)
+        .await?
+        .is_some();
     let (open, until) = window(ctx, &thread.id).await?;
     let left = until
         .as_deref()

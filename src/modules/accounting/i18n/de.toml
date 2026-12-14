@@ -132,6 +132,8 @@
 "accounting.amount.owed" = "Geschuldet"
 "accounting.amount.withheld" = "Einbehalten"
 "accounting.amount.remainder" = "Rest des Netto"
+"accounting.amount.gain" = "Kursgewinn"
+"accounting.amount.loss" = "Kursverlust"
 "accounting.amount.other" = "Weiterer Teil"
 "accounting.profile.sale.home" = "Rechnung, Inland"
 "accounting.profile.sale.abroad" = "Rechnung, Ausland"

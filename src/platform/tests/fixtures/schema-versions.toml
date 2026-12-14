@@ -7,8 +7,8 @@
 
 [[module]]
 key = "accounting"
-schema_version = 33
-schema_sha256 = "6a3ac56f69541b0747ba27087b0cd9c3df75b53b0d983d6fee1f76ae9b335092"
+schema_version = 34
+schema_sha256 = "bd54c1766974776da0187e0360b0f0acfd151bdef1880040e7db6de8444b47f6"
 extends_sha256 = "d33969d828d373e43846a5e447071a6ab3b1859bd5026c08cabfc0aaae3b6682"
 
 [[module]]
@@ -169,8 +169,8 @@ extends_sha256 = "91e0b46503eff99a790bed631ee6a61a55ccf3fbbed14c3e7d1e3c2d9aac4a
 
 [[module]]
 key = "invoice"
-schema_version = 29
-schema_sha256 = "7a0e7fe88daf6c6180d42dd713b2270ca35f79365c9956acb0972604c33efad9"
+schema_version = 30
+schema_sha256 = "ce104ed2ffd74d3872f2cb8c720e2c4edefab326effa209e8fc2bd6c9ba0dcdb"
 extends_sha256 = "4c83e7343596ba5547c1e14f2b505504592c991a05c3d89b1d3d1e3aa83c0322"
 
 [[module]]
@@ -271,8 +271,8 @@ extends_sha256 = "2f9e84fa8f2c3932a300196bc437678cd10b1de8915458e61832bb059a0a5a
 
 [[module]]
 key = "purchase"
-schema_version = 24
-schema_sha256 = "1c2beeba3b23b34d3fc57116b6d554c9529707c62e74a9210d885f38e3576fa6"
+schema_version = 27
+schema_sha256 = "6a6b1b854016c9a64f9687a620162fa818d477d321cc81fd76af79c97a3349e3"
 extends_sha256 = "a27db16a1371e4834680efdf80b813c66132fb1afbe0fef652dcb0dea7c6f236"
 
 [[module]]
