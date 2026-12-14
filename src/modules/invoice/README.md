@@ -148,9 +148,10 @@ name it (spec 020).
   nought), its cost and its margin, and what was bought: the quantity, the
   purchase total and the average purchase price, in whole kuruş. The cost is
   the unit cost sales asks for, times the quantity. Purchases are read through
-  the port invoice owns; purchase answers from its receipts and returns. No
-  cost, and no purchase port, is unknown, never zero. A price note moves what
-  was sold and not the quantity. A bought quantity of zero has no average.
+  the port invoice owns; purchase answers from its receipts and returns. The
+  ledger asks the same port what a return to a supplier took off the stock.
+  No cost, and no purchase port, is unknown, never zero. A price note moves
+  what was sold and not the quantity. A bought quantity of zero has no average.
 - **Returns** (`invoice_return`, `invoice_return_line`): goods a customer
   returned against an issued invoice, with the document that carries them —
   the customer's own return invoice, its number recorded once per customer, or

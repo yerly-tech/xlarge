@@ -10,7 +10,7 @@ use xlarge_module_invoice::invoices;
 use xlarge_module_invoice::letters::{self, LetterDraft};
 use xlarge_module_invoice::margins::{self, MarginQuery};
 use xlarge_module_invoice::model::{Invoice, Issuing, NewInvoice, NewLine};
-use xlarge_module_invoice::purchases::{self, Bought, Purchases};
+use xlarge_module_invoice::purchases::{self, Bought, Purchases, SentBack};
 use xlarge_module_products::model::NewRecord;
 use xlarge_module_sales::cost::{self, UnitCost};
 use xlarge_platform::clock::Clock;
@@ -278,6 +278,13 @@ impl Purchases for DayPurchases {
                 Ok(vec![])
             }
         })
+    }
+
+    fn sent_back<'a>(
+        &'a self,
+        _handle: &'a Handle,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<SentBack>>> + Send + 'a>> {
+        Box::pin(async { Ok(vec![]) })
     }
 }
 

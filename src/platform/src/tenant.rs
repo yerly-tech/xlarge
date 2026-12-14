@@ -107,6 +107,8 @@ pub struct Tenant {
     /// chooses. Absent on a record written before the field existed.
     #[serde(default)]
     pub country: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub demo_pending: Option<bool>,
     pub version: i64,
 }
 
@@ -136,11 +138,13 @@ pub struct NewTenant {
     pub state: Option<State>,
 }
 
-const FIELDS: &str = "key, name, state, timezone, base_currency, country, version";
+const FIELDS: &str = "key, name, state, timezone, base_currency, country, demo_pending, version";
 
 /// Bring the platform database up to date. Idempotent, like a module's schema.
 pub async fn migrate(db: &Db) -> Result<bool> {
     let handle = db.platform().await?;
+    // Version 22 separates demo preparation from the visitor clock.
+    // Version 21 remembers tax numbers and trial claims for hosted sign-up.
     // Version 20 keeps when this server saw a custom domain's proof (spec 179).
     // A host from before has none, and is no site until it is proved. The
     // statements add the field and the rule; nothing stored is changed.
@@ -184,8 +188,57 @@ pub async fn migrate(db: &Db) -> Result<bool> {
     // database that has been running since last week to take the new
     // statements; the statements themselves are written so that applying them
     // twice changes nothing.
-    // Version 21 remembers tax numbers and trial claims for hosted sign-up.
-    crate::schema::apply(&handle, "platform", 21, SCHEMA).await
+    crate::schema::apply(&handle, "platform", 22, SCHEMA).await
+}
+
+/// Reserve a fresh demo slot before any of its slow work begins. Unlike
+/// ordinary provisioning, this must never return an existing workspace.
+pub async fn reserve_demo(db: &Db, key: &TenantId, name: String) -> Result<()> {
+    if !key.as_str().starts_with("demo_") {
+        return Err(AppError::new("tenant.name_reserved"));
+    }
+    db.platform()
+        .await?
+        .conn()
+        .query(
+            "CREATE type::record('tenant', $key) SET key = $key, name = $name,
+             state = 'trial', demo_pending = true",
+        )
+        .bind(("key", key.as_str().to_owned()))
+        .bind(("name", name))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// Publish a prepared demo exactly once. Both the initial clock and any
+/// later extension count from this handoff, even after the server restarts.
+pub async fn start_demo(
+    db: &Db,
+    key: &TenantId,
+    at: chrono::DateTime<chrono::Utc>,
+    ends: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
+    let mut response = db
+        .platform()
+        .await?
+        .conn()
+        .query(
+            "UPDATE type::record('tenant', $key)
+             SET demo_pending = NONE, demo_started_at = type::datetime($at),
+                 expires_at = type::datetime($ends), version += 1
+             WHERE state = 'trial' AND demo_pending = true RETURN key",
+        )
+        .bind(("key", key.as_str().to_owned()))
+        .bind(("at", at.to_rfc3339()))
+        .bind(("ends", ends.to_rfc3339()))
+        .await
+        .map_err(AppError::from)?;
+    let updated: Option<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    updated.ok_or_else(|| AppError::conflict("tenant.stale"))?;
+    Ok(())
 }
 
 /// Give a workspace a last day. After it, the sweep on a server that serves
@@ -223,22 +276,21 @@ pub async fn expired(db: &Db, now: chrono::DateTime<chrono::Utc>) -> Result<Vec<
     response.take(0).map_err(AppError::from)
 }
 
-/// The keys of the sandboxes open now: workspaces with a last day, not yet
-/// removed. What a demo's addresses are taken by (spec 011).
+/// Addresses held by live visitors and in-progress or ready demo workspaces.
 pub async fn sandboxes(db: &Db) -> Result<Vec<String>> {
     let platform = db.platform().await?;
     let mut response = platform
         .conn()
         .query(
             "SELECT VALUE key FROM tenant
-             WHERE expires_at != NONE AND state IN ['trial', 'active']",
+             WHERE (expires_at != NONE OR demo_pending = true) AND state IN ['trial', 'active']",
         )
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
-/// When a workspace was made and when its last day is, for a sandbox's clock.
+/// The visitor's start and end, falling back to creation for older sandboxes.
 pub async fn lifetime_of(
     db: &Db,
     key: &str,
@@ -252,7 +304,7 @@ pub async fn lifetime_of(
     let mut response = platform
         .conn()
         .query(
-            "SELECT created_at, expires_at FROM type::record('tenant', $key)
+            "SELECT (demo_started_at ?? created_at) AS created_at, expires_at FROM type::record('tenant', $key)
              WHERE state IN ['trial', 'active']",
         )
         .bind(("key", key.to_string()))
@@ -265,21 +317,30 @@ pub async fn lifetime_of(
 /// Give a removed sandbox's key back (spec 011). A deleted workspace keeps
 /// its record so its key is never handed to somebody else — right for a
 /// business, and wrong for a demo whose few addresses are known in advance
-/// and taken in turn. Only a record that had a last day and is removed goes:
+/// and taken in turn. Only a removed sandbox or discarded preparation goes:
 /// a business's deleted workspace is never touched here.
 pub async fn release_sandbox(db: &Db, key: &str) -> Result<()> {
     let platform = db.platform().await?;
+    // The grants live outside the workspace database. A new visitor must
+    // never inherit the last one's choices when this address is reused.
+    // Older versions could already have removed a demo's tenant record
+    // without deleting its grants. Clear those only on a vacant demo key.
     platform
-        .conn()
-        .query(
-            "DELETE type::record('tenant', $key)
-             WHERE expires_at != NONE AND state = 'deleted'",
+        .guarded(
+            "LET $gone = (DELETE tenant WHERE id = type::record('tenant', $key)
+                 AND (expires_at != NONE OR demo_pending = true) AND state = 'deleted'
+                 RETURN BEFORE);
+             IF array::len($gone) > 0 OR
+                 ($demo AND record::exists(type::record('tenant', $key)) = false) {
+                 DELETE entitlement WHERE tenant = $key;
+                 DELETE type::record('entitlement_turn', $key);
+                 DELETE type::record('workspace_plan', $key);
+             };",
         )
-        .bind(("key", key.to_string()))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+        .bind("key", key)
+        .bind("demo", key.starts_with("demo_"))
+        .run()
+        .await?;
     Ok(())
 }
 

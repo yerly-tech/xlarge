@@ -13,7 +13,7 @@ use xlarge_platform::error::{AppError, Result};
 pub use crate::down::issue_down_payment;
 pub use crate::intercompany::{Bills, Mirror, MirrorLine};
 pub use crate::model::{Invoice, PaymentInstallment, PaymentSchedule};
-pub use crate::purchases::{Bought, Purchases};
+pub use crate::purchases::{Bought, Purchases, SentBack};
 pub use crate::terms::PaymentTerm;
 
 /// What a counter receipt prints of the workspace (spec 020, spec 088): the

@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_module_invoice::published::ToPost;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -237,14 +238,20 @@ fn defaults() -> Vec<(&'static str, Vec<DefaultLine>)> {
                 ("credit", "withheld", "", false),
             ],
         ),
-        // Our IADE to a supplier: we issue it, so its VAT is calculated.
+        // Our IADE to a supplier: we issue it, so its VAT is calculated. 153
+        // gives up what the goods took off the stock (`other`), at the rate
+        // they came in at; the IADE is at the rate of its own day, and what
+        // lies between the two is realised here: a gain on 646, a loss on
+        // 656. In the workspace's own currency there is neither.
         (
             "return.supplier",
             vec![
                 ("debit", "owed", "320", true),
                 ("debit", "withheld", "", false),
-                ("credit", "net", "153", false),
+                ("credit", "other", "153", false),
                 ("credit", "vat", "391", false),
+                ("credit", "gain", RATE_GAIN, false),
+                ("debit", "loss", RATE_LOSS, false),
             ],
         ),
         // Goods delivered leave the shelf at the average of their moment:
@@ -547,6 +554,11 @@ fn defaults() -> Vec<(&'static str, Vec<DefaultLine>)> {
     ]
 }
 
+/// Where a supplier return's rate gain and loss go until the owner says
+/// otherwise.
+const RATE_GAIN: &str = "646";
+const RATE_LOSS: &str = "656";
+
 /// What a profile line names to post to the document's own account (spec
 /// 113): an expense's category's, or the bank it was paid from.
 pub const OWN_ACCOUNT: &str = "*";
@@ -557,7 +569,7 @@ pub const OWN_CONTRA: &str = "**";
 
 /// Every document the ledger posts: what invoice issued, was paid and came
 /// back, and what goods cost and were worth as they moved (spec 079).
-pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<xlarge_module_invoice::published::ToPost>> {
+pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<ToPost>> {
     let mut documents =
         xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
     documents.extend(crate::intake::to_post(ctx).await?);
@@ -596,6 +608,7 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
     // owner named on the partner line, and gains the withheld line with no
     // account. A profile that already has that line is left as it is.
     ensure_withholding_lines(handle).await?;
+    ensure_return_rate_lines(handle).await?;
     Ok(added)
 }
 
@@ -652,20 +665,60 @@ async fn ensure_withholding_lines(handle: &Handle) -> Result<()> {
             "account": "",
             "partner": false,
         }));
-        handle
-            .guarded(format!(
-                "LET $changed = (UPDATE type::record('posting_profile', $key) SET
-                     lines = $lines, version = version + 1
-                 WHERE version = $version RETURN VALUE id);
-                 IF array::len($changed) = 0 {{ THROW '{MOVED}' }};"
-            ))
-            .bind("key", key.to_string())
-            .bind("lines", lines)
-            .bind("version", found.version)
-            .run()
-            .await?;
+        rewrite_lines(handle, &found, lines).await?;
     }
     Ok(())
+}
+
+/// Where the supplier return still credits its stock account with the IADE's
+/// whole net, name that amount `other`, what the goods took off the stock,
+/// and add the lines of the rate's gain and loss. The accounts the owner named
+/// stay, and so does every line's number.
+async fn ensure_return_rate_lines(handle: &Handle) -> Result<()> {
+    let found = profile(handle, "return.supplier").await?;
+    let has = |amount: &str| found.lines.iter().any(|line| line.amount == amount);
+    if has("gain") || has("loss") || !has("net") {
+        return Ok(());
+    }
+    let mut lines: Vec<serde_json::Value> = found
+        .lines
+        .iter()
+        .map(|line| {
+            serde_json::json!({
+                "side": line.side,
+                "amount": if line.amount == "net" { "other" } else { line.amount.as_str() },
+                "account": line.account,
+                "partner": line.partner,
+            })
+        })
+        .collect();
+    for (side, amount, account) in [("credit", "gain", RATE_GAIN), ("debit", "loss", RATE_LOSS)] {
+        lines.push(serde_json::json!({
+            "side": side, "amount": amount, "account": account, "partner": false,
+        }));
+    }
+    rewrite_lines(handle, &found, lines).await
+}
+
+/// A profile's lines replaced, if nobody changed it since it was read.
+async fn rewrite_lines(
+    handle: &Handle,
+    found: &Profile,
+    lines: Vec<serde_json::Value>,
+) -> Result<()> {
+    handle
+        .guarded(format!(
+            "LET $changed = (UPDATE type::record('posting_profile', $key) SET
+                 lines = $lines, version = version + 1
+             WHERE version = $version RETURN VALUE id);
+             IF array::len($changed) = 0 {{ THROW '{MOVED}' }};"
+        ))
+        .bind("key", found.id.clone())
+        .bind("lines", lines)
+        .bind("version", found.version)
+        .run()
+        .await
+        .map(|_| ())
 }
 
 const PROFILE_FIELDS: &str = "record::id(id) AS id, \
@@ -739,6 +792,21 @@ pub async fn update_profile(ctx: &Ctx, change: ProfileChange) -> Result<Profile>
 pub(crate) struct Posted {
     pub id: String,
     pub gross: Decimal,
+}
+
+/// What the document's `other` part has beyond its net: what a supplier return
+/// lost by the rate. Nought for every document whose part is inside its net.
+fn loss(document: &ToPost) -> Decimal {
+    (document.other - document.net).max(Decimal::ZERO)
+}
+
+impl Posted {
+    /// Whether the entry still says what the document comes to. A loss is a
+    /// debit of its own beside the gross. An entry written before the profile
+    /// had a line for it stands as it was written, so it is right without.
+    pub(crate) fn says(&self, document: &ToPost) -> bool {
+        self.gross == document.gross || self.gross == document.gross + loss(document)
+    }
 }
 
 /// The entry that stands for a document now: posted from it and not reversed.
@@ -894,7 +962,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         let standing = standing(handle, &document.document).await?;
         let wanted = document.live && document.gross > Decimal::ZERO;
         if let Some(posted) = &standing {
-            if wanted && posted.gross == document.gross {
+            if wanted && posted.says(&document) {
                 continue;
             }
             // Undone, or its amount moved: what stands is reversed — on the
@@ -941,6 +1009,8 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
                 "vat" => document.vat,
                 "other" => document.other,
                 "remainder" => document.net - document.other,
+                "gain" => (document.net - document.other).max(Decimal::ZERO),
+                "loss" => loss(&document),
                 "owed" => document.gross - document.withheld,
                 "withheld" => document.withheld,
                 // A provider's fee is not an amount of this document (spec 185).

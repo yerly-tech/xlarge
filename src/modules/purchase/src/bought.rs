@@ -4,6 +4,9 @@
 //! A receipt adds its quantity and its value. A return in the same period
 //! subtracts both. The value is already the workspace currency, net of VAT.
 //! Invoice turns that total into whole kurus; this crate does not.
+//!
+//! A return also answers, by the invoice it wrote, what its goods took off the
+//! stock: the ledger credits 153 with that, whatever the rate of the invoice.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -11,7 +14,7 @@ use std::pin::Pin;
 
 use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
-use xlarge_module_invoice::published::{Bought, Purchases};
+use xlarge_module_invoice::published::{Bought, Purchases, SentBack};
 use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -34,6 +37,44 @@ impl Purchases for Receipts {
         let end = end.to_string();
         Box::pin(async move { between(&handle, &start, &end).await })
     }
+
+    fn sent_back<'a>(
+        &'a self,
+        handle: &'a Handle,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<SentBack>>> + Send + 'a>> {
+        Box::pin(sent_back(handle))
+    }
+}
+
+#[derive(serde::Deserialize, SurrealValue)]
+struct Back {
+    invoice: String,
+    value: Decimal,
+}
+
+/// Every return that wrote an invoice, and the value its goods left the shelf
+/// at. A return is reached through its order, as `between` reaches it.
+pub async fn sent_back(handle: &Handle) -> Result<Vec<SentBack>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(invoice) AS invoice, value FROM purchase_return
+             WHERE invoice != NONE
+               AND ($xl_open = true OR record::id(receipt.order_line.purchase_order.company ?? type::record('company', 'the')) IN $xl_companies)",
+        )
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<Back> = response.take(0).map_err(AppError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| SentBack {
+            invoice: row.invoice,
+            value: row.value,
+        })
+        .collect())
 }
 
 #[derive(serde::Deserialize, SurrealValue)]

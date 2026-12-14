@@ -692,6 +692,7 @@ pub use plans::{
 pub(crate) use plans::{facts, trial_selection};
 use subscription::*;
 pub use switching::turn_on_asked;
+pub(crate) use switching::{add_to_demo, owner_modules};
 
 #[cfg(test)]
 mod tests;

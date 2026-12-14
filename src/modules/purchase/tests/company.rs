@@ -943,7 +943,7 @@ async fn bought_stays_inside_the_orders_company() -> Result<()> {
         .await?;
     let receipts: Vec<String> = response.take(0)?;
     let receipt = receipts.into_iter().next().expect("a receipt");
-    returns::send_back(
+    let back = returns::send_back(
         &world.buyer,
         NewReturn {
             receipt,
@@ -966,6 +966,16 @@ async fn bought_stays_inside_the_orders_company() -> Result<()> {
     assert_eq!(own[0].product, "ACID");
     assert_eq!(own[0].qty, d("1"));
     assert_eq!(own[0].total, d("12.00"));
+    // What the return took off the stock, by the invoice it wrote.
+    let hidden = xlarge_module_purchase::bought::sent_back(south.handle()).await?;
+    assert!(
+        hidden.is_empty(),
+        "south reads the other company's return; saw {hidden:?}"
+    );
+    let own = xlarge_module_purchase::bought::sent_back(world.buyer.handle()).await?;
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert_eq!(Some(&own[0].invoice), back.invoice.as_ref());
+    assert_eq!(own[0].value, d("12.00"));
     Ok(())
 }
 
