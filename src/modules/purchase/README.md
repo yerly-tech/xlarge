@@ -118,6 +118,13 @@ What the laboratory buys, and what people ask for (spec 019).
   commit together: net to 153, input VAT to 191 and gross to 320, all rounded
   half up to the workspace currency's whole minor units. Posting again adds
   nothing, and the maximum payment stays the open amount.
+- **Intercompany bills** (`intercompany_bill`, spec 189): the draft the other
+  company gets when one company of the workspace invoices it. Its lines copy
+  the invoice's, with the withholding code and fraction, and the bill shows
+  the VAT withheld. Posting it writes the supplier invoice's books events in
+  the bill's company. A bill that withholds VAT is refused
+  (`purchase.intercompany_withholding`) and stays a draft, because the
+  withheld part has no account yet.
 - **Accrued-order preview** (spec 203, round 1): the selected approved orders
   read receipts, supplier-bill links and returns only through the chosen cutoff.
   The order's discounted price and the rate at that cutoff go to accounting's
