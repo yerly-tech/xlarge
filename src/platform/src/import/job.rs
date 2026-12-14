@@ -215,12 +215,29 @@ pub(super) const PROBLEM_FIELDS: &str = "record::id(job) + ':' + <string>n AS id
 /// a claim of any company they reach holds it back from them. A claim written
 /// before claims named a company reads the same way: nobody can say where its
 /// rows went.
+fn walled(action: &str) -> Result<bool> {
+    Ok(registry()?
+        .subject_of(action)
+        .is_some_and(|subject| company::places(subject.kind)))
+}
+
+/// A person who reaches no company cannot write a row behind the wall, so a
+/// walled import is refused the way that write is refused, before the file is
+/// read or any claim is decided.
+fn refuse_no_company(handle: &Handle, action: &str) -> Result<()> {
+    if !walled(action)? {
+        return Ok(());
+    }
+    let (open, mine) = company::bound(handle);
+    if !open && mine.is_empty() {
+        company::write_company(handle, None)?;
+    }
+    Ok(())
+}
+
 async fn claims(handle: &Handle, action: &str, checksum: &str) -> Result<(String, Vec<String>)> {
     let everywhere = format!("{action}:{checksum}");
-    let walled = registry()?
-        .subject_of(action)
-        .is_some_and(|subject| company::places(subject.kind));
-    if !walled {
+    if !walled(action)? {
         return Ok((everywhere.clone(), vec![everywhere]));
     }
     let (open, mine) = company::bound(handle);
@@ -229,6 +246,12 @@ async fn claims(handle: &Handle, action: &str, checksum: &str) -> Result<(String
     } else {
         mine
     };
+    if reached.is_empty() {
+        // A person who belongs to no company of a workspace with several
+        // cannot write a row behind the wall. Say what that write says rather
+        // than keeping a workspace-wide claim that holds the file from all.
+        company::write_company(handle, None)?;
+    }
     let mut held: Vec<String> = reached
         .iter()
         .map(|company| format!("{everywhere}:{company}"))
@@ -249,6 +272,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
     // who may not make a partner may not load a file of them.
     registry()?.authorize(ctx, &target.action)?;
     let handle = ctx.handle();
+    refuse_no_company(handle, &target.action)?;
     let chosen = input
         .file
         .as_deref()
@@ -306,7 +330,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
     let already: Vec<String> = handle
         .conn()
         .query("SELECT VALUE record::id(id) FROM import_job WHERE claim IN $held LIMIT 1")
-        .bind(("held", held))
+        .bind(("held", held.clone()))
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -356,7 +380,16 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
     let id = crate::ids::new_id();
     handle
         .guarded(
-            "LET $job = type::record('import_job', $id);
+            "LET $already = (SELECT VALUE record::id(id) FROM import_job
+                              WHERE claim IN $held LIMIT 1);
+             IF array::len($already) > 0 {
+                 THROW string::concat(
+                     '{\"code\":\"imports.already_loaded\",\"field\":\"file\",\"params\":{\"job\":\"',
+                     fn::json_text(<string> $already[0]),
+                     '\"}}');
+             };
+             UPSERT type::record('import_claim', [$action, $checksum]) SET at = time::now();
+             LET $job = type::record('import_job', $id);
              CREATE $job SET action = $action, file = type::record('attachment', $file),
                  file_name = $file_name, checksum = $checksum, mapping = $mapping,
                  encoding = $encoding, sheet = $sheet ?? NONE,
@@ -380,6 +413,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .bind("sheet", chosen_sheet.clone())
         .bind("by", &ctx.principal().user)
         .bind("claim", &claim)
+        .bind("held", &held)
         .bind("rows", &rows)
         .bind("partial", input.partial.unwrap_or(false))
         .bind("language", &language)
@@ -387,9 +421,15 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .await
         .map_err(|err| {
             // Two people pressed the button on the same file at the same
-            // moment: the index let one through, and the other is told what
-            // the read above would have told it.
-            if err.code == "db.duplicate" {
+            // moment: the transaction let one through, and the other is told
+            // what the read above would have told it.
+            if err.code == "imports.already_loaded" {
+                let mut conflict = AppError::conflict("imports.already_loaded").on_field("file");
+                if let Some(job) = err.params.get("job") {
+                    conflict = conflict.with("job", job);
+                }
+                conflict
+            } else if err.code == "db.duplicate" {
                 AppError::conflict("imports.already_loaded").on_field("file")
             } else {
                 err
@@ -471,6 +511,7 @@ pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 pub(super) struct Stored {
     pub(super) action: String,
+    pub(super) checksum: String,
     pub(super) file: Option<String>,
     pub(super) sheet: Option<String>,
     pub(super) mapping: BTreeMap<String, String>,
@@ -484,7 +525,8 @@ pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
     let found: Vec<Stored> = handle
         .conn()
         .query(
-            "SELECT action, IF file = NONE THEN NONE ELSE record::id(file) END AS file,
+            "SELECT action, checksum,
+                    IF file = NONE THEN NONE ELSE record::id(file) END AS file,
                     sheet, mapping, cancelled, partial ?? false AS partial, language,
                     IF rejected = NONE THEN NONE ELSE record::id(rejected) END AS rejected
              FROM type::record('import_job', $id)",

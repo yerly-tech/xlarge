@@ -240,9 +240,12 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
                           LIMIT 1);
              UPDATE $job SET file = NONE,
-                 claim = IF array::len($made) = 0 THEN NONE ELSE claim END;",
+                 claim = IF array::len($made) = 0 THEN NONE ELSE claim END;
+             DELETE type::record('import_claim', [$action, $checksum]);",
         )
         .bind("id", id)
+        .bind("action", &kept.action)
+        .bind("checksum", &kept.checksum)
         .attempts(8)
         .run()
         .await?;
