@@ -1,10 +1,13 @@
 //! Signing up for the hosted service with an email address (spec 084).
 //!
-//! A server started with a free list (`XLARGE_FREE_MODULES`), a domain, the
-//! operator's legal pages (`XLARGE_LEGAL`) and the version of the terms a
-//! person accepts (`XLARGE_SIGN_UP_TERMS`) answers sign-ups at its bare domain:
-//! the front page's form posts there, and the edge sends that one path to this
-//! server when the front page itself is the demo's.
+//! A server started with a domain, the operator's legal pages
+//! (`XLARGE_LEGAL`) and the version of the terms a person accepts
+//! (`XLARGE_SIGN_UP_TERMS`) answers sign-ups at its bare domain: the front
+//! page's form posts there, and the edge sends that one path to this server
+//! when the front page itself is the demo's. The hosted service runs plans
+//! (`XLARGE_PLANS=on`) and needs no free list: each new business starts a
+//! trial. A server with no plan also needs a free list
+//! (`XLARGE_FREE_MODULES`); the two are never set together.
 //!
 //! A person gives an address, a tax number, the company's name, the workspace's name
 //! (its address, `<name>.<domain>`) and, if they like, its kind of business,
@@ -12,9 +15,10 @@
 //! at a throwaway service is refused before any code is sent; so
 //! is a name that is taken, a second workspace for one address, a fourth for
 //! one company domain and a day that is full. A code goes to the address; when
-//! it comes back the workspace is made as its kind with the free modules, its
-//! owner is the address, and the person is sent to its own address already
-//! signed in, with the session after `#`, as the demo does (`demo.rs`).
+//! it comes back the workspace is made as its kind with the trial's apps, or
+//! the free modules where there are no plans, its owner is the address, and
+//! the person is sent to its own address already signed in, with the session
+//! after `#`, as the demo does (`demo.rs`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU32, Ordering};

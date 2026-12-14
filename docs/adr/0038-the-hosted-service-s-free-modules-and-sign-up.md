@@ -1,7 +1,7 @@
 # 0038 — the hosted service's free modules and sign-up
 
 **Status:** accepted; for the hosted service, superseded by `docs/plans.md`
-(specs 146 and 171), see the amendment at the end
+(specs 146 and 171), see the amendments at the end
 **Date:** 2026-10-13
 **Relates to:** the company's decision of 2026-10-12 on the hosted offer; amends
 [0037](0037-the-owner-switches-the-modules.md) (which community modules the
@@ -32,8 +32,8 @@ every community module free (R4).
   commands read the same list. It is refused at boot when it names a module
   this build lacks, an enterprise one, or leaves out what a module on it
   depends on. Unset, every community module is free. The hosted stack's list
-  is the one decided on 2026-10-12, the business core; a test reads it from
-  `deploy/hosted/compose.yml`.
+  was the one decided on 2026-10-12, the business core; it has none now, and
+  its compose file is not in this repository (amended 2026-12-14, below).
 - **A module not on the list is paid.** The Modules screen shows it as paid;
   the owner can neither switch it on nor off (ADR 0037's switch is narrowed to
   the free list), and "everything on", a kind, a bundle and a module arriving
@@ -107,3 +107,18 @@ wins where the two disagree:
 Personal mail is accepted. Only company domains count for the domain cap and
 the single trial per business. A tax number is required even with personal
 mail. See [Plans](../plans.md) for eligibility and the free plan after a trial.
+
+## Amended 2026-12-14: which server reads which setting (specs 145, 146 and 209)
+
+- **`XLARGE_FREE_MODULES` is for a server with no plan**, one of one's own:
+  set, only the modules on it are free; unset, every community module is.
+- **`XLARGE_PLANS=on` replaces it on the hosted service.** A server given both
+  refuses to start (`server.plans_replace_the_free_list`).
+- **Hosted sign-up needs no free list.** With plans on it needs the domain, the
+  legal pages and `XLARGE_SIGN_UP_TERMS`, and a business's first sign-up starts
+  a trial of thirty days (`XLARGE_TRIAL_DAYS` changes the length). A server
+  with no plan that takes sign-ups still needs the list.
+- **The hosted stack left this repository** (spec 209). "Its own stack" above
+  still describes how the service runs, but its compose file lives with the
+  hosted service, so no test here reads a module list from it. What stays here
+  is the self-host stack, which sets no plans, and the nightly takeout script.
