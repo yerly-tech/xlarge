@@ -16,6 +16,7 @@ pub(crate) async fn start_the_jobs(
     store: Store,
     served: workspaces::Served,
     registry: xlarge_platform::registry::Registry,
+    demo: Option<demo::Demo>,
 ) -> Result<()> {
     // A server for one workspace declares its work before it answers anything,
     // and says so at the terminal if it cannot. A server for many declares each
@@ -34,7 +35,7 @@ pub(crate) async fn start_the_jobs(
             // Sandboxes whose day is over go first, so no pass is run in a
             // workspace that is about to be removed.
             if matches!(served, workspaces::Served::ByHost { .. })
-                && let Err(err) = demo::sweep(&db, &store).await
+                && let Err(err) = demo::scheduled_sweep(demo.as_ref(), &db, &store).await
             {
                 tracing::error!(error = %err, "the sweep for sandboxes past their last day could not run");
             }
@@ -60,6 +61,7 @@ pub(crate) async fn start_the_jobs(
                 workspaces::Served::ByHost { .. } => match tenant::list(&db).await {
                     Ok(records) => records
                         .into_iter()
+                        .filter(|record| record.demo_pending != Some(true))
                         .filter(|record| record.state().is_ok_and(|state| state.serves_requests()))
                         .filter_map(|record| record.id().ok())
                         .collect(),

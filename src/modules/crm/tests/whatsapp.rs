@@ -1787,3 +1787,526 @@ async fn a_meta_error_keeps_its_code_and_not_its_text() -> Result<()> {
     assert!(!logs.contains(&token), "{logs}");
     Ok(())
 }
+
+fn sign_with(secret: &str, raw: &[u8]) -> String {
+    let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, secret.as_bytes());
+    format!(
+        "sha256={}",
+        hex::encode(aws_lc_rs::hmac::sign(&key, raw).as_ref())
+    )
+}
+
+async fn receipt_row(handle: &Handle, reply: &str) -> Result<Option<(String, String)>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT state, type::string(at) AS at FROM crm_whatsapp_receipt
+             WHERE reply = $reply LIMIT 1",
+        )
+        .bind(("reply", reply.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    Ok(rows.into_iter().next().map(|row| {
+        (
+            row["state"].as_str().unwrap_or_default().to_string(),
+            row["at"].as_str().unwrap_or_default().to_string(),
+        )
+    }))
+}
+
+/// Every company's WhatsApp channel works through the inbound door: a second
+/// company verifies and receives messages when the default company is off, and
+/// when both are on each phone number id lands only in its own company.
+#[tokio::test]
+async fn inbound_routes_each_company_by_phone_number_id() -> Result<()> {
+    let mut ready = ready().await?;
+    ready.registry.about(xlarge_module_crm::actions::SUBJECTS)?;
+    xlarge_module_crm::seed(&ready.handle).await?;
+
+    let owner_user = ready.owner.principal().user.clone();
+    let owner_session = ready
+        .owner
+        .principal()
+        .session
+        .clone()
+        .expect("owner session");
+    identity::add_company(
+        &ready.handle,
+        Some(&owner_session),
+        &owner_user,
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+
+    let files = Store::in_memory();
+    for email in ["the-owner@acme.com", "south-owner@acme.com"] {
+        identity::create_user(
+            &ready.handle,
+            NewUser {
+                email: email.into(),
+                name: email.into(),
+                role: Role::Owner,
+                password: Some(PASSWORD.into()),
+            },
+        )
+        .await?;
+    }
+    let the_grant = identity::sign_in(&ready.handle, "the-owner@acme.com", PASSWORD).await?;
+    let south_grant = identity::sign_in(&ready.handle, "south-owner@acme.com", PASSWORD).await?;
+    identity::add_company_member(&ready.handle, "the", &the_grant.user.id).await?;
+    identity::add_company_member(&ready.handle, "south", &south_grant.user.id).await?;
+    let the_grant = identity::sign_in(&ready.handle, "the-owner@acme.com", PASSWORD).await?;
+    let south_grant = identity::sign_in(&ready.handle, "south-owner@acme.com", PASSWORD).await?;
+    let the_ctx = Ctx::open(&ready.db, &files, "acme", &the_grant.token).await?;
+    let south_ctx = Ctx::open(&ready.db, &files, "acme", &south_grant.token).await?;
+    xlarge_module_crm::pipeline::sow(south_ctx.handle()).await?;
+
+    let south_phone = "222222222222222";
+    let south_secret = "app-secret-for-south-company";
+    let south_verify = "verify-token-for-south-company";
+    ready
+        .call(
+            &south_ctx,
+            "crm.set_whatsapp",
+            serde_json::json!({
+                "open": true,
+                "publicUrl": "https://south.acme.example",
+                "phoneNumberId": south_phone,
+                "accessToken": "access-token-for-south-company",
+                "appSecret": south_secret,
+                "verifyToken": south_verify,
+            }),
+        )
+        .await?;
+
+    let system = Ctx::system(&ready.db, &files, "acme").await?;
+
+    // Only the second company is open: verification and POST must work for it.
+    let verified = xlarge_module_crm::inbound::verify(
+        system.handle(),
+        Some("subscribe"),
+        Some(south_verify),
+        Some("south-challenge"),
+    )
+    .await?;
+    assert_eq!(verified.status, 200);
+    assert!(verified.plain);
+    assert_eq!(verified.body, "south-challenge");
+
+    let south_raw = envelope(
+        south_phone,
+        &format!(
+            "[{}]",
+            contact("South Caller", Some("US.south1"), Some("905551000001"))
+        ),
+        &format!(
+            "[{}]",
+            text_message(
+                "wamid.south.1",
+                Some("US.south1"),
+                Some("905551000001"),
+                "Hello South"
+            )
+        ),
+        "[]",
+    );
+    let answer = deliver(
+        &ready,
+        &system,
+        &south_raw,
+        Some(&sign_with(south_secret, south_raw.as_bytes())),
+    )
+    .await?;
+    assert_eq!(answer.status, 200);
+
+    let the_leads = ready
+        .call(&the_ctx, "crm.leads", serde_json::json!({ "limit": 50 }))
+        .await?;
+    let south_leads = ready
+        .call(&south_ctx, "crm.leads", serde_json::json!({ "limit": 50 }))
+        .await?;
+    assert_eq!(
+        the_leads["rows"].as_array().map(Vec::len),
+        Some(0),
+        "default company must not see south's lead: {the_leads}"
+    );
+    assert_eq!(
+        south_leads["rows"].as_array().map(Vec::len),
+        Some(1),
+        "south must receive its own lead: {south_leads}"
+    );
+
+    // Turn the default company on with its own phone number id and secrets.
+    let the_phone = "111111111111111";
+    let the_secret = "app-secret-for-the-company";
+    let the_verify = "verify-token-for-the-company";
+    ready
+        .call(
+            &the_ctx,
+            "crm.set_whatsapp",
+            serde_json::json!({
+                "open": true,
+                "publicUrl": "https://the.acme.example",
+                "phoneNumberId": the_phone,
+                "accessToken": "access-token-for-the-company",
+                "appSecret": the_secret,
+                "verifyToken": the_verify,
+            }),
+        )
+        .await?;
+
+    // Both verify tokens work; a wrong token is refused.
+    for (token, challenge) in [(the_verify, "ch-the"), (south_verify, "ch-south")] {
+        let ok = xlarge_module_crm::inbound::verify(
+            system.handle(),
+            Some("subscribe"),
+            Some(token),
+            Some(challenge),
+        )
+        .await?;
+        assert_eq!(ok.status, 200);
+        assert_eq!(ok.body, challenge);
+    }
+    let bad = xlarge_module_crm::inbound::verify(
+        system.handle(),
+        Some("subscribe"),
+        Some("wrong-token"),
+        Some("ch-bad"),
+    )
+    .await?;
+    assert_eq!(bad.status, 403);
+
+    // A message for `the` lands in `the`; a message for `south` signed with
+    // `the`'s secret is NOT written to `south`.
+    let the_raw = envelope(
+        the_phone,
+        &format!(
+            "[{}]",
+            contact("The Caller", Some("US.the1"), Some("905552000001"))
+        ),
+        &format!(
+            "[{}]",
+            text_message(
+                "wamid.the.1",
+                Some("US.the1"),
+                Some("905552000001"),
+                "Hello The"
+            )
+        ),
+        "[]",
+    );
+    let answer = deliver(
+        &ready,
+        &system,
+        &the_raw,
+        Some(&sign_with(the_secret, the_raw.as_bytes())),
+    )
+    .await?;
+    assert_eq!(answer.status, 200);
+
+    let forged_south = envelope(
+        south_phone,
+        &format!(
+            "[{}]",
+            contact("Spoofed", Some("US.spoof"), Some("905559999999"))
+        ),
+        &format!(
+            "[{}]",
+            text_message(
+                "wamid.spoof.1",
+                Some("US.spoof"),
+                Some("905559999999"),
+                "Signed with wrong company secret"
+            )
+        ),
+        "[]",
+    );
+    let answer = deliver(
+        &ready,
+        &system,
+        &forged_south,
+        Some(&sign_with(the_secret, forged_south.as_bytes())),
+    )
+    .await?;
+    assert_eq!(answer.status, 200);
+
+    let the_leads = ready
+        .call(&the_ctx, "crm.leads", serde_json::json!({ "limit": 50 }))
+        .await?;
+    let south_leads = ready
+        .call(&south_ctx, "crm.leads", serde_json::json!({ "limit": 50 }))
+        .await?;
+    assert_eq!(the_leads["rows"].as_array().map(Vec::len), Some(1));
+    assert_eq!(south_leads["rows"].as_array().map(Vec::len), Some(1));
+
+    // When both companies share the same Meta App Secret, the phone number id
+    // still routes each message and status strictly to its own company.
+    let shared_secret = "shared-meta-app-secret";
+    for (ctx, phone, url) in [
+        (&the_ctx, the_phone, "https://the.acme.example"),
+        (&south_ctx, south_phone, "https://south.acme.example"),
+    ] {
+        let shown = ready
+            .call(ctx, "crm.whatsapp", serde_json::json!({}))
+            .await?;
+        ready
+            .call(
+                ctx,
+                "crm.set_whatsapp",
+                serde_json::json!({
+                    "open": true,
+                    "publicUrl": url,
+                    "phoneNumberId": phone,
+                    "appSecret": shared_secret,
+                    "version": shown["version"],
+                }),
+            )
+            .await?;
+    }
+
+    let shared_south = envelope(
+        south_phone,
+        &format!(
+            "[{}]",
+            contact("South Second", Some("US.south2"), Some("905551000002"))
+        ),
+        &format!(
+            "[{}]",
+            text_message(
+                "wamid.south.2",
+                Some("US.south2"),
+                Some("905551000002"),
+                "Second for South"
+            )
+        ),
+        r#"[{"id":"wamid.south.OUT","status":"delivered","timestamp":"1718039042"}]"#,
+    );
+    let answer = deliver(
+        &ready,
+        &system,
+        &shared_south,
+        Some(&sign_with(shared_secret, shared_south.as_bytes())),
+    )
+    .await?;
+    assert_eq!(answer.status, 200);
+
+    let the_leads = ready
+        .call(&the_ctx, "crm.leads", serde_json::json!({ "limit": 50 }))
+        .await?;
+    let south_leads = ready
+        .call(&south_ctx, "crm.leads", serde_json::json!({ "limit": 50 }))
+        .await?;
+    assert_eq!(the_leads["rows"].as_array().map(Vec::len), Some(1));
+    assert_eq!(south_leads["rows"].as_array().map(Vec::len), Some(2));
+
+    let receipt_company: Vec<String> = ready
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(company_ref) FROM crm_whatsapp_receipt
+             WHERE reply = 'wamid.south.OUT'",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(receipt_company, vec!["south".to_string()]);
+    Ok(())
+}
+
+/// An older or backward status never replaces a newer one: `read` is never
+/// overwritten by a late `delivered`, `sent`, or `failed`, and an earlier
+/// event timestamp never replaces a later one.
+#[tokio::test]
+async fn an_older_status_never_replaces_a_newer_one() -> Result<()> {
+    let _gate = meta_gate().await;
+    let (ready, system) = opened().await?;
+    let stamp = recent_stamp();
+    arrive(
+        &ready,
+        &system,
+        "wamid.IN.order",
+        Some(USER),
+        Some(FROM),
+        "status ordering",
+        &stamp,
+    )
+    .await?;
+    let lead = only_lead(&ready.handle).await?;
+    answer_with(200, r#"{"messages":[{"id":"wamid.OUT.1"}]}"#);
+    ready
+        .call(
+            &ready.seller,
+            "crm.send_whatsapp",
+            serde_json::json!({ "id": lead, "text": "reply one" }),
+        )
+        .await?;
+
+    let send_status = |reply: &str, status: &str, ts: &str| {
+        envelope(
+            DOOR_PHONE,
+            "[]",
+            "[]",
+            &format!(r#"[{{"id":"{reply}","status":"{status}","timestamp":"{ts}"}}]"#),
+        )
+    };
+
+    // 1. `read` arrives first.
+    let raw = send_status("wamid.OUT.1", "read", "1718039200");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    let (state, at_after_read) = receipt_row(&ready.handle, "wamid.OUT.1")
+        .await?
+        .expect("receipt stored");
+    assert_eq!(state, "read");
+
+    let version_before: Vec<i64> = ready
+        .handle
+        .conn()
+        .query("SELECT VALUE version FROM crm_whatsapp_thread LIMIT 1")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+
+    // 2. Late `delivered` with earlier, equal, and later timestamps never replaces `read`.
+    for (status, ts) in [
+        ("delivered", "1718039100"),
+        ("delivered", "1718039200"),
+        ("delivered", "1718039300"),
+        ("sent", "1718039050"),
+        ("sent", "1718039400"),
+        ("failed", "1718039150"),
+        ("failed", "1718039400"),
+        ("read", "1718039100"),
+        ("read", "1718039200"),
+    ] {
+        let raw = send_status("wamid.OUT.1", status, ts);
+        assert_eq!(
+            deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+                .await?
+                .status,
+            200,
+            "{status} at {ts}"
+        );
+        let (kept_state, kept_at) = receipt_row(&ready.handle, "wamid.OUT.1")
+            .await?
+            .expect("receipt still there");
+        assert_eq!(kept_state, "read", "{status} at {ts} overwrote read");
+        assert_eq!(kept_at, at_after_read, "{status} at {ts} changed timestamp");
+    }
+
+    let version_after: Vec<i64> = ready
+        .handle
+        .conn()
+        .query("SELECT VALUE version FROM crm_whatsapp_thread LIMIT 1")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(
+        version_after, version_before,
+        "ignored statuses must not bump the thread version"
+    );
+
+    // 3. Normal forward progression (including same-second advance) works, and
+    // an older timestamp never replaces a newer one.
+    let raw = send_status("wamid.OUT.2", "sent", "1718039000");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    assert_eq!(
+        receipt_row(&ready.handle, "wamid.OUT.2")
+            .await?
+            .map(|(s, _)| s),
+        Some("sent".to_string())
+    );
+
+    let raw = send_status("wamid.OUT.2", "delivered", "1718039000");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    let (state, delivered_at) = receipt_row(&ready.handle, "wamid.OUT.2")
+        .await?
+        .expect("delivered");
+    assert_eq!(state, "delivered");
+
+    // Older event time than `delivered` must not replace it.
+    let raw = send_status("wamid.OUT.2", "read", "1718038900");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    let (state, kept_at) = receipt_row(&ready.handle, "wamid.OUT.2")
+        .await?
+        .expect("still delivered");
+    assert_eq!(state, "delivered");
+    assert_eq!(kept_at, delivered_at);
+
+    // Newer `read` advances from `delivered` to `read`.
+    let raw = send_status("wamid.OUT.2", "read", "1718039010");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    assert_eq!(
+        receipt_row(&ready.handle, "wamid.OUT.2")
+            .await?
+            .map(|(s, _)| s),
+        Some("read".to_string())
+    );
+
+    // 4. `sent` -> `failed` advances, and a late `sent` never replaces `failed`.
+    let raw = send_status("wamid.OUT.3", "sent", "1718039000");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    let raw = send_status("wamid.OUT.3", "failed", "1718039005");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    assert_eq!(
+        receipt_row(&ready.handle, "wamid.OUT.3")
+            .await?
+            .map(|(s, _)| s),
+        Some("failed".to_string())
+    );
+    let raw = send_status("wamid.OUT.3", "sent", "1718039000");
+    assert_eq!(
+        deliver(&ready, &system, &raw, Some(&sign(raw.as_bytes())))
+            .await?
+            .status,
+        200
+    );
+    assert_eq!(
+        receipt_row(&ready.handle, "wamid.OUT.3")
+            .await?
+            .map(|(s, _)| s),
+        Some("failed".to_string())
+    );
+    Ok(())
+}

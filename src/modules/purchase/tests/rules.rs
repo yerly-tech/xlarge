@@ -3576,3 +3576,454 @@ async fn a_receipt_stopped_half_way_moves_no_goods() -> Result<()> {
     );
     Ok(())
 }
+
+/// Keep each bill's write open for a moment, so that two people entering one
+/// at once have both read the order before either bill is there. Somebody who
+/// reads it later is refused by that read, whose answer is another.
+async fn bills_take_a_moment(world: &World) -> Result<()> {
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT takes_a_moment ON TABLE purchase_invoice WHEN $event = 'CREATE'
+             THEN { sleep(100ms) };",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// Two people enter a bill on one order at the same moment, each under their
+/// number: what each was told, and how many bills the order has after.
+async fn billed_by_two(
+    world: &World,
+    order: &str,
+    numbers: [String; 2],
+) -> Result<(Vec<std::result::Result<(), String>>, usize)> {
+    use xlarge_module_purchase::model::NewSupplierInvoice;
+    use xlarge_module_purchase::supplier_invoices;
+    let mut tasks = Vec::new();
+    for number in numbers {
+        let ctx = world.buyer.clone();
+        let bill = NewSupplierInvoice {
+            id: order.to_string(),
+            number,
+            day: ctx.today().to_string(),
+            net: None,
+            vat: Some(Some(d("8"))),
+        };
+        tasks.push(tokio::spawn(async move {
+            supplier_invoices::enter(&ctx, bill).await.map(|_| ())
+        }));
+    }
+    let mut outcomes = Vec::new();
+    for task in tasks {
+        outcomes.push(
+            task.await
+                .expect("a writer panicked")
+                .map_err(|err| err.code),
+        );
+    }
+    outcomes.sort();
+    let (bills, _) = supplier_invoices::of_order(&world.handle, order).await?;
+    Ok((outcomes, bills.len()))
+}
+
+/// One supplier's price for the acid, which a dropship is raised from.
+async fn priced_by_one_supplier(world: &World) -> Result<()> {
+    prices::set(
+        &world.buyer,
+        NewSupplierPrice {
+            product: "ACID".into(),
+            partner: world.supplier.clone(),
+            currency: None,
+            min_qty: d("1"),
+            unit_price: d("100"),
+            lead_days: None,
+            supplier_code: None,
+            valid_from: None,
+            valid_to: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// A dropship of two kilograms for one sale: its order's id.
+async fn a_dropship(world: &World, sale: &str) -> Result<String> {
+    let code =
+        xlarge_module_purchase::published::raise_dropship(&world.buyer, "ACID", d("2"), sale)
+            .await?
+            .expect("one supplier");
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM purchase_order WHERE code = $code")
+        .bind(("code", code))
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(ids.into_iter().next().expect("the order"))
+}
+
+/// A dropship has no receipt to hold it to one bill, so the order does: two
+/// people billing it at the same moment under different numbers leave one
+/// bill, and the cost of the goods is told to the books once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropship_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
+    let world = ready().await?;
+    priced_by_one_supplier(&world).await?;
+    bills_take_a_moment(&world).await?;
+    for round in 0..10 {
+        let order = a_dropship(&world, &format!("sale-{round}")).await?;
+        let (outcomes, bills) = billed_by_two(
+            &world,
+            &order,
+            [format!("DS-{round}-A"), format!("DS-{round}-B")],
+        )
+        .await?;
+        assert_eq!(bills, 1, "round {round}: {outcomes:?}");
+        assert_eq!(
+            outcomes,
+            vec![Ok(()), Err("purchase.already_billed".to_string())],
+            "round {round}"
+        );
+    }
+    let costs = told_by_invoices(&world.handle)
+        .await?
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "dropship.cost")
+        .count();
+    assert_eq!(costs, 10, "each order's cost is told once");
+    Ok(())
+}
+
+/// The same paper entered twice at the same moment on a dropship is told by its
+/// number, not by its order: confirming an e-document reads that answer to find
+/// the bill that is already there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_paper_entered_twice_at_once_on_a_dropship_is_told_by_its_number() -> Result<()> {
+    let world = ready().await?;
+    priced_by_one_supplier(&world).await?;
+    bills_take_a_moment(&world).await?;
+    for round in 0..10 {
+        let order = a_dropship(&world, &format!("sale-{round}")).await?;
+        let number = format!("DS-{round}");
+        let (outcomes, bills) = billed_by_two(&world, &order, [number.clone(), number]).await?;
+        assert_eq!(bills, 1, "round {round}: {outcomes:?}");
+        assert_eq!(
+            outcomes,
+            vec![Ok(()), Err("purchase.invoice_already_entered".to_string())],
+            "round {round}"
+        );
+    }
+    Ok(())
+}
+
+/// A subcontracting service has no receipt either: billed by two people at
+/// the same moment under different numbers, it keeps one bill and one VAT.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
+    use xlarge_module_purchase::published;
+    let world = ready().await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "PAINTING".into(),
+            name: "Painting".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("service".into()),
+        },
+    )
+    .await?;
+    bills_take_a_moment(&world).await?;
+    for round in 0..10 {
+        let order = published::raise_service(
+            &world.buyer,
+            &world.supplier,
+            "PAINTING",
+            d("1"),
+            d("50"),
+            &format!("job-{round}"),
+        )
+        .await?;
+        let (outcomes, bills) = billed_by_two(
+            &world,
+            &order,
+            [format!("SV-{round}-A"), format!("SV-{round}-B")],
+        )
+        .await?;
+        assert_eq!(bills, 1, "round {round}: {outcomes:?}");
+        assert_eq!(
+            outcomes,
+            vec![Ok(()), Err("purchase.already_billed".to_string())],
+            "round {round}"
+        );
+    }
+    let vats = told_by_invoices(&world.handle)
+        .await?
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "supplier.vat")
+        .count();
+    assert_eq!(vats, 10, "each order's VAT is told once");
+    Ok(())
+}
+
+/// The ledger beside purchase, and purchase's answer wired into invoice's
+/// port, as the server mounts them.
+async fn with_the_books(world: &mut World) -> Result<()> {
+    xlarge_module_invoice::purchases::wire(&xlarge_module_purchase::bought::RECEIPTS);
+    xlarge_platform::entitlement::grant(&world.db, "acme", "accounting", None, None).await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    xlarge_module_accounting::extend(&world.handle).await?;
+    xlarge_module_accounting::ledger::seed(&world.handle).await?;
+    xlarge_module_accounting::posting::seed(&world.handle).await?;
+    world.buyer = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
+    world.manager = acting_as(&world.db, &world.handle, "manager@example.com").await?;
+    world.boss = acting_as(&world.db, &world.handle, "boss@example.com").await?;
+    Ok(())
+}
+
+/// `qty` of acid at `price` ordered in `currency` and received in one go:
+/// its receipt. A dollar is 30 lira on the day it arrives.
+async fn received_in(world: &World, currency: &str, qty: &str, price: &str) -> Result<String> {
+    let today = world.buyer.today().to_string();
+    if currency != "TRY" {
+        xlarge_module_currency::actions::set_rate(
+            &world.handle,
+            serde_json::from_value(
+                serde_json::json!({ "currency": currency, "day": today, "rate": "30" }),
+            )
+            .expect("a rate"),
+            "TRY",
+            &today,
+            &world.buyer.principal().user,
+        )
+        .await?;
+    }
+    let order = orders::create(
+        &world.buyer,
+        NewOrder {
+            partner: world.supplier.clone(),
+            currency: Some(currency.into()),
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.buyer,
+        NewLine {
+            id: order.row.id.clone(),
+            product: "ACID".into(),
+            variant: None,
+            qty: d(qty),
+            unit: Some("KG".into()),
+            unit_price: d(price),
+            discount: None,
+            expected_on: None,
+            vat_code: "KDV20A".into(),
+            description: None,
+        },
+    )
+    .await?;
+    let order = orders::get(&world.handle, &order.row.id).await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(world, &world.manager, &order.row.id).await?;
+    orders::receive(&world.buyer, acid_on(&order.lines[0].id, qty)).await?;
+    let receipts: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM purchase_receipt")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(receipts.into_iter().next().expect("its receipt"))
+}
+
+/// `qty` of the receipt sent back and its IADE issued at `rate`: the
+/// document the ledger posts.
+async fn sent_back_at(
+    world: &World,
+    receipt: &str,
+    qty: &str,
+    rate: Option<&str>,
+) -> Result<String> {
+    let back = xlarge_module_purchase::returns::send_back(&world.buyer, sending_back(receipt, qty))
+        .await?;
+    let id = back.invoice.expect("its invoice");
+    let draft = xlarge_module_invoice::invoices::get(&world.handle, &id).await?;
+    xlarge_module_invoice::invoices::issue(
+        &world.buyer,
+        xlarge_module_invoice::model::Issuing {
+            id: id.clone(),
+            version: draft.row.version,
+            rate: rate.map(d),
+        },
+    )
+    .await?;
+    Ok(format!("invoice:{id}"))
+}
+
+/// What an account holds over the whole journal, debits less credits.
+async fn balance_of(handle: &Handle, account: &str) -> Result<Decimal> {
+    let mut balance = Decimal::ZERO;
+    for document in journal_documents(handle).await? {
+        for (code, debit, credit, _) in posted_lines(handle, &document).await? {
+            if code == account {
+                balance += debit - credit;
+            }
+        }
+    }
+    Ok(balance)
+}
+
+/// What all the stock is worth at the end of today.
+async fn stock_worth(world: &World) -> Result<Decimal> {
+    let total = xlarge_module_stock::worth::totals(
+        &world.handle,
+        world.buyer.today().date,
+        world.buyer.timezone(),
+    )
+    .await?;
+    Ok(total.value)
+}
+
+/// Dollars bought at 30 and sent back at 40: 320 is debited what the IADE
+/// says, 153 gives up the 3,000 that left the shelf and not the 4,000 of the
+/// IADE's day, and the 1,000 between them is a gain on 646, in one entry.
+#[tokio::test]
+async fn a_dearer_dollar_on_a_supplier_return_is_a_gain_on_646() -> Result<()> {
+    let mut world = ready().await?;
+    with_the_books(&mut world).await?;
+    let receipt = received_in(&world, "USD", "10", "10").await?;
+    let document = sent_back_at(&world, &receipt, "10", Some("40")).await?;
+
+    let ran = post_due(&world).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    assert_eq!(
+        posted_lines(&world.handle, &document).await?,
+        vec![
+            (
+                "320".into(),
+                d("4800"),
+                d("0"),
+                Some(world.supplier.clone())
+            ),
+            ("153".into(), d("0"), d("3000"), None),
+            ("391".into(), d("0"), d("800"), None),
+            ("646".into(), d("0"), d("1000"), None),
+        ]
+    );
+    assert_eq!(balance_of(&world.handle, "153").await?, d("0"));
+    assert_eq!(stock_worth(&world).await?, d("0"));
+
+    let again = post_due(&world).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0), "{again:?}");
+    Ok(())
+}
+
+/// The other way: at 25 the IADE is worth 500 less than what left the shelf,
+/// and that is a loss on 656. The loss is a debit of its own, beyond the
+/// IADE's gross, and neither the next run nor the check takes that for an
+/// amount that moved.
+#[tokio::test]
+async fn a_cheaper_dollar_on_a_supplier_return_is_a_loss_on_656() -> Result<()> {
+    let mut world = ready().await?;
+    with_the_books(&mut world).await?;
+    let receipt = received_in(&world, "USD", "10", "10").await?;
+    let document = sent_back_at(&world, &receipt, "10", Some("25")).await?;
+
+    let ran = post_due(&world).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    assert_eq!(
+        posted_lines(&world.handle, &document).await?,
+        vec![
+            (
+                "320".into(),
+                d("3000"),
+                d("0"),
+                Some(world.supplier.clone())
+            ),
+            ("153".into(), d("0"), d("3000"), None),
+            ("391".into(), d("0"), d("500"), None),
+            ("656".into(), d("500"), d("0"), None),
+        ]
+    );
+    assert_eq!(balance_of(&world.handle, "153").await?, d("0"));
+    assert_eq!(stock_worth(&world).await?, d("0"));
+
+    let again = post_due(&world).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0), "{again:?}");
+    let findings = xlarge_module_accounting::check::findings(&world.buyer).await?;
+    assert!(findings.is_empty(), "{findings:?}");
+    Ok(())
+}
+
+/// A return in the workspace's own currency has no rate to differ by: 153 is
+/// credited the IADE's net, as it always was, even where the receipt's
+/// rounded cost, prorated, is a kurus away from it (2.01 against 2.00).
+#[tokio::test]
+async fn a_supplier_return_in_lira_posts_its_own_net() -> Result<()> {
+    let mut world = ready().await?;
+    with_the_books(&mut world).await?;
+    let receipt = received_in(&world, "TRY", "3", "1.002").await?;
+    let document = sent_back_at(&world, &receipt, "2", None).await?;
+
+    let ran = post_due(&world).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    assert_eq!(
+        posted_lines(&world.handle, &document).await?,
+        vec![
+            (
+                "320".into(),
+                d("2.40"),
+                d("0"),
+                Some(world.supplier.clone())
+            ),
+            ("153".into(), d("0"), d("2.00"), None),
+            ("391".into(), d("0"), d("0.40"), None),
+        ]
+    );
+    Ok(())
+}
+
+/// A return posted before the profile had its gain and loss lines stays as it
+/// was written: the lines a later build adds are for what is posted from then
+/// on, and the next run neither reverses the entry nor finds fault with it.
+#[tokio::test]
+async fn a_supplier_return_already_posted_is_left_as_it_was_written() -> Result<()> {
+    let mut world = ready().await?;
+    with_the_books(&mut world).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE type::record('posting_profile', 'return.supplier') SET lines = [
+                 { side: 'debit', amount: 'owed', account: '320', partner: true },
+                 { side: 'credit', amount: 'net', account: '153', partner: false },
+                 { side: 'credit', amount: 'vat', account: '391', partner: false },
+                 { side: 'debit', amount: 'withheld', account: '', partner: false }
+             ], version += 1",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let receipt = received_in(&world, "USD", "10", "10").await?;
+    let document = sent_back_at(&world, &receipt, "10", Some("25")).await?;
+    post_due(&world).await?;
+    let before = posted_lines(&world.handle, &document).await?;
+    assert_eq!(before.len(), 3, "{before:?}");
+
+    xlarge_module_accounting::posting::seed(&world.handle).await?;
+    let again = post_due(&world).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0), "{again:?}");
+    assert_eq!(posted_lines(&world.handle, &document).await?, before);
+    let findings = xlarge_module_accounting::check::findings(&world.buyer).await?;
+    assert!(findings.is_empty(), "{findings:?}");
+    Ok(())
+}

@@ -25,6 +25,10 @@ pub struct MirrorLine {
     pub unit_price: Decimal,
     pub vat_rate: Decimal,
     pub discount: Decimal,
+    /// The line's withholding code and the fraction of its VAT the buyer
+    /// withholds. Both absent when the line withholds nothing.
+    pub withholding_code: Option<String>,
+    pub withholding_fraction: Option<Decimal>,
 }
 
 /// What company B's bill copies from company A's issued invoice.
@@ -79,6 +83,8 @@ struct StoredLine {
     unit_price: Decimal,
     vat_rate: Decimal,
     discount: Decimal,
+    withholding_code: Option<String>,
+    withholding_fraction: Option<Decimal>,
 }
 
 /// Write B's bill when this invoice's customer is company B, and this
@@ -137,7 +143,7 @@ async fn lines_of(handle: &Handle, invoice_id: &str) -> Result<Vec<MirrorLine>> 
         .conn()
         .query(
             "SELECT IF product = NONE THEN NONE ELSE record::id(product) END AS product, \
-                    qty, unit_price, vat_rate, discount \
+                    qty, unit_price, vat_rate, discount, withholding_code, withholding_fraction \
              FROM invoice_line WHERE invoice = type::record('invoice', $id) \
              ORDER BY position",
         )
@@ -153,6 +159,8 @@ async fn lines_of(handle: &Handle, invoice_id: &str) -> Result<Vec<MirrorLine>> 
             unit_price: row.unit_price,
             vat_rate: row.vat_rate,
             discount: row.discount,
+            withholding_code: row.withholding_code,
+            withholding_fraction: row.withholding_fraction,
         })
         .collect())
 }

@@ -1,3 +1,10 @@
+-- purchase, schema version 27: a bill that names no receipt carries its order
+-- in `once_per_order`, unique, so a dropship or a subcontracting service is
+-- billed once also when two people enter it at once. Versions 1 to 26 stay.
+--
+-- purchase, schema version 26: an intercompany bill's line keeps the
+-- withholding code and fraction of the invoice line it copies. Versions 1 to 25 stay.
+--
 -- purchase, schema version 25: a supplier's invoice keeps what it would have
 -- asked at the order's prices (`at_price`, `at_rates`), and a return that names
 -- it comes off it at the invoice's own prices. Versions 1 to 24 stay.
@@ -469,6 +476,13 @@ DEFINE FIELD OVERWRITE rate ON purchase_invoice TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE net_base ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE vat_base ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE received ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
+-- The order again, on a bill that names no receipt (a dropship, a
+-- subcontracting service): such an order is billed once, and the unique index
+-- below is the guard. NONE on a bill of receipts, whose order may have several
+-- and whose receipts are each billed once. A bill written before version 27
+-- has none; the check before the write still finds it on its order.
+DEFINE FIELD OVERWRITE once_per_order ON purchase_invoice TYPE option<record<purchase_order>> READONLY
+    ASSERT $value = NONE OR $value = $this.purchase_order;
 -- What the paper would have asked at the order's prices and at the lines' VAT
 -- rates, before rounding (schema version 25). Beside `net` and `vat` it says how
 -- far the paper is from the order, so a return that names this invoice is at
@@ -485,6 +499,7 @@ DEFINE FIELD OVERWRITE at ON purchase_invoice TYPE datetime DEFAULT time::now() 
 DEFINE FIELD OVERWRITE version ON purchase_invoice TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE purchase_invoice_number ON purchase_invoice FIELDS company, partner, number_key UNIQUE;
 DEFINE INDEX OVERWRITE purchase_invoice_of ON purchase_invoice FIELDS purchase_order;
+DEFINE INDEX OVERWRITE purchase_invoice_once_per_order ON purchase_invoice FIELDS once_per_order UNIQUE;
 DEFINE EVENT OVERWRITE purchase_invoice_is_kept ON TABLE purchase_invoice
     WHEN $event = "DELETE" OR ($event = "UPDATE" AND (
         $after.purchase_order != $before.purchase_order
@@ -494,6 +509,7 @@ DEFINE EVENT OVERWRITE purchase_invoice_is_kept ON TABLE purchase_invoice
         OR $after.rate != $before.rate OR $after.net_base != $before.net_base
         OR $after.vat_base != $before.vat_base OR $after.received != $before.received
         OR $after.by != $before.by OR $after.at != $before.at
+        OR $after.once_per_order != $before.once_per_order
         OR $after.at_price != $before.at_price OR $after.at_rates != $before.at_rates
         OR $after.version != $before.version + 1))
     THEN { THROW '{"code":"purchase.invoice_is_kept"}' };
@@ -844,6 +860,13 @@ DEFINE FIELD OVERWRITE unit_price ON intercompany_bill_line TYPE decimal READONL
 DEFINE FIELD OVERWRITE vat_rate ON intercompany_bill_line TYPE decimal READONLY;
 DEFINE FIELD OVERWRITE discount ON intercompany_bill_line TYPE decimal READONLY
     ASSERT $value >= 0dec AND $value <= 100dec;
+-- The code and the fraction of the line's VAT the buyer withholds, as the
+-- source invoice's line holds them (schema version 26). A line that withholds
+-- nothing, and a line written before these fields, has neither. A bill with
+-- one is not posted until the withheld part has an account.
+DEFINE FIELD OVERWRITE withholding_code ON intercompany_bill_line TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE withholding_fraction ON intercompany_bill_line TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value > 0dec AND $value <= 1dec);
 DEFINE INDEX OVERWRITE intercompany_bill_line_place ON intercompany_bill_line
     FIELDS bill, position UNIQUE;
 

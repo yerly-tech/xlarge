@@ -132,6 +132,8 @@
 "accounting.amount.owed" = "Owed"
 "accounting.amount.withheld" = "Withheld"
 "accounting.amount.remainder" = "Rest of the net"
+"accounting.amount.gain" = "Gain on the rate"
+"accounting.amount.loss" = "Loss on the rate"
 "accounting.amount.other" = "Other part"
 "accounting.profile.sale.home" = "Invoice, at home"
 "accounting.profile.sale.abroad" = "Invoice, abroad"
