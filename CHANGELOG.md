@@ -282,6 +282,13 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- An invoice written to the database already issued or already cancelled
+  carries what issuing a draft asks for: its number, its profile and its day,
+  a rate for another currency, and a buyer abroad for an export. The database
+  asked this only when a draft was issued, so a direct write could leave an
+  issued invoice with no number. No action of this product writes one that
+  way. Rows already kept and a restored takeout stay as they are (invoice
+  schema 30).
 - A return to a supplier happens whole or not at all. Its number, stock's
   move, the return invoice and the return itself are one transaction. They
   were written one after another, so a return whose invoice was refused (the
