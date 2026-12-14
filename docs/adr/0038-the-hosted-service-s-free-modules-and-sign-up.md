@@ -101,3 +101,9 @@ wins where the two disagree:
   guarded rule; the edge asking before it takes a certificate; and the hosted
   stack staying closed until the commit that sets `XLARGE_SIGN_UP_TERMS`,
   which it still does not set.
+
+## Amendment for hosted sign-up (2026-12-13)
+
+Personal mail is accepted. Only company domains count for the domain cap and
+the single trial per business. A tax number is required even with personal
+mail. See [Plans](../plans.md) for eligibility and the free plan after a trial.

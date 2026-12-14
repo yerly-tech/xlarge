@@ -1,6 +1,10 @@
--- invoice, schema version 30: a return to a supplier (kind = 'return') is not
+-- invoice, schema version 31: a return to a supplier (kind = 'return') is not
 -- a customer receivable: its computed `owed` is nought, and customer payments
--- and customer returns against it are refused. Versions 1 to 29 stay.
+-- and customer returns against it are refused. Versions 1 to 30 stay.
+--
+-- invoice, schema version 30: index `invoice` on `sales_order` and `state` so
+-- looking up whether an order already has an issued invoice reads directly
+-- by order without scanning a customer's invoice history. Versions 1 to 29 stay.
 --
 -- invoice, schema version 29 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 28 stay.
@@ -527,6 +531,7 @@ DEFINE FIELD OVERWRITE created_by ON invoice TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE created_at ON invoice TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON invoice TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE invoice_partner ON invoice FIELDS partner, state;
+DEFINE INDEX OVERWRITE invoice_sales_order ON invoice FIELDS sales_order, state;
 DEFINE EVENT OVERWRITE invoice_moves_forward ON TABLE invoice
     WHEN $event = "UPDATE" AND $before.state != $after.state
     THEN {

@@ -7,7 +7,9 @@
 //! issues (accountant question 21, a), through the invoice module: of type
 //! IADE, to the supplier, naming their invoice, its line the purchase's — the
 //! VAT rate and the price as bought, the quantity sent back — sealed, to be
-//! issued from its own screen.
+//! issued from its own screen. When the number it names is an invoice entered
+//! here that asked another price or another VAT than the order, the line is at
+//! that invoice's: goods that all go back leave nothing of it to pay.
 
 use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
@@ -20,7 +22,8 @@ use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::{ids, series};
 
 use crate::model::{NewReturn, PurchaseReturn, Returnable};
-use crate::orders::tidy;
+use crate::orders::{money, places_of, tidy};
+use crate::supplier_invoices;
 
 /// The return series: TIA-2026-0001, counted again each year.
 pub const SERIES: &str = "purchase.return";
@@ -182,6 +185,52 @@ struct Received {
     vat_rate: Decimal,
     partner: String,
     currency: String,
+    company: String,
+}
+
+impl Received {
+    /// The price, after the discount, and the VAT rate the return invoice
+    /// carries for this quantity: the order line's, moved to what the named
+    /// invoice asked. Each is written with the fewest places that still come to
+    /// the same amount, and a rate that still does is the line's own: only a
+    /// paper whose VAT is not the line's rate gives a rate of its own.
+    fn at(
+        &self,
+        qty: Decimal,
+        asked: Option<&supplier_invoices::Asked>,
+        places: u32,
+    ) -> (Decimal, Decimal) {
+        let ordered =
+            self.unit_price * ((Decimal::ONE_HUNDRED - self.discount) / Decimal::ONE_HUNDRED);
+        let (by_price, by_rate) =
+            asked.map_or((Decimal::ONE, Decimal::ONE), |asked| asked.factors(places));
+        if by_price == Decimal::ONE && by_rate == Decimal::ONE {
+            return (ordered, self.vat_rate);
+        }
+        let net = |price: Decimal| money(qty * price, places);
+        let price = ordered * by_price;
+        let goods = net(price);
+        let price = shortest(price, 6, |short| net(short) == goods);
+        let vat = |rate: Decimal| money(goods * rate / Decimal::ONE_HUNDRED, places);
+        let rate = self.vat_rate * by_rate;
+        let tax = vat(rate);
+        let rate = if vat(self.vat_rate) == tax {
+            self.vat_rate
+        } else {
+            shortest(rate, 2, |short| vat(short) == tax)
+        };
+        (price, rate)
+    }
+}
+
+/// A number with the fewest decimal places, from `places` up, that is as good
+/// as the number itself.
+fn shortest(number: Decimal, places: u32, same: impl Fn(Decimal) -> bool) -> Decimal {
+    (places..number.scale())
+        .map(|places| Rounding::HalfUp.apply(number, places))
+        .find(|short| same(*short))
+        .unwrap_or(number)
+        .normalize()
 }
 
 async fn received(handle: &Handle, id: &str) -> Result<Received> {
@@ -201,7 +250,9 @@ async fn received(handle: &Handle, id: &str) -> Result<Received> {
                     order_line.vat_code AS vat_code,
                     order_line.vat_rate AS vat_rate,
                     record::id(order_line.purchase_order.partner) AS partner,
-                    order_line.purchase_order.currency AS currency
+                    order_line.purchase_order.currency AS currency,
+                    record::id(order_line.purchase_order.company
+                        ?? type::record('company', 'the')) AS company
              FROM type::record('purchase_receipt', $id) WHERE {RECEIPT_IN}"
         ))
         .bind(("id", id.trim().to_string()))
@@ -268,6 +319,12 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
         &today,
     )
     .await?;
+    let asked = supplier_invoices::named(handle, &found.company, &found.partner, &number).await?;
+    let (unit_price, vat_rate) = found.at(
+        input.qty,
+        asked.as_ref(),
+        places_of(handle, &found.currency).await?,
+    );
     let (invoice, draft) = xlarge_module_invoice::published::return_to_supplier(
         ctx,
         xlarge_module_invoice::published::ReturnToSupplier {
@@ -281,10 +338,9 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
                 description: found.description.clone(),
                 qty: input.qty,
                 unit: found.unit.clone(),
-                unit_price: found.unit_price * (Decimal::ONE_HUNDRED - found.discount)
-                    / Decimal::ONE_HUNDRED,
+                unit_price,
                 vat_code: found.vat_code.clone(),
-                vat_rate: found.vat_rate,
+                vat_rate,
             }],
         },
     )

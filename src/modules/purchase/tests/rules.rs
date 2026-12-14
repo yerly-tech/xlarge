@@ -1274,6 +1274,204 @@ async fn a_return_stopped_half_way_leaves_nothing() -> Result<()> {
     Ok(())
 }
 
+/// Ten kilograms of acid ordered at `price`, received in one go and billed at
+/// what the paper says: the receipt and the supplier's invoice.
+async fn billed_at(
+    world: &World,
+    price: &str,
+    net: Option<&str>,
+    vat: Option<&str>,
+) -> Result<(String, String)> {
+    let order = an_order(world, "10", "KG", price).await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(world, &world.manager, &order.row.id).await?;
+    orders::receive(&world.buyer, acid_on(&order.lines[0].id, "10")).await?;
+    let receipts: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM purchase_receipt
+             WHERE order_line = type::record('purchase_order_line', $line)",
+        )
+        .bind(("line", order.lines[0].id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    // The number `sending_back` names, typed another way.
+    let bill = xlarge_module_purchase::supplier_invoices::enter(
+        &world.buyer,
+        xlarge_module_purchase::model::NewSupplierInvoice {
+            id: order.row.id.clone(),
+            number: "abc 2026 000000123".into(),
+            day: world.buyer.today().to_string(),
+            net: net.map(|net| Some(d(net))),
+            vat: vat.map(|vat| Some(d(vat))),
+        },
+    )
+    .await?;
+    Ok((receipts.into_iter().next().expect("its receipt"), bill.id))
+}
+
+/// The return invoice a return wrote.
+async fn return_invoice(
+    world: &World,
+    back: &xlarge_module_purchase::model::PurchaseReturn,
+) -> Result<xlarge_module_invoice::model::Invoice> {
+    let id = back.invoice.clone().expect("its invoice");
+    xlarge_module_invoice::invoices::get(&world.handle, &id).await
+}
+
+/// Goods ordered at 100 and billed at 110 all go back: the return invoice is
+/// the bill's 130, VAT and all, so the bill asks for nothing more and no
+/// payment of it is taken.
+#[tokio::test]
+async fn a_full_return_leaves_nothing_open_on_a_bill_at_another_price() -> Result<()> {
+    use xlarge_module_purchase::model::NewSupplierPayment;
+    use xlarge_module_purchase::{payments, returns};
+    // The VAT left empty is the order's 20, so the paper's own rate is not the
+    // line's; a VAT at the line's rate; a paper below the order; one that asks
+    // no VAT at all; and one whose share of a kilogram never ends.
+    for (net, vat, gross) in [
+        ("110", None, "130"),
+        ("110", Some("22"), "132"),
+        ("90", Some("18"), "108"),
+        ("110", Some("0"), "110"),
+        ("108.33", Some("21.67"), "130"),
+        ("33.37", Some("6.66"), "40.03"),
+    ] {
+        let world = ready().await?;
+        let (receipt, bill) = billed_at(&world, "10", Some(net), vat).await?;
+        assert_eq!(
+            payments::settled(&world.handle, &bill).await?.open,
+            d(gross)
+        );
+
+        let back = returns::send_back(&world.buyer, sending_back(&receipt, "10")).await?;
+        let written = return_invoice(&world, &back).await?;
+        assert_eq!(written.net, d(net), "{net} and {vat:?}");
+        assert_eq!(written.gross, d(gross), "{net} and {vat:?}");
+        let settled = payments::settled(&world.handle, &bill).await?;
+        assert_eq!(settled.returned, d(gross), "{net} and {vat:?}");
+        assert!(settled.open.is_zero(), "{net} and {vat:?}: {settled:?}");
+        assert!(settled.credit.is_zero(), "{net} and {vat:?}: {settled:?}");
+
+        let refused = payments::record(
+            &world.buyer,
+            NewSupplierPayment {
+                id: bill.clone(),
+                paid_on: world.buyer.today().to_string(),
+                amount: d("0.01"),
+                method: "cash".into(),
+                reference: None,
+            },
+        )
+        .await
+        .expect_err("the goods all went back");
+        assert_eq!(refused.code, "purchase.pays_more_than_open");
+        // The goods leave at the cost they came in at, whatever the paper said.
+        assert_eq!(back.value, d("100"));
+    }
+    Ok(())
+}
+
+/// Four of ten kilograms billed at 1050 take four tenths of the bill's goods
+/// and of its VAT, and the other six the rest.
+#[tokio::test]
+async fn a_return_takes_its_share_of_the_bill_it_names() -> Result<()> {
+    use xlarge_module_purchase::{payments, returns};
+    for (vat, share, open) in [(None, "80", "750"), (Some("210"), "84", "756")] {
+        let world = ready().await?;
+        let (receipt, bill) = billed_at(&world, "100", Some("1050"), vat).await?;
+        let back = returns::send_back(&world.buyer, sending_back(&receipt, "4")).await?;
+        let written = return_invoice(&world, &back).await?;
+        assert_eq!((written.net, written.vat), (d("420"), d(share)));
+        assert_eq!(written.lines[0].row.unit_price, d("105"));
+        if vat.is_some() {
+            assert_eq!(
+                written.lines[0].row.vat_rate,
+                d("20"),
+                "the line's own rate"
+            );
+        }
+        let settled = payments::settled(&world.handle, &bill).await?;
+        assert_eq!(settled.returned, written.gross);
+        assert_eq!(settled.open, d(open));
+
+        returns::send_back(&world.buyer, sending_back(&receipt, "6")).await?;
+        let settled = payments::settled(&world.handle, &bill).await?;
+        assert!(settled.open.is_zero(), "{settled:?}");
+        assert!(settled.credit.is_zero(), "{settled:?}");
+    }
+    Ok(())
+}
+
+/// A bill entered at the order's own figures, a bill from before bills kept
+/// those figures, and a number nobody entered a bill under all send goods back
+/// at the order's price and rate.
+#[tokio::test]
+async fn a_return_on_a_bill_at_the_order_s_figures_is_priced_by_the_order() -> Result<()> {
+    use xlarge_module_purchase::{payments, returns};
+    let world = ready().await?;
+    // 100.0333 and its VAT round to 100.03 and 20.01 on the paper.
+    let (receipt, bill) = billed_at(&world, "10.00333", None, None).await?;
+    let before = payments::settled(&world.handle, &bill).await?;
+    assert_eq!(before.gross, d("120.04"));
+    let back = returns::send_back(&world.buyer, sending_back(&receipt, "4")).await?;
+    let written = return_invoice(&world, &back).await?;
+    assert_eq!(written.lines[0].row.unit_price, d("10.00333"));
+    assert_eq!(written.lines[0].row.vat_rate, d("20"));
+    assert_eq!((written.net, written.vat), (d("40.01"), d("8.00")));
+    let after = payments::settled(&world.handle, &bill).await?;
+    assert_eq!(after.returned, d("48.01"));
+
+    // What the paper would have been at the order's prices is kept with it.
+    let Err(changed) = world
+        .handle
+        .guarded(
+            "UPDATE type::record('purchase_invoice', $id)
+             SET at_price = 1dec, version = version + 1",
+        )
+        .bind("id", bill.clone())
+        .run()
+        .await
+    else {
+        panic!("a bill's own figures were changed");
+    };
+    assert_eq!(changed.code, "db.readonly");
+
+    let world = ready().await?;
+    let (receipt, bill) = billed_at(&world, "10", Some("110"), None).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "LET $old = (SELECT * OMIT id, owed, at_price, at_rates
+                 FROM ONLY type::record('purchase_invoice', $id));
+             CREATE purchase_invoice:old CONTENT object::extend($old, { number: 'OLD-1' });",
+        )
+        .bind(("id", bill.clone()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let mut old = sending_back(&receipt, "5");
+    old.supplier_invoice_number = "OLD-1".into();
+    let back = returns::send_back(&world.buyer, old).await?;
+    assert_eq!(return_invoice(&world, &back).await?.gross, d("60"));
+    let settled = payments::settled(&world.handle, "old").await?;
+    assert_eq!((settled.returned, settled.open), (d("60"), d("70")));
+
+    let mut unknown = sending_back(&receipt, "5");
+    unknown.supplier_invoice_number = "NOBODY-1".into();
+    let back = returns::send_back(&world.buyer, unknown).await?;
+    assert_eq!(return_invoice(&world, &back).await?.gross, d("60"));
+    assert_eq!(
+        payments::settled(&world.handle, &bill).await?.open,
+        d("130")
+    );
+    Ok(())
+}
+
 /// Two people changing one order at the version they both read: one note is
 /// kept and the other is told the order moved, not that it was saved (spec
 /// 072).
@@ -2790,6 +2988,19 @@ async fn a_dropship_is_bought_once_and_billed_to_the_cost_of_goods() -> Result<(
     let rate = order.lines[0].vat_rate;
     assert_eq!(invoice.net, d("200"));
     assert_eq!(invoice.vat, d("200") * rate / Decimal::ONE_HUNDRED);
+    let kept: Option<bool> = world
+        .handle
+        .conn()
+        .query(
+            "RETURN (SELECT VALUE at_price = net AND at_rates = vat
+                 FROM ONLY type::record('purchase_invoice', $id))",
+        )
+        .bind(("id", invoice.id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(kept, Some(true), "what the order's prices ask is kept");
     assert_eq!(invoice.received, Decimal::ZERO);
     let mut told = told_by_invoices(&world.handle).await?;
     told.sort();
@@ -3363,5 +3574,200 @@ async fn a_receipt_stopped_half_way_moves_no_goods() -> Result<()> {
         orders::get(&world.handle, &order.row.id).await?.row.state,
         "received"
     );
+    Ok(())
+}
+
+/// Keep each bill's write open for a moment, so that two people entering one
+/// at once have both read the order before either bill is there. Somebody who
+/// reads it later is refused by that read, whose answer is another.
+async fn bills_take_a_moment(world: &World) -> Result<()> {
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT takes_a_moment ON TABLE purchase_invoice WHEN $event = 'CREATE'
+             THEN { sleep(100ms) };",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// Two people enter a bill on one order at the same moment, each under their
+/// number: what each was told, and how many bills the order has after.
+async fn billed_by_two(
+    world: &World,
+    order: &str,
+    numbers: [String; 2],
+) -> Result<(Vec<std::result::Result<(), String>>, usize)> {
+    use xlarge_module_purchase::model::NewSupplierInvoice;
+    use xlarge_module_purchase::supplier_invoices;
+    let mut tasks = Vec::new();
+    for number in numbers {
+        let ctx = world.buyer.clone();
+        let bill = NewSupplierInvoice {
+            id: order.to_string(),
+            number,
+            day: ctx.today().to_string(),
+            net: None,
+            vat: Some(Some(d("8"))),
+        };
+        tasks.push(tokio::spawn(async move {
+            supplier_invoices::enter(&ctx, bill).await.map(|_| ())
+        }));
+    }
+    let mut outcomes = Vec::new();
+    for task in tasks {
+        outcomes.push(
+            task.await
+                .expect("a writer panicked")
+                .map_err(|err| err.code),
+        );
+    }
+    outcomes.sort();
+    let (bills, _) = supplier_invoices::of_order(&world.handle, order).await?;
+    Ok((outcomes, bills.len()))
+}
+
+/// One supplier's price for the acid, which a dropship is raised from.
+async fn priced_by_one_supplier(world: &World) -> Result<()> {
+    prices::set(
+        &world.buyer,
+        NewSupplierPrice {
+            product: "ACID".into(),
+            partner: world.supplier.clone(),
+            currency: None,
+            min_qty: d("1"),
+            unit_price: d("100"),
+            lead_days: None,
+            supplier_code: None,
+            valid_from: None,
+            valid_to: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// A dropship of two kilograms for one sale: its order's id.
+async fn a_dropship(world: &World, sale: &str) -> Result<String> {
+    let code =
+        xlarge_module_purchase::published::raise_dropship(&world.buyer, "ACID", d("2"), sale)
+            .await?
+            .expect("one supplier");
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM purchase_order WHERE code = $code")
+        .bind(("code", code))
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(ids.into_iter().next().expect("the order"))
+}
+
+/// A dropship has no receipt to hold it to one bill, so the order does: two
+/// people billing it at the same moment under different numbers leave one
+/// bill, and the cost of the goods is told to the books once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropship_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
+    let world = ready().await?;
+    priced_by_one_supplier(&world).await?;
+    bills_take_a_moment(&world).await?;
+    for round in 0..10 {
+        let order = a_dropship(&world, &format!("sale-{round}")).await?;
+        let (outcomes, bills) = billed_by_two(
+            &world,
+            &order,
+            [format!("DS-{round}-A"), format!("DS-{round}-B")],
+        )
+        .await?;
+        assert_eq!(bills, 1, "round {round}: {outcomes:?}");
+        assert_eq!(
+            outcomes,
+            vec![Ok(()), Err("purchase.already_billed".to_string())],
+            "round {round}"
+        );
+    }
+    let costs = told_by_invoices(&world.handle)
+        .await?
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "dropship.cost")
+        .count();
+    assert_eq!(costs, 10, "each order's cost is told once");
+    Ok(())
+}
+
+/// The same paper entered twice at the same moment on a dropship is told by its
+/// number, not by its order: confirming an e-document reads that answer to find
+/// the bill that is already there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_paper_entered_twice_at_once_on_a_dropship_is_told_by_its_number() -> Result<()> {
+    let world = ready().await?;
+    priced_by_one_supplier(&world).await?;
+    bills_take_a_moment(&world).await?;
+    for round in 0..10 {
+        let order = a_dropship(&world, &format!("sale-{round}")).await?;
+        let number = format!("DS-{round}");
+        let (outcomes, bills) = billed_by_two(&world, &order, [number.clone(), number]).await?;
+        assert_eq!(bills, 1, "round {round}: {outcomes:?}");
+        assert_eq!(
+            outcomes,
+            vec![Ok(()), Err("purchase.invoice_already_entered".to_string())],
+            "round {round}"
+        );
+    }
+    Ok(())
+}
+
+/// A subcontracting service has no receipt either: billed by two people at
+/// the same moment under different numbers, it keeps one bill and one VAT.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
+    use xlarge_module_purchase::published;
+    let world = ready().await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "PAINTING".into(),
+            name: "Painting".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("service".into()),
+        },
+    )
+    .await?;
+    bills_take_a_moment(&world).await?;
+    for round in 0..10 {
+        let order = published::raise_service(
+            &world.buyer,
+            &world.supplier,
+            "PAINTING",
+            d("1"),
+            d("50"),
+            &format!("job-{round}"),
+        )
+        .await?;
+        let (outcomes, bills) = billed_by_two(
+            &world,
+            &order,
+            [format!("SV-{round}-A"), format!("SV-{round}-B")],
+        )
+        .await?;
+        assert_eq!(bills, 1, "round {round}: {outcomes:?}");
+        assert_eq!(
+            outcomes,
+            vec![Ok(()), Err("purchase.already_billed".to_string())],
+            "round {round}"
+        );
+    }
+    let vats = told_by_invoices(&world.handle)
+        .await?
+        .into_iter()
+        .filter(|(kind, _, _)| kind == "supplier.vat")
+        .count();
+    assert_eq!(vats, 10, "each order's VAT is told once");
     Ok(())
 }

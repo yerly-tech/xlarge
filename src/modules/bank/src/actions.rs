@@ -622,9 +622,12 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, _input| {
                 Box::pin(async move {
                     let told = cheques::due_notice(&ctx).await?;
-                    Ok(xlarge_platform::registry::unchanged(
-                        serde_json::json!({ "due": told }),
-                    ))
+                    let answer = serde_json::json!({ "due": told });
+                    if told == 0 {
+                        Ok(xlarge_platform::registry::unchanged(answer))
+                    } else {
+                        Ok(answer)
+                    }
                 })
             },
         },
