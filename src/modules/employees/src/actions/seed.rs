@@ -56,7 +56,7 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 /// first row. Sown once with the positions. Two servers may sow at once: the
 /// one whose write the code's unique index refuses takes the other's row.
 async fn seed_skills(handle: &Handle) -> Result<()> {
-    let type_id = match coded(handle, "skill_type", "TECH").await? {
+    let type_id = match type_coded(handle, "TECH").await? {
         Some(id) => id,
         None => {
             let id = ids::new_id();
@@ -70,11 +70,11 @@ async fn seed_skills(handle: &Handle) -> Result<()> {
                 .await;
             match made {
                 Ok(_) => id,
-                Err(refusal) => coded(handle, "skill_type", "TECH").await?.ok_or(refusal)?,
+                Err(refusal) => type_coded(handle, "TECH").await?.ok_or(refusal)?,
             }
         }
     };
-    if coded(handle, "skill", "HPLC").await?.is_some() {
+    if skill_coded(handle, "HPLC").await?.is_some() {
         return Ok(());
     }
     let made = handle
@@ -88,22 +88,29 @@ async fn seed_skills(handle: &Handle) -> Result<()> {
         .run()
         .await;
     if let Err(refusal) = made
-        && coded(handle, "skill", "HPLC").await?.is_none()
+        && skill_coded(handle, "HPLC").await?.is_none()
     {
         return Err(refusal);
     }
     Ok(())
 }
 
-/// The row of `skill_type` or `skill` that carries this code.
-async fn coded(handle: &Handle, table: &str, code: &str) -> Result<Option<String>> {
-    let text = match table {
-        "skill_type" => "SELECT VALUE record::id(id) FROM skill_type WHERE code = $code LIMIT 1",
-        _ => "SELECT VALUE record::id(id) FROM skill WHERE code = $code LIMIT 1",
-    };
+/// The row of `skill_type` that carries this code.
+async fn type_coded(handle: &Handle, code: &str) -> Result<Option<String>> {
     let mut found = handle
         .conn()
-        .query(text)
+        .query("SELECT VALUE record::id(id) FROM skill_type WHERE code = $code LIMIT 1")
+        .bind(("code", code.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    found.take(0).map_err(AppError::from)
+}
+
+/// The row of `skill` that carries this code.
+async fn skill_coded(handle: &Handle, code: &str) -> Result<Option<String>> {
+    let mut found = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM skill WHERE code = $code LIMIT 1")
         .bind(("code", code.to_string()))
         .await
         .map_err(AppError::from)?;
