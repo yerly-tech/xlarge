@@ -1874,30 +1874,30 @@ async fn a_line_refused_is_answered_even_when_its_draft_cannot_be_thrown_away() 
     let counted: Vec<serde_json::Value> = response.take(0)?;
     assert_eq!(counted[0]["count"], 1, "the refused cleanup left the draft");
 
-    // The same refusal on a brought-in invoice, whose own discard goes
+    // A line refused on a brought-in invoice, whose own discard goes
     // through `delete_draft` rather than `published::drop_draft`.
     let refused = invoices::bring(
         &world.ctx,
         published::BroughtInvoice {
-            partner: world.customer.clone(),
+            partner: Some(world.customer.clone()),
             number: "B-1".into(),
             currency: "TRY".into(),
             written_on: "2026-09-30".into(),
             due_on: "2026-10-30".into(),
-            total: d("10"),
+            total: d("12"),
             paid: Decimal::ZERO,
             lines: vec![published::BroughtLine {
-                sku: None,
+                sku: Some("NO-SUCH".into()),
                 description: "Something".into(),
-                qty: d("0"),
+                qty: d("1"),
                 unit_price: d("10"),
                 vat_code: "KDV20".into(),
             }],
         },
     )
     .await
-    .expect_err("a line of zero quantity");
-    assert_eq!(refused.code, "invoice.quantity_must_be_positive");
+    .expect_err("a line naming no product");
+    assert_eq!(refused.code, "invoice.no_such_product");
 
     let mut response = world
         .handle

@@ -21,5 +21,6 @@ Odoo'dan aktarım, sahibinin Odoo 17 veya 18'den alınmış bir Community dışa
 - Değişen bir dosya ya da başka bir açılış günü, yüklenmeden önce yeni bir deneme ister.
 - Bir deneme, yapıldığı şirkette yüklenir. Başka bir şirkete geçtiyseniz dosyaları orada yeniden deneyin.
 - Bir iade faturası reddedilir ve listelenir. Bir satıcı faturası atlanır. Satın alma faturası olarak yüklenmez.
+- Bir fatura numarasını korur. Numara en çok 40 karakterdir: A'dan Z'ye büyük harf (Türkçe harf olmadan), rakam, nokta, tire ve eğik çizgi; harf ya da rakamla başlar. Deneme, başka her numarayı ve dosyadaki ya da şirketteki başka bir faturanın taşıdığı numarayı reddeder.
 - Üç hane ve noktalardan oluşmayan bir hesap kodu reddedilir. Yeniden yazılmaz.
 - Hesap tablosunda kod, vergi numarası, barkod ve telefon sütunlarını metin olarak tutun. Hesap tablosunun sayı olarak sakladığı bir değer baştaki sıfırlarını çoktan kaybetmiştir.

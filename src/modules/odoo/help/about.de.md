@@ -21,5 +21,6 @@ Import aus Odoo ist der Bildschirm der Inhaberin oder des Inhabers für einen Co
 - Eine geänderte Datei oder ein anderer Eröffnungstag braucht eine neue Prüfung, bevor geladen werden kann.
 - Eine Prüfung wird in der Firma geladen, in der sie gemacht wurde. Nach dem Wechsel in eine andere Firma prüfen Sie die Dateien dort neu.
 - Eine Gutschrift wird abgelehnt und aufgeführt. Eine Lieferantenrechnung wird übersprungen. Sie wird nicht als Einkaufsrechnung geladen.
+- Eine Rechnung behält ihre Nummer. Sie hat höchstens 40 Zeichen: Großbuchstaben A bis Z, Ziffern, Punkte, Bindestriche und Schrägstriche, und beginnt mit einem Buchstaben oder einer Ziffer. Die Prüfung lehnt jede andere Nummer ab, ebenso eine, die eine andere Rechnung der Datei oder der Firma bereits trägt.
 - Ein Kontocode, der nicht aus drei Ziffern und Punkten besteht, wird abgelehnt. Er wird nicht umgeschrieben.
 - Halten Sie im Tabellenblatt die Spalten für Code, Steuernummer, Barcode und Telefon als Text. Eine Zahl, die das Tabellenblatt als Zahl gespeichert hat, hat ihre führenden Nullen bereits verloren.
