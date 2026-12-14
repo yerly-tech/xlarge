@@ -690,7 +690,5 @@ jobs:
       - uses: ./.github/actions/browser
         with:
           # The client built for release and served by the server, the way the
-          # image serves it. The development server compiles a screen when it
-          # is first opened, and on a runner that outlasted the five seconds a
-          # walk waits for it (2026-12-14: every walk that opened a document).
+          # image serves it. Nothing of the development server is in it.
           command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line
