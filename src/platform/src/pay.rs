@@ -433,10 +433,10 @@ fn extend_billing(period: &str) -> String {
              paid_until = {NEXT_PAID_UNTIL}, period = {period} \
              RETURN AFTER)[0]; \
          IF $extended = NONE {{ THROW '{{\"code\":\"pay.not_billed\"}}' }}; \
-         LET $before = {before}; \
-         LET $after = {after}; \
+         LET $was = {before}; \
+         LET $became = {after}; \
          CREATE billing_history SET \
-             tenant = $tenant, who = $who, before = $before, after = $after; \
+             tenant = $tenant, who = $who, before = $was, after = $became; \
          RETURN {{ outcome: 'applied', paid_until: $extended.paid_until }};"
     )
 }

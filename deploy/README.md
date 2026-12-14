@@ -60,7 +60,7 @@ port on another interface.
 
 Four pieces, installed the usual way for the machine.
 
-1. **SurrealDB.** Install 3.3.5 and run it against a file store, listening on
+1. **SurrealDB.** Install 4.0.2 and run it against a file store, listening on
    localhost only. The pinned SurrealDB reads its root login from the
    environment, so the password is not in the command line or its process list:
 
@@ -82,6 +82,11 @@ Four pieces, installed the usual way for the machine.
    entry already in the audit chain, can be gone after a power cut. Older versions defaulted the other way and had
    to be told `SURREAL_SYNC_DATA=true`; this one does not, and the only way back
    to the unsafe setting is to ask for it.
+
+   **A store written by 3.x is not opened by accident.** SurrealDB 4 refuses it
+   until it is told to convert it, and the conversion is one way: 3.x cannot
+   open the store again. Take an export and a copy of the store first, then
+   follow SurrealDB's [upgrade guide](https://surrealdb.com/docs/operate/upgrading/3x-to-4x).
 
    Then give the server a user of its own that can reach only the product's
    namespace, and keep the root password for yourself:

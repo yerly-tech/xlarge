@@ -155,6 +155,8 @@ fn deny_toml_names_every_surrealdb_crate_in_the_lock() {
         .iter()
         .filter_map(|package| package.get("name").and_then(toml::Value::as_str))
         .filter(|name| name.starts_with("surrealdb"))
+        // Not BUSL: their own manifests say MIT and, since 0.14, Apache-2.0.
+        .filter(|name| !["surrealdb-diskann", "surrealdb-protocol"].contains(name))
         .collect();
     assert!(surrealdb.len() > 10, "{surrealdb:?}");
     let missing: Vec<&&str> = surrealdb

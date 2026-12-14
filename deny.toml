@@ -82,12 +82,11 @@ exceptions = [
     { allow = ["BUSL-1.1"], crate = "surrealdb-kvs-mem" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-observe" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-parse-common" },
-    { allow = ["BUSL-1.1"], crate = "surrealdb-protocol" },
+    { allow = ["BUSL-1.1"], crate = "surrealdb-parser-next" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-rpc" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-runtime" },
-    { allow = ["BUSL-1.1"], crate = "surrealdb-sql" },
+    { allow = ["BUSL-1.1"], crate = "surrealdb-stored-derive" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-strand" },
-    { allow = ["BUSL-1.1"], crate = "surrealdb-syn" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-types" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-types-derive" },
 ]
@@ -185,7 +184,7 @@ expression = "BUSL-1.1"
 license-files = []
 
 [[licenses.clarify]]
-crate = "surrealdb-protocol"
+crate = "surrealdb-parser-next"
 expression = "BUSL-1.1"
 license-files = []
 
@@ -200,17 +199,12 @@ expression = "BUSL-1.1"
 license-files = []
 
 [[licenses.clarify]]
-crate = "surrealdb-sql"
+crate = "surrealdb-stored-derive"
 expression = "BUSL-1.1"
 license-files = []
 
 [[licenses.clarify]]
 crate = "surrealdb-strand"
-expression = "BUSL-1.1"
-license-files = []
-
-[[licenses.clarify]]
-crate = "surrealdb-syn"
 expression = "BUSL-1.1"
 license-files = []
 

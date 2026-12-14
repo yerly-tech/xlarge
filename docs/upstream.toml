@@ -37,7 +37,7 @@ name = "surrealdb"
 # no GitHub tag, release or notes, so a GitHub row said 3.3.0 was current
 # (2026-10-14). The server is released with the crate.
 source = "crates:surrealdb"
-pin = "3.3.5"
+pin = "4.0.2"
 pinned_in = "deploy/docker-compose.yml"
 why = "one database per workspace; the isolation, the live queries and the audit chain all sit on it"
 check = """
@@ -123,7 +123,7 @@ turns surrealdb::Error into the contract from the error's text
 [[watch]]
 name = "surrealdb-rs"
 source = "crates:surrealdb"
-pin = "3.3.5"
+pin = "4.0.2"
 pinned_in = "Cargo.lock"
 why = "the driver; a session is per connection and that is where two defects have already come from"
 check = """

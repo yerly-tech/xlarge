@@ -778,6 +778,12 @@ pub async fn decide(
         LET $s = (SELECT * FROM $step)[0];
         LET $request = $s.request;
         LET $r = (SELECT * FROM $request)[0];
+        -- Bound out here: SurrealDB 4 refuses a LET of this name in a block.
+        LET $input = $r.input;
+        -- One block, so a RETURN below ends the decision: on SurrealDB 4 a
+        -- RETURN in an IF of the transaction itself ends only that IF, and the
+        -- effect ran after the first of two approvals.
+        {{
         IF $r.state != 'pending' {{
             THROW '{{\"code\":\"approvals.already_resolved\"}}'
         }};
@@ -822,7 +828,6 @@ pub async fn decide(
         -- The names above this line are this function's working, and an effect
         -- that reached for them would break the day they were renamed — with a
         -- 500 inside the approving transaction and no check to say why.
-        LET $input = $r.input;
         LET $about = $r.about;
         LET $asker = $r.requested_by;
         LET $request_id = record::id($request);
@@ -846,6 +851,7 @@ pub async fn decide(
             {books};
         }};
         RETURN {{ outcome: 'approved', left: 0 }};
+        }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
         books = crate::books::statement()

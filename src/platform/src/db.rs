@@ -27,6 +27,7 @@ mod tests;
 
 pub(crate) use guarded::first_real_error;
 use guarded::refuse_own_transaction;
+use guarded::returns_early;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
 pub(crate) use guarded::{
@@ -576,7 +577,14 @@ impl Guarded<'_> {
         refuse_own_transaction(&code)?;
 
         let body = self.body.trim().trim_end_matches(';');
-        let statement = format!("BEGIN;\n{body};\nCOMMIT;");
+        // On SurrealDB 4 a `RETURN` inside an `IF` ends only that `IF`, and the
+        // statements after it still run and commit. In a block it ends the
+        // block, which is what every body here was written to mean.
+        let statement = if returns_early(body) {
+            format!("BEGIN;\n{{\n{body};\n}};\nCOMMIT;")
+        } else {
+            format!("BEGIN;\n{body};\nCOMMIT;")
+        };
         // An outbox row names `$script_depth`. The run that is writing binds
         // it here when the caller did not, so a books entry and an erasure
         // keep that run's depth instead of the column's default of zero. A

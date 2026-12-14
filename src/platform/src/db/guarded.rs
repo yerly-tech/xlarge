@@ -222,6 +222,47 @@ pub(crate) fn first_real_error(
     }
 }
 
+/// Whether a body may answer before its last statement: a `RETURN` of its own,
+/// or one inside an `IF` or a `FOR`, with statements after it. A `RETURN NONE`
+/// that belongs to an `UPDATE` follows neither a brace nor a semicolon.
+///
+/// Such a body is sent as one block (`Guarded::run`), so its answer is read
+/// with `Committed::answer`: the block is one statement, and `take` finds no
+/// other. A block refuses a `LET` of a name SurrealDB keeps (`$input`,
+/// `$before`, `$value`), loudly: a body that needs one writes its own block
+/// after it, as `approval::decide` does.
+pub(super) fn returns_early(body: &str) -> bool {
+    let statements: Vec<String> = crate::surql::statements(body)
+        .into_iter()
+        .map(|statement| crate::surql::code_only(&statement))
+        .filter(|code| !code.trim().is_empty())
+        .collect();
+    let Some((_, before_last)) = statements.split_last() else {
+        return false;
+    };
+    before_last.iter().any(|code| {
+        let first = code.split_whitespace().next().unwrap_or_default();
+        if first.eq_ignore_ascii_case("RETURN") {
+            return true;
+        }
+        if !["IF", "FOR"]
+            .iter()
+            .any(|word| first.eq_ignore_ascii_case(word))
+        {
+            return false;
+        }
+        let upper = code.to_ascii_uppercase();
+        upper.match_indices("RETURN").any(|(at, word)| {
+            let opens = upper[..at].trim_end().ends_with(['{', ';']);
+            let ends = upper[at + word.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+            opens && ends
+        })
+    })
+}
+
 /// A body may not open or close a transaction of its own: the platform's
 /// `BEGIN` is already around it, and a second one is an error the driver
 /// reports against a statement the caller never wrote.
