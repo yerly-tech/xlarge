@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 24
+schema_version = 25
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice
@@ -172,6 +172,7 @@ quantities = [
   # were worth when they arrived (spec 079).
   "purchase_invoice.net", "purchase_invoice.vat", "purchase_invoice.rate",
   "purchase_invoice.net_base", "purchase_invoice.vat_base", "purchase_invoice.received",
+  "purchase_invoice.at_price", "purchase_invoice.at_rates",
   # Moved when a payment is recorded or voided, so two of them meet (spec 142).
   "purchase_invoice.version",
   # The early discount copied onto a supplier's invoice with its term, and
