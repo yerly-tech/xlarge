@@ -86,7 +86,7 @@ meaning-check:
     #!/usr/bin/env bash
     set -euo pipefail
     folder="$(just meaning-model)"
-    XLARGE_MEANING_MODEL="$folder" {{nice}} cargo test --release -p xlarge --bin xlarge-server \
+    XLARGE_MEANING_MODEL="$folder" {{nice}} cargo test --release -p xlarge-server --bin xlarge-server \
       -- --ignored --nocapture the_frozen_questions_find_their_article_in_the_list_shown
 
 # Measure the model choice (spec 148, part E): granite, Qwen3 at 512 and at 1024, on the thirty frozen help questions and a hundred record searches over a seeded two thousand; writes docs/measurements/148-meaning-<date>-<machine>.json, the machine `mac` unless XLARGE_BENCH_MACHINE says otherwise. It takes a while, and is run once per machine
@@ -94,7 +94,7 @@ meaning-check:
 meaning-bench:
     #!/usr/bin/env bash
     set -euo pipefail
-    {{nice}} cargo build --release -p xlarge --bin xlarge-server
+    {{nice}} cargo build --release -p xlarge-server --bin xlarge-server
     granite="$(just meaning-model)"
     qwen3="$(just meaning-model-qwen3)"
     parts="$(mktemp -d)"
@@ -186,9 +186,9 @@ test:
     # member, so the line above does not build it.
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --manifest-path fixtures/outside-vertical/Cargo.toml --offline --target-dir target
 
-# One crate's library tests with the stack the suite needs: the server's after a security change, since its walks see what the crate's own tests miss. `just test-lib` · `just test-lib xlarge-door` · `just test-lib xlarge main_walks::old_rows` (the tests whose name holds the filter).
+# One crate's library tests with the stack the suite needs: the server's after a security change, since its walks see what the crate's own tests miss. `just test-lib` · `just test-lib xlarge-door` · `just test-lib xlarge-server main_walks::old_rows` (the tests whose name holds the filter).
 [group('rust')]
-test-lib crate="xlarge" filter="":
+test-lib crate="xlarge-server" filter="":
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test -p {{crate}} --lib {{filter}}
 
 # One real screen per catalog component, as an A2UI 1.0 renderer reads it
@@ -198,7 +198,7 @@ test-lib crate="xlarge" filter="":
 [doc("Write one real screen per catalog component to target/a2ui-captures/ (spec 208)")]
 a2ui-captures:
     rm -rf target/a2ui-captures
-    env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) XLARGE_A2UI_COMMIT=$(git rev-parse --short HEAD) RUST_MIN_STACK=16777216 {{nice}} cargo test -p xlarge --lib screen_walks::one_real_screen_shows_each_component_of_the_catalog -- --ignored --nocapture
+    env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) XLARGE_A2UI_COMMIT=$(git rev-parse --short HEAD) RUST_MIN_STACK=16777216 {{nice}} cargo test -p xlarge-server --lib screen_walks::one_real_screen_shows_each_component_of_the_catalog -- --ignored --nocapture
     ls -l target/a2ui-captures
 
 # Drive the local signer against SoftHSM (spec 159). The Homebrew module is
@@ -497,7 +497,7 @@ rehearse-151 allocator="system" workspaces="1,10,50":
     export XLARGE_ALLOCATOR="{{allocator}}"
     if [ "{{allocator}}" != system ]; then
       build="target/alloc-{{allocator}}"
-      cargo build --release -p xlarge --bin xlarge-server --features "{{allocator}}" --target-dir "$build"
+      cargo build --release -p xlarge-server --bin xlarge-server --features "{{allocator}}" --target-dir "$build"
       export XLARGE_BIN="$PWD/$build/release/xlarge-server"
       export OUT="$PWD/docs/measurements/151-many-tenants-$(date +%F)-mac-{{allocator}}.json"
     fi
@@ -1015,7 +1015,7 @@ db what="start":
 # Write the API document this build serves to docs/api/openapi.json, for review
 [group('rust')]
 api:
-    XLARGE_WRITE_API=1 cargo test -p xlarge --lib the_committed_api_description_matches_a_fresh_build --quiet
+    XLARGE_WRITE_API=1 cargo test -p xlarge-server --lib the_committed_api_description_matches_a_fresh_build --quiet
 
 # Scaffold or check a module: just module new samples · just module check stock
 [group('modules')]
@@ -1038,10 +1038,10 @@ module action key="":
       XLARGE_MODULE="{{key}}" cargo test -p xlarge-platform --test it -- --nocapture --test-threads=1 invariants:: module_boundary::
       # And its menu entries: each in a group, with an icon the client draws
       # (spec 007). Read from every manifest, as the menu is.
-      cargo test -p xlarge --bin xlarge-server modules::tests::every_menu_entry_has_an_icon_the_client_draws -- --quiet
+      cargo test -p xlarge-server --bin xlarge-server modules::tests::every_menu_entry_has_an_icon_the_client_draws -- --quiet
       # And a field's article id: one this build ships, or the check refuses
       # it (spec 153), the way an icon the client cannot draw is refused.
-      cargo test -p xlarge --bin xlarge-server modules::tests::every_named_article_is_one_this_build_ships -- --quiet
+      cargo test -p xlarge-server --bin xlarge-server modules::tests::every_named_article_is_one_this_build_ships -- --quiet
       exit 0
     fi
     if [ "{{action}}" != "new" ]; then echo "Usage: just module new <key>  |  just module check [<key>]"; exit 1; fi

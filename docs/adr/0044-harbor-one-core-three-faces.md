@@ -22,7 +22,7 @@ faces over it, never three implementations.
 
 ## Decision
 
-1. **One core crate, `xlarge-harbor` (`src/harbor/`).** Every action —
+1. **One core crate, `xlarge-installer` (`src/harbor/`).** Every action —
    `check`, `status`, `install`, `logs`, `backup`, `restore`, `update` — is a
    function returning a typed, serialisable result. It takes its machine and
    its Docker as traits (`System`, `Docker`), so a test needs neither a

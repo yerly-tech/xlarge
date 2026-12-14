@@ -1,11 +1,21 @@
 [package]
-name = "xlharbor"
+name = "xlarge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-publish = false
+publish = true
 license.workspace = true
+# Only so that cargo puts the licence's text in the package.
+license-file = "../../../LICENSE"
+repository.workspace = true
+homepage = "https://xl.yerly.app"
+description = "Install, check, back up and update a self-hosted Yerly XL, the ERP for small businesses: a terminal UI, a command line with --json, and an MCP server."
+readme = "README.md"
+keywords = ["erp", "self-hosted", "installer", "tui", "mcp"]
+categories = ["command-line-utilities"]
+# What crates.io gets. The tests beside the source stay in the repository.
+include = ["/src/**/*.rs", "!/src/cli/tests.rs", "/README.md"]
 
 [lib]
 name = "xlharbor"
@@ -28,7 +38,12 @@ ratatui = { workspace = true }
 # The MCP face turns the core's typed answers into JSON text (spec 147, task 6).
 serde = { workspace = true }
 serde_json = { workspace = true }
-xlarge-harbor = { workspace = true }
+xlarge-installer = { workspace = true }
+
+[dev-dependencies]
+# The fake machine and Docker the faces' tests run on. By path alone, so the
+# published manifest does not name it.
+xlarge-installer = { path = "../../harbor", features = ["fake"] }
 
 [lints]
 workspace = true

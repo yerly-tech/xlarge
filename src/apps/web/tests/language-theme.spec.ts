@@ -231,31 +231,40 @@ test("the theme cycles on the door and in Settings, and a dark page does not fla
   const text = await labels(page);
   await expect(page.getByLabel(text("auth.field.email"))).toBeVisible();
   const html = page.locator("html");
+  const scheme = () => page.locator("meta[name=color-scheme]");
   const theme = () => page.getByRole("button", { name: new RegExp(`^${text("shell.theme")}`) });
 
   await expect(html).not.toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "light dark");
   await theme().click();
   await expect(html).not.toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "light");
   await theme().click();
   await expect(html).toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "dark");
   await page.reload({ waitUntil: "domcontentloaded" });
   expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
+  await expect(scheme()).toHaveAttribute("content", "dark");
 
   await theme().click();
   await expect(html).not.toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "light dark");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(html).toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "light dark");
 
   await page.getByRole("button", { name: text("shell.settings"), exact: true }).click();
   const panel = page.getByRole("dialog", { name: text("shell.settings") });
   await panel.getByRole("button", { name: text("shell.theme.light"), exact: true }).click();
   await expect(html).not.toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "light");
   await expect(panel.getByRole("button", { name: text("shell.theme.light"), exact: true })).toHaveAttribute(
     "aria-current",
     "true",
   );
   await page.reload();
   await expect(html).not.toHaveClass(/dark/);
+  await expect(scheme()).toHaveAttribute("content", "light");
   await at(page, 390);
   await expect(theme()).toBeVisible();
 });

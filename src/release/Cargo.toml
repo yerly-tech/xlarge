@@ -17,10 +17,14 @@ sha2 = { workspace = true }
 minisign-verify = { workspace = true }
 # The ML-DSA-87 release key is read, its id made, and the signer's key sealed,
 # by harbor's own code (spec 234): one reader of the format, in the workspace.
-xlarge-harbor = { workspace = true }
+xlarge-installer = { workspace = true }
 # release-keygen and release-sign make and use the ML-DSA-87 key (spec 234).
 # Already in the tree: harbor builds the same crate.
 aws-lc-rs = { workspace = true }
+
+[dev-dependencies]
+# The test keys and the signed manifest the release tests check.
+xlarge-installer = { path = "../harbor", features = ["fake"] }
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "xlarge"
+name = "xlarge-server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,8 @@ publish = false
 # provider, and the rest of the crate's tests share the process's egress.
 autotests = false
 
+# The library keeps the name the code and every vertical write (`xlarge::…`).
+# The package `xlarge` is the installer (src/apps/harbor).
 [lib]
 name = "xlarge"
 path = "src/lib.rs"

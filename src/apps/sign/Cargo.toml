@@ -24,7 +24,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
-xlarge = { path = "../server" }
+xlarge = { package = "xlarge-server", path = "../server" }
 xlarge-platform = { workspace = true }
 xlarge-qualified = { path = "../../qualified" }
 

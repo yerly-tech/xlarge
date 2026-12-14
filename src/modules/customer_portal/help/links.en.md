@@ -24,3 +24,4 @@ You can give a customer a link to a page where they see their own samples, repor
 - A page opened by the link stays open for eight hours and shows no other screen of the laboratory.
 - Issuing and withdrawing links needs the right to issue and withdraw customers' portal links.
 - A project shared with the customer shows its tasks and how many are done. The hourly rate and the logged hours stay off that page.
+- While the Customer portal or Partners app is read-only, the site's sign-up takes no one and sends no mail. A link already mailed is not used up: it still works once the app is open again, within its day.

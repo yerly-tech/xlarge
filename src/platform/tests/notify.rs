@@ -7,6 +7,7 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::notify::{self, Level, Message, NewRule, To};
 use xlarge_platform::tenant::{self, NewTenant};
+use xlarge_platform::test_support::deadline;
 
 async fn ready() -> Result<(Db, Ctx)> {
     ready_on(xlarge_platform::clock::Clock::System).await
@@ -383,8 +384,7 @@ async fn everybody_listening_shares_one_query_and_the_last_ends_it() -> Result<(
             "every tab of the owner's is told"
         );
     }
-    let not_theirs =
-        tokio::time::timeout(std::time::Duration::from_millis(300), theirs.next()).await;
+    let not_theirs = tokio::time::timeout(deadline(300), theirs.next()).await;
     assert!(
         not_theirs.is_err(),
         "the staff member is told nothing of it"

@@ -14,10 +14,11 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
+use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
 struct World {
-    _db: Db,
+    db: Db,
     ctx: Ctx,
     handle: Handle,
     customer: String,
@@ -99,7 +100,7 @@ async fn ready() -> Result<World> {
     )
     .await?;
     Ok(World {
-        _db: db,
+        db,
         ctx,
         handle,
         customer,
@@ -220,9 +221,9 @@ async fn the_job_writes_each_period_s_order_once() -> Result<()> {
     // A draft is not written for.
     subscriptions::create(&world.ctx, new_one(&world, "monthly", "2026-08-01")).await?;
 
-    assert_eq!(subscriptions::renew(&world.ctx).await?, 2);
+    assert_eq!(subscriptions::renew(&world.ctx).await?.written, 2);
     assert_eq!(
-        subscriptions::renew(&world.ctx).await?,
+        subscriptions::renew(&world.ctx).await?.written,
         0,
         "the second run wrote again"
     );
@@ -249,6 +250,110 @@ async fn the_job_writes_each_period_s_order_once() -> Result<()> {
     .await?;
     assert_eq!(later.row.next_on, "2026-11-30");
     assert_eq!(later.orders[0].period_on, "2026-10-31");
+    Ok(())
+}
+
+/// This module's actions and tax's, as the server mounts them.
+fn registry() -> Result<Registry> {
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_tax::actions::definitions())?;
+    registry.add(xlarge_module_sales::actions::definitions())?;
+    registry.about(xlarge_module_sales::actions::SUBJECTS)?;
+    Ok(registry)
+}
+
+/// What each renew left in the chain, oldest first.
+async fn renewals(handle: &Handle) -> Result<Vec<serde_json::Value>> {
+    Ok(xlarge_platform::audit::all(handle)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.action == "sales.renew_subscriptions")
+        .map(|entry| entry.after.unwrap_or_default())
+        .collect())
+}
+
+/// One subscription whose VAT rate was put away does not stop the ones after
+/// it, nor hide the orders written before it: the answer and the chain name
+/// the orders and the failure. Run again, nothing more is written and the
+/// failure is still named; once its rate is back, its order is written.
+#[tokio::test]
+async fn one_that_cannot_be_renewed_does_not_stop_the_others() -> Result<()> {
+    let world = ready().await?;
+    let registry = registry()?;
+    for module in ["sales", "tax"] {
+        xlarge_platform::entitlement::grant(&world.db, "acme", module, None, None).await?;
+    }
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let mut ids = Vec::new();
+    for (day, vat) in [
+        ("2026-09-28", "KDV20"),
+        ("2026-09-29", "KDV10"),
+        ("2026-09-30", "KDV20"),
+    ] {
+        let mut one = new_one(&world, "monthly", day);
+        one.vat_code = Some(vat.into());
+        let draft = subscriptions::create(&world.ctx, one).await?;
+        subscriptions::activate(&world.ctx, at(&draft)).await?;
+        ids.push(draft.row.id);
+    }
+    let rate = xlarge_module_tax::actions::by_code(&world.handle, "KDV10")
+        .await?
+        .expect("the rate");
+    let away = registry
+        .call(
+            &machine,
+            "tax.archive",
+            serde_json::json!({ "id": rate.id, "version": rate.version }),
+        )
+        .await?;
+
+    let renew = || registry.call(&machine, "sales.renew_subscriptions", serde_json::json!({}));
+    let first = renew().await?;
+    let mut written = Vec::new();
+    for (id, orders) in ids.iter().zip([1, 0, 1]) {
+        let now = subscriptions::get(&world.handle, id).await?;
+        assert_eq!(now.orders.len(), orders, "{}", now.row.next_on);
+        written.extend(now.orders.into_iter().map(|order| order.id));
+    }
+    let failed = serde_json::json!([{ "id": ids[1], "code": "sales.vat_put_away" }]);
+    let expected = serde_json::json!({ "written": 2, "orders": written, "failed": failed });
+    assert_eq!(first, expected);
+    assert_eq!(
+        renewals(&world.handle).await?,
+        std::slice::from_ref(&expected)
+    );
+
+    let second = renew().await?;
+    let nothing_more = serde_json::json!({ "written": 0, "orders": [], "failed": failed });
+    assert_eq!(second, nothing_more);
+    assert_eq!(renewals(&world.handle).await?, [expected, nothing_more]);
+
+    registry
+        .call(
+            &machine,
+            "tax.restore",
+            serde_json::json!({ "id": rate.id, "version": away["version"] }),
+        )
+        .await?;
+    let third = renew().await?;
+    assert_eq!(third["written"], 1);
+    assert_eq!(third["failed"], serde_json::json!([]));
+    Ok(())
+}
+
+/// The job looks every hour: a run that finds nothing due leaves no entry.
+#[tokio::test]
+async fn a_run_with_nothing_due_leaves_no_entry() -> Result<()> {
+    let world = ready().await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "sales", None, None).await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let draft = subscriptions::create(&world.ctx, new_one(&world, "monthly", "2026-10-01")).await?;
+    subscriptions::activate(&world.ctx, at(&draft)).await?;
+    let answer = registry()?
+        .call(&machine, "sales.renew_subscriptions", serde_json::json!({}))
+        .await?;
+    assert_eq!(answer["written"], 0);
+    assert!(renewals(&world.handle).await?.is_empty());
     Ok(())
 }
 

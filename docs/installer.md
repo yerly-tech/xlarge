@@ -6,6 +6,11 @@ calling the same core (`src/harbor`). ADR 0044 says why, and ADR 0049 names it.
 `xlharbor` is the previous name: it prints `xlharbor is now xlarge` and runs
 the same command.
 
+`cargo install xlarge` builds it from crates.io (Rust 1.97.1 or newer and a C
+compiler). Two crates are published: `xlarge`, the command (`src/apps/harbor`),
+and `xlarge-installer`, the core it calls. From a checkout,
+`cargo run -p xlarge --bin xlarge` runs the same command.
+
 This slice (spec 147, tasks 1–6) can check a machine, show what the stack is
 doing, install it, print a service's log, take, list, restore and schedule
 backups, update from a signed release, and offer all of that to an agent over

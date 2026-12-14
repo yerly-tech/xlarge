@@ -1,6 +1,6 @@
 //! `xlarge`'s faces: the command line, the terminal UI and the wizard.
 //!
-//! Every action comes from `xlarge-harbor`; nothing here writes a compose file
+//! Every action comes from `xlarge-installer`; nothing here writes a compose file
 //! itself (ADR 0044).
 
 pub mod app;

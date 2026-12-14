@@ -67,7 +67,7 @@ export default defineConfig({
   },
   webServer: given ? [] : [
     {
-      command: `cargo run --quiet -p xlarge --bin xlarge-server -- --db mem:// --helper on --pos on --scripts on serve --port ${port}${served ? ` --web ${served}` : ""} > ${JSON.stringify(serverLog)} 2>&1`,
+      command: `cargo run --quiet -p xlarge-server --bin xlarge-server -- --db mem:// --helper on --pos on --scripts on serve --port ${port}${served ? ` --web ${served}` : ""} > ${JSON.stringify(serverLog)} 2>&1`,
       cwd: "../../..",
       url: `http://127.0.0.1:${port}/health`,
       // Never reuse a server this run did not start.

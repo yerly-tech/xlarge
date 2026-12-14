@@ -89,6 +89,29 @@ the path.
    workspace keeps its record for ever. The bare domain's page is the
    product's front page, and each sandbox opens with a laboratory's day in it.
 
+   **Amended 2026-12-14.** A separate public site can link straight to
+   `GET /start?kind=general&language=en&apps=crm,accounting` on the bare
+   domain. Route that exact path to the demo server, preserving Host, query
+   and the configured client address header. Serve it over HTTPS. Never
+   prefetch this link, cache the response or log its Location header. The
+   server sends a 303 straight to the assigned host with the session in the
+   fragment. The original JSON button shares the same limits and allocator.
+
+   The kind defaults to general business. Use the installed kind key and
+   `tr` (default), `en` or `de` for samples. Optional `apps` are catalog
+   keys and `modules` are module keys, both comma-separated. They add to the
+   kind using the owner's switches and dependencies (ADR 0037). An
+   unavailable choice fails before allocation. A plan still takes precedence.
+
+   One worker prepares up to four unclaimed workspaces inside the N addresses,
+   one per kind and sample language. It starts with the build's own kinds and
+   general business in Turkish then English, and follows recent requests.
+   A miss may replace an idle workspace. Only live visitors can fill the
+   service. Each prepared workspace stays closed to requests until a visitor
+   takes it. Both lifetimes start at that handoff. The worker discards old
+   sample days and unfinished preparations left by a restart. Releasing a
+   sandbox also clears its module grants.
+
 ## What this does not do
 
 - **It does not give workspaces custom domains.** `lab.acme.com` pointing at a

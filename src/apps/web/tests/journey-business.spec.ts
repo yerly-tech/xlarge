@@ -129,6 +129,7 @@ for (const [width, height, name] of [
     await expect(form.getByRole("checkbox", { name: "Stok", exact: true })).toBeChecked();
     await form.getByLabel(text("sign_up.field.email"), { exact: true }).fill("ayse@kuzeykafe.com.tr");
     await form.getByLabel(text("sign_up.field.name"), { exact: true }).fill("Ayse Kuzey");
+    await form.getByLabel(text("sign_up.field.tax")).fill("1234567890");
     await form.getByLabel(text("sign_up.field.company"), { exact: true }).fill("Kuzey Kafe");
     await expect(form.getByLabel(text("sign_up.field.workspace"))).toHaveValue("kuzey-kafe");
     await form.getByRole("checkbox", { name: text("sign_up.field.terms") }).check();
@@ -349,6 +350,8 @@ function childEnv(): Record<string, string> {
     TMPDIR: tmpdir(),
     RUST_LOG: "info",
     XLARGE_CODE_TO_LOG: "1",
+    XLARGE_WALK_MAIL_DNS: "1",
+    RUST_MIN_STACK: "16777216",
     XLARGE_DEV_PASSWORD: DEVELOPER_PASSWORD,
   };
 }
@@ -675,6 +678,8 @@ async function fillWho(form: Locator, text: Words, company: string, email: strin
   await form.getByLabel(text("sign_up.field.email"), { exact: true }).fill(email);
   await form.getByLabel(text("sign_up.field.name"), { exact: true }).fill("Ayse Kuzey");
   await form.getByLabel(text("sign_up.field.company"), { exact: true }).fill(company);
+  const tax = email.startsWith("a") ? "1234567890" : email.startsWith("b") ? "0010000009" : "10000000146";
+  await form.getByLabel(text("sign_up.field.tax")).fill(tax);
   const field = form.getByLabel(text("sign_up.field.workspace"));
   await expect(field).not.toHaveValue("");
   const workspace = await field.inputValue();

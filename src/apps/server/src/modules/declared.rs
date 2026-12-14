@@ -36,6 +36,20 @@ macro_rules! declared_in_this_build {
             all
         }
 
+        /// Each module's key, build schema version and own schema file, so
+        /// boot can leave a newer module's tables alone.
+        pub fn module_schemas() -> Result<Vec<(String, u32, &'static str)>> {
+            let mut all = vec![$({
+                let manifest = $module::manifest()?;
+                (manifest.key, manifest.schema_version, $module::SCHEMA)
+            }),*];
+            for extra in crate::extras::all() {
+                let manifest = extra.manifest()?;
+                all.push((manifest.key, manifest.schema_version, extra.schema()));
+            }
+            Ok(all)
+        }
+
         /// Every person this build holds (spec 030): the platform's and each
         /// module's `[[personal]]`, read against the schema each applies, with
         /// every way one is wrong.

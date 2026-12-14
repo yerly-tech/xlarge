@@ -129,6 +129,7 @@
 "customer_portal.sign_up.confirm_title" = "Finish signing up"
 "customer_portal.sign_up.confirm_button" = "Finish signing up"
 "customer_portal.sign_up.expired" = "This link has expired or was already used. Sign up again."
+"customer_portal.sign_up.not_now" = "Sign-up is closed for now. Please try again later. If you already have a link by mail, it was not used up: it still works, within its day, once sign-up is open again."
 "customer_portal.mail.sign_up.subject" = "Finish signing up"
 "customer_portal.mail.sign_up.body" = "Open this link to finish signing up: {link} It is valid for {hours} hours and can be used once. If you did not ask for it, you can ignore this message."
 "audit.action.customer_portal.add_address" = "A customer added an address"

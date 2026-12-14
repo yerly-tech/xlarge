@@ -150,6 +150,11 @@ test("everything this person may do can be found by typing", async ({ page }) =>
   // refused with a field to fix and no field to fix it in.
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type(text("partners.title.new"));
+  const paletteBox = palette.getByRole("combobox", { name: text("shell.palette") });
+  // An IME uses Enter to confirm its conversion; that Enter is not a choice.
+  await paletteBox.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await paletteBox.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+  await expect(palette).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.getByLabel(text("partners.field.name"))).toBeVisible();
   await expect(palette).toBeHidden();

@@ -129,6 +129,7 @@
 "customer_portal.sign_up.confirm_title" = "Kaydı tamamla"
 "customer_portal.sign_up.confirm_button" = "Kaydı tamamla"
 "customer_portal.sign_up.expired" = "Bu bağlantının süresi doldu ya da zaten kullanıldı. Yeniden kayıt olun."
+"customer_portal.sign_up.not_now" = "Kayıt şu an kapalı. Lütfen daha sonra yeniden deneyin. E-postayla gelen bir bağlantınız varsa kullanılmış sayılmadı: kayıt yeniden açılınca, bir günlük süresi içinde yine çalışır."
 "customer_portal.mail.sign_up.subject" = "Kaydınızı tamamlayın"
 "customer_portal.mail.sign_up.body" = "Kaydınızı tamamlamak için bu bağlantıyı açın: {link} {hours} saat geçerlidir ve bir kez kullanılabilir. Siz istemediyseniz bu iletiyi yok sayabilirsiniz."
 "audit.action.customer_portal.add_address" = "Bir müşteri adres ekledi"

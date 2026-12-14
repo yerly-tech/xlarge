@@ -25,7 +25,10 @@ are not stored here; the row keeps the path.
   company of the member who issued it when that member belongs to exactly one
   company; every other old row, sign-ups included, keeps `company:the`. The
   migration ends every open portal session, because a session opened before a
-  link named a company cannot be given the right scope.
+  link named a company cannot be given the right scope. It ends the sessions
+  first and then places the links, so an upgrade that failed half way leaves a
+  link with no company, and the next start finishes both. Once every link has
+  a company, a start signs nobody out.
 - **Withdrawn, never removed.** `customer_portal.withdraw` ends a customer's
   link and whatever it opened; the row stays, because it is part of who was let
   in, when, and by whom.
@@ -131,7 +134,9 @@ the log only when `XLARGE_CODE_TO_LOG` is set, as a sign-in code.
   answered or expired. Answering makes the partner, keeps that the box was
   ticked and the path, and shows the portal link once; it opens the same
   way a link the laboratory issued does. Nobody in the laboratory is named
-  on it.
+  on it. While the portal or partners is read-only, both posts answer 503
+  with a page that says sign-up is closed for now: nothing is mailed, kept or
+  made, and a link already mailed is not spent.
 
 ## The customer's invoices (spec 020)
 

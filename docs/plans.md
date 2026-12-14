@@ -4,7 +4,14 @@ A workspace on the hosted service pays for each app it uses beyond one free app 
 
 ## What is free, and what is paid
 
-The core plus one app the workspace picks are free. Each further app has a monthly price. The month's total of ordinary apps stays within the cap. A commercial app (one of the commercial offerings, edition `enterprise` in the catalog) has its own price and sits outside that cap unless the list says otherwise. `laboratory_all` is one line for the whole laboratory.
+The core plus one app the workspace picks are free. Each further app has a monthly price. The month's total of ordinary apps stays within the cap. A commercial app (one of the commercial offerings, edition `enterprise` in the catalog) has its own price and sits outside that cap unless the list says otherwise. The two hosted laboratory bundles sit outside the cap and have unlimited users.
+
+| Bundle | Month | Quarter | Year |
+| --- | ---: | ---: | ---: |
+| Laboratory Standard (`laboratory_standard`) | $199 | $497.50 | $1,791 |
+| Laboratory Pro (`laboratory_pro`) | $600 | $1,500 | $5,400 |
+
+Standard includes samples, methods, results, reports, the customer portal, instruments and calibration, e-signature, sales, stock, invoices and projects. Pro adds accreditation and certificates of analysis, the laboratory notebook, quality and quality control, stability, reference standards and audit readiness. Hosted startup moves existing `laboratory_all` subscriptions and their price lines to Pro without changing paid dates or rates.
 
 The trial still names a plan on `workspace_plan` (spec 145): `standart` for 30 days, or `kurumsal` when the kind of business is a laboratory and this build has the commercial apps. That laboratory trial turns on every commercial app this build carries, as well as the apps the visitor chose. Those commercial apps are not on the bill. A café's trial turns none of them on, and naming one is refused. On day 30 the plan becomes `ucretsiz` and one app stays. Those names are how the trial runs. They are not a price. A commercial app this build does not carry is not turned on. `kurumsal` on a community build is standard.
 
@@ -26,7 +33,7 @@ Every number is a row in the platform database (`price_list`, `price_line`). A v
 
 The source currency is USD. TRY, EUR and USD are fixed amounts on the version, in integer minor units, and are not converted at checkout. The billing country picks the currency: Turkey is TRY, a country in the EU is EUR, and anywhere else is USD. `GET /api/v1/prices` is public and answers the published list in that currency. With nothing published the currency is still chosen and the list is empty. The amounts are exclusive of VAT (spec 145, question 6). The site says so beside each figure.
 
-The quarter is two and a half months of the monthly figure, the year is nine, each rounded up to a whole lira (or dollar, or euro). Nothing else changes a price: there is no period percentage and no workspace discount.
+The quarter is two and a half months of the monthly figure, the year is nine, each rounded up to a whole lira (or dollar, or euro). The public feed follows this rounding. USD laboratory bundles retain cents in quotes and payments. Nothing else changes a price: there is no period percentage and no workspace discount.
 
 A workspace keeps the version it bought until `paid_until`. After that day the published version applies. With no version named, nothing is charged.
 
@@ -38,7 +45,7 @@ The month, the cap and the derived periods are one function, so a screen and the
 
 `workspace_billing` is one row per workspace: the apps paid for, the free app, the period, `paid_until`, `price_version`, the billing country and the currency. No row means this server is not billed, which is what a server of one's own shows. The workspace cannot write the list or its own billing. The operator sets billing from the company door. The command line's `entitlement grant` and `entitlement revoke` are refused once a plan row exists. Listing them is not.
 
-An operator-created workspace made while `XLARGE_PLANS=on` starts on `ucretsiz` with the core only. Its kind of business is remembered, and the kind's extra modules are not granted. A sign-up starts a trial instead (below). A restore grants what a restore grants today, then marks the workspace grandfathered so none of that is turned off.
+An operator-created workspace made while `XLARGE_PLANS=on` starts on `ucretsiz` with the core only. Its kind of business is remembered, and the kind's extra modules are not granted. An eligible sign-up starts a trial (below). A restore grants what a restore grants today, then marks the workspace grandfathered so none of that is turned off.
 
 ## What a workspace already uses
 
@@ -48,7 +55,11 @@ The first boot with plans on marks every workspace that has no plan as `ucretsiz
 
 Leave `XLARGE_PLANS` unset, or set it to `off`. `XLARGE_FREE_MODULES` is unchanged: unset, every community module is free and the owner switches them; set, only that list is free and the rest is asked for. The two settings are not used together. The server refuses to start if both are set.
 
-With plans on, sign-up does not need a free list. It still needs a domain, the legal pages and `XLARGE_SIGN_UP_TERMS`. A sign-up then starts a trial: plan `standart` for `XLARGE_TRIAL_DAYS` days (30 when unset, empty or 0), or `kurumsal` when the kind of business is a laboratory and this build has the commercial apps. The laboratory's trial turns on every commercial app this build carries, besides those ten. A café cannot start with one. The day it ends is stored with the plan, and the tenant's state is `trial`. The visitor picks at most 10 apps, or a kind whose first 10 arrive ticked. Before the code, the try form shows each ticked app's published month and the month of that set after the cap, from the published list, and names VAT beside the figure. The code request sends the app keys. A price, a currency or a list version sent with it is ignored. The hosted stack sets plans and does not set `XLARGE_SIGN_UP_TERMS`, so sign-up stays closed there until the legal lines are published.
+With plans on, sign-up does not need a free list. It still needs a domain, the legal pages and `XLARGE_SIGN_UP_TERMS`. Each business gets one trial. A personal email address is welcome. Disposable addresses and domains without MX or an A fallback are refused before a code is sent. A Turkish business supplies a VKN or TCKN with valid check digits. Other businesses supply a tax or VAT number of 4–20 characters. The sign-up row stores the number with the workspace key.
+
+If the number or company email domain has already had a trial, the form explains this before sending a code. The owner can contact the team or continue on `ucretsiz`. Shared mail domains carry neither a trial limit nor the three-workspace company cap. The reservation checks eligibility again in the same transaction that records a trial. Its claim retains a keyed digest of the number and the company domain after deleted sign-ups are swept.
+
+An eligible sign-up starts a trial on plan `standart` for `XLARGE_TRIAL_DAYS` days (30 when unset, empty or 0), or `kurumsal` when the kind of business is a laboratory and this build has the commercial apps. The laboratory's trial turns on every commercial app this build carries, besides those ten. A café cannot start with one. The day it ends is stored with the plan, and the tenant's state is `trial`. The visitor picks at most 10 apps, or a kind whose first 10 arrive ticked. Before the code, the try form shows each ticked app's published month and the month of that set after the cap, from the published list, and names VAT beside the figure. The code request sends the app keys. A price, a currency or a list version sent with it is ignored. The hosted stack sets plans and does not set `XLARGE_SIGN_UP_TERMS`, so sign-up stays closed there until the legal lines are published.
 
 On day 23 and day 28 the owner is mailed once, in the workspace's language, through the ordinary outbox. On the day the trial ends the plan becomes `ucretsiz`, the tenant becomes `active`, and the most-used app (or the one the owner chooses) stays on with what it needs. Every other app is read-only for 90 days — lists and records open, no writes, the takeout works — and is then switched off. Nothing is deleted. During the trial the owner can switch on more apps the plan covers, from the Modules screen.
 

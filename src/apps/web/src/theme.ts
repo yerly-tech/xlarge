@@ -36,6 +36,8 @@ const computer = window.matchMedia("(prefers-color-scheme: dark)");
 function apply(chosen: Theme): void {
   const dark = chosen === "dark" || (chosen === "system" && computer.matches);
   document.documentElement.classList.toggle("dark", dark);
+  const meta = document.querySelector<HTMLMetaElement>("meta[name=color-scheme]");
+  if (meta) meta.setAttribute("content", chosen === "system" ? "light dark" : chosen);
 }
 
 // Following the computer means following it when it changes, too: a laptop

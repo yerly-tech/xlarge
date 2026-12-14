@@ -388,6 +388,40 @@ impl SurfaceDef {
                 self.surface, component.id
             ));
         }
+        // A form may take its boxes from a read on the screen: the read lists
+        // one `{ name, label, input, example, checks }` per box and the client
+        // draws a `Field` for each. A path no read fills would draw a form with
+        // no boxes and no word said, so it is refused here.
+        if let Some(boxes) = component.properties.get("boxes") {
+            if component.component_type != crate::component::FORM {
+                return Err(format!(
+                    "{}: '{}' has `boxes = {boxes}`; only a form takes its boxes from a read",
+                    self.surface, component.id
+                ));
+            }
+            let Some(path) = boxes.as_str().filter(|path| path.starts_with('/')) else {
+                return Err(format!(
+                    "{}: form '{}' has `boxes = {boxes}`; a path into what the screen read, `boxes = /inputs`",
+                    self.surface, component.id
+                ));
+            };
+            let key = path.trim_start_matches('/').split('/').next().unwrap_or("");
+            let mut filled: Vec<String> = self
+                .reads
+                .iter()
+                .map(|read| read.key().to_string())
+                .collect();
+            if let Some(query) = &self.query {
+                filled.push(query.key().to_string());
+            }
+            if !filled.iter().any(|known| known == key) {
+                return Err(format!(
+                    "{}: form '{}' takes its boxes from '{path}', but the server fills only {filled:?}. Name a read key, or set `key` in [query]",
+                    self.surface, component.id
+                ));
+            }
+        }
+
         // A form opens in a dialog from its own button; nothing else does.
         if let Some(dialog) = component.properties.get("dialog") {
             if component.component_type != crate::component::FORM {

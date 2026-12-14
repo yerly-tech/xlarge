@@ -7,10 +7,13 @@
 // this server's own scripts still allows it.
 try {
   var kept = window.localStorage.getItem("xlarge.theme");
-  if (
+  var dark =
     kept === "dark" ||
-    (kept !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches)
-  ) {
+    (kept !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  var scheme = kept === "dark" ? "dark" : kept === "light" ? "light" : "light dark";
+  var meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.setAttribute("content", scheme);
+  if (dark) {
     document.documentElement.classList.add("dark");
   }
   if (window.localStorage.getItem("xlarge.density") === "compact") {

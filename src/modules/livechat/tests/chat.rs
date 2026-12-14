@@ -11,6 +11,7 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
+use xlarge_platform::test_support::deadline;
 
 async fn workspace(db: &Db) -> Result<Handle> {
     xlarge_platform::tenant::create(
@@ -897,13 +898,13 @@ async fn the_list_after_a_handover_and_a_rating_is_one_read_and_fast() -> Result
     )
     .await?;
 
-    let listed = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+    let listed = tokio::time::timeout(deadline(2_000), async {
         let (listed, _page) =
             xlarge_platform::page::with_sink(chat::conversations(&handle, None, None)).await;
         listed
     })
     .await
-    .expect("the list came back well inside the door's five seconds")?;
+    .expect("the conversation list must answer inside its deadline")?;
     assert_eq!(listed.len(), 2, "{listed:?}");
     let handed = listed
         .iter()

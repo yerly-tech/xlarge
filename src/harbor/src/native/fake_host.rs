@@ -1,6 +1,8 @@
 //! The fake host a test runs the native runtime on: systemd, launchd, the
 //! Service Control Manager and the server's admin commands, answered in memory.
 
+use std::cell::{Cell, RefCell};
+
 use super::*;
 
 /// systemd, useradd and the server's admin commands, answered in memory.

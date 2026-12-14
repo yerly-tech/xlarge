@@ -111,6 +111,11 @@ test("a card is corrected by clicking its values, and leaving and coming back ar
   await expect(box).toBeFocused();
   await expect(box).toHaveValue(name);
   await box.fill(renamed);
+  // An IME uses Enter to confirm its conversion; that Enter is not a save.
+  await box.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await box.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+  await expect(box).toBeVisible();
+  await expect(page.getByRole("heading", { name: renamed })).toHaveCount(0);
   await box.press("Enter");
   await expect(page.getByRole("heading", { name: renamed })).toBeVisible();
   const changes = page.getByRole("cell", { name: text("audit.action.employees.update"), exact: true });

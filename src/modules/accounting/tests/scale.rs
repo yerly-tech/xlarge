@@ -1,10 +1,9 @@
 //! A big workspace and its statements answer inside a deadline.
 
-use std::time::Duration;
-
 use rust_decimal::Decimal;
 use xlarge_module_accounting::statements::{self, Range};
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::test_support::deadline;
 
 use super::reports::ready;
 
@@ -21,7 +20,6 @@ use super::reports::ready;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
     const ENTRIES: usize = 20_000;
-    const ANSWER_BOUND: Duration = Duration::from_secs(60);
     let world = ready().await?;
     // A big table seeded fast, and schemaless: this is a test of the read, not
     // of the write path and its guards, which would cost more than the read
@@ -80,7 +78,7 @@ async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
         ..Range::default()
     };
     let read = tokio::spawn(async move { statements::trial_balance(&ctx, range).await });
-    let trial = tokio::time::timeout(ANSWER_BOUND, read)
+    let trial = tokio::time::timeout(deadline(60_000), read)
         .await
         .expect("a trial balance must answer inside its deadline")
         .expect("the read task")?;

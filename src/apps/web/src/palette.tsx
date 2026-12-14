@@ -223,6 +223,8 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
       event.preventDefault();
       setAt(Math.max(at() - 1, 0));
     } else if (event.key === "Enter") {
+      // An IME confirming Enter is not a choice; Safari reports 229.
+      if (event.isComposing || event.keyCode === 229) return;
       const chosen = offered()[at()];
       if (chosen) {
         event.preventDefault();
