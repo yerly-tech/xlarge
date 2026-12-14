@@ -198,7 +198,7 @@ quantities = [
   "intercompany_bill.version",
   "intercompany_bill_line.position", "intercompany_bill_line.qty",
   "intercompany_bill_line.unit_price", "intercompany_bill_line.vat_rate",
-  "intercompany_bill_line.discount",
+  "intercompany_bill_line.discount", "intercompany_bill_line.withholding_fraction",
   # What company A paid of company B's supplier invoice, in that invoice's
   # currency (spec 189). The books pair is unique on the payment. The row
   # does not move, so it has no counter.
