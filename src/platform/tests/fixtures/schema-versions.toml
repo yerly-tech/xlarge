@@ -169,8 +169,8 @@ extends_sha256 = "91e0b46503eff99a790bed631ee6a61a55ccf3fbbed14c3e7d1e3c2d9aac4a
 
 [[module]]
 key = "invoice"
-schema_version = 29
-schema_sha256 = "7a0e7fe88daf6c6180d42dd713b2270ca35f79365c9956acb0972604c33efad9"
+schema_version = 30
+schema_sha256 = "ce104ed2ffd74d3872f2cb8c720e2c4edefab326effa209e8fc2bd6c9ba0dcdb"
 extends_sha256 = "4c83e7343596ba5547c1e14f2b505504592c991a05c3d89b1d3d1e3aa83c0322"
 
 [[module]]

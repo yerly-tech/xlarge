@@ -1,17 +1,5 @@
-# The same checks a person runs before saving work, on GitHub's machines.
-# Runs on every pull request and on main: rustfmt, clippy over the whole
-# workspace, and the tests of the crates the change touched (the `changed`
-# job). A release tag, or a run by hand, gets everything below: the whole
-# suite, the community build, a newcomer's module and the browser walks.
-#
-# The point is not that a machine repeats what `just lint && just test` does. It
-# is that a release is checked on a clean machine, and that the community build
-# is checked: a community binary that accidentally compiles an enterprise module
-# would be a licence problem nobody noticed for a year.
-#
-# Why the whole suite waits for a tag: `README.md` ("Build and test") measures
-# it at about 100 GB of `target/`, and a hosted runner has about 30 GB after
-# `room`. The crates a change touched fit; the rest is checked before a release.
+# The clean checkout runs once across four parts. The contributor job
+# checks only the temporary module and its integration with the server.
 
 name: checks
 
@@ -41,32 +29,18 @@ env:
   CARGO_TERM_COLOR: always
   # A build that fails on a warning is a build that stays clean.
   RUSTFLAGS: -D warnings
-  # A debug build carries a map of itself for a debugger to read, and nobody
-  # debugs on a machine they cannot log into. Seventeen test binaries built
-  # against a database and a typesetter come to more than the runner's free
-  # disk, and a linker that runs out of disk dies with a bus error rather than
-  # saying so. Line numbers are kept, because a panic without them names no
-  # test.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  # Debug test futures overflow the default 2 MiB thread stack (stack.just).
+  RUST_MIN_STACK: "16777216"
 
 jobs:
-  changed:
-    # A pull request and a push to main. Clippy checks every crate without
-    # linking a test binary, so it fits; the tests are those of the crates
-    # whose folders the change touched. A file outside every crate (the root
-    # Cargo.toml, a workflow, docs) touches no crate here; the tag runs it all.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+  paths:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      # The shared runner is slower than a developer machine. The budget itself lives in the test.
-      XLARGE_DEADLINE_FACTOR: "4"
+    outputs:
+      suite: ${{ github.event_name != 'pull_request' || steps.paths.outputs.suite != 'false' }}
     steps:
-      # A `uses: ./` step reads its action from this folder, which is empty
-      # until this step has run, so the fetch is a script and not an action.
-      # The same script opens every job here, and
-      # src/platform/tests/source.rs holds the copies equal and runs it.
       - name: fetch this commit
         shell: bash
         env:
@@ -89,23 +63,13 @@ jobs:
             git checkout -q --detach FETCH_HEAD
           fi
           git log -1 --oneline
-      - uses: ./.github/actions/room
-      - uses: ./.github/actions/rust
-      - uses: ./.github/actions/node
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: the tests of the crates this change touched
+      - name: check for changes to the workspace or web client
+        id: paths
+        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          # The server's walks overflow the default stack in a debug build.
-          RUST_MIN_STACK: "16777216"
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # The checkout holds one commit. The base is fetched beside it; a
-          # base GitHub cannot give (the first push of a branch names the
-          # all-zero id, a run by hand names none) falls back to the commit's
-          # parent. A repository's first commit has no parent either, and
-          # testing every crate instead would not fit the runner's disk, so
-          # the step says so and ends.
+          # Compare the merge commit with its base, including both sides of renames.
           if [ -z "$BASE" ] || ! git fetch -q --depth=1 origin "$BASE" 2>/dev/null; then
             git fetch -q --depth=2 origin "$GITHUB_SHA"
             if ! git rev-parse -q --verify 'HEAD^' >/dev/null; then
@@ -114,39 +78,26 @@ jobs:
             fi
             BASE=HEAD^
           fi
-          changed=$(git diff --name-only "$BASE" HEAD)
+          changed=$(git diff --name-only --no-renames "$BASE" HEAD)
           printf 'changed since %s:\n%s\n' "$BASE" "$changed"
-          # Each crate's folder and name, from cargo itself.
-          cargo metadata --no-deps --format-version 1 \
-            | jq -r '(.workspace_root + "/") as $root | .packages[]
-                | "\(.manifest_path | ltrimstr($root) | rtrimstr("Cargo.toml"))\t\(.name)"' \
-            > packages.tsv
-          # A file belongs to the crate with the longest folder that holds it.
-          packages=$(printf '%s\n' "$changed" | while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            awk -F'\t' -v f="$f" \
-              'index(f, $1) == 1 && length($1) > best { best = length($1); name = $2 }
-               END { if (name != "") print name }' packages.tsv
-          done | sort -u)
-          if [ -z "$packages" ]; then
-            echo "no crate's folder changed; clippy and rustfmt are the check"
-            exit 0
-          fi
-          printf 'testing:\n%s\n' "$packages"
-          # The platform's web reactivity tests import SolidJS under Node.
-          if grep -qx xlarge-platform <<< "$packages"; then
-            npm ci --prefix src/apps/web --omit=dev --ignore-scripts --no-audit --no-fund
-          fi
-          args=()
-          for p in $packages; do args+=(-p "$p"); done
-          cargo test "${args[@]}" --no-fail-fast
+          # Validate the manifests without compiling or fetching dependencies.
+          cargo metadata --no-deps --format-version 1 > /dev/null
+          suite=false
+          while IFS= read -r path; do
+            case "$path" in
+              *.[mM][dD]|*.markdown|docs/*) continue ;;
+              src/*|fixtures/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|.config/nextest.toml|.github/workflows/ci.yml|.github/actions/*)
+                suite=true
+                break ;;
+            esac
+          done <<< "$changed"
+          echo "suite=$suite" >> "$GITHUB_OUTPUT"
 
   licences:
     # deny.toml (`just licences`): every crate in the build under an allowed
     # licence or a named exception, our own crates included, so a package
     # without `license.workspace = true` or a new BUSL crate fails here. On
-    # every pull request, push to main and tag: it compiles nothing of the
-    # workspace, only cargo-deny itself, at the version deny.toml was measured on.
+    # every pull request, push to main and tag, without compiling Rust.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -177,7 +128,10 @@ jobs:
           fi
           git log -1 --oneline
       - uses: ./.github/actions/rust
-      - run: cargo install cargo-deny --version 0.22.3 --locked
+      - name: install cargo-deny
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-deny@0.22.3
       - run: cargo deny check licenses
 
   advisories:
@@ -216,21 +170,18 @@ jobs:
           fi
           git log -1 --oneline
       - uses: ./.github/actions/rust
-      - run: cargo install cargo-deny --version 0.22.3 --locked
+      - name: install cargo-deny
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-deny@0.22.3
       - run: cargo deny check advisories
 
-  rust:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+  changed:
+    needs: paths
+    if: needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    env:
-      # The shared runner is slower than a developer machine. The budget itself lives in the test.
-      XLARGE_DEADLINE_FACTOR: "4"
     steps:
-      # A `uses: ./` step reads its action from this folder, which is empty
-      # until this step has run, so the fetch is a script and not an action.
-      # The same script opens every job here, and
-      # src/platform/tests/source.rs holds the copies equal and runs it.
       - name: fetch this commit
         shell: bash
         env:
@@ -255,30 +206,192 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/room
       - uses: ./.github/actions/rust
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  build:
+    # Unoptimized walks and report rendering exceeded the runners' budgets.
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      # Every part extracts every test binary, including its symbol table.
+      CARGO_PROFILE_TEST_STRIP: "symbols"
+    needs: paths
+    if: needs.paths.outputs.suite == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: fetch this commit
+        shell: bash
+        env:
+          # 1: the commit alone.
+          FETCH_DEPTH: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # The token reaches git on its command line, never .git/config,
+          # where every later step of the job could read it.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          if [ "$FETCH_DEPTH" = "0" ]; then
+            git -c http.extraheader="$auth" fetch -q origin \
+              "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git checkout -q --detach "$GITHUB_SHA"
+          else
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+            git checkout -q --detach FETCH_HEAD
+          fi
+          git log -1 --oneline
+      - uses: ./.github/actions/room
+      - uses: ./.github/actions/rust
+      - name: restore Rust dependencies and save only on main
+        uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: install nextest
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - run: cargo nextest archive --workspace --archive-file suite.tar.zst
+      - name: upload test binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: suite.tar.zst
+          archive: false
+          retention-days: 1
+          overwrite: true
+
+  part:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      XLARGE_DEADLINE_FACTOR: "4"
+    steps:
+      - name: fetch this commit
+        shell: bash
+        env:
+          # 1: the commit alone.
+          FETCH_DEPTH: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # The token reaches git on its command line, never .git/config,
+          # where every later step of the job could read it.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          if [ "$FETCH_DEPTH" = "0" ]; then
+            git -c http.extraheader="$auth" fetch -q origin \
+              "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git checkout -q --detach "$GITHUB_SHA"
+          else
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+            git checkout -q --detach FETCH_HEAD
+          fi
+          git log -1 --oneline
+      - uses: ./.github/actions/room
+      - name: reclaim space from unused Docker images
+        run: docker image prune --all --force
+      - uses: ./.github/actions/rust
       - uses: ./.github/actions/node
       - name: install SolidJS for the platform's web reactivity tests
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
         working-directory: src/apps/web
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      # `--no-fail-fast`, because cargo otherwise stops at the first test
-      # binary that fails and the rest are never run: one red push tells you
-      # about one defect, and you find the next one tomorrow. Six of the twenty
-      # binaries went unrun the first time these checks got this far.
-      - run: cargo test --workspace --no-fail-fast
-      - name: what each module does with the rules it inherited
-        # The line above already ran these — they are ordinary tests. This runs
-        # them again for their output: each crate's split, `partners: 7 held, 15
-        # later, 1 refuted`, which is the number a reviewer reads and the number
-        # that moves when somebody quietly stops holding a rule.
-        #
-        # `just module check` is the same command on a person's machine. It is
-        # spelled out here because a runner has no `just`.
-        # --no-fail-fast is a no-op for one test binary, and it is here anyway:
-        # `just ci-check` refuses a `cargo test` without it, and a waiver would
-        # have switched the rule off for this whole file. When the remedy costs
-        # nothing, take the remedy.
-        run: cargo test -p xlarge-platform --test invariants --no-fail-fast -- --nocapture --test-threads=1
+      - name: install nextest
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-nextest@0.9.152
+      # The image toolchain test runs cargo metadata --offline for this host.
+      - run: |
+          cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+      - name: download test binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: suite.tar.zst
+      - run: cargo nextest run --archive-file suite.tar.zst --extract-to . --profile ci --partition hash:${{ matrix.part }}/4
+      - name: upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.part }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          overwrite: true
+
+  doctests:
+    needs: paths
+    if: needs.paths.outputs.suite == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: fetch this commit
+        shell: bash
+        env:
+          # 1: the commit alone.
+          FETCH_DEPTH: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # The token reaches git on its command line, never .git/config,
+          # where every later step of the job could read it.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          if [ "$FETCH_DEPTH" = "0" ]; then
+            git -c http.extraheader="$auth" fetch -q origin \
+              "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git checkout -q --detach "$GITHUB_SHA"
+          else
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+            git checkout -q --detach FETCH_HEAD
+          fi
+          git log -1 --oneline
+      - uses: ./.github/actions/room
+      - uses: ./.github/actions/rust
+      - run: cargo test --workspace --doc --no-fail-fast
+
+  tests:
+    if: always()
+    needs: [paths, changed, build, part, doctests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: fetch this commit
+        shell: bash
+        env:
+          # 1: the commit alone.
+          FETCH_DEPTH: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # The token reaches git on its command line, never .git/config,
+          # where every later step of the job could read it.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          if [ "$FETCH_DEPTH" = "0" ]; then
+            git -c http.extraheader="$auth" fetch -q origin \
+              "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git checkout -q --detach "$GITHUB_SHA"
+          else
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+            git checkout -q --detach FETCH_HEAD
+          fi
+          git log -1 --oneline
+      - name: require every part unless the path check opted out
+        env:
+          PATHS: ${{ needs.paths.result }}
+          SUITE: ${{ needs.paths.outputs.suite }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          test "$PATHS" = success
+          if [ "$SUITE" != false ]; then
+            for result in $RESULTS; do test "$result" = success; done
+          fi
 
   community-build:
     # The community edition is what the world gets. It has to build without the
@@ -355,15 +468,9 @@ jobs:
     # CONTRIBUTING.md tells somebody who arrived today that a module costs
     # `just module new <key>` and two lines, and that everything else they write
     # lives inside their own folder. This job is that sentence, carried out
-    # against a clean checkout before every release.
-    #
-    # It is here because a promise made to people who have not arrived yet is
-    # the one nobody notices going stale. The template is excluded from the
-    # workspace, so nothing compiles it unless somebody makes a module from it;
-    # the last time it produced code that did not compile, it stayed broken for
-    # a whole phase and the first contributor to find out was a module we wrote
-    # ourselves.
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # against a clean checkout on every pull request, push to main and release.
+    needs: paths
+    if: needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -421,12 +528,14 @@ jobs:
             src/apps/server/src/modules.rs
       - name: the rules it inherited, by the command CONTRIBUTING.md names
         run: just module check dryrun
-      # The whole workspace, not only the new crate. A module made from the
-      # template has to not break what it was added to: the dictionary test and
-      # the wiring test live in the server, and the invariant ledger lives in
-      # the platform, so a template that quietly violates one of those would
-      # pass a check scoped to the module itself.
-      - run: cargo test --workspace --no-fail-fast
+      - name: the new module does not break the server's wiring, dictionaries or screens
+        # Run while `dryrun` is still wired in: the dictionary, wiring, help and
+        # screen tests live in the server, so a template that violates one of
+        # them fails here. The committed OpenAPI snapshot covers shipped modules
+        # only and runs on the clean tree in the parallel parts.
+        run: |
+          cargo test -p xlarge-server --lib modules::tests:: --no-fail-fast -- --skip the_committed_api_description_matches_a_fresh_build
+          cargo test -p xlarge-server --lib screen_walks::screens::every_screen_in_this_build_is_drawable_and_points_at_real_work --no-fail-fast
       - name: and nothing outside the new folder was written by hand
         run: |
           changed=$(git status --porcelain | cut -c4-)

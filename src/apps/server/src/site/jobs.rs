@@ -208,19 +208,24 @@ async fn job_html(
             .get("name")
             .map(|text| text.trim().to_string())
             .unwrap_or_default();
-        let written = xlarge_module_recruitment::hiring::add_applicant(
-            &ctx,
-            xlarge_module_recruitment::model::NewApplicant {
-                opening: Some(posting.opening.clone()),
-                id: None,
-                name,
-                email: filled(fields, "email"),
-                phone: filled(fields, "phone"),
-                notes: filled(fields, "notes"),
-                cv: cv.clone(),
-            },
-        )
-        .await;
+        // The public form is a caller like any other: the registry refuses a
+        // module the workspace does not have or may not write, and keeps the
+        // chain's entry for the applicant it makes.
+        let written = api
+            .registry
+            .call(
+                &ctx,
+                "recruitment.add_applicant",
+                serde_json::json!({
+                    "opening": posting.opening.clone(),
+                    "name": name,
+                    "email": filled(fields, "email"),
+                    "phone": filled(fields, "phone"),
+                    "notes": filled(fields, "notes"),
+                    "cv": cv.clone(),
+                }),
+            )
+            .await;
         if written.is_err() {
             if let Some(id) = cv {
                 let _ = xlarge_platform::files::remove(&handle, &api.files, &id).await;
