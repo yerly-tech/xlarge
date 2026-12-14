@@ -1187,32 +1187,45 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          (spec 081); the workspace, the modules and the note are bound",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "body",
         "the re-application a restore runs: a constant around `Catalog::erase_one`, \
          which is built from the same checked declarations; each copy is bound as \
          `$copy` (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "day",
         "`day_of(..)`: a declared field's plain name, or that name inside \
          `time::format(…, '%Y-%m-%d')`; the cutoff day itself is bound (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "field",
         "a field the same declarations name, refused unless it is a plain word \
          the schema defines on that table (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "link",
         "a link field a `[[keeps]]` names, refused unless it is a plain word the \
          schema defines as a `record<…>` (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
+        "table",
+        "a table a module's `[[personal]]` or `[[keeps]]` names, read from the \
+         build's own manifests into the catalog, refused unless it is a plain \
+         word and a table that module's schema defines (spec 030)",
+    ),
+    (
+        "platform/src/erasure/work.rs",
+        "field",
+        "a field the same declarations name, refused unless it is a plain word \
+         the schema defines on that table (spec 030)",
+    ),
+    (
+        "platform/src/erasure/work.rs",
         "table",
         "a table a module's `[[personal]]` or `[[keeps]]` names, read from the \
          build's own manifests into the catalog, refused unless it is a plain \
