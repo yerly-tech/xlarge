@@ -13,6 +13,8 @@ it is published.
 
 ### Added
 
+- A public site can open a private demo directly through `/start`, with a chosen kind, sample language and extra apps or modules. The demo server prepares up to four workspaces in advance. Each visitor gets the full ten minutes from handoff, or an hour with the e-mail code.
+
 - `cargo install xlarge` is prepared: the installer's command is now the package `xlarge` and its library `xlarge-installer`, both ready for crates.io with no tests, fakes or test signing keys in them. The server's package is `xlarge-server`; its library keeps the name `xlarge`, so a build that depends on it writes `xlarge = { package = "xlarge-server", … }` and changes no code. Binaries and commands are the same.
 - `scripts/fresh-history.sh` takes any revision (a tag, a branch or a commit id), where it took only a tag, and an optional message: without one the new commit says `xlarge <tag>` for a version tag and `xlarge: the source, as first published` for anything else, so a throwaway tag, a branch name or a commit id is never published. The export also leaves out the maintainer's checklist for publishing, which holds no step for a reader, and the export check fails when it is in the tree or an exported file names its path.
 - The public scan reads an allow list inside a folder the export leaves out (a `public-scan-allow.toml` of its own, which alone judges that folder), so the exported list names no private path and its digests fit the tree with and without the folder; a new test exports the tree on every test run and fails when an exported file or the exported allow list names a private path.

@@ -150,7 +150,9 @@ pub async fn one_turn_each(State(api): State<Api>, request: Request, next: Next)
         // told apart, a stranger at the address learnt that it exists and
         // how its account stands (the phase-3 audit).
         match xlarge_platform::tenant::get(&api.db, tenant.as_str()).await {
-            Ok(record) if record.state().is_ok_and(|state| state.serves_requests()) => {}
+            Ok(record)
+                if record.demo_pending != Some(true)
+                    && record.state().is_ok_and(|state| state.serves_requests()) => {}
             Ok(_) => {
                 return ApiError::from(AppError::not_found("workspace.unknown")).into_response();
             }

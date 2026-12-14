@@ -160,6 +160,10 @@ pub(crate) fn limited(api: Api, per_minute: u32) -> Router {
     // sandbox's visitor keeps it for its hour (spec 011).
     let demo = Router::new()
         .route(
+            "/start",
+            get(crate::demo::visit).head(|| async { StatusCode::METHOD_NOT_ALLOWED }),
+        )
+        .route(
             "/api/v1/demo",
             get(crate::demo::door).post(crate::demo::start),
         )
