@@ -29,7 +29,7 @@ for (const [width, height, name] of [
   [390, 844, "phone"],
   [1280, 800, "desktop"],
 ] as const) {
-  test(`a module closed to one person leaves their menu, and they see where they are signed in (${name})`, async ({
+  test(`a module closed to one person leaves their menu, and they see where they are signed in (${name})`, { tag: "@path" }, async ({
     page,
   }) => {
     test.setTimeout(90_000);

@@ -57,7 +57,7 @@ test("a shelf is counted and its difference is asked for", async ({ page }) => {
   await expect(page.getByRole("definition").getByText(text("stock.count_state.closed"), { exact: true })).toBeVisible();
 });
 
-test("a transfer is sent, lies in transit, and is received", async ({ page }) => {
+test("a transfer is sent, lies in transit, and is received", { tag: "@path" }, async ({ page }) => {
   const token = await signIn(page);
   const text = await labels(page);
   const call = await caller(page, token);

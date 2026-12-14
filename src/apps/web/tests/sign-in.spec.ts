@@ -104,7 +104,7 @@ test("a wrong password is refused in words the person can read", async ({ page }
   await expect(page.getByRole("table")).toHaveCount(0);
 });
 
-test("a session survives a reload, and signing out ends it", async ({ page }) => {
+test("a session survives a reload, and signing out ends it", { tag: "@path" }, async ({ page }) => {
   await signIn(page);
   const text = await labels(page);
 
