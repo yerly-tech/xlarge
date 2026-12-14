@@ -310,6 +310,7 @@
 "invoice.return_from_the_purchase" = "A return invoice is the purchase's: its supplier, currency and lines are not changed by hand."
 "invoice.return_names_an_invoice" = "A return names the supplier's invoice it undoes: its number and day."
 "invoice.not_a_supplier" = "A return invoice goes to a supplier."
+"invoice.return_is_not_a_receivable" = "A return to a supplier is not a customer receivable."
 # What the module is for, on the owner's Modules screen (spec 081).
 "invoice.module_name" = "Invoices"
 "invoice.module_about" = "Sales invoices with their numbers, e-invoice files and payments."
