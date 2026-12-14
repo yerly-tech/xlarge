@@ -231,6 +231,13 @@ places, a line's net and then the VAT on that net, the arithmetic of `sales`'
 `COMPUTED` from them, which is read and never stored (`invoice.owed`, spec 026).
 A test holds the database's answer to the screen's.
 
+**Two things SurrealDB 4 does not run in a definition.** A closure (`|$x| …`)
+in a field's or an event's own text fails every write to the table: say the same
+with `[WHERE …]`, `ALLINSIDE` or a platform function such as `fn::ids_key`. And
+a `COMPUTED` field that queries a table with a company rule names it
+`type::table('…')`, or the read fails for a person inside some companies. Both
+were measured on 4.0.2, and a test refuses each.
+
 **And when a fold moves, say so in the same file.** Redefining the column
 changes what the next write computes and nothing already stored, and redefining
 the unique index over it indexes what is stored — so an existing workspace goes

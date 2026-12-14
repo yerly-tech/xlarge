@@ -1,3 +1,7 @@
+-- trainings, schema version 11: a question's choices are
+-- checked without a closure, which SurrealDB 4 does not run in a definition.
+-- The rule is the same. Versions 1 to 10 stay.
+--
 -- trainings, schema version 10 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 9 stay.
 --
@@ -252,7 +256,7 @@ DEFINE FIELD OVERWRITE prompt ON question TYPE string
     ASSERT string::len($value) > 0 AND string::len($value) <= 2000;
 DEFINE FIELD OVERWRITE choices ON question TYPE array<string>
     ASSERT array::len($value) >= 2 AND array::len($value) <= 5
-        AND array::all($value, |$choice| string::len($choice) >= 1 AND string::len($choice) <= 200);
+        AND array::len($value[WHERE string::len($this) < 1 OR string::len($this) > 200]) = 0;
 DEFINE FIELD OVERWRITE correct ON question TYPE int
     ASSERT $value >= 0;
 DEFINE EVENT OVERWRITE question_correct_is_a_choice ON TABLE question

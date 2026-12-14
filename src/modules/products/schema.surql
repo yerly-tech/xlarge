@@ -1,3 +1,8 @@
+-- products, schema version 11: a product's website
+-- images and a variant's combination key are
+-- checked without a closure, which SurrealDB 4 does not run in a definition.
+-- The rule is the same. Versions 1 to 10 stay.
+--
 -- products, schema version 10.
 --
 -- What this workspace buys, makes, sells or tests. Everything that moves
@@ -200,11 +205,11 @@ DEFINE FIELD OVERWRITE website_description ON product TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 8000;
 DEFINE FIELD OVERWRITE website_images ON product TYPE array<string> DEFAULT []
     ASSERT array::len($value) <= 40
-        AND array::all($value, |$src|
-            string::len($src) > 0 AND string::len($src) <= 2000
-            AND (string::starts_with($src, 'https://')
-                 OR string::starts_with($src, 'http://')
-                 OR (string::starts_with($src, '/') AND !string::starts_with($src, '//'))));
+        AND array::len($value[WHERE !(
+            string::len($this) > 0 AND string::len($this) <= 2000
+            AND (string::starts_with($this, 'https://')
+                 OR string::starts_with($this, 'http://')
+                 OR (string::starts_with($this, '/') AND !string::starts_with($this, '//'))))]) = 0;
 
 DEFINE FIELD OVERWRITE archived ON product TYPE bool DEFAULT false;
 
@@ -414,7 +419,7 @@ DEFINE FIELD OVERWRITE values ON product_variant
 -- A unique index skips NONE but not the empty string, so the default variant's
 -- empty key makes it the only one of its kind on a product.
 DEFINE FIELD OVERWRITE combination_key ON product_variant TYPE string
-    VALUE array::join(array::sort(array::map(values, |$v| record::id($v))), '|');
+    VALUE fn::ids_key(values);
 DEFINE INDEX OVERWRITE product_variant_combination ON product_variant
     FIELDS product, combination_key UNIQUE;
 -- Whole kuruş, the unit every price in this product is kept in: an extra on the

@@ -1,3 +1,8 @@
+-- manufacturing, schema version 12: the rule that keeps an
+-- order's copied steps is
+-- checked without a closure, which SurrealDB 4 does not run in a definition.
+-- The rule is the same. Versions 1 to 11 stay.
+--
 -- manufacturing, schema version 11 (spec 092; spec 199): work centres, bills of
 -- materials and the orders that make goods by them. Version 3 (spec 116): the
 -- shop floor's runs, the state log and the reasons, at the end. Version 6
@@ -210,8 +215,8 @@ DEFINE EVENT OVERWRITE mfg_order_copy_is_kept ON TABLE mfg_order
     WHEN $event = "UPDATE" AND $before.state != 'draft'
          AND ($after.copied_parts != $before.copied_parts
               OR ($after.copied_byproducts ?? []) != ($before.copied_byproducts ?? [])
-              OR array::map($after.copied_steps, |$s| [$s.name, $s.centre, $s.rate, $s.minutes])
-                 != array::map($before.copied_steps, |$s| [$s.name, $s.centre, $s.rate, $s.minutes]))
+              OR $after.copied_steps.*.{ name, centre, rate, minutes }
+                 != $before.copied_steps.*.{ name, centre, rate, minutes })
     THEN { THROW '{"code":"manufacturing.copy_kept","field":"state"}' };
 -- Done or cancelled, an order is what it was.
 DEFINE EVENT OVERWRITE mfg_order_done_is_final ON TABLE mfg_order

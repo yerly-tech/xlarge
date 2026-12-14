@@ -30,11 +30,16 @@ impl Db {
 
     /// Create the database if it does not exist yet, and give it the user a
     /// request signs in as and the alert reader a rule reads as. Idempotent.
+    ///
+    /// Compatibility level 3: every start applies the schema again over rows it
+    /// does not rewrite, and a reader takes a field an old row lacks at its
+    /// default. Level 4, what SurrealDB 4 gives a new database, refuses such a
+    /// change once the table holds a row (measured on surrealdb 4.0.2).
     pub async fn define_database(&self, name: &str) -> Result<()> {
         let handle = self.open_database(name, As::Server).await?;
         define_again_on_conflict(
             &handle.conn,
-            &format!("DEFINE DATABASE IF NOT EXISTS {name}"),
+            &format!("DEFINE DATABASE IF NOT EXISTS {name} COMPATIBILITY 3"),
         )
         .await?;
         self.define_request_user(name).await?;

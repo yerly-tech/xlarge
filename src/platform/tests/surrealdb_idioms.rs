@@ -584,3 +584,206 @@ async fn a_decimal_filter_judges_the_value_not_how_it_was_written() -> Result<()
     );
     Ok(())
 }
+
+/// The fields a schema file defines, as (table, field, type), in file order.
+fn defined_fields(text: &str) -> Vec<(String, String, String)> {
+    text.split("DEFINE FIELD ")
+        .skip(1)
+        .filter_map(|rest| {
+            let rest = rest.trim_start_matches("OVERWRITE ");
+            let rest = rest.trim_start_matches("IF NOT EXISTS ");
+            let (field, rest) = rest.split_once(" ON ")?;
+            let mut words = rest.trim_start_matches("TABLE ").split_whitespace();
+            let table = words.next()?.trim_end_matches(';').to_string();
+            let kind = words
+                .skip_while(|word| *word != "TYPE")
+                .nth(1)
+                .unwrap_or_default();
+            Some((table, field.trim().to_string(), kind.to_string()))
+        })
+        .collect()
+}
+
+/// SurrealDB 4 refuses `lines.*.sku` while `lines.*` is not defined. Typing
+/// the array (`array<object>`) defines its element; a plain `array` does not.
+#[test]
+fn a_nested_field_comes_after_the_element_it_is_in() {
+    let modules = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules");
+    let mut missing = Vec::new();
+    let mut nested = 0;
+    for entry in std::fs::read_dir(modules).expect("src/modules") {
+        let folder = entry.expect("a module folder").path();
+        for file in ["schema.surql", "extends.surql"] {
+            let Ok(text) = std::fs::read_to_string(folder.join(file)) else {
+                continue;
+            };
+            let mut seen = std::collections::HashMap::new();
+            for (table, field, kind) in defined_fields(&text) {
+                if let Some((parent, _)) = field.rsplit_once('.') {
+                    nested += 1;
+                    let key = |name: &str| (table.clone(), name.to_string());
+                    let typed = parent.strip_suffix(".*").is_some_and(|array| {
+                        seen.get(&key(array)).is_some_and(|kind: &String| {
+                            kind.contains("array<") || kind.contains("set<")
+                        })
+                    });
+                    if !typed && !seen.contains_key(&key(parent)) {
+                        missing.push(format!(
+                            "{}/{file}: {field} on {table} needs {parent} first",
+                            folder.display()
+                        ));
+                    }
+                }
+                seen.insert((table, field), kind);
+            }
+        }
+    }
+    assert!(nested > 50, "only {nested} nested fields read");
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// A workspace brought from SurrealDB 3 holds requests for quotation whose
+/// further lines were defined without their element. The file is applied over
+/// those rows, twice, and an empty element is still refused.
+#[tokio::test]
+async fn the_lines_of_a_stored_quotation_request_survive_the_new_definition() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = tenant(&db, "acme").await?;
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/purchase/schema.surql");
+    let text = std::fs::read_to_string(file).expect("the purchase schema");
+    let now: String = text
+        .split_inclusive(';')
+        .filter(|one| one.contains("DEFINE FIELD OVERWRITE lines") && one.contains(" ON rfq "))
+        .filter_map(|one| one.find("DEFINE FIELD").map(|at| &one[at..]))
+        .collect();
+    assert!(now.contains("lines.* ON rfq"), "{now}");
+    handle
+        .conn()
+        .query(
+            "OPTION IMPORT;
+             DEFINE TABLE rfq SCHEMAFULL;
+             DEFINE FIELD lines ON rfq TYPE array DEFAULT [];
+             DEFINE FIELD lines.*.product ON rfq TYPE record<product>;
+             DEFINE FIELD lines.*.sku ON rfq TYPE string;
+             DEFINE FIELD lines.*.name ON rfq TYPE string;
+             DEFINE FIELD lines.*.qty ON rfq TYPE decimal;
+             DEFINE FIELD lines.*.unit ON rfq TYPE option<string>;
+             INSERT INTO rfq [
+                 { id: rfq:none, lines: [] },
+                 { id: rfq:one, lines: [{ product: product:p, sku: 'A', name: 'A', qty: 2dec }] }
+             ];",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    for _ in 0..2 {
+        handle
+            .conn()
+            .query(now.as_str())
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
+    }
+    let mut kept = handle
+        .conn()
+        .query("SELECT VALUE lines[0].sku FROM ONLY rfq:one; CREATE rfq:bad SET lines = [NONE];")
+        .await
+        .map_err(AppError::from)?;
+    let sku: Option<String> = kept.take(0).map_err(AppError::from)?;
+    assert_eq!(sku.as_deref(), Some("A"));
+    let refused: std::result::Result<surrealdb::types::Value, _> = kept.take(1);
+    assert!(refused.is_err(), "an empty element was kept");
+    Ok(())
+}
+
+/// SurrealDB 4 runs no closure written in a definition when the writer holds
+/// fewer rights than the one who defined it: every write to that table fails.
+/// `[WHERE …]` says the same, and a closure inside a function does run.
+#[test]
+fn no_definition_holds_a_closure_outside_a_function() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(root.join("../modules"))
+        .expect("the modules")
+        .flatten()
+        .map(|one| one.path().join("schema.surql"))
+        .filter(|one| one.exists())
+        .collect();
+    files.extend(
+        std::fs::read_dir(root.join("schema"))
+            .expect("the platform's schemas")
+            .flatten()
+            .map(|one| one.path())
+            .filter(|one| one.extension().is_some_and(|kind| kind == "surql")),
+    );
+    assert!(files.len() > 50, "only {} schema files read", files.len());
+    let mut found = Vec::new();
+    for file in files {
+        let text: String = std::fs::read_to_string(&file)
+            .expect("a schema file")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("--"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        for one in text.split("DEFINE ").skip(1) {
+            if !one.starts_with("FUNCTION") && one.contains("|$") {
+                let head = one.lines().next().unwrap_or_default();
+                found.push(format!("{}: {head}", file.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// SurrealDB 4 fails on a computed field that queries a table with a row rule
+/// when a person reads it through that rule. `type::table('…')` names the same
+/// table, uses its indexes and keeps the rule (measured on surrealdb 4.0.2).
+#[test]
+fn no_computed_field_queries_a_table_with_a_row_rule() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut text = String::new();
+    for folder in std::fs::read_dir(root.join("../modules"))
+        .expect("the modules")
+        .flatten()
+        .map(|one| one.path().join("schema.surql"))
+        .filter(|one| one.exists())
+        .chain([root.join("schema/tenant.surql")])
+    {
+        for line in std::fs::read_to_string(&folder)
+            .expect("a schema file")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("--"))
+        {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let each: Vec<&str> = text.split("DEFINE ").skip(1).collect();
+    let ruled: std::collections::BTreeSet<&str> = each
+        .iter()
+        .filter(|one| one.starts_with("TABLE ") && one.contains(" WHERE "))
+        .filter_map(|one| {
+            one.trim_start_matches("TABLE ")
+                .trim_start_matches("OVERWRITE ")
+                .split_whitespace()
+                .next()
+        })
+        .collect();
+    assert!(ruled.len() > 50, "only {} ruled tables read", ruled.len());
+    let mut found = Vec::new();
+    for one in each.iter().filter(|one| one.starts_with("FIELD ")) {
+        let Some((head, body)) = one.split_once(" COMPUTED ") else {
+            continue;
+        };
+        let words: Vec<&str> = body.split_whitespace().collect();
+        for pair in words.windows(2).filter(|pair| pair[0] == "FROM") {
+            let table = pair[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            if ruled.contains(table) {
+                found.push(format!("{head} reads {table}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}

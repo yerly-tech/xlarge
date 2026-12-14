@@ -1,3 +1,7 @@
+-- stock, schema version 46: an item's hazard codes are
+-- checked without a closure, which SurrealDB 4 does not run in a definition.
+-- The rule is the same. Versions 1 to 45 stay.
+--
 -- stock, schema version 45 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 44 stay.
 --
@@ -838,7 +842,7 @@ DEFINE EVENT OVERWRITE stock_transfer_line_is_a_drafts ON TABLE stock_transfer_l
 DEFINE FIELD OVERWRITE cas ON stock_item TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{2,7}-[0-9]{2}-[0-9]$');
 DEFINE FIELD OVERWRITE hazards ON stock_item TYPE option<array<string>>
-    ASSERT $value = NONE OR array::all($value, |$h| string::matches($h, '^(H|EUH)[0-9]{3}[A-Za-z]{0,3}$'));
+    ASSERT $value = NONE OR array::len($value[WHERE !string::matches($this, '^(H|EUH)[0-9]{3}[A-Za-z]{0,3}$')]) = 0;
 DEFINE FIELD OVERWRITE storage ON stock_item TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 500;
 DEFINE FIELD OVERWRITE shelf_life_days ON stock_item TYPE option<int>

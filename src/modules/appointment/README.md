@@ -11,7 +11,7 @@ month.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners; uses attendance (the working days) |
-| Schema version | 1 |
+| Schema version | 2 |
 
 ## The rules the database keeps
 
