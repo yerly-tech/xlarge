@@ -48,10 +48,17 @@ runs:
       # answer. On a machine that has never built this project, `cargo run`
       # spends longer than that compiling and the tests time out having tested
       # nothing. Built here, the same command starts in a second.
-      run: cargo build --bin xlarge-server
+      # The same `-p` as playwright.config.ts: without it cargo picks other
+      # features for a few shared crates, and the walk's `cargo run` compiled
+      # most of the server again inside its four minutes (2026-12-14).
+      run: cargo build -p xlarge-server --bin xlarge-server
       shell: bash
     # The web tests start the real server themselves, so this also proves the
     # binary runs on a machine that is not the one it was written on.
     - run: ${{ inputs.command }}
       shell: bash
       working-directory: src/apps/web
+    - name: what the server said, when a walk failed
+      if: failure()
+      run: tail -n 80 target/tmp/passkey-server.log || true
+      shell: bash
