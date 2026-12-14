@@ -292,6 +292,7 @@
 "invoice.return_from_the_purchase" = "İade faturası alıştan gelir: tedarikçisi, para birimi ve satırları elle değiştirilmez."
 "invoice.return_names_an_invoice" = "İade, geri aldığı tedarikçi faturasının numarasını ve tarihini yazar."
 "invoice.not_a_supplier" = "İade faturası bir tedarikçiye kesilir."
+"invoice.return_is_not_a_receivable" = "Tedarikçiye iade faturası bir müşteri alacağı değildir."
 # Modülün ne işe yaradığı, sahibin Modüller ekranında (spec 081).
 "invoice.module_name" = "Faturalar"
 "invoice.module_about" = "Numaraları, e-fatura dosyaları ve tahsilatlarıyla satış faturaları."

@@ -199,13 +199,18 @@ name it (spec 020).
   posts nothing more for it.
   It is open, partly paid or paid; what is open is never below nought, and a return
   past it is the customer's credit, shown apart (the company,
-  2026-10-03). The overdue alert tells the managers about an invoice still
-  owed past its day, and after thirty days the owner, as danger — two rules a
-  manager changes on the alerts screen.
+  2026-10-03). A return to a supplier (`kind = 'return'`) settles supplier
+  payables in the ledger and is never a customer receivable: its `owed` and
+  screen open amount are nought, customer payments and customer returns
+  against it are refused, and it is left out of receivables, aging, customer
+  credits, bank suggestions, the customer portal, overdue alerts and the
+  digest's open-invoice count. The overdue alert tells the managers about an
+  invoice still owed past its day, and after thirty days the owner, as danger
+  — two rules a manager changes on the alerts screen.
 - **A salesperson's invoiced month**: an invoice is the order's salesperson's,
   or one named by hand, or its writer's; the sales performance screen carries
-  a card of each one's invoices issued this month, net of what came back,
-  against their target, with the commission.
+  a card of each one's customer invoices issued this month (excluding supplier
+  returns), net of what came back, against their target, with the commission.
 - **What it keeps on a partner** (`invoice_partner`, under the partner's own
   id): whether it is an e-invoice user, its tax office and its country. The
   box beside "e-invoice user" says to check the tax authority's list of
