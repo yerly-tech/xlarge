@@ -2028,3 +2028,150 @@ async fn a_loyalty_discount_over_mixed_vat_sums_exactly() -> Result<()> {
     assert_eq!(shares, 1200);
     Ok(())
 }
+
+/// Looking up whether a customer's sales order already has an issued sale
+/// invoice reads directly by `sales_order`, ignoring drafts, down payments,
+/// cancelled invoices and other partners, and still finds the order after
+/// more than 200 newer issued invoices for the same customer.
+#[tokio::test]
+async fn an_orders_issued_invoice_is_found_however_many_invoices_came_after() -> Result<()> {
+    let world = ready().await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        xlarge_module_sales::model::NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("Filter paper".into()),
+            qty: d("2"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    confirm(&world, &order.row.id).await?;
+
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "no invoice yet"
+    );
+
+    // A down-payment invoice on the order is not the final sale invoice.
+    published::issue_down_payment(&world.ctx, &order.row.id, "pay-1", 5_000).await?;
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "a down-payment invoice does not count as invoicing the order"
+    );
+
+    let draft = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "a draft invoice does not count as issued"
+    );
+
+    let done = issued(&world, &draft, None).await?;
+    assert!(
+        published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "the issued sale invoice is found"
+    );
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.abroad, &order.row.id).await?,
+        "another partner does not see this order as invoiced"
+    );
+
+    // Write 205 newer issued invoices for the same customer so the order's
+    // invoice falls past issued_for_customer's 200-row cap.
+    let mut query = String::new();
+    for n in 1..=205u32 {
+        let seq = 1000 + n;
+        query.push_str(&format!(
+            "CREATE type::record('invoice', 'later{n}') SET
+                 company = type::record('company', 'the'),
+                 number = 'EAR2026{seq:09}',
+                 profile = 'earsiv',
+                 state = 'issued',
+                 kind = 'sale',
+                 partner = type::record('partner', $partner),
+                 currency = 'TRY',
+                 base_currency = 'TRY',
+                 places = 2,
+                 written_on = '2026-10-01',
+                 issued_on = '2026-10-01',
+                 due_on = '2026-10-01',
+                 payment_days = 0,
+                 customer_name = 'Customer',
+                 customer_country = 'TR',
+                 customer_e_invoice = false,
+                 created_by = type::record('app_user', $user),
+                 created_at = d'2099-01-01T00:{:02}:{:02}Z';\n",
+            n / 60,
+            n % 60,
+        ));
+    }
+    world
+        .handle
+        .conn()
+        .query(query)
+        .bind(("partner", world.customer.clone()))
+        .bind(("user", world.ctx.principal().user.clone()))
+        .await?
+        .check()?;
+
+    let recent = published::issued_for_customer(&world.handle, &world.customer).await?;
+    assert!(
+        !recent.iter().any(|row| row.row.id == done.row.id),
+        "the order's invoice is now past the 200-row portal window"
+    );
+    assert!(
+        published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "the direct order lookup still finds it past 200 newer invoices"
+    );
+
+    // Check that the index on sales_order is used by the query plan.
+    let mut explained = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(partner) FROM invoice
+             WHERE sales_order = type::record('sales_order', $order)
+               AND state = 'issued'
+               AND (kind ?? 'sale') = 'sale'
+             EXPLAIN",
+        )
+        .bind(("order", order.row.id.clone()))
+        .await?;
+    let plan: Vec<serde_json::Value> = explained.take(0)?;
+    let plan_text = serde_json::to_string(&plan).expect("plan json");
+    assert!(
+        plan_text.contains("invoice_sales_order"),
+        "expected invoice_sales_order in query plan, got {plan_text}"
+    );
+
+    // Once cancelled, the order no longer has an issued invoice.
+    invoices::cancel(
+        &world.ctx,
+        At {
+            id: done.row.id.clone(),
+            version: done.row.version,
+        },
+    )
+    .await?;
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "a cancelled invoice does not count as issued"
+    );
+    Ok(())
+}

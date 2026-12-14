@@ -18,6 +18,7 @@ Ein Abonnement heißt: Ein Kunde bezieht ein Produkt zu einem festen Preis jeden
 
 ## Gut zu wissen
 - Stündlich wird nach fälligen Zeiträumen gesucht, und ihre Aufträge werden als Entwurf geschrieben. Preis und MwSt. prüfen und den Auftrag bestätigen Sie selbst.
+- Lässt sich der Auftrag eines Abonnements nicht schreiben, etwa weil sein MwSt.-Satz weggelegt wurde, wird es übersprungen und die anderen laufen weiter. Es wird jede Stunde erneut versucht; ist die Ursache behoben, wird der Auftrag geschrieben.
 - Jeder Zeitraum bekommt nur einen Auftrag; die Seite des Abonnements listet die geschriebenen Aufträge mit ihren Zeiträumen.
 - Solange das Abonnement offen ist, ändern Sie **Menge**, **Einzelpreis**, **Jeden** und **Notiz**, indem Sie auf den Wert klicken.
 - Ein gekündigtes Abonnement ändert sich nicht mehr und schreibt keine Aufträge; starten Sie bei Bedarf ein neues.

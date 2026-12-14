@@ -132,6 +132,8 @@
 "accounting.amount.owed" = "Borçlanılan"
 "accounting.amount.withheld" = "Tevkif edilen"
 "accounting.amount.remainder" = "Netin kalanı"
+"accounting.amount.gain" = "Kur kârı"
+"accounting.amount.loss" = "Kur zararı"
 "accounting.amount.other" = "Diğer pay"
 "accounting.profile.sale.home" = "Yurtiçi satış faturası"
 "accounting.profile.sale.abroad" = "Yurtdışı satış faturası"

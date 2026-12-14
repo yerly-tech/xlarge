@@ -1,18 +1,18 @@
 //! The demo's front door: a workspace of one's own (ADR 0026, spec 011).
 //!
 //! A server started with `--domain lab.example --sandboxes N` answers the bare
-//! domain with the product's front page, whose buttons make a sandbox: a
-//! workspace created as the kind the visitor chose (the front door's own, a
-//! general business, when none is said: [`FRONT_DOOR`]), a last moment ten
-//! minutes away, and an owner account that is the visitor's. A kind a
+//! domain at `/start` and through the original JSON front door. Each visitor
+//! takes a prepared sandbox or waits for a fresh one. It has the kind the
+//! visitor chose (general business by default, see [`FRONT_DOOR`]), ten
+//! minutes to live and an owner account for the visitor. A kind a
 //! vertical brings puts its own day's work in through the kind registry
 //! (`kinds`, spec 207 step 1.2); this file names no vertical. The visitor is
 //! sent to the sandbox's own address already signed in,
-//! with the session in the part of the address after `#`, which no server and
-//! no log ever sees.
+//! with the session after `#`. The browser never sends it in a request URL.
+//! The edge must not cache or log the redirect's Location header.
 //!
 //! Before the ten minutes are up the visitor is asked for an e-mail address;
-//! the code sent there keeps the sandbox for an hour from when it was made.
+//! the code sent there keeps the sandbox for an hour from handoff.
 //! The sweep in the scheduler removes a sandbox when its time is up, and gives
 //! its address back: the addresses are `demo-1` to `demo-N`, known in
 //! advance, so the edge in front holds a certificate for each.
@@ -32,6 +32,9 @@ use xlarge_platform::tenant::{self, NewTenant, State as TenantState};
 
 use crate::http::{Api, ApiError};
 use crate::workspaces::Served;
+
+mod pool;
+pub(crate) use pool::scheduled_sweep;
 
 /// The kind a sandbox is made as when the visitor names none, and the kind
 /// `admin demo-workspace` makes unless told: a general small business in
@@ -123,7 +126,7 @@ pub async fn kept(
 /// How long a sandbox lives with nothing asked of the visitor, in minutes.
 pub const FIRST_MINUTES: i64 = 10;
 
-/// How long it lives, from when it was made, once the visitor brought back
+/// How long it lives, from handoff, once the visitor brought back
 /// the code sent to their address.
 pub const EXTENDED_MINUTES: i64 = 60;
 
@@ -192,10 +195,7 @@ pub struct Demo {
     /// the demo; a limit a second server would double is a limit on a thing
     /// with one server.
     asked: Arc<Mutex<HashMap<String, Vec<chrono::DateTime<chrono::Utc>>>>>,
-    /// One sandbox made at a time, so counting what is open and making one
-    /// more are one step: counted apart, a crowd arriving together each read
-    /// "one place left" and all made one (the phase-3 audit).
-    making: Arc<tokio::sync::Mutex<()>>,
+    pool: Arc<pool::Pool>,
 }
 
 impl Demo {
@@ -213,7 +213,7 @@ impl Demo {
             codes: Arc::default(),
             asked_codes: Arc::default(),
             asked: Arc::default(),
-            making: Arc::default(),
+            pool: Arc::default(),
         }
     }
 
@@ -374,100 +374,120 @@ pub struct Sandbox {
     expires_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// What a visitor asks for at the front door (spec 132): a kind of business,
-/// the front door's own unless said, and the language its sample data is in.
+/// Both entry points use the same sector, sample language and optional
+/// additions. The pricing picker names apps, each of which can span modules.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Starting {
-    #[serde(default)]
+pub(crate) struct Starting {
     kind: Option<String>,
-    #[serde(default)]
     language: Option<String>,
+    modules: Option<String>,
+    apps: Option<String>,
 }
 
-/// Make a sandbox for whoever asked at the front door.
+impl Starting {
+    fn selection(&self) -> Result<Vec<String>> {
+        let mut keys = Vec::new();
+        if let Some(list) = &self.modules {
+            keys.extend(list.split(',').map(|key| key.trim().to_owned()));
+        }
+        if let Some(list) = &self.apps {
+            for key in list.split(',').map(str::trim) {
+                let app = xlarge_catalog::apps::catalog()
+                    .apps
+                    .iter()
+                    .find(|app| app.key == key)
+                    .ok_or_else(|| AppError::new("sign_up.no_such_app").on_field("apps"))?;
+                keys.extend(app.modules.iter().cloned());
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Ok(keys)
+    }
+}
+
+type Peer = Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>;
+
+/// Navigation from a separate public site. Never let a preview claim a
+/// workspace or a cache repeat the redirect with another visitor's session.
+pub(crate) async fn visit(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    peer: Peer,
+    axum::extract::Query(asked): axum::extract::Query<Starting>,
+) -> std::result::Result<impl axum::response::IntoResponse, ApiError> {
+    if ["purpose", "sec-purpose"].iter().any(|name| {
+        headers
+            .get(*name)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("prefetch"))
+    }) {
+        return Err(AppError::new("action.bad_input").into());
+    }
+    let made = open(api, &headers, peer, asked).await?;
+    let url = format!("https://{}/#session={}", made.host, made.session);
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        axum::response::Redirect::to(&url),
+    ))
+}
+
+/// The original JSON front door.
 pub async fn start(
     State(api): State<Api>,
     headers: HeaderMap,
-    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
+    peer: Peer,
     body: axum::body::Bytes,
 ) -> std::result::Result<Json<Sandbox>, ApiError> {
-    // No body is the front door's kind (spec 207, Decisions).
-    let asked: Starting = if body.iter().all(u8::is_ascii_whitespace) {
+    let asked = if body.iter().all(u8::is_ascii_whitespace) {
         Starting::default()
     } else {
         serde_json::from_slice(&body).map_err(|_| AppError::new("action.bad_input"))?
     };
+    Ok(Json(open(api, &headers, peer, asked).await?))
+}
+
+async fn open(api: Api, headers: &HeaderMap, peer: Peer, asked: Starting) -> Result<Sandbox> {
+    let demo = api
+        .demo
+        .clone()
+        .filter(|_| at_the_front_door(&api, headers))
+        .ok_or_else(|| AppError::not_found("demo.not_here"))?;
     let kinds = crate::workspace::kinds()?;
-    let kind = match asked.kind {
-        Some(kind) => kind,
-        None => front_door_of(&kinds),
-    };
+    let selected = asked.selection()?;
+    let kind = asked.kind.unwrap_or_else(|| front_door_of(&kinds));
     if !kinds.iter().any(|known| known.key == kind) {
-        return Err(AppError::new("demo.no_such_sector")
-            .with("kind", kind)
-            .into());
+        return Err(AppError::new("demo.no_such_sector").with("kind", kind));
     }
     let language = match asked.language.as_deref() {
         Some("en") => "en",
         Some("de") => "de",
         _ => "tr",
     };
-    let Some(demo) = api
-        .demo
-        .clone()
-        .filter(|_| at_the_front_door(&api, &headers))
-    else {
-        return Err(AppError::not_found("demo.not_here").into());
-    };
     let client = xlarge_door::http::caller(
         api.client_header.as_ref(),
-        &headers,
+        headers,
         peer.map(|axum::Extension(ConnectInfo(at))| at),
     )
     .await;
-    let now = api.db.clock().now();
-    if !demo.may_ask(&client, now) {
-        return Err(AppError::too_many("demo.too_many")
-            .with("most", PER_CALLER_PER_HOUR)
-            .into());
+    if !demo.may_ask(&client, api.db.clock().now()) {
+        return Err(AppError::too_many("demo.too_many").with("most", PER_CALLER_PER_HOUR));
     }
-    let one_at_a_time = demo.making.lock().await;
-    // What is past its time goes first, so its address is free again rather
-    // than counted as taken until the next tick.
-    sweep(&api.db, &api.files).await?;
-    let open = tenant::sandboxes(&api.db).await?;
-    let Some(key) = free_address(&open, demo.cap) else {
-        return Err(AppError::too_many("demo.full").into());
-    };
-    // A new visitor at this address starts with none of the last one's codes.
-    demo.forget_codes(key.as_str());
-    let made = make(
-        &api.db,
-        &api.files,
-        now,
-        key,
-        demo.lifetimes.first,
-        &kind,
-        language,
-    )
-    .await?;
-    drop(one_at_a_time);
-    let host = api
-        .served
-        .address_of(&made.key)
-        .ok_or_else(|| AppError::internal("demo.no_address"))?;
-    Ok(Json(Sandbox {
-        host,
-        session: made.session,
-        expires_at: made.expires_at,
-    }))
-}
-
-struct Made {
-    key: TenantId,
-    session: String,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    let modules = crate::workspace::owner_modules(&api.db, &selected).await?;
+    if let Some(key) = modules
+        .iter()
+        .find(|key| xlarge_platform::entitlement::is_held_back(key))
+    {
+        return Err(AppError::not_found("workspace.no_such_module").with("module", key));
+    }
+    // Finish the handoff (or clean up) even if the browser disconnects.
+    tokio::spawn(async move {
+        demo.checkout(&api, pool::Choice { kind, language }, &modules)
+            .await
+    })
+    .await
+    .map_err(|_| AppError::internal("tenant.not_created"))?
 }
 
 /// The first of the demo's addresses, `demo_1` to `demo_N`, that no open
@@ -490,21 +510,9 @@ pub const ROLE_PEOPLE: [(Role, &str, &str); 3] = [
     (Role::Staff, "staff.demo@example.com", "Staff"),
 ];
 
-/// A sandbox for one visitor, of the kind they chose: made, given its last
-/// moment, its people one a role, its sample data sown, and its owner signed
-/// in.
-async fn make(
-    db: &Db,
-    store: &Store,
-    now: chrono::DateTime<chrono::Utc>,
-    key: TenantId,
-    lifetime: chrono::Duration,
-    kind: &str,
-    language: &str,
-) -> Result<Made> {
-    // The address was held before; its record goes, so it can be made again.
-    tenant::release_sandbox(db, key.as_str()).await?;
-    let (record, _) = crate::provision_as(
+/// Prepare the day's work without starting the visitor clock.
+async fn prepare(db: &Db, store: &Store, key: &TenantId, kind: &str, language: &str) -> Result<()> {
+    crate::provision_as(
         db,
         NewTenant {
             key: key.as_str().to_string(),
@@ -517,9 +525,7 @@ async fn make(
         None,
     )
     .await?;
-    let expires_at = now + lifetime;
-    tenant::expire_at(db, &record.key, expires_at).await?;
-    let handle = db.tenant(&key).await?;
+    let handle = db.tenant(key).await?;
     // A password nobody is told: the session is how the visitor comes in, and
     // the sandbox is gone before a password would matter.
     let (password, _) = identity::new_link_secret();
@@ -549,7 +555,7 @@ async fn make(
     }
     // A kind a vertical brings puts its own day's work in first.
     if let Some(own) = crate::kinds::own(kind) {
-        own.a_day(db, store, &key, &grant.token, VISITOR).await?;
+        own.a_day(db, store, key, &grant.token, VISITOR).await?;
     }
     let owner = xlarge_platform::context::Ctx::open(db, store, key.as_str(), &grant.token).await?;
     crate::samples::sow(&owner, kind, language).await?;
@@ -557,12 +563,7 @@ async fn make(
     // about the day (spec 036, ADR 0035); answered only where the demo's
     // server offers connectors at all.
     xlarge_platform::connector::open_for_the_demo(&handle).await?;
-    tracing::info!(tenant = key.as_str(), %expires_at, "a sandbox was made");
-    Ok(Made {
-        key,
-        session: grant.token,
-        expires_at,
-    })
+    identity::revoke_token(&handle, &grant.token).await
 }
 
 /// Remove every workspace whose last day has passed: its database, its files,
@@ -687,9 +688,15 @@ pub async fn end(
     State(api): State<Api>,
     headers: HeaderMap,
 ) -> std::result::Result<Json<serde_json::Value>, ApiError> {
-    let (_demo, key) = visitor_in(&api, &headers).await?;
+    let demo = api
+        .demo
+        .as_ref()
+        .ok_or_else(|| AppError::not_found("demo.not_here"))?;
+    let _guard = demo.pool.removing.lock().await;
+    let (_, key) = visitor_in(&api, &headers).await?;
     tenant::delete(&api.db, &api.files, key.as_str()).await?;
     tenant::release_sandbox(&api.db, key.as_str()).await?;
+    demo.pool.refill.notify_one();
     tracing::info!(tenant = key.as_str(), "a visitor ended their sandbox");
     Ok(Json(serde_json::json!({ "ended": true })))
 }

@@ -33,6 +33,7 @@ xlarge-module-invoice = { path = "../invoice" }
 xlarge-module-currency = { path = "../currency" }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 xlarge-module-tax = { path = "../tax" }
 xlarge-module-uom = { path = "../uom" }

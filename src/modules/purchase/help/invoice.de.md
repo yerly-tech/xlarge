@@ -22,4 +22,5 @@ Eine Lieferantenrechnung wird auf der Bestellung erfasst, deren Ware sie abrechn
 - Eine Bestellung in einer anderen Währung wird zum Kurs des Rechnungsdatums umgerechnet.
 - Der Wareneingang selbst hat die Ware schon mit ihrem Wert ohne Umsatzsteuer gebucht (153 an 320).
 - Eine Rechnung bleibt so, wie sie erfasst wurde. Eine Zahlung ist in der Währung der Rechnung, nie mehr als noch offen, und wird nie geändert oder gelöscht. Bar bucht auf 100, eine Überweisung oder eine Karte auf 102, und ein Scheck an den Lieferanten auf 103. Was noch offen ist, wird beim Anzeigen errechnet.
+- Eine Rücksendung, die diese Rechnung nennt, geht zu den eigenen Preisen der Rechnung von ihr ab.
 - Eine Zahlungsbedingung auf der Rechnung errechnet die Raten ab dem Tag der Rechnung. Jede ist eine ganze Zahl der kleinsten Einheit der Währung, und der Rest liegt auf der letzten. Erneutes Anwenden ersetzt diesen Plan. Die eigenen Beträge der Rechnung bleiben.

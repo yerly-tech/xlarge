@@ -1772,7 +1772,7 @@ fn a_module_reaches_another_module_only_through_its_published_door() {
                 from = start + 1;
             }
             // What a published door may do: read.
-            if file.ends_with("src/published.rs") {
+            if file.ends_with("src/published.rs") || file.contains("src/published/") {
                 for literal in scan::string_literals(text) {
                     let tokens = scan::surql_tokens(&literal.text);
                     for (at, token) in tokens.iter().enumerate() {

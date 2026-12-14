@@ -22,7 +22,7 @@ import {
   Asking,
   Render,
 } from "../renderer";
-import { TYPING_PAUSE_MS } from "./field";
+import { Field, TYPING_PAUSE_MS } from "./field";
 
 /**
  * Pair with the program on this computer, ask the server for the digest,
@@ -389,6 +389,37 @@ function TillVariants(props: {
   );
 }
 
+/** The boxes a form takes from what its screen read: each row of the read is
+ *  one `Field`, drawn under the form and sent under the row `name`. A row
+ *  without a name is not a box and is left out; a name that repeats is drawn
+ *  once, so a read cannot send one value twice. */
+function boxesOf(component: Component, ctx: RenderContext): Component[] {
+  const path = component.properties?.boxes;
+  if (typeof path !== "string" || !path.startsWith("/")) return [];
+  const rows = value(path, ctx);
+  if (!Array.isArray(rows)) return [];
+  const fields: Component[] = [];
+  const seen = new Set<string>();
+  rows.forEach((raw, at) => {
+    if (raw === null || typeof raw !== "object") return;
+    const row = raw as Record<string, unknown>;
+    const name = typeof row.name === "string" ? row.name : "";
+    if (name === "" || seen.has(name)) return;
+    seen.add(name);
+    const properties: Record<string, unknown> = {
+      field: name,
+      label: typeof row.label === "string" ? row.label : name,
+      input: typeof row.input === "string" ? row.input : "text",
+    };
+    if (typeof row.example === "string") properties.example = row.example;
+    if (Array.isArray(row.checks)) {
+      properties.checks = row.checks.filter((check) => typeof check === "string");
+    }
+    fields.push({ id: component.id + "__box_" + String(at), componentType: "Field", properties });
+  });
+  return fields;
+}
+
 /**
  * A form. In a dialog it has a cancel beside its save, and closes itself once
  * the save went through — unless the answer is part of what it shows, like a
@@ -402,6 +433,10 @@ function Form(props: {
 }): JSX.Element {
   const p = () => props.component.properties ?? {};
   const kids = () => props.ctx.childrenOf(props.component.id);
+  // The boxes a read lists for this form, beside the children the surface
+  // wrote. Both are checked and sent: a read box is a Field like any other.
+  const boxes = createMemo(() => boxesOf(props.component, props.ctx));
+  const allFields = () => [...fieldsUnder(props.component.id, props.ctx), ...boxes()];
   // An action that asks to be confirmed — throwing a sample away, taking
   // an authorisation back — is asked about here before it is sent. The
   // registry has always said which ones; the web sent them on one press
@@ -420,7 +455,7 @@ function Form(props: {
   const noticeShown = createMemo(
     () =>
       PUBLIC_ADDRESS.includes(String(p().submit)) &&
-      asksForAPerson(fieldsUnder(props.component.id, props.ctx)) &&
+      asksForAPerson(allFields()) &&
       privacyNotice() !== "",
   );
   return (
@@ -431,7 +466,7 @@ function Form(props: {
       novalidate
       onSubmit={(event) => {
         event.preventDefault();
-        const fields = fieldsUnder(props.component.id, props.ctx);
+        const fields = allFields();
         if (!passes(fields, props.ctx)) return;
         if (p().confirm && !asking()) {
           setAsking(true);
@@ -511,6 +546,7 @@ function Form(props: {
           surface's order (spec 213, 2B; `styles/form.css`). */}
       <div class={p().row === true ? "grid gap-4 sm:grid-cols-3" : "xl-form-grid"}>
         <For each={kids()}>{(child) => <Render component={child} ctx={props.ctx} />}</For>
+        <For each={boxes()}>{(field) => <Field component={field} ctx={props.ctx} />}</For>
       </div>
       <Show when={typeof p().variantChoices === "string" && p().variantChoices !== ""}>
         <TillVariants
@@ -541,7 +577,7 @@ function Form(props: {
         // default used to tell. A required checkbox keeps the button off
         // until it is ticked, and again after it is cleared.
         disabled={() =>
-          sending() || props.ctx.busy() || consentHeld(fieldsUnder(props.component.id, props.ctx), props.ctx)
+          sending() || props.ctx.busy() || consentHeld(allFields(), props.ctx)
         }
         onCancel={props.onCancel}
         cancelLabel={() => props.ctx.t("action.cancel")}

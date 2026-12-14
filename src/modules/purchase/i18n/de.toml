@@ -363,6 +363,7 @@
 "audit.kind.purchase_blanket" = "Rahmenvertrag"
 "purchase.intercompany_posted" = "Die Rechnung der anderen Gesellschaft ist bereits gebucht und bleibt so."
 "purchase.intercompany_cannot_move" = "Diese Rechnung kann so nicht wechseln."
+"purchase.intercompany_withholding" = "Eine Rechnung mit einbehaltener MwSt. bucht der Buchhalter, bis ihr Konto festgelegt ist."
 "purchase.no_such_intercompany" = "Diese Zwischenrechnung gibt es nicht."
 "audit.action.purchase.post_intercompany" = "Hat die Zwischenrechnung gebucht"
 "purchase.not_another_company" = "Diese Rechnung gehört dieser Gesellschaft. Zahlen Sie sie als Lieferantenzahlung, nicht zwischen Gesellschaften."
