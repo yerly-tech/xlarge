@@ -1425,7 +1425,7 @@ async fn run() -> Result<()> {
                     tenant::migrate(&db).await?;
                     let mut served = 0;
                     for record in tenant::list(&db).await? {
-                        if record.state()?.serves_requests() {
+                        if record.demo_pending != Some(true) && record.state()?.serves_requests() {
                             let handle = db.tenant_as_server(&record.id()?).await?;
                             bring_up_to_date(&handle).await?;
                             xlarge_platform::identity::use_workspace_name(&handle, &record.name)

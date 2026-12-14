@@ -409,6 +409,10 @@ fn a_rust_refusal_sends_every_value_its_words_name() {
             "modules/campaigns/src/sending.rs",
             "campaigns.not_an_address",
         ),
+        (
+            "modules/campaigns/src/sending/consent.rs",
+            "campaigns.not_an_address",
+        ),
         ("modules/ohs/src/incidents.rs", "ohs.no_such_person"),
         (
             "modules/manufacturing/src/planning.rs",

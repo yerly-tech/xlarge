@@ -338,6 +338,9 @@ neither side names the other. An entry carries its amount, the VAT inside it
 and, where it has one, a part inside the net (`$books_other`, spec 130: a
 payroll's social security beside its tax in the VAT); a posting profile line
 names `gross`, `net`, `vat`, `other` or `remainder` (the net less the other).
+Of a supplier return in another currency the `other` is what its goods took off
+the stock, and `gain` and `loss` are the two sides of what is left: the
+difference between the rate the goods came in at and the rate of the IADE.
 
 One thing is **not** true and is measured rather than remembered:
 `event::publish` writes its row in its own statement, so a process that dies

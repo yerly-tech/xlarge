@@ -22,4 +22,5 @@ A supplier's invoice is entered on the purchase order whose goods it bills. It b
 - An order in another currency is turned into yours at the rate of the invoice's day.
 - The receipt itself already put the goods in the books at their value without VAT (153 against 320).
 - An invoice is kept as entered. A payment is in the invoice's currency, is never more than is still open, and is never changed or deleted. Cash posts to 100, a transfer or a card to 102, and a cheque given to the supplier to 103. What is still open is worked out when it is shown.
+- A return that names this invoice comes off it at the invoice's own prices.
 - A payment term on the invoice works out the installments from the invoice's own day. Each is a whole number of the currency's minor units, and what is left is on the latest. Applying the term again replaces that schedule. The invoice's own figures stay.

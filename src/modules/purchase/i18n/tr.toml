@@ -363,6 +363,7 @@
 "audit.kind.purchase_blanket" = "Çerçeve sözleşme"
 "purchase.intercompany_posted" = "Diğer şirketin faturası işlendiği için olduğu gibi bırakıldı."
 "purchase.intercompany_cannot_move" = "Bu fatura bu yöne geçemez."
+"purchase.intercompany_withholding" = "KDV tevkifatlı bir faturayı, hesabı belirlenene kadar muhasebeci işler."
 "purchase.no_such_intercompany" = "Böyle bir şirketler arası fatura yok."
 "audit.action.purchase.post_intercompany" = "Şirketler arası faturayı işledi"
 "purchase.not_another_company" = "Bu fatura bu şirketin. Şirketler arası değil, tedarikçi ödemesi olarak ödeyin."

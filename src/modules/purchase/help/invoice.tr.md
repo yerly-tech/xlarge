@@ -22,4 +22,5 @@ Tedarikçi faturası, faturaladığı malların satın alma siparişine girilir.
 - Başka para birimindeki sipariş, fatura tarihinin kuruyla sizin para biriminize çevrilir.
 - Mal kabulü, malları zaten KDV'siz değeriyle deftere koymuştu (153 borç, 320 alacak).
 - Fatura girildiği gibi saklanır. Ödeme faturanın para birimindedir, açık kalandan fazla olamaz, değiştirilmez ve silinmez. Nakit 100'e, havale veya kart 102'ye, tedarikçiye verilen çek 103'e kaydedilir. Açık kalan, gösterilirken hesaplanır.
+- Bu faturayı adlandıran iade, faturanın kendi fiyatlarıyla ondan düşer.
 - Faturaya konan bir ödeme koşulu taksitleri faturanın kendi gününden hesaplar. Her taksit para biriminin en küçük biriminden tam sayıdır; artan, en geç taksite yazılır. Koşul yeniden konursa takvim değişir, faturanın kendi tutarları durur.

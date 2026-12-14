@@ -167,7 +167,10 @@ export function ReportCard(props: { report: Report }) {
       else delete input.group_by;
     } else if (chip.kind === "measure") {
       const measures = Array.isArray(input.measures) ? [...(input.measures as unknown[])] : [];
-      measures.splice(at, 1);
+      const measureAt = shown()
+        .chips.slice(0, at)
+        .filter((each) => each.kind === "measure").length;
+      measures.splice(measureAt, 1);
       input.measures = measures;
     } else if (chip.kind === "sort") {
       delete input.sort;
