@@ -246,13 +246,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the day (spec 178)",
     ),
     (
-        "modules/campaigns/src/sending.rs",
+        "modules/campaigns/src/sending/consent.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
     ),
     (
-        "modules/campaigns/src/sending.rs",
+        "modules/campaigns/src/sending/consent.rs",
         "where_clause",
         "assembled a few lines above from a `Vec<&str>` of this function's \
          own literals (`address CONTAINS $query` and the two cursor \
