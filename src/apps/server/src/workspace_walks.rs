@@ -307,14 +307,13 @@ async fn a_sandbox_is_made_at_the_front_door_and_gone_after_its_day() {
         .iter()
         .filter_map(|row| row["kind"].as_str())
         .collect();
-    assert_eq!(
-        (
-            kinds.iter().filter(|kind| **kind == "customer").count(),
-            kinds.iter().filter(|kind| **kind == "supplier").count()
-        ),
-        (2, 1),
-        "{partners}"
+    let customers = kinds.iter().filter(|kind| **kind == "customer").count();
+    let suppliers = kinds.iter().filter(|kind| **kind == "supplier").count();
+    assert!(
+        (25..=40).contains(&(customers + suppliers)),
+        "the day has {customers} customers and {suppliers} suppliers: {partners}"
     );
+    assert!(customers >= 10 && suppliers >= 5, "{partners}");
     // With a day's work in it (spec 011, spec 148): orders confirmed and
     // invoices issued, one of them paid.
     let (_, orders) = at(

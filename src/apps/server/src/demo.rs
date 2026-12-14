@@ -56,8 +56,18 @@ fn front_door_of(kinds: &[crate::kinds::Preset]) -> String {
 }
 
 /// What a workspace made for showing is called: a kind a vertical brings
-/// names its own, every other kind is the demo of its kind.
-fn demo_name_of(kind: &str) -> String {
+/// names its own, every other kind is the demo of its kind. The general
+/// kind is named in the visitor language.
+// turkish-on-purpose: the Turkish demo workspace name is what a Turkish visitor reads.
+fn demo_name_of(kind: &str, language: &str) -> String {
+    if kind == FRONT_DOOR && crate::kinds::own(kind).is_none() {
+        return match language {
+            "tr" => "Örnek Ticaret",
+            "de" => "Beispielhandel",
+            _ => "Sample Trading",
+        }
+        .to_string();
+    }
     match crate::kinds::own(kind) {
         Some(own) => own.demo_name().into(),
         None => format!("Demo {}", kind.replace('_', " ")),
@@ -86,7 +96,7 @@ pub async fn kept(
         db,
         NewTenant {
             key: key.as_str().to_string(),
-            name: demo_name_of(kind),
+            name: demo_name_of(kind, "tr"),
             timezone: None,
             base_currency: None,
             state: Some(TenantState::Active),
@@ -516,7 +526,7 @@ async fn prepare(db: &Db, store: &Store, key: &TenantId, kind: &str, language: &
         db,
         NewTenant {
             key: key.as_str().to_string(),
-            name: demo_name_of(kind),
+            name: demo_name_of(kind, language),
             timezone: None,
             base_currency: None,
             state: Some(TenantState::Trial),
@@ -865,4 +875,17 @@ pub(crate) fn deliver_nowhere_as(what: &str, _code: &str) {
         what,
         "a code was made and this build has nothing to deliver it with"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_general_demo_is_named_in_its_language() {
+        // turkish-on-purpose: the Turkish demo workspace name is what a Turkish visitor reads.
+        assert_eq!(demo_name_of(FRONT_DOOR, "tr"), "Örnek Ticaret");
+        assert_eq!(demo_name_of(FRONT_DOOR, "en"), "Sample Trading");
+        assert_eq!(demo_name_of(FRONT_DOOR, "de"), "Beispielhandel");
+    }
 }

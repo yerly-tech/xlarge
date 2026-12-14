@@ -61,7 +61,7 @@ pub(super) struct Pool {
 
 async fn build(db: &Db, store: &Store, key: &TenantId, choice: &Choice) -> Result<()> {
     tenant::release_sandbox(db, key.as_str()).await?;
-    tenant::reserve_demo(db, key, demo_name_of(&choice.kind)).await?;
+    tenant::reserve_demo(db, key, demo_name_of(&choice.kind, choice.language)).await?;
     if let Err(err) = prepare(db, store, key, &choice.kind, choice.language).await {
         discard(db, store, key).await?;
         return Err(err);

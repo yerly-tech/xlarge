@@ -13,6 +13,7 @@ it is published.
 
 ### Added
 
+- The general demo opens on a working day: 25 customers and 10 suppliers, 36 products with prices, three months of sales and purchase invoices with payments, stock with two products running low, five offers in different states, a week of appointments, two approvals waiting for the owner and three activities due today, all sown through the product actions. The workspace is named Sample Trading in English and in Turkish for a Turkish visitor.
 - A public site can open a private demo directly through `/start`, with a chosen kind, sample language and extra apps or modules. The demo server prepares up to four workspaces in advance. Each visitor gets the full ten minutes from handoff, or an hour with the e-mail code.
 - A form can take its boxes from a read. `boxes = "/<read key>"` names what the screen read, one `{ name, label, input, example, checks }` per box; the client draws a `Field` for each and sends what it holds under the row `name`, so a formula names its typed inputs at run time instead of the surface writing one field for every input it might need. The catalog refuses a path no read of that screen fills.
 - Hosted sign-up accepts personal email, checks mail routing and requires a tax number. Each business gets one trial and can open further workspaces on the free plan.
