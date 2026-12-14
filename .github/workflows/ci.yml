@@ -9,6 +9,10 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # The whole browser walk every night, in four parts. Every other job says it
+  # is not for this event, so a schedule starts the walks and nothing else.
+  schedule:
+    - cron: "30 1 * * *"
 
 # A branch under review can be pushed to three times in a minute, and there is
 # nothing to learn from the checks on the commit before last: the newest push
@@ -37,6 +41,7 @@ env:
 
 jobs:
   paths:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     outputs:
       suite: ${{ github.event_name != 'pull_request' || steps.paths.outputs.suite != 'false' }}
@@ -98,6 +103,7 @@ jobs:
     # licence or a named exception, our own crates included, so a package
     # without `license.workspace = true` or a new BUSL crate fails here. On
     # every pull request, push to main and tag, without compiling Rust.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -140,6 +146,7 @@ jobs:
     # triaged in docs/advisories.toml and named in deny.toml; any other fails
     # here. A job beside `licences`, so an advisory published overnight does not
     # hide the licence check's answer.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -178,7 +185,7 @@ jobs:
 
   changed:
     needs: paths
-    if: needs.paths.outputs.suite == 'true'
+    if: github.event_name != 'schedule' && needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -216,7 +223,7 @@ jobs:
       # Every part extracts every test binary, including its symbol table.
       CARGO_PROFILE_TEST_STRIP: "symbols"
     needs: paths
-    if: needs.paths.outputs.suite == 'true'
+    if: github.event_name != 'schedule' && needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -262,6 +269,7 @@ jobs:
           overwrite: true
 
   part:
+    if: github.event_name != 'schedule'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -325,7 +333,7 @@ jobs:
 
   doctests:
     needs: paths
-    if: needs.paths.outputs.suite == 'true'
+    if: github.event_name != 'schedule' && needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -356,8 +364,8 @@ jobs:
       - run: cargo test --workspace --doc --no-fail-fast
 
   tests:
-    if: always()
-    needs: [paths, changed, build, part, doctests]
+    if: always() && github.event_name != 'schedule'
+    needs: [paths, changed, build, part, doctests, browser-path]
     runs-on: ubuntu-latest
     steps:
       - name: fetch this commit
@@ -386,11 +394,23 @@ jobs:
         env:
           PATHS: ${{ needs.paths.result }}
           SUITE: ${{ needs.paths.outputs.suite }}
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGED: ${{ needs.changed.result }}
+          BUILD: ${{ needs.build.result }}
+          PART: ${{ needs.part.result }}
+          DOCTESTS: ${{ needs.doctests.result }}
+          BROWSER_PATH: ${{ needs.browser-path.result }}
         run: |
           test "$PATHS" = success
           if [ "$SUITE" != false ]; then
-            for result in $RESULTS; do test "$result" = success; done
+            for result in "$CHANGED" "$BUILD" "$PART" "$DOCTESTS"; do
+              test "$result" = success
+            done
+            # A pull request runs the short browser walk. On a tag, a push to
+            # main and a manual run it is skipped, and a skip is not a failure.
+            case "$BROWSER_PATH" in
+              success|skipped) ;;
+              *) echo "browser-path: $BROWSER_PATH"; exit 1 ;;
+            esac
           fi
 
   community-build:
@@ -470,7 +490,7 @@ jobs:
     # lives inside their own folder. This job is that sentence, carried out
     # against a clean checkout on every pull request, push to main and release.
     needs: paths
-    if: needs.paths.outputs.suite == 'true'
+    if: github.event_name != 'schedule' && needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -581,9 +601,16 @@ jobs:
           echo "a module costs its own folder, two lines, and Cargo.lock"
 
   browser:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # The whole walk on a tag and by hand; every night in four parts. A
+    # schedule starts this job alone (the other jobs say so in their `if`).
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # One unsharded run for a tag or a manual run; four parts for the night.
+        shard: ${{ github.event_name == 'schedule' && fromJSON('[1,2,3,4]') || fromJSON('[0]') }}
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -611,27 +638,57 @@ jobs:
             git checkout -q --detach FETCH_HEAD
           fi
           git log -1 --oneline
-      - uses: ./.github/actions/room
-      - uses: ./.github/actions/rust
-      - uses: ./.github/actions/node
-      - run: npm ci
-        working-directory: src/apps/web
-      - name: the web client shipped dependencies have no unresolved high advisory
-        run: npm audit --omit=dev --audit-level=high
-        working-directory: src/apps/web
-      # Types first. Playwright strips them without reading them, so without
-      # this line no machine anywhere checks the TypeScript.
-      - run: npx tsc --noEmit -p .
-        working-directory: src/apps/web
-      - run: npx playwright install --with-deps chromium
-        working-directory: src/apps/web
-      - name: build the server the browser tests talk to
-        # Playwright starts the server itself and gives it four minutes to
-        # answer. On a machine that has never built this project, `cargo run`
-        # spends longer than that compiling and the tests time out having tested
-        # nothing. Built here, the same command starts in a second.
-        run: cargo build --bin xlarge-server
-      # The web tests start the real server themselves, so this also proves the
-      # binary runs on a machine that is not the one it was written on.
-      - run: npx playwright test
-        working-directory: src/apps/web
+      - uses: ./.github/actions/browser
+        with:
+          command: ${{ github.event_name == 'schedule' && format('npx playwright test --shard={0}/4 --reporter=line,html', matrix.shard) || 'npx playwright test --reporter=line,html' }}
+      - name: upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: src/apps/web/playwright-report
+          if-no-files-found: warn
+          overwrite: true
+
+  browser-path:
+    # The short set on every pull request: the walks a person does most. A
+    # documentation-only change skips it, by the same path rule as the Rust
+    # suite. The summary job needs it, so a red walk blocks the merge.
+    needs: paths
+    if: github.event_name == 'pull_request' && needs.paths.outputs.suite == 'true'
+    runs-on: ubuntu-latest
+    # With an empty cache the browser's system packages and the server's build
+    # took 17 minutes before the first walk (2026-12-14).
+    timeout-minutes: 45
+    steps:
+      # A `uses: ./` step reads its action from this folder, which is empty
+      # until this step has run, so the fetch is a script and not an action.
+      # The same script opens every job here, and
+      # src/platform/tests/source.rs holds the copies equal and runs it.
+      - name: fetch this commit
+        shell: bash
+        env:
+          # 1: the commit alone.
+          FETCH_DEPTH: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # The token reaches git on its command line, never .git/config,
+          # where every later step of the job could read it.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          if [ "$FETCH_DEPTH" = "0" ]; then
+            git -c http.extraheader="$auth" fetch -q origin \
+              "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git checkout -q --detach "$GITHUB_SHA"
+          else
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+            git checkout -q --detach FETCH_HEAD
+          fi
+          git log -1 --oneline
+      - uses: ./.github/actions/browser
+        with:
+          # The client built for release and served by the server, the way the
+          # image serves it. Nothing of the development server is in it.
+          command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line

@@ -385,16 +385,6 @@ impl Run {
         self.find(text, false)
     }
 
-    /// Only the values and names, no patterns at all.
-    pub fn hit_plain(&self, text: &str) -> Option<Hit> {
-        let (plain, at) = folded(text);
-        if plain.is_empty() {
-            return None;
-        }
-        let allowed = self.allowed_spans(&plain);
-        self.in_plain(&plain, &allowed, text, &at)
-    }
-
     fn find(&self, text: &str, numbers: bool) -> Option<Hit> {
         let (plain, at) = folded(text);
         if plain.is_empty() {

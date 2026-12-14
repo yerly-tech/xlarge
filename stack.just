@@ -1180,3 +1180,22 @@ _sides:
       printf "%s\n" "${refused[@]}"
       exit 1
     fi
+
+# The short set of browser walks every pull request runs (tagged @path in
+# src/apps/web/tests, and run by ci.yml's browser-path job). The same server
+# settings as just e2e, and the stack a debug test future needs: the Rust
+# recipes set RUST_MIN_STACK too, and without it a sign-in overflows the
+# server's worker.
+[group('web')]
+[doc("The short browser walks every pull request runs (tagged @path)")]
+e2e-path grep="@path":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    port="${XLARGE_E2E_PORT:-3001}"
+    if lsof -ti ":$port" >/dev/null 2>&1; then
+      echo "Something is already listening on $port."
+      echo "  $(lsof -ti ":$port" | head -1 | xargs -I{} ps -o command= -p {} 2>/dev/null | cut -c1-80)"
+      echo "Run the tests somewhere else: XLARGE_E2E_PORT=3011 just e2e-path"
+      exit 1
+    fi
+    cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}}

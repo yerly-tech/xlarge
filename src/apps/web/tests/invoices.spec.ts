@@ -17,7 +17,7 @@ async function caller(page: Page, token: string) {
   };
 }
 
-test("an invoice is written by hand, issued with its number, and found on the list", async ({ page }) => {
+test("an invoice is written by hand, issued with its number, and found on the list", { tag: "@path" }, async ({ page }) => {
   test.setTimeout(90_000);
   const token = await signIn(page);
   const text = await labels(page);

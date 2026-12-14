@@ -283,6 +283,7 @@ pub async fn record_check(ctx: &Ctx, input: NewCheck) -> Result<Check> {
                     max_value = IF ($max ?? NONE) = NONE THEN NONE ELSE type::decimal($max) END,
                     passed = $passed, made_on = $made_on ?? NONE, note = $note ?? NONE,
                     checked_by = type::record('app_user', $by);";
+    let _one_at_a_time = series::hold(handle).await;
     let statement = if passed {
         handle.guarded(body)
     } else {
@@ -312,7 +313,6 @@ pub async fn record_check(ctx: &Ctx, input: NewCheck) -> Result<Check> {
                 },
             )
     };
-    let _one_at_a_time = series::hold(handle).await;
     statement
         .bind("id", id.clone())
         .bind("company", company)
@@ -407,6 +407,7 @@ pub async fn open_nonconformity(ctx: &Ctx, input: NewNonconformity) -> Result<No
     let severity = severity(input.severity, "minor")?;
     let id = ids::new_id();
     let company = company::write_company(handle, None)?;
+    let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,
         ctx.now(),
@@ -415,7 +416,6 @@ pub async fn open_nonconformity(ctx: &Ctx, input: NewNonconformity) -> Result<No
         "UYG-",
     )
     .await?;
-    let _one_at_a_time = series::hold(handle).await;
     handle
         .guarded(format!(
             "{take}
@@ -615,6 +615,7 @@ pub async fn from_result(ctx: &Ctx, payload: &serde_json::Value) -> Result<()> {
         .collect::<Vec<_>>()
         .join(" · ");
     let company = company::write_company(handle, None)?;
+    let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,
         ctx.now(),
@@ -623,7 +624,6 @@ pub async fn from_result(ctx: &Ctx, payload: &serde_json::Value) -> Result<()> {
         "UYG-",
     )
     .await?;
-    let _one_at_a_time = series::hold(handle).await;
     handle
         .guarded(format!(
             "{take}
@@ -730,8 +730,8 @@ pub async fn report_incident(ctx: &Ctx, input: NewIncident) -> Result<Incident> 
     };
     let id = ids::new_id();
     let company = company::write_company(handle, None)?;
-    let take = numbered(handle, ctx.now(), ctx.timezone(), INCIDENT_SERIES, "OLY-").await?;
     let _one_at_a_time = series::hold(handle).await;
+    let take = numbered(handle, ctx.now(), ctx.timezone(), INCIDENT_SERIES, "OLY-").await?;
     handle
         .guarded(format!(
             "{take}
@@ -790,6 +790,7 @@ pub async fn escalate(ctx: &Ctx, at: At) -> Result<Nonconformity> {
     }
     let id = ids::new_id();
     let (open, companies) = company::bound(handle);
+    let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,
         ctx.now(),
@@ -798,7 +799,6 @@ pub async fn escalate(ctx: &Ctx, at: At) -> Result<Nonconformity> {
         "UYG-",
     )
     .await?;
-    let _one_at_a_time = series::hold(handle).await;
     handle
         .guarded(format!(
             "LET $incident = type::record('incident', $from);

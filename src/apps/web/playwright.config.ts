@@ -53,6 +53,11 @@ if (!process.env.XLARGE_WALK_SEALING_KEY) {
 
 export default defineConfig({
   testDir: "./tests",
+  // GitHub's runner answers an action two to three times slower than the
+  // development Mac, and one tap can wait for several: three walks that pass
+  // here in seconds ran past Playwright's five there (2026-12-14). The walks
+  // check what the screen says, not how fast; speed has tests of its own.
+  ...(process.env.CI ? { timeout: 90_000, expect: { timeout: 20_000 } } : {}),
   // A Turkish reader, as every walk's labels are: the client opens in the
   // device's language until somebody chooses one (spec 078), and a browser
   // left to itself says English.

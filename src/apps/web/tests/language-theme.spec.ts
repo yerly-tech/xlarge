@@ -180,7 +180,7 @@ async function listedCodes(page: Page, settings: string, language: string): Prom
   return listedLanguages(panel);
 }
 
-test("one tap swaps the pair on the door, and Settings lists the languages and the themes", async ({ page }) => {
+test("one tap swaps the pair on the door, and Settings lists the languages and the themes", { tag: "@path" }, async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   const turkish = await labels(page);
