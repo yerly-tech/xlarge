@@ -787,3 +787,132 @@ fn no_computed_field_queries_a_table_with_a_row_rule() {
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+/// A field or an event of SurrealDB 4 does not see a variable of the query that
+/// set it off; one read there is always none (3 did see it). Each names only
+/// what it sets itself and what the database gives.
+#[test]
+fn no_definition_reads_a_variable_of_the_query_that_set_it_off() {
+    const GIVEN: [&str; 14] = [
+        "event",
+        "before",
+        "after",
+        "value",
+        "this",
+        "input",
+        "parent",
+        "self",
+        "auth",
+        "session",
+        "token",
+        "access",
+        "request",
+        "reference",
+    ];
+    fn name_at(text: &str) -> &str {
+        let end = text
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(text.len());
+        &text[..end]
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files: Vec<_> = std::fs::read_dir(root.join("../modules"))
+        .expect("the modules")
+        .flatten()
+        .map(|one| one.path().join("schema.surql"))
+        .filter(|one| one.exists())
+        .chain([root.join("schema/tenant.surql")])
+        .collect();
+    assert!(files.len() > 50, "only {} schema files read", files.len());
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a schema file");
+        let text: String = text
+            .split("\n-- recompute")
+            .next()
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("--"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        for one in text.split("DEFINE ").skip(1) {
+            if !one.starts_with("FIELD") && !one.starts_with("EVENT") {
+                continue;
+            }
+            // What stands between quotes is words, not a variable.
+            let code: String = one.split('\'').step_by(2).collect();
+            let set: Vec<&str> = ["LET $", "FOR $"]
+                .iter()
+                .flat_map(|word| code.split(word).skip(1))
+                .map(name_at)
+                .collect();
+            for read in code.split('$').skip(1).map(name_at) {
+                // A `$` with no name after it ends a pattern.
+                if !read.is_empty() && !GIVEN.contains(&read) && !set.contains(&read) {
+                    let head = one.lines().next().unwrap_or_default();
+                    found.push(format!("{}: ${read} in {head}", file.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// SurrealDB 4 refuses `LET` and `FOR` of its own parameter names inside a
+/// block, and a body sent by `guarded` may become one. No query of this
+/// product uses such a name, wherever it stands. One exception is written:
+/// `approval.rs` binds `$input`, the name every approval effect reads, outside
+/// its block.
+#[test]
+fn no_query_sets_a_parameter_the_database_keeps() {
+    const KEPT: [&str; 12] = [
+        "event", "before", "after", "value", "this", "input", "parent", "self", "auth", "session",
+        "token", "access",
+    ];
+    fn sources(folder: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for one in std::fs::read_dir(folder).expect("a folder").flatten() {
+            let path = one.path();
+            let name = one.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !matches!(name.as_str(), "tests" | "target" | "node_modules") {
+                    sources(&path, out);
+                }
+            } else if name.ends_with(".surql") || name.ends_with(".rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    for folder in [
+        "src",
+        "schema",
+        "../modules",
+        "../scripts",
+        "../apps/server/src",
+    ] {
+        sources(&root.join(folder), &mut files);
+    }
+    assert!(files.len() > 500, "only {} files read", files.len());
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source file");
+        // Tests beside the code hold queries that are meant to be refused.
+        let text = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+        for (at, line) in text.lines().enumerate() {
+            for name in KEPT {
+                let set = [
+                    format!("LET ${name} "),
+                    format!("LET ${name}:"),
+                    format!("FOR ${name} "),
+                ]
+                .iter()
+                .any(|shape| line.contains(shape.as_str()));
+                if set && !(name == "input" && file.ends_with("approval.rs")) {
+                    found.push(format!("{}:{}: ${name}", file.display(), at + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}

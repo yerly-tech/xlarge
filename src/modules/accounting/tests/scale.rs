@@ -14,9 +14,9 @@ use super::reports::ready;
 /// A short wall-clock bound told a fast Mac from a busy one, not a good read
 /// from a bad one, so the seed makes the bad read slow by itself. The journal
 /// has no index, so a lookup of it per row scans every entry every time; and
-/// reading an address takes 50 ms, so one per row is over a quarter of an
-/// hour. A read that does neither answers in seconds. A bad query is cut by
-/// its own TIMEOUT, the product's; the outer bound catches a bad handler.
+/// reading an address takes about 20 ms, so one per row is several minutes. A
+/// read that does neither answers in seconds. A bad query is cut by its own
+/// TIMEOUT, the product's; the outer bound catches a bad handler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
     const ENTRIES: usize = 20_000;
@@ -34,8 +34,8 @@ async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
              REMOVE TABLE app_user;
              DEFINE TABLE app_user SCHEMALESS;
              DEFINE FIELD email ON app_user COMPUTED {
-                 sleep(50ms);
-                 RETURN 'slow@example.com';
+                 LET $slow = crypto::argon2::generate('slow');
+                 RETURN IF $slow = NONE THEN NONE ELSE 'slow@example.com' END;
              };
              CREATE app_user:slow;",
         )

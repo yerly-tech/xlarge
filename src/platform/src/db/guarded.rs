@@ -89,6 +89,38 @@ pub(super) async fn use_database(
     .await
 }
 
+/// Define a database that is not there yet, at compatibility level 3.
+///
+/// Every start applies the schema again over rows it does not rewrite, and a
+/// reader takes a field an old row lacks at its default. Level 4, what
+/// SurrealDB 4 gives a database it makes itself, refuses such a change once
+/// the table holds a row (measured on surrealdb 4.0.2).
+pub(super) async fn define_missing_database(conn: &Surreal<Any>, database: &str) -> Result<()> {
+    define_again_on_conflict(
+        conn,
+        &format!("DEFINE DATABASE IF NOT EXISTS {database} COMPATIBILITY 3"),
+    )
+    .await
+}
+
+/// [`use_database`] as the server, whose `USE` makes a database that is not
+/// there, at level 4. Defined first, it is never made that way.
+pub(super) async fn use_database_as_server(
+    conn: &Surreal<Any>,
+    namespace: &str,
+    database: &str,
+) -> Result<()> {
+    again_on_conflict(|| async move {
+        conn.use_ns(namespace)
+            .await
+            .map(|_| ())
+            .map_err(AppError::from)
+    })
+    .await?;
+    define_missing_database(conn, database).await?;
+    use_database(conn, namespace, database).await
+}
+
 /// Send a definition, and send it again when another process was defining at
 /// the same moment.
 ///

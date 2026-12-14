@@ -28,12 +28,12 @@ mod tests;
 pub(crate) use guarded::first_real_error;
 use guarded::refuse_own_transaction;
 use guarded::returns_early;
-use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
 pub(crate) use guarded::{
     RETRY_FOR, SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for,
     define_again_on_conflict, pause_before,
 };
+use guarded::{define_missing_database, use_database, use_database_as_server};
 use sign_in::{SigningIn, http_twin, open};
 
 /// A tenant's identity. Also the suffix of its database name.
@@ -560,13 +560,22 @@ pub(crate) async fn define_again_on_conflict_for(
     wait: Duration,
 ) -> Result<()> {
     again_on_conflict_for(wait, || async move {
-        conn.query(text.to_string())
-            .await
-            .and_then(|response| response.check())
-            .map(|_| ())
-            .map_err(AppError::from)
+        // The cause is what decides whether to try again.
+        every_statement_ran(conn.query(text.to_string()).await.map_err(AppError::from)?)
     })
     .await
+}
+
+/// What `check` says, with the cause: in a transaction that failed, every
+/// other statement answers with an error too, "was not executed", and `check`
+/// takes the first.
+pub(crate) fn every_statement_ran(mut response: surrealdb::IndexedResults) -> Result<()> {
+    let errors = response.take_errors();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(first_real_error(errors.into_iter().collect()))
+    }
 }
 
 impl Guarded<'_> {

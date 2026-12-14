@@ -589,13 +589,12 @@ async fn recompute(
     // worst case: if the new fold makes two rows collide on a unique index,
     // the workspace refuses to come up to date and says which two rows, rather
     // than carrying a duplicate nobody can see.
-    handle
+    let response = handle
         .conn()
         .query(row_statements.to_string())
         .await
-        .map_err(AppError::from)?
-        .check()
         .map_err(AppError::from)?;
+    crate::db::every_statement_ran(response)?;
     tracing::info!(
         module,
         database = handle.database(),

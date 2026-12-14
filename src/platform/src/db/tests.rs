@@ -496,3 +496,24 @@ async fn read_kept(db: &Db, tenant: &TenantId) -> String {
         .unwrap_or("")
         .to_string()
 }
+
+/// A database made by the first `USE` would be at SurrealDB 4's own level,
+/// where a module's next required field is refused over stored rows. Whichever
+/// way a database is first opened, it is at level 3.
+#[tokio::test]
+async fn every_database_is_made_at_compatibility_level_3() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let opened = db.tenant(&TenantId::parse("opened")?).await?;
+    let defined = TenantId::parse("defined")?;
+    db.define_database(&defined.database()).await?;
+    for handle in [opened, db.tenant(&defined).await?, db.platform().await?] {
+        let mut info = handle
+            .conn()
+            .query("INFO FOR DB")
+            .await
+            .map_err(AppError::from)?;
+        let level: Option<i64> = info.take((0, "compatibility")).map_err(AppError::from)?;
+        assert_eq!(level, Some(3), "{}", handle.database);
+    }
+    Ok(())
+}

@@ -10,6 +10,12 @@
 -- Each section starts with a line `-- @@ <key> <version>`: `identity` is the
 -- platform's tenant file, `<module>` a module's schema at its manifest's version,
 -- `<module>__extends` its additions to the others' tables.
+--
+-- One change since: SurrealDB 4 runs no closure written in a definition, and
+-- the rows this file is for were written on 3.x, which did. Five definitions
+-- here (`hazards`, `posting_profile_balances`, `mfg_order_copy_is_kept`,
+-- `choices`, `days`) say the same rule without one, so those rows can still be
+-- written.
 
 -- @@ identity 57
 DEFINE TABLE OVERWRITE app_user SCHEMAFULL;
@@ -3433,7 +3439,7 @@ DEFINE EVENT OVERWRITE stock_transfer_line_is_a_drafts ON TABLE stock_transfer_l
 DEFINE FIELD OVERWRITE cas ON stock_item TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{2,7}-[0-9]{2}-[0-9]$');
 DEFINE FIELD OVERWRITE hazards ON stock_item TYPE option<array<string>>
-    ASSERT $value = NONE OR array::all($value, |$h| string::matches($h, '^(H|EUH)[0-9]{3}[A-Za-z]{0,3}$'));
+    ASSERT $value = NONE OR array::len($value[WHERE !string::matches($this, '^(H|EUH)[0-9]{3}[A-Za-z]{0,3}$')]) = 0;
 DEFINE FIELD OVERWRITE storage ON stock_item TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 500;
 DEFINE FIELD OVERWRITE shelf_life_days ON stock_item TYPE option<int>
@@ -3701,14 +3707,14 @@ DEFINE FIELD OVERWRITE version ON posting_profile TYPE int DEFAULT 1;
 DEFINE EVENT OVERWRITE posting_profile_balances ON TABLE posting_profile
     WHEN $event != "DELETE"
     THEN {
-        LET $vat = |$line| IF $line.amount IN ['gross', 'owed', 'vat'] THEN 1 ELSE 0 END;
-        LET $other = |$line| IF $line.amount IN ['gross', 'owed', 'net', 'other'] THEN 1 ELSE 0 END;
-        LET $remainder = |$line| IF $line.amount IN ['gross', 'owed', 'net', 'remainder'] THEN 1 ELSE 0 END;
+        LET $vat = ['gross', 'owed', 'vat'];
+        LET $other = ['gross', 'owed', 'net', 'other'];
+        LET $remainder = ['gross', 'owed', 'net', 'remainder'];
         LET $debits = $after.lines[WHERE side = 'debit'];
         LET $credits = $after.lines[WHERE side = 'credit'];
-        IF math::sum(array::map($debits, $vat)) != math::sum(array::map($credits, $vat))
-            OR math::sum(array::map($debits, $other)) != math::sum(array::map($credits, $other))
-            OR math::sum(array::map($debits, $remainder)) != math::sum(array::map($credits, $remainder)) {
+        IF array::len($debits[WHERE amount IN $vat]) != array::len($credits[WHERE amount IN $vat])
+            OR array::len($debits[WHERE amount IN $other]) != array::len($credits[WHERE amount IN $other])
+            OR array::len($debits[WHERE amount IN $remainder]) != array::len($credits[WHERE amount IN $remainder]) {
             THROW '{"code":"accounting.profile_unbalanced","field":"lines"}'
         };
     };
@@ -5892,8 +5898,8 @@ DEFINE EVENT OVERWRITE mfg_order_a_move_is_one_of_its_ways ON TABLE mfg_order
 DEFINE EVENT OVERWRITE mfg_order_copy_is_kept ON TABLE mfg_order
     WHEN $event = "UPDATE" AND $before.state != 'draft'
          AND ($after.copied_parts != $before.copied_parts
-              OR array::map($after.copied_steps, |$s| [$s.name, $s.centre, $s.rate, $s.minutes])
-                 != array::map($before.copied_steps, |$s| [$s.name, $s.centre, $s.rate, $s.minutes]))
+              OR $after.copied_steps.*.{ name, centre, rate, minutes }
+                 != $before.copied_steps.*.{ name, centre, rate, minutes })
     THEN { THROW '{"code":"manufacturing.copy_kept","field":"state"}' };
 DEFINE EVENT OVERWRITE mfg_order_done_is_final ON TABLE mfg_order
     WHEN $event = "UPDATE" AND $before.state IN ['done', 'cancelled']
@@ -7268,7 +7274,7 @@ DEFINE FIELD OVERWRITE prompt ON question TYPE string
     ASSERT string::len($value) > 0 AND string::len($value) <= 2000;
 DEFINE FIELD OVERWRITE choices ON question TYPE array<string>
     ASSERT array::len($value) >= 2 AND array::len($value) <= 5
-        AND array::all($value, |$choice| string::len($choice) >= 1 AND string::len($choice) <= 200);
+        AND array::len($value[WHERE string::len($this) < 1 OR string::len($this) > 200]) = 0;
 DEFINE FIELD OVERWRITE correct ON question TYPE int
     ASSERT $value >= 0;
 DEFINE EVENT OVERWRITE question_correct_is_a_choice ON TABLE question
@@ -7804,7 +7810,7 @@ DEFINE FIELD OVERWRITE minutes ON appointment_type TYPE int ASSERT $value >= 5 A
 DEFINE FIELD OVERWRITE capacity ON appointment_type TYPE int ASSERT $value >= 1 AND $value <= 100;
 DEFINE FIELD OVERWRITE bookable ON appointment_type TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE days ON appointment_type TYPE array<int> DEFAULT [1, 2, 3, 4, 5]
-    ASSERT array::all($value, |$d| $d >= 1 AND $d <= 7);
+    ASSERT $value ALLINSIDE [1, 2, 3, 4, 5, 6, 7];
 DEFINE FIELD OVERWRITE opens ON appointment_type TYPE string
     ASSERT string::matches($value, '^[0-2][0-9]:[0-5][0-9]$');
 DEFINE FIELD OVERWRITE closes ON appointment_type TYPE string
