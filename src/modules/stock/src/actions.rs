@@ -32,7 +32,7 @@ pub use publishing::{SUBJECTS, definitions};
 
 pub(crate) use lots::{lot_by_code, product_named, receipt_variant, return_variant};
 pub(crate) use moving::move_stock_booked;
-pub(crate) use moving::{move_binds, moves_statement, prepared};
+pub(crate) use moving::{move_binds, moves_statement, prepared, return_moves_statement};
 pub(crate) use places::{add_location_in, location_by_code};
 
 /// What a lot is, right now: the published question, answered here for this

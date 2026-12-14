@@ -185,6 +185,10 @@ fn every_screen_answers_with_its_own_title() {
 /// have — answers the whole dictionary, never a missing word (spec 170).
 #[test]
 fn an_unknown_screen_falls_back_to_the_whole_dictionary() {
+    // The registry names each write that can be gated (spec 134) once per
+    // process, and the whole dictionary carries those names. Built first, so
+    // a test beside this one cannot add them between the two answers.
+    super::registry().expect("the registry");
     let whole = super::dictionary("tr").expect("the whole dictionary");
     assert_eq!(
         super::dictionary_for("tr", Some("yerly_plus.unknown")).expect("words"),

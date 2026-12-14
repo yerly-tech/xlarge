@@ -1398,3 +1398,298 @@ async fn the_payment_void_statement_refuses_another_company() -> Result<()> {
     );
     Ok(())
 }
+
+/// Issue a supplier return invoice (kind = 'return') on `ctx`'s clock, the
+/// way `purchase` writes and a person issues one.
+async fn issued_supplier_return(
+    ctx: &Ctx,
+    partner: &str,
+    qty: &str,
+    unit_price: &str,
+    code: &str,
+) -> Result<Invoice> {
+    let (id, written) = xlarge_module_invoice::published::return_to_supplier(
+        ctx,
+        xlarge_module_invoice::published::ReturnToSupplier {
+            partner: partner.into(),
+            currency: "TRY".into(),
+            refers_to_number: "SUP2026000000001".into(),
+            refers_to_date: "2026-07-15".into(),
+            note: Some("Damaged goods".into()),
+            lines: vec![xlarge_module_invoice::published::ReturnLine {
+                sku: "VISIT".into(),
+                description: "Returned stock".into(),
+                qty: d(qty),
+                unit: None,
+                unit_price: d(unit_price),
+                vat_code: "KDV20".into(),
+                vat_rate: d("20"),
+            }],
+        },
+    )
+    .await?;
+    ctx.handle()
+        .guarded(written.statement)
+        .bind(written.bind, written.values)
+        .bind("return_code", code.to_string())
+        .bind("xl_open", true)
+        .bind("xl_companies", Vec::<String>::new())
+        .run()
+        .await?;
+    let draft = invoices::get(ctx.handle(), &id).await?;
+    invoices::issue(
+        ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await
+}
+
+/// A return to a supplier (kind = 'return') settles supplier payables in the
+/// ledger; it is never a customer receivable, never aged, never payable by a
+/// customer and never open on the screen or in the database.
+#[tokio::test]
+async fn a_supplier_return_is_not_a_receivable_or_aged_or_payable() -> Result<()> {
+    let world = ready().await?;
+    let supplier = xlarge_module_partners::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Kuzey Kimya", "kind": "both" }))
+            .expect("a supplier"),
+    )
+    .await?
+    .id;
+    let then = on(&world, "2026-08-01T09:00:00Z").await?;
+    let back = issued_supplier_return(&then, &supplier, "1", "100", "TIA-2026-0001").await?;
+    let sale = issued(&then, &world.customer, 30, &[("1", "50", "KDV20")]).await?;
+
+    // Screen and database agree: the document's own gross is 120.00, while
+    // what a customer owes on it is nought.
+    assert_eq!(back.row.kind, "return");
+    assert_eq!(back.gross, d("120.00"));
+    assert_eq!(back.open, d("0.00"), "screen open amount");
+    assert_eq!(back.credit, d("0.00"), "screen credit");
+    assert!(
+        !back.payable,
+        "a supplier return is not payable by a customer"
+    );
+    assert_eq!(
+        database_open(&world.handle, &back.row.id).await?,
+        d("0.00"),
+        "database owed"
+    );
+
+    // Receivables (open, all, searched by supplier name or number, and bank's
+    // published open list) exclude the supplier return.
+    for show in [None, Some("all".into())] {
+        let listed = collections::receivables(&world.ctx, ReceivableFilter { show }, None).await?;
+        assert_eq!(listed.rows.len(), 1, "only the customer sale");
+        assert_eq!(listed.rows[0].id, sale.row.id);
+    }
+    let by_name = collections::receivables_page(
+        &world.ctx,
+        ReceivableFilter {
+            show: Some("all".into()),
+        },
+        xlarge_platform::page::Page {
+            query: Some("Kuzey".into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(by_name.rows.is_empty(), "searched by supplier name");
+    let number = back.row.number.clone().expect("a number");
+    let by_number = collections::receivables_page(
+        &world.ctx,
+        ReceivableFilter {
+            show: Some("all".into()),
+        },
+        xlarge_platform::page::Page {
+            query: Some(number),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(by_number.rows.is_empty(), "searched by return number");
+    let bank = xlarge_module_invoice::published::open_receivables(&world.ctx).await?;
+    assert_eq!(bank.len(), 1);
+    assert_eq!(bank[0].id, sale.row.id);
+
+    // Aging and customer credits exclude the supplier return.
+    let aged = collections::aging(&world.ctx).await?;
+    assert_eq!(aged.rows.len(), 1);
+    assert_eq!(aged.rows[0].customer_name, "Deniz Su");
+    assert!(collections::credits(&world.ctx).await?.rows.is_empty());
+
+    // Customer portal and pay link see nothing to collect from the supplier.
+    let portal =
+        xlarge_module_invoice::published::issued_for_customer(&world.handle, &supplier).await?;
+    assert!(
+        portal.is_empty(),
+        "a supplier return does not appear in the customer portal"
+    );
+    let to_pay =
+        xlarge_module_invoice::published::invoice_to_pay(&world.handle, &back.row.id).await?;
+    assert_eq!(to_pay.open, d("0.00"));
+
+    // Customer payments and customer returns against a supplier return are
+    // refused both by the actions and directly in the database.
+    let err = collections::record_payment(&world.ctx, paying(&back.row.id, "10", "2026-09-30"))
+        .await
+        .expect_err("payment on supplier return");
+    assert_eq!(err.code, "invoice.return_is_not_a_receivable");
+    let err = direct(
+        &world.handle,
+        "CREATE invoice_payment SET invoice = type::record('invoice', $id),
+             paid_on = '2026-09-30', amount = 10dec, method = 'transfer',
+             created_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+        &back.row.id,
+    )
+    .await
+    .expect_err("direct payment on supplier return");
+    assert_eq!(err.code, "invoice.return_is_not_a_receivable");
+
+    let err = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: back.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await
+    .expect_err("customer return on supplier return");
+    assert_eq!(err.code, "invoice.return_is_not_a_receivable");
+    let err = direct(
+        &world.handle,
+        "CREATE invoice_return SET invoice = type::record('invoice', $id),
+             partner = type::record('invoice', $id).partner,
+             kind = 'return_form', number = 'IAF-2026-0001',
+             document_on = '2026-09-30',
+             created_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+        &back.row.id,
+    )
+    .await
+    .expect_err("direct customer return on supplier return");
+    assert_eq!(err.code, "invoice.return_is_not_a_receivable");
+
+    // The ledger still posts the supplier return under its own supplier profile.
+    let posted =
+        xlarge_module_invoice::published::to_post(&world.handle, "Europe/Istanbul").await?;
+    let entry = posted
+        .iter()
+        .find(|entry| entry.document == format!("invoice:{}", back.row.id))
+        .expect("supplier return is posted");
+    assert_eq!(entry.profile, "return.supplier");
+    assert_eq!(
+        (entry.net, entry.vat, entry.gross),
+        (d("100.00"), d("20.00"), d("120.00"))
+    );
+    Ok(())
+}
+
+/// A supplier return past its due day raises neither the overdue alert nor its
+/// thirty-day escalation — including on a workspace whose alert rules were
+/// seeded before the rule query named the kind, because `owed` itself is zero.
+#[tokio::test]
+async fn a_supplier_return_raises_no_overdue_alert() -> Result<()> {
+    let world = ready().await?;
+    let supplier = xlarge_module_partners::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Kuzey Kimya", "kind": "supplier" }))
+            .expect("a supplier"),
+    )
+    .await?
+    .id;
+    let then = on(&world, "2026-08-01T09:00:00Z").await?;
+    let _back = issued_supplier_return(&then, &supplier, "1", "100", "TIA-2026-0001").await?;
+
+    let first = xlarge_platform::notify::evaluate(&world.ctx).await?;
+    assert_eq!(first.broken, 0, "every rule ran");
+    let count_alerts = async || -> Result<i64> {
+        let mut response = world
+            .handle
+            .conn()
+            .query(
+                "RETURN count(SELECT id FROM notification
+                  WHERE string::starts_with(code, 'invoice.alert.overdue'));",
+            )
+            .await
+            .map_err(AppError::from)?;
+        let n: Option<i64> = response.take(0).map_err(AppError::from)?;
+        Ok(n.unwrap_or(0))
+    };
+    assert_eq!(count_alerts().await?, 0, "no overdue alert for a return");
+
+    // Simulate an older workspace whose stored alert rules still ask only
+    // `state = 'issued'` and `owed > 0dec` without naming `kind`.
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE alert_rule:`invoice.overdue` SET query =
+                 'SELECT record::id(id) AS id, number, customer_name AS customer, due_on AS dueOn FROM invoice WHERE state = \\'issued\\' AND due_on < $today AND owed > 0dec';
+             UPDATE alert_rule:`invoice.overdue_escalated` SET query =
+                 'SELECT record::id(id) AS id, number, customer_name AS customer, due_on AS dueOn FROM invoice WHERE state = \\'issued\\' AND due_on < time::format(<datetime> ($today + \\'T00:00:00Z\\') - 30d, \\'%Y-%m-%d\\') AND owed > 0dec';",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let second = xlarge_platform::notify::evaluate(&world.ctx).await?;
+    assert_eq!(second.broken, 0, "legacy rules still run");
+    assert_eq!(
+        count_alerts().await?,
+        0,
+        "owed is zero, so older workspaces do not alert either"
+    );
+    Ok(())
+}
+
+/// Returning goods to a supplier is not a sale: it adds nothing to a
+/// salesperson's invoiced month, target attainment or commission.
+#[tokio::test]
+async fn a_supplier_return_earns_no_monthly_sales_or_commission() -> Result<()> {
+    let world = ready().await?;
+    let supplier = xlarge_module_partners::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Kuzey Kimya", "kind": "supplier" }))
+            .expect("a supplier"),
+    )
+    .await?
+    .id;
+    targets::set_target(
+        &world.ctx,
+        NewTarget {
+            person: "seller@example.com".into(),
+            month: "2026-09".into(),
+            amount: d("1000"),
+            commission_rate: Some(d("10")),
+        },
+    )
+    .await?;
+    let seller = acting(&world.db, &world.handle, "seller@example.com").await?;
+    let _back = issued_supplier_return(&seller, &supplier, "5", "100", "TIA-2026-0001").await?;
+    let _sale = issued(&seller, &world.customer, 30, &[("2", "100", "KDV20")]).await?;
+    // Owner issues ONLY a supplier return and no sales: must not appear at all.
+    let _owner_back =
+        issued_supplier_return(&world.ctx, &supplier, "3", "100", "TIA-2026-0002").await?;
+
+    let month = collections::invoiced_month(&world.ctx, Some("2026-09")).await?;
+    assert_eq!(
+        month.rows.len(),
+        1,
+        "owner with only a supplier return is absent"
+    );
+    let row = &month.rows[0];
+    assert_eq!(row.person, "seller@example.com");
+    assert_eq!(row.invoices, 1, "only the customer sale counts");
+    assert_eq!(row.invoiced, d("200.00"), "supplier return net is excluded");
+    assert_eq!(row.reached, Some(d("20.0")));
+    assert_eq!(row.commission, Some(d("20.00")));
+    Ok(())
+}

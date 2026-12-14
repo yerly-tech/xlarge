@@ -2,6 +2,7 @@
 
 use chrono::NaiveDate;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::test_support::deadline;
 
 use super::rules::ready;
 
@@ -94,7 +95,7 @@ async fn a_day_s_worth_answers_inside_a_deadline_at_scale() -> Result<()> {
     let day = NaiveDate::from_ymd_opt(2026, 9, 12).expect("a day");
     let read =
         tokio::spawn(async move { xlarge_module_stock::worth::on_day(&handle, day, "UTC").await });
-    let rows = tokio::time::timeout(std::time::Duration::from_millis(2_500), read)
+    let rows = tokio::time::timeout(deadline(2_500), read)
         .await
         .expect("a day's value must answer inside its deadline")
         .expect("the read task")?;

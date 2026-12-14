@@ -133,6 +133,17 @@ pub trait Product: Send + Sync + 'static {
     fn schema_texts(&self) -> Vec<&'static str> {
         Vec::new()
     }
+    /// Each module's key, build schema version and own schema file, beyond the
+    /// platform's own (`identity::SCHEMA`). Boot uses this to tell which tables
+    /// belong to a module whose stored schema version is newer than this build's,
+    /// so an older server never removes a newer guard from them. A product that
+    /// mounts modules gets this from `mount()` by default.
+    fn module_schemas(&self) -> Result<Vec<(String, u32, &'static str)>> {
+        let Some(mount) = self.mount() else {
+            return Ok(Vec::new());
+        };
+        mount.module_schemas()
+    }
     /// Bring this product's modules' tables in one workspace up to this
     /// build, after the platform's own, and say how many were applied.
     fn bring_up<'a>(&'a self, handle: &'a Handle) -> BoxFuture<'a, Result<usize>> {

@@ -86,6 +86,7 @@ async fn ask_for(
     object.insert("workspace".into(), json!(workspace));
     object.insert("terms".into(), json!(TERMS));
     object.insert("country".into(), json!("tr"));
+    object.entry("taxNumber").or_insert(json!("1234567890"));
     send(router, "POST", "/api/v1/sign-up/code", Some(asked)).await
 }
 
@@ -95,6 +96,7 @@ async fn sign_up(
     workspace: &str,
     kind: &str,
     language: &str,
+    tax: &str,
 ) -> (String, String) {
     let (status, sent) = send(
         router,
@@ -107,7 +109,7 @@ async fn sign_up(
             "workspace": workspace,
             "kind": kind,
             "language": language,
-            "country": "tr",
+            "country": "tr", "taxNumber": tax,
             "terms": TERMS,
         })),
     )
@@ -210,6 +212,7 @@ async fn a_price_sent_with_the_code_is_ignored() {
     let db = Db::in_memory().await.expect("a database");
     tenant::migrate(&db).await.expect("migrated");
     let sign_up = crate::sign_up::SignUp::new(TERMS.into(), "https://legal.test/xl/".into(), 10)
+        .with_mail_lookup(std::sync::Arc::new(|_| Box::pin(async { true })))
         .with_plans(true);
     let router = router(Api {
         db: db.clone(),
@@ -235,7 +238,7 @@ async fn a_price_sent_with_the_code_is_ignored() {
             "company": "Beta Kimya",
             "workspace": "no-price",
             "apps": ["sales", "pos"],
-            "country": "tr",
+            "country": "tr", "taxNumber": "1234567890",
             "terms": TERMS,
             "price": { "month": 1 },
             "currency": "EUR",
@@ -272,7 +275,7 @@ async fn a_price_sent_with_the_code_is_ignored() {
     assert_eq!(refused["code"], "action.bad_input", "{refused}");
     assert_eq!(sign_up.apps_waiting("noted@beta-kimya.com.tr"), None);
 
-    // Opening asks for the country. Germany is not a package (spec 186).
+    // A foreign registration still requires a tax number.
     let (status, refused) = send(
         &router,
         "POST",
@@ -287,8 +290,8 @@ async fn a_price_sent_with_the_code_is_ignored() {
     )
     .await;
     assert!(status >= 400, "{refused}");
-    assert_eq!(refused["code"], "country.unknown", "{refused}");
-    assert_eq!(refused["field"], "country", "{refused}");
+    assert_eq!(refused["code"], "sign_up.bad_tax", "{refused}");
+    assert_eq!(refused["field"], "taxNumber", "{refused}");
     assert_eq!(code_for("de@beta-kimya.com.tr"), None);
     assert!(tenant::get(&db, "german").await.is_err());
 }
@@ -313,6 +316,7 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
         demo: None,
         sign_up: Some(
             crate::sign_up::SignUp::new(TERMS.into(), "https://legal.test/xl/".into(), 10)
+                .with_mail_lookup(std::sync::Arc::new(|_| Box::pin(async { true })))
                 .with_plans(true),
         ),
         client_header: None,
@@ -347,7 +351,7 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
             "company": "Beta Kimya",
             "workspace": "too-many",
             "apps": too_many,
-            "country": "tr",
+            "country": "tr", "taxNumber": "1234567890",
             "terms": TERMS,
         })),
     )
@@ -366,7 +370,7 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
             "company": "Beta Kimya",
             "workspace": "no-app",
             "apps": too_many,
-            "country": "tr",
+            "country": "tr", "taxNumber": "1234567890",
             "terms": TERMS,
         })),
     )
@@ -383,7 +387,7 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
             "workspace": "not-enterprise",
             "kind": "retail",
             "apps": ["accreditation"],
-            "country": "tr",
+            "country": "tr", "taxNumber": "1234567890",
             "terms": TERMS,
         })),
     )
@@ -405,6 +409,7 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
         "beta-shop",
         "retail",
         "tr",
+        "0010000009",
     )
     .await;
     assert!(shop_host.contains("beta-shop"), "{shop_host}");
@@ -420,9 +425,49 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
     assert!(shop_live.contains("pos"), "{shop_live:?}");
     assert!(!shop_live.contains("payroll"), "{shop_live:?}");
     assert!(!shop_live.contains("crm"), "{shop_live:?}");
+    // The same business can still open a free workspace after seeing why.
+    for (email, number) in [
+        ("other@gmail.com", "001-000-0009"),
+        ("another@beta-kimya.com.tr", "10000000146"),
+    ] {
+        let (_, refusal) = ask_for(&router, email, "repeat", json!({"taxNumber": number})).await;
+        assert_eq!(refusal["code"], "sign_up.no_trial", "{refusal}");
+        assert_eq!(code_for(email), None);
+    }
+    let email = "other@gmail.com";
+    let (status, sent) = ask_for(
+        &router,
+        email,
+        "repeat",
+        json!({"taxNumber":"0010000009","acceptNoTrial":true}),
+    )
+    .await;
+    assert_eq!(status, 200, "{sent}");
+    let (status, made) = send(
+        &router,
+        "POST",
+        "/api/v1/sign-up",
+        Some(json!({"email":email,"code":code_for(email).expect("code")})),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    let repeat = plan::of(&db.platform().await.expect("platform"), "repeat")
+        .await
+        .expect("read")
+        .expect("plan");
+    assert_eq!(repeat.plan, "ucretsiz");
+    assert_eq!(repeat.trial_started, None);
     let _ = shop_session;
 
-    let (host, token) = sign_up(&router, "owner@cafe-desk.com.tr", "cafe-desk", "cafe", "en").await;
+    let (host, token) = sign_up(
+        &router,
+        "owner@cafe-desk.com.tr",
+        "cafe-desk",
+        "cafe",
+        "en",
+        "1234567890",
+    )
+    .await;
     let cafe = tenant::get(&db, "cafe_desk").await.expect("the cafe");
     assert_eq!(cafe.state().expect("a state"), State::Trial);
     let cafe_plan = plan::of(&db.platform().await.expect("platform"), "cafe_desk")
@@ -744,6 +789,7 @@ async fn the_list_rides_with_the_code_and_the_trial_opens_on_it() {
         .expect("published");
 
     let sign_up = crate::sign_up::SignUp::new(TERMS.into(), "https://legal.test/xl/".into(), 10)
+        .with_mail_lookup(std::sync::Arc::new(|_| Box::pin(async { true })))
         .with_plans(true);
     let router = router(Api {
         db: db.clone(),
@@ -962,26 +1008,26 @@ async fn the_list_rides_with_the_code_and_the_trial_opens_on_it() {
 
     let (status, sent) = ask_for(
         &router,
-        "empty@beta-kimya.com.tr",
+        "empty@gmail.com",
         "core-only",
-        json!({ "kind": "cafe", "apps": [], "language": "tr" }),
+        json!({ "taxNumber": "0010000009", "kind": "cafe", "apps": [], "language": "tr" }),
     )
     .await;
     assert_eq!(status, 200, "{sent}");
     assert_eq!(
-        sign_up.apps_waiting("empty@beta-kimya.com.tr").as_deref(),
+        sign_up.apps_waiting("empty@gmail.com").as_deref(),
         Some([].as_slice())
     );
-    let code = code_for("empty@beta-kimya.com.tr").expect("a code");
+    let code = code_for("empty@gmail.com").expect("a code");
     let (status, made) = send(
         &router,
         "POST",
         "/api/v1/sign-up",
-        Some(json!({ "email": "empty@beta-kimya.com.tr", "code": code })),
+        Some(json!({ "email": "empty@gmail.com", "code": code })),
     )
     .await;
     assert_eq!(status, 200, "{made}");
-    assert_eq!(sign_up.apps_waiting("empty@beta-kimya.com.tr"), None);
+    assert_eq!(sign_up.apps_waiting("empty@gmail.com"), None);
     let host = made["host"].as_str().expect("a host");
     let token = made["session"].as_str().expect("a session");
     let live = entitlement::live(&db, "core_only").await.expect("live");
@@ -1021,14 +1067,14 @@ async fn the_list_rides_with_the_code_and_the_trial_opens_on_it() {
 
     let (status, sent) = ask_for(
         &router,
-        "kind@beta-kimya.com.tr",
+        "kind@gmail.com",
         "kind-kept",
-        json!({ "kind": "cafe" }),
+        json!({ "kind": "cafe", "taxNumber": "10000000146" }),
     )
     .await;
     assert_eq!(status, 200, "{sent}");
     assert_eq!(
-        sign_up.apps_waiting("kind@beta-kimya.com.tr").as_deref(),
+        sign_up.apps_waiting("kind@gmail.com").as_deref(),
         Some(cafe.as_slice())
     );
 }

@@ -75,7 +75,7 @@ a year later.
 | 0035 | A workspace as a connector | Each workspace is its own OAuth authorization server and MCP resource at its own address. |
 | 0036 | The moving average in the books | Stock is worth its moving weighted average, written in each move's own transaction, and the books post that. |
 | 0037 | The owner switches the modules | The owner switches community modules on and off; the server keeps what a module depends on. |
-| 0038 | The hosted service's free modules and sign-up | The free list is a server setting checked at boot; a module not on it is paid. Amended 2026-12-11: on the hosted service `plans.md` supersedes it (the core plus one app free, each further app priced, a trial at sign-up); the free list stays for a server of one's own. |
+| 0038 | The hosted service's free modules and sign-up | The free list is a server setting checked at boot; a module not on it is paid. Amended 2026-12-11: on the hosted service `plans.md` supersedes it (the core plus one app free, each further app priced, a trial at sign-up); the free list stays for a server of one's own. Amended 2026-12-14: `XLARGE_PLANS` and the free list are never set together, hosted sign-up needs no free list, and the hosted stack's files are not in this repository. |
 | 0039 | The owner's own takeout | The owner downloads the same file a restore reads, kept outside the workspace for seven days. |
 | 0040 | A group of workspaces, and the one door across | Workspaces form a group by each owner's consent, and one door reads across it. |
 | 0041 | The dealer door | A `dealers` module and a `/dealer/v1/` door that Yerly's server calls; off until `XLARGE_DEALER_DOOR=on`. |

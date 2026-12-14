@@ -47,7 +47,7 @@ fn product_sources() -> Vec<PathBuf> {
                 ) {
                     stack.push(path);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(".rs") && name != "tests.rs" {
                 out.push(path);
             }
         }
@@ -246,13 +246,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the day (spec 178)",
     ),
     (
-        "modules/campaigns/src/sending.rs",
+        "modules/campaigns/src/sending/consent.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
     ),
     (
-        "modules/campaigns/src/sending.rs",
+        "modules/campaigns/src/sending/consent.rs",
         "where_clause",
         "assembled a few lines above from a `Vec<&str>` of this function's \
          own literals (`address CONTAINS $query` and the two cursor \
@@ -353,6 +353,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`series::taking(...)` for an expense voucher's or a return form's number: \
          the key is one of two constants `series_of` picks by kind, and the period \
          is `series::period_at`'s, the year of the day (spec 026)",
+    ),
+    (
+        "modules/invoice/src/invoices/drafts.rs",
+        "DRAFT_WRITTEN",
+        "a `const &str` of this file: a draft's CREATE, every value read from the \
+         bound `$invoice_draft`, shared with the return to a supplier (spec 025)",
     ),
     (
         "modules/invoice/src/invoices/figures.rs",
@@ -625,6 +631,20 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "take",
         "`series::taking(...)` for a material request's number, as for a purchase \
          order's (spec 019)",
+    ),
+    (
+        "modules/purchase/src/returns.rs",
+        "drafted",
+        "`published::return_to_supplier`'s statement, which is the invoice \
+         module's `return_written()`: this code's own words; every value is read \
+         from the bound `$invoice_draft` or a `LET` of this body (spec 025)",
+    ),
+    (
+        "modules/purchase/src/returns.rs",
+        "moves",
+        "`published::return_move`'s statement, which is stock's \
+         `actions::return_moves_statement()`: the literal statements of one move \
+         run per row of the bound `$moves`; every value is bound (spec 025)",
     ),
     (
         "modules/purchase/src/returns.rs",
@@ -1167,32 +1187,45 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          (spec 081); the workspace, the modules and the note are bound",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "body",
         "the re-application a restore runs: a constant around `Catalog::erase_one`, \
          which is built from the same checked declarations; each copy is bound as \
          `$copy` (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "day",
         "`day_of(..)`: a declared field's plain name, or that name inside \
          `time::format(…, '%Y-%m-%d')`; the cutoff day itself is bound (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "field",
         "a field the same declarations name, refused unless it is a plain word \
          the schema defines on that table (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "link",
         "a link field a `[[keeps]]` names, refused unless it is a plain word the \
          schema defines as a `record<…>` (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
+        "table",
+        "a table a module's `[[personal]]` or `[[keeps]]` names, read from the \
+         build's own manifests into the catalog, refused unless it is a plain \
+         word and a table that module's schema defines (spec 030)",
+    ),
+    (
+        "platform/src/erasure/work.rs",
+        "field",
+        "a field the same declarations name, refused unless it is a plain word \
+         the schema defines on that table (spec 030)",
+    ),
+    (
+        "platform/src/erasure/work.rs",
         "table",
         "a table a module's `[[personal]]` or `[[keeps]]` names, read from the \
          build's own manifests into the catalog, refused unless it is a plain \

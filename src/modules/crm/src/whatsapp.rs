@@ -265,6 +265,46 @@ pub async fn connection_in(handle: &Handle, company: &str) -> Result<Option<Conn
     }))
 }
 
+/// Every open connection this request may read, in company order. Empty,
+/// switched off, or a server with no sealing key: omitted.
+pub async fn connections(handle: &Handle) -> Result<Vec<Connection>> {
+    let (open, companies) = company::bound(handle);
+    let mut found = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT {SETTINGS_FIELDS} FROM crm_whatsapp
+             WHERE open = true AND {READ_IN_REF}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let mut rows: Vec<Row> = found.take(0).map_err(AppError::from)?;
+    rows.sort_by(|left, right| left.company_ref.cmp(&right.company_ref));
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(public_url) = row.public_url.filter(|url| !url.is_empty()) else {
+            continue;
+        };
+        let Some(phone_number_id) = row.phone_number_id.filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let Some(opened) = opened(handle, &row.company_ref).await? else {
+            continue;
+        };
+        out.push(Connection {
+            company: row.company_ref,
+            public_url,
+            phone_number_id,
+            token: opened.token,
+            app_secret: opened.app_secret,
+            verify_token: opened.verify_token,
+        });
+    }
+    Ok(out)
+}
+
 fn typed(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
