@@ -13,6 +13,7 @@ it is published.
 
 ### Added
 
+- A form can take its boxes from a read. `boxes = "/<read key>"` names what the screen read, one `{ name, label, input, example, checks }` per box; the client draws a `Field` for each and sends what it holds under the row `name`, so a formula names its typed inputs at run time instead of the surface writing one field for every input it might need. The catalog refuses a path no read of that screen fills.
 - Hosted sign-up accepts personal email, checks mail routing and requires a tax number. Each business gets one trial and can open further workspaces on the free plan.
 
 - `cargo install xlarge` is prepared: the installer's command is now the package `xlarge` and its library `xlarge-installer`, both ready for crates.io with no tests, fakes or test signing keys in them. The server's package is `xlarge-server`; its library keeps the name `xlarge`, so a build that depends on it writes `xlarge = { package = "xlarge-server", … }` and changes no code. Binaries and commands are the same.
