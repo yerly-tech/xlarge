@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 46
+schema_version = 47
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -202,6 +202,9 @@ quantities = [
   # Optimistic concurrency, not a quantity anybody counts.
   "stock_location.version",
   "stock_lot.version",
+  # The stocktake's row that every count and every close writes, so a line
+  # counted while the count closes is asked for or refused (ADR 0014).
+  "stock_count.version",
   # How much moved, signed. The ledger itself: every other figure in this module
   # is counted from these, which is why they are the only ones that could not be
   # derived from something else.

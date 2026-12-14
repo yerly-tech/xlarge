@@ -708,6 +708,105 @@ async fn a_line_counted_again_during_the_close_asks_for_what_it_says() -> Result
     Ok(())
 }
 
+/// A line first counted with a difference while the count closes: it must be
+/// asked for, or refused because the count closed, and never left in a closed
+/// count with `counted != book` and no request, where nobody could ask for it
+/// again.
+///
+/// The close and the count start together, and the count is held back by a
+/// step of a hundred microseconds across a range: whether the two transactions
+/// overlap is left to the runtime (ADR 0014), and the whole range must end
+/// with the line asked for or refused.
+// invariant 257
+// invariant 258
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_line_first_counted_during_the_close_is_asked_for_or_refused() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    let (mut asked, mut refused) = (0, 0);
+    let mut missed = Vec::new();
+    for step in 0..51u64 {
+        let delay = step * 100;
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: "STOCK".into(),
+            },
+        )
+        .await?;
+        counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")).await?;
+        let (closed, counted) = tokio::join!(counts::close_count(&keeper, &count.id), async {
+            tokio::time::sleep(std::time::Duration::from_micros(delay)).await;
+            counts::count_line(&keeper, counting(&count.id, "BASE", "STOCK", "7")).await
+        });
+        if counted.is_err() {
+            refused += 1;
+        }
+        let mut closed = closed;
+        if let Err(err) = &closed
+            && code_of(err.clone()) == "stock.stale"
+        {
+            closed = counts::close_count(&keeper, &count.id).await;
+        }
+        closed?;
+        let now = counts::count(&handle, &count.id).await?;
+        assert_eq!(now.state, "closed", "delay {delay}us");
+        let base = now
+            .lines
+            .iter()
+            .find(|line| line.sku == "BASE" && line.place == "STOCK")
+            .expect("the BASE line of the sheet");
+        match (base.counted, base.book, &base.request) {
+            (Some(counted), Some(book), None) if counted != book => {
+                missed.push((delay, counted, book));
+            }
+            (_, _, Some(_)) => asked += 1,
+            _ => {}
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "a closed stocktake held a difference nobody was asked for: {missed:?}; \
+         asked {asked}, refused {refused}"
+    );
+    Ok(())
+}
+
+/// Two people counting two different lines at the same moment: both counts
+/// land, and the only thing the shared stocktake row costs them is that one
+/// transaction is run again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn two_people_counting_two_lines_at_once_both_land() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    for round in 0..24 {
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: "STOCK".into(),
+            },
+        )
+        .await?;
+        let (acid, base) = tokio::join!(
+            counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")),
+            counts::count_line(&keeper, counting(&count.id, "BASE", "STOCK", "7"))
+        );
+        acid?;
+        base?;
+        let now = counts::count(&handle, &count.id).await?;
+        assert!(now.open, "round {round}");
+        let line = |sku: &str| {
+            now.lines
+                .iter()
+                .find(|line| line.sku == sku && line.place == "STOCK")
+                .unwrap_or_else(|| panic!("the {sku} line of the sheet"))
+        };
+        assert_eq!(line("ACID").counted, Some(d("12")), "round {round}");
+        assert_eq!(line("BASE").counted, Some(d("7")), "round {round}");
+        assert_eq!(line("ACID").book, Some(d("10")), "round {round}");
+        assert_eq!(line("BASE").book, Some(d("10")), "round {round}");
+    }
+    Ok(())
+}
+
 fn line(id: &str, sku: &str, qty: &str) -> transfers::NewTransferLine {
     transfers::NewTransferLine {
         id: id.into(),

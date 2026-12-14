@@ -1,3 +1,7 @@
+-- stock, schema version 47: a stocktake's version is the row a count and a
+-- close both write, so a line counted while the count closes is asked for or
+-- refused, never left in a closed count with nobody asked.
+--
 -- stock, schema version 46: what a supplier's bill asks beyond or below its
 -- receipts is added to the stock value (`stock_value_share`, below).
 --
@@ -690,6 +694,10 @@ DEFINE FIELD OVERWRITE closed_on ON stock_count TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE by ON stock_count TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON stock_count TYPE datetime DEFAULT time::now() READONLY;
+-- The counter every count and close writes: a line counted while the close
+-- runs meets the close on this row, so one of them is run again and the line
+-- is asked for or refused (ADR 0014).
+DEFINE FIELD OVERWRITE version ON stock_count TYPE int DEFAULT 1;
 -- Only a shelf is counted: the other places are the other side of a move, and
 -- their balance counts what has come from them, not what lies there
 -- (docs/invariants.md 254).
@@ -1665,7 +1673,8 @@ WHERE company = NONE;
 -- A stocktake written before the company field belongs to the company of the
 -- shelf it counts, as a new one does; closed and cancelled ones too, which
 -- the stock_count_closes_once event lets through for this one change.
-UPDATE stock_count SET company = location.warehouse.company ?? type::record('company', 'the')
+UPDATE stock_count SET company = location.warehouse.company ?? type::record('company', 'the'),
+    version = (version ?? 1) + 1
 WHERE company = NONE;
 -- A storage category from before `allow_new` takes a mix, which is what it
 -- already did. Left alone once somebody has named a rule.
