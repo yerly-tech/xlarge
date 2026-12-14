@@ -209,7 +209,7 @@ fn kind_of(words: &[String], ended: bool) -> Kind {
         words.get(1).map(String::as_str),
         ended,
     ) {
-        (Some("DEFINE"), Some("USER" | "ACCESS"), _) => Kind::Drop,
+        (Some("DEFINE"), Some("USER" | "ACCESS" | "DATABASE"), _) => Kind::Drop,
         (Some("DEFINE"), Some("INDEX"), _) => Kind::Index,
         (Some("DEFINE"), None, false) => Kind::Reading,
         (None, _, false) => Kind::Reading,

@@ -1045,6 +1045,10 @@ const REPLAYABLE: [&[&str]; 12] = [
 /// server's. Neither is the workspace's to carry, and a hash of a password
 /// belongs in nobody's downloads. The workspace it is restored into gets its
 /// own.
+///
+/// The line on the database itself goes too: SurrealDB 4 writes its
+/// compatibility level there, and the server sets that on every database it
+/// makes.
 pub fn without_users(text: &str) -> String {
     let code: Vec<char> = code_only(text).chars().collect();
     let original: Vec<char> = text.chars().collect();
@@ -1060,7 +1064,7 @@ pub fn without_users(text: &str) -> String {
         let drops = first_two.first().map(String::as_str) == Some("DEFINE")
             && matches!(
                 first_two.get(1).map(String::as_str),
-                Some("USER" | "ACCESS")
+                Some("USER" | "ACCESS" | "DATABASE")
             );
         if !drops {
             kept.extend(original[from..to].iter());
@@ -1299,6 +1303,18 @@ mod tests {
         assert!(single_read("select id from partner where email is none").is_ok());
         // Even a word that looks dangerous is fine as data.
         assert!(single_read("SELECT id FROM note WHERE text CONTAINS 'delete'").is_ok());
+    }
+
+    #[test]
+    fn a_takeout_leaves_the_line_on_its_own_database_behind() {
+        let exported = "OPTION IMPORT;\n\
+             DEFINE DATABASE OVERWRITE $session.db COMPATIBILITY 3;\n\
+             DEFINE TABLE partner SCHEMAFULL;\n";
+        let carried = without_users(exported);
+        assert!(!carried.contains("DATABASE"), "{carried}");
+        assert!(carried.contains("DEFINE TABLE partner"), "{carried}");
+        safe_to_replay(&carried).expect("a takeout without that line");
+        assert!(safe_to_replay(exported).is_err(), "put back by hand");
     }
 
     #[test]
