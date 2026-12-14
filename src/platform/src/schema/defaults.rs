@@ -29,7 +29,7 @@
 //! event that demands it, and a `READONLY` field is defined without the word
 //! for the length of the fill and with it again after (a crash between the two
 //! leaves the file unrecorded, so the next boot defines it whole). The table's
-//! other typed fields that nothing here writes are defined as `option<…>` for
+//! other new typed fields that nothing here writes are defined as `option<…>` for
 //! that length too, and until the file's recompute has run (`loosen`): an old
 //! row lacking one of them — a field the file backfills itself, above or below
 //! its `-- recompute` line, or one a module's code converts after its schema —
@@ -533,9 +533,17 @@ pub(crate) async fn before(
         .iter()
         .map(|field| (field.table.clone(), field.name()))
         .collect();
-    let loose = fields_of(definitions)
+    let new_required: Vec<_> = fields_of(definitions)
         .into_iter()
-        .filter(|field| touched.contains(field.table.as_str()))
+        .filter(|field| !field.optional && touched.contains(field.table.as_str()))
+        // A restore forgets the fill marks, but still has the fields. Keep
+        // their rules in force: on SurrealDB 4 a required field widened to
+        // option<T> cannot be narrowed back to T on a populated table.
+        .filter(|field| !shown[&field.table].defined.contains(&field.name()))
+        .collect();
+    define_for_backfill(handle, &new_required).await?;
+    let loose = new_required
+        .into_iter()
         .filter(|field| !filled.contains(&(field.table.clone(), field.name())))
         .filter(|field| field.loosened().is_some())
         .collect();
@@ -556,18 +564,29 @@ pub(crate) async fn loosen(handle: &Handle, fields: &[Defaulted]) -> Result<()> 
         .await
 }
 
-/// The fields `loosen` let go, as the file defines them.
-pub(crate) async fn tighten(handle: &Handle, fields: &[Defaulted]) -> Result<()> {
-    let whole: String = fields
-        .iter()
-        .filter(|field| field.loosened().is_some())
-        .map(|field| format!("{};", field.statement))
-        .collect();
-    if whole.is_empty() {
+/// SurrealDB 4 requires a migration even to declare a new required field
+/// before its backfill. Import only those definitions, in a separate query:
+/// the fill and recompute must run with assertions and events enabled.
+/// The file is still applied normally, including every existing field.
+async fn define_for_backfill(handle: &Handle, fields: &[Defaulted]) -> Result<()> {
+    if fields.is_empty() {
         return Ok(());
     }
-    crate::db::define_again_on_conflict_for(handle.conn(), &whole, crate::db::SCHEMA_RETRY_FOR)
-        .await
+    let whole: String = fields
+        .iter()
+        .map(|field| format!("{};", field.statement))
+        .collect();
+    crate::db::define_again_on_conflict_for(
+        handle.conn(),
+        &format!("OPTION IMPORT;\n{whole}"),
+        crate::db::SCHEMA_RETRY_FOR,
+    )
+    .await
+}
+
+/// The fields `loosen` let go, as the file defines them.
+pub(crate) async fn tighten(handle: &Handle, fields: &[Defaulted]) -> Result<()> {
+    define_for_backfill(handle, fields).await
 }
 
 /// Each table's fields and whether it has a row, in one round trip.

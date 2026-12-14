@@ -235,24 +235,22 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                            AND budget.action = 'block' AND budget.archived = false
                            AND budget.first_day <= $after.day AND budget.last_day >= $after.day) {
                 IF $hit.analytic != NONE
-                    AND !($hit.analytic IN array::map($line.analytic ?? [], |$p| $p.account)) {
+                    AND !($hit.analytic IN ($line.analytic ?? []).account) {
                     CONTINUE
                 };
                 LET $own = IF $hit.analytic = NONE THEN $line.debit - $line.credit
-                    ELSE math::sum(array::map(
-                        array::filter($line.analytic ?? [], |$p| <string> $hit.analytic = $p.account),
-                        |$p| $p.kurus)) / 100dec END;
+                    ELSE math::sum(($line.analytic ?? [])[WHERE account = <string> $hit.analytic].kurus)
+                         / 100dec END;
                 IF $own = 0dec { CONTINUE };
                 LET $flat = array::flatten((SELECT VALUE lines FROM journal_entry
                     WHERE day >= $hit.first_day AND day <= $hit.last_day
                       AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
-                LET $mine = array::filter($flat, |$l| $l.account = $line.account);
-                LET $before = IF $hit.analytic = NONE
-                    THEN (math::sum(array::map($mine, |$l| $l.debit)) ?? 0dec)
-                         - (math::sum(array::map($mine, |$l| $l.credit)) ?? 0dec)
-                    ELSE (math::sum(array::map(array::flatten(array::map($mine, |$l| $l.analytic ?? [])),
-                        |$p| IF <string> $hit.analytic = $p.account THEN $p.kurus ELSE 0 END)) ?? 0) / 100dec END;
-                LET $usage = $sign * ($before + $own);
+                LET $mine = $flat[WHERE account = $line.account];
+                LET $prior_usage = IF $hit.analytic = NONE
+                    THEN (math::sum($mine.debit) ?? 0dec) - (math::sum($mine.credit) ?? 0dec)
+                    ELSE (math::sum(array::flatten($mine.analytic)[WHERE account = <string> $hit.analytic].kurus)
+                         ?? 0) / 100dec END;
+                LET $usage = $sign * ($prior_usage + $own);
                 IF $usage > $hit.amount {
                     THROW '{"code":"accounting.budget_exceeded","field":"lines","params":{"budget":"'
                         + $hit.budget + '","amount":"' + <string> $hit.amount
@@ -413,14 +411,14 @@ DEFINE EVENT OVERWRITE posting_profile_balances ON TABLE posting_profile
         -- `owed` counts as `gross`: it is the gross less what was withheld.
         -- `withheld` counts as nothing, so its own line does not have to be
         -- matched by another. The amounts still have to add up when posted.
-        LET $vat = |$line| IF $line.amount IN ['gross', 'owed', 'vat'] THEN 1 ELSE 0 END;
-        LET $other = |$line| IF $line.amount IN ['gross', 'owed', 'net', 'other'] THEN 1 ELSE 0 END;
-        LET $remainder = |$line| IF $line.amount IN ['gross', 'owed', 'net', 'remainder'] THEN 1 ELSE 0 END;
+        LET $vat = ['gross', 'owed', 'vat'];
+        LET $other = ['gross', 'owed', 'net', 'other'];
+        LET $remainder = ['gross', 'owed', 'net', 'remainder'];
         LET $debits = $after.lines[WHERE side = 'debit'];
         LET $credits = $after.lines[WHERE side = 'credit'];
-        IF math::sum(array::map($debits, $vat)) != math::sum(array::map($credits, $vat))
-            OR math::sum(array::map($debits, $other)) != math::sum(array::map($credits, $other))
-            OR math::sum(array::map($debits, $remainder)) != math::sum(array::map($credits, $remainder)) {
+        IF array::len($debits[WHERE amount IN $vat]) != array::len($credits[WHERE amount IN $vat])
+            OR array::len($debits[WHERE amount IN $other]) != array::len($credits[WHERE amount IN $other])
+            OR array::len($debits[WHERE amount IN $remainder]) != array::len($credits[WHERE amount IN $remainder]) {
             THROW '{"code":"accounting.profile_unbalanced","field":"lines"}'
         };
     };

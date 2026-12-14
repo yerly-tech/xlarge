@@ -218,6 +218,23 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     Ok(applied)
 }
 
+/// A takeout's OPTION IMPORT skips field assertions. Check every account
+/// against this build's rules before activation, rolling back even a successful
+/// update so the accounts keep their original updated_at.
+pub async fn check_restored_users(handle: &Handle) -> Result<()> {
+    let checked = handle
+        .conn()
+        .query("BEGIN; UPDATE app_user RETURN NONE; CANCEL;")
+        .await?
+        .check();
+    match checked {
+        // SurrealDB reports the successful statement as cancelled by CANCEL.
+        Err(err) if err.query_details() == Some(&surrealdb::types::QueryError::Cancelled) => Ok(()),
+        Err(err) => Err(err.into()),
+        Ok(_) => Ok(()),
+    }
+}
+
 /// Invite someone. Safe to run twice: an e-mail already here is returned as it
 /// is, so seeding a tenant's first owner is not a one-shot command.
 pub async fn create_user(handle: &Handle, input: NewUser) -> Result<User> {

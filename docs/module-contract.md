@@ -681,8 +681,11 @@ rows did not have. So the schema step fills them (`xlarge_platform::schema`,
 its `defaults`). Before a file is sent it notes each field with a `DEFAULT`
 that old rows of an existing table lack — a field new to the table, or one
 whose type refuses `NONE` — and once the definitions are in it gives those
-rows the default, once. It moves `version` where the table's event demands
-it, lifts `READONLY` and lets the table's other typed fields be `NONE` for
+rows the default, once. On SurrealDB 4 the platform imports the new required
+field definitions separately on populated tables that need a backfill.
+Existing fields keep their types. The fill runs with field assertions and
+events enabled. It moves `version` where the table's event demands it,
+lifts `READONLY` and lets the table's other new typed fields be `NONE` for
 the length of the fill, and leaves a row its own guard refuses as it was,
 logging the count and the code. A field already defined as `option<…>` is not
 touched: its `NONE` may be somebody's choice. The decisions are kept in

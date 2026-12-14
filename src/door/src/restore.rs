@@ -410,6 +410,7 @@ where
         // Then whatever the build does not define on its own tables: fields
         // and indexes the takeout added, which hold code as well as rows.
         remove_what_this_build_does_not_define(product, &handle, Moment::Restore).await?;
+        identity::check_restored_users(&handle).await?;
         // Every erasure made in the workspace this was taken from after it
         // was taken, put back while nobody can sign in (spec 030): a takeout
         // is not a way to bring back somebody who asked to be forgotten.
