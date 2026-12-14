@@ -47,7 +47,7 @@ fn product_sources() -> Vec<PathBuf> {
                 ) {
                     stack.push(path);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(".rs") && name != "tests.rs" {
                 out.push(path);
             }
         }

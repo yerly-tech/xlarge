@@ -51,6 +51,16 @@ pub async fn issued_for_customer(handle: &Handle, partner: &str) -> Result<Vec<I
     crate::invoices::for_customer(handle, partner).await
 }
 
+/// Whether `partner` already has an issued sale invoice for `sales_order`,
+/// looked up directly by order however many invoices came after it.
+pub async fn has_issued_for_order(
+    handle: &Handle,
+    partner: &str,
+    sales_order: &str,
+) -> Result<bool> {
+    crate::invoices::has_issued_for_order(handle, partner, sales_order).await
+}
+
 /// Goods going back to the supplier they were bought from (spec 025).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReturnToSupplier {

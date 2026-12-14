@@ -297,9 +297,9 @@ mod tests {
         );
         let header = SCHEMA.lines().next().expect("a schema header");
         assert!(
-            header.contains("schema version 29"),
-            "schema header is {header}; module.toml says 29"
+            header.contains("schema version 30"),
+            "schema header is {header}; module.toml says 30"
         );
-        assert_eq!(manifest().expect("module.toml").schema_version, 29);
+        assert_eq!(manifest().expect("module.toml").schema_version, 30);
     }
 }
