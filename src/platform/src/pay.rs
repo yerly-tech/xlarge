@@ -681,13 +681,13 @@ fn period_months(period: &str) -> Result<u32> {
     }
 }
 
-fn period_amount(quote: &crate::prices::Quote, period: &str) -> Result<i64> {
+fn period_amount(priced: &crate::prices::Quote, period: &str) -> Result<i64> {
     let tenths = match period {
         "quarter" => crate::prices::QUARTER_TENTHS,
         "year" => crate::prices::YEAR_TENTHS,
         _ => return Err(AppError::new("price.bad_period")),
     };
-    Ok(quote.prepaid(tenths))
+    Ok(priced.prepaid(tenths))
 }
 
 fn new_reference() -> String {
@@ -946,6 +946,6 @@ async fn transfer_of(platform: &Handle, reference: &str) -> Result<Option<Transf
 }
 
 /// The prepaid amount for this period, from the monthly figure.
-pub fn transfer_amount(quote: &crate::prices::Quote, period: &str) -> Result<i64> {
-    period_amount(quote, period)
+pub fn transfer_amount(priced: &crate::prices::Quote, period: &str) -> Result<i64> {
+    period_amount(priced, period)
 }

@@ -13,6 +13,8 @@ it is published.
 
 ### Added
 
+- A public site can open a private demo directly through `/start`, with a chosen kind, sample language and extra apps or modules. The demo server prepares up to four workspaces in advance. Each visitor gets the full ten minutes from handoff, or an hour with the e-mail code.
+- Hosted sign-up accepts personal email, checks mail routing and requires a tax number. Each business gets one trial and can open further workspaces on the free plan.
 - Hosted Laboratory Standard and Pro bundles replace the single laboratory offer. Existing subscribers move to Pro at their saved rate.
 
 - `cargo install xlarge` is prepared: the installer's command is now the package `xlarge` and its library `xlarge-installer`, both ready for crates.io with no tests, fakes or test signing keys in them. The server's package is `xlarge-server`; its library keeps the name `xlarge`, so a build that depends on it writes `xlarge = { package = "xlarge-server", … }` and changes no code. Binaries and commands are the same.
@@ -123,6 +125,10 @@ it is published.
 
 ### Fixed
 
+- A supplier return in another currency takes off the stock account what its goods took off the stock. Account 153 was credited the return invoice's net at the rate of its own day, so goods bought at one rate and sent back at another left 153 above or below what stock is worth for good. The ledger now credits 153 the return's own cost and posts the gap between the two rates in the same entry, a gain on 646 or a loss on 656; 320 is still debited what the return invoice says, and a return in the workspace's own currency posts as before. A workspace that already has the profile gains the two lines at the next start and keeps the accounts its owner named (accounting schema 34). A return already posted stays as it was written: where its rate had moved, 153 needs a correcting entry by hand.
+- A bill between two companies of one workspace is no longer posted with the whole VAT owed to the supplier when its invoice withheld part of it. The bill's lines now keep the invoice line's withholding code and fraction, the bill shows the VAT withheld, and `purchase.post_intercompany` refuses it with `purchase.intercompany_withholding` and tells the books nothing, until the withheld part has an account. The invoice itself is issued as before, and a bill without withholding posts as before. A draft bill written before this keeps no withholding (purchase schema 26).
+- An owner's takeout is finished and removed only by the server that still holds its lease: one whose lease ran out no longer deletes the file another server made or marks that row failed. A takeout made ready before its bell and mail were sent is told at the next round, not only by the round that made it.
+- A dropship order and a subcontracting service order are billed once, also when two people enter the supplier's invoice at the same moment under different numbers. Both bills used to be kept, so the supplier was owed twice and the VAT and a dropship's cost were posted twice: only a read before the write looked for an earlier bill, where an order with receipts is held by a unique index on each receipt. Such a bill now carries its order in `once_per_order`, unique in the database, and the second person is told that somebody billed it a moment ago (purchase schema 27).
 - A dealer's credit hold is released as soon as its sales order has an issued invoice, however many newer invoices for that dealer came after it. Releasing holds used to scan the customer's last 200 issued invoices through `issued_for_customer`, so an order invoiced before 200 later invoices kept its credit held forever; `dealers` now asks `invoice::published::has_issued_for_order`, which looks up the order directly on the new `invoice_sales_order` index (invoice schema 30).
 - The upgrade that gives old customer portal links a company is finished at the next start when it failed half way. The schema was recorded as applied before that pass ran, so after a failure an old link could stay with no company, where nobody could see or withdraw it, or a session opened before the upgrade stayed open. Every start now looks for a link with no company, ends the open portal sessions first and then places the links; once every link has a company, a start signs nobody out. A link that was opened between a failed upgrade and this version already took the first company and is not moved.
 - One subscription whose order cannot be written, because its VAT rate was put away for example, no longer stops the ones after it. The hourly job skips it and goes on; its answer and its entry in the audit chain name the orders written and each failed subscription with its code, where a failed run used to leave the orders it had already written unnamed. A run with nothing due leaves no entry. A person who runs it renews only the companies they are in, and the answer names nothing of another company.
@@ -285,6 +291,14 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- A return to a supplier is priced at the supplier's invoice it names. Where
+  the paper had asked another price or VAT than the order, the return invoice
+  and what came off the open amount were still at the order's prices: goods
+  ordered at 100 and billed at 110 left 10 open after all of them went back,
+  and a payment of it was taken. A supplier's invoice now keeps what it would
+  have asked at the order's prices, and a return takes its share of what the
+  paper asked, net and VAT (purchase schema 25). An invoice entered before this
+  version reads as before.
 - A return to a supplier happens whole or not at all. Its number, stock's
   move, the return invoice and the return itself are one transaction. They
   were written one after another, so a return whose invoice was refused (the
