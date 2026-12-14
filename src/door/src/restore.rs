@@ -10,7 +10,7 @@
 //! somebody's personal data — it says through `Product`, whose defaults are
 //! a product with no modules of its own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use xlarge_platform::audit;
 use xlarge_platform::db::{Db, Handle};
@@ -243,6 +243,70 @@ async fn strip_the_code_a_takeout_carried(handle: &Handle) -> Result<Vec<String>
     Ok(carried)
 }
 
+/// Table names defined by one schema file.
+fn tables_in(text: &str) -> Vec<String> {
+    use xlarge_platform::scan::{Token, surql_tokens};
+    let word = |token: Option<&Token>, w: &str| matches!(token, Some(Token::Ident(found)) if found.eq_ignore_ascii_case(w));
+    let tokens = surql_tokens(text);
+    let mut out = Vec::new();
+    for at in 0..tokens.len() {
+        if !word(tokens.get(at), "DEFINE") || !word(tokens.get(at + 1), "TABLE") {
+            continue;
+        }
+        let mut name = at + 2;
+        while ["OVERWRITE", "IF", "NOT", "EXISTS"]
+            .iter()
+            .any(|w| word(tokens.get(name), w))
+        {
+            name += 1;
+        }
+        if let Some(Token::Ident(table)) = tokens.get(name) {
+            out.push(table.clone());
+        }
+    }
+    out
+}
+
+/// Modules (and `"identity"` for the platform) whose stored schema version in
+/// this workspace is higher than this build's, mapped to `(stored, build)`.
+async fn newer_than_this_build(
+    handle: &Handle,
+    info: &serde_json::Value,
+    build_versions: &BTreeMap<String, u32>,
+) -> Result<BTreeMap<String, (u64, u32)>> {
+    if !keys_of(&info["tables"])
+        .iter()
+        .any(|table| table == schema::VERSION_TABLE)
+    {
+        return Ok(BTreeMap::new());
+    }
+    let rows: Vec<serde_json::Value> = handle
+        .conn()
+        .query(format!(
+            "SELECT module, version FROM {}",
+            schema::VERSION_TABLE
+        ))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let mut newer = BTreeMap::new();
+    for row in rows {
+        let Some(module) = row["module"].as_str() else {
+            continue;
+        };
+        let Some(stored) = row["version"].as_u64() else {
+            continue;
+        };
+        if let Some(&build) = build_versions.get(module)
+            && stored > u64::from(build)
+        {
+            newer.insert(module.to_string(), (stored, build));
+        }
+    }
+    Ok(newer)
+}
+
 /// Remove what the workspace carries and this build does not define.
 ///
 /// Only on this build's own tables: a table the build does not define belongs
@@ -250,9 +314,12 @@ async fn strip_the_code_a_takeout_carried(handle: &Handle) -> Result<Vec<String>
 /// build's to judge. At boot, only events named for their table or for a
 /// module this build carries — an event another edition added to one of this
 /// build's tables is named for a module this build has never heard of, and is
-/// left for that build. After a restore, every stranger goes: the strip before
-/// it removed every event, and a field or index the build does not define is
-/// what a takeout adds.
+/// left for that build. Also at boot, anything belonging to a module (or to
+/// the platform, `"identity"`) whose stored schema version is newer than this
+/// build's is left alone, so rolling back to an older server never drops a
+/// newer guard. After a restore, every stranger goes: the strip before it
+/// removed `_schema_version` and every event, function and parameter, and a
+/// field or index the build does not define is what a takeout adds.
 ///
 /// Names come out of the database and go into a `REMOVE` statement, so each is
 /// checked by `plain` first, and a workspace carrying anything else is refused
@@ -264,8 +331,39 @@ pub async fn remove_what_this_build_does_not_define(
     moment: Moment,
 ) -> Result<usize> {
     let defined = defined_by_this_build(product);
-    let keys: Vec<String> = product.manifests()?.into_iter().map(|m| m.key).collect();
+    let manifests = product.manifests()?;
+    let keys: Vec<String> = manifests.iter().map(|m| m.key.clone()).collect();
     let info = described(handle, "INFO FOR DB".into()).await?;
+    let mut table_owner = BTreeMap::<String, String>::new();
+    let mut newer = BTreeMap::<String, (u64, u32)>::new();
+    if moment == Moment::Boot {
+        let mut build_versions = BTreeMap::new();
+        build_versions.insert("identity".to_string(), identity::SCHEMA_VERSION);
+        for manifest in &manifests {
+            build_versions.insert(manifest.key.clone(), manifest.schema_version);
+        }
+        for table in tables_in(identity::SCHEMA) {
+            table_owner.insert(table, "identity".to_string());
+        }
+        for (key, version, text) in product.module_schemas()? {
+            build_versions.insert(key.clone(), version);
+            for table in tables_in(text) {
+                table_owner.insert(table, key.clone());
+            }
+        }
+        newer = newer_than_this_build(handle, &info, &build_versions).await?;
+        for (module, (stored, build)) in &newer {
+            tracing::warn!(
+                module = %module,
+                stored,
+                build,
+                database = handle.database(),
+                "stored schema version is newer than this build; leaving its definitions alone"
+            );
+        }
+    }
+    let platform_is_newer = newer.contains_key("identity");
+    let any_module_is_newer = newer.keys().any(|k| k != "identity");
     let mut removals = Vec::new();
     for function in keys_of(&info["functions"]) {
         let name = function
@@ -275,6 +373,14 @@ pub async fn remove_what_this_build_does_not_define(
         if !plain(&name) {
             return Err(not_ours());
         }
+        if moment == Moment::Boot
+            && (platform_is_newer
+                || newer.keys().any(|key| {
+                    name.starts_with(&format!("{key}_")) || name.starts_with(&format!("{key}::"))
+                }))
+        {
+            continue;
+        }
         if !defined.contains(&("function", name.clone())) {
             removals.push(format!("REMOVE FUNCTION fn::{name};"));
         }
@@ -283,6 +389,11 @@ pub async fn remove_what_this_build_does_not_define(
         let name = param.trim_start_matches('$').to_string();
         if !plain(&name) {
             return Err(not_ours());
+        }
+        if moment == Moment::Boot
+            && (platform_is_newer || newer.keys().any(|key| name.starts_with(&format!("{key}_"))))
+        {
+            continue;
         }
         if !defined.contains(&("param", name.clone())) {
             removals.push(format!("REMOVE PARAM ${name};"));
@@ -295,10 +406,31 @@ pub async fn remove_what_this_build_does_not_define(
         if !defined.contains(&("table", table.clone())) {
             continue;
         }
+        if moment == Moment::Boot {
+            let owned_by_newer = match table_owner.get(&table) {
+                Some(owner) => newer.contains_key(owner),
+                // A product that does not implement `module_schemas` still
+                // names its modules in `manifests()`. When any module is
+                // newer, leave unattributed module tables alone so a newer
+                // guard on a table whose name does not carry the module key
+                // is never dropped.
+                None => any_module_is_newer,
+            };
+            if owned_by_newer {
+                continue;
+            }
+        }
         let about = described(handle, format!("INFO FOR TABLE {table}")).await?;
         for event in keys_of(&about["events"]) {
             if !plain(&event) {
                 return Err(not_ours());
+            }
+            if moment == Moment::Boot
+                && newer
+                    .keys()
+                    .any(|key| event.starts_with(&format!("{key}_")))
+            {
+                continue;
             }
             let answerable = moment == Moment::Restore
                 || event.starts_with(&table)

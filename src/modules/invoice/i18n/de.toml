@@ -292,6 +292,7 @@
 "invoice.return_from_the_purchase" = "Eine Rücksenderechnung stammt aus dem Einkauf: Lieferant, Währung und Positionen werden nicht von Hand geändert."
 "invoice.return_names_an_invoice" = "Eine Rücksendung nennt die Lieferantenrechnung, die sie rückgängig macht: Nummer und Datum."
 "invoice.not_a_supplier" = "Eine Rücksenderechnung geht an einen Lieferanten."
+"invoice.return_is_not_a_receivable" = "Eine Rücksendung an einen Lieferanten ist keine Kundenforderung."
 # Wofür das Modul da ist, auf dem Modul-Bildschirm des Inhabers (Spec 081).
 "invoice.module_name" = "Rechnungen"
 "invoice.module_about" = "Ausgangsrechnungen mit Nummern, E-Rechnungsdateien und Zahlungen."

@@ -90,7 +90,9 @@ What the laboratory buys, and what people ask for (spec 019).
   came to and the VAT, the receipts at the order's prices and VAT rates when
   left empty. One supplier's number is entered once however it is typed, and
   one receipt is billed once; both are unique indexes, raced by eight writers
-  over two servers in `just rehearse supplier-invoice`. In the same
+  over two servers in `just rehearse supplier-invoice`. A dropship and a
+  subcontracting service have no receipt, so their bill carries the order in
+  `once_per_order`, unique too: such an order is billed once. In the same
   transaction the books are told its VAT (`supplier.vat`, 191 against 320)
   and what it asks beyond or below what the goods were received at
   (`supplier.dearer` or `supplier.cheaper`, against 153). Kept as entered.
@@ -101,6 +103,10 @@ What the laboratory buys, and what people ask for (spec 019).
   in the invoice's currency and how the money left. What is open is worked
   out, never stored: what the invoice asks, minus payments that still count,
   minus the gross of returns that name that invoice, and never below nought.
+  A return comes off at the invoice's own prices: the invoice keeps what it
+  would have asked at the order's (`at_price`, `at_rates`), and the order
+  line's price and VAT move by the difference. One entered before version 25
+  kept neither, and a return comes off it at the order's prices.
   More than that is refused. A mistake is voided with a reason by a manager
   or the owner; the row stays and is never edited or deleted. The same
   transaction tells the books (`supplier.payment.cash`, `.transfer`, `.card`,
@@ -118,6 +124,13 @@ What the laboratory buys, and what people ask for (spec 019).
   commit together: net to 153, input VAT to 191 and gross to 320, all rounded
   half up to the workspace currency's whole minor units. Posting again adds
   nothing, and the maximum payment stays the open amount.
+- **Intercompany bills** (`intercompany_bill`, spec 189): the draft the other
+  company gets when one company of the workspace invoices it. Its lines copy
+  the invoice's, with the withholding code and fraction, and the bill shows
+  the VAT withheld. Posting it writes the supplier invoice's books events in
+  the bill's company. A bill that withholds VAT is refused
+  (`purchase.intercompany_withholding`) and stays a draft, because the
+  withheld part has no account yet.
 - **Accrued-order preview** (spec 203, round 1): the selected approved orders
   read receipts, supplier-bill links and returns only through the chosen cutoff.
   The order's discounted price and the rate at that cutoff go to accounting's
@@ -161,7 +174,11 @@ the store's next step, and the order written from it).
   or all of one receipt sent back, never more than that receipt still has,
   with a reason and the supplier's own invoice number and day. Stock leaves
   that receipt's batch at the cost it came in at, prorated. The return writes
-  an IADE invoice to the supplier, to be issued from the invoice's own screen.
+  an IADE invoice to the supplier, to be issued from the invoice's own screen,
+  at the prices and VAT of the supplier's invoice it names when that is entered
+  here, and at the order's otherwise.
+  The number, the stock move, the invoice and the return are one transaction:
+  a return refused anywhere leaves none of them.
 - Requests for quotation, the line-by-line comparison and reading them
   through the API are the request section above (`purchase.rfqs`). The
   supplier scorecard is the scoring paragraph above (`purchase.scorecard`).

@@ -17,6 +17,10 @@ agenda, a schedule, a ticket window or a "live now" page pins the instant
 with `Db::with_clock(Clock::fixed(...))`, and the module decides from
 `handle.now()` or `ctx.now()`, so the test passes on any day.
 
+On a slow machine, set `XLARGE_DEADLINE_FACTOR` to a positive integer to
+multiply test deadlines (default 1, CI's Rust job uses 4). Invalid values
+panic, and the factor leaves product timeouts and hang guards unchanged.
+
 ## Browser walks
 
 What the November 2026 run of `just e2e` taught, kept so the next red walk is

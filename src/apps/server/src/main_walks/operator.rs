@@ -238,6 +238,7 @@ async fn a_server_waits_for_a_workspace_that_has_not_been_made_yet() -> Result<(
                         timezone: "Europe/Istanbul".into(),
                         base_currency: "TRY".into(),
                         country: None,
+                        demo_pending: None,
                         version: 1,
                     })
                 } else {

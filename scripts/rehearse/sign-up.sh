@@ -31,7 +31,7 @@ FREE="partners,products,uom,tax,currency,sales,stock,purchase,invoice,documents,
 # reading each caller from the header a proxy on this machine writes.
 serve_hosted() {
   local port=$1
-  "$BIN" --db "$DB" serve --domain xl.test --port "$port" --free-modules "$FREE" \
+  XLARGE_WALK_MAIL_DNS=1 "$BIN" --db "$DB" serve --domain xl.test --port "$port" --free-modules "$FREE" \
     --sign-up-terms 2026-10-12 --legal https://legal.test/xl --sign-ups-per-day 1000 \
     --client-address-header X-Forwarded-For --trusted-proxy 127.0.0.1 \
     >"$WORK/serve-$port.log" 2>&1 &
@@ -68,7 +68,7 @@ for round in $(seq 1 "$ROUNDS"); do
   for n in 1 2 3 4 5 6 7 8; do
     port=$((18461 + n % 2))
     status=$(post "$port" /api/v1/sign-up/code "$n" "10.$round.0.$n" \
-      "{\"email\":\"person$n@$domain\",\"company\":\"Round $round\",\"workspace\":\"r$round-w$n\",\"terms\":\"2026-10-12\"}")
+      "{\"email\":\"person$n@$domain\",\"country\":\"tr\",\"taxNumber\":\"1234567890\",\"company\":\"Round $round\",\"workspace\":\"r$round-w$n\",\"terms\":\"2026-10-12\"}")
     [ "$status" = 200 ] || fail "round $round, person $n was refused a code: $status $(cat "$WORK/last-$n")"
     code=$(perl -pe 's/\e\[[0-9;]*m//g' "$WORK/serve-$port.log" | grep -a 'sign-up' |
       grep -o 'code="\{0,1\}[0-9]\{6\}' | tail -1 | grep -o '[0-9]\{6\}$')

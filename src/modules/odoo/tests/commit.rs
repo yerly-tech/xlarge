@@ -10,6 +10,7 @@ use xlarge_platform::files::{self, NewAttachment, Retention, Store};
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
+use xlarge_platform::test_support::deadline;
 
 const RENAMED: &str = "\
 External ID,Name,Tax ID,Email,Phone,Street,City,Customer,Supplier,Related Company/External ID
@@ -520,13 +521,12 @@ async fn a_commit_cut_off_part_way_reports_what_it_had_made() -> Result<()> {
     );
 
     let mut commit = Box::pin(world.registry.call(&owner, "odoo.commit", body));
+    let slice = deadline(5);
     let waited = std::time::Instant::now();
     // Two partners linked: the first one has settled, whatever the second is doing.
     while linked_partners(&world.handle).await?.len() < 2 {
         assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(5), &mut commit)
-                .await
-                .is_err(),
+            tokio::time::timeout(slice, &mut commit).await.is_err(),
             "the commit ended before it was cut off"
         );
         assert!(

@@ -18,6 +18,9 @@ fn asked(n: usize, domain: &str) -> Asked {
         tenant: format!("beta_{n}"),
         email: format!("person{n}@{domain}"),
         domain: domain.into(),
+        tax_number: "1234567890".into(),
+        plans: false,
+        free_mail: false,
         terms: "2026-10-12".into(),
     }
 }
@@ -32,7 +35,7 @@ async fn a_sign_up_is_refused_past_its_address_its_domain_and_its_day() -> Resul
         per_day: 4,
         per_domain: 3,
     };
-    let code = |result: Result<()>| result.expect_err("refused").code;
+    let code = |result: Result<bool>| result.expect_err("refused").code;
 
     sign_up::reserve(&db, &asked(1, "beta.com.tr"), limits).await?;
     // The same address, whatever its case, for another name.
@@ -152,6 +155,10 @@ async fn race(with_the_turn: bool) -> Result<usize> {
                     .bind("now", now)
                     .bind("per_day", 100)
                     .bind("per_domain", 3)
+                    .bind("free_mail", false)
+                    .bind("plans", false)
+                    .bind("tax_number", "1234567890")
+                    .bind("tax_key", "test")
                     .run()
                     .await;
             }));
@@ -164,4 +171,70 @@ async fn race(with_the_turn: bool) -> Result<usize> {
         }
     }
     Ok(broken)
+}
+
+#[tokio::test]
+async fn only_a_granted_trial_counts_and_shared_domains_have_no_cap() -> Result<()> {
+    let db = Db::in_memory().await?;
+    tenant::migrate(&db).await?;
+    let limits = Limits {
+        per_day: 20,
+        per_domain: 3,
+    };
+    let business = |n, domain: &str, tax: &str| Asked {
+        plans: true,
+        free_mail: domain == "gmail.com",
+        tax_number: tax.into(),
+        ..asked(n, domain)
+    };
+    let first = business(1, "firm.test", "De-12 34");
+    let other = business(2, "gmail.com", "DE1234");
+    assert!(sign_up::could(&db, &other, limits).await?);
+    assert!(sign_up::reserve(&db, &first, limits).await?);
+    let stored: Vec<String> = db
+        .platform()
+        .await?
+        .conn()
+        .query("SELECT VALUE tax_number FROM sign_up WHERE tenant = 'beta_1'")
+        .await?
+        .take(0)?;
+    assert_eq!(stored, ["De-12 34"]);
+    assert!(!sign_up::could(&db, &other, limits).await?);
+    assert!(!sign_up::reserve(&db, &other, limits).await?);
+    let same_domain = business(3, "firm.test", "DE5678");
+    assert!(!sign_up::could(&db, &same_domain, limits).await?);
+    assert!(!sign_up::reserve(&db, &same_domain, limits).await?);
+    for n in 4..9 {
+        let fresh = business(n, "gmail.com", &format!("VAT{n}"));
+        assert!(sign_up::reserve(&db, &fresh, limits).await?);
+    }
+    sign_up::release(&db, &first.tenant).await?;
+    assert!(sign_up::could(&db, &business(9, "firm.test", "DE1234"), limits).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_trial_before_tax_numbers_still_counts_after_the_signup_is_swept() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let platform = db.platform().await?;
+    let previous = tenant::SCHEMA
+        .lines()
+        .filter(|line| !line.contains("tax_number ON sign_up"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    xlarge_platform::schema::apply(&platform, "platform", 20, &previous).await?;
+    platform.conn().query(
+        "CREATE sign_up SET tenant = 'old', domain = 'firm.test', address = 'old', terms = 'old', at = time::now();
+         CREATE workspace_plan:old SET plan = 'standart', trial_started = '2026-10-01';"
+    ).await?.check()?;
+    tenant::migrate(&db).await?;
+    platform
+        .conn()
+        .query("DELETE sign_up WHERE tenant = 'old'")
+        .await?
+        .check()?;
+    let mut again = asked(1, "firm.test");
+    again.plans = true;
+    assert!(!sign_up::could(&db, &again, Limits::default()).await?);
+    Ok(())
 }

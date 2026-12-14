@@ -1,9 +1,5 @@
-# Free-mail services (spec 084): anybody gets an address at these, so one says
-# nothing about a business behind it, and sign-up on the hosted service asks
-# for a company address. An address at one of these, or under one, is refused
-# before any code is sent. One domain a line, lower case; a line may be added
-# without touching anything else.
-#
+# Shared mail domains have no company cap and do not identify a business
+# for trials. Include their subdomains. One lower-case domain per line.
 # Google
 gmail.com
 googlemail.com
