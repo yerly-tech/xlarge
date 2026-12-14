@@ -32,7 +32,7 @@ impl Day<'_> {
         if !ctx.may_use(action) {
             return Err(AppError::new("entitlement.not_enabled").with("action", action));
         }
-        let answer = self.registry.call(ctx, action, input).await?;
+        let answer = Box::pin(self.registry.call(ctx, action, input)).await?;
         self.written += 1;
         Ok(answer)
     }
@@ -143,7 +143,7 @@ async fn colleague(owner: &Ctx, language: &str) -> Result<(Ctx, String)> {
     .await?;
     let grant = match identity::sign_in_vouched_for(owner.handle(), &user).await? {
         Opened::Session(grant) => grant,
-        Opened::Waiting(_) => return Err(AppError::internal("demo.sample_colleague")),
+        Opened::Waiting(_) => return Err(AppError::internal("demo.second_step")),
     };
     let ctx = Ctx::open(
         owner.db(),
@@ -173,7 +173,7 @@ pub(crate) async fn sow(
         today,
         written: 0,
     };
-    let result = sow_day(&mut day, owner, &manager, &data, saved).await;
+    let result = Box::pin(sow_day(&mut day, owner, &manager, &data, saved)).await;
     identity::revoke_token(owner.handle(), &token).await?;
     result
 }
@@ -186,6 +186,11 @@ async fn sow_day(
     saved: &BTreeMap<String, Value>,
 ) -> Result<usize> {
     let language = day.language;
+    let word = |name: &str| {
+        field(data, "word")
+            .map(|words| say_field(words, name, language))
+            .unwrap_or_default()
+    };
 
     let mut customers = Vec::new();
     for row in rows(data, "customer") {
@@ -330,7 +335,7 @@ async fn sow_day(
                 "to": "STOCK",
                 "qty": qty,
                 "value": value,
-                "reference": format!("sample opening stock {}", product.sku),
+                "reference": word("opening_stock"),
             }),
         )
         .await?;
@@ -345,7 +350,7 @@ async fn sow_day(
                     "from": "STOCK",
                     "to": "PRODUCTION",
                     "qty": qty,
-                    "reference": "sample workshop issue",
+                    "reference": word("workshop_issue"),
                 }),
             )
             .await?;
@@ -589,7 +594,7 @@ async fn sow_day(
                     "paidOn": day_before(day.today, *paid_days_ago),
                     "amount": money(amount),
                     "method": method,
-                    "reference": "sample payment",
+                    "reference": word("payment"),
                 }),
             )
             .await?;
@@ -645,7 +650,7 @@ async fn sow_day(
             .call(
                 owner,
                 "purchase.create_order",
-                json!({ "partner": supplier, "note": "sample supplier purchase" }),
+                json!({ "partner": supplier, "note": word("supplier_purchase") }),
             )
             .await?;
         let order_id = id_of(&order)?;
@@ -733,7 +738,7 @@ async fn sow_day(
                 "paidOn": day_before(day.today, plan.payment.1),
                 "amount": money(amount),
                 "method": "transfer",
-                "reference": "sample supplier payment",
+                "reference": word("supplier_payment"),
             }),
         )
         .await?;
@@ -747,7 +752,7 @@ async fn sow_day(
             .call(
                 owner,
                 "purchase.create_order",
-                json!({ "partner": supplier, "note": "sample order waiting for approval" }),
+                json!({ "partner": supplier, "note": word("waiting_order") }),
             )
             .await?;
         let order_id = id_of(&order)?;

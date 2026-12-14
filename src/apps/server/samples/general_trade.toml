@@ -286,3 +286,10 @@ text = { tr = "Numune teslimi ve sipariş görüşmesi", en = "Sample drop-off a
 text = { tr = "Dönem sonu sayım farkı", en = "Period-end count difference", de = "Inventurdifferenz zum Periodenende" }
 [[quote_note]]
 text = { tr = "Bahar kampanyası", en = "Spring campaign", de = "Frühlingsaktion" }
+[word]
+opening_stock = { tr = "Açılış stoku", en = "Opening stock", de = "Anfangsbestand" }
+workshop_issue = { tr = "Atölyeye çıkış", en = "Issued to the workshop", de = "Ausgabe an die Werkstatt" }
+payment = { tr = "Müşteri ödemesi", en = "Customer payment", de = "Kundenzahlung" }
+supplier_purchase = { tr = "Dönem alımı", en = "Regular purchase", de = "Regelmäßiger Einkauf" }
+supplier_payment = { tr = "Tedarikçi ödemesi", en = "Supplier payment", de = "Lieferantenzahlung" }
+waiting_order = { tr = "Onay bekleyen sipariş", en = "Order waiting for approval", de = "Bestellung zur Genehmigung" }

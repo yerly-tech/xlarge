@@ -158,23 +158,43 @@ fn language_table(table: &toml::Table) -> bool {
 /// workspace has not got is left out. Answers how many were written.
 pub async fn sow(owner: &Ctx, kind: &str, language: &str) -> Result<usize> {
     let registry = crate::modules::registry()?;
+    let (written, _) = sow_set(owner, &registry, kind, language).await?;
+    Ok(written)
+}
+
+/// The same for a workspace made to be shown: a general business also gets
+/// its working day.
+pub async fn sow_for_show(owner: &Ctx, kind: &str, language: &str) -> Result<usize> {
+    let registry = crate::modules::registry()?;
+    // On the heap: a day is long, and a server thread's stack is not.
+    let (mut written, saved) = Box::pin(sow_set(owner, &registry, kind, language)).await?;
+    if kind == crate::demo::FRONT_DOOR {
+        let today = owner.today().date;
+        written += Box::pin(general::sow(owner, &registry, language, today, &saved)).await?;
+    }
+    Ok(written)
+}
+
+async fn sow_set(
+    owner: &Ctx,
+    registry: &xlarge_platform::registry::Registry,
+    kind: &str,
+    language: &str,
+) -> Result<(usize, BTreeMap<String, Value>)> {
     let set = parsed(set_of(kind))?;
     let history = parsed_history()?;
     let today = owner.today().date;
     let mut saved: BTreeMap<String, Value> = BTreeMap::new();
     let mut written = 0;
     for step in set.step.iter().chain(history.step.iter()) {
-        if write_step(&registry, owner, step, language, today, &mut saved).await? {
+        if write_step(registry, owner, step, language, today, &mut saved).await? {
             written += 1;
         }
     }
     for age in &history.age {
         written += apply_age(owner, age, today, &saved).await?;
     }
-    if kind == "general" {
-        written += general::sow(owner, &registry, language, today, &saved).await?;
-    }
-    Ok(written)
+    Ok((written, saved))
 }
 
 async fn write_step(
@@ -831,7 +851,8 @@ mod tests {
             .await
             .expect("session");
         let files = xlarge_platform::files::Store::in_memory();
-        Ctx::open(db, &files, key, &grant.token)
+        let id = xlarge_platform::db::TenantId::parse(key).expect("key");
+        crate::demo::owner_of_the_day(db, &files, &id, &grant.token, "general")
             .await
             .expect("context")
     }
@@ -883,7 +904,7 @@ mod tests {
         db.set_clock(xlarge_platform::clock::Clock::fixed("2026-12-14T09:00:00Z").expect("clock"));
         let ctx = general_workspace(&db, "general_day").await;
         let started = std::time::Instant::now();
-        let written = sow(&ctx, "general", "en").await.expect("sown");
+        let written = sow_for_show(&ctx, "general", "en").await.expect("sown");
         println!(
             "GENERAL sow written={written} elapsed={:?}",
             started.elapsed()
@@ -1080,7 +1101,9 @@ mod tests {
         assert!(week_items >= 4, "appointments this week: {calendar}");
 
         let second = general_workspace(&db, "general_day_two").await;
-        sow(&second, "general", "en").await.expect("sown twice");
+        sow_for_show(&second, "general", "en")
+            .await
+            .expect("sown twice");
         assert_eq!(
             company_snapshot(handle).await,
             company_snapshot(second.handle()).await,

@@ -74,6 +74,32 @@ fn demo_name_of(kind: &str, language: &str) -> String {
     }
 }
 
+/// What a general business is shown with beyond its own modules: its books,
+/// its deals and its calendar. A business that signs up as one is given the
+/// kind's modules alone.
+const SHOWN_WITH_GENERAL: [&str; 3] = ["accounting", "crm", "appointment"];
+
+/// The owner about to sow a workspace's day, with the modules that day needs
+/// switched on. A server whose plans decide the modules keeps the plan's.
+pub(crate) async fn owner_of_the_day(
+    db: &Db,
+    store: &Store,
+    key: &TenantId,
+    token: &str,
+    kind: &str,
+) -> Result<xlarge_platform::context::Ctx> {
+    let open = || xlarge_platform::context::Ctx::open(db, store, key.as_str(), token);
+    let owner = open().await?;
+    if kind != FRONT_DOOR || crate::kinds::own(kind).is_some() || xlarge_platform::plan::on() {
+        return Ok(owner);
+    }
+    let asked = SHOWN_WITH_GENERAL.map(str::to_owned);
+    let modules = crate::workspace::owner_modules(db, &asked).await?;
+    Box::pin(crate::workspace::add_to_demo(&owner, &modules)).await?;
+    // Opened again: a context knows the modules it was opened with.
+    open().await
+}
+
 /// A workspace with a day's work in it, for trying the product or an agent
 /// on one's own machine (spec 036) and for the rehearsals that need one:
 /// made as the demo makes a sandbox of this kind, but kept, in use rather
@@ -121,9 +147,8 @@ pub async fn kept(
     if let Some(own) = crate::kinds::own(kind) {
         own.a_day(db, store, key, &grant.token, owner).await?;
     } else {
-        let ctx =
-            xlarge_platform::context::Ctx::open(db, store, key.as_str(), &grant.token).await?;
-        crate::samples::sow(&ctx, kind, "tr").await?;
+        let ctx = owner_of_the_day(db, store, key, &grant.token, kind).await?;
+        crate::samples::sow_for_show(&ctx, kind, "tr").await?;
     }
     tracing::info!(
         tenant = key.as_str(),
@@ -567,8 +592,8 @@ async fn prepare(db: &Db, store: &Store, key: &TenantId, kind: &str, language: &
     if let Some(own) = crate::kinds::own(kind) {
         own.a_day(db, store, key, &grant.token, VISITOR).await?;
     }
-    let owner = xlarge_platform::context::Ctx::open(db, store, key.as_str(), &grant.token).await?;
-    crate::samples::sow(&owner, kind, language).await?;
+    let owner = owner_of_the_day(db, store, key, &grant.token, kind).await?;
+    crate::samples::sow_for_show(&owner, kind, language).await?;
     // Open to agents outside, so the visitor can add it to Claude and ask it
     // about the day (spec 036, ADR 0035); answered only where the demo's
     // server offers connectors at all.

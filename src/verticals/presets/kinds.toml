@@ -75,4 +75,4 @@ modules = [
 
 [[kind]]
 key = "general"
-modules = ["country", "partners", "stock", "sales", "purchase", "accounting", "crm", "appointment"]
+modules = ["country", "partners", "stock", "sales", "purchase"]

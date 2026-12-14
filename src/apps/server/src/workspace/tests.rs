@@ -515,17 +515,7 @@ fn every_kind_offers_its_own_apps_and_button() {
         list("services").first().map(String::as_str),
         Some("service")
     );
-    assert_eq!(
-        list("general"),
-        vec![
-            "appointment",
-            "stock",
-            "sales",
-            "purchase",
-            "accounting",
-            "crm"
-        ]
-    );
+    assert_eq!(list("general"), vec!["stock", "sales", "purchase"]);
     for kind in xlarge_platform::agents::drafts::DEMO_KINDS {
         let offer = offers.iter().find(|offer| offer.key == kind).expect(kind);
         for language in xlarge_platform::i18n::LANGUAGES {
