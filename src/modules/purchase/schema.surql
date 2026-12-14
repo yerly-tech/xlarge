@@ -1,3 +1,7 @@
+-- purchase, schema version 25: a bill that names no receipt carries its order
+-- in `once_per_order`, unique, so a dropship or a subcontracting service is
+-- billed once also when two people enter it at once. Versions 1 to 24 stay.
+--
 -- purchase, schema version 24 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 23 stay.
 --
@@ -465,6 +469,13 @@ DEFINE FIELD OVERWRITE rate ON purchase_invoice TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE net_base ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE vat_base ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE received ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
+-- The order again, on a bill that names no receipt (a dropship, a
+-- subcontracting service): such an order is billed once, and the unique index
+-- below is the guard. NONE on a bill of receipts, whose order may have several
+-- and whose receipts are each billed once. A bill written before version 25
+-- has none; the check before the write still finds it on its order.
+DEFINE FIELD OVERWRITE once_per_order ON purchase_invoice TYPE option<record<purchase_order>> READONLY
+    ASSERT $value = NONE OR $value = $this.purchase_order;
 DEFINE FIELD OVERWRITE by ON purchase_invoice TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON purchase_invoice TYPE datetime DEFAULT time::now() READONLY;
 -- Moved when a payment is recorded or voided, so two payments of the same
@@ -472,6 +483,7 @@ DEFINE FIELD OVERWRITE at ON purchase_invoice TYPE datetime DEFAULT time::now() 
 DEFINE FIELD OVERWRITE version ON purchase_invoice TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE purchase_invoice_number ON purchase_invoice FIELDS company, partner, number_key UNIQUE;
 DEFINE INDEX OVERWRITE purchase_invoice_of ON purchase_invoice FIELDS purchase_order;
+DEFINE INDEX OVERWRITE purchase_invoice_once_per_order ON purchase_invoice FIELDS once_per_order UNIQUE;
 DEFINE EVENT OVERWRITE purchase_invoice_is_kept ON TABLE purchase_invoice
     WHEN $event = "DELETE" OR ($event = "UPDATE" AND (
         $after.purchase_order != $before.purchase_order
@@ -481,6 +493,7 @@ DEFINE EVENT OVERWRITE purchase_invoice_is_kept ON TABLE purchase_invoice
         OR $after.rate != $before.rate OR $after.net_base != $before.net_base
         OR $after.vat_base != $before.vat_base OR $after.received != $before.received
         OR $after.by != $before.by OR $after.at != $before.at
+        OR $after.once_per_order != $before.once_per_order
         OR $after.version != $before.version + 1))
     THEN { THROW '{"code":"purchase.invoice_is_kept"}' };
 

@@ -90,7 +90,9 @@ What the laboratory buys, and what people ask for (spec 019).
   came to and the VAT, the receipts at the order's prices and VAT rates when
   left empty. One supplier's number is entered once however it is typed, and
   one receipt is billed once; both are unique indexes, raced by eight writers
-  over two servers in `just rehearse supplier-invoice`. In the same
+  over two servers in `just rehearse supplier-invoice`. A dropship and a
+  subcontracting service have no receipt, so their bill carries the order in
+  `once_per_order`, unique too: such an order is billed once. In the same
   transaction the books are told its VAT (`supplier.vat`, 191 against 320)
   and what it asks beyond or below what the goods were received at
   (`supplier.dearer` or `supplier.cheaper`, against 153). Kept as entered.
