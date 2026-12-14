@@ -101,6 +101,10 @@ What the laboratory buys, and what people ask for (spec 019).
   in the invoice's currency and how the money left. What is open is worked
   out, never stored: what the invoice asks, minus payments that still count,
   minus the gross of returns that name that invoice, and never below nought.
+  A return comes off at the invoice's own prices: the invoice keeps what it
+  would have asked at the order's (`at_price`, `at_rates`), and the order
+  line's price and VAT move by the difference. One entered before version 25
+  kept neither, and a return comes off it at the order's prices.
   More than that is refused. A mistake is voided with a reason by a manager
   or the owner; the row stays and is never edited or deleted. The same
   transaction tells the books (`supplier.payment.cash`, `.transfer`, `.card`,
@@ -161,7 +165,9 @@ the store's next step, and the order written from it).
   or all of one receipt sent back, never more than that receipt still has,
   with a reason and the supplier's own invoice number and day. Stock leaves
   that receipt's batch at the cost it came in at, prorated. The return writes
-  an IADE invoice to the supplier, to be issued from the invoice's own screen.
+  an IADE invoice to the supplier, to be issued from the invoice's own screen,
+  at the prices and VAT of the supplier's invoice it names when that is entered
+  here, and at the order's otherwise.
   The number, the stock move, the invoice and the return are one transaction:
   a return refused anywhere leaves none of them.
 - Requests for quotation, the line-by-line comparison and reading them

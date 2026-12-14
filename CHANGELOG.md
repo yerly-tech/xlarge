@@ -283,6 +283,14 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- A return to a supplier is priced at the supplier's invoice it names. Where
+  the paper had asked another price or VAT than the order, the return invoice
+  and what came off the open amount were still at the order's prices: goods
+  ordered at 100 and billed at 110 left 10 open after all of them went back,
+  and a payment of it was taken. A supplier's invoice now keeps what it would
+  have asked at the order's prices, and a return takes its share of what the
+  paper asked, net and VAT (purchase schema 25). An invoice entered before this
+  version reads as before.
 - A return to a supplier happens whole or not at all. Its number, stock's
   move, the return invoice and the return itself are one transaction. They
   were written one after another, so a return whose invoice was refused (the

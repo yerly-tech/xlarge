@@ -1,3 +1,7 @@
+-- purchase, schema version 25: a supplier's invoice keeps what it would have
+-- asked at the order's prices (`at_price`, `at_rates`), and a return that names
+-- it comes off it at the invoice's own prices. Versions 1 to 24 stay.
+--
 -- purchase, schema version 24 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 23 stay.
 --
@@ -465,6 +469,15 @@ DEFINE FIELD OVERWRITE rate ON purchase_invoice TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE net_base ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE vat_base ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE received ON purchase_invoice TYPE decimal READONLY ASSERT $value >= 0dec;
+-- What the paper would have asked at the order's prices and at the lines' VAT
+-- rates, before rounding (schema version 25). Beside `net` and `vat` it says how
+-- far the paper is from the order, so a return that names this invoice is at
+-- the paper's prices. A row written before has neither and reads as a paper
+-- that said what the order did.
+DEFINE FIELD OVERWRITE at_price ON purchase_invoice TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR $value >= 0dec;
+DEFINE FIELD OVERWRITE at_rates ON purchase_invoice TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR $value >= 0dec;
 DEFINE FIELD OVERWRITE by ON purchase_invoice TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON purchase_invoice TYPE datetime DEFAULT time::now() READONLY;
 -- Moved when a payment is recorded or voided, so two payments of the same
@@ -481,6 +494,7 @@ DEFINE EVENT OVERWRITE purchase_invoice_is_kept ON TABLE purchase_invoice
         OR $after.rate != $before.rate OR $after.net_base != $before.net_base
         OR $after.vat_base != $before.vat_base OR $after.received != $before.received
         OR $after.by != $before.by OR $after.at != $before.at
+        OR $after.at_price != $before.at_price OR $after.at_rates != $before.at_rates
         OR $after.version != $before.version + 1))
     THEN { THROW '{"code":"purchase.invoice_is_kept"}' };
 
@@ -925,6 +939,12 @@ DEFINE EVENT OVERWRITE intercompany_payment_is_kept ON TABLE intercompany_paymen
 -- The supplier's number is already unique per company, and another company
 -- may enter the same number. A return there does not change this remainder.
 -- Nothing stored moves: `owed` is computed, and a row already written stays.
+-- Schema version 25: a return comes off at this invoice's prices, not the
+-- order's. The line's price is moved by what the paper asked over what it
+-- would have asked at the order's prices, and its rate so that the VAT moves
+-- the same way; the return invoice is written with the same two numbers
+-- (`Asked::factors`). A paper that says what the order did, and a row without
+-- the two fields, move nothing.
 DEFINE FIELD OVERWRITE owed ON purchase_invoice COMPUTED {
     LET $invoice = $this.id;
     LET $key = $this.number_key;
@@ -943,11 +963,26 @@ DEFINE FIELD OVERWRITE owed ON purchase_invoice COMPUTED {
         WHERE invoice = $invoice);
     -- `$this` inside the return query is the return, so the invoice's number
     -- and supplier are bound first.
+    LET $net = <decimal> $this.net;
+    LET $vat = <decimal> $this.vat;
+    LET $at_price = $this.at_price;
+    LET $at_rates = $this.at_rates;
     LET $returned = <decimal> math::sum(
-        SELECT VALUE fn::money_line_gross(
-            qty, receipt.order_line.unit_price, receipt.order_line.discount ?? 0dec,
-            receipt.order_line.vat_rate,
-            invoice.places ?? 2)
+        SELECT VALUE {
+            LET $line = $this.receipt.order_line;
+            LET $places = $this.invoice.places ?? 2;
+            LET $as_ordered = $at_price = NONE OR $at_rates = NONE
+                OR (fn::money_half_up($at_price, $places) = $net
+                    AND fn::money_half_up($at_rates, $places) = $vat);
+            LET $by_price = IF $as_ordered OR $at_price <= 0dec THEN 1dec
+                ELSE $net / $at_price END;
+            LET $by_rate = IF $as_ordered OR $at_rates <= 0dec OR $by_price <= 0dec THEN 1dec
+                ELSE $vat / $at_rates / $by_price END;
+            RETURN fn::money_line_gross(
+                $this.qty,
+                $line.unit_price * ((100dec - ($line.discount ?? 0dec)) / 100dec) * $by_price,
+                0dec, $line.vat_rate * $by_rate, $places);
+        }
         FROM purchase_return
         WHERE fn::fold_key(string::replace(string::trim(supplier_invoice_number), ' ', '')) = $key
           AND receipt.order_line.purchase_order.partner = $supplier

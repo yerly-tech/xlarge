@@ -242,6 +242,7 @@ pub async fn enter(ctx: &Ctx, input: NewSupplierInvoice) -> Result<SupplierInvoi
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  net_base = type::decimal($net_base), vat_base = type::decimal($vat_base),
                  received = type::decimal($received),
+                 at_price = type::decimal($at_price), at_rates = type::decimal($at_rates),
                  by = type::record('app_user', $by);
              FOR $receipt IN $receipts {{
                  CREATE purchase_invoice_receipt SET
@@ -274,6 +275,8 @@ pub async fn enter(ctx: &Ctx, input: NewSupplierInvoice) -> Result<SupplierInvoi
         .bind("rate", rate.map(|rate| rate.to_string()))
         .bind("net_base", net_base.to_string())
         .bind("vat_base", vat_base.to_string())
+        .bind("at_price", at_price.to_string())
+        .bind("at_rates", vat_at_rates.to_string())
         .bind("received", received.to_string())
         .bind("by", ctx.principal().user.clone())
         .bind(
@@ -302,6 +305,15 @@ pub async fn enter(ctx: &Ctx, input: NewSupplierInvoice) -> Result<SupplierInvoi
         .ok_or_else(|| AppError::not_found("purchase.no_such_invoice"))
 }
 
+/// The VAT an order's lines come to at their own rates.
+fn at_rates(order: &crate::model::Order, places: u32) -> Decimal {
+    order
+        .lines
+        .iter()
+        .map(|line| money(line.net * line.vat_rate / Decimal::ONE_HUNDRED, places))
+        .sum()
+}
+
 /// The supplier's invoice on a dropship (spec 178, C18). There is no receipt,
 /// so nothing is written to 153. The net goes to the cost of goods (621) and
 /// the VAT stays the deductible VAT. A second invoice has nothing left to bill.
@@ -321,11 +333,7 @@ async fn bill_dropship(
     let view = crate::orders::get(handle, &order.id).await?;
     let places = places_of(handle, &order.currency).await?;
     let net = money(net_given.unwrap_or(view.net), places);
-    let vat_at_rates: Decimal = view
-        .lines
-        .iter()
-        .map(|line| money(line.net * line.vat_rate / Decimal::ONE_HUNDRED, places))
-        .sum();
+    let vat_at_rates = at_rates(&view, places);
     let vat = money(vat_given.unwrap_or(vat_at_rates), places);
     if net < Decimal::ZERO {
         return Err(AppError::new("purchase.amount_negative").on_field("net"));
@@ -375,6 +383,7 @@ async fn bill_dropship(
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  net_base = type::decimal($net_base), vat_base = type::decimal($vat_base),
                  received = 0dec,
+                 at_price = type::decimal($at_price), at_rates = type::decimal($at_rates),
                  by = type::record('app_user', $by);
              IF type::decimal($net_base) > 0dec {{
                  LET $books_document = 'supplier_invoice:' + $id + ':cost';
@@ -402,6 +411,8 @@ async fn bill_dropship(
         .bind("rate", rate.map(|rate| rate.to_string()))
         .bind("net_base", net_base.to_string())
         .bind("vat_base", vat_base.to_string())
+        .bind("at_price", view.net.to_string())
+        .bind("at_rates", vat_at_rates.to_string())
         .bind("by", ctx.principal().user.clone())
         .bind("cost_kind", books::kind::DROPSHIP_COST)
         .bind("vat_kind", books::kind::SUPPLIER_VAT)
@@ -519,6 +530,7 @@ async fn bill_service(
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  net_base = type::decimal($net_base), vat_base = type::decimal($vat_base),
                  received = type::decimal($received),
+                 at_price = type::decimal($at_price), at_rates = type::decimal($at_rates),
                  by = type::record('app_user', $by);
              IF ($price_kind ?? NONE) != NONE {{
                  LET $books_document = 'supplier_invoice:' + $id + ':price';
@@ -546,6 +558,8 @@ async fn bill_service(
         .bind("rate", rate.map(|rate| rate.to_string()))
         .bind("net_base", net_base.to_string())
         .bind("vat_base", vat_base.to_string())
+        .bind("at_price", view.net.to_string())
+        .bind("at_rates", at_rates(&view, places).to_string())
         .bind("received", received.to_string())
         .bind("by", ctx.principal().user.clone())
         .bind("price_kind", price_kind)
@@ -568,6 +582,76 @@ async fn bill_service(
 
 fn already_entered() -> AppError {
     AppError::conflict("purchase.invoice_already_entered").on_field("number")
+}
+
+/// What a supplier's invoice asks, beside what it would have asked at the
+/// order's prices and VAT rates.
+#[derive(Debug, Deserialize, SurrealValue)]
+pub(crate) struct Asked {
+    net: Decimal,
+    vat: Decimal,
+    /// Neither is there on an invoice entered before they were kept.
+    at_price: Option<Decimal>,
+    at_rates: Option<Decimal>,
+}
+
+impl Asked {
+    /// What an order line's price and its VAT rate are multiplied by to be this
+    /// invoice's. Both are one on a paper that says what the order did, and
+    /// where there is nothing to compare with. The same two numbers are worked
+    /// out in the schema, in `owed` on `purchase_invoice`, in the same order of
+    /// steps: what a return is written at and what it takes off the invoice are
+    /// one amount. The rate's is divided by the price's because VAT is worked
+    /// out on the net the price already moved.
+    pub(crate) fn factors(&self, places: u32) -> (Decimal, Decimal) {
+        let (Some(at_price), Some(at_rates)) = (self.at_price, self.at_rates) else {
+            return (Decimal::ONE, Decimal::ONE);
+        };
+        if money(at_price, places) == self.net && money(at_rates, places) == self.vat {
+            return (Decimal::ONE, Decimal::ONE);
+        }
+        let price = if at_price > Decimal::ZERO {
+            self.net / at_price
+        } else {
+            Decimal::ONE
+        };
+        let rate = if at_rates > Decimal::ZERO && price > Decimal::ZERO {
+            self.vat / at_rates / price
+        } else {
+            Decimal::ONE
+        };
+        (price, rate)
+    }
+}
+
+/// The invoice a return names: this supplier's, entered in this company under
+/// this number, however it is typed. None when nobody entered one.
+pub(crate) async fn named(
+    handle: &Handle,
+    company: &str,
+    partner: &str,
+    number: &str,
+) -> Result<Option<Asked>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT net, vat, at_price, at_rates FROM purchase_invoice
+             WHERE partner = type::record('partner', $partner)
+               AND number_key = fn::fold_key(string::replace(string::trim($number), ' ', ''))
+               AND record::id(company ?? type::record('company', 'the')) = $company
+               AND {READ_IN}
+             LIMIT 1"
+        ))
+        .bind(("partner", partner.to_string()))
+        .bind(("number", number.to_string()))
+        .bind(("company", company.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
 }
 
 /// This supplier's number, inside the companies this request can see.
