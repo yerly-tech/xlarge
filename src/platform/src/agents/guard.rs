@@ -385,9 +385,7 @@ impl Run {
         self.find(text, false)
     }
 
-    /// Only the values and names, no patterns at all: used on the two headers
-    /// this product generates itself, a byte count and a session digest,
-    /// where a random run of digits is not a person's card or plate.
+    /// Only the values and names, no patterns at all.
     pub fn hit_plain(&self, text: &str) -> Option<Hit> {
         let (plain, at) = folded(text);
         if plain.is_empty() {

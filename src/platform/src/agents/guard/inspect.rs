@@ -59,30 +59,27 @@ pub async fn incidents(handle: &Handle, day: &str) -> Result<Incidents> {
 ///
 /// The `Authorization` (or provider key) header is not scanned: it is the
 /// provider's key, not a workspace value, and no person's data is ever put
-/// there. The two headers this product generates itself — a byte count and a
-/// session digest — are asked only for values and names, never for patterns.
-/// Every other header is asked for every pattern: a value or a name is looked
-/// for in all of them.
+/// there. Two headers this product generates itself pass unread, and only when
+/// each holds exactly what the product generated: `content-length` equal to
+/// the body's own byte count, and `x-opencode-session` equal to `session`, the
+/// digest this run was given. Any other value under either name is scanned in
+/// full like every other header. Every other header is asked without the
+/// long-number pattern: a value or a name is looked for in all of them.
 pub async fn inspect(
     run: &Run,
     _url: &str,
     headers: &[(String, String)],
     body: &[u8],
+    session: Option<&str>,
 ) -> Result<()> {
+    let byte_count = body.len().to_string();
     let body = String::from_utf8_lossy(body);
     let hit = run.hit(&body).or_else(|| {
         headers.iter().find_map(|(name, value)| {
-            if auth_header(name) {
+            if auth_header(name) || own_generated_header(name, value, &byte_count, session) {
                 return None;
             }
-            if generated_header(name) {
-                // The name is our own word (`x-opencode-session` holds a
-                // product named `Pen` if it is scanned); only the value is
-                // asked, and only for values and names.
-                run.hit_plain(value)
-            } else {
-                run.hit_without_numbers(&format!("{name}: {value}"))
-            }
+            run.hit_without_numbers(&format!("{name}: {value}"))
         })
     });
     if let Some(hit) = hit {
@@ -113,12 +110,14 @@ fn auth_header(name: &str) -> bool {
     )
 }
 
-/// A header this product generates itself: a body's byte count, and the
-/// workspace's stable session (a digest). Neither can carry a record's value,
-/// and a pattern found in either is a coincidence of digits, not a leak.
-fn generated_header(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "content-length" | "x-opencode-session"
-    )
+/// Whether this header is exactly one this product generated itself: a body's
+/// byte count, or the session digest this run was given. Only that exact
+/// value passes unread; another value under the same name is scanned like any
+/// other header, so the name cannot hide anything.
+fn own_generated_header(name: &str, value: &str, byte_count: &str, session: Option<&str>) -> bool {
+    match name.to_ascii_lowercase().as_str() {
+        "content-length" => value == byte_count,
+        "x-opencode-session" => session == Some(value),
+        _ => false,
+    }
 }

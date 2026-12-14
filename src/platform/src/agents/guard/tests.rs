@@ -231,6 +231,7 @@ async fn a_refusal_names_its_shape_and_never_the_value() {
         "https://company.example/v1",
         &[],
         b"{\"q\":\"Mira Kestrel\"}",
+        None,
     )
     .await
     .expect_err("a value is refused");
@@ -375,9 +376,15 @@ async fn a_help_question_naming_a_record_is_refused() {
     run.allow("An invoice lists what was sold.");
     let body = "Question: How do I invoice Ada Kafe?\n\nArticles:\n\n\
                 [invoices] How invoices work\nAn invoice lists what was sold.\n";
-    let err = inspect(&run, "https://company.example/v1", &[], body.as_bytes())
-        .await
-        .expect_err("Ada Kafe must not leave in a help question");
+    let err = inspect(
+        &run,
+        "https://company.example/v1",
+        &[],
+        body.as_bytes(),
+        None,
+    )
+    .await
+    .expect_err("Ada Kafe must not leave in a help question");
     assert_eq!(err.params.get("class").map(String::as_str), Some("name"));
     let shape = format!("{err:?}");
     assert!(!shape.contains("Ada"), "{shape}");
@@ -400,9 +407,15 @@ async fn a_help_question_naming_a_record_is_refused() {
          [invoices] How invoices work\nAn invoice lists what was sold.\n"
     );
     assert!(
-        inspect(&run, "https://company.example/v1", &[], sent.as_bytes())
-            .await
-            .is_ok()
+        inspect(
+            &run,
+            "https://company.example/v1",
+            &[],
+            sent.as_bytes(),
+            None
+        )
+        .await
+        .is_ok()
     );
 }
 
@@ -518,6 +531,7 @@ async fn a_sample_code_and_an_article_title_are_rewritten_and_an_instruction_is_
         "https://company.example/v1",
         &[],
         instructions.as_bytes(),
+        None,
     )
     .await
     .expect_err("an instruction stored as a title must not be sent");
@@ -528,9 +542,15 @@ async fn a_sample_code_and_an_article_title_are_rewritten_and_an_instruction_is_
 
     // The rewritten question carries references, not the records.
     assert!(
-        inspect(&run, "https://company.example/v1", &[], code.as_bytes())
-            .await
-            .is_ok()
+        inspect(
+            &run,
+            "https://company.example/v1",
+            &[],
+            code.as_bytes(),
+            None
+        )
+        .await
+        .is_ok()
     );
 }
 
@@ -554,6 +574,103 @@ async fn a_name_index_read_is_tried_again_when_it_fails() {
     .await
     .expect("the second try");
     assert_eq!(found, 1);
+}
+
+/// A value a tool answered beside a generated header's own value is a
+/// coincidence, not a leak. The byte count equals the body's length, whether
+/// its digits merely contain the value or are the value itself.
+#[tokio::test]
+async fn a_generated_header_that_matches_its_own_value_is_not_a_leak() {
+    let run = run();
+    run.record("products.list", &json!({ "left": 125 }));
+    for length in [125, 1125] {
+        let body = vec![b'x'; length];
+        let headers = vec![("content-length".to_string(), body.len().to_string())];
+        assert!(
+            inspect(&run, "https://company.example/v1", &headers, &body, None)
+                .await
+                .is_ok(),
+            "{length}: {:?}",
+            run.last_hit()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_session_digest_holding_a_record_value_is_not_a_leak() {
+    let run = run();
+    run.record("partners.list", &json!({ "code": "aaa" }));
+    let digest = "d27b22aaa1e9f9f56e0e6eac6815c49eafcf70ec1c233e37b57ecf15b0085e0e";
+    let headers = vec![("x-opencode-session".to_string(), digest.to_string())];
+    assert!(
+        inspect(
+            &run,
+            "https://company.example/v1",
+            &headers,
+            b"{}",
+            Some(digest),
+        )
+        .await
+        .is_ok(),
+        "{:?}",
+        run.last_hit()
+    );
+}
+
+#[tokio::test]
+async fn a_content_length_that_is_not_the_body_s_length_is_refused() {
+    let run = run();
+    run.record("products.list", &json!({ "stock": 125 }));
+    let body = vec![b'x'; 1125];
+    let headers = vec![("content-length".to_string(), "125".to_string())];
+    let err = inspect(&run, "https://company.example/v1", &headers, &body, None)
+        .await
+        .expect_err("another value under the name is scanned");
+    assert_eq!(
+        err.params.get("class").map(String::as_str),
+        Some("tool_value")
+    );
+}
+
+#[tokio::test]
+async fn a_session_header_with_another_value_is_refused() {
+    let run = run();
+    run.record("partners.list", &json!({ "code": "aaa" }));
+    let digest = "d27b22aaa1e9f9f56e0e6eac6815c49eafcf70ec1c233e37b57ecf15b0085e0e";
+    let other = format!("{digest}0");
+    let headers = vec![("x-opencode-session".to_string(), other)];
+    let err = inspect(
+        &run,
+        "https://company.example/v1",
+        &headers,
+        b"{}",
+        Some(digest),
+    )
+    .await
+    .expect_err("a digest-shaped value that is not the run's is scanned");
+    assert_eq!(
+        err.params.get("class").map(String::as_str),
+        Some("tool_value")
+    );
+}
+
+#[tokio::test]
+async fn a_record_value_in_the_body_is_still_refused() {
+    let run = run();
+    run.record("products.list", &json!({ "stock": 125 }));
+    let err = inspect(
+        &run,
+        "https://company.example/v1",
+        &[],
+        b"{\"stock\":125}",
+        None,
+    )
+    .await
+    .expect_err("the body is checked as before");
+    assert_eq!(
+        err.params.get("class").map(String::as_str),
+        Some("tool_value")
+    );
 }
 
 /// And a read that keeps failing is still told as what it is, so a table that

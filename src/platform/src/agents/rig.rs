@@ -130,7 +130,11 @@ impl Wire {
             .ok()
             .and_then(|run| run.clone())
             .unwrap_or_else(guard::Run::blank);
-        guard::inspect(&run, url, &headers, &body).await?;
+        let session = self.headers.iter().find_map(|(name, value)| {
+            name.eq_ignore_ascii_case("x-opencode-session")
+                .then_some(value.as_str())
+        });
+        guard::inspect(&run, url, &headers, &body, session).await?;
         let method: &'static str = match method {
             "POST" => "POST",
             "GET" => "GET",
