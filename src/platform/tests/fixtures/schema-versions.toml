@@ -271,8 +271,8 @@ extends_sha256 = "2f9e84fa8f2c3932a300196bc437678cd10b1de8915458e61832bb059a0a5a
 
 [[module]]
 key = "purchase"
-schema_version = 25
-schema_sha256 = "b165f79bd601942e5f8760fa70a49d5e7c2d6ac962d5395614cccfcd61ee4f16"
+schema_version = 26
+schema_sha256 = "3b29b41cf33c15348305705d4fa835f3ad1f9de90ba3b70c93a7c7c420016741"
 extends_sha256 = "a27db16a1371e4834680efdf80b813c66132fb1afbe0fef652dcb0dea7c6f236"
 
 [[module]]

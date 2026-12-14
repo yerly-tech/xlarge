@@ -123,7 +123,7 @@ it is published.
 
 ### Fixed
 
-- A bill between two companies of one workspace is no longer posted with the whole VAT owed to the supplier when its invoice withheld part of it. The bill's lines now keep the invoice line's withholding code and fraction, the bill shows the VAT withheld, and `purchase.post_intercompany` refuses it with `purchase.intercompany_withholding` and tells the books nothing, until the withheld part has an account. The invoice itself is issued as before, and a bill without withholding posts as before. A draft bill written before this keeps no withholding (purchase schema 25).
+- A bill between two companies of one workspace is no longer posted with the whole VAT owed to the supplier when its invoice withheld part of it. The bill's lines now keep the invoice line's withholding code and fraction, the bill shows the VAT withheld, and `purchase.post_intercompany` refuses it with `purchase.intercompany_withholding` and tells the books nothing, until the withheld part has an account. The invoice itself is issued as before, and a bill without withholding posts as before. A draft bill written before this keeps no withholding (purchase schema 26).
 - An owner's takeout is finished and removed only by the server that still holds its lease: one whose lease ran out no longer deletes the file another server made or marks that row failed. A takeout made ready before its bell and mail were sent is told at the next round, not only by the round that made it.
 - A dealer's credit hold is released as soon as its sales order has an issued invoice, however many newer invoices for that dealer came after it. Releasing holds used to scan the customer's last 200 issued invoices through `issued_for_customer`, so an order invoiced before 200 later invoices kept its credit held forever; `dealers` now asks `invoice::published::has_issued_for_order`, which looks up the order directly on the new `invoice_sales_order` index (invoice schema 30).
 - The upgrade that gives old customer portal links a company is finished at the next start when it failed half way. The schema was recorded as applied before that pass ran, so after a failure an old link could stay with no company, where nobody could see or withdraw it, or a session opened before the upgrade stayed open. Every start now looks for a link with no company, ends the open portal sessions first and then places the links; once every link has a company, a start signs nobody out. A link that was opened between a failed upgrade and this version already took the first company and is not moved.
@@ -287,6 +287,14 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- A return to a supplier is priced at the supplier's invoice it names. Where
+  the paper had asked another price or VAT than the order, the return invoice
+  and what came off the open amount were still at the order's prices: goods
+  ordered at 100 and billed at 110 left 10 open after all of them went back,
+  and a payment of it was taken. A supplier's invoice now keeps what it would
+  have asked at the order's prices, and a return takes its share of what the
+  paper asked, net and VAT (purchase schema 25). An invoice entered before this
+  version reads as before.
 - A return to a supplier happens whole or not at all. Its number, stock's
   move, the return invoice and the return itself are one transaction. They
   were written one after another, so a return whose invoice was refused (the
