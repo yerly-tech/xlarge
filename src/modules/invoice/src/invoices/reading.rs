@@ -276,17 +276,23 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Invoice> {
     } else {
         Decimal::ZERO
     };
-    let worked = crate::collections::Owed::of(
-        collectable - settled.credited + settled.debited,
-        settled.paid + collected,
-        settled.returned - settled.returned_withheld,
-        places,
-    );
+    let worked = if row.kind == "return" {
+        // A return to a supplier settles supplier payables in the ledger;
+        // nothing is owed by a customer on it.
+        crate::collections::Owed::of(Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, places)
+    } else {
+        crate::collections::Owed::of(
+            collectable - settled.credited + settled.debited,
+            settled.paid + collected,
+            settled.returned - settled.returned_withheld,
+            places,
+        )
+    };
     Ok(Invoice {
         draft: row.state == "draft",
         editable: row.state == "draft" && row.kind == "sale",
         issued: row.state == "issued",
-        payable: row.state == "issued" && worked.open > Decimal::ZERO,
+        payable: row.state == "issued" && row.kind != "return" && worked.open > Decimal::ZERO,
         gross,
         net,
         vat,
@@ -533,7 +539,8 @@ pub async fn for_customer(handle: &Handle, partner: &str) -> Result<Vec<Invoice>
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, created_at FROM invoice
-             WHERE partner = type::record('partner', $partner) AND state = 'issued'{READ_AND}
+             WHERE partner = type::record('partner', $partner) AND state = 'issued'
+               AND kind != 'return'{READ_AND}
              ORDER BY created_at DESC LIMIT 200"
         ))
         .bind(("partner", partner.to_string()))

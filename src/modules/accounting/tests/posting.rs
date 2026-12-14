@@ -692,6 +692,12 @@ async fn a_return_to_a_supplier_posts_its_vat_as_calculated() -> Result<()> {
             ("391".into(), d("0"), d("20"), None),
         ]
     );
+    let owed = xlarge_module_accounting::statements::receivables(&world.ctx).await?;
+    assert_eq!(
+        (owed.total, owed.partners),
+        (d("0"), 0),
+        "a supplier return settles payables and adds nothing to customer receivables"
+    );
     Ok(())
 }
 
