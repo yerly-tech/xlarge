@@ -24,10 +24,8 @@ pub(super) async fn subscription(ctx: &Ctx) -> Result<serde_json::Value> {
     )?;
     let currency = xlarge_platform::prices::Currency::from_code(&quoted.currency)
         .ok_or_else(|| AppError::internal("price.not_written"))?;
-    let quarter_net =
-        xlarge_platform::prices::prepaid(quoted.monthly, xlarge_platform::prices::QUARTER_TENTHS);
-    let year_net =
-        xlarge_platform::prices::prepaid(quoted.monthly, xlarge_platform::prices::YEAR_TENTHS);
+    let quarter_net = quoted.prepaid(xlarge_platform::prices::QUARTER_TENTHS);
+    let year_net = quoted.prepaid(xlarge_platform::prices::YEAR_TENTHS);
     let money = |minor: i64| show_money(minor, &quoted.currency);
     let list = quoted
         .version
@@ -49,7 +47,7 @@ pub(super) async fn subscription(ctx: &Ctx) -> Result<serde_json::Value> {
                 String::new()
             };
             serde_json::json!({
-                "name": line_name(line.app.as_deref()),
+                "name": line_name(line.app.as_deref(), line.bundle.as_deref()),
                 "kind": line.kind,
                 "price": show_money(shown, &quoted.currency),
                 "days": days,
@@ -108,11 +106,10 @@ fn covered_apps() -> BTreeMap<String, BTreeSet<String>> {
     covered
 }
 
-fn line_name(app: Option<&str>) -> String {
+fn line_name(app: Option<&str>, bundle: Option<&str>) -> String {
     match app {
         Some(app) => format!("app.{app}.name"),
-        // The only priced bundle is the whole laboratory.
-        None => "workspace.bundle.laboratory_all".to_string(),
+        None => format!("workspace.bundle.{}", bundle.unwrap_or_default()),
     }
 }
 
@@ -297,7 +294,7 @@ pub(super) async fn ask_transfer(
         i64::from(xlarge_platform::plan::trial_days()),
         &covered_apps(),
     )?;
-    let amount = xlarge_platform::pay::transfer_amount(quoted.monthly, period)?;
+    let amount = xlarge_platform::pay::transfer_amount(&quoted, period)?;
     let asked =
         xlarge_platform::pay::ask_transfer(&platform, tenant, period, amount, &today, consents)
             .await?;

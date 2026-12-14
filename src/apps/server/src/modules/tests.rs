@@ -185,7 +185,14 @@ fn every_screen_answers_with_its_own_title() {
 /// have — answers the whole dictionary, never a missing word (spec 170).
 #[test]
 fn an_unknown_screen_falls_back_to_the_whole_dictionary() {
+    // Registry construction publishes the approval subjects process-wide.
+    // Finish it before another test can change the words between snapshots.
+    let actions = registry().expect("the registry");
     let whole = super::dictionary("tr").expect("the whole dictionary");
+    for (_, action) in actions.gateable_writes() {
+        let subject = xlarge_platform::approval::any_write(action);
+        assert!(whole.get(format!("approvals.subject.{subject}")).is_some());
+    }
     assert_eq!(
         super::dictionary_for("tr", Some("yerly_plus.unknown")).expect("words"),
         whole

@@ -14,6 +14,7 @@ it is published.
 ### Added
 
 - Hosted sign-up accepts personal email, checks mail routing and requires a tax number. Each business gets one trial and can open further workspaces on the free plan.
+- Hosted Laboratory Standard and Pro bundles replace the single laboratory offer. Existing subscribers move to Pro at their saved rate.
 
 - `cargo install xlarge` is prepared: the installer's command is now the package `xlarge` and its library `xlarge-installer`, both ready for crates.io with no tests, fakes or test signing keys in them. The server's package is `xlarge-server`; its library keeps the name `xlarge`, so a build that depends on it writes `xlarge = { package = "xlarge-server", … }` and changes no code. Binaries and commands are the same.
 - `scripts/fresh-history.sh` takes any revision (a tag, a branch or a commit id), where it took only a tag, and an optional message: without one the new commit says `xlarge <tag>` for a version tag and `xlarge: the source, as first published` for anything else, so a throwaway tag, a branch name or a commit id is never published. The export also leaves out the maintainer's checklist for publishing, which holds no step for a reader, and the export check fails when it is in the tree or an exported file names its path.
