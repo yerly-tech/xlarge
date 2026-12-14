@@ -1088,9 +1088,8 @@ async fn the_same_supplier_number_does_not_lower_the_other_companys_open_amount(
     )
     .await?;
 
-    let rate = order.lines[0].vat_rate;
-    let line = d("10");
-    let returned = line + line * rate / Decimal::ONE_HUNDRED;
+    // One of the two kilograms the paper asks 120 for, VAT and all.
+    let returned = d("60");
     let home = payments::settled(&world.handle, &ours.id).await?;
     assert_eq!(
         home.returned, returned,
