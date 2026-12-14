@@ -382,6 +382,9 @@ pub struct BroughtInvoice {
     /// The customer, by id. None asks [`check_brought`] about one the same load
     /// would still write; [`bring`] needs it.
     pub partner: Option<String>,
+    /// The kind a load would give a partner it creates, when `partner` is
+    /// None. Ignored when `partner` is Some: the stored kind is asked instead.
+    pub partner_kind: Option<String>,
     pub number: String,
     pub currency: String,
     pub written_on: String,
@@ -393,10 +396,10 @@ pub struct BroughtInvoice {
     pub lines: Vec<BroughtLine>,
 }
 
-/// Whether [`bring`] would write this invoice, without writing it: the shape
-/// of its number, the number free in this company, no payment dated after
-/// today, and the lines adding up under the workspace's tax policy. The
-/// refusal is the one [`bring`] answers.
+/// Whether [`bring`] would write this invoice, without writing it: the
+/// partner's kind when given, the shape of its number, the number free in
+/// this company, no payment dated after today, and the lines adding up under
+/// the workspace's tax policy. The refusal is the one [`bring`] answers.
 pub async fn check_brought(ctx: &Ctx, brought: &BroughtInvoice) -> Result<()> {
     crate::invoices::check_brought(ctx, brought).await
 }

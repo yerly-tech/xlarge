@@ -1880,6 +1880,7 @@ async fn a_line_refused_is_answered_even_when_its_draft_cannot_be_thrown_away() 
         &world.ctx,
         published::BroughtInvoice {
             partner: Some(world.customer.clone()),
+            partner_kind: None,
             number: "B-1".into(),
             currency: "TRY".into(),
             written_on: "2026-09-30".into(),
