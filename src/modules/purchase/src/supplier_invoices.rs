@@ -9,9 +9,11 @@
 //! (153). Nothing is sent anywhere: e-invoices from suppliers wait for the
 //! integrator's account.
 //!
-//! Two guards, both in the database: one supplier's number is entered once
-//! (`purchase_invoice_number`, unique), and one receipt is billed once
-//! (`purchase_invoice_receipt_once`, unique). Eight people entering one
+//! Three guards, all in the database: one supplier's number is entered once
+//! (`purchase_invoice_number`, unique), one receipt is billed once
+//! (`purchase_invoice_receipt_once`, unique), and an order billed without a
+//! receipt, a dropship or a subcontracting service, is billed once
+//! (`purchase_invoice_once_per_order`, unique). Eight people entering one
 //! receipt's invoice at once leave one (`just rehearse supplier-invoice`).
 
 use rust_decimal::Decimal;
@@ -377,6 +379,7 @@ async fn bill_dropship(
             "CREATE type::record('purchase_invoice', $id) SET
                  company = type::record('company', $company),
                  purchase_order = type::record('purchase_order', $order),
+                 once_per_order = type::record('purchase_order', $order),
                  partner = type::record('partner', $partner),
                  number = $number, day = $day, currency = $currency,
                  net = type::decimal($net), vat = type::decimal($vat),
@@ -423,6 +426,9 @@ async fn bill_dropship(
         .await
         .map_err(|err| match err.params.get("index").map(String::as_str) {
             Some("purchase_invoice_number") => already_entered(),
+            Some("purchase_invoice_once_per_order") => {
+                AppError::conflict("purchase.already_billed")
+            }
             _ => err,
         })?;
     let (invoices, _) = of_order(handle, &order.id).await?;
@@ -524,6 +530,7 @@ async fn bill_service(
             "CREATE type::record('purchase_invoice', $id) SET
                  company = type::record('company', $company),
                  purchase_order = type::record('purchase_order', $order),
+                 once_per_order = type::record('purchase_order', $order),
                  partner = type::record('partner', $partner),
                  number = $number, day = $day, currency = $currency,
                  net = type::decimal($net), vat = type::decimal($vat),
@@ -571,6 +578,9 @@ async fn bill_service(
         .await
         .map_err(|err| match err.params.get("index").map(String::as_str) {
             Some("purchase_invoice_number") => already_entered(),
+            Some("purchase_invoice_once_per_order") => {
+                AppError::conflict("purchase.already_billed")
+            }
             _ => err,
         })?;
     let (invoices, _) = of_order(handle, &order.id).await?;

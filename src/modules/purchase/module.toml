@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 25
+schema_version = 27
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice
@@ -199,7 +199,7 @@ quantities = [
   "intercompany_bill.version",
   "intercompany_bill_line.position", "intercompany_bill_line.qty",
   "intercompany_bill_line.unit_price", "intercompany_bill_line.vat_rate",
-  "intercompany_bill_line.discount",
+  "intercompany_bill_line.discount", "intercompany_bill_line.withholding_fraction",
   # What company A paid of company B's supplier invoice, in that invoice's
   # currency (spec 189). The books pair is unique on the payment. The row
   # does not move, so it has no counter.
