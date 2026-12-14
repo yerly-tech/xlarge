@@ -41,7 +41,11 @@ system built CSVs in memory, up to 200 MB, once, straight into the browser.
   another server takes over if the first stops. The workspace is written to a
   file on the server's disk and put in the store a part at a time; the
   download is streamed from the store. A server never holds the file whole.
-  The rows are written as the database sends them (ADR 0012, 2026-10-27). A
+  Only the server whose lease is still current finishes it: one whose lease
+  ran out leaves the row and the file to the server that took it over. A row
+  says when its owner was told, so a server that stopped between the file and
+  the bell says so at its next round. The rows are written as the database
+  sends them (ADR 0012, 2026-10-27). A
   restore still reads the first line whole, so a workspace whose rows are
   larger than the memory of whoever puts it back is still a reason to move
   that half.

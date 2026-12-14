@@ -24,6 +24,7 @@ surrealdb = { workspace = true }
 xlarge-platform = { workspace = true }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 xlarge-catalog = { workspace = true }
 

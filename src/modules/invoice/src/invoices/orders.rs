@@ -152,15 +152,47 @@ async fn supplier_named(handle: &Handle, id: &str) -> Result<Customer> {
     })
 }
 
+/// The sealed return draft: the draft, its lines and its seal, every value read
+/// from the bound `$invoice_draft`, but for the return's number, which the
+/// caller's transaction sets in `$return_code` above this, and the company
+/// predicate, which the caller binds. A draft that could not be sealed is
+/// refused: its lines could be changed by hand.
+fn return_written() -> &'static str {
+    static WRITTEN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{DRAFT_WRITTEN}
+             FOR $line IN $invoice_draft.lines {{
+                 CREATE invoice_line SET invoice = type::record('invoice', $invoice_draft.id),
+                     position = $line.position, product = type::record('product', $line.product),
+                     description = $line.description, qty = <decimal> $line.qty,
+                     unit = $line.unit ?? NONE, unit_price = <decimal> $line.unit_price,
+                     vat_code = $line.vat_code, vat_rate = <decimal> $line.vat_rate,
+                     withholding_code = NONE, withholding_fraction = NONE,
+                     declaration_tag = IF $line.set_tag THEN $line.declaration_tag ELSE NONE END,
+                     vat_formula = IF $line.set_formula THEN $line.vat_formula ELSE NONE END;
+             }};
+             LET $invoice_sealed = (UPDATE type::record('invoice', $invoice_draft.id) SET
+                     sealed = true, version = version + 1,
+                     note = IF note = NONE THEN $return_code ELSE $return_code + ': ' + note END
+                 WHERE {READ_IN} RETURN VALUE id);
+             IF array::len($invoice_sealed) = 0 {{
+                 THROW '{{\"code\":\"invoice.no_such_invoice\",\"field\":\"id\"}}'
+             }};"
+        )
+    });
+    WRITTEN.as_str()
+}
+
 /// Goods sent back to a supplier, as the invoice their returner issues (spec
 /// 025): a draft of type IADE to the supplier, naming the supplier's own
 /// invoice, its lines the purchase's — VAT and amounts as bought, prorated by
-/// the quantity — written and sealed in one transaction. Issued like any
-/// invoice, from its own screen.
-pub(crate) async fn write_return(
+/// the quantity — and sealed. Checked here and handed back unwritten, its id
+/// and what to run, so the return, its goods and this are one transaction.
+/// Issued like any invoice, from its own screen.
+pub(crate) async fn return_write(
     ctx: &Ctx,
     input: crate::published::ReturnToSupplier,
-) -> Result<String> {
+) -> Result<(String, crate::published::Written)> {
     let handle = ctx.handle();
     let supplier = supplier_named(handle, &input.partner).await?;
     let base = base_of(ctx).await?;
@@ -203,7 +235,7 @@ pub(crate) async fn write_return(
             "vat_formula": formula,
         }));
     }
-    let id = write(
+    let (id, mut values) = draft_values(
         ctx,
         &supplier,
         &currency,
@@ -213,29 +245,15 @@ pub(crate) async fn write_return(
         Drafted::Return(&number, &day),
     )
     .await?;
-    let (open, companies) = company::bound(handle);
-    handle
-        .guarded(format!(
-            "FOR $line IN $lines {{
-                 CREATE invoice_line SET invoice = type::record('invoice', $id),
-                     position = $line.position, product = type::record('product', $line.product),
-                     description = $line.description, qty = <decimal> $line.qty,
-                     unit = $line.unit ?? NONE, unit_price = <decimal> $line.unit_price,
-                     vat_code = $line.vat_code, vat_rate = <decimal> $line.vat_rate,
-                     withholding_code = NONE, withholding_fraction = NONE,
-                     declaration_tag = IF $line.set_tag THEN $line.declaration_tag ELSE NONE END,
-                     vat_formula = IF $line.set_formula THEN $line.vat_formula ELSE NONE END;
-             }};
-             UPDATE type::record('invoice', $id) SET sealed = true, version = version + 1
-             WHERE {READ_IN};",
-        ))
-        .bind("id", id.clone())
-        .bind("xl_open", open)
-        .bind("xl_companies", companies)
-        .bind("lines", lines)
-        .run()
-        .await?;
-    Ok(id)
+    values["lines"] = lines.into();
+    Ok((
+        id,
+        crate::published::Written {
+            statement: return_written(),
+            bind: "invoice_draft",
+            values,
+        },
+    ))
 }
 
 /// A return to a supplier is the purchase's (spec 025): its supplier, its

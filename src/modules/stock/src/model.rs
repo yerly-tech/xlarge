@@ -367,7 +367,6 @@ pub struct SendingBack {
     /// The unit it was ordered in, by its code.
     pub unit: Option<String>,
     pub value: Decimal,
-    pub reference: String,
     /// The variant the receipt shelved, as it was stored on the move: none is
     /// the product's own shelf (spec 187).
     pub variant: Option<String>,

@@ -25,7 +25,10 @@ are not stored here; the row keeps the path.
   company of the member who issued it when that member belongs to exactly one
   company; every other old row, sign-ups included, keeps `company:the`. The
   migration ends every open portal session, because a session opened before a
-  link named a company cannot be given the right scope.
+  link named a company cannot be given the right scope. It ends the sessions
+  first and then places the links, so an upgrade that failed half way leaves a
+  link with no company, and the next start finishes both. Once every link has
+  a company, a start signs nobody out.
 - **Withdrawn, never removed.** `customer_portal.withdraw` ends a customer's
   link and whatever it opened; the row stays, because it is part of who was let
   in, when, and by whom.

@@ -14,6 +14,7 @@ use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::page::Page;
+use xlarge_platform::registry::Registry;
 
 use crate::rules::ready;
 
@@ -394,7 +395,7 @@ async fn the_job_writes_a_subscriptions_order_in_the_subscriptions_company() -> 
     )
     .await?;
     let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
-    assert_eq!(subscriptions::renew(&machine).await?, 2);
+    assert_eq!(subscriptions::renew(&machine).await?.written, 2);
     let read = subscriptions::get(&world.handle, &draft.row.id).await?;
     assert_eq!(read.orders.len(), 2);
     for order in &read.orders {
@@ -408,6 +409,89 @@ async fn the_job_writes_a_subscriptions_order_in_the_subscriptions_company() -> 
             "the order took no number: {}",
             order.code
         );
+    }
+    Ok(())
+}
+
+/// A person's own renew writes for the companies they are in: another
+/// company's due subscription is neither written, nor counted as a failure,
+/// nor named.
+#[tokio::test]
+async fn a_person_renews_only_their_own_company_s_subscriptions() -> Result<()> {
+    let world = ready().await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "sales", None, None).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE type::record('company', 'south') SET
+                 name = 'South', tax_number = '1234567890'",
+        )
+        .await?
+        .check()?;
+    let ada = identity::create_user(
+        &world.handle,
+        NewUser {
+            email: "ada@south.example".into(),
+            name: "Ada".into(),
+            role: Role::Manager,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(&world.handle, "south", &ada.id).await?;
+    let grant =
+        identity::sign_in(&world.handle, "ada@south.example", "a long enough password").await?;
+    let south = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let due = async |ctx: &Ctx, vat: &str| -> Result<String> {
+        let draft = subscriptions::create(
+            ctx,
+            NewSubscription {
+                partner: world.customer.clone(),
+                product: "VISIT".into(),
+                qty: d("1"),
+                unit_price: None,
+                vat_code: Some(vat.into()),
+                currency: None,
+                period: "monthly".into(),
+                start_on: Some("2026-09-30".into()),
+                note: None,
+            },
+        )
+        .await?;
+        let at = At {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+        };
+        subscriptions::activate(ctx, at).await?;
+        Ok(draft.row.id)
+    };
+    // The other company's: one that would be written and one that would fail.
+    let theirs = [
+        due(&world.ctx, "KDV20").await?,
+        due(&world.ctx, "KDV10").await?,
+    ];
+    let hers = due(&south, "KDV20").await?;
+    let rate = xlarge_module_tax::actions::by_code(&world.handle, "KDV10")
+        .await?
+        .expect("the rate");
+    xlarge_module_tax::actions::archive(&world.handle, &rate.id, rate.version).await?;
+
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    registry.about(actions::SUBJECTS)?;
+    let answer = registry
+        .call(&south, "sales.renew_subscriptions", serde_json::json!({}))
+        .await?;
+    let read = subscriptions::get(&world.handle, &hers).await?;
+    assert_eq!(read.orders.len(), 1);
+    assert_eq!(
+        answer,
+        serde_json::json!({ "written": 1, "orders": [read.orders[0].id], "failed": [] })
+    );
+    for id in &theirs {
+        let read = subscriptions::get(&world.handle, id).await?;
+        assert!(read.orders.is_empty(), "she wrote another company's order");
     }
     Ok(())
 }

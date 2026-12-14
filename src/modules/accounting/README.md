@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 33 |
+| Schema version | 34 |
 
 ## What it holds
 
@@ -86,6 +86,11 @@ the ledger's card on the management overview.
   A payment in another currency clears the receivable at the invoice's rate.
   The gap to the rate of the day the money arrived is its own entry, once:
   a gain on 646 or a loss on 656, against the same cash account (spec 178, A8).
+  Our return to a supplier in another currency debits 320 what the IADE says
+  and credits 153 what its goods took off the stock, at the rate they came in
+  at. The gap to the rate of the IADE's day is in the same entry: a gain on
+  646 or a loss on 656. In the workspace's own currency 153 is credited the
+  IADE's net. An entry already posted is not posted again.
 - **What the books are owed for goods** (`posting_intake`, spec 079): stock and
   purchase write the platform's `books.entry_due` inside the transaction that
   moved the goods, so this module depends on neither; its subscriber keeps each
