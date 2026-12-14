@@ -1,6 +1,7 @@
 //! The walks of files in and out, uploads and their names, loads from spreadsheets, a screen taken away as a file (they lived in `http.rs` until spec 087).
 #![cfg(test)]
 
+use crate::company_reads_walks::only_in;
 use crate::walk_helpers::*;
 
 /// An export walks every page, and stops at a ceiling. A file that stopped
@@ -399,6 +400,179 @@ async fn a_bank_statement_loads_once_and_keeps_two_equal_payments() {
         )
         .await;
     assert_eq!(summary["open"], 2, "{summary}");
+}
+
+/// Two companies, and somebody who belongs to each of them alone. The owner
+/// belongs to both.
+async fn two_companies(server: &Fixture) -> (Ctx, Ctx, Ctx) {
+    let owner = server.owner().await;
+    let (status, added) = server
+        .post(
+            serde_json::json!({ "surfaceId": "", "action": "identity.add_company",
+                "context": { "id": "north", "name": "Northern Holding" } }),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, 200, "{added}");
+    let both = Ctx::open(&server.db, &server.files, "acme", &owner)
+        .await
+        .expect("the owner's session");
+    assert_eq!(both.companies().len(), 2, "{:?}", both.companies());
+    let the = only_in(server, "the").await;
+    let north = only_in(server, "north").await;
+    for (who, name, iban) in [
+        (&the, "Main", "TR33 0006 1005 1978 6457 8413 26"),
+        (&north, "Main", "DE89 3704 0044 0532 0130 00"),
+    ] {
+        call(
+            who,
+            "bank.add_account",
+            serde_json::json!({ "name": name, "bank": "Ziraat", "iban": iban,
+                "ledgerAccount": "102" }),
+        )
+        .await
+        .expect("an account");
+    }
+    (the, north, both)
+}
+
+async fn call(
+    who: &Ctx,
+    action: &str,
+    input: serde_json::Value,
+) -> xlarge_platform::error::Result<serde_json::Value> {
+    crate::modules::registry()
+        .expect("the registry")
+        .call(who, action, input)
+        .await
+}
+
+/// Check these rows and load them: the job as it ends, or the refusal's code.
+async fn load_rows(who: &Ctx, action: &str, rows: &str) -> Result<serde_json::Value, String> {
+    let started = call(
+        who,
+        "imports.start",
+        serde_json::json!({ "rows": rows, "action": action }),
+    )
+    .await
+    .map_err(|why| why.code)?;
+    call(
+        who,
+        "imports.commit",
+        serde_json::json!({ "id": started["id"] }),
+    )
+    .await
+    .map_err(|why| why.code)
+}
+
+/// A statement line belongs to one company, so the same bytes loaded in one
+/// company hold nothing back from another: each names its own "Main". A
+/// partner is every company's, and the same file of them loads once.
+#[tokio::test]
+async fn the_same_file_loads_once_in_each_company_that_owns_its_rows() {
+    let server = ready().await;
+    let (the, north, _) = two_companies(&server).await;
+
+    let statement = "account,day,amount,description\n\
+                     Main,2026-09-30,100,EFT\n\
+                     Main,2026-09-30,100,EFT\n";
+    for who in [&the, &north] {
+        let job = load_rows(who, "bank.add_line", statement)
+            .await
+            .unwrap_or_else(|code| panic!("{:?}: {code}", who.companies()));
+        assert_eq!(job["done"], 2, "{job}");
+    }
+    for who in [&the, &north] {
+        assert_eq!(
+            load_rows(who, "bank.add_line", statement).await,
+            Err("imports.already_loaded".into()),
+            "{:?}: the same statement again",
+            who.companies()
+        );
+        let summary = call(who, "bank.summary", serde_json::json!({}))
+            .await
+            .expect("a summary");
+        assert_eq!(summary["open"], 2, "{summary}");
+    }
+
+    let partners = "code,name\nC-1,Deniz Su\n";
+    let job = load_rows(&the, "partners.create", partners)
+        .await
+        .expect("partners");
+    assert_eq!(job["done"], 1, "{job}");
+    assert_eq!(
+        load_rows(&north, "partners.create", partners).await,
+        Err("imports.already_loaded".into()),
+        "a partner is every company's"
+    );
+}
+
+/// A line goes to the company of the account it names, not to the one its
+/// loader is working in. Somebody in both companies could have put a file's
+/// rows in either, so nobody loads that file after them, and they do not load
+/// one that either company has loaded.
+#[tokio::test]
+async fn a_file_loaded_by_somebody_in_both_companies_is_not_loaded_again_in_either() {
+    let server = ready().await;
+    let (the, north, both) = two_companies(&server).await;
+
+    let of_north = "account,day,amount,description\n\
+                    DE89370400440532013000,2026-09-30,100,EFT\n";
+    let job = load_rows(&both, "bank.add_line", of_north)
+        .await
+        .expect("a statement of the other company");
+    assert_eq!(job["done"], 1, "{job}");
+    assert_eq!(
+        load_rows(&north, "bank.add_line", of_north).await,
+        Err("imports.already_loaded".into())
+    );
+
+    let of_the = "account,day,amount,description\n\
+                  TR330006100519786457841326,2026-09-30,100,EFT\n";
+    let job = load_rows(&the, "bank.add_line", of_the)
+        .await
+        .expect("a statement");
+    assert_eq!(job["done"], 1, "{job}");
+    assert_eq!(
+        load_rows(&both, "bank.add_line", of_the).await,
+        Err("imports.already_loaded".into())
+    );
+    for who in [&the, &north] {
+        let summary = call(who, "bank.summary", serde_json::json!({}))
+            .await
+            .expect("a summary");
+        assert_eq!(summary["open"], 1, "{summary}");
+    }
+}
+
+/// A load from before a claim named its company does not say where its rows
+/// went, so it still holds its file in every company.
+#[tokio::test]
+async fn a_file_loaded_before_claims_named_a_company_stays_loaded_in_each() {
+    let server = ready().await;
+    let (the, north, _) = two_companies(&server).await;
+    let statement = "account,day,amount,description\nMain,2026-09-30,100,EFT\n";
+    load_rows(&the, "bank.add_line", statement)
+        .await
+        .expect("a statement");
+    server
+        .db
+        .tenant_as_server(&server.tenant)
+        .await
+        .expect("the server's own handle")
+        .conn()
+        .query("UPDATE import_job SET claim = action + ':' + checksum")
+        .await
+        .and_then(|response| response.check())
+        .expect("the claim as it was written then");
+    for who in [&the, &north] {
+        assert_eq!(
+            load_rows(who, "bank.add_line", statement).await,
+            Err("imports.already_loaded".into()),
+            "{:?}",
+            who.companies()
+        );
+    }
 }
 
 // Spec 003: 1,000 partners, 1,000 products and 200 employees with
