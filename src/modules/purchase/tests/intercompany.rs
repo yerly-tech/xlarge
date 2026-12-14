@@ -201,6 +201,9 @@ async fn an_invoice_to_the_other_company_creates_its_bill_once() -> Result<()> {
     assert_eq!(bill.lines[0].unit_price, d("50"));
     assert_eq!(bill.lines[0].vat_rate, d("20"));
     assert_eq!(bill.lines[0].discount, d("10"));
+    assert_eq!(bill.lines[0].withholding_code, None);
+    assert_eq!(bill.lines[0].withholding_fraction, None);
+    assert_eq!(bill.withheld, d("0"));
 
     let mut response = world
         .handle
@@ -430,6 +433,115 @@ async fn a_posted_bill_uses_the_supplier_invoice_path_in_the_other_company() -> 
             ("320".into(), d("0"), d("40"), Some(supplier)),
         ]
     );
+    Ok(())
+}
+
+/// An invoice that withholds VAT is mirrored with its withholding, and the
+/// bill waits: the books have no account for the part the buyer pays to the
+/// tax office, so posting it would owe the supplier the whole VAT.
+#[tokio::test]
+async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
+    let world = ready().await?;
+    xlarge_module_invoice::published::load_withholding_codes(
+        &world.handle,
+        &[xlarge_module_invoice::published::WithholdingToLoad {
+            code: "T50".into(),
+            name: "Half of the VAT".into(),
+            fraction: d("0.5"),
+        }],
+    )
+    .await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "ADVICE".into(),
+            name: "Advice".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("service".into()),
+        },
+    )
+    .await?;
+    let customer = identity::company_of(&world.handle, "south")
+        .await?
+        .partner
+        .expect("company B has a partner");
+    let draft = invoices::create(
+        &world.owner,
+        NewInvoice {
+            partner: customer,
+            currency: None,
+            payment_days: Some(14),
+            note: None,
+        },
+    )
+    .await?;
+    // One line withholds and one does not: the whole bill waits.
+    for withholding_code in [Some("T50".to_string()), None] {
+        invoices::add_line(
+            &world.owner,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: Some("ADVICE".into()),
+                description: None,
+                qty: d("1"),
+                unit: None,
+                unit_price: d("1000"),
+                discount: None,
+                vat_code: "KDV20".into(),
+                withholding_code,
+            },
+        )
+        .await?;
+    }
+    let draft = invoices::get(world.owner.handle(), &draft.row.id).await?;
+    let issued = invoices::issue(
+        &world.owner,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    assert_eq!(issued.row.state, "issued", "company A's invoice goes out");
+    assert_eq!(issued.withheld, d("100"));
+
+    let bill = bill_for(&world.handle, &issued.row.id).await?;
+    let mirrored = intercompany::get(world.owner.handle(), &bill).await?;
+    assert_eq!(mirrored.state, "draft");
+    assert_eq!(mirrored.withheld, issued.withheld);
+    assert_eq!(mirrored.lines.len(), 2);
+    assert_eq!(mirrored.lines[0].withholding_code.as_deref(), Some("T50"));
+    assert_eq!(mirrored.lines[0].withholding_fraction, Some(d("0.5")));
+    assert_eq!(mirrored.lines[1].withholding_code, None);
+    assert_eq!(mirrored.lines[1].withholding_fraction, None);
+    let refused = intercompany::post(
+        &world.owner,
+        At {
+            id: bill.clone(),
+            version: 1,
+        },
+    )
+    .await;
+    assert_eq!(
+        refused.expect_err("the bill withholds VAT").code,
+        "purchase.intercompany_withholding"
+    );
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due' \
+             AND string::contains(payload.document, $bill)",
+        )
+        .bind(("bill", bill.clone()))
+        .await?;
+    let due: Vec<serde_json::Value> = response.take(0)?;
+    assert!(due.is_empty(), "nothing is told to the books: {due:?}");
+    let left = intercompany::get(world.owner.handle(), &bill).await?;
+    assert_eq!((left.state.as_str(), left.version), ("draft", 1));
     Ok(())
 }
 

@@ -143,8 +143,12 @@ lead or a deal.
   writes the order of every period due up to today as a draft — a person looks
   at its VAT and price before confirming — and moves the day on; its days
   count from the first, so the 31st stays the 31st after a short month. One
-  order per subscription and period: a record named after the pair
-  (`sales_subscription_period`) refuses a second. "Write the next order now"
+  that cannot be written (its VAT rate was put away, say) is skipped: the
+  others go on, and the answer and the audit chain name the orders written and
+  each failure with its code. The next run tries it again, and a run with
+  nothing due leaves no entry. Run by a person, it renews only the companies
+  they are in. One order per subscription and period: a record named after the
+  pair (`sales_subscription_period`) refuses a second. "Write the next order now"
   does the same for one. A subscription keeps the company it was written in,
   and every order it writes is that company's, numbered from that company's
   series — the hourly job has no company of its own, so without this its

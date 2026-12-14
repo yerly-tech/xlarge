@@ -6,6 +6,8 @@
 //! reads and posts it through the company wall. Posting accepts the draft
 //! and writes the same books events a supplier invoice writes, in the bill's
 //! company: stock or the cost of goods, the VAT, and the payable (spec 189).
+//! A bill whose invoice withheld VAT is shown with what is withheld and is
+//! not posted: the books have no account for that part yet.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -64,6 +66,9 @@ pub struct Bill {
     pub due_on: String,
     pub state: String,
     pub version: i64,
+    /// The VAT the buyer withholds, the sum of the lines, in the bill's
+    /// currency. The supplier is owed the gross less this.
+    pub withheld: Decimal,
     pub lines: Vec<BillLine>,
 }
 
@@ -78,6 +83,10 @@ pub struct BillLine {
     pub unit_price: Decimal,
     pub vat_rate: Decimal,
     pub discount: Decimal,
+    /// Copied from the invoice's line. Both absent when the line withholds
+    /// nothing, and on a bill written before the fields were kept.
+    pub withholding_code: Option<String>,
+    pub withholding_fraction: Option<Decimal>,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -104,7 +113,7 @@ const FIELDS: &str = "record::id(id) AS id, record::id(company) AS company, sour
 
 const LINE_FIELDS: &str = "record::id(id) AS id, position, \
      IF product = NONE THEN NONE ELSE record::id(product) END AS product, \
-     qty, unit_price, vat_rate, discount";
+     qty, unit_price, vat_rate, discount, withholding_code, withholding_fraction";
 
 /// The bill, when this request can see its company.
 pub async fn get(handle: &Handle, id: &str) -> Result<Bill> {
@@ -124,6 +133,8 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Bill> {
     let found =
         found.ok_or_else(|| AppError::not_found("purchase.no_such_intercompany").on_field("id"))?;
     let lines = lines_of(handle, &found.id).await?;
+    let places = crate::orders::places_of(handle, &found.currency).await?;
+    let withheld = lines.iter().map(|line| withheld_of(line, places)).sum();
     Ok(Bill {
         id: found.id,
         company: found.company,
@@ -134,6 +145,7 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Bill> {
         due_on: found.due_on,
         state: found.state,
         version: found.version,
+        withheld,
         lines,
     })
 }
@@ -142,6 +154,11 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Bill> {
 /// who cannot see the bill cannot post it. The books events are a supplier
 /// invoice's: stock or the cost of goods, the VAT, and the payable, in the
 /// bill's own company (spec 189).
+///
+/// A bill that withholds VAT is refused. The supplier is owed the VAT less
+/// the withheld part, and the withheld part belongs on an account the
+/// accountant has not named yet. Posting the whole VAT would owe the
+/// supplier too much, so nothing is posted.
 pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
     let handle = ctx.handle();
     let found = get(handle, &at.id).await?;
@@ -150,6 +167,9 @@ pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
     }
     if found.state != "draft" {
         return Err(AppError::new("purchase.intercompany_cannot_move").on_field("state"));
+    }
+    if found.lines.iter().any(withholds) {
+        return Err(AppError::new("purchase.intercompany_withholding"));
     }
     let (stock, cost, vat) = in_base(ctx, &found).await?;
     let (open, companies) = company::bound(handle);
@@ -211,8 +231,8 @@ async fn in_base(ctx: &Ctx, bill: &Bill) -> Result<(Decimal, Decimal, Decimal)> 
     let mut cost = Decimal::ZERO;
     let mut vat = Decimal::ZERO;
     for line in &bill.lines {
-        let net = crate::orders::discounted(line.qty, line.unit_price, line.discount, places);
-        vat += crate::orders::money(net * line.vat_rate / Decimal::ONE_HUNDRED, places);
+        let (net, line_vat) = amounts_of(line, places);
+        vat += line_vat;
         let stocked = match &line.product {
             Some(id) => is_stock(
                 &xlarge_module_products::published::kind_of(handle, id)
@@ -243,6 +263,28 @@ async fn in_base(ctx: &Ctx, bill: &Bill) -> Result<(Decimal, Decimal, Decimal)> 
     };
     let into = |amount: Decimal| crate::orders::money(amount * rate, base_places);
     Ok((into(stock), into(cost), into(vat)))
+}
+
+/// One line's net and VAT, each rounded once at the currency's places.
+fn amounts_of(line: &BillLine, places: u32) -> (Decimal, Decimal) {
+    let net = crate::orders::discounted(line.qty, line.unit_price, line.discount, places);
+    let vat = crate::orders::money(net * line.vat_rate / Decimal::ONE_HUNDRED, places);
+    (net, vat)
+}
+
+/// Whether the source invoice's line withheld VAT.
+fn withholds(line: &BillLine) -> bool {
+    line.withholding_code.is_some() || line.withholding_fraction.is_some()
+}
+
+/// The VAT the buyer withholds on one line: the fraction of the rounded VAT,
+/// rounded half up, as the invoice works it out.
+fn withheld_of(line: &BillLine, places: u32) -> Decimal {
+    let (_, vat) = amounts_of(line, places);
+    crate::orders::money(
+        vat * line.withholding_fraction.unwrap_or(Decimal::ZERO),
+        places,
+    )
 }
 
 /// Stock and consumable goods take the warehouse account. A service does not.
@@ -305,6 +347,12 @@ async fn insert_bill(handle: &Handle, bill: Mirror) -> Result<String> {
             if let Some(product) = &line.product {
                 row["product"] = json!(product);
             }
+            if let Some(code) = &line.withholding_code {
+                row["withholding_code"] = json!(code);
+            }
+            if let Some(fraction) = &line.withholding_fraction {
+                row["withholding_fraction"] = json!(fraction.to_string());
+            }
             row
         })
         .collect();
@@ -329,7 +377,11 @@ async fn insert_bill(handle: &Handle, bill: Mirror) -> Result<String> {
                      qty = type::decimal($line.qty),
                      unit_price = type::decimal($line.unit_price),
                      vat_rate = type::decimal($line.vat_rate),
-                     discount = type::decimal($line.discount);
+                     discount = type::decimal($line.discount),
+                     withholding_code = $line.withholding_code ?? NONE,
+                     withholding_fraction =
+                         IF ($line.withholding_fraction ?? NONE) = NONE THEN NONE
+                         ELSE type::decimal($line.withholding_fraction) END;
              };
              COMMIT TRANSACTION;",
         )
