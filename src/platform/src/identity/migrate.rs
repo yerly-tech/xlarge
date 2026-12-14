@@ -16,6 +16,10 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     // shipping this does not flip a menu anybody already uses.
     let previous = crate::schema::current_version(handle, "identity").await?;
     let born = previous.is_none();
+    // Version 105: two starts of one action and file meet on one row
+    // (`import_claim`) while they decide which job may open, removed when
+    // the job ends.
+    //
     // Version 87: a session remembers when it last proved it is still the
     // person — a password or an app code — and a sensitive act more than ten
     // minutes later asks again (spec 178, task 3).

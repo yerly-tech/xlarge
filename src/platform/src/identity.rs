@@ -175,7 +175,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 104 lets an incoming letter wait until its work is written
 /// (`mail_fetched.done`, `record`, `claim`, `claimed_at`).
 /// A row from before is done.
-pub const SCHEMA_VERSION: u32 = 104;
+/// 105 keeps the key two starts of one file write together (`import_claim`),
+/// removed when the job ends.
+pub const SCHEMA_VERSION: u32 = 105;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

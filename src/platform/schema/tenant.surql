@@ -1281,6 +1281,15 @@ DEFINE EVENT OVERWRITE approval_delegations_are_kept ON TABLE approval_delegatio
 -- from the rows when read. A row keeps its number and its state and the
 -- reason it did not go in, and never a cell of the file.
 
+-- One word per action and file, written by every start so two people at the
+-- same moment meet on one key: SurrealDB notices two transactions writing one
+-- key, not one reading what the other wrote (`stock_on_hand` says the same).
+-- A claim may name a company and let another company keep its own job for the
+-- same rows, so this row is their meeting point while the start decides; the
+-- job's end removes it.
+DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE at ON import_claim TYPE datetime DEFAULT time::now();
+
 DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE action ON import_job TYPE string READONLY
     ASSERT string::len($value) > 0;

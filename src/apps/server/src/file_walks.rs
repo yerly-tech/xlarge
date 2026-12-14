@@ -3,6 +3,7 @@
 
 use crate::company_reads_walks::only_in;
 use crate::walk_helpers::*;
+use xlarge_platform::files::{self, NewAttachment, Retention};
 
 /// An export walks every page, and stops at a ceiling. A file that stopped
 /// there used to look exactly like one holding the whole register — same
@@ -465,6 +466,27 @@ async fn load_rows(who: &Ctx, action: &str, rows: &str) -> Result<serde_json::Va
     .map_err(|why| why.code)
 }
 
+/// A file uploaded by somebody in one company, kept as the scratch file an
+/// import reads.
+async fn attached(server: &Fixture, who: &Ctx, name: &str, text: &str) -> String {
+    files::attach(
+        who.handle(),
+        &server.files,
+        who.tenant(),
+        &who.principal().user,
+        NewAttachment {
+            name,
+            content_type: "text/csv",
+            bytes: text.as_bytes().to_vec(),
+            about: None,
+            retention: Retention::Scratch,
+        },
+    )
+    .await
+    .expect("an uploaded file")
+    .id
+}
+
 /// A statement line belongs to one company, so the same bytes loaded in one
 /// company hold nothing back from another: each names its own "Main". A
 /// partner is every company's, and the same file of them loads once.
@@ -573,6 +595,162 @@ async fn a_file_loaded_before_claims_named_a_company_stays_loaded_in_each() {
             who.companies()
         );
     }
+}
+
+/// One person in north and one in both companies start the same bank
+/// statement at the same moment. They write different claims, so only a
+/// key both writes can meet on makes one job; repeated so the starts meet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_company_and_both_companies_starting_one_file_make_one_job() {
+    let server = ready().await;
+    let (_the, north, both) = two_companies(&server).await;
+    let rounds = 20;
+    for round in 0..rounds {
+        let statement = format!(
+            "account,day,amount,description\nDE89370400440532013000,2026-09-30,{},EFT-{round}\n",
+            100 + round
+        );
+        let file = attached(&server, &north, "statement.csv", &statement).await;
+        let (first, second) = tokio::join!(
+            call(
+                &north,
+                "imports.start",
+                serde_json::json!({ "file": &file, "action": "bank.add_line" })
+            ),
+            call(
+                &both,
+                "imports.start",
+                serde_json::json!({ "file": &file, "action": "bank.add_line" })
+            )
+        );
+        let made = [&first, &second]
+            .iter()
+            .filter(|answer| answer.is_ok())
+            .count();
+        assert_eq!(made, 1, "round {round}: {first:?} {second:?}");
+        for answer in [first, second] {
+            if let Err(why) = answer {
+                assert_eq!(why.code, "imports.already_loaded", "round {round}: {why:?}");
+            }
+        }
+    }
+    let jobs: Vec<String> = server
+        .db
+        .tenant_as_server(&server.tenant)
+        .await
+        .expect("the server handle")
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM import_job WHERE action = 'bank.add_line' ORDER BY id")
+        .await
+        .expect("the jobs")
+        .take(0)
+        .expect("the jobs");
+    assert_eq!(jobs.len(), rounds, "{jobs:?}");
+}
+
+/// A person who belongs to no company of a workspace with several is refused
+/// a company walled import as writing such a row is refused, and does not
+/// hold the file back from north.
+#[tokio::test]
+async fn a_person_with_no_company_is_refused_and_north_still_loads() {
+    let server = ready().await;
+    let (_the, north, _both) = two_companies(&server).await;
+    let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+    identity::create_user(
+        &handle,
+        NewUser {
+            email: "loner@example.com".into(),
+            name: "Loner".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await
+    .expect("a person");
+    let token = server
+        .sign_in("loner@example.com", "a long enough password")
+        .await;
+    let nobody = Ctx::open(&server.db, &server.files, "acme", &token)
+        .await
+        .expect("a session");
+    assert!(nobody.companies().is_empty(), "{:?}", nobody.companies());
+    let statement = "account,day,amount,description\nDE89370400440532013000,2026-09-30,100,EFT\n";
+    let file = attached(&server, &north, "statement.csv", statement).await;
+    let refused = call(
+        &nobody,
+        "imports.start",
+        serde_json::json!({ "file": &file, "action": "bank.add_line" }),
+    )
+    .await
+    .expect_err("a person in no company");
+    assert_eq!(refused.code, "identity.not_in_company");
+    assert_eq!(refused.status, 403);
+    let started = call(
+        &north,
+        "imports.start",
+        serde_json::json!({ "file": &file, "action": "bank.add_line" }),
+    )
+    .await
+    .expect("north starts the statement");
+    let job = call(
+        &north,
+        "imports.commit",
+        serde_json::json!({ "id": started["id"], "limit": 25 }),
+    )
+    .await
+    .expect("north loads the statement");
+    assert_eq!(job["done"], 1, "{job}");
+}
+
+/// Two people of two different single companies load the same statement
+/// bytes at the same moment. Each company owns its rows, so both load:
+/// meeting on the key holds neither back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_single_companies_load_the_same_file_at_once() {
+    let server = ready().await;
+    let (the, north, _both) = two_companies(&server).await;
+    for round in 0..5 {
+        let statement = format!(
+            "account,day,amount,description\nMain,2026-09-30,{},EFT-{round}\n",
+            100 + round
+        );
+        let (first, second) = tokio::join!(
+            call(
+                &the,
+                "imports.start",
+                serde_json::json!({ "rows": &statement, "action": "bank.add_line" })
+            ),
+            call(
+                &north,
+                "imports.start",
+                serde_json::json!({ "rows": &statement, "action": "bank.add_line" })
+            )
+        );
+        let first = first.unwrap_or_else(|why| panic!("the: round {round}: {why:?}"));
+        let second = second.unwrap_or_else(|why| panic!("north: round {round}: {why:?}"));
+        for (who, job) in [(&the, &first), (&north, &second)] {
+            let done = call(
+                who,
+                "imports.commit",
+                serde_json::json!({ "id": job["id"], "limit": 25 }),
+            )
+            .await
+            .expect("a load");
+            assert_eq!(done["done"], 1, "round {round}: {done}");
+        }
+    }
+    let left: Vec<String> = server
+        .db
+        .tenant_as_server(&server.tenant)
+        .await
+        .expect("the server handle")
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM import_claim")
+        .await
+        .expect("the keys")
+        .take(0)
+        .expect("the keys");
+    assert!(left.is_empty(), "{left:?}");
 }
 
 // Spec 003: 1,000 partners, 1,000 products and 200 employees with
