@@ -18,6 +18,7 @@ An invoice tells a customer what you bill them for. It starts as a draft; issued
 
 ## Good to know
 - The kind is chosen by itself: **e-Fatura** for a customer marked as receiving e-invoices (basic, commercial or public-sector, set on the partner), **Export** for one abroad, **e-Arşiv** for anyone else. Set this on the partner's screen, with **Receives e-invoices**, **e-Fatura profile** and **Country**. A draft marked **Registered export** is type IHRACKAYITLI.
+- On one line, **Quantity** times **Unit price**, before any discount, must stay below 1,000,000,000,000,000 (1,000 trillion). A larger line is not added: lower the quantity or the price, or split it into several lines.
 - An export invoice carries no VAT. The export fiscal position sets the zero rate and fills in exemption 301; a partner or a country can name another position.
 - An issued invoice is never changed or deleted; a wrong one is cancelled with **Cancel the invoice** and keeps its number, once any payment or return on it is voided.
 - An issued invoice keeps the net, VAT and withholding of each line as they were shown when it was issued; changing whether prices include VAT, the rounding, or a product later changes nothing on it, nor the VAT it declared. A draft follows today's settings.

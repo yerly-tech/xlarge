@@ -100,6 +100,11 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
     get(handle, &found.id).await
 }
 
+/// What a line's quantity times its price stays below, so that a total can sum
+/// lines. The schema holds the rule (`qty` and `unit_price` on
+/// `invoice_line`); here it is asked first, so the refusal can say the limit.
+const LINE_BOUND: i64 = 1_000_000_000_000_000;
+
 /// A line added to a draft (390): numbered after the last, a product's words
 /// and unit when it names one.
 pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
@@ -117,6 +122,16 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
     }
     if input.unit_price < Decimal::ZERO {
         return Err(AppError::new("invoice.price_below_zero").on_field("unitPrice"));
+    }
+    // Nothing back from the multiplication is a product past the type's range.
+    if input
+        .qty
+        .checked_mul(input.unit_price)
+        .is_none_or(|gross| gross >= Decimal::from(LINE_BOUND))
+    {
+        return Err(AppError::new("invoice.line_too_large")
+            .with("most", LINE_BOUND)
+            .on_field("qty"));
     }
     let discount = input.discount.unwrap_or(Decimal::ZERO);
     if discount < Decimal::ZERO || discount > Decimal::ONE_HUNDRED {

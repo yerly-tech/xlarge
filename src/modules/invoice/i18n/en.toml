@@ -110,6 +110,7 @@
 "invoice.quantity_must_be_positive" = "A quantity is more than nought."
 "invoice.price_below_zero" = "A price cannot be below nought."
 "invoice.amount_too_large" = "An amount saved by an earlier version is too large to total safely. Correct that amount before reading this total."
+"invoice.line_too_large" = "On one line, quantity times unit price must stay below {most} (1,000 trillion). Lower the quantity or the price, or split it into several lines."
 "invoice.discount_out_of_range" = "A discount is between nought and a hundred per cent."
 "invoice.payment_days_below_zero" = "Days to pay cannot be below nought."
 "invoice.payment_term_name" = "A payment term needs a name, of at most 80 characters."

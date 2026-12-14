@@ -110,6 +110,7 @@
 "invoice.quantity_must_be_positive" = "Miktar sıfırdan büyük olur."
 "invoice.price_below_zero" = "Fiyat sıfırın altında olamaz."
 "invoice.amount_too_large" = "Önceki bir sürümün kaydettiği tutar, güvenle toplanamayacak kadar büyük. Toplamı okumadan önce o tutarı düzeltin."
+"invoice.line_too_large" = "Bir satırda miktar çarpı birim fiyat {most} (1 katrilyon) sayısının altında kalmalıdır. Miktarı ya da fiyatı düşürün veya satırı birkaç satıra bölün."
 "invoice.discount_out_of_range" = "İndirim yüzde sıfır ile yüz arasında olur."
 "invoice.payment_days_below_zero" = "Vade sıfırın altında olamaz."
 "invoice.payment_term_name" = "Bir ödeme koşulunun adı olur; en çok 80 karakter."

@@ -18,6 +18,7 @@ Fatura, müşteriye neyi faturaladığınızı söyler. Elle ya da onaylanmış 
 
 ## Bilmeniz gerekenler
 - Faturanın türü kendiliğinden seçilir: e-Fatura kullanıcısı olarak işaretli müşteriye **e-Fatura** (temel, ticari ya da kamu, caride ayarlanır), yurt dışındaki müşteriye **İhracat**, diğerlerine **e-Arşiv**. Bunu carinin ekranında **e-Fatura kullanıcısı**, **e-Fatura senaryosu** ve **Ülke** değerleriyle ayarlarsınız. **İhraç kayıtlı** işaretli taslak tipi IHRACKAYITLI olur.
+- Bir satırda **Miktar** çarpı **Birim fiyat**, indirimden önce, 1.000.000.000.000.000 (1 katrilyon) sayısının altında kalmalıdır. Daha büyük satır eklenmez: miktarı ya da fiyatı düşürün veya satırı birkaç satıra bölün.
 - İhracat faturasında KDV olmaz. İhracat mali konumu sıfır oranını yazar ve 301 istisna kodunu doldurur; bir cari ya da bir ülke başka bir konum adlandırabilir.
 - Kesilen fatura değişmez ve silinmez. Yanlışsa **Faturayı iptal et** ile iptal edilir ve numarasını korur; tahsilatı ya da iadesi olan fatura, bunlar iptal edilmeden iptal edilemez.
 - Kesilen fatura, her satırın netini, KDV'sini ve tevkifatını kesildiğinde gösterildiği gibi tutar; fiyatların KDV'yi içerip içermemesi, yuvarlama ya da bir ürün sonradan değişse bile faturada ve bildirdiği KDV'de hiçbir şey değişmez. Taslak bugünün ayarlarını izler.

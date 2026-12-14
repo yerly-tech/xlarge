@@ -110,6 +110,7 @@
 "invoice.quantity_must_be_positive" = "Eine Menge ist größer als null."
 "invoice.price_below_zero" = "Ein Preis kann nicht unter null liegen."
 "invoice.amount_too_large" = "Ein von einer früheren Version gespeicherter Betrag ist zu groß, um sicher summiert zu werden. Korrigieren Sie diesen Betrag, bevor Sie die Summe lesen."
+"invoice.line_too_large" = "In einer Position muss Menge mal Einzelpreis unter {most} (1 Billiarde) bleiben. Verringern Sie die Menge oder den Preis, oder teilen Sie sie auf mehrere Positionen auf."
 "invoice.discount_out_of_range" = "Ein Rabatt liegt zwischen null und hundert Prozent."
 "invoice.payment_days_below_zero" = "Das Zahlungsziel kann nicht unter null liegen."
 "invoice.payment_term_name" = "Eine Zahlungsbedingung braucht einen Namen, höchstens 80 Zeichen."

@@ -185,7 +185,9 @@ fn a_line(invoice: &Invoice, product: Option<&str>, qty: &str, price: &str, vat:
     }
 }
 
-/// Each number fits its column; what they come to would not fit a sum.
+/// Each number fits its column; what they come to would not fit a sum. The
+/// person is told the limit, also when the product is past what a decimal
+/// holds, and a line just below it is taken.
 #[tokio::test]
 async fn a_line_too_large_to_total_is_refused() -> Result<()> {
     let world = ready().await?;
@@ -196,13 +198,29 @@ async fn a_line_too_large_to_total_is_refused() -> Result<()> {
         &[("1", "10", "KDV20")],
     )
     .await?;
-    let large = a_line(&draft, None, "1000000000", "1000000000", "KDV20");
-    let err = invoices::add_line(&world.ctx, large)
-        .await
-        .expect_err("a line of 10^18 was stored");
-    assert_eq!(err.code, "db.invalid_value");
+    for (qty, price) in [
+        ("1000000000", "1000000000"),
+        // The limit itself.
+        ("1000000000", "1000000"),
+        ("100000000000000", "1000000000000000000000000000"),
+    ] {
+        let large = a_line(&draft, None, qty, price, "KDV20");
+        let err = invoices::add_line(&world.ctx, large)
+            .await
+            .expect_err("a line at or above 10^15 was stored");
+        assert_eq!(err.code, "invoice.line_too_large", "{qty} x {price}");
+        assert_eq!(err.field.as_deref(), Some("qty"));
+        assert_eq!(
+            err.params.get("most").map(String::as_str),
+            Some("1000000000000000")
+        );
+        let after = invoices::get(&world.handle, &draft.row.id).await?;
+        assert_eq!(after.lines.len(), 1);
+    }
+    let below = a_line(&draft, None, "999999999", "1000000", "KDV20");
+    invoices::add_line(&world.ctx, below).await?;
     let after = invoices::get(&world.handle, &draft.row.id).await?;
-    assert_eq!(after.lines.len(), 1);
+    assert_eq!(after.lines.len(), 2);
     Ok(())
 }
 
