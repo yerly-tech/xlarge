@@ -529,10 +529,28 @@ async fn the_opening_price_list_is_seeded_only_when_hosted() {
         (accreditation.usd, accreditation.outside_cap),
         (5_900, true)
     );
+    let (status, feed) = server.get("/api/v1/prices?country=US", None).await;
+    assert_eq!(status, 200);
+    let lines = feed["list"]["lines"]
+        .as_array()
+        .expect("public price lines");
+    for (name, month, quarter, year) in [
+        ("laboratory_standard", 19_900, 49_800, 179_100),
+        ("laboratory_pro", 60_000, 150_000, 540_000),
+    ] {
+        let line = lines
+            .iter()
+            .find(|line| line["bundle"] == name)
+            .expect("bundle");
+        assert_eq!(line["amount"], month);
+        assert_eq!(line["quarter"], quarter);
+        assert_eq!(line["year"], year);
+        assert_eq!(line["outsideCap"], true);
+    }
     let bundle = published
         .lines
         .iter()
-        .find(|line| line.bundle.as_deref() == Some("laboratory_all"))
+        .find(|line| line.bundle.as_deref() == Some("laboratory_pro"))
         .expect("the bundle");
     assert_eq!(
         (bundle.usd, bundle.lira, bundle.eur),

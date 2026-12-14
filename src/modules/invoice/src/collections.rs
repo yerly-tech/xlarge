@@ -288,6 +288,9 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
     if !invoice.issued {
         return Err(AppError::new("invoice.not_issued").on_field("id"));
     }
+    if invoice.row.kind == "return" {
+        return Err(AppError::new("invoice.return_is_not_a_receivable").on_field("id"));
+    }
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     if input.amount <= Decimal::ZERO {
         return Err(AppError::new("invoice.amount_must_be_positive").on_field("amount"));
@@ -515,6 +518,9 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
     if !invoice.issued {
         return Err(AppError::new("invoice.not_issued").on_field("id"));
     }
+    if invoice.row.kind == "return" {
+        return Err(AppError::new("invoice.return_is_not_a_receivable").on_field("id"));
+    }
     let kind = input.document_kind.trim().to_string();
     let document_on = day(&input.document_on, "documentOn")?;
     if document_on > ctx.today().to_string() {
@@ -711,10 +717,12 @@ pub async fn return_sheet(handle: &Handle, id: &str) -> Result<serde_json::Value
 
 // ─────────────────────────── the book ───────────────────────────
 
-/// The receivables' searched rows: the issued ones, found by the state index
-/// before the word is checked, so a palette ask does not read every draft
-/// (spec 165).
+/// The receivables' searched rows: the issued customer invoices, found by the
+/// state index before the word is checked, so a palette ask does not read
+/// every draft (spec 165). A return to a supplier is never a customer
+/// receivable.
 pub const RECEIVABLES_SEARCH: &str = "state = 'issued' \
+     AND kind != 'return' \
      AND (number @@ $query OR customer_name @@ $query)";
 
 /// The book narrowed by the same full-text index the invoices list uses
@@ -744,21 +752,21 @@ async fn read_book_searched(
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
                     loyalty_discount ?? 0 AS loyalty_discount, issued_net, issued_vat, issued_withheld
-                 FROM invoice_line WHERE invoice.state = 'issued' AND {THROUGH_INVOICE};
+                 FROM invoice_line WHERE invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, amount
-                 FROM invoice_payment WHERE voided_at = NONE AND invoice.state = 'issued' AND {THROUGH_INVOICE};
+                 FROM invoice_payment WHERE voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, qty, line.qty AS line_qty,
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
                     line.issued_withheld AS issued_withheld
                  FROM invoice_return_line
-                 WHERE document.voided_at = NONE AND invoice.state = 'issued' AND {THROUGH_INVOICE};
+                 WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, net, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
-                 WHERE document.direction IN ['credit', 'debit'] AND invoice.state = 'issued' AND {THROUGH_INVOICE};"
+                 WHERE document.direction IN ['credit', 'debit'] AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};"
         ))
         .bind(("query", text.to_string()))
         .bind(("limit", limit.unwrap_or(u32::MAX)))
@@ -793,25 +801,25 @@ async fn read_book_all(
         .query(format!(
             "SELECT record::id(id) AS id, number, record::id(partner) AS partner, customer_name,
                     currency, places, rounding ?? 0dec AS rounding, issued_on, due_on
-                 FROM invoice WHERE state = 'issued'{READ_AND} ORDER BY id DESC;
+                 FROM invoice WHERE state = 'issued' AND kind != 'return'{READ_AND} ORDER BY id DESC;
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
                     loyalty_discount ?? 0 AS loyalty_discount, issued_net, issued_vat, issued_withheld
-                 FROM invoice_line WHERE invoice.state = 'issued' AND {THROUGH_INVOICE};
+                 FROM invoice_line WHERE invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, amount
-                 FROM invoice_payment WHERE voided_at = NONE AND invoice.state = 'issued' AND {THROUGH_INVOICE};
+                 FROM invoice_payment WHERE voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, qty, line.qty AS line_qty,
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
                     line.issued_withheld AS issued_withheld
                  FROM invoice_return_line
-                 WHERE document.voided_at = NONE AND invoice.state = 'issued' AND {THROUGH_INVOICE};
+                 WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, net, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
-                 WHERE document.direction IN ['credit', 'debit'] AND invoice.state = 'issued' AND {THROUGH_INVOICE};",
+                 WHERE document.direction IN ['credit', 'debit'] AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};",
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
@@ -1303,11 +1311,12 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
             "SELECT record::id(id) AS id, currency, base_currency, places, rate,
                     record::id(salesperson ?? created_by) AS person
                  FROM invoice
-                 WHERE state = 'issued' AND string::starts_with(issued_on ?? '', $month){READ_AND};
+                 WHERE state = 'issued' AND kind != 'return'
+                   AND string::starts_with(issued_on ?? '', $month){READ_AND};
              SELECT record::id(invoice) AS invoice, qty, qty AS line_qty, unit_price, discount,
                     vat_rate, issued_net
                  FROM invoice_line
-                 WHERE invoice.state = 'issued'
+                 WHERE invoice.state = 'issued' AND invoice.kind != 'return'
                    AND string::starts_with(invoice.issued_on ?? '', $month)
                    AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, qty, line.qty AS line_qty,
@@ -1315,6 +1324,7 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
                     line.vat_rate AS vat_rate, line.issued_net AS issued_net
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued'
+                   AND invoice.kind != 'return'
                    AND string::starts_with(invoice.issued_on ?? '', $month)
                    AND {THROUGH_INVOICE};",
         ))
@@ -1429,7 +1439,7 @@ pub async fn alert_rules(handle: &Handle) -> Result<()> {
             name: "Invoice overdue".into(),
             query: "SELECT record::id(id) AS id, number, customer_name AS customer, \
                     due_on AS dueOn FROM invoice \
-                    WHERE state = 'issued' AND due_on < $today AND owed > 0dec"
+                    WHERE state = 'issued' AND kind != 'return' AND due_on < $today AND owed > 0dec"
                 .into(),
             code: "invoice.alert.overdue".into(),
             level: Some(Level::Warning),
@@ -1445,7 +1455,7 @@ pub async fn alert_rules(handle: &Handle) -> Result<()> {
             name: "Invoice thirty days overdue".into(),
             query: "SELECT record::id(id) AS id, number, customer_name AS customer, \
                     due_on AS dueOn FROM invoice \
-                    WHERE state = 'issued' \
+                    WHERE state = 'issued' AND kind != 'return' \
                     AND due_on < time::format(<datetime> ($today + 'T00:00:00Z') - 30d, '%Y-%m-%d') \
                     AND owed > 0dec"
                 .into(),

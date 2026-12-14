@@ -5,8 +5,8 @@ use xlarge_platform::manifest::ModuleManifest;
 use xlarge_platform::registry::Registry;
 
 use super::{
-    dictionary, dictionary_for, filled, help, manifests, migrate_all, personal, registry,
-    schema_texts, screens_sharing, surface, surfaces,
+    dictionary, dictionary_for, filled, help, manifests, migrate_all, module_schemas, personal,
+    registry, schema_texts, screens_sharing, surface, surfaces,
 };
 
 /// Where a test build's workspaces are reached, `https://<key>.lab.example`:
@@ -33,6 +33,10 @@ pub struct XlargeProduct;
 impl xlarge_door::Product for XlargeProduct {
     fn schema_texts(&self) -> Vec<&'static str> {
         schema_texts()
+    }
+
+    fn module_schemas(&self) -> Result<Vec<(String, u32, &'static str)>> {
+        module_schemas()
     }
 
     fn bring_up<'a>(

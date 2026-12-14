@@ -243,27 +243,27 @@ const EXCEPTIONS: &[Exception] = &[
         reason: "campaign_recipient is PERMISSIONS NONE; the source campaign's company is validated and the editor aggregate applies both that company and READ_AND",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/consent.rs",
         item: "withdraw_by_token",
         reason: "campaign_recipient is PERMISSIONS NONE; the public token lookup stays on the editor connection with READ_AND and withdraws only in the recipient's stored company",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/tracking.rs",
         item: "opened",
         reason: "campaign_recipient is PERMISSIONS NONE; the public token update stays on the editor connection with READ_AND and the trial write keeps the recipient's company",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/dispatch.rs",
         item: "still_waiting",
         reason: "campaign_recipient is PERMISSIONS NONE; the source campaign's company is validated and the editor count applies both that company and READ_AND",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/consent.rs",
         item: "consents",
         reason: "contact_consent is PERMISSIONS NONE; the narrow consent action stays on the editor connection and applies READ_AND",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/consent.rs",
         item: "consent_on",
         reason: "contact_consent is PERMISSIONS NONE; the send decision stays on the editor connection and applies the recipient's company and READ_AND",
     },

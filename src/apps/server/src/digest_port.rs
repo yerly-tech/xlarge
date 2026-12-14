@@ -41,7 +41,7 @@ const COLLECTIONS: &str = "SELECT count() AS n FROM invoice_payment \
      WHERE voided_at = NONE AND paid_on >= $since \
      AND ($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)";
 const OPEN_INVOICES: &str =
-    "SELECT count() AS n FROM invoice WHERE state = 'issued' AND owed > 0dec";
+    "SELECT count() AS n FROM invoice WHERE state = 'issued' AND kind != 'return' AND owed > 0dec";
 const STOCK_ALERTS: &str = "SELECT count() AS n FROM notification WHERE string::starts_with(code, 'stock.alert') GROUP ALL";
 
 async fn count(ctx: &Ctx, since: &str, asked: Asked) -> Result<Figures> {
@@ -377,6 +377,92 @@ mod tests {
             figures.open_invoices,
             Some(1),
             "the other company's invoice"
+        );
+        Ok(())
+    }
+
+    /// A return to a supplier is not an open customer invoice in the digest.
+    #[tokio::test]
+    async fn a_supplier_return_is_not_counted_as_an_open_invoice() -> Result<()> {
+        let db = Db::in_memory().await?;
+        tenant::create(
+            &db,
+            NewTenant {
+                key: "acme".into(),
+                name: "Acme".into(),
+                timezone: None,
+                base_currency: None,
+                state: None,
+            },
+        )
+        .await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        identity::migrate(&handle).await?;
+        identity::create_user(
+            &handle,
+            NewUser {
+                email: "owner@acme.example".into(),
+                name: "Owner".into(),
+                role: Role::Owner,
+                password: Some("a long enough password".into()),
+            },
+        )
+        .await?;
+        xlarge_module_partners::migrate(&handle).await?;
+        xlarge_module_uom::migrate(&handle).await?;
+        xlarge_module_products::migrate(&handle).await?;
+        xlarge_module_sales::migrate(&handle).await?;
+        xlarge_module_invoice::migrate(&handle).await?;
+        handle
+            .conn()
+            .query(
+                "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+                 CREATE partner:c SET code = 'C1', name = 'Customer One', kind = 'customer';
+                 CREATE partner:s SET code = 'S1', name = 'Supplier One', kind = 'supplier';
+                 CREATE invoice:sale SET number = 'INV2026000000001', profile = 'efatura',
+                     state = 'draft', kind = 'sale', partner = partner:c,
+                     currency = 'TRY', places = 2, base_currency = 'TRY',
+                     issued_on = '2026-10-10', written_on = '2026-10-10',
+                     due_on = '2026-11-09', payment_days = 30,
+                     customer_name = 'Customer One', customer_country = 'TR',
+                     created_by = $owner;
+                 CREATE invoice_line:sale SET invoice = invoice:sale, position = 1,
+                     description = 'Service', qty = 1dec, unit_price = 1000dec,
+                     discount = 0dec, vat_code = 'KDV20', vat_rate = 20dec;
+                 UPDATE invoice:sale SET state = 'issued', version += 1;
+                 CREATE invoice:ret SET number = 'INV2026000000002', profile = 'efatura',
+                     state = 'draft', kind = 'return',
+                     refers_to_number = 'SUP2026000000001', refers_to_date = '2026-10-01',
+                     partner = partner:s, currency = 'TRY', places = 2, base_currency = 'TRY',
+                     issued_on = '2026-10-11', written_on = '2026-10-11',
+                     due_on = '2026-10-11', payment_days = 0,
+                     customer_name = 'Supplier One', customer_country = 'TR',
+                     created_by = $owner;
+                 CREATE invoice_line:ret SET invoice = invoice:ret, position = 1,
+                     description = 'Returned stock', qty = 1dec, unit_price = 500dec,
+                     discount = 0dec, vat_code = 'KDV20', vat_rate = 20dec;
+                 UPDATE invoice:ret SET sealed = true, version += 1;
+                 UPDATE invoice:ret SET state = 'issued', version += 1;",
+            )
+            .await?
+            .check()?;
+        let ctx = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+        let figures = HOST
+            .figures(
+                &ctx,
+                "2026-10-01",
+                Asked {
+                    sales: false,
+                    collections: false,
+                    open_invoices: true,
+                    stock_alerts: false,
+                },
+            )
+            .await?;
+        assert_eq!(
+            figures.open_invoices,
+            Some(1),
+            "only the customer sale counts as an open invoice"
         );
         Ok(())
     }

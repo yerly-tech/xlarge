@@ -396,26 +396,76 @@ fn read_modules(dir: &Path, found: &mut Vec<(String, ModuleManifest)>) {
     }
 }
 
+fn check_bundle(name: &str, expected: &[&str]) {
+    let apps = xlarge_catalog::apps::bundle_apps(name).expect("declared bundle");
+    assert_eq!(apps, expected.iter().map(|key| key.to_string()).collect());
+    for key in &apps {
+        let app = xlarge_catalog::apps::catalog()
+            .apps
+            .iter()
+            .find(|app| &app.key == key)
+            .expect("catalog app");
+        assert!(app.needs.iter().all(|need| apps.contains(need)), "{key}");
+        if key == "laboratory" {
+            assert_eq!(app.edition, "enterprise");
+        }
+    }
+}
+
 #[test]
-fn a_price_line_names_an_app_or_the_laboratory_bundle() {
-    use xlarge_catalog::apps::{PriceLineError, bundle_apps, price_line_ok};
-
-    let catalog = xlarge_catalog::apps::catalog();
-    let enterprise: BTreeSet<_> = catalog
-        .apps
-        .iter()
-        .filter(|app| app.edition == "enterprise")
-        .map(|app| app.key.clone())
-        .collect();
-    assert_eq!(
-        bundle_apps("laboratory_all").expect("the bundle"),
-        enterprise
+fn laboratory_standard_covers_daily_work() {
+    check_bundle(
+        "laboratory_standard",
+        &[
+            "laboratory",
+            "portal",
+            "instruments",
+            "esign",
+            "sales",
+            "stock",
+            "invoice",
+            "project",
+        ],
     );
-    assert!(bundle_apps("erp").is_none());
-    assert!(enterprise.len() > 1);
+}
 
+#[test]
+fn laboratory_pro_includes_standard_and_audit_work() {
+    check_bundle(
+        "laboratory_pro",
+        &[
+            "laboratory",
+            "portal",
+            "instruments",
+            "esign",
+            "sales",
+            "stock",
+            "invoice",
+            "project",
+            "accreditation",
+            "eln",
+            "qc",
+            "quality",
+            "stability",
+            "refstd",
+            "readiness",
+        ],
+    );
+}
+
+#[test]
+fn a_price_line_names_an_app_or_a_laboratory_bundle() {
+    use xlarge_catalog::apps::{PriceLineError, bundle_apps, declared_bundles, price_line_ok};
+
+    assert_eq!(
+        declared_bundles(),
+        &["laboratory_standard", "laboratory_pro"]
+    );
+    assert!(bundle_apps("laboratory_all").is_none());
+    for name in declared_bundles() {
+        assert_eq!(price_line_ok(None, Some(name)), Ok(()));
+    }
     assert_eq!(price_line_ok(Some("sales"), None), Ok(()));
-    assert_eq!(price_line_ok(None, Some("laboratory_all")), Ok(()));
     assert_eq!(
         price_line_ok(Some("erp"), None),
         Err(PriceLineError::UnknownApp)
@@ -425,7 +475,7 @@ fn a_price_line_names_an_app_or_the_laboratory_bundle() {
         Err(PriceLineError::UnknownBundle)
     );
     assert_eq!(
-        price_line_ok(Some("sales"), Some("laboratory_all")),
+        price_line_ok(Some("sales"), Some("laboratory_pro")),
         Err(PriceLineError::NamesOne)
     );
     assert_eq!(price_line_ok(None, None), Err(PriceLineError::NamesOne));
