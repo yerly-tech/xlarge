@@ -43,7 +43,7 @@ a year later.
 | 0003 | A rewrite, and two editions | The previous system is read-only reference; this one is rebuilt with a free edition and a paid one. |
 | 0004 | What gets a version number | Only what somebody installs or depends on; not every document. |
 | 0005 | Editions and the boundary rule | Open code, paid operation (spec 207 amendment 1): what two or more verticals can use is the core's and community, CAPA, electronic signatures, procedures, recalls and statistics included; a laboratory's ISO/IEC 17025 accreditation is the private `xlarge-lims` vertical's, hosted only; `xlarge-cloud` (renamed from `xlarge-enterprise` on 2026-11-25) is the hosted operation only. The core, `xlarge-cloud` and each vertical are their own repositories, pinned to one immutable core tag and named by a compatibility manifest. |
-| 0006 | Year one scope and the first slice | The laboratory first, commercial modules after, and when this repository goes public. |
+| 0006 | Year one scope and the first slice | The laboratory first, commercial modules after, and when this repository goes public. Since spec 207 (2026-11-23) the core is the general community ERP, and laboratory work is the private, hosted `xlarge-lims`, not self-hosted. |
 | 0007 | Cross-cutting rules | Time, money, error codes, roles, the ledger, costing, agents, customisation, identifiers — the rules no module may re-argue. |
 | 0008 | Repository layout and the stack | Rust and axum in one binary, SurrealDB with a database per workspace, SolidJS and A2UI, proven in phase 0 before anything was built on it. |
 | 0009 | A module is a folder, and a screen is a file | A module is a crate with a manifest, a schema, surfaces and tests; the platform knows no module's name. |

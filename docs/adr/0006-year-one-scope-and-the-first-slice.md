@@ -1,6 +1,6 @@
 # 0006 — Year one scope, the first slice, and how this repository goes public
 
-**Status:** accepted
+**Status:** accepted; its self-hosted laboratory superseded by spec 207 (2026-11-23, amended below)
 **Date:** 2026-09-15
 
 ## Context
@@ -105,6 +105,28 @@ shared renderer of the server's screen definitions. Capacitor stays the
 fallback and keeps the role the 2026-10-07 amendment gave it, until those
 renderers draw the catalog. Nothing goes to Apple before the company decides
 the store listing (ADR 0046). Desktop stays Tauri.
+
+## Amended by spec 207 (2026-11-23): no self-hosted laboratory
+
+Spec 207 moved laboratory work out of this repository. ADR 0005's amendment of
+the same day has the boundary; this one says what it ends here.
+
+**Kept, as history:** the laboratory was the first slice, and the order above
+stands as the record of it. The laboratory phase closed on 2026-09-28.
+
+**Superseded:** "A laboratory runs its daily work on a self-hosted community
+edition at about week 24", and the consequence that begins "A laboratory that
+adopts the community edition at week 24". The community edition carries no
+laboratory work, so there is nothing of it to self-host.
+
+**Superseded:** "laboratory daily work and accredited reporting" as part of what
+this repository contains. Both belong to `xlarge-lims`, a private repository that
+runs only in the company's hosted service until the owner opens it.
+
+**The core's scope** is the general community ERP: the platform, the shared
+master data and the modules any sector can use, free to self-host. The general
+modules a laboratory also uses, such as equipment, calibration and quality, stay
+in it.
 
 ## Amended 2026-12-10: the source opens before 0.1.0
 

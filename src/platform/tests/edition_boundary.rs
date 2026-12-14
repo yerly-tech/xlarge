@@ -293,6 +293,46 @@ fn no_laboratory_crate_is_in_the_core() {
     }
 }
 
+/// ADR 0006 put the laboratory first and promised it on a self-hosted community
+/// edition. Spec 207 (2026-11-23) ended that, and the record says so: a section
+/// dated that day or later names the spec and calls the promise superseded, in
+/// the paragraph that quotes it, and the status line points a reader there.
+#[test]
+fn adr_0006_records_the_end_of_self_hosted_laboratory_work() {
+    const DECIDED: &str = "2026-11-23";
+    let path = root().join("docs/adr/0006-year-one-scope-and-the-first-slice.md");
+    let text = std::fs::read_to_string(&path).expect("ADR 0006");
+    let on_or_after = |heading: &str| {
+        heading
+            .split(|c: char| !c.is_ascii_digit() && c != '-')
+            .any(|word| word.len() == DECIDED.len() && word >= DECIDED)
+    };
+    let flat = |part: &str| part.split_whitespace().collect::<Vec<_>>().join(" ");
+    let recorded = text.split("\n## ").skip(1).any(|section| {
+        let (heading, body) = section.split_once('\n').unwrap_or((section, ""));
+        on_or_after(heading)
+            && flat(section).contains("spec 207")
+            && body.split("\n\n").map(flat).any(|paragraph| {
+                paragraph.to_lowercase().contains("superseded")
+                    && paragraph.contains("A laboratory runs its daily work on a self-hosted")
+            })
+    });
+    assert!(
+        recorded,
+        "ADR 0006 still promises a self-hosted laboratory: no section dated {DECIDED} or later \
+         names spec 207 and calls that sentence superseded"
+    );
+    let status = text
+        .split("\n\n")
+        .find(|paragraph| paragraph.starts_with("**Status:**"))
+        .map(flat)
+        .expect("ADR 0006 has a status line");
+    assert!(
+        status.contains("spec 207") && status.contains(DECIDED),
+        "ADR 0006's status line does not name spec 207's amendment: {status}"
+    );
+}
+
 #[test]
 fn the_core_names_no_enterprise_crate() {
     let scan = scan();
