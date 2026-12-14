@@ -14,7 +14,7 @@
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use xlarge_platform::books;
-use xlarge_platform::company;
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -59,7 +59,8 @@ pub struct BilledDifference {
 pub struct ValueShares {
     /// Every value is a parameter of `binds`.
     pub statement: String,
-    /// The parameters of `statement`, all named `$value_share…`.
+    /// The parameters of `statement`, named `$value_share…`, and the company
+    /// wall's own.
     pub binds: Vec<(&'static str, serde_json::Value)>,
 }
 
@@ -115,8 +116,8 @@ pub fn billed(handle: &Handle, by: &str, bill: &BilledDifference) -> Result<Valu
             ("value_share_company", bill.company.clone().into()),
             ("value_share_day", bill.day.clone().into()),
             ("value_share_by", by.into()),
-            ("value_share_open", open.into()),
-            ("value_share_companies", companies.into()),
+            ("xl_open", open.into()),
+            ("xl_companies", companies.into()),
         ],
     })
 }
@@ -132,8 +133,7 @@ fn statement(books: &str) -> String {
              LET $share_company = IF $shelf = NONE
                  THEN type::record('company', $value_share_company)
                  ELSE $shelf.company ?? type::record('company', 'the') END;
-             IF $value_share_open = false
-                AND record::id($share_company) NOT IN $value_share_companies {{
+             IF $xl_open = false AND record::id($share_company) NOT IN $xl_companies {{
                  THROW '{{\"code\":\"identity.not_in_company\",\"field\":\"company\"}}'
              }};
              LET $product = type::record('product', $row.product);
@@ -164,7 +164,7 @@ fn statement(books: &str) -> String {
                  by = type::record('app_user', $value_share_by);
          }};
          LET $value_share_left = <decimal> math::sum(SELECT VALUE left_already
-             FROM stock_value_share WHERE bill = $value_share_bill);
+             FROM stock_value_share WHERE bill = $value_share_bill{READ_AND});
          -- The books put the whole difference on 153. What no shelf carries
          -- goes on to the cost of the goods that left, or comes off it.
          IF $value_share_left != 0dec {{
@@ -180,7 +180,7 @@ fn statement(books: &str) -> String {
                      product.sku AS sku, product.name AS name,
                      '0' AS qty, <string> math::abs(left_already) AS cost
                  FROM stock_value_share
-                 WHERE bill = $value_share_bill AND left_already != 0dec;
+                 WHERE bill = $value_share_bill AND left_already != 0dec{READ_AND};
              LET $books_amount = math::abs($value_share_left);
              {books};
          }}",

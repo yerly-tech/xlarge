@@ -657,7 +657,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "revalued",
         "`published::billed`'s statement, which is stock's `value_share::statement`: \
          this code's own words around the platform's books statement; every value is \
-         read from a bound `$value_share…` parameter or a `LET` of that text. Spliced \
+         read from a bound `$value_share…` parameter, the company wall's, or a `LET` of that text. Spliced \
          in so a bill, what it tells the books and what it adds to the stock value \
          are one transaction",
     ),
