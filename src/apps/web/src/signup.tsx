@@ -1,8 +1,8 @@
-// Starting free with a company address (spec 084): the front page's form for
+// Starting free with an email address (spec 084): the front page's form for
 // the hosted service. Asked first whether the server takes sign-ups at all
 // (`GET /api/v1/sign-up`, `sign_up.rs`). One that does not answers 200 with
 // `closed: true` and the page shows how to reach the company instead of the
-// form. Sign-up stays closed until the operator sets the terms. A company
+// form. Sign-up stays closed until the operator sets the terms. An email
 // address, the company, the workspace's address and, if the person likes, its
 // kind of business; the terms and the privacy notice accepted by their
 // version; a code to the address; and, when it comes back, the new workspace
@@ -148,7 +148,7 @@ function Form(props: { about: About }): JSX.Element {
   // Until the person writes an address of their own, it follows the company.
   const [ownAddress, setOwnAddress] = createSignal(false);
   const [kind, setKind] = createSignal("");
-  // The only package this build loads. The server refuses any other id.
+  const [taxNumber, setTaxNumber] = createSignal("");
   const [country, setCountry] = createSignal("tr");
   const [apps, setApps] = createSignal<string[]>([]);
   const [accepted, setAccepted] = createSignal(false);
@@ -156,6 +156,7 @@ function Form(props: { about: About }): JSX.Element {
   const [sent, setSent] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [said, setSaid] = createSignal<Said | null>(null);
+  const [noTrial, setNoTrial] = createSignal(false);
   // The published list, in the language's currency. A late answer from the
   // previous ticks is dropped. The code request sends the keys, never a price.
   const [prices, setPrices] = createSignal<Prices | null>(null);
@@ -203,7 +204,8 @@ function Form(props: { about: About }): JSX.Element {
       });
       const answer = (await response.json()) as Record<string, unknown>;
       if (!response.ok) {
-        setSaid(answer as unknown as Said);
+        if (answer.code === "sign_up.no_trial") setNoTrial(true);
+        else setSaid(answer as unknown as Said);
         return null;
       }
       return answer;
@@ -223,6 +225,8 @@ function Form(props: { about: About }): JSX.Element {
       workspace: workspace(),
       kind: kind() || null,
       country: country(),
+      taxNumber: taxNumber().trim(),
+      acceptNoTrial: noTrial(),
       terms: accepted() ? props.about.terms : "",
       // The keys only. A month, a currency or a list version is the published
       // list's, and a price on this request is ignored.
@@ -264,7 +268,8 @@ function Form(props: { about: About }): JSX.Element {
             when={sent()}
             fallback={
               <form
-                class="grid gap-3 sm:grid-cols-2"
+                class="grid min-w-0 gap-3 sm:grid-cols-2"
+                onInput={() => setNoTrial(false)}
                 novalidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -326,7 +331,7 @@ function Form(props: { about: About }): JSX.Element {
                     <span class="shrink-0 text-sm text-xl-muted">.{props.about.domain}</span>
                   </div>
                 </label>
-                <label class="flex flex-col gap-1 text-sm sm:col-span-2">
+                <label class="flex min-w-0 flex-col gap-1 text-sm">
                   <span class="text-xl-muted">{t("sign_up.field.country")}</span>
                   <select
                     class="xl-input"
@@ -335,7 +340,20 @@ function Form(props: { about: About }): JSX.Element {
                     onChange={(event) => setCountry(event.currentTarget.value)}
                   >
                     <option value="tr">{t("sign_up.country.tr")}</option>
+                    <option value="other">{t("sign_up.country.other")}</option>
                   </select>
+                </label>
+                <label class="flex min-w-0 flex-col gap-1 text-sm">
+                  <span class="text-xl-muted">{country() === "tr" ? t("sign_up.field.tax") : t("sign_up.field.vat")}</span>
+                  <input
+                    class="xl-input min-w-0"
+                    name="taxNumber"
+                    required
+                    autocomplete="off"
+                    inputmode={country() === "tr" ? "numeric" : "text"}
+                    value={taxNumber()}
+                    onInput={(event) => setTaxNumber(event.currentTarget.value)}
+                  />
                 </label>
                 <label class="flex flex-col gap-1 text-sm sm:col-span-2">
                   <span class="text-xl-muted">{t("sign_up.field.kind")}</span>
@@ -435,13 +453,21 @@ function Form(props: { about: About }): JSX.Element {
                     </a>
                   </span>
                 </label>
+                <Show when={noTrial()}>
+                  <div role="alert" class="text-sm sm:col-span-2">
+                    <p>{t("sign_up.no_trial")}</p>
+                    <a class="text-xl-blue underline" href={companyContact(props.about.legal) ?? props.about.legal}>
+                      {t("sign_up.contact")}
+                    </a>
+                  </div>
+                </Show>
                 <div class="flex flex-wrap items-center gap-3 sm:col-span-2">
                   <button
                     type="submit"
-                    class="xl-button xl-button-primary shrink-0 justify-center sm:justify-self-start"
+                    class="xl-button xl-button-primary max-w-full whitespace-normal justify-center sm:justify-self-start"
                     disabled={busy()}
                   >
-                    {t("sign_up.action.code")}
+                    {noTrial() ? t("sign_up.action.continue") : t("sign_up.action.code")}
                   </button>
                   <Show when={props.about.legal}>
                     <a
@@ -488,6 +514,7 @@ function Form(props: { about: About }): JSX.Element {
                   disabled={busy()}
                   onClick={() => {
                     setSent(false);
+                  setNoTrial(false);
                     setCode("");
                     setSaid(null);
                   }}

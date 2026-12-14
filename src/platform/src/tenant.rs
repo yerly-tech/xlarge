@@ -143,7 +143,8 @@ const FIELDS: &str = "key, name, state, timezone, base_currency, country, demo_p
 /// Bring the platform database up to date. Idempotent, like a module's schema.
 pub async fn migrate(db: &Db) -> Result<bool> {
     let handle = db.platform().await?;
-    // Version 21 separates demo preparation from the visitor clock.
+    // Version 22 separates demo preparation from the visitor clock.
+    // Version 21 remembers tax numbers and trial claims for hosted sign-up.
     // Version 20 keeps when this server saw a custom domain's proof (spec 179).
     // A host from before has none, and is no site until it is proved. The
     // statements add the field and the rule; nothing stored is changed.
@@ -187,7 +188,7 @@ pub async fn migrate(db: &Db) -> Result<bool> {
     // database that has been running since last week to take the new
     // statements; the statements themselves are written so that applying them
     // twice changes nothing.
-    crate::schema::apply(&handle, "platform", 21, SCHEMA).await
+    crate::schema::apply(&handle, "platform", 22, SCHEMA).await
 }
 
 /// Reserve a fresh demo slot before any of its slow work begins. Unlike

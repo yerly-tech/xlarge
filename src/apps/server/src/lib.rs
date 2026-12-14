@@ -1348,7 +1348,14 @@ async fn run() -> Result<()> {
                         per_day,
                         "this server takes sign-ups at its bare domain"
                     );
-                    Some(sign_up::SignUp::new(terms, legal, per_day).with_plans(plans_on))
+                    let signup = sign_up::SignUp::new(terms, legal, per_day).with_plans(plans_on);
+                    #[cfg(debug_assertions)]
+                    let signup = if std::env::var_os("XLARGE_WALK_MAIL_DNS").is_some() {
+                        signup.with_mail_lookup(std::sync::Arc::new(|_| Box::pin(async { true })))
+                    } else {
+                        signup
+                    };
+                    Some(signup)
                 }
             };
             let db = connect(&settings).await?;

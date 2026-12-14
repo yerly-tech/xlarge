@@ -308,11 +308,20 @@ DEFINE FIELD OVERWRITE tenant ON sign_up TYPE string;
 DEFINE FIELD OVERWRITE address ON sign_up TYPE string;
 DEFINE FIELD OVERWRITE domain ON sign_up TYPE string
     ASSERT string::len($value) > 2 AND string::len($value) <= 253;
+DEFINE FIELD OVERWRITE tax_number ON sign_up TYPE option<string>;
 DEFINE FIELD OVERWRITE terms ON sign_up TYPE string;
 DEFINE FIELD OVERWRITE at ON sign_up TYPE datetime READONLY;
 DEFINE INDEX OVERWRITE sign_up_tenant ON sign_up FIELDS tenant UNIQUE;
 DEFINE INDEX OVERWRITE sign_up_address ON sign_up FIELDS address;
 DEFINE INDEX OVERWRITE sign_up_domain ON sign_up FIELDS domain;
+
+-- Trial claims survive the sweep of deleted sign-ups. Keep only a keyed
+-- digest of the number here and omit shared mail domains.
+DEFINE TABLE OVERWRITE business_trial SCHEMAFULL;
+DEFINE FIELD OVERWRITE tax_key ON business_trial TYPE option<string>;
+DEFINE FIELD OVERWRITE domain ON business_trial TYPE option<string>;
+DEFINE INDEX OVERWRITE trial_tax ON business_trial FIELDS tax_key;
+DEFINE INDEX OVERWRITE trial_domain ON business_trial FIELDS domain;
 
 DEFINE TABLE OVERWRITE sign_up_turn SCHEMAFULL;
 DEFINE FIELD OVERWRITE turns ON sign_up_turn TYPE int DEFAULT 0;
@@ -327,7 +336,9 @@ DEFINE FIELD OVERWRITE secret ON sign_up_key TYPE string;
 -- unique index on the workspace and its day refuses the second in the one
 -- statement that writes it, however many ask at once. Who asked is their
 -- account's id, never their address. `lease_until` is how long the server
--- that is making it holds it; past it, another may take it over.
+-- that is making it holds it; past it, another may take it over, and only
+-- the server still holding it may finish or remove the file. `told_at` is
+-- when the bell and the mail went, so a restart says so at its next round.
 DEFINE TABLE OVERWRITE owner_takeout SCHEMAFULL;
 DEFINE FIELD OVERWRITE tenant ON owner_takeout TYPE string;
 DEFINE FIELD OVERWRITE day ON owner_takeout TYPE string;
@@ -336,6 +347,7 @@ DEFINE FIELD OVERWRITE asked_at ON owner_takeout TYPE datetime READONLY;
 DEFINE FIELD OVERWRITE state ON owner_takeout TYPE string
     ASSERT $value IN ['waiting', 'making', 'ready', 'failed', 'gone'];
 DEFINE FIELD OVERWRITE lease_until ON owner_takeout TYPE option<datetime>;
+DEFINE FIELD OVERWRITE told_at ON owner_takeout TYPE option<datetime>;
 DEFINE FIELD OVERWRITE made_at ON owner_takeout TYPE option<datetime>;
 DEFINE FIELD OVERWRITE until ON owner_takeout TYPE option<datetime>;
 DEFINE FIELD OVERWRITE bytes ON owner_takeout TYPE option<int>;
@@ -447,3 +459,9 @@ UPDATE entitlement SET read_only = read_only ?? false;
 UPDATE tenant WHERE expires_at != NONE AND expires_ns = NONE;
 UPDATE demo_lead WHERE at_ns = NONE;
 UPDATE erasure_copy WHERE at_ns = NONE;
+-- Before version 21 only company domains could sign up.
+FOR $signup IN (SELECT tenant, domain FROM sign_up WHERE tax_number = NONE) {
+    IF (SELECT VALUE trial_started FROM type::record('workspace_plan', $signup.tenant))[0] != NONE {
+        UPSERT type::record('business_trial', $signup.tenant) SET domain = $signup.domain;
+    };
+};
