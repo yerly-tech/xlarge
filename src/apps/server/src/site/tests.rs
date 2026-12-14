@@ -274,6 +274,18 @@ async fn the_site_font_is_the_file_we_host() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let app = app_router(api_for(
         db,
         Served::ByHost {
