@@ -657,7 +657,9 @@ jobs:
     needs: paths
     if: github.event_name == 'pull_request' && needs.paths.outputs.suite == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # With an empty cache the browser's system packages and the server's build
+    # took 17 minutes before the first walk (2026-12-14).
+    timeout-minutes: 45
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -687,4 +689,4 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/browser
         with:
-          command: npx playwright test --grep @path
+          command: npx playwright test --grep @path --reporter=line

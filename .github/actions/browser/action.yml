@@ -24,6 +24,9 @@ runs:
     # the short set quick enough for every pull request.
     - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
       with:
+        # One name for both jobs: the nightly walk on main fills the cache the
+        # pull requests read. A job's own name would leave theirs empty for ever.
+        shared-key: browser
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - run: npm ci
       shell: bash
