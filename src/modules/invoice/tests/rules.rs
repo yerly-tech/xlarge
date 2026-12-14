@@ -975,6 +975,103 @@ async fn an_export_invoice_carries_no_vat_and_its_customs_codes() -> Result<()> 
     Ok(())
 }
 
+/// An invoice written straight to the database already issued or already
+/// cancelled carries what one issued through the action carries: its number,
+/// its profile and its day, a rate for another currency, a buyer abroad for an
+/// export. Refused, it takes no number from the series.
+// invariant 389
+// invariant 393
+#[tokio::test]
+async fn an_invoice_created_already_issued_is_as_whole_as_an_issued_one() -> Result<()> {
+    let world = ready().await?;
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    let first = issued(&world, &draft, None).await?;
+    assert_eq!(first.row.state, "issued");
+    assert_eq!(first.row.number.as_deref(), Some("EAR2026000000001"));
+    assert_eq!(first.row.profile.as_deref(), Some("earsiv"));
+    assert_eq!(first.row.issued_on.as_deref(), Some("2026-09-30"));
+
+    // The same customer, currency and days as the invoice above, and only
+    // what each case adds.
+    let created = |extra: &str| {
+        format!(
+            "LET $like = (SELECT * FROM ONLY type::record('invoice', $id));
+             CREATE invoice SET kind = 'sale', partner = $like.partner,
+                 company = $like.company, base_currency = $like.base_currency,
+                 places = $like.places, written_on = $like.written_on,
+                 due_on = $like.due_on, payment_days = $like.payment_days,
+                 customer_name = $like.customer_name, created_by = $like.created_by,
+                 {extra}"
+        )
+    };
+    let whole = "number = 'EAR2026000000090', profile = 'earsiv', issued_on = '2026-09-30'";
+    let abroad = "number = 'EXP2026000000090', profile = 'export', issued_on = '2026-09-30'";
+    for state in ["issued", "cancelled"] {
+        for (extra, code) in [
+            ("currency = 'TRY'".to_string(), "invoice.not_numbered"),
+            (
+                "currency = 'TRY', number = 'EAR2026000000090', issued_on = '2026-09-30'".into(),
+                "invoice.not_numbered",
+            ),
+            (
+                "currency = 'TRY', profile = 'earsiv', issued_on = '2026-09-30'".into(),
+                "invoice.not_numbered",
+            ),
+            (
+                "currency = 'TRY', number = 'EAR2026000000090', profile = 'earsiv'".into(),
+                "invoice.not_numbered",
+            ),
+            (
+                "currency = 'TRY', brought = true, issued_on = '2026-09-30'".into(),
+                "invoice.not_numbered",
+            ),
+            (format!("currency = 'USD', {whole}"), "invoice.needs_a_rate"),
+            (
+                format!("currency = 'TRY', {abroad}"),
+                "invoice.export_is_abroad",
+            ),
+        ] {
+            refused_with(
+                direct(
+                    &world.handle,
+                    &created(&format!("state = '{state}', {extra}")),
+                    &first.row.id,
+                )
+                .await,
+                code,
+            );
+        }
+    }
+    let mut counted = world
+        .handle
+        .conn()
+        .query("SELECT VALUE id FROM invoice")
+        .await
+        .map_err(AppError::from)?;
+    let kept: Vec<surrealdb::types::RecordId> = counted.take(0).map_err(AppError::from)?;
+    assert_eq!(kept.len(), 1, "a refused invoice leaves no row");
+
+    // The next invoice issued through the action follows the first.
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    let second = issued(&world, &draft, None).await?;
+    assert_eq!(second.row.number.as_deref(), Some("EAR2026000000002"));
+
+    // A whole one is taken, and so is one brought from another program, which
+    // keeps the number it arrived with and has no profile.
+    for extra in [
+        whole,
+        "brought = true, number = 'OLD-7', issued_on = '2026-09-30'",
+    ] {
+        direct(
+            &world.handle,
+            &created(&format!("state = 'issued', currency = 'TRY', {extra}")),
+            &first.row.id,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// A position for a country wins over the export one. A position the partner
 /// names wins over both, including at home (spec 178).
 #[tokio::test]

@@ -17,7 +17,7 @@ Tedarikçi faturası, faturaladığı malların satın alma siparişine girilir.
 6. Kaydedin. Ödeme faturanın altında listelenir. Görmek için ona tıklayın. Bir yönetici veya sahip, yanlış kaydı **Ödemeyi iptal et** ile nedenini yazarak iptal eder; ödeme durur.
 
 ## Bilmekte fayda var
-- KDV 191 borç, 320 alacak (tedarikçiye borç) olarak kaydedilir. Faturanın kabul değerinin üstünde istediği kısım malın maliyetine eklenir (153); altında istediği kısım maliyetten düşer.
+- KDV 191 borç, 320 alacak (tedarikçiye borç) olarak kaydedilir. Faturanın kabul değerinin üstünde istediği kısım malın maliyetine (153) ve stok değerine eklenir; altında istediği kısım ikisinden de düşer. Farkın tamamını rafta kalan mal taşır. Rafta mal kalmadıysa ya da ucuz fatura kalan malın değerinden fazlasını düşürüyorsa, artan kısım satılan malın maliyetine (621) gider.
 - Bir tedarikçinin fatura numarası, nasıl yazılırsa yazılsın bir kez girilir; faturalanmış mal yeniden faturalanamaz. İki kişi aynı anda girerse biri kalır.
 - Başka para birimindeki sipariş, fatura tarihinin kuruyla sizin para biriminize çevrilir.
 - Mal kabulü, malları zaten KDV'siz değeriyle deftere koymuştu (153 borç, 320 alacak).

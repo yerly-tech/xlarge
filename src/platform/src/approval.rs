@@ -308,6 +308,95 @@ async fn company_about(handle: &Handle, about: &str) -> Result<Option<String>> {
 /// difference is about a product, which every company shares, and changes one
 /// company's shelf.
 pub async fn ask_in(ctx: &Ctx, asking: Asking<'_>, company: Option<&str>) -> Result<String> {
+    let (id, row) = checked(ctx, asking, company).await?;
+    ctx.handle()
+        .guarded(WRITE_REQUESTS)
+        .bind("asks", vec![row])
+        .run()
+        .await?;
+    Ok(id)
+}
+
+/// Requests that passed every check and are not written yet: the statement
+/// and what it binds, for a module to run in the one transaction that also
+/// writes the document they come from.
+///
+/// [`ask_in`] commits a request of its own, so a module that asked first and
+/// moved its document on second could be overtaken between the two: the
+/// document moved on once and the requests of both callers stayed.
+#[derive(Debug, Clone)]
+#[must_use = "the requests are not written until the statement is run"]
+pub struct Requests {
+    /// The ids the requests will have, in the order they were asked.
+    pub ids: Vec<String>,
+    /// Writes every request and its steps; every value is in `binds`.
+    pub statement: &'static str,
+    /// What `statement` reads: `$asks`, and nothing else.
+    pub binds: Vec<(&'static str, serde_json::Value)>,
+}
+
+/// [`ask_in`] for several requests at once, each with the company its work
+/// lands in, checked here and written by the caller's own transaction
+/// ([`Requests`]). One that could not be asked refuses them all.
+pub async fn requests_in(ctx: &Ctx, asked: Vec<(Asking<'_>, Option<&str>)>) -> Result<Requests> {
+    let mut ids = Vec::with_capacity(asked.len());
+    let mut rows = Vec::with_capacity(asked.len());
+    for (asking, company) in asked {
+        let (id, row) = checked(ctx, asking, company).await?;
+        ids.push(id);
+        rows.push(row);
+    }
+    Ok(Requests {
+        ids,
+        statement: WRITE_REQUESTS,
+        binds: vec![("asks", serde_json::Value::Array(rows))],
+    })
+}
+
+/// Every row of `$asks` written as a request and its steps.
+const WRITE_REQUESTS: &str = "
+    FOR $ask IN $asks {
+        LET $request = type::record('approval_request', $ask.id);
+        CREATE $request SET
+            subject = $ask.subject,
+            -- `?? NONE`, because a Rust `None` crosses the driver as NULL and an
+            -- `option<string>` column takes NONE and refuses NULL. Two words for
+            -- absence, and the column only knows one of them.
+            about = $ask.about ?? NONE,
+            transition = $ask.transition ?? NONE,
+            -- Cast, because a decimal crosses the driver as text: bound raw it
+            -- reaches a `decimal` column as a string and is refused there.
+            -- The brackets are load-bearing. `??` binds **looser** than `=` in
+            -- SurrealQL, which is the opposite of most languages, so
+            -- `$amount ?? NONE = NONE` parses as `$amount ?? (NONE = NONE)` and
+            -- takes the NONE branch exactly when there *is* a value. This
+            -- stored every amount as nothing for an afternoon, silently,
+            -- because nothing read one back.
+            amount = IF ($ask.amount ?? NONE) = NONE THEN NONE
+                     ELSE type::decimal($ask.amount) END,
+            requested_by = type::record('app_user', $ask.asker),
+            company = type::record('company', $ask.company),
+            action = $ask.action, input = $ask.input;
+        FOR $at IN $ask.steps {
+            -- The id is the server's, and sortable (ADR 0007): lexicographic
+            -- order is creation order. The inbox pages by it, so what has
+            -- waited longest is the first page and a cursor can say where it
+            -- stopped. A bare `CREATE` takes whatever random key the database
+            -- draws, which orders by nothing at all.
+            CREATE type::record('approval_step', $at.id) SET
+                request = $request,
+                position = $at.position,
+                needs_role = $at.needs_role
+        }
+    };
+";
+
+/// One request, checked and not written: its id and its row of `$asks`.
+async fn checked(
+    ctx: &Ctx,
+    asking: Asking<'_>,
+    company: Option<&str>,
+) -> Result<(String, serde_json::Value)> {
     // A request asks for its own module's work: the subject and the action
     // start with the same module key. The subject chooses the policy and the
     // action chooses the work, so a request whose two halves belonged to
@@ -340,39 +429,6 @@ pub async fn ask_in(ctx: &Ctx, asking: Asking<'_>, company: Option<&str>) -> Res
         }
     }
 
-    let statement = "
-        LET $request = (CREATE approval_request SET
-            subject = $subject,
-            -- `?? NONE`, because a Rust `None` crosses the driver as NULL and an
-            -- `option<string>` column takes NONE and refuses NULL. Two words for
-            -- absence, and the column only knows one of them.
-            about = $about ?? NONE,
-            transition = $transition ?? NONE,
-            -- Cast, because a decimal crosses the driver as text: bound raw it
-            -- reaches a `decimal` column as a string and is refused there.
-            -- The brackets are load-bearing. `??` binds **looser** than `=` in
-            -- SurrealQL, which is the opposite of most languages, so
-            -- `$amount ?? NONE = NONE` parses as `$amount ?? (NONE = NONE)` and
-            -- takes the NONE branch exactly when there *is* a value. This
-            -- stored every amount as nothing for an afternoon, silently,
-            -- because nothing read one back.
-            amount = IF ($amount ?? NONE) = NONE THEN NONE ELSE type::decimal($amount) END,
-            requested_by = type::record('app_user', $asker),
-            company = type::record('company', $company),
-            action = $action, input = $input)[0];
-        FOR $at IN $steps {
-            -- The id is the server's, and sortable (ADR 0007): lexicographic
-            -- order is creation order. The inbox pages by it, so what has
-            -- waited longest is the first page and a cursor can say where it
-            -- stopped. A bare `CREATE` takes whatever random key the database
-            -- draws, which orders by nothing at all.
-            CREATE type::record('approval_step', $at.id) SET
-                request = $request.id,
-                position = $at.position,
-                needs_role = $at.needs_role
-        };
-        RETURN record::id($request.id);
-    ";
     let steps: Vec<serde_json::Value> = policy
         .steps
         .iter()
@@ -386,21 +442,20 @@ pub async fn ask_in(ctx: &Ctx, asking: Asking<'_>, company: Option<&str>) -> Res
         })
         .collect();
 
-    let mut committed = handle
-        .guarded(statement)
-        .bind("subject", asking.subject)
-        .bind("about", asking.about)
-        .bind("transition", asking.transition)
-        .bind("amount", asking.amount)
-        .bind("asker", asker)
-        .bind("company", &company)
-        .bind("action", asking.action)
-        .bind("input", asking.input)
-        .bind("steps", steps)
-        .run()
-        .await?;
-    let id: Option<String> = committed.answer()?;
-    id.ok_or_else(|| AppError::internal("approvals.not_asked"))
+    let id = crate::ids::new_id();
+    let row = serde_json::json!({
+        "id": id,
+        "subject": asking.subject,
+        "about": asking.about,
+        "transition": asking.transition,
+        "amount": asking.amount,
+        "asker": asker,
+        "company": company,
+        "action": asking.action,
+        "input": asking.input,
+        "steps": steps,
+    });
+    Ok((id, row))
 }
 
 /// A write of many records asked rather than done (spec 133), when the

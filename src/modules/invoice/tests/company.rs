@@ -64,7 +64,8 @@ async fn an_invoice_from_before_the_field_still_reads() -> Result<()> {
              CREATE invoice:kept SET number = 'EAR2026000000001', profile = 'earsiv',
                  state = 'issued', kind = 'sale', partner = partner:a,
                  currency = 'TRY', base_currency = 'TRY', places = 2,
-                 written_on = '2026-09-30', due_on = '2026-10-30', payment_days = 30,
+                 written_on = '2026-09-30', issued_on = '2026-09-30',
+                 due_on = '2026-10-30', payment_days = 30,
                  customer_name = 'Deniz Su', customer_country = 'TR',
                  created_by = $owner, version = 1;",
         )
@@ -82,7 +83,8 @@ async fn an_invoice_from_before_the_field_still_reads() -> Result<()> {
              CREATE invoice:old SET number = 'EAR2026000000002', profile = 'earsiv',
                  state = 'issued', kind = 'sale', partner = partner:a,
                  currency = 'TRY', base_currency = 'TRY', places = 2,
-                 written_on = '2026-09-29', due_on = '2026-10-29', payment_days = 30,
+                 written_on = '2026-09-29', issued_on = '2026-09-29',
+                 due_on = '2026-10-29', payment_days = 30,
                  customer_name = 'Before companies', customer_country = 'TR',
                  created_by = $owner, version = 1;",
         )

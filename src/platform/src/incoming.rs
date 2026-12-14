@@ -232,7 +232,8 @@ pub struct Fetched {
     pub landed: i64,
     pub skipped: i64,
     pub unmatched: i64,
-    /// Not read this time, past the read's limits: the next read takes them.
+    /// Not landed this time: past the read's limits, or to an app that is
+    /// closed to this workspace. A later read takes them.
     pub waiting: i64,
 }
 
@@ -678,6 +679,8 @@ enum One {
     Landed,
     Skipped,
     Unmatched,
+    /// Its app is closed to this workspace: it waits for a later read.
+    Waiting,
 }
 
 async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
@@ -728,6 +731,13 @@ async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
         }
         Err(err) => {
             let _ = release(ctx.handle(), &letter.message_id).await;
+            // One closed app does not stop the letters after this one.
+            if matches!(
+                err.code.as_str(),
+                "entitlement.not_enabled" | "entitlement.read_only"
+            ) {
+                return Ok(One::Waiting);
+            }
             Err(err)
         }
     }
@@ -786,6 +796,39 @@ pub(crate) fn table_of(target: &str) -> Option<&'static str> {
     }
 }
 
+/// The apps a letter to this target writes in. A channel is the platform's
+/// own, and every workspace has it.
+fn apps_of(target: &str) -> &'static [&'static str] {
+    match target {
+        "lead" => &["crm"],
+        // A ticket may open a partner for its sender.
+        "ticket" => &["helpdesk", "partners"],
+        "opening" => &["recruitment"],
+        // What a webhook letter's files become.
+        "document" => &["documents"],
+        _ => &[],
+    }
+}
+
+/// Refuse a target whose app the workspace does not have.
+fn has_apps(ctx: &Ctx, target: &str) -> Result<()> {
+    match apps_of(target).iter().find(|app| !ctx.workspace_has(app)) {
+        Some(app) => Err(AppError::forbidden("entitlement.not_enabled").with("module", *app)),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a letter whose app the workspace does not have, or has left
+/// read-only. A lander writes around the registry, so this door asks what
+/// the registry asks before a write.
+pub(crate) fn may_land(ctx: &Ctx, target: &str) -> Result<()> {
+    has_apps(ctx, target)?;
+    for app in apps_of(target) {
+        ctx.refuse_read_only(app, "mail.receive")?;
+    }
+    Ok(())
+}
+
 /// Whether a record is already written under this id: an earlier read wrote
 /// it and stopped before it said so. A table this workspace does not have
 /// yet holds no record.
@@ -819,6 +862,7 @@ async fn land_on(
     {
         return landed_as(&alias.target, letter.record.clone());
     }
+    may_land(ctx, &alias.target)?;
     let (id, about, kept) = match alias.target.as_str() {
         "channel" => {
             let id = reply_on(ctx, alias.record.as_deref().unwrap_or(""), letter).await?;
@@ -899,6 +943,45 @@ async fn already_among(handle: &Handle, ids: Vec<String>) -> Result<HashSet<Stri
         .map_err(AppError::from)?;
     let rows: Vec<String> = found.take(0).map_err(AppError::from)?;
     Ok(rows.into_iter().collect())
+}
+
+#[derive(Debug, SurrealValue)]
+struct WaitingRow {
+    message_id: String,
+    alias: String,
+}
+
+/// The ids among these that an earlier read gave back because their app is
+/// closed, and whose alias still names a closed app. They are not fetched
+/// again: they are the oldest letters, and would take every night's limit
+/// before the letters after them.
+async fn waiting_for_an_app(ctx: &Ctx, ids: Vec<String>) -> Result<HashSet<String>> {
+    let closed: Vec<String> = aliases(ctx.handle())
+        .await?
+        .into_iter()
+        .filter(|alias| may_land(ctx, &alias.target).is_err())
+        .map(|alias| alias.local)
+        .collect();
+    if ids.is_empty() || closed.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut found = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT message_id, alias FROM mail_fetched
+             WHERE message_id IN $ids AND done = false AND landed = NONE
+                 AND claimed_at = NONE AND alias != NONE",
+        )
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<WaitingRow> = found.take(0).map_err(AppError::from)?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| closed.contains(&row.alias))
+        .map(|row| row.message_id)
+        .collect())
 }
 
 fn letter_of(message: &mail_parser::Message<'_>, message_id: String, bytes: &[u8]) -> Arrived {
@@ -1500,11 +1583,17 @@ where
             listed.iter().map(|one| one.key.clone()).collect(),
         )
         .await?;
+        let closed =
+            waiting_for_an_app(ctx, listed.iter().map(|one| one.key.clone()).collect()).await?;
         let (mut bodies, mut taken) = (0_usize, 0_usize);
         let mut rest = listed.into_iter();
         while let Some(one) = rest.next() {
             if known.contains(&one.key) {
                 fetched.skipped += 1;
+                continue;
+            }
+            if closed.contains(&one.key) {
+                fetched.waiting += 1;
                 continue;
             }
             let size = one.size.map_or(limits.largest, |size| {
@@ -1551,6 +1640,7 @@ where
                 One::Landed => fetched.landed += 1,
                 One::Skipped => fetched.skipped += 1,
                 One::Unmatched => fetched.unmatched += 1,
+                One::Waiting => fetched.waiting += 1,
             }
         }
     }
@@ -1716,6 +1806,7 @@ pub fn definitions() -> Vec<crate::registry::ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: AliasSetting = crate::wire::read(input)?;
+                    has_apps(&ctx, asked.target.trim()).map_err(|err| err.on_field("target"))?;
                     serde_json::to_value(set_alias(ctx.handle(), asked).await?)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })
@@ -1807,6 +1898,9 @@ mod claim {
         )
         .await
         .expect("tenant");
+        crate::entitlement::grant(&db, "acme", "crm", None, None)
+            .await
+            .expect("crm");
         let handle = db
             .tenant(&TenantId::parse("acme").expect("id"))
             .await

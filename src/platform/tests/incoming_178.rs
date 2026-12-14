@@ -114,6 +114,10 @@ async fn ready() -> Result<Ready> {
         },
     )
     .await?;
+    // Not recruitment: one test mails an app this workspace does not have.
+    for module in ["crm", "partners", "helpdesk"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    }
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
     let files = Store::in_memory();
@@ -809,6 +813,93 @@ async fn a_mailbox_is_read_one_message_at_a_time_within_its_limits() -> Result<(
         (6, 0, 0),
         "{fourth:?}"
     );
+    assert!(heard.bodies_asked().is_empty());
+    Ok(())
+}
+
+/// An address is not pointed at an app the workspace does not have.
+#[tokio::test]
+async fn an_alias_to_an_app_the_workspace_does_not_have_is_refused() -> Result<()> {
+    let ready = ready().await?;
+    let refused = ready
+        .call(
+            &ready.manager,
+            "mail.set_alias",
+            serde_json::json!({
+                "local": "jobs", "target": "opening", "record": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            }),
+        )
+        .await
+        .expect_err("no such app here");
+    assert_eq!(refused.code, "entitlement.not_enabled");
+    assert_eq!(refused.field.as_deref(), Some("target"));
+    assert!(incoming::aliases(&ready.handle).await?.is_empty());
+    Ok(())
+}
+
+/// Letters to an app the workspace does not have wait without taking a later
+/// read's limit: the letters after them still land.
+#[tokio::test]
+async fn letters_waiting_for_an_app_do_not_hold_back_the_ones_after_them() -> Result<()> {
+    let ready = ready().await?;
+    let channel =
+        talk::create_channel(&ready.handle, ready.owner.actor(), "Desk", None, "team").await?;
+    for (local, target, record) in [
+        ("jobs", "opening", "01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+        ("desk", "channel", channel.id.as_str()),
+    ] {
+        incoming::set_alias(
+            &ready.handle,
+            incoming::AliasSetting {
+                local: local.into(),
+                target: target.into(),
+                record: Some(record.into()),
+            },
+        )
+        .await?;
+    }
+    let heard = Heard::default();
+    let sent = |to: &str, id: &str| {
+        Held::plain(letter(
+            "Sam <sam@example.com>",
+            to,
+            id,
+            "Hello",
+            "Words of the letter.",
+        ))
+    };
+    let held = vec![
+        sent("jobs@acme.test", "job-1@example.com"),
+        sent("jobs@acme.test", "job-2@example.com"),
+        sent("desk@acme.test", "desk-3@example.com"),
+    ];
+    let port = a_mailbox_holding(held, heard.clone()).await;
+    incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+    ready
+        .call(
+            &ready.owner,
+            "mail.set_box",
+            a_box("127.0.0.1", port, "none"),
+        )
+        .await?;
+    let limits = incoming::ReadLimits {
+        messages: 1,
+        ..incoming::ReadLimits::default()
+    };
+
+    for (body, landed, waiting) in [("1", 0, 3), ("2", 0, 3), ("3", 1, 2)] {
+        heard.forget();
+        let fetched = incoming::fetch_within(&ready.owner, &limits).await?;
+        assert_eq!(heard.bodies_asked(), [body], "{fetched:?}");
+        assert_eq!(
+            (fetched.landed, fetched.waiting),
+            (landed, waiting),
+            "{fetched:?}"
+        );
+    }
+    heard.forget();
+    let fetched = incoming::fetch_within(&ready.owner, &limits).await?;
+    assert_eq!((fetched.skipped, fetched.waiting), (1, 2), "{fetched:?}");
     assert!(heard.bodies_asked().is_empty());
     Ok(())
 }

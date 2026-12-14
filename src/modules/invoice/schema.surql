@@ -1,13 +1,16 @@
+-- invoice, schema version 32: an invoice created already issued or already
+-- cancelled carries what issuing a draft asks for. Versions 1 to 31 stay.
+--
 -- invoice, schema version 31: a return to a supplier (kind = 'return') is not
 -- a customer receivable: its computed `owed` is nought, and customer payments
--- and customer returns against it are refused. Versions 1 to 30 stay.
+-- and customer returns against it are refused.
 --
 -- invoice, schema version 30: index `invoice` on `sales_order` and `state` so
 -- looking up whether an order already has an issued invoice reads directly
--- by order without scanning a customer's invoice history. Versions 1 to 29 stay.
+-- by order without scanning a customer's invoice history.
 --
 -- invoice, schema version 29 (comments only): a note names the rule it
--- keeps, not an internal review id. Versions 1 to 28 stay.
+-- keeps, not an internal review id.
 --
 -- invoice, schema version 28: invoices and the workspace's fiscal identity
 -- (spec 020); payments, returns and what is open (spec 026); withholding on
@@ -590,8 +593,11 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
 -- another currency (405), a buyer abroad for an export (406). A brought
 -- invoice (spec 164) keeps the number it arrived with and no profile: it is
 -- not an e-invoice of this product, and no series number is taken for it.
+-- A row created past the draft is asked the same (schema version 32). A
+-- backup is loaded with OPTION IMPORT, which runs no event.
 DEFINE EVENT OVERWRITE invoice_is_whole_when_issued ON TABLE invoice
-    WHEN $event = "UPDATE" AND $after.state = 'issued' AND $before.state = 'draft'
+    WHEN ($event = "UPDATE" AND $after.state = 'issued' AND $before.state = 'draft')
+         OR ($event = "CREATE" AND $after.state != 'draft')
     THEN {
         IF ($after.brought ?? false) = true {
             IF $after.number = NONE OR $after.issued_on = NONE OR $after.profile != NONE {

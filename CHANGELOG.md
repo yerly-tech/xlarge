@@ -126,10 +126,12 @@ it is published.
 
 ### Fixed
 
-- The money on a stock move carries its quantity's sign. A receipt with a negative value, or goods sent back to a supplier with a positive one, was accepted and left the shelf at an average nobody paid, below zero at worst. Both are now refused on the value's field (`stock.value_against_the_quantity`); a receipt of zero and a return of a negative value go through as before. Moves already written stay as they are. A workspace whose stock already stands at a negative average can still receive a transfer in transit: the goods arrive at the average of that moment instead of carrying a negative cost. The help page says the rule in Turkish, English and German (stock schema 46).
+- The money on a stock move carries its quantity's sign. A receipt with a negative value, or goods sent back to a supplier with a positive one, was accepted and left the shelf at an average nobody paid, below zero at worst. Both are now refused on the value's field (`stock.value_against_the_quantity`); a receipt of zero and a return of a negative value go through as before. Moves already written stay as they are. A workspace whose stock already stands at a negative average can still receive a transfer in transit: the goods arrive at the average of that moment instead of carrying a negative cost. The help page says the rule in Turkish, English and German (stock schema 47).
+- Closing a stocktake asks for each difference once. The requests were raised one by one and the stocktake closed after them, so two people closing it at once each raised the same difference, and approving both put it on the shelf twice; a close and a cancel at once left requests for a cancelled stocktake. The close, its requests and the lines that name them are now one transaction: the second person is told the stocktake is closed and has asked for nothing, and a line counted again while the stocktake closes is refused as changed (`stock.stale`) instead of asking for the count it replaced. For modules, `approval::requests_in` in `xlarge-platform` checks requests as `ask_in` does and hands back the statement that writes them, to run in the module's own transaction; `ask` and `ask_in` are called as before.
 - A return to a supplier (`kind = 'return'`) is no longer counted as a customer receivable, overdue reminder, open invoice in the digest or salesperson's monthly sale. The database's computed `invoice.owed` and the invoice screen both report zero open on a supplier return (matching the ledger, which posts it to supplier payables rather than customer receivables), customer payments and customer returns against it are refused (`invoice.return_is_not_a_receivable`), the receivables book, aging, customer credits, bank open-receivables suggestions, customer portal, overdue alerts and monthly commission query all exclude `kind = 'return'`, and existing workspaces' overdue alert rules stop firing on supplier returns without rewriting user-edited rules (invoice schema 31).
 - A supplier return in another currency takes off the stock account what its goods took off the stock. Account 153 was credited the return invoice's net at the rate of its own day, so goods bought at one rate and sent back at another left 153 above or below what stock is worth for good. The ledger now credits 153 the return's own cost and posts the gap between the two rates in the same entry, a gain on 646 or a loss on 656; 320 is still debited what the return invoice says, and a return in the workspace's own currency posts as before. A workspace that already has the profile gains the two lines at the next start and keeps the accounts its owner named (accounting schema 34). A return already posted stays as it was written: where its rate had moved, 153 needs a correcting entry by hand.
 - A bill between two companies of one workspace is no longer posted with the whole VAT owed to the supplier when its invoice withheld part of it. The bill's lines now keep the invoice line's withholding code and fraction, the bill shows the VAT withheld, and `purchase.post_intercompany` refuses it with `purchase.intercompany_withholding` and tells the books nothing, until the withheld part has an account. The invoice itself is issued as before, and a bill without withholding posts as before. A draft bill written before this keeps no withholding (purchase schema 26).
+- A supplier's bill that asks more or less than the goods were received at moves the stock value by the same amount as 153. The books took the difference and the goods did not: ten kilograms received at 1,000 and billed at 1,050 left 1,050 on 153 and 1,000 in the valuation, and sold at the old cost they left 50 on 153 for good. The bill's transaction now adds the difference to the goods still on the shelf, as a landed cost is, and to their average; what an empty shelf cannot carry, or what would take its value below nought, goes to the cost of goods (621). Bills entered before this version are not revalued after the fact. Stock is at schema 46.
 - An owner's takeout is finished and removed only by the server that still holds its lease: one whose lease ran out no longer deletes the file another server made or marks that row failed. A takeout made ready before its bell and mail were sent is told at the next round, not only by the round that made it.
 - A dropship order and a subcontracting service order are billed once, also when two people enter the supplier's invoice at the same moment under different numbers. Both bills used to be kept, so the supplier was owed twice and the VAT and a dropship's cost were posted twice: only a read before the write looked for an earlier bill, where an order with receipts is held by a unique index on each receipt. Such a bill now carries its order in `once_per_order`, unique in the database, and the second person is told that somebody billed it a moment ago (purchase schema 27).
 - A dealer's credit hold is released as soon as its sales order has an issued invoice, however many newer invoices for that dealer came after it. Releasing holds used to scan the customer's last 200 issued invoices through `issued_for_customer`, so an order invoiced before 200 later invoices kept its credit held forever; `dealers` now asks `invoice::published::has_issued_for_order`, which looks up the order directly on the new `invoice_sales_order` index (invoice schema 30).
@@ -274,6 +276,20 @@ it is published.
   otherwise a new customer is opened. A ticket from a letter whose topmost
   `Authentication-Results` does not show SPF, DKIM and DMARC all passing is
   marked `senderUnproved` (helpdesk schema 4), and its screen says so.
+- Incoming mail writes nothing in an app the workspace switched off, never
+  had, or left read-only. A letter to an alias of such an app used to open a
+  lead, a ticket (and its sender's partner) or an applicant there. Now the
+  webhook receiver answers `entitlement.not_enabled` or
+  `entitlement.read_only`, and the nightly read counts the letter in
+  `waiting` and goes on to the next one. The letter lands once the app is
+  open again, and one that waits is not fetched again before that, so it
+  takes no part of a night's limit.
+- A file on a webhook letter makes no document in a documents app that is
+  switched off or read-only. The letter's record and all its files are kept
+  first; the delivery is then refused and waits, and a later one makes the
+  documents on the same record.
+- `mail.set_alias` refuses a lead, ticket or job opening target whose app
+  the workspace does not have (`entitlement.not_enabled`).
 - An upgrade whose file backfills two new fields below its `-- recompute`
   line no longer stops at the first: the fields stay loose until the recompute
   has run. A workspace with `mail_group` rows from before schema 84 refused
@@ -295,6 +311,13 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- An invoice written to the database already issued or already cancelled
+  carries what issuing a draft asks for: its number, its profile and its day,
+  a rate for another currency, and a buyer abroad for an export. The database
+  asked this only when a draft was issued, so a direct write could leave an
+  issued invoice with no number. No action of this product writes one that
+  way. Rows already kept and a restored takeout stay as they are (invoice
+  schema 32).
 - A return to a supplier is priced at the supplier's invoice it names. Where
   the paper had asked another price or VAT than the order, the return invoice
   and what came off the open amount were still at the order's prices: goods

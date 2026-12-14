@@ -78,27 +78,27 @@ struct Last {
     on_hand_value: Decimal,
     average: Option<Decimal>,
     unvalued: Decimal,
-    /// The moment of the line, so a landed cost posted after it is added once
-    /// and a later move already carries it.
+    /// The moment of the line, so a landed cost or a bill's difference posted
+    /// after it is added once and a later move already carries it.
     at: String,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
-struct Landed {
+struct Added {
     product: String,
     company: String,
-    kurus: i64,
+    value: Decimal,
     posted_at: String,
 }
 
-/// What a landed cost added to a product's value after the last move the
-/// product had: a landing posted before that move is already in its average,
-/// and adding it again would count it twice.
-fn landed_after(last: &Last, landed: &[Landed], product: &str, company: &str) -> Decimal {
+/// What landed costs and suppliers' bills added to a product's value, or took
+/// off it, after the last move the product had: one posted before that move is
+/// already in its average, and adding it again would count it twice.
+fn added_after(last: &Last, added: &[Added], product: &str, company: &str) -> Decimal {
     let Ok(last_at) = chrono::DateTime::parse_from_rfc3339(&last.at) else {
         return Decimal::ZERO;
     };
-    landed
+    added
         .iter()
         .filter(|row| {
             row.product == product
@@ -106,7 +106,7 @@ fn landed_after(last: &Last, landed: &[Landed], product: &str, company: &str) ->
                 && chrono::DateTime::parse_from_rfc3339(&row.posted_at)
                     .is_ok_and(|posted| posted > last_at)
         })
-        .fold(Decimal::ZERO, |sum, row| sum + Decimal::new(row.kurus, 2))
+        .fold(Decimal::ZERO, |sum, row| sum + row.value)
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -165,7 +165,14 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                  WHERE location.kind = 'internal' AND value != NONE AND qty > 0dec
                    AND ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
                    {READ_AND}
-                 ORDER BY at DESC, id DESC {timeout};",
+                 ORDER BY at DESC, id DESC {timeout};
+             -- What suppliers' bills added to the goods on the shelf, or took
+             -- off them, on the days the books put it on 153.
+             SELECT record::id(product) AS product,
+                    record::id(company ?? type::record('company', 'the')) AS company,
+                    value, time::format(at, '%+') AS posted_at
+                 FROM stock_value_share
+                 WHERE day <= $day AND value != 0dec {READ_AND} {timeout};",
         ))
         .bind(("day", day.clone()))
         .bind(("day_end", day_end.to_rfc3339()))
@@ -175,16 +182,17 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .map_err(AppError::from)?;
     let held: Vec<Held> = response.take(0).map_err(AppError::from)?;
     let layers: Vec<Layer> = response.take(1).map_err(AppError::from)?;
+    let mut added: Vec<Added> = response.take(2).map_err(AppError::from)?;
     // A landed line has no company of its own. The editor connection can name
     // the document's company; the predicate is the wall. A company session is
     // not granted that graph, and a missing parent must not read as
     // `company:the`.
-    let mut added = handle
+    let mut landed = handle
         .conn()
         .query(
             "SELECT record::id(product) AS product,
                     record::id(landed.company ?? type::record('company', 'the')) AS company,
-                    math::sum(amount) AS kurus,
+                    <decimal> math::sum(amount) / 100dec AS value,
                     time::format(landed.posted_at, '%+') AS posted_at
              FROM stock_landed_cost_line
              WHERE landed.state = 'posted' AND landed.day <= $day
@@ -197,7 +205,8 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let landed: Vec<Landed> = added.take(0).map_err(AppError::from)?;
+    let landed: Vec<Added> = landed.take(0).map_err(AppError::from)?;
+    added.extend(landed);
     // Every layer belongs to one product and company: grouping once turns the
     // old scan of all layers for every product into one pass over them,
     // so the work grows with the moves, not their square.
@@ -208,9 +217,9 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
             .or_default()
             .push(layer);
     }
-    let mut landed_by: HashMap<(String, String), Vec<Landed>> = HashMap::new();
-    for row in landed {
-        landed_by
+    let mut added_by: HashMap<(String, String), Vec<Added>> = HashMap::new();
+    for row in added {
+        added_by
             .entry((row.product.clone(), row.company.clone()))
             .or_default()
             .push(row);
@@ -224,10 +233,13 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                 let last = row.last.filter(|last| last.on_hand_qty > Decimal::ZERO)?;
                 let key = (row.product.clone(), row.company.clone());
                 let own = layers_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                let lands = landed_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                let extra = landed_after(&last, lands, &row.product, &row.company);
+                let own_added = added_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
+                let extra = added_after(&last, own_added, &row.product, &row.company);
                 Some(Worth {
-                    fifo: fifo(own, &row.product, &row.company, last.on_hand_qty) + extra,
+                    // A cheaper bill can take off more than the newest layers
+                    // alone are worth; goods on a shelf are never below nought.
+                    fifo: (fifo(own, &row.product, &row.company, last.on_hand_qty) + extra)
+                        .max(Decimal::ZERO),
                     product: row.product,
                     company: row.company,
                     sku: row.sku.unwrap_or_default(),

@@ -653,6 +653,15 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the stock move and the return invoice can name it (spec 025)",
     ),
     (
+        "modules/purchase/src/supplier_invoices.rs",
+        "revalued",
+        "`published::billed`'s statement, which is stock's `value_share::statement`: \
+         this code's own words around the platform's books statement; every value is \
+         read from a bound `$value_share…` parameter, the company wall's, or a `LET` of that text. Spliced \
+         in so a bill, what it tells the books and what it adds to the stock value \
+         are one transaction",
+    ),
+    (
         "modules/purchase/src/rfqs.rs",
         "take",
         "`series::taking(...)` for a request for quotation's number, as for a \
@@ -838,7 +847,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         COMPANY_PREDICATE,
     ),
     (
-        "modules/service/src/jobs.rs",
+        "modules/service/src/jobs/completion.rs",
         "set",
         "`completion_write`'s private callers build only field assignments from \
          fixed words and numeric progress already read or computed here; record \
@@ -1064,7 +1073,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          every value it sets is bound (spec 033)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "field",
         "the display field a module declared in its `module.toml` \
          (`[[similar]] display`, or the literal `name`); `plain_ident` keeps \
@@ -1072,17 +1081,25 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          caller reaches the name (spec 148, part C)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "wall",
         "`company::wall` answers a fixed predicate over a path written in \
          `company.rs`, and `true` stands for a shared table; company ids and \
          the open flag are bound (spec 189)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` from `db::READ_DEADLINE`, \
          which nothing outside the crate sets",
+    ),
+    (
+        "platform/src/approval.rs",
+        "WRITE_REQUESTS",
+        "a `const &str` of this file: a request's CREATE and its steps', one per \
+         row of the bound `$asks`; every value is read from that row. A const \
+         because `requests_in` hands the same words to a module's own \
+         transaction",
     ),
     (
         "platform/src/approval.rs",

@@ -17,7 +17,7 @@ Eine Lieferantenrechnung wird auf der Bestellung erfasst, deren Ware sie abrechn
 6. Speichern. Die Zahlung steht auf der Rechnung. Klicken Sie sie, um sie zu sehen. Ein Manager oder der Inhaber storniert einen Fehler dort mit **Zahlung stornieren** und einem Grund; die Zahlung bleibt.
 
 ## Gut zu wissen
-- Die Umsatzsteuer wird auf 191 an 320 gebucht, dem Lieferanten geschuldet. Was die Rechnung über den Wert des Eingangs hinaus verlangt, kommt zu den Kosten der Ware (153); was sie darunter verlangt, geht davon ab.
+- Die Umsatzsteuer wird auf 191 an 320 gebucht, dem Lieferanten geschuldet. Was die Rechnung über den Wert des Eingangs hinaus verlangt, kommt zu den Kosten der Ware (153) und zu ihrem Lagerwert; was sie darunter verlangt, geht von beiden ab. Die Ware, die noch im Regal liegt, trägt die ganze Differenz. Ist keine mehr da oder zieht eine günstigere Rechnung mehr ab, als sie wert ist, geht der Rest in die Kosten der verkauften Ware (621).
 - Die Rechnungsnummer eines Lieferanten wird einmal erfasst, wie auch immer sie geschrieben ist; abgerechnete Ware kann nicht erneut abgerechnet werden. Erfassen zwei Personen sie im selben Augenblick, bleibt eine.
 - Eine Bestellung in einer anderen Währung wird zum Kurs des Rechnungsdatums umgerechnet.
 - Der Wareneingang selbst hat die Ware schon mit ihrem Wert ohne Umsatzsteuer gebucht (153 an 320).

@@ -193,7 +193,9 @@ pub async fn pull_loopback(addr: std::net::SocketAddr, path: &str) -> Result<Vec
 /// The letter waits until its record, its note and its
 /// files are written; a delivery that failed part-way is finished by the next
 /// one, on the same record. While another delivery holds it, this one is
-/// refused as busy, so the provider sends it again.
+/// refused as busy, so the provider sends it again. A letter whose app the
+/// workspace does not have, or has left read-only, is refused and waits the
+/// same way: nothing is written until the app is open.
 pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<Landed> {
     if body.len() > LARGEST {
         return Err(AppError::new("mail.inbound_too_big"));
@@ -319,6 +321,7 @@ async fn open_record(
     {
         return Ok(record.to_string());
     }
+    incoming::may_land(ctx, &alias.target)?;
     let arrived = Arrived {
         from_address: letter.from_address.clone(),
         from_name: letter.from_name.clone(),
@@ -694,11 +697,9 @@ async fn keep_all(ctx: &Ctx, about: &str, files: &[Attached]) -> Result<()> {
         return Ok(());
     }
     files::names_a_record(about)?;
+    let mut attached = Vec::new();
     for file in files {
         // A file an earlier delivery of this letter kept is not kept twice.
-        // The keeper is asked again: a delivery that stopped after the file
-        // and before its document is finished here, and the keeper keeps one
-        // document per file.
         let (kept, _) = files::attach_once(
             ctx.handle(),
             ctx.files(),
@@ -713,17 +714,23 @@ async fn keep_all(ctx: &Ctx, about: &str, files: &[Attached]) -> Result<()> {
             },
         )
         .await?;
-        if let Some(keeper) = DOCUMENTS.get() {
-            keeper(
-                ctx.clone(),
-                KeptFile {
-                    attachment: kept.id,
-                    name: file.name.clone(),
-                    about: about.to_string(),
-                },
-            )
-            .await?;
-        }
+        attached.push(KeptFile {
+            attachment: kept.id,
+            name: file.name.clone(),
+            about: about.to_string(),
+        });
+    }
+    let Some(keeper) = DOCUMENTS.get() else {
+        return Ok(());
+    };
+    // Asked after every file is on the record, so a closed documents app
+    // loses none of them: the letter waits, and only its documents are left.
+    incoming::may_land(ctx, "document")?;
+    for file in attached {
+        // The keeper is asked again for a file an earlier delivery kept: one
+        // that stopped before its document is finished here, and the keeper
+        // keeps one document per file.
+        keeper(ctx.clone(), file).await?;
     }
     Ok(())
 }

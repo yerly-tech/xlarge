@@ -106,6 +106,9 @@ async fn ready() -> Result<Ready> {
         },
     )
     .await?;
+    for module in ["crm", "partners", "helpdesk", "recruitment", "documents"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    }
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
     let files = Store::in_memory();

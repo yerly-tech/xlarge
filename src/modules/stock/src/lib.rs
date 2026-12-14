@@ -28,6 +28,7 @@ pub mod reorder;
 pub mod routes;
 pub mod transfers;
 pub mod unit_cost;
+pub mod value_share;
 pub mod warehouses;
 pub mod worth;
 

@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 46 |
+| Schema version | 47 |
 
 ## What it holds
 
@@ -107,6 +107,15 @@ arrive here as a move.
   shelf to another, `TRF-2026-0001`; a draft gathers lines, sending moves them
   into in transit, receiving moves them onto the second shelf at the cost they
   left with, even if another receipt moved the average while they waited.
+- **A bill's share of the stock value** (`stock_value_share`): a supplier's
+  bill that is not what its receipts were received at moves 153, so it moves
+  the stock value by the same amount. Purchase runs stock's statement in the
+  bill's transaction (`published::billed`): the difference is spread over the
+  billed receipts by their value and added to the running value, as a landed
+  cost is, so what is still on the shelf carries it. An empty shelf carries
+  nothing and no share takes the running value below nought; what the shelf
+  cannot carry goes from 153 to the cost of goods (`delivery.cost`, or
+  `return.cost` for a cheaper bill, document `supplier_invoice:<id>:left`).
 
 ## What a workspace starts with
 
@@ -195,7 +204,10 @@ Granting the module seeds, once ever:
 - **A stocktake difference is asked for, not posted.** `stock.ask_to_adjust`
   opens an approval; only a second person's yes runs `stock.adjust`, inside the
   decision's own transaction (the approvals extension point). Who may decide is
-  data — the workspace's policy — so it cannot be a schema rule.
+  data — the workspace's policy — so it cannot be a schema rule. Closing a
+  stocktake writes its requests, the lines that name them and the closed state
+  in one transaction, so each difference is asked for once and a cancelled
+  stocktake asks for none; a line counted again meanwhile is `stock.stale`.
 - **Cost is derived, never stored**: the value of everything received over the
   quantity received, counted over the lines at our own places. A reversing move
   carries a negative value on the same line that gives the goods back, so the
