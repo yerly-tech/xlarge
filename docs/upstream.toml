@@ -478,9 +478,9 @@ check = "whether Hkdf::new still extracts with the salt first and expand still f
 [[watch]]
 name = "async-imap"
 source = "crates:async-imap"
-pin = "0.11.3"
+pin = "0.12.0"
 pinned_in = "src/platform/Cargo.toml"
-why = "a workspace mailbox is read over IMAP (spec 178; decided 2026-11-13: 0.11, default features off, runtime-tokio, over the workspace's rustls)"
+why = "a workspace mailbox is read over IMAP (spec 178; decided 2026-11-13: default features off, runtime-tokio, over the workspace's rustls)"
 check = "whether Client::login, select and fetch of BODY.PEEK[] still return the message bytes, and whether a new default feature would pull async-std; the pin is exact and `default-features = false` in Cargo.toml"
 
 [[watch]]

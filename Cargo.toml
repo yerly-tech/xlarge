@@ -226,7 +226,7 @@ encoding_rs = "0.8.44"
 csv = "1.4"
 rust_decimal = { version = "1", features = ["serde-str"] }
 # Spreadsheets people open in Excel, written without an Excel anywhere.
-rust_xlsxwriter = "0.101"
+rust_xlsxwriter = "0.105"
 # Typesetting for PDFs (ADR 0008). `typst-as-lib` carries the file and font
 # plumbing that using typst as a library would otherwise need. The fonts are
 # our own explicit set, `xlarge_platform::fonts` (typst's defaults, copied from
@@ -235,7 +235,7 @@ rust_xlsxwriter = "0.101"
 # typst-assets' whole set, NewCM10-Regular (GPL-3.0 with font exceptions)
 # among them, which no page needs.
 typst = "0.15"
-typst-as-lib = "0.17"
+typst-as-lib = "0.18"
 # Only so a test can hold that typst-assets is built without its `fonts`
 # feature (xlarge_platform::fonts). Already in the build through typst.
 typst-assets = "0.15"
