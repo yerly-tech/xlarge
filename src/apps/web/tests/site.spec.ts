@@ -192,7 +192,7 @@ test("apps, sectors and the trial follow the catalog and the door", async ({ pag
   expect(lira.currency).toBe("TRY");
   if (!lira.list) throw new Error("the walk publishes the opening list");
   const salesLine = lira.list.lines.find((line) => line.app === "sales");
-  const bundleLine = lira.list.lines.find((line) => line.bundle === "laboratory_all");
+  const bundleLine = lira.list.lines.find((line) => line.bundle === "laboratory_pro");
   if (!salesLine || !bundleLine) throw new Error("the list has no sales line or laboratory bundle");
   const salesShown = await shownMoney(page, salesLine.amount, "TRY", "tr");
   const bundleShown = await shownMoney(page, bundleLine.amount, "TRY", "tr");
@@ -205,9 +205,10 @@ test("apps, sectors and the trial follow the catalog and the door", async ({ pag
   await expect(salesRow).toContainText(text("site.price.a_month"));
   await expect(salesRow).not.toContainText(String(salesLine.amount));
   await expect(salesRow).not.toContainText(text("site.price.outside"));
+  await expect(page.getByText(text("workspace.bundle.laboratory_standard"), { exact: true })).toBeVisible();
   const bundleRow = page
     .getByRole("listitem")
-    .filter({ has: page.getByText(text("workspace.bundle.laboratory_all"), { exact: true }) });
+    .filter({ has: page.getByText(text("workspace.bundle.laboratory_pro"), { exact: true }) });
   await expect(bundleRow).toContainText(bundleShown);
   await expect(bundleRow).toContainText(text("site.price.vat"));
   await expect(bundleRow).toContainText(text("plan.name.kurumsal"));

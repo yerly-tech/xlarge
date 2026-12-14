@@ -388,8 +388,8 @@ function lineOf(
   catalog: Catalog | null,
   line: PriceLine,
 ): { name: string; icon: string; enterprise: boolean } {
-  if (line.bundle === "laboratory_all") {
-    return { name: t("workspace.bundle.laboratory_all"), icon: "microscope", enterprise: true };
+  if (line.bundle) {
+    return { name: t(`workspace.bundle.${line.bundle}`), icon: "microscope", enterprise: true };
   }
   const app = line.app ? catalog?.apps.find((one) => one.key === line.app) : undefined;
   if (!app) return { name: "", icon: "circle", enterprise: false };

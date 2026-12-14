@@ -197,7 +197,7 @@ key = "laboratory"
 category = "laboratuvar"
 icon = "flask"
 modules = ["lab_samples", "lab_results", "lab_methods", "lab_reports"]
-edition = "community"
+edition = "enterprise"
 vertical = "xlarge-lims"
 needs = ["sales", "stock", "instruments"]
 

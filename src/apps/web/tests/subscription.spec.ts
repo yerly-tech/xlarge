@@ -24,7 +24,7 @@ for (const [width, height, name] of [
     await expect(page.getByText("Cayma hakkı yoktur: hizmet ödeme anında başlar").first()).toBeVisible();
     await expect(page.getByText("Kendiliğinden yenilenmez").first()).toBeVisible();
     await expect(page.getByText("35988.00 TRY").first()).toBeVisible();
-    await expect(page.getByText(text("workspace.bundle.laboratory_all")).first()).toBeVisible();
+    await expect(page.getByText(text("workspace.bundle.laboratory_pro")).first()).toBeVisible();
     await expect(page.getByRole("link", { name: text("pay.link.pre_information") }).first()).toHaveAttribute(
       "href",
       "https://yerly.tech/yasal/on-bilgilendirme/",
