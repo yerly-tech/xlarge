@@ -911,7 +911,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          module's `SERIES` constant and the period `series::period_now`'s (spec 017)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "books",
         "`books::statement()`: the platform's own `&'static str`, a fixed \
          CREATE of a `books.entry_due` outbox row whose every value is a bound \
@@ -919,7 +919,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "take",
         "`series::taking(...)` for a delivery note's number, as for a quote's: \
          the platform's SurrealQL in the write's own transaction, so a refused \
