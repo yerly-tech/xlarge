@@ -1,3 +1,8 @@
+-- purchase, schema version 28: what an invoice has open names the
+-- intercompany payments through `type::table`. In a computed field,
+-- SurrealDB 4 fails on a query that names a table with a company rule. The
+-- rule still holds. Versions 1 to 27 stay.
+--
 -- purchase, schema version 27: a bill that names no receipt carries its order
 -- in `once_per_order`, unique, so a dropship or a subcontracting service is
 -- billed once also when two people enter it at once. Versions 1 to 26 stay.
@@ -981,8 +986,10 @@ DEFINE FIELD OVERWRITE owed ON purchase_invoice COMPUTED {
     LET $paid = <decimal> math::sum(
         SELECT VALUE amount FROM purchase_payment
         WHERE invoice = $invoice AND voided_at = NONE);
+    -- `type::table` because in a computed field SurrealDB 4 fails on a query
+    -- that names a table with a company rule. The rule still holds.
     LET $across = <decimal> math::sum(
-        SELECT VALUE amount FROM intercompany_payment
+        SELECT VALUE amount FROM type::table('intercompany_payment')
         WHERE invoice = $invoice);
     -- `$this` inside the return query is the return, so the invoice's number
     -- and supplier are bound first.

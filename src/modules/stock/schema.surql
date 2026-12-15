@@ -1,3 +1,9 @@
+-- stock, schema version 48: two rules are said another way: an item's hazard
+-- codes are checked without a closure, which SurrealDB 4 does not run in a
+-- definition, and the valuation line's guard reads the old running row
+-- instead of a variable of the query that set it off. The rules are the same.
+-- Versions 1 to 47 stay.
+--
 -- stock, schema version 47: the money on a move carries its quantity's sign.
 -- Lines written before it stay as they are.
 --
@@ -589,9 +595,15 @@ DEFINE FIELD OVERWRITE moved_on ON stock_move_cost TYPE option<string> READONLY;
 DEFINE INDEX OVERWRITE stock_move_cost_move ON stock_move_cost FIELDS move UNIQUE;
 DEFINE INDEX OVERWRITE stock_move_cost_product ON stock_move_cost FIELDS product, at;
 DEFINE INDEX OVERWRITE stock_move_cost_reference ON stock_move_cost FIELDS reference;
+-- A line goes only while an old running row with no company still stands: the
+-- rebuild at the end of this file takes the lines first and gives the rows
+-- their company after, in one transaction. `company` fills itself on every
+-- write, so no such row can be made again and the door stays shut. An event
+-- does not see a variable of the query that set it off.
 DEFINE EVENT OVERWRITE stock_move_cost_is_written_once ON TABLE stock_move_cost
-    WHEN ($event = "UPDATE" OR $event = "DELETE")
-         AND ($rebuild_company_cost ?? false) != true
+    WHEN $event = "UPDATE" OR ($event = "DELETE" AND array::len(
+        SELECT VALUE id FROM stock_cost WHERE company = NONE LIMIT 1
+    ) = 0)
     THEN { THROW '{"code":"stock.cost_is_derived"}' };
 
 -- One line at a shelf, costed: the running row moved and the line's cost
@@ -856,7 +868,7 @@ DEFINE EVENT OVERWRITE stock_transfer_line_is_a_drafts ON TABLE stock_transfer_l
 DEFINE FIELD OVERWRITE cas ON stock_item TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{2,7}-[0-9]{2}-[0-9]$');
 DEFINE FIELD OVERWRITE hazards ON stock_item TYPE option<array<string>>
-    ASSERT $value = NONE OR array::all($value, |$h| string::matches($h, '^(H|EUH)[0-9]{3}[A-Za-z]{0,3}$'));
+    ASSERT $value = NONE OR array::len($value[WHERE !string::matches($this, '^(H|EUH)[0-9]{3}[A-Za-z]{0,3}$')]) = 0;
 DEFINE FIELD OVERWRITE storage ON stock_item TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 500;
 DEFINE FIELD OVERWRITE shelf_life_days ON stock_item TYPE option<int>
@@ -1559,13 +1571,14 @@ UPDATE stock_on_hand SET qty = qty WHERE key = NONE;
 -- derived tables once from the append-only moves, whose warehouse carries the
 -- company. One transaction (opened above) does the zeroing and the rebuild, so
 -- a stop leaves the old totals for the next boot instead of a zero. The
--- tables' guards admit the replacement only while this migration's variable
--- is true. Later migrations only catch up a move that has no valuation line
--- yet.
+-- line's guard lets one go only while an old row with no company stands, so
+-- the lines go first. Later migrations only catch up a move that has no
+-- valuation line yet.
 LET $rebuild_company_cost = array::len(
     SELECT VALUE id FROM stock_cost WHERE company = NONE LIMIT 1
 ) > 0;
 IF $rebuild_company_cost {
+    DELETE stock_move_cost WHERE move.location.kind = 'internal' AND move.owner = NONE;
     UPDATE stock_cost SET company = type::record('company', 'the'),
         qty = 0dec, value = 0dec, unvalued = 0dec
     WHERE company = NONE;

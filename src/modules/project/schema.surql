@@ -1,3 +1,7 @@
+-- project, schema version 10: the tasks a task waits for are read with
+-- `type::table`. In a computed field, SurrealDB 4 fails on a query that names
+-- a table with a company rule. The rule still holds. Versions 1 to 9 stay.
+--
 -- project, schema version 9 (spec 089; spec 178 A38, C54; spec 183; spec 197; spec 199): projects, their tasks,
 -- and the hours people log against them. A confirmed service line can open
 -- one project and one task; each records that line's id.
@@ -79,7 +83,7 @@ DEFINE FIELD OVERWRITE version ON project_task TYPE int DEFAULT 1;
 -- Not stored: an edge written in this same moment has to be in the walk.
 DEFINE FIELD OVERWRITE waiting_on ON project_task COMPUTED {
     LET $task = $this.id;
-    RETURN (SELECT VALUE waits_on FROM project_task_dependency WHERE task = $task);
+    RETURN (SELECT VALUE waits_on FROM type::table('project_task_dependency') WHERE task = $task);
 };
 DEFINE INDEX OVERWRITE project_task_project ON project_task FIELDS project;
 DEFINE EVENT OVERWRITE project_task_version_moves ON TABLE project_task

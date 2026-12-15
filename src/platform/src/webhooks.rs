@@ -356,10 +356,10 @@ pub async fn dispatch(ctx: &Ctx, egress: &Egress) -> Result<Dispatched> {
                              WHERE name IN $events AND at >= <datetime> $since
                                AND record::id(id) NOTINSIDE $sent
                              ORDER BY at LIMIT 500);
-                 FOR $event IN $new {
-                     CREATE webhook_delivery SET endpoint = $endpoint, event = $event.id,
-                         event_name = $event.name, payload = $event.payload,
-                         event_at = $event.at, next_at = <datetime> $now;
+                 FOR $one IN $new {
+                     CREATE webhook_delivery SET endpoint = $endpoint, event = $one.id,
+                         event_name = $one.name, payload = $one.payload,
+                         event_at = $one.at, next_at = <datetime> $now;
                  };
                  RETURN array::len($new);",
             )

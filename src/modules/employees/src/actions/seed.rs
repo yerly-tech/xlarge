@@ -53,49 +53,68 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 }
 
 /// One skill type and one skill, so the catalogue and the card's form have a
-/// first row. Sown once with the positions.
+/// first row. Sown once with the positions. Two servers may sow at once: the
+/// one whose write the code's unique index refuses takes the other's row.
 async fn seed_skills(handle: &Handle) -> Result<()> {
-    let mut found = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM skill_type WHERE code = 'TECH' LIMIT 1")
-        .await
-        .map_err(AppError::from)?;
-    let existing: Option<String> = found.take(0).map_err(AppError::from)?;
-    let type_id = match existing {
+    let type_id = match type_coded(handle, "TECH").await? {
         Some(id) => id,
         None => {
             let id = ids::new_id();
-            handle
+            let made = handle
                 .guarded(
                     "CREATE type::record('skill_type', $id) SET
                          code = 'TECH', name = 'Technical';",
                 )
                 .bind("id", &id)
                 .run()
-                .await?;
-            id
+                .await;
+            match made {
+                Ok(_) => id,
+                Err(refusal) => type_coded(handle, "TECH").await?.ok_or(refusal)?,
+            }
         }
     };
-    let mut found = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM skill WHERE code = 'HPLC' LIMIT 1")
-        .await
-        .map_err(AppError::from)?;
-    let existing: Option<String> = found.take(0).map_err(AppError::from)?;
-    if existing.is_none() {
-        let id = ids::new_id();
-        handle
-            .guarded(
-                "CREATE type::record('skill', $id) SET
-                     code = 'HPLC', name = 'HPLC operation',
-                     type = type::record('skill_type', $type_id), level = 3;",
-            )
-            .bind("id", &id)
-            .bind("type_id", &type_id)
-            .run()
-            .await?;
+    if skill_coded(handle, "HPLC").await?.is_some() {
+        return Ok(());
+    }
+    let made = handle
+        .guarded(
+            "CREATE type::record('skill', $id) SET
+                 code = 'HPLC', name = 'HPLC operation',
+                 type = type::record('skill_type', $type_id), level = 3;",
+        )
+        .bind("id", ids::new_id())
+        .bind("type_id", &type_id)
+        .run()
+        .await;
+    if let Err(refusal) = made
+        && skill_coded(handle, "HPLC").await?.is_none()
+    {
+        return Err(refusal);
     }
     Ok(())
+}
+
+/// The row of `skill_type` that carries this code.
+async fn type_coded(handle: &Handle, code: &str) -> Result<Option<String>> {
+    let mut found = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM skill_type WHERE code = $code LIMIT 1")
+        .bind(("code", code.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    found.take(0).map_err(AppError::from)
+}
+
+/// The row of `skill` that carries this code.
+async fn skill_coded(handle: &Handle, code: &str) -> Result<Option<String>> {
+    let mut found = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM skill WHERE code = $code LIMIT 1")
+        .bind(("code", code.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    found.take(0).map_err(AppError::from)
 }
 
 pub async fn seed_positions(handle: &Handle) -> Result<usize> {

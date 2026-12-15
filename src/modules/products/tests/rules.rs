@@ -1292,7 +1292,7 @@ async fn a_product_invoices_on_ordered_quantity_unless_it_says_delivered() -> Re
 fn the_readme_names_the_schema_version() {
     let readme = include_str!("../README.md");
     assert!(
-        readme.contains("| Schema version | 10 |"),
-        "schema.surql and module.toml are at version 10"
+        readme.contains("| Schema version | 11 |"),
+        "schema.surql and module.toml are at version 11"
     );
 }

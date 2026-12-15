@@ -2,7 +2,7 @@ key = "products"
 name = "Products"
 group = "master_data"
 edition = "community"
-schema_version = 10
+schema_version = 11
 depends_on = ["uom"]
 
 # All nine extension points, declared even where empty, so a reader never has

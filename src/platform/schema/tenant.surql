@@ -861,6 +861,12 @@ DEFINE FUNCTION OVERWRITE fn::at_ns($at: option<datetime>) -> option<int> {
 DEFINE FUNCTION OVERWRITE fn::fold_key($text: string) -> string {
     RETURN string::lowercase(string::replace(string::replace($text, 'İ', 'I'), 'ı', 'i'));
 };
+-- One key for a set of records, whatever order they came in: their ids, sorted
+-- and joined. A function, because SurrealDB 4 runs no closure written in a
+-- field's own definition; one inside a function it does run.
+DEFINE FUNCTION OVERWRITE fn::ids_key($rows: array<record>) -> string {
+    RETURN array::join(array::sort(array::map($rows, |$row| record::id($row))), '|');
+};
 
 -- Who a row names as having acted, as a person reads it (spec 029). A row
 -- keeps the account's id, never its address, so deleting the account leaves

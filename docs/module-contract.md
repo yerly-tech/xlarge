@@ -233,6 +233,18 @@ places, a line's net and then the VAT on that net, the arithmetic of `sales`'
 `COMPUTED` from them, which is read and never stored (`invoice.owed`, spec 026).
 A test holds the database's answer to the screen's.
 
+**What SurrealDB 4 does not run.** A closure (`|$x| …`)
+in a field's or an event's own text fails every write to the table: say the same
+with `[WHERE …]`, `ALLINSIDE` or a platform function such as `fn::ids_key`. And
+a `COMPUTED` field that queries a table with a company rule names it
+`type::table('…')`, or the read fails for a person inside some companies. And
+`LET` or `FOR` of a name the database keeps (`$event`, `$before`, `$after`,
+`$value`, `$this`, `$input`, `$parent`, …) is refused inside a block; a `.bind`
+of one is not. And a field or an event does not see a `LET` of the query that
+set it off: it reads what stands in the tables. All measured on 4.0.2; the
+audits in `src/platform/tests/surrealdb_idioms.rs` hold these rules and name the
+definitions the code still leaves as they were.
+
 **And when a fold moves, say so in the same file.** Redefining the column
 changes what the next write computes and nothing already stored, and redefining
 the unique index over it indexes what is stored — so an existing workspace goes
