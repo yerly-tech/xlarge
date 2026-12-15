@@ -582,7 +582,7 @@ pub async fn cost(handle: &Handle, sku: &str) -> Result<Cost> {
              -- but the `?? 0dec` fallback over an **empty** set comes back as a
              -- plain number, and a `decimal` field will not take one.
              LET $qty = <decimal>($priced.q ?? 0dec);
-             LET $value = <decimal>($priced.v ?? 0dec);
+             LET $worth = <decimal>($priced.v ?? 0dec);
              LET $held = (SELECT * FROM stock_cost
                           WHERE id = type::record('stock_cost', $cost_key)
                             AND {READ_IN})[0];
@@ -598,11 +598,11 @@ pub async fn cost(handle: &Handle, sku: &str) -> Result<Cost> {
                  -- not own for a value it had been handed a line earlier.
                  sku: $sku,
                  received_qty: $qty,
-                 received_value: $value,
+                 received_value: $worth,
                  on_hand_qty: <decimal>($held.qty ?? 0dec),
                  on_hand_value: <decimal>($held.value ?? 0dec),
                  unvalued: <decimal>($held.unvalued ?? 0dec),
-                 average: IF $qty = 0dec THEN NONE ELSE $value / $qty END,
+                 average: IF $qty = 0dec THEN NONE ELSE $worth / $qty END,
                  moving: IF ($held.qty ?? 0dec) > ($held.unvalued ?? 0dec)
                          THEN $held.value / $held.qty ELSE $last END,
              }};",

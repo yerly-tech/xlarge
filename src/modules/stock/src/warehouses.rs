@@ -205,11 +205,11 @@ pub async fn add_warehouse(handle: &Handle, input: NewWarehouse) -> Result<Wareh
              CREATE stock_location SET code = $code + '-OUT', name = 'Output', kind = 'internal',
                  usage = 'internal', warehouse = $wh, parent = $view;
              LET $stock = (SELECT VALUE id FROM stock_location WHERE code = $code + '-STOCK' LIMIT 1)[0];
-             LET $input = (SELECT VALUE id FROM stock_location WHERE code = $code + '-INPUT' LIMIT 1)[0];
+             LET $arrivals = (SELECT VALUE id FROM stock_location WHERE code = $code + '-INPUT' LIMIT 1)[0];
              LET $quality_place = (SELECT VALUE id FROM stock_location WHERE code = $code + '-QUALITY' LIMIT 1)[0];
              LET $out = (SELECT VALUE id FROM stock_location WHERE code = $code + '-OUT' LIMIT 1)[0];
              CREATE stock_operation_type SET warehouse = $wh, code = 'IN', name = 'Receipt',
-                 kind = 'receipt', sequence = $code + '/IN', source = $input, destination = $stock;
+                 kind = 'receipt', sequence = $code + '/IN', source = $arrivals, destination = $stock;
              CREATE stock_operation_type SET warehouse = $wh, code = 'OUT', name = 'Delivery',
                  kind = 'delivery', sequence = $code + '/OUT', source = $stock, destination = $out;
              CREATE stock_operation_type SET warehouse = $wh, code = 'INT', name = 'Internal',

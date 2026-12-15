@@ -2,7 +2,7 @@ key = "manufacturing"
 name = "Manufacturing"
 group = "daily_work"
 edition = "community"
-schema_version = 11
+schema_version = 12
 # Goods made of products, off and onto stock's places.
 depends_on = ["products", "stock"]
 # The conversion cost is an entry where the workspace keeps its books, read

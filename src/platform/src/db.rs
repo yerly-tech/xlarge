@@ -559,13 +559,24 @@ pub(crate) async fn define_again_on_conflict_for(
     wait: Duration,
 ) -> Result<()> {
     again_on_conflict_for(wait, || async move {
-        conn.query(text.to_string())
-            .await
-            .and_then(|response| response.check())
-            .map(|_| ())
-            .map_err(AppError::from)
+        // The cause is what decides whether to try again.
+        let mut response = conn.query(text.to_string()).await.map_err(AppError::from)?;
+        every_statement_ran(response.take_errors())
     })
     .await
+}
+
+/// What `check` says, with the cause: in a transaction that failed, every
+/// other statement answers with an error too, "was not executed", and `check`
+/// takes the first.
+pub(crate) fn every_statement_ran(
+    errors: std::collections::HashMap<usize, surrealdb::Error>,
+) -> Result<()> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(first_real_error(errors))
+    }
 }
 
 impl Guarded<'_> {

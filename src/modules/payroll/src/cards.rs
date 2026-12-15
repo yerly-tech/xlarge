@@ -171,16 +171,16 @@ pub async fn in_force(handle: &Handle, last_day: &str) -> Result<Vec<CardRow>> {
     let mut picked = handle
         .conn()
         .query(
-            "SELECT <string> employee AS employee,
-                    array::max(array::group(from_on)) AS from_on
-             FROM payroll_card
-             WHERE from_on <= $last
-             GROUP BY employee",
+            "LET $each = (SELECT <string> employee AS employee, array::group(from_on) AS days
+                 FROM payroll_card
+                 WHERE from_on <= $last
+                 GROUP BY employee);
+             $each.map(|$one| { employee: $one.employee, from_on: array::max($one.days) });",
         )
         .bind(("last", last_day.to_string()))
         .await
         .map_err(AppError::from)?;
-    let days: Vec<DayInForce> = picked.take(0).map_err(AppError::from)?;
+    let days: Vec<DayInForce> = picked.take(1).map_err(AppError::from)?;
     if days.is_empty() {
         return Ok(Vec::new());
     }
