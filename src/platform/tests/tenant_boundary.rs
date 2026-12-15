@@ -1327,7 +1327,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          keeps only plain identifiers, and the fingerprint's key is bound",
     ),
     (
-        "platform/src/outgoing.rs",
+        "platform/src/outgoing/retention.rs",
         "forget_person_sql",
         "the fixed statement that clears a person's mail: its only outside value \
          is the person, written as `$person` inside `forget_person` and bound \
@@ -1335,7 +1335,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code's words (spec 030, spec 076)",
     ),
     (
-        "platform/src/outgoing.rs",
+        "platform/src/outgoing/limits.rs",
         "statement",
         "a `&'static str`: one of the two literals `Count::take` writes, one per \
          count table, the key and the cap bound (spec 076)",
