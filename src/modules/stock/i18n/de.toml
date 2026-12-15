@@ -54,6 +54,7 @@
 "stock.no_such_variant" = "Diese Variante gibt es nicht."
 "stock.variant_not_of_product" = "Diese Variante gehört nicht zu diesem Produkt."
 "stock.variant_archived" = "Diese Variante ist archiviert. Holen Sie sie zurück, bevor Sie sie einnehmen."
+"stock.reservation_variant_stays" = "Eine Reservierung behält die Größe, die ihr gegeben wurde; sie kann nicht mehr geändert werden."
 "stock.lot_event_immutable" = "Was mit einer Charge geschah, ist ein Nachweis und keine Notiz: Es kann weder bearbeitet noch entfernt werden."
 "stock.on_hand_is_derived" = "Der vorhandene Bestand wird aus den Bewegungen gezählt und ist keine Zeile, die jemand bearbeitet."
 "stock.stale" = "Jemand anderes hat dies geändert, während Sie es gelesen haben. Öffnen Sie es erneut."

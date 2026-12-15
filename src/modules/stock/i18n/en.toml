@@ -54,6 +54,7 @@
 "stock.no_such_variant" = "There is no such variant."
 "stock.variant_not_of_product" = "That variant does not belong to this product."
 "stock.variant_archived" = "That variant is archived. Bring it back before receiving it."
+"stock.reservation_variant_stays" = "A reservation keeps the size it was given; it cannot be changed afterwards."
 "stock.lot_event_immutable" = "What happened to a batch is a record, not a note: it cannot be edited or removed."
 "stock.on_hand_is_derived" = "What is on hand is counted from the movements and is not a row anybody edits."
 "stock.stale" = "Somebody else changed this while you were reading it. Open it again."

@@ -118,7 +118,7 @@ days = 30
 # order the line belongs to, and the VAT a confirmed line may still change.
 # `sales_order.company` is what stock's reservation and the delivery note
 # read, so a promise stays on that company's shelves (spec 189, ADR 0050).
-fields = ["quote.code", "quote.revision", "quote.state", "sales_order.code", "sales_order.state", "sales_order.partner", "sales_order.company", "sales_order_line.sales_order", "sales_order_line.vat_code", "sales_order_line.vat_rate"]
+fields = ["quote.code", "quote.revision", "quote.state", "sales_order.code", "sales_order.state", "sales_order.partner", "sales_order.company", "sales_order_line.sales_order", "sales_order_line.vat_code", "sales_order_line.vat_rate", "sales_order_line.variant"]
 
 [invariants]
 legacy_tables = ["quotes"]

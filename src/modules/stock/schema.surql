@@ -929,14 +929,23 @@ DEFINE EVENT OVERWRITE stock_location_nests_among_shelves ON TABLE stock_locatio
 -- stock, schema version 35: the check is per company. Rows are not rewritten.
 -- stock, schema version 48: a reservation names the size it holds. The sum
 -- held for a product and size never passes what that size has on the
--- shelves, so one size is never promised stock of another. Rows written
--- before this read as the default size.
+-- shelves, so one size is never promised stock of another. A row written
+-- before this is filled by the recompute below from the size its order line
+-- names; a line naming the product default, a kit row, a row whose line is
+-- gone and a row whose size is gone stay without a size.
 DEFINE TABLE OVERWRITE stock_reservation SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE sales_order ON stock_reservation TYPE record<sales_order> READONLY;
 DEFINE FIELD OVERWRITE product ON stock_reservation TYPE record<product> READONLY
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE variant ON stock_reservation TYPE option<record<product_variant>>
-    READONLY ASSERT $value = NONE OR record::exists($value);
+    ASSERT $value = NONE OR record::exists($value);
+-- The order line this row holds for, by the id the row shares with it. It is
+-- computed, so an old row has no column to fill; the recompute reads the
+-- size the line names through it without querying a table stock does not own.
+DEFINE FIELD OVERWRITE order_line ON stock_reservation TYPE option<record<sales_order_line>>
+    COMPUTED {
+        RETURN type::record('sales_order_line', record::id(id));
+    };
 DEFINE FIELD OVERWRITE qty ON stock_reservation TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE at ON stock_reservation TYPE datetime DEFAULT time::now();
@@ -966,6 +975,13 @@ DEFINE EVENT OVERWRITE stock_reservation_within_the_shelves ON TABLE stock_reser
         };
     };
 
+-- The size a reservation carries is written once: the recompute fills an old
+-- row that has none, and a size already stored never changes or goes back to
+-- none.
+DEFINE EVENT OVERWRITE stock_reservation_variant_stays ON TABLE stock_reservation
+    WHEN $event = "UPDATE" AND ($before.variant ?? NONE) != NONE
+         AND ($after.variant ?? NONE) != ($before.variant ?? NONE)
+    THEN { THROW '{"code":"stock.reservation_variant_stays","field":"variant"}' };
 -- A delivery note: what left the shelves for a sales order's customer, on a
 -- day, numbered IRS-2026-0001 from its own gapless series. Written once, with
 -- its lines and their moves in one transaction, and never changed.
@@ -1694,4 +1710,18 @@ WHERE company = NONE;
 -- A storage category from before `allow_new` takes a mix, which is what it
 -- already did. Left alone once somebody has named a rule.
 UPDATE stock_storage_category SET allow_new = 'mixed' WHERE allow_new = NONE;
+-- A reservation written before it named a size takes the size its order line
+-- names. A line that names the product default size stores none, as a receipt
+-- of the default does; a kit row, a row whose line is gone and a row whose
+-- size no longer exists stay as they are. The quantity does not move, so the
+-- shelf check is not asked, and a second run finds no row without a size to
+-- fill.
+UPDATE stock_reservation
+SET variant = order_line.variant
+WHERE variant = NONE
+  AND record::exists(order_line)
+  AND order_line.variant != NONE
+  AND record::exists(order_line.variant)
+  AND order_line.variant.combination_key != '';
+
 COMMIT TRANSACTION;
