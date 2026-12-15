@@ -2282,7 +2282,7 @@ async fn the_size_fill_leaves_default_kit_and_missing_rows_unchanged() -> Result
     let kit_line = format!("{sized_line}-kit-{acid}");
     a_reservation_without_a_size(&world.handle, &kit_line, &plain.row.id, &acid, "1").await?;
     let gone_line = "01goneoldreservation000000";
-    a_reservation_without_a_size(&world.handle, &gone_line, &plain.row.id, &acid, "1").await?;
+    a_reservation_without_a_size(&world.handle, gone_line, &plain.row.id, &acid, "1").await?;
     a_reservation_without_a_size(
         &world.handle,
         &vanishing_line,
@@ -2296,7 +2296,7 @@ async fn the_size_fill_leaves_default_kit_and_missing_rows_unchanged() -> Result
     apply_stock_schema_again(&world.handle).await?;
     assert_eq!(reserved_size(&world.handle, &plain_line).await?, None);
     assert_eq!(reserved_size(&world.handle, &kit_line).await?, None);
-    assert_eq!(reserved_size(&world.handle, &gone_line).await?, None);
+    assert_eq!(reserved_size(&world.handle, gone_line).await?, None);
     assert_eq!(reserved_size(&world.handle, &vanishing_line).await?, None);
     assert_eq!(
         reservations(&world.handle).await?,
