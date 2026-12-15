@@ -752,20 +752,20 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code counts; every value the evidence answered is bound (spec 108)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "after",
         "one of two literals in this function: the cursor comparison, or an \
          empty string when there is no cursor. The cursor's time and id are \
          bound as `$after` and `$after_id`",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "take",
         "`series::taking(...)` for an opening's number: the key is the module's `SERIES` \
          constant and the period `series::period_now`'s (spec 119)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
