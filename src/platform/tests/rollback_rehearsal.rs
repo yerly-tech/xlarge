@@ -562,10 +562,7 @@ fn a_decimal_changed_past_a_floats_digits_changes_the_rows_hash() {
         hash_of(r#"{"n":12345678901234567891}"#),
         hash_of(r#"{"n":12345678901234567892}"#)
     );
-    assert_ne!(
-        hash_of(r#"{"amount":0.1}"#),
-        hash_of(r#"{"amount":"0.1"}"#)
-    );
+    assert_ne!(hash_of(r#"{"amount":0.1}"#), hash_of(r#"{"amount":"0.1"}"#));
     assert_eq!(
         hash_of(r#"{"b":1.50,"a":"x"}"#),
         hash_of(r#"{"a":"x","b":1.50}"#),
@@ -605,7 +602,10 @@ fn a_gone_schema_version_row_fails_the_rollback() {
     );
     std::fs::remove_dir_all(&dir).ok();
     let text = said(&out);
-    assert!(!out.status.success(), "a gone schema version passed: {text}");
+    assert!(
+        !out.status.success(),
+        "a gone schema version passed: {text}"
+    );
     assert!(text.contains("VERSION gone: stock"), "{text}");
 }
 
@@ -632,7 +632,10 @@ fn an_added_schema_version_row_fails_the_rollback() {
     );
     std::fs::remove_dir_all(&dir).ok();
     let text = said(&out);
-    assert!(!out.status.success(), "an added schema version passed: {text}");
+    assert!(
+        !out.status.success(),
+        "an added schema version passed: {text}"
+    );
     assert!(text.contains("VERSION added: payroll"), "{text}");
 }
 
