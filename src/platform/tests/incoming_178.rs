@@ -966,13 +966,107 @@ async fn letters_waiting_for_an_app_do_not_hold_back_the_ones_after_them() -> Re
     Ok(())
 }
 
-/// A reader stopped before version 104 left its letter's row written and the
-/// letter unlanded: no record, nothing landed. Version 104's fill took every
-/// row from before for done, that one too, so the letter was skipped for
-/// ever. The upgrade after it gives such a row back to the mailbox, and the
-/// next read lands the letter once; a letter that did land stays done.
+/// Send the identity schema back to `version` and run its upgrade again.
+async fn upgrade_from(ready: &Ready, version: u32) -> Result<()> {
+    ready
+        .handle
+        .conn()
+        .query(format!(
+            "UPDATE type::record('{table}', 'identity') SET version = {version}, fingerprint = NONE;",
+            table = xlarge_platform::schema::VERSION_TABLE
+        ))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    identity::migrate(&ready.handle).await?;
+    Ok(())
+}
+
+async fn run(ready: &Ready, query: &str) -> Result<()> {
+    ready
+        .handle
+        .conn()
+        .query(query.to_string())
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+async fn count(ready: &Ready, table: &str) -> Result<usize> {
+    let mut found = ready
+        .handle
+        .conn()
+        .query(format!("SELECT VALUE id FROM {table}"))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    Ok(rows.len())
+}
+
+/// What `mail.fetch` answered, as (landed, skipped, held).
+async fn read_box(ready: &Ready) -> Result<(i64, i64, i64)> {
+    let fetched = ready
+        .call(&ready.owner, "mail.fetch", serde_json::json!({}))
+        .await?;
+    let number = |field: &str| fetched[field].as_i64().unwrap_or(-1);
+    Ok((number("landed"), number("skipped"), number("held")))
+}
+
+/// The letters `mail.waiting` lists for the owner, as (message id, review),
+/// sorted.
+async fn waiting_letters(ready: &Ready) -> Result<Vec<(String, String)>> {
+    let listed = ready
+        .call(&ready.owner, "mail.waiting", serde_json::json!({}))
+        .await?;
+    let mut found: Vec<(String, String)> = listed["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|item| {
+            (
+                item["messageId"].as_str().unwrap_or("").to_string(),
+                item["review"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+async fn decide(ready: &Ready, message_id: &str, decision: &str) -> Result<serde_json::Value> {
+    ready
+        .call(
+            &ready.owner,
+            "mail.decide_waiting",
+            serde_json::json!({ "messageId": message_id, "decision": decision }),
+        )
+        .await
+}
+
+fn from_cem(to: &str, id: &str, subject: &str) -> Held {
+    Held::plain(letter(
+        "Cem <cem@example.com>",
+        to,
+        id,
+        subject,
+        "Words of the letter.",
+    ))
+}
+
+/// A reader stopped before version 104 left its letter's row with nothing
+/// landed. It stopped before the lander ran, or after the lander wrote the
+/// record under an id of its own and before the row said so: the row is the
+/// same, and a record from before 104 does not name its letter. Landing it
+/// again could give the customer a second ticket, and skipping it could lose
+/// the letter, so the upgrade does neither: the letter waits for the owner,
+/// who finds it in `mail.waiting` and lands it or leaves it. A letter that
+/// landed whole stays done, and the upgrade run again holds nothing again.
 #[tokio::test]
-async fn a_letter_a_crash_left_unlanded_before_version_104_is_read_again() -> Result<()> {
+async fn a_letter_a_crash_left_unlanded_before_version_104_waits_for_the_owner() -> Result<()> {
     landing(async {
         let ready = ready().await?;
         incoming::set_alias(
@@ -984,39 +1078,155 @@ async fn a_letter_a_crash_left_unlanded_before_version_104_is_read_again() -> Re
             },
         )
         .await?;
-        // What version 104's fill made of a crash row, and of a letter landed
-        // whole, both read before it.
-        ready
-            .handle
-            .conn()
-            .query(format!(
-                "CREATE mail_fetched SET message_id = 'crashed-1@example.com', alias = 'help',
+        // What version 104's fill made of three letters read before it: one
+        // whose reader stopped before the ticket, one whose reader stopped
+        // after the ticket and before the row said so (the ticket is there,
+        // under an id the row does not name), and one landed whole.
+        run(
+            &ready,
+            "CREATE ticket:old1 SET title = 'Its ticket was written';
+             CREATE mail_fetched SET message_id = 'crashed-1@example.com', alias = 'help',
+                 target = 'ticket', landed = NONE, done = true, claim = NONE;
+             CREATE mail_fetched SET message_id = 'written-1@example.com', alias = 'help',
                  target = 'ticket', landed = NONE, done = true, claim = NONE;
              CREATE mail_fetched SET message_id = 'whole-1@example.com', alias = 'help',
-                 target = 'ticket', landed = 'T0', done = true, claim = NONE;
-             UPDATE type::record('{table}', 'identity') SET version = 104, fingerprint = NONE;",
-                table = xlarge_platform::schema::VERSION_TABLE
-            ))
+                 target = 'ticket', landed = 'T0', done = true, claim = NONE;",
+        )
+        .await?;
+        upgrade_from(&ready, 104).await?;
+
+        let heard = Heard::default();
+        let port = a_mailbox_holding(
+            vec![
+                from_cem(
+                    "help@acme.test",
+                    "crashed-1@example.com",
+                    "Left behind by a crash",
+                ),
+                from_cem(
+                    "help@acme.test",
+                    "written-1@example.com",
+                    "Its ticket was written",
+                ),
+                from_cem("help@acme.test", "whole-1@example.com", "Landed whole"),
+            ],
+            heard.clone(),
+        )
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+
+        assert_eq!(read_box(&ready).await?, (0, 1, 2));
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        assert!(heard.bodies_asked().is_empty(), "a held letter was fetched");
+        assert_eq!(count(&ready, "ticket").await?, 1);
+        assert_eq!(
+            waiting_letters(&ready).await?,
+            [
+                ("crashed-1@example.com".to_string(), "unsure".to_string()),
+                ("written-1@example.com".to_string(), "unsure".to_string()),
+            ]
+        );
+        let refused = ready
+            .call(&ready.manager, "mail.waiting", serde_json::json!({}))
             .await
-            .map_err(AppError::from)?
-            .check()
+            .expect_err("the owner's alone");
+        assert_eq!(refused.code, "action.not_allowed");
+        let refused = decide(&ready, "whole-1@example.com", "land")
+            .await
+            .expect_err("a letter that is done");
+        assert_eq!(refused.code, "mail.waiting_no_such");
+        let refused = decide(&ready, "crashed-1@example.com", "later")
+            .await
+            .expect_err("no such decision");
+        assert_eq!(refused.code, "mail.waiting_bad_decision");
+
+        // The owner finds the ticket of the one and not of the other.
+        decide(&ready, "written-1@example.com", "leave").await?;
+        decide(&ready, "crashed-1@example.com", "land").await?;
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (1, 2, 0));
+        let crashed = (Vec::new(), vec!["Left behind by a crash".to_string()]);
+        assert_eq!(handed(), crashed);
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(count(&ready, "ticket").await?, 2);
+        assert!(waiting_letters(&ready).await?.is_empty());
+
+        // A later schema runs the whole file again: nothing is held again.
+        upgrade_from(&ready, 104).await?;
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (0, 3, 0));
+        assert_eq!(handed(), crashed);
+        assert!(heard.bodies_asked().is_empty());
+        assert!(waiting_letters(&ready).await?.is_empty());
+        assert_eq!(count(&ready, "ticket").await?, 2);
+        Ok(())
+    })
+    .await
+}
+
+/// A workspace upgraded straight from before version 104: its rows have no
+/// `done` at all. Version 104's fill and the hold after it run in one
+/// upgrade, in that order: a letter left unlanded waits for the owner, and one
+/// landed whole is done.
+#[tokio::test]
+async fn an_upgrade_from_before_version_104_holds_a_letter_left_unlanded() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        incoming::set_alias(
+            &ready.handle,
+            incoming::AliasSetting {
+                local: "help".into(),
+                target: "ticket".into(),
+                record: None,
+            },
+        )
+        .await?;
+        // The table as version 103 had it, and two rows it wrote.
+        run(
+            &ready,
+            "REMOVE FIELD IF EXISTS done ON mail_fetched;
+             REMOVE FIELD IF EXISTS record ON mail_fetched;
+             REMOVE FIELD IF EXISTS claim ON mail_fetched;
+             REMOVE FIELD IF EXISTS claimed_at ON mail_fetched;
+             REMOVE FIELD IF EXISTS review ON mail_fetched;
+             REMOVE FIELD IF EXISTS alias_record ON mail_fetched;
+             CREATE mail_fetched SET message_id = 'crashed-2@example.com', alias = 'help',
+                 target = 'ticket', landed = NONE;
+             CREATE mail_fetched SET message_id = 'whole-2@example.com', alias = 'help',
+                 target = 'ticket', landed = 'T0';",
+        )
+        .await?;
+        let mut before = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE done FROM mail_fetched")
+            .await
             .map_err(AppError::from)?;
-        identity::migrate(&ready.handle).await?;
+        let before: Vec<Option<bool>> = before.take(0).map_err(AppError::from)?;
+        assert_eq!(before, [None, None], "the rows are not as 103 left them");
+        upgrade_from(&ready, 103).await?;
 
         let port = a_mailbox(vec![
             letter(
                 "Cem <cem@example.com>",
                 "help@acme.test",
-                "crashed-1@example.com",
+                "crashed-2@example.com",
                 "Left behind by a crash",
-                "The reader stopped before the ticket.",
+                "Words.",
             ),
             letter(
                 "Cem <cem@example.com>",
                 "help@acme.test",
-                "whole-1@example.com",
+                "whole-2@example.com",
                 "Landed whole",
-                "This one has its ticket.",
+                "Words.",
             ),
         ])
         .await;
@@ -1028,15 +1238,12 @@ async fn a_letter_a_crash_left_unlanded_before_version_104_is_read_again() -> Re
                 a_box("127.0.0.1", port, "none"),
             )
             .await?;
-
-        let fetched = incoming::fetch(&ready.owner).await?;
-        assert_eq!((fetched.landed, fetched.skipped), (1, 1), "{fetched:?}");
-        let crashed = (Vec::new(), vec!["Left behind by a crash".to_string()]);
-        assert_eq!(handed(), crashed);
-
-        let again = incoming::fetch(&ready.owner).await?;
-        assert_eq!((again.landed, again.skipped), (0, 2), "{again:?}");
-        assert_eq!(handed(), crashed);
+        assert_eq!(read_box(&ready).await?, (0, 1, 1));
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        assert_eq!(
+            waiting_letters(&ready).await?,
+            [("crashed-2@example.com".to_string(), "unsure".to_string())]
+        );
         Ok(())
     })
     .await

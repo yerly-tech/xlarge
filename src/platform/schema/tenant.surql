@@ -2976,6 +2976,12 @@ DEFINE FIELD OVERWRITE done ON mail_fetched TYPE bool DEFAULT true;
 DEFINE FIELD OVERWRITE record ON mail_fetched TYPE option<string>;
 DEFINE FIELD OVERWRITE claim ON mail_fetched TYPE option<string>;
 DEFINE FIELD OVERWRITE claimed_at ON mail_fetched TYPE option<datetime>;
+-- Version 105: a waiting letter a reader cannot land on its own waits for
+-- the owner instead (`review`): `unsure` when a reader stopped before 104 and
+-- nothing says whether its record was written. The owner's word is
+-- `approved` (land it at the next read) or `left` (it is done, unlanded).
+DEFINE FIELD OVERWRITE review ON mail_fetched TYPE option<string>
+    ASSERT $value = NONE OR $value IN ["unsure", "approved", "left"];
 
 -- One row per person per emoji on a channel message (spec 195, schema 93).
 -- The same emoji again clears that one. Another emoji stays beside it.
@@ -3344,12 +3350,14 @@ UPDATE mail_group SET accepts_outside = false WHERE accepts_outside = NONE;
 UPDATE mail_fetched SET done = true WHERE done = NONE;
 -- Version 105: a reader stopped before version 104 left a landing letter's
 -- row with nothing landed, and the line above took it for done, so the
--- letter was skipped for ever. Since 104 a landing letter is done only after
--- its record is stamped, so only such an old row has this shape: it waits
--- again, and a letter still in the mailbox lands at the next read. A reader
--- stopped after the old lander wrote its record and before the row said so
--- gets one more copy; a letter that never landed is worse. A webhook letter
+-- letter was skipped for ever. It stopped before its lander ran, or after
+-- the lander wrote the record under an id of its own and before the row
+-- said so: the row is the same, and a record from before 104 does not name
+-- its letter. Landing it again could open a second record, so such a row
+-- waits for the owner (`mail.waiting`). Since 104 every landing row has a
+-- `record`, and one the owner decided has a `review`: this whole file runs
+-- again at every later version, and holds neither again. A webhook letter
 -- is not delivered again.
-UPDATE mail_fetched SET done = false
-    WHERE done = true AND landed = NONE AND claim = NONE
-        AND target IN ["channel", "lead", "ticket", "opening"];
+UPDATE mail_fetched SET done = false, review = 'unsure'
+    WHERE done = true AND landed = NONE AND claim = NONE AND record = NONE
+        AND review = NONE AND target IN ["channel", "lead", "ticket", "opening"];

@@ -8091,6 +8091,14 @@
       "confirm": false
     },
     {
+      "name": "mail.decide_waiting",
+      "module": "mail",
+      "summary": "Say of an incoming letter that waits for the owner's word: land it at the next read, or leave it unlanded",
+      "permission": "tenant.admin",
+      "kind": "write",
+      "confirm": true
+    },
+    {
       "name": "mail.fetch",
       "module": "mail",
       "summary": "Read the workspace's incoming mailbox and land mail that has not landed yet",
@@ -8280,6 +8288,14 @@
       "summary": "Send yourself a test mail through the mail server the workspace's mail goes through, and say what it answered",
       "permission": "tenant.admin",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "mail.waiting",
+      "module": "mail",
+      "summary": "The incoming letters not landed yet, oldest first, and the ones that wait for the owner's word",
+      "permission": "tenant.admin",
+      "kind": "read",
       "confirm": false
     },
     {

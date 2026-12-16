@@ -249,6 +249,9 @@ pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<La
     {
         incoming::Claim::Mine(claimed) => claimed,
         incoming::Claim::Done => return Ok(nothing()),
+        // The letter waits for the owner's word (`mail.waiting`): a second
+        // delivery does not decide it.
+        incoming::Claim::Review => return Ok(nothing()),
         incoming::Claim::Held => return Err(AppError::busy("mail.inbound_busy")),
     };
     match land_claimed(ctx, &letter, route, &claimed).await {

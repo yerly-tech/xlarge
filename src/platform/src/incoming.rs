@@ -235,6 +235,10 @@ pub struct Fetched {
     /// Not landed this time: past the read's limits, or to an app that is
     /// closed to this workspace. A later read takes them.
     pub waiting: i64,
+    /// Not landed: waiting for the owner's word (`mail.waiting`), because no
+    /// reader can tell on its own whether landing them is right. Never
+    /// fetched until the owner decides.
+    pub held: i64,
 }
 
 /// What one read of the mailbox may take. A message is fetched alone, one
@@ -681,6 +685,8 @@ enum One {
     Unmatched,
     /// Its app is closed to this workspace: it waits for a later read.
     Waiting,
+    /// It waits for the owner's word.
+    Held,
 }
 
 async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
@@ -722,6 +728,7 @@ async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
     {
         Claim::Mine(claimed) => claimed,
         Claim::Held | Claim::Done => return Ok(One::Skipped),
+        Claim::Review => return Ok(One::Held),
     };
     letter.record = claimed.record.clone();
     match land_claimed(ctx, alias, &letter, &message, claimed.landed).await {
@@ -945,6 +952,32 @@ async fn already_among(handle: &Handle, ids: Vec<String>) -> Result<HashSet<Stri
     Ok(rows.into_iter().collect())
 }
 
+/// The letters that wait for the owner's word, as `review` says. A reader
+/// never takes one on its own.
+fn held_states() -> Vec<String> {
+    ["unsure"].map(str::to_string).to_vec()
+}
+
+/// The ids among these that wait for the owner's word. They are not fetched:
+/// nothing a read could do with them is right until the owner says.
+async fn held_among(handle: &Handle, ids: Vec<String>) -> Result<HashSet<String>> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT VALUE message_id FROM mail_fetched
+             WHERE message_id IN $ids AND done = false AND review IN $held",
+        )
+        .bind(("ids", ids))
+        .bind(("held", held_states()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<String> = found.take(0).map_err(AppError::from)?;
+    Ok(rows.into_iter().collect())
+}
+
 #[derive(Debug, SurrealValue)]
 struct WaitingRow {
     message_id: String,
@@ -1131,6 +1164,78 @@ pub(crate) async fn remember(
     }
 }
 
+/// A letter not landed yet, as the owner sees it: what it is remembered by,
+/// the address it came to, where that address landed it when it was read,
+/// and, when it waits for the owner's word, why.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingLetter {
+    pub message_id: String,
+    pub alias: Option<String>,
+    pub target: String,
+    pub review: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+/// How many waiting letters `mail.waiting` lists, oldest first.
+const WAITING_LISTED: i64 = 500;
+
+/// The letters not landed yet, oldest first: the ones that wait for the
+/// owner's word, and the ones a later read takes. A read lists only the
+/// newest messages of the mailbox ([`ReadLimits::listed`]), so a letter
+/// older than those is found here by its `Message-ID`.
+pub async fn waiting(handle: &Handle) -> Result<Vec<WaitingLetter>> {
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT message_id, alias, target, review, at FROM mail_fetched
+             WHERE done = false ORDER BY at, message_id LIMIT $most",
+        )
+        .bind(("most", WAITING_LISTED))
+        .await
+        .map_err(AppError::from)?;
+    found.take(0).map_err(AppError::from)
+}
+
+/// What `mail.decide_waiting` is given: a letter that waits for the owner's
+/// word, and the word: `land` lands it at the next read, where its address
+/// lands now; `leave` makes it done, unlanded (its record is already there,
+/// or it is not wanted).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub message_id: String,
+    pub decision: String,
+}
+
+/// Write the owner's word on a letter that waits for it.
+pub async fn decide_waiting(handle: &Handle, asked: Decision) -> Result<WaitingLetter> {
+    let (done, review) = match asked.decision.as_str() {
+        "land" => (false, "approved"),
+        "leave" => (true, "left"),
+        _ => {
+            return Err(AppError::new("mail.waiting_bad_decision").on_field("decision"));
+        }
+    };
+    let mut committed = handle
+        .guarded(
+            "UPDATE mail_fetched SET done = $done, review = $review, claim = NONE,
+                 claimed_at = NONE
+                 WHERE message_id = $message_id AND done = false AND review IN $held
+                 RETURN message_id, alias, target, review, at;",
+        )
+        .bind("message_id", asked.message_id.trim().to_string())
+        .bind("done", done)
+        .bind("review", review.to_string())
+        .bind("held", held_states())
+        .run()
+        .await?;
+    let rows: Vec<WaitingLetter> = committed.answer()?;
+    rows.into_iter().next().ok_or_else(|| {
+        AppError::not_found("mail.waiting_no_such").with("messageId", asked.message_id.trim())
+    })
+}
+
 /// How long a reader holds a letter it claimed. Landing one letter takes
 /// seconds; a claim older than this belongs to a reader that stopped, and the
 /// next read takes the letter over.
@@ -1152,6 +1257,8 @@ pub(crate) enum Claim {
     Held,
     /// Its work is written.
     Done,
+    /// It waits for the owner's word, and no reader takes it.
+    Review,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -1160,13 +1267,15 @@ struct ClaimRow {
     landed: Option<String>,
     done: bool,
     mine: bool,
+    held: bool,
 }
 
 /// Claim one letter, in one guarded write: a new letter is remembered as
 /// waiting and held by this reader; a waiting letter whose claim is old or
-/// was given back is taken over, with the record id it already had. The
-/// unique index on `message_id` and the write's retry on a conflict let one
-/// reader through.
+/// was given back is taken over, with the record id it already had. A
+/// letter that waits for the owner's word is never taken; one the owner said
+/// to land is, and the owner's word is spent. The unique index on
+/// `message_id` and the write's retry on a conflict let one reader through.
 pub(crate) async fn claim(
     handle: &Handle,
     now: DateTime<Utc>,
@@ -1177,19 +1286,20 @@ pub(crate) async fn claim(
     let token = crate::ids::new_id();
     let committed = handle
         .guarded(
-            "LET $row = (SELECT done, claimed_at FROM mail_fetched
+            "LET $row = (SELECT done, claimed_at, review FROM mail_fetched
                          WHERE message_id = $message_id LIMIT 1)[0];
              IF $row = NONE {
                  CREATE mail_fetched SET message_id = $message_id, alias = $alias ?? NONE,
                      target = $target, done = false, record = $record, claim = $claim,
                      claimed_at = <datetime> $now;
-             } ELSE IF ($row.done ?? true) = false
+             } ELSE IF ($row.done ?? true) = false AND $row.review NOT IN $held
                  AND ($row.claimed_at = NONE OR $row.claimed_at < <datetime> $stale) {
                  UPDATE mail_fetched SET claim = $claim, claimed_at = <datetime> $now,
-                     record = record ?? $record
+                     record = record ?? $record, review = NONE
                      WHERE message_id = $message_id AND done = false;
              };
-             RETURN (SELECT record, landed, done ?? true AS done, (claim ?? '') = $claim AS mine
+             RETURN (SELECT record, landed, done ?? true AS done, (claim ?? '') = $claim AS mine,
+                         review IN $held AS held
                      FROM mail_fetched WHERE message_id = $message_id);",
         )
         .bind("message_id", message_id.to_string())
@@ -1199,6 +1309,7 @@ pub(crate) async fn claim(
         .bind("claim", token)
         .bind("now", now)
         .bind("stale", now - CLAIM_FOR)
+        .bind("held", held_states())
         .run()
         .await;
     let rows: Vec<ClaimRow> = match committed {
@@ -1212,6 +1323,8 @@ pub(crate) async fn claim(
     };
     Ok(if row.done {
         Claim::Done
+    } else if row.held {
+        Claim::Review
     } else if row.mine {
         Claim::Mine(Claimed {
             record: row.record.unwrap_or_default(),
@@ -1237,7 +1350,8 @@ pub(crate) async fn stamp(handle: &Handle, message_id: &str, landed: &str) -> Re
 pub(crate) async fn finish(handle: &Handle, message_id: &str) -> Result<()> {
     handle
         .guarded(
-            "UPDATE mail_fetched SET done = true, claim = NONE, claimed_at = NONE
+            "UPDATE mail_fetched SET done = true, claim = NONE, claimed_at = NONE,
+                     review = NONE
                  WHERE message_id = $message_id;",
         )
         .bind("message_id", message_id.to_string())
@@ -1585,6 +1699,11 @@ where
         .await?;
         let closed =
             waiting_for_an_app(ctx, listed.iter().map(|one| one.key.clone()).collect()).await?;
+        let held = held_among(
+            ctx.handle(),
+            listed.iter().map(|one| one.key.clone()).collect(),
+        )
+        .await?;
         let (mut bodies, mut taken) = (0_usize, 0_usize);
         let mut rest = listed.into_iter();
         while let Some(one) = rest.next() {
@@ -1594,6 +1713,10 @@ where
             }
             if closed.contains(&one.key) {
                 fetched.waiting += 1;
+                continue;
+            }
+            if held.contains(&one.key) {
+                fetched.held += 1;
                 continue;
             }
             let size = one.size.map_or(limits.largest, |size| {
@@ -1623,6 +1746,8 @@ where
                     for after in rest {
                         if known.contains(&after.key) {
                             fetched.skipped += 1;
+                        } else if held.contains(&after.key) {
+                            fetched.held += 1;
                         } else {
                             fetched.waiting += 1;
                         }
@@ -1641,6 +1766,7 @@ where
                 One::Skipped => fetched.skipped += 1,
                 One::Unmatched => fetched.unmatched += 1,
                 One::Waiting => fetched.waiting += 1,
+                One::Held => fetched.held += 1,
             }
         }
     }
@@ -1777,6 +1903,36 @@ pub fn definitions() -> Vec<crate::registry::ActionDef> {
             handler: |ctx, _input| {
                 Box::pin(async move {
                     serde_json::to_value(fetch(&ctx).await?)
+                        .map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "mail.waiting",
+            permission: OWNER,
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "The incoming letters not landed yet, oldest first, and the ones that wait for the owner's word",
+            personal: &[],
+            handler: |ctx, _input| {
+                Box::pin(
+                    async move { Ok(serde_json::json!({ "items": waiting(ctx.handle()).await? })) },
+                )
+            },
+        },
+        ActionDef {
+            name: "mail.decide_waiting",
+            permission: OWNER,
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Say of an incoming letter that waits for the owner's word: land it at the next read, or leave it unlanded",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let asked: Decision = crate::wire::read(input)?;
+                    serde_json::to_value(decide_waiting(ctx.handle(), asked).await?)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })
             },

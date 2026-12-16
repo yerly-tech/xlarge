@@ -281,14 +281,19 @@ it is published.
   otherwise a new customer is opened. A ticket from a letter whose topmost
   `Authentication-Results` does not show SPF, DKIM and DMARC all passing is
   marked `senderUnproved` (helpdesk schema 4), and its screen says so.
-- A letter a mailbox reader stopped on before identity schema 104 is read
-  again. That schema took every row from before it for done, so a letter
-  whose reader stopped before its record was written was skipped for ever.
-  Identity schema 105 makes such a row wait again (a lead, ticket, channel or
-  opening letter done with nothing landed and no claim), and the next read
-  lands the letter if the mailbox still holds it; a webhook letter is not
-  delivered again. A reader stopped after the old lander wrote its record and
-  before the row said so gets one more copy.
+- A letter a mailbox reader stopped on before identity schema 104 is no
+  longer lost. That schema took every row from before it for done, so a
+  letter whose reader stopped before its record was written was skipped for
+  ever. Its row cannot say whether the reader stopped before the record or
+  after it (a record from before 104 does not name its letter), so identity
+  schema 105 lands neither on its own: such a letter (a lead, ticket, channel
+  or opening letter done with nothing landed) waits for the owner. The new
+  `mail.waiting` lists every letter not landed yet, oldest first, with why it
+  waits; `mail.decide_waiting` lands one at the next read or leaves it
+  unlanded. A read looks only at the newest 2,000 messages of the mailbox, so
+  a letter older than those is not landed by a read even when the owner says
+  to land it; `mail.waiting` names it by its `Message-ID` so it can be found.
+  A webhook letter is not delivered again.
 - Incoming mail writes nothing in an app the workspace switched off, never
   had, or left read-only. A letter to an alias of such an app used to open a
   lead, a ticket (and its sender's partner) or an applicant there. Now the
