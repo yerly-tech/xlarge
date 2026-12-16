@@ -5723,6 +5723,30 @@
       "confirm": false
     },
     {
+      "name": "erp_import.commit",
+      "module": "erp_import",
+      "summary": "Load the partners, products, accounts, open customer invoices and opening entry a dry run of these same files accepted",
+      "permission": "erp_import.load",
+      "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "erp_import.preview",
+      "module": "erp_import",
+      "summary": "Say what an export from another ERP would create, leave, refuse or skip, writing none of it",
+      "permission": "erp_import.load",
+      "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "erp_import.report",
+      "module": "erp_import",
+      "summary": "List the last dry run or load, as the owner's screen shows it",
+      "permission": "erp_import.load",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "esign.generate_key",
       "module": "esign",
       "summary": "Generate this workspace's signing key, its private half sealed",
@@ -9088,30 +9112,6 @@
       "summary": "Stop telling this person's browser",
       "permission": "notify.own",
       "kind": "write",
-      "confirm": false
-    },
-    {
-      "name": "erp_import.commit",
-      "module": "erp_import",
-      "summary": "Load the partners, products, accounts, open customer invoices and opening entry a dry run of these same files accepted",
-      "permission": "erp_import.load",
-      "kind": "write",
-      "confirm": false
-    },
-    {
-      "name": "erp_import.preview",
-      "module": "erp_import",
-      "summary": "Say what an export from another ERP would create, leave, refuse or skip, writing none of it",
-      "permission": "erp_import.load",
-      "kind": "write",
-      "confirm": false
-    },
-    {
-      "name": "erp_import.report",
-      "module": "erp_import",
-      "summary": "List the last dry run or load from another ERP, as the owner's screen shows it",
-      "permission": "erp_import.load",
-      "kind": "read",
       "confirm": false
     },
     {
