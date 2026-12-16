@@ -38,7 +38,7 @@ pub(super) async fn learn_index(
     headers: HeaderMap,
     tenant: Option<Extension<TenantId>>,
 ) -> Response {
-    learn_at(&api, headers, tenant, None, HashMap::new(), None).await
+    learn_at(&api, headers, tenant, None, None, None).await
 }
 
 pub(super) async fn learn_index_send(
@@ -48,7 +48,7 @@ pub(super) async fn learn_index_send(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Form(fields): Form<HashMap<String, String>>,
 ) -> Response {
-    learn_at(&api, headers, tenant, peer, fields, None).await
+    learn_at(&api, headers, tenant, peer, Some(fields), None).await
 }
 
 pub(super) async fn learn_course(
@@ -57,7 +57,7 @@ pub(super) async fn learn_course(
     tenant: Option<Extension<TenantId>>,
     Path(code): Path<String>,
 ) -> Response {
-    learn_at(&api, headers, tenant, None, HashMap::new(), Some(code)).await
+    learn_at(&api, headers, tenant, None, None, Some(code)).await
 }
 
 pub(super) async fn learn_course_send(
@@ -68,7 +68,7 @@ pub(super) async fn learn_course_send(
     Path(code): Path<String>,
     Form(fields): Form<HashMap<String, String>>,
 ) -> Response {
-    learn_at(&api, headers, tenant, peer, fields, Some(code)).await
+    learn_at(&api, headers, tenant, peer, Some(fields), Some(code)).await
 }
 
 /// Sign in with an address. Without a code, one is mailed to it and nobody is
@@ -111,9 +111,11 @@ async fn learn_at(
     headers: HeaderMap,
     tenant: Option<Extension<TenantId>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    fields: HashMap<String, String>,
+    fields: Option<HashMap<String, String>>,
     code: Option<String>,
 ) -> Response {
+    let offered = fields.is_some();
+    let fields = fields.unwrap_or_default();
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
@@ -216,7 +218,8 @@ async fn learn_at(
                 Ok(paid) => page_url = paid.page,
                 Err(err) => notice = Some(notice_of(&err.code)),
             }
-        } else if course.price_kurus.is_none()
+        } else if offered
+            && course.price_kurus.is_none()
             && let Err(err) =
                 xlarge_module_trainings::outside::join(ctx, learner_id, &course.id).await
         {

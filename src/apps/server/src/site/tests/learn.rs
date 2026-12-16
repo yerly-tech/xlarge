@@ -161,6 +161,28 @@ impl Site {
         (status, String::from_utf8_lossy(&bytes).to_string())
     }
 
+    async fn gets(&self, path: &str, cookie: Option<&str>) -> (u16, String) {
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", HOST)
+            .header("accept-language", "en");
+        if let Some(cookie) = cookie {
+            builder = builder.header("cookie", cookie);
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(builder.body(Body::empty()).expect("a request"))
+            .await
+            .expect("a response");
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("a body");
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
     async fn rows(&self, table: &str) -> usize {
         let mut response = self
             .handle
@@ -465,6 +487,34 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
     assert!(!body.contains(&not_now), "{body}");
     assert!(body.contains("Leave the building"), "{body}");
     assert_eq!(site.rows("course_payment").await, 1, "free course seat");
+}
+
+/// A learner already enrolled in a free course who only opens its page while
+/// trainings is read-only reads it without the not-now notice.
+#[tokio::test]
+async fn a_read_only_course_page_read_by_an_enrolled_learner_shows_no_notice() {
+    let courses = courses().await;
+    let site = &courses.site;
+    let (status, body) = site
+        .posts("/learn/fire-1", Some(&courses.cookie), &[])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Leave the building"), "{body}");
+    let platform = site.db.platform().await.expect("the platform");
+    xlarge_platform::entitlement::mark_read_only(&platform, "acme", &["trainings".to_string()])
+        .await
+        .expect("read-only");
+    let not_now = xlarge_platform::i18n::say_from(
+        xlarge_module_trainings::dictionary,
+        "en",
+        "trainings.outside.not_now",
+        &[],
+    );
+    assert_ne!(not_now, "trainings.outside.not_now");
+    let (status, body) = site.gets("/learn/fire-1", Some(&courses.cookie)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains(&not_now), "{body}");
+    assert!(body.contains("Leave the building"), "{body}");
 }
 
 /// Past its address's cap an ask is answered as every ask is, after the same
