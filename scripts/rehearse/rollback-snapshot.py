@@ -30,7 +30,7 @@ exits 1 when any of these is so:
 - a module's `_schema_version` row is gone, added, or carries another version
   or fingerprint: an older build that downgrades a version has rewritten what
   the newer one's schema says it is;
-- a row is gone;
+- a row is gone, other than a counter the door clears (`COUNTERS`);
 - a row changed in anything but the fields a server writes by running
   (`MAY_CHANGE` below), or a row was added to a table a server does not add to
   by being used (`MAY_GROW`). An invoice whose amount changed, or a copy of it
@@ -94,6 +94,10 @@ MAY_CHANGE = {
 # The tables a server adds rows to by being used: who signed in, and the
 # record of what they did. A row added anywhere else is a data change.
 MAY_GROW = {"audit", "session"}
+# Counters per window of time that the door keeps and clears itself once the
+# window has gone by (`door_count`, `call_count` in the tenant schema): a run
+# that crosses a window adds one and loses an old one. Measured, 2026-12-16.
+COUNTERS = {"door_count", "call_count"}
 # How many rows of one table a failure lists before it only counts.
 LISTED = 12
 
@@ -141,13 +145,15 @@ def compare(before, after):
     rows_was = {(t, i): h for t, i, h in read(before + ".rows")}
     rows_now = {(t, i): h for t, i, h in read(after + ".rows")}
     cells_was, cells_now = cells(before + ".cells"), cells(after + ".cells")
-    lost = collections.Counter(t for t, i in rows_was if (t, i) not in rows_now)
+    lost = collections.Counter(t for t, i in rows_was if (t, i) not in rows_now and t not in COUNTERS)
     changed, added = collections.Counter(), collections.Counter()
     wrong = collections.defaultdict(list)
     for (table, row), hashed in sorted(rows_was.items()):
         if rows_now.get((table, row), hashed) == hashed:
             continue
         changed[table] += 1
+        if table in COUNTERS:
+            continue
         was_row, now_row = cells_was.get((table, row), {}), cells_now.get((table, row), {})
         fields = sorted(f for f in set(was_row) | set(now_row) if was_row.get(f) != now_row.get(f))
         # A row whose fields cannot be told apart is not known to have changed
@@ -157,7 +163,7 @@ def compare(before, after):
             wrong[table].append(f"ROW CHANGED: {row}: {', '.join(unexpected)}")
     for table, row in sorted(set(rows_now) - set(rows_was)):
         added[table] += 1
-        if table not in MAY_GROW:
+        if table not in MAY_GROW | COUNTERS:
             wrong[table].append(f"ROW ADDED: {row}")
     for table, count in sorted(lost.items()):
         print(f"  ROWS GONE: {table}: {count} of {sum(1 for t, _ in rows_was if t == table)}")

@@ -457,3 +457,54 @@ fn the_rollback_rehearsal_uses_no_gnu_only_grep() {
         );
     }
 }
+
+/// The door's counters are rows per quarter of an hour, cleared once their
+/// window has gone by (`door_count`, `call_count` in the tenant schema). A
+/// rehearsal that crosses a window sees one added and an old one gone; that
+/// is the door at work, not data lost or written (measured, 2026-12-16).
+#[test]
+fn the_doors_counters_may_come_and_go() {
+    let dir = work("door");
+    let (was, now) = (dir.join("N.t_acme"), dir.join("N-1.t_acme"));
+    snapshot(
+        &was,
+        RULES,
+        &[
+            ("invoice", "invoice:i1", INVOICE),
+            (
+                "door_count",
+                "door_count:w1",
+                &[("since", "t0"), ("refused", "1")],
+            ),
+            (
+                "call_count",
+                "call_count:w1",
+                &[("since", "t0"), ("calls", "3")],
+            ),
+        ],
+    );
+    snapshot(
+        &now,
+        RULES,
+        &[
+            ("invoice", "invoice:i1", INVOICE),
+            (
+                "door_count",
+                "door_count:w2",
+                &[("since", "t1"), ("refused", "0")],
+            ),
+            (
+                "call_count",
+                "call_count:w2",
+                &[("since", "t1"), ("calls", "1")],
+            ),
+        ],
+    );
+    let out = run(&[
+        "compare",
+        was.to_str().expect("a path"),
+        now.to_str().expect("a path"),
+    ]);
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(out.status.success(), "{}", said(&out));
+}
