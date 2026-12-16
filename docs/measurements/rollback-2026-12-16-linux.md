@@ -133,12 +133,21 @@ stack AGENTS.md gives the debug walks. A release build was not tried.
   rehearsal's build prints `justfile does not contain recipe '_build-wait'`.
   The build then runs without waiting its turn. `rollback` hides that message
   for its own N-1 build.
-- N-1 and N are built into the same target folder. Cargo names a workspace's
-  own crates by their path inside the workspace, so the two checkouts' crates
-  share one fingerprint, and whether N is rebuilt after N-1 depends on the
-  files' times. On a fresh clone the first try of run C stopped at `N-1 and N
-  built the same binary`. Run C was then made with N-1 built into a target
-  folder of its own; that change is not part of this rehearsal yet.
+- N-1 is built from a fresh clone into a target folder of its own,
+  `rollback-previous` under this checkout's target folder
+  (`PREVIOUS_TARGET` in `rollback.sh`), and N into the checkout's own target
+  folder; each binary is copied out of its folder and the two are compared
+  with `cmp`. Runs A and B were made by an earlier version of the script that
+  built both into the same target folder. Cargo names a workspace's own
+  crates by their path inside the workspace, so the two checkouts' crates
+  shared one fingerprint there, and whether N was rebuilt after N-1 depended
+  on the files' times: N-1 and N could come out the same binary, or one mixed
+  of both that `cmp` cannot tell from a real N-1. On a fresh clone the first
+  try of run C stopped at `N-1 and N built the same binary`. Run C was then
+  made with N-1 built into a folder of its own by a local change that was not
+  committed, so runs A, B and C were none of them made by the script as it is
+  committed: A and B by the shared folder, C by that local change. The
+  script now builds N-1 into `rollback-previous`.
 - `laboratory` is no longer a kind `admin demo-workspace` knows. It answers
   `tenant.no_such_vertical`, and lists `manufacturing, retail, cafe,
   restaurant, grocery, pharmacy, hairdresser, wholesale, services,

@@ -508,3 +508,34 @@ fn the_doors_counters_may_come_and_go() {
     std::fs::remove_dir_all(&dir).ok();
     assert!(out.status.success(), "{}", said(&out));
 }
+
+/// N-1 is built from a clone of its own. Into the target folder N is built
+/// in, cargo tells the two checkouts' crates apart by file times only: N-1
+/// and N can come out the same binary, or one mixed of both, which the
+/// rehearsal's `cmp` cannot tell from a real N-1 (run C, 2026-12-16).
+#[test]
+fn the_previous_build_has_a_target_folder_of_its_own() {
+    let script = include_str!("../../../scripts/rehearse/rollback.sh");
+    let builds: Vec<&str> = script
+        .lines()
+        .filter(|line| line.contains("CARGO_TARGET_DIR="))
+        .collect();
+    assert!(
+        !builds.is_empty(),
+        "rollback.sh builds N-1 with no target folder"
+    );
+    for line in builds {
+        assert!(
+            line.contains("CARGO_TARGET_DIR=\"$PREVIOUS_TARGET\""),
+            "N-1 is built into another folder than its own: {line}"
+        );
+    }
+    assert!(
+        script.contains("PREVIOUS_TARGET=\"$TARGET/rollback-previous\""),
+        "N-1's target folder is not $TARGET/rollback-previous"
+    );
+    assert!(
+        script.contains("cp \"$PREVIOUS_TARGET/$PROFILE/xlarge-server\""),
+        "the N-1 binary is not copied out of its own folder"
+    );
+}

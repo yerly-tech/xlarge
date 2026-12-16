@@ -54,17 +54,22 @@ FINDINGS="$WORK/findings"
 : >"$FINDINGS"
 finding() { printf '%s\n' "$*" | tee -a "$FINDINGS" | sed 's/^/  FINDING: /'; }
 
-# The two binaries, copied out of the target folder they are built in: the
-# second build replaces the first's file. Both share this checkout's target
-# folder, so the dependencies they agree on are compiled once.
+# The two binaries, each built in a target folder of its own and copied out
+# of it. N-1 is never built into the folder N is built in: cargo tells the two
+# checkouts' crates apart only by their files' times there, so N-1 and N could
+# come out the same binary, or one mixed of both, and the `cmp` below would
+# not know (the first try of run C, 2026-12-16). N-1's folder is kept under
+# this checkout's target folder, so a second rehearsal of the same N-1 does
+# not compile it from nothing.
+PREVIOUS_TARGET="$TARGET/rollback-previous"
 mkdir -p "$WORK/bin"
 say "N-1: $PREVIOUS ($PREVIOUS_COMMIT)"
 git clone -q --no-hardlinks "$ROOT" "$WORK/previous" && git -C "$WORK/previous" checkout -q "$PREVIOUS_COMMIT" ||
   fail "no build $PREVIOUS"
 if [ "$PROFILE" = release ]; then flag=--release; else flag=; fi
-(cd "$WORK/previous" && env $(cd "$ROOT" && just _build-wait 2>/dev/null) CARGO_TARGET_DIR="$TARGET" \
+(cd "$WORK/previous" && env $(cd "$ROOT" && just _build-wait 2>/dev/null) CARGO_TARGET_DIR="$PREVIOUS_TARGET" \
   cargo build -q $flag --bin xlarge-server) || fail "N-1 did not build"
-cp "$TARGET/$PROFILE/xlarge-server" "$WORK/bin/previous"
+cp "$PREVIOUS_TARGET/$PROFILE/xlarge-server" "$WORK/bin/previous"
 say "N: this checkout ($NEXT_COMMIT)"
 build
 cp "$TARGET/$PROFILE/xlarge-server" "$WORK/bin/next"
