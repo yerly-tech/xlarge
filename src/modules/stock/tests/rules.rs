@@ -1040,6 +1040,51 @@ async fn an_old_place_of_another_kind_without_the_flag_is_given_false_on_upgrade
     Ok(())
 }
 
+/// A customer place an older build wrote before the flag existed, with no
+/// `issues_to_work` value on its row, is brought to the floor by the upgrade
+/// and comes up issuing to work.
+#[tokio::test]
+async fn an_old_customer_place_with_no_flag_is_brought_to_the_floor_on_upgrade() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (handle, _who) = migrated(&db, "acme").await?;
+    assert!(
+        xlarge_module_stock::seed(&handle).await?.is_some(),
+        "the first seed runs"
+    );
+
+    // A build from before the flag had neither the field nor the event that
+    // refuses a customer place without it.
+    handle
+        .conn()
+        .query(
+            "REMOVE EVENT stock_location_of_these_kinds_issues_to_work ON TABLE stock_location;
+             REMOVE FIELD issues_to_work ON TABLE stock_location;
+             CREATE stock_location SET code = 'CUST2', name = 'A customer from before the flag',
+                 kind = 'customer';
+             UPDATE _schema_version:stock SET fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    xlarge_module_stock::migrate(&handle).await?;
+
+    let flags: Vec<serde_json::Value> = handle
+        .conn()
+        .query("SELECT VALUE issues_to_work FROM stock_location WHERE code = 'CUST2'")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(
+        flags,
+        [serde_json::json!(true)],
+        "the old customer place did not come up issuing to work"
+    );
+    Ok(())
+}
+
 // ───────────────────── counted in another unit (ADR 0020) ─────────────────────
 
 /// ACID-1 is kept in KG. With a litre weighing `formula` of it, when given.
