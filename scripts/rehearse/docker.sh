@@ -42,8 +42,12 @@ docker version >/dev/null 2>&1 || fail "no Docker here: this rehearsal runs on a
 lsof -i ":$PORT" >/dev/null 2>&1 && fail "port $PORT is busy; PORT=<free port> just rehearse docker"
 
 say "the guide's first step: an env file with values of your own"
-sed -e "s/^XLARGE_DB_PASSWORD=.*/XLARGE_DB_PASSWORD=$(openssl rand -hex 16)/" \
-  -e "s/^XLARGE_PORT=.*/XLARGE_PORT=$PORT/" "$ROOT/deploy/.env.example" >"$WORK/.env"
+[ -e "$WORK/.env" ] || {
+  sed '/^XLARGE_DB_PASSWORD=/d' "$ROOT/deploy/.env.example" >"$WORK/.env"
+  sed "s/^XLARGE_PORT=.*/XLARGE_PORT=$PORT/" "$WORK/.env" >"$WORK/.env.port"
+  mv "$WORK/.env.port" "$WORK/.env"
+  chmod 600 "$WORK/.env" && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >>"$WORK/.env"
+}
 
 # The guide's deploy/secrets/*, with its modes, in this run folder: the override
 # points Compose at them, so the checkout keeps no credential.
@@ -53,7 +57,7 @@ chmod 700 "$WORK/secrets"
 openssl rand -hex 32 >"$WORK/secrets/db_password"
 printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
   "$(cat "$WORK/secrets/db_password")" >"$WORK/secrets/namespace.surql"
-: >"$WORK/secrets/smtp_url"
+[ -e "$WORK/secrets/smtp_url" ] || : >"$WORK/secrets/smtp_url"
 chmod 644 "$WORK"/secrets/*
 cat >"$WORK/secrets.yml" <<EOF
 secrets:
