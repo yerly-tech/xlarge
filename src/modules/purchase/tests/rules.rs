@@ -3800,6 +3800,62 @@ async fn two_receipts_at_once_never_take_more_than_the_line() -> Result<()> {
     Ok(())
 }
 
+/// A receipt is written once and never removed: deleting it straight from the
+/// table or changing the shelf it names is refused, leaving the row, the
+/// goods on the shelf and what is owed to the books as they were.
+#[tokio::test]
+async fn a_receipt_cannot_be_deleted_or_changed() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "5", "KG", "10").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    let line = order.lines[0].id.clone();
+    orders::receive(&world.buyer, acid_on(&line, "3")).await?;
+
+    async fn rows(world: &World) -> Result<Vec<serde_json::Value>> {
+        let rows: Vec<serde_json::Value> = world
+            .handle
+            .conn()
+            .query("SELECT * FROM purchase_receipt")
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        Ok(rows)
+    }
+    let before = rows(&world).await?;
+    assert_eq!(before.len(), 1, "one receipt was written");
+    let full = before[0]["id"].as_str().expect("the receipt's id");
+    let receipt = full.rsplit_once(':').expect("table and id").1.to_string();
+
+    let deleted = world
+        .handle
+        .guarded("DELETE type::record('purchase_receipt', $id)")
+        .bind("id", receipt.clone())
+        .run()
+        .await;
+    let Err(deleted) = deleted else {
+        panic!("a receipt was deleted");
+    };
+    assert_eq!(deleted.code, "purchase.receipt_is_kept");
+
+    let changed = world
+        .handle
+        .guarded("UPDATE type::record('purchase_receipt', $id) SET place = 'SUPPLIER'")
+        .bind("id", receipt)
+        .run()
+        .await;
+    let Err(changed) = changed else {
+        panic!("a receipt's shelf was changed");
+    };
+    assert_eq!(changed.code, "db.readonly");
+
+    assert_eq!(rows(&world).await?, before, "the receipt row changed");
+    assert_eq!(on_the_shelf(&world, "ACID", "STOCK").await?, d("3"));
+    assert_eq!(receipts_owed(&world).await?, 1);
+    Ok(())
+}
+
 /// A receipt stopped after its goods were moved and before it was written
 /// leaves nothing behind: no goods on the shelf, nothing owed to the books,
 /// and the order as it was. Received again, the goods arrive once.
