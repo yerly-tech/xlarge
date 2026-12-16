@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 49 |
+| Schema version | 50 |
 
 ## What it holds
 

@@ -106,7 +106,7 @@ pub async fn training(handle: &Handle, named: &str) -> Result<Training> {
         .query(format!(
             "SELECT {TRAINING_FIELDS} FROM training
                  WHERE id = type::record('training', $named) OR code = string::uppercase($named)
-                 LIMIT 1"
+                 ORDER BY id LIMIT 1"
         ))
         .bind(("named", named.to_string()))
         .await

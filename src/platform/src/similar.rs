@@ -491,7 +491,7 @@ async fn stored(handle: &Handle, source: &Source, id: &str) -> Result<Option<Val
         .conn()
         .query(
             "SELECT model, revision, dimension, text_hash FROM meaning_vector
-             WHERE source = $source AND record::id(record) = $id LIMIT 1",
+             WHERE source = $source AND record::id(record) = $id ORDER BY id LIMIT 1",
         )
         .bind(("source", source.module.clone()))
         .bind(("id", source.bare(id)))

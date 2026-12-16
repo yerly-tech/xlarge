@@ -128,7 +128,7 @@ fn text(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("{relative}: {error}"))
 }
 
-/// deny.toml names every BUSL crate one by one, so a new surrealdb crate in the
+/// deny.toml names every SurrealDB crate one by one, so a new crate in the
 /// lock fails `just licences` until it is named.
 #[test]
 fn deny_toml_names_every_surrealdb_crate_in_the_lock() {
@@ -140,13 +140,15 @@ fn deny_toml_names_every_surrealdb_crate_in_the_lock() {
         .and_then(toml::Value::as_array)
         .expect("[licenses] exceptions")
         .iter()
-        .filter(|entry| {
-            entry
-                .get("allow")
-                .and_then(toml::Value::as_array)
-                .is_some_and(|allow| allow.iter().any(|id| id.as_str() == Some("BUSL-1.1")))
+        .filter_map(|entry| {
+            let name = entry.get("crate")?.as_str()?;
+            let licence = match name {
+                "surrealdb-diskann" => "MIT",
+                "surrealdb-protocol" => "Apache-2.0",
+                _ => "BUSL-1.1",
+            };
+            (entry.get("allow")?.as_array()? == &[toml::Value::from(licence)]).then_some(name)
         })
-        .filter_map(|entry| entry.get("crate").and_then(toml::Value::as_str))
         .collect();
     let surrealdb: Vec<&str> = lock
         .get("package")

@@ -230,7 +230,7 @@ async fn the_month_holds_preventive_work_on_its_due_day() -> Result<()> {
         .handle
         .conn()
         .query(
-            "CREATE maintenance_request SET equipment = (SELECT VALUE id FROM equipment LIMIT 1)[0],
+            "CREATE maintenance_request SET equipment = (SELECT VALUE id FROM equipment ORDER BY id LIMIT 1)[0],
                  title = 'Yearly service', kind = 'preventive', due_on = '2026-11-20',
                  stage = type::record('maintenance_stage', 'new');",
         )
@@ -242,7 +242,7 @@ async fn the_month_holds_preventive_work_on_its_due_day() -> Result<()> {
         .handle
         .conn()
         .query(
-            "CREATE maintenance_request SET equipment = (SELECT VALUE id FROM equipment LIMIT 1)[0],
+            "CREATE maintenance_request SET equipment = (SELECT VALUE id FROM equipment ORDER BY id LIMIT 1)[0],
                  title = 'A repair, not a plan', kind = 'corrective', due_on = '2026-11-20',
                  stage = type::record('maintenance_stage', 'new');",
         )

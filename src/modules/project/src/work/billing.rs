@@ -24,7 +24,7 @@ async fn pending_billing(handle: &Handle, project: &str) -> Result<Option<String
             "SELECT VALUE billed_by FROM project_hours
              WHERE project = type::record('project', $project)
                AND string::starts_with(billed_by ?? '', $prefix) {READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("project", project.to_string()))
         .bind(("prefix", PENDING_BILLING))

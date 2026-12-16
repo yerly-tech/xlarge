@@ -30,7 +30,7 @@ enum Kind {
     Reading,
     /// Written as it arrives.
     Keep,
-    /// A `DEFINE USER` or a `DEFINE ACCESS`. The server's own, not the
+    /// Database settings, users and access methods. The server's own, not the
     /// workspace's to carry.
     Drop,
     /// A `DEFINE INDEX`, written after the rows.
@@ -209,7 +209,7 @@ fn kind_of(words: &[String], ended: bool) -> Kind {
         words.get(1).map(String::as_str),
         ended,
     ) {
-        (Some("DEFINE"), Some("USER" | "ACCESS"), _) => Kind::Drop,
+        (Some("DEFINE"), Some("USER" | "ACCESS" | "DATABASE"), _) => Kind::Drop,
         (Some("DEFINE"), Some("INDEX"), _) => Kind::Index,
         (Some("DEFINE"), None, false) => Kind::Reading,
         (None, _, false) => Kind::Reading,
@@ -688,6 +688,16 @@ mod tests {
             let got = rewrite_in(text, tables, size).expect("rewritten");
             assert_eq!(got, want, "chunks of {size}, input:\n{text}");
         }
+    }
+
+    #[test]
+    fn the_destination_owns_its_database_settings() {
+        let dump = "DEFINE DATABASE OVERWRITE $session.db COMPATIBILITY 3;\nDEFINE TABLE note;";
+        assert!(crate::surql::safe_to_replay(dump).is_err());
+        agree(dump, &[]);
+        let rows = rewrite_in(dump, &[], 1).expect("rewritten");
+        assert_eq!(rows.trim(), "DEFINE TABLE note;");
+        crate::surql::safe_to_replay(&rows).expect("only the table remains");
     }
 
     #[test]

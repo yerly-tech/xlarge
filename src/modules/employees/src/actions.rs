@@ -75,7 +75,7 @@ async fn hour_cost_on_day(
             "SELECT record::id(id) AS id, kurus, version FROM employee_hour_cost
              WHERE employee = type::record('employees', $employee)
                AND valid_from = $valid_from
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("employee", employee.to_string()))
         .bind(("valid_from", valid_from.to_string()))

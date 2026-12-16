@@ -213,7 +213,7 @@ async fn by_kept(ctx: &Ctx, stop: bool, token: &str) -> Result<Option<Row>> {
         ctx.handle()
             .conn()
             .query(format!(
-                "SELECT {ROW_FIELDS} FROM subscriber WHERE stop_kept = $kept LIMIT 1"
+                "SELECT {ROW_FIELDS} FROM subscriber WHERE stop_kept = $kept ORDER BY id LIMIT 1"
             ))
             .bind(("kept", kept))
             .await
@@ -222,7 +222,7 @@ async fn by_kept(ctx: &Ctx, stop: bool, token: &str) -> Result<Option<Row>> {
         ctx.handle()
             .conn()
             .query(format!(
-                "SELECT {ROW_FIELDS} FROM subscriber WHERE confirm_kept = $kept LIMIT 1"
+                "SELECT {ROW_FIELDS} FROM subscriber WHERE confirm_kept = $kept ORDER BY id LIMIT 1"
             ))
             .bind(("kept", kept))
             .await

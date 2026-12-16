@@ -433,7 +433,7 @@ async fn a_link_past_its_ninetieth_day_opens_nothing() -> Result<()> {
             "UPDATE portal_link SET withdrawn_at = time::now();
              CREATE portal_link SET partner = type::record('partner', $partner),
                  secret_hash = $hash, expires_at = time::now() - 1s,
-                 issued_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 issued_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
         )
         .bind(("partner", world.ours.0.clone()))
         .bind(("hash", kept))

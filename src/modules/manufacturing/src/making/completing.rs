@@ -68,7 +68,7 @@ async fn run_still_open(handle: &Handle, order: &str) -> Result<bool> {
         .query(format!(
             "SELECT VALUE record::id(id) FROM mfg_run
              WHERE of_order = type::record('mfg_order', $order) AND stopped_at = NONE {READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("order", order.to_string()))
         .bind(("xl_open", open))

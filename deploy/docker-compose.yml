@@ -14,10 +14,7 @@ name: xlarge
 
 services:
   database:
-    # The published tags carry a `v`; `surrealdb/surrealdb:3.3.5` does not exist
-    # and the first command in the guide fails on it. The digest is the image
-    # Docker Hub published for v3.3.5.
-    image: surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9
+    image: surrealdb/surrealdb:v4.1.0@sha256:815b6c5014bba3d4056cceae3f2cd5bfe0264fb55033ee2298978a190b91d56e
     # Imported every time the database starts, so it is idempotent: it
     # defines (or overwrites) the namespace user the server uses, from a file
     # the operator controls. This is the root user's only long-term job.
@@ -49,7 +46,7 @@ services:
       # so a fresh volume is writable by that user.
       - database:/home
     restart: unless-stopped
-    # Time to close before the SIGKILL that can lose a commit in surrealkv 0.21 (its issue 428; rule 16).
+    # Let SurrealKV finish closing before Docker sends SIGKILL.
     stop_grace_period: 60s
     healthcheck:
       test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://localhost:8000"]

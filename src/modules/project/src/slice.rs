@@ -682,7 +682,7 @@ pub async fn spawn_next(ctx: &Ctx, task_id: &str) -> Result<Option<String>> {
              WHERE task = type::record('project_task', $task) {READ_AND};
              SELECT IF milestone = NONE THEN NONE ELSE record::id(milestone) END AS milestone,
                     note, priority, <string>planned_hours AS planned
-             FROM type::record('project_task', $task) WHERE {READ_IN};"
+             FROM project_task WHERE id = type::record('project_task', $task) {READ_AND};"
         ))
         .bind(("task", task.id.clone()))
         .bind(("xl_open", open))

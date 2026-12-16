@@ -748,7 +748,7 @@ async fn read_book_searched(
             "SELECT record::id(id) AS id, number, record::id(partner) AS partner, customer_name,
                     currency, places, rounding ?? 0dec AS rounding, issued_on, due_on
                  FROM invoice WITH INDEX invoice_state
-                 WHERE {RECEIVABLES_SEARCH}{READ_AND} LIMIT $limit;
+                 WHERE {RECEIVABLES_SEARCH}{READ_AND} ORDER BY id LIMIT $limit;
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
                     loyalty_discount ?? 0 AS loyalty_discount, issued_net, issued_vat, issued_withheld

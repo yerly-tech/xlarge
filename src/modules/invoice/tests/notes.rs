@@ -265,7 +265,7 @@ async fn a_price_credit_lowers_what_is_open_and_stops_at_the_invoice() -> Result
     let over = direct(
         &world.handle,
         "LET $invoice = type::record('invoice', $id);
-         LET $line = (SELECT VALUE id FROM invoice_line WHERE invoice = $invoice LIMIT 1)[0];
+         LET $line = (SELECT VALUE id FROM invoice_line WHERE invoice = $invoice ORDER BY id LIMIT 1)[0];
          LET $written = (CREATE invoice_note SET
              invoice = $invoice, partner = $invoice.partner, direction = 'credit',
              number = 'EAR2026999999999', profile = 'earsiv', issued_on = '2026-09-30',

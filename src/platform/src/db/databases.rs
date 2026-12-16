@@ -31,14 +31,27 @@ impl Db {
     /// Create the database if it does not exist yet, and give it the user a
     /// request signs in as and the alert reader a rule reads as. Idempotent.
     pub async fn define_database(&self, name: &str) -> Result<()> {
-        let handle = self.open_database(name, As::Server).await?;
-        define_again_on_conflict(
-            &handle.conn,
-            &format!("DEFINE DATABASE IF NOT EXISTS {name}"),
-        )
-        .await?;
+        self.open_database(name, As::Server).await?;
         self.define_request_user(name).await?;
         Ok(())
+    }
+
+    /// USE DB implicitly creates a level 4 database. Define new databases
+    /// first at the level used by upgraded stores. Our migrations fill old
+    /// rows under their own events and guards, then tighten the fields.
+    /// Level 4 rejects the field definition before that fill can run.
+    /// IF NOT EXISTS leaves an existing database's settings alone.
+    pub(super) async fn ensure_database(&self, conn: &Surreal<Any>, name: &str) -> Result<()> {
+        again_on_conflict(|| async {
+            conn.use_ns(&self.namespace).await.map_err(AppError::from)?;
+            conn.query("DEFINE DATABASE IF NOT EXISTS $database COMPATIBILITY 3")
+                .bind(("database", name.to_owned()))
+                .await
+                .and_then(|response| response.check())
+                .map(|_| ())
+                .map_err(AppError::from)
+        })
+        .await
     }
 
     /// The password of one workspace's own user: worked out from the server's
@@ -113,6 +126,7 @@ impl Db {
             self.signing_in(database, As::Server),
         )
         .await?;
+        self.ensure_database(&conn, database).await?;
         use_database(&conn, &self.namespace, database).await?;
         self.define_users_on(&conn, database).await
     }

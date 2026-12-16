@@ -1,5 +1,5 @@
 use xlarge_platform::db::Handle;
-use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::error::Result;
 use xlarge_platform::ids;
 
 use crate::model::NewPosition;
@@ -55,46 +55,20 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 /// One skill type and one skill, so the catalogue and the card's form have a
 /// first row. Sown once with the positions.
 async fn seed_skills(handle: &Handle) -> Result<()> {
-    let mut found = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM skill_type WHERE code = 'TECH' LIMIT 1")
-        .await
-        .map_err(AppError::from)?;
-    let existing: Option<String> = found.take(0).map_err(AppError::from)?;
-    let type_id = match existing {
-        Some(id) => id,
-        None => {
-            let id = ids::new_id();
-            handle
-                .guarded(
-                    "CREATE type::record('skill_type', $id) SET
-                         code = 'TECH', name = 'Technical';",
-                )
-                .bind("id", &id)
-                .run()
-                .await?;
-            id
-        }
-    };
-    let mut found = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM skill WHERE code = 'HPLC' LIMIT 1")
-        .await
-        .map_err(AppError::from)?;
-    let existing: Option<String> = found.take(0).map_err(AppError::from)?;
-    if existing.is_none() {
-        let id = ids::new_id();
-        handle
-            .guarded(
-                "CREATE type::record('skill', $id) SET
-                     code = 'HPLC', name = 'HPLC operation',
-                     type = type::record('skill_type', $type_id), level = 3;",
-            )
-            .bind("id", &id)
-            .bind("type_id", &type_id)
-            .run()
-            .await?;
-    }
+    // A second seeder can win either unique code. Link to the winning
+    // type even when its id differs from the one we just offered.
+    handle
+        .guarded(
+            "INSERT IGNORE INTO skill_type { id: type::record('skill_type', $type_id),
+                 code: 'TECH', name: 'Technical' };
+             LET $tech = (SELECT VALUE id FROM skill_type WHERE code = 'TECH' LIMIT 1)[0];
+             INSERT IGNORE INTO skill { id: type::record('skill', $skill_id),
+                 code: 'HPLC', name: 'HPLC operation', type: $tech, level: 3 };",
+        )
+        .bind("type_id", ids::new_id())
+        .bind("skill_id", ids::new_id())
+        .run()
+        .await?;
     Ok(())
 }
 

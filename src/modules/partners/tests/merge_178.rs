@@ -208,7 +208,7 @@ async fn a_merge_keeps_the_older_partner_and_moves_its_files_once() -> Result<()
     );
     let mut response = handle
         .conn()
-        .query("SELECT VALUE documents FROM partner_merge LIMIT 1")
+        .query("SELECT VALUE documents FROM partner_merge ORDER BY id LIMIT 1")
         .await
         .map_err(xlarge_platform::error::AppError::from)?;
     let documents: Vec<i64> = response

@@ -292,7 +292,7 @@ async fn a_request_lands_on_its_team_and_a_part_leaves_the_shelf() -> Result<()>
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM maintenance_request
-             WHERE plan = type::record('maintenance_plan', $plan) LIMIT 1",
+             WHERE plan = type::record('maintenance_plan', $plan) ORDER BY id LIMIT 1",
         )
         .bind(("plan", plan.id.clone()))
         .await

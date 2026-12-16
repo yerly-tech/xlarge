@@ -50,9 +50,13 @@ pub async fn line(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
 pub async fn open_tasks(handle: &Handle, page: Page) -> Result<Listing<OpenTask>> {
     let mut conditions: Vec<&'static str> = vec!["project.state = 'active'", READ_IN];
     if page.searched().is_some() {
-        // What the picker shows is what is searched: the project's name too.
+        // A stored function over this joined label fails 4.1 frame verification
+        // under a company session. Match fn::fold_key on both sides.
+        // turkish-on-purpose: the two forms of I fold to the same letter.
         conditions.push(
-            "fn::fold_key(string::concat(project.name, ': ', name)) CONTAINS fn::fold_key($query)",
+            "string::lowercase(string::replace(string::replace(\
+                 string::concat(project.name, ': ', name), 'İ', 'I'), 'ı', 'i')) \
+             CONTAINS string::lowercase(string::replace(string::replace($query, 'İ', 'I'), 'ı', 'i'))",
         );
     }
     xlarge_platform::page::read(

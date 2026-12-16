@@ -68,8 +68,13 @@ struct Held {
     company: String,
     sku: Option<String>,
     name: Option<String>,
-    /// The last line of the day: none for a product that had not moved yet.
-    last: Option<Last>,
+}
+
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Closing {
+    product: String,
+    company: String,
+    last: Last,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -137,32 +142,31 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .company_read()
         .conn()
         .query(format!(
-            // The last line of the day, product and company by product and
-            // company: what that company held right after it and what it was
-            // worth. A line written before the moves carried their day counts
-            // on the day its moment is where the workspace is. Another
-            // company's valuation stays behind the wall.
+            // Pick the last line per product and company in one pass.
+            // The pair (at, id) breaks ties as ORDER BY at DESC, id DESC
+            // did, without a separate query for each running balance.
             "SELECT record::id(product) AS product,
-                     record::id(company ?? type::record('company', 'the')) AS company,
-                     product.sku AS sku, product.name AS name,
-                     {{ LET $product = $this.product;
-                         LET $company = $this.company ?? type::record('company', 'the');
-                         (SELECT on_hand_qty, on_hand_value, average, unvalued,
-                                 time::format(at, '%+') AS at
-                          FROM stock_move_cost
-                          WHERE product = $product
-                            AND (company ?? type::record('company', 'the')) = $company
-                            AND ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
-                            {READ_AND}
-                          ORDER BY at DESC, id DESC LIMIT 1)[0] }} AS last
+                    record::id(company ?? type::record('company', 'the')) AS company,
+                    product.sku AS sku, product.name AS name
                  FROM stock_cost WHERE {READ_IN} {timeout};
+             SELECT record::id(product) AS product,
+                    record::id(company ?? type::record('company', 'the')) AS company,
+                    array::max([at, id, {{
+                        on_hand_qty: on_hand_qty, on_hand_value: on_hand_value,
+                        average: average, unvalued: unvalued, at: time::format(at, '%+')
+                    }}])[2] AS last
+                 FROM stock_move_cost
+                 WHERE ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
+                   {READ_AND}
+                 GROUP BY product, company {timeout};
+             LET $internal = (SELECT VALUE id FROM stock_location WHERE kind = 'internal' {timeout});
              -- The layers FIFO keeps: every priced line onto a shelf, newest
              -- first, up to that day.
              SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
                     qty, <decimal>value AS value
                  FROM stock_move
-                 WHERE location.kind = 'internal' AND value != NONE AND qty > 0dec
+                 WHERE location IN $internal AND value != NONE AND qty > 0dec
                    AND ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
                    {READ_AND}
                  ORDER BY at DESC, id DESC {timeout};
@@ -179,10 +183,16 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .bind(("xl_open", open))
         .bind(("xl_companies", companies.clone()))
         .await
+        .and_then(|response| response.check())
         .map_err(AppError::from)?;
     let held: Vec<Held> = response.take(0).map_err(AppError::from)?;
-    let layers: Vec<Layer> = response.take(1).map_err(AppError::from)?;
-    let mut added: Vec<Added> = response.take(2).map_err(AppError::from)?;
+    let closing: Vec<Closing> = response.take(1).map_err(AppError::from)?;
+    let mut last_by: HashMap<_, _> = closing
+        .into_iter()
+        .map(|line| ((line.product, line.company), line.last))
+        .collect();
+    let layers: Vec<Layer> = response.take(3).map_err(AppError::from)?;
+    let mut added: Vec<Added> = response.take(4).map_err(AppError::from)?;
     // A landed line has no company of its own. The editor connection can name
     // the document's company; the predicate is the wall. A company session is
     // not granted that graph, and a missing parent must not read as
@@ -230,8 +240,10 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         let mut out: Vec<Worth> = held
             .into_iter()
             .filter_map(|row| {
-                let last = row.last.filter(|last| last.on_hand_qty > Decimal::ZERO)?;
                 let key = (row.product.clone(), row.company.clone());
+                let last = last_by
+                    .remove(&key)
+                    .filter(|last| last.on_hand_qty > Decimal::ZERO)?;
                 let own = layers_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
                 let own_added = added_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
                 let extra = added_after(&last, own_added, &row.product, &row.company);

@@ -258,7 +258,7 @@ pub async fn admit_at(handle: &Handle, person: &str, now: DateTime<Utc>) -> Resu
         .bind("hour_limit", settings.asks_hour_person)
         .bind("day_limit", settings.asks_day_person)
         .bind("workspace_limit", settings.asks_day_workspace)
-        .run()
+        .run_block()
         .await?;
     let verdict: Option<String> = committed.answer()?;
     if verdict.as_deref() == Some("over") {

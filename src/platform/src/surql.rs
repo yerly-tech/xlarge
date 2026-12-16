@@ -1044,7 +1044,8 @@ const REPLAYABLE: [&[&str]; 12] = [
 /// a record access method (spec 177). Both passwords are worked out from the
 /// server's. Neither is the workspace's to carry, and a hash of a password
 /// belongs in nobody's downloads. The workspace it is restored into gets its
-/// own.
+/// own. A 4.1 export can also name the database's compatibility level.
+/// Only the destination server may define that database.
 pub fn without_users(text: &str) -> String {
     let code: Vec<char> = code_only(text).chars().collect();
     let original: Vec<char> = text.chars().collect();
@@ -1060,7 +1061,7 @@ pub fn without_users(text: &str) -> String {
         let drops = first_two.first().map(String::as_str) == Some("DEFINE")
             && matches!(
                 first_two.get(1).map(String::as_str),
-                Some("USER" | "ACCESS")
+                Some("USER" | "ACCESS" | "DATABASE")
             );
         if !drops {
             kept.extend(original[from..to].iter());

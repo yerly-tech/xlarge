@@ -558,7 +558,7 @@ async fn another_companys_kitchen_tables_and_quick_keys_stay_behind_its_till() -
     let mut product = world
         .handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM product WHERE sku = 'PAPER' LIMIT 1")
+        .query("SELECT VALUE record::id(id) FROM product WHERE sku = 'PAPER' ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let product: Option<String> = product.take(0).map_err(AppError::from)?;

@@ -368,7 +368,7 @@ pub(super) fn resolve<'a>(handle: &'a Handle, value: Value) -> BoxFuture<'a, Res
                         .conn()
                         .query(
                             "SELECT VALUE record::id(id) FROM type::table($table)
-                             WHERE name = $name LIMIT 1;",
+                             WHERE name = $name ORDER BY id LIMIT 1;",
                         )
                         .bind(("table", table.clone()))
                         .bind(("name", record.clone()))

@@ -491,7 +491,7 @@ pub async fn karma_of(handle: &Handle, subject: &str) -> Result<i64> {
                 OR (target_kind = 'answer'
                     AND target IN (SELECT VALUE record::id(id) FROM forum_answer
                                    WHERE author = $subject))
-             LIMIT 10000",
+             ORDER BY id LIMIT 10000",
         )
         .bind(("subject", subject))
         .await
@@ -716,7 +716,7 @@ async fn question_ids(handle: &Handle, forum_id: &str) -> Result<Vec<String>> {
         .query(
             "SELECT VALUE record::id(id) FROM forum_question
              WHERE forum = type::record('forum', $forum)
-             LIMIT 200",
+             ORDER BY id LIMIT 200",
         )
         .bind(("forum", forum_id.to_string()))
         .await
@@ -730,7 +730,7 @@ async fn answer_ids(handle: &Handle, question_id: &str) -> Result<Vec<String>> {
         .query(
             "SELECT VALUE record::id(id) FROM forum_answer
              WHERE question = type::record('forum_question', $question)
-             LIMIT 100",
+             ORDER BY id LIMIT 100",
         )
         .bind(("question", question_id.to_string()))
         .await
@@ -747,7 +747,7 @@ async fn reply_counts(handle: &Handle, ids: &[String]) -> Result<HashMap<String,
         .query(
             "SELECT record::id(question) AS question FROM forum_answer
              WHERE hidden = false AND record::id(question) IN $ids
-             LIMIT 20000",
+             ORDER BY id LIMIT 20000",
         )
         .bind(("ids", ids.to_vec()))
         .await
@@ -769,7 +769,7 @@ async fn scores(handle: &Handle, kind: &str, ids: &[String]) -> Result<HashMap<S
         .query(
             "SELECT target, direction FROM forum_vote
              WHERE target_kind = $kind AND target IN $ids
-             LIMIT 20000",
+             ORDER BY id LIMIT 20000",
         )
         .bind(("kind", kind.to_string()))
         .bind(("ids", ids.to_vec()))
@@ -789,7 +789,7 @@ async fn directions(handle: &Handle, kind: &str, target: &str) -> Result<Vec<i64
         .query(
             "SELECT direction FROM forum_vote
              WHERE target_kind = $kind AND target = $target
-             LIMIT 1000",
+             ORDER BY id LIMIT 1000",
         )
         .bind(("kind", kind.to_string()))
         .bind(("target", target.to_string()))

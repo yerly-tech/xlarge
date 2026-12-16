@@ -314,7 +314,7 @@ pub async fn earn(ctx: &Ctx, input: Earn) -> Result<Card> {
                 "LET $already = (SELECT VALUE id FROM loyalty_history
                      WHERE card = type::record('loyalty_card', $id) AND kind = 'earn'
                        AND document_kind = $document_kind AND document = $document
-                     LIMIT 1);
+                     ORDER BY id LIMIT 1);
                  IF array::len($already) = 0 {
                      UPDATE type::record('loyalty_card', $id) SET
                          points = points + $points, version = version + 1;

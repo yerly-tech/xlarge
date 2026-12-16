@@ -25,7 +25,7 @@ pub async fn form(handle: &Handle) -> Result<Form> {
                  version
              FROM crm_form
              WHERE company_ref = type::record('company', $company) AND {READ_IN_REF}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("company", company.clone()))
         .bind(("xl_open", open))

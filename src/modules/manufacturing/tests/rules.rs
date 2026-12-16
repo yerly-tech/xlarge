@@ -1478,7 +1478,7 @@ async fn a_day(shop: &Shop) -> Result<()> {
     shop.handle
         .guarded(
             "LET $centre = type::record('mfg_centre', $c);
-             LET $by = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+             LET $by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE mfg_state SET centre = $centre, state = 'running', at = d'2026-10-12T05:00:00Z', by = $by;
              CREATE mfg_state SET centre = $centre, state = 'idle', at = d'2026-10-12T11:40:00Z', by = $by;
              CREATE mfg_state SET centre = $centre, state = 'down', reason = mfg_reason:breakdown, at = d'2026-10-13T05:00:00Z', by = $by;
