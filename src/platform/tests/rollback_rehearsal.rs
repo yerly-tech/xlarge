@@ -80,6 +80,7 @@ const USER: &[(&str, &str)] = &[
     ("password_hash", "h1"),
     ("trying", "0"),
     ("trying_at", "t0"),
+    ("updated_at", "t0"),
 ];
 const JOB: &[(&str, &str)] = &[("id", "j1"), ("action", "digest"), ("next_run_at", "t0")];
 
@@ -108,8 +109,10 @@ fn compare(dir: &Path, rules: &[&str], rows: &[Row]) -> Output {
     ])
 }
 
-/// What a server does by running is allowed: a sign-in counts its tries and
-/// leaves an audit row and a session, a job is put down with its next run.
+/// What a server does by running is allowed: a sign-in counts its tries
+/// (and the schema stamps `updated_at` on every update of a user, measured on
+/// the rehearsal of 2026-12-16) and leaves an audit row and a session, a job
+/// is put down with its next run.
 #[test]
 fn a_rollback_that_only_signed_in_and_ran_its_jobs_passes() {
     let dir = work("operational");
@@ -119,6 +122,7 @@ fn a_rollback_that_only_signed_in_and_ran_its_jobs_passes() {
         ("password_hash", "h1"),
         ("trying", "1"),
         ("trying_at", "t1"),
+        ("updated_at", "t1"),
     ];
     let job: &[(&str, &str)] = &[("id", "j1"), ("action", "digest"), ("next_run_at", "t1")];
     let out = compare(

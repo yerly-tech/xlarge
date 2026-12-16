@@ -80,10 +80,12 @@ def guard(kind, definition):
 # What a server changes in rows it already has, by running and nothing else:
 # a sign-in counts its tries (src/platform/src/identity/opening.rs), a job is
 # taken and put down with its next run (src/platform/src/jobs.rs), a session is
-# used, the health check beats. Any other field of these tables, a password
-# say, is a data change like an invoice's amount.
+# used, the health check beats. A user's `updated_at` is `VALUE time::now()`
+# in the schema, so counting a try stamps it too (measured, 2026-12-16). Any
+# other field of these tables, a password say, is a data change like an
+# invoice's amount.
 MAY_CHANGE = {
-    "app_user": {"failed_attempts", "locked_until", "trying", "trying_at"},
+    "app_user": {"failed_attempts", "locked_until", "trying", "trying_at", "updated_at"},
     "job": {"next_run_at", "next_run_ns", "last_run_at", "last_error", "runs",
             "failures", "locked_by", "locked_until"},
     "session": {"last_used_at"},
