@@ -415,6 +415,57 @@ async fn shipping_writes_one_note_moves_the_batches_and_ships_nothing_twice() ->
     Ok(())
 }
 
+/// A delivery note and its lines are written once: neither can be deleted or
+/// changed, even straight on the table.
+#[tokio::test]
+async fn a_delivery_note_and_its_lines_cannot_be_deleted() -> Result<()> {
+    let world = ready().await?;
+    let note = a_note(&world).await?;
+    let line: Vec<serde_json::Value> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM stock_delivery_line
+             WHERE delivery = type::record('stock_delivery', $id)
+             ORDER BY position LIMIT 1",
+        )
+        .bind(("id", note.id.clone()))
+        .await?
+        .take(0)?;
+    let line = line[0].as_str().expect("a line of the note").to_string();
+
+    for (what, statement, id, expected) in [
+        (
+            "deleting one line",
+            "DELETE type::record('stock_delivery_line', $id)",
+            line,
+            "stock.delivery_immutable",
+        ),
+        (
+            "deleting the note",
+            "DELETE type::record('stock_delivery', $id)",
+            note.id.clone(),
+            "stock.delivery_immutable",
+        ),
+        (
+            "changing the customer on the note",
+            "UPDATE type::record('stock_delivery', $id) SET partner_name = 'Someone Else'",
+            note.id.clone(),
+            "db.readonly",
+        ),
+    ] {
+        let refused = match world.handle.guarded(statement).bind("id", id).run().await {
+            Ok(_) => panic!("{what} must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(refused.code, expected, "{what}");
+    }
+
+    let sheet = delivery::sheet(&world.handle, &note.id).await?;
+    assert_eq!(sheet["rows"].as_array().map(Vec::len), Some(2));
+    Ok(())
+}
+
 /// Two people ship the same order at the same moment: one note is written, the
 /// line ships what it ordered and no more, and the second is refused.
 #[tokio::test]
