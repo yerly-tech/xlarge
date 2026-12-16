@@ -390,9 +390,9 @@ fn aes_seal(cek: &[u8; 16], nonce: &[u8; 12], padded: &[u8]) -> Result<Vec<u8>> 
     use aes_gcm::aead::Aead;
     let cipher = aes_gcm::Aes128Gcm::new_from_slice(cek)
         .map_err(|_| AppError::new("notify.push_bad_key"))?;
-    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from_slice(nonce);
+    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from(*nonce);
     cipher
-        .encrypt(nonce, padded)
+        .encrypt(&nonce, padded)
         .map_err(|_| AppError::new("notify.push_bad_key"))
 }
 
@@ -400,9 +400,9 @@ fn aes_open(cek: &[u8; 16], nonce: &[u8; 12], sealed: &[u8]) -> Result<Vec<u8>> 
     use aes_gcm::aead::Aead;
     let cipher = aes_gcm::Aes128Gcm::new_from_slice(cek)
         .map_err(|_| AppError::new("notify.push_bad_key"))?;
-    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from_slice(nonce);
+    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from(*nonce);
     cipher
-        .decrypt(nonce, sealed)
+        .decrypt(&nonce, sealed)
         .map_err(|_| AppError::new("notify.push_bad_key"))
 }
 
