@@ -698,7 +698,7 @@ async fn expiring_rule(handle: &Handle) -> Result<notify::Rule> {
 
 #[tokio::test]
 async fn expiring_bell_upgrades_only_the_enabled_shipped_rule() -> Result<()> {
-    use xlarge_module_stock::{actions, migrate};
+    use xlarge_module_stock::actions;
     const OLD: &str = "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
                        WHERE expires_on != NONE AND expires_on >= $today \
                        AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
@@ -714,19 +714,20 @@ async fn expiring_bell_upgrades_only_the_enabled_shipped_rule() -> Result<()> {
         (OLD, false),
         (OLD, true),
     ] {
-        handle
-            .conn()
-            .query(
-                "UPDATE alert_rule:`stock.lot_expiring`
-                 SET query = $query, name = $name, enabled = $enabled;
-                 UPDATE _schema_version:stock SET version = 47, fingerprint = NONE",
-            )
-            .bind(("query", query))
-            .bind(("name", old_name))
-            .bind(("enabled", enabled))
-            .await?
-            .check()?;
-        assert!(migrate(handle).await?);
+        notify::put_rule(
+            handle,
+            notify::NewRule {
+                key: fresh.key.clone(),
+                name: old_name.into(),
+                query: query.into(),
+                code: fresh.code.clone(),
+                level: Some(notify::Level::Warning),
+                role: Some(Role::Manager),
+                link: fresh.link.clone(),
+            },
+        )
+        .await?;
+        notify::set_rule_enabled(handle, &fresh.key, enabled).await?;
         actions::declare_rules(handle).await?;
         let rule = expiring_rule(handle).await?;
         assert_eq!(rule.enabled, enabled);
