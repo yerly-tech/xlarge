@@ -1,3 +1,4 @@
+import { touch } from "./safir";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { labels, openEntry, signIn, unique } from "./session";
 
@@ -60,12 +61,12 @@ test("a record page on a phone shows one header button and the rest in one menu"
   await page.screenshot({ path: test.info().outputPath("record-desktop-light.png") });
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-  // The buttons' colour eases for 150 ms; the picture is of where it lands.
+  // The buttons' colour eases; the picture is of where it lands.
   await page.waitForTimeout(300);
   await page.screenshot({ path: test.info().outputPath("record-desktop-dark.png") });
   await page.emulateMedia({ colorScheme: "light" });
 
-  // A phone: the first button and the menu's, each 44 px high, and the page
+  // A phone: the first button and the menu's, each a touch target, and the page
   // does not scroll sideways.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(more).toBeVisible();
@@ -74,7 +75,7 @@ test("a record page on a phone shows one header button and the rest in one menu"
   expect(shown).toEqual([text("partners.action.archive"), text("shell.more_actions")]);
   for (const button of [header.getByRole("button", { name: text("partners.action.archive") }), more]) {
     const box = await button.boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(touch);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect(header.getByRole("button", { name: text("erasure.action.ask") })).toBeHidden();

@@ -327,6 +327,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let change: InvoiceChange = read(input)?;
+                    ctx.remember(&invoices::get(ctx.handle(), &change.id).await?);
                     out(&invoices::update(&ctx, change).await?)
                 })
             },

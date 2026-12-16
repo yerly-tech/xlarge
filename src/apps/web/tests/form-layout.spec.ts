@@ -1,5 +1,6 @@
+import { touch } from "./safir";
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, pickLanguage, signIn, unique } from "./session";
+import { labels, openEntry, pickLanguage, press, signIn, unique } from "./session";
 
 // A form, its fields and its dialog (spec 213, phase 2, lane 2B): two columns
 // from 1024 px with the buttons in view, one column on a phone with the
@@ -95,9 +96,9 @@ test("on a phone the form is one column and its footer stays above the bottom", 
     }),
   );
   expect(asked, "the footer's padding keeps the buttons above the safe area").toBe(true);
-  // A finger's target: the form's buttons are 44 px high on a phone.
+  // A finger's target: the form's buttons keep the touch minimum on a phone.
   const height = await save.evaluate((button) => button.getBoundingClientRect().height);
-  expect(height).toBeGreaterThanOrEqual(44);
+  expect(height).toBeGreaterThanOrEqual(touch);
   // And the page does not scroll sideways.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
@@ -144,7 +145,7 @@ for (const [width, height] of [
     await openEntry(page, text("partners.nav.partners"));
     await page.getByRole("cell", { name: what }).first().click();
     await expect(page.getByRole("heading", { level: 1, name: what })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: text("erasure.action.ask") }).click();
+    await press(page.getByRole("button", { name: text("erasure.action.ask"), exact: true }));
     const dialog = page.getByRole("dialog", { name: text("erasure.action.ask") });
     await expect(dialog).toBeVisible();
     const box = await dialog.boundingBox();

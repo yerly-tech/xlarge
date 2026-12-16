@@ -5,9 +5,8 @@
 // theme (spec 007): nothing about it is worth a round trip to the server.
 //
 // The class it sets on <html> is what the row and control heights answer to
-// (`index.css`, applied by `styles/density.css`). A phone is always drawn
-// comfortable: the dense values only apply from 640 px, so a finger's target
-// never shrinks.
+// (`index.css`, applied by `styles/density.css`). Narrow screens and touch
+// devices always keep comfortable targets.
 // `public/theme.js` sets the same class before the page is drawn, so a
 // compact page never flashes comfortable.
 

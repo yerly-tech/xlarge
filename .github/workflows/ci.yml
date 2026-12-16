@@ -43,6 +43,7 @@ jobs:
   paths:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       suite: ${{ github.event_name != 'pull_request' || steps.paths.outputs.suite != 'false' }}
     steps:
@@ -367,6 +368,7 @@ jobs:
     if: always() && github.event_name != 'schedule'
     needs: [paths, changed, build, part, doctests, browser-path]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: fetch this commit
         shell: bash
