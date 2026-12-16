@@ -238,7 +238,8 @@ batch's code as typed — off a label or a scanner), a stocktake difference in
 two steps that says who decides before it is sent (`stock.adjust_form`), and
 keeping a product in batches (`stock.batches_form`, found from the palette).
 What is on hand (`stock.on_hand`): per product on hand, held, free and its
-reorder point; the batches expiring within thirty days; every batch and place.
+reorder point. It lists every batch by place and flags batches expiring
+within the product's alert window, which defaults to thirty days.
 A batch's screen (`stock.lot`) with its places, events and moves, and its
 label (`stock.lot_label`, a QR code of its code). The places (`stock.places`,
 `stock.place`). Stock's card on a product's screen (`stock.product_stock`). A

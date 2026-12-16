@@ -85,6 +85,61 @@ async fn a_draft_invoices_history_says_what_changed() -> xlarge_platform::error:
 }
 
 #[tokio::test]
+async fn a_drafts_autopost_history_names_its_fields() -> xlarge_platform::error::Result<()> {
+    use serde_json::json;
+    use xlarge_platform::context::Ctx;
+
+    let server = ready().await;
+    let owner = server.owner().await;
+    let ctx = Ctx::open(&server.db, &server.files, server.tenant.as_str(), &owner).await?;
+    let registry = crate::modules::registry()?;
+    let call = |action: &'static str, input| registry.call(&ctx, action, input);
+    let customer = call(
+        "partners.create",
+        json!({ "name": "Acme", "kind": "customer", "taxNumber": "1234567890",
+                "city": "Ankara", "address": "Gul Sokak 3" }),
+    )
+    .await?;
+    let draft = call(
+        "invoice.create",
+        json!({ "partner": customer["id"], "note": "First", "paymentDays": 7 }),
+    )
+    .await?;
+    let id = &draft["id"];
+    call(
+        "invoice.set_autopost",
+        json!({ "id": id, "version": draft["version"], "autoPost": "at_date",
+                "postOn": "2027-02-01" }),
+    )
+    .await?;
+
+    let history = call("audit.history", json!({ "kind": "invoice", "id": id })).await?;
+    let autopost = history["rows"]
+        .as_array()
+        .expect("history rows")
+        .iter()
+        .find(|row| row["action"] == "invoice.set_autopost")
+        .expect("the autopost change in the invoice's history");
+    assert_eq!(
+        autopost["changed"],
+        json!(["invoice.field.auto_post", "invoice.field.post_on"])
+    );
+    for language in ["tr", "en", "de"] {
+        let words = crate::modules::dictionary(language)?;
+        for field in ["invoice.field.auto_post", "invoice.field.post_on"] {
+            assert!(
+                words
+                    .get(field)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some(),
+                "{language} has no word for {field}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_write_that_arrives_over_http_is_in_the_chain() {
     let server = ready().await;
     let token = server.owner().await;

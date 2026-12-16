@@ -14221,7 +14221,7 @@
     {
       "name": "stock.expiring",
       "module": "stock",
-      "summary": "Batches on a shelf whose last day comes within thirty days",
+      "summary": "Batches on a shelf whose last day comes within the product's alert days",
       "permission": "stock.read",
       "kind": "read",
       "confirm": false

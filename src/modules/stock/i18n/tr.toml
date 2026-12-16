@@ -226,7 +226,7 @@
 "stock.expiry_days_out_of_range" = "Kullanım, raftan kaldırma ve uyarı, son kullanma gününden yüz yıla kadar olabilir."
 "stock.title.lot" = "Parti"
 "stock.title.lot_history" = "Geçmişi"
-"stock.title.expiring" = "Otuz gün içinde süresi dolacaklar"
+"stock.title.expiring" = "Ürünün uyarı günleri içinde süresi dolacaklar"
 "stock.action.print_label" = "Etiketi bas"
 "stock.field.at" = "Zaman"
 "stock.field.what" = "Ne"
