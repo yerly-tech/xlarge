@@ -2978,10 +2978,15 @@ DEFINE FIELD OVERWRITE claim ON mail_fetched TYPE option<string>;
 DEFINE FIELD OVERWRITE claimed_at ON mail_fetched TYPE option<datetime>;
 -- Version 105: a waiting letter a reader cannot land on its own waits for
 -- the owner instead (`review`): `unsure` when a reader stopped before 104 and
--- nothing says whether its record was written. The owner's word is
--- `approved` (land it at the next read) or `left` (it is done, unlanded).
+-- nothing says whether its record was written; `moved` when its address
+-- lands somewhere else now than when it was claimed; `gone` when no address
+-- of the workspace takes it now. The owner's word is `approved` (land it at
+-- the next read, where its address lands now) or `left` (it is done,
+-- unlanded). `alias_record` is the channel or opening its address named when
+-- it was claimed.
 DEFINE FIELD OVERWRITE review ON mail_fetched TYPE option<string>
-    ASSERT $value = NONE OR $value IN ["unsure", "approved", "left"];
+    ASSERT $value = NONE OR $value IN ["unsure", "moved", "gone", "approved", "left"];
+DEFINE FIELD OVERWRITE alias_record ON mail_fetched TYPE option<string>;
 
 -- One row per person per emoji on a channel message (spec 195, schema 93).
 -- The same emoji again clears that one. Another emoji stays beside it.

@@ -1249,6 +1249,109 @@ async fn an_upgrade_from_before_version_104_holds_a_letter_left_unlanded() -> Re
     .await
 }
 
+/// A letter waiting to be landed again (its reader stopped after it claimed
+/// it) is held for the owner when its address now lands somewhere else, or
+/// nowhere: a read never lands old mail where the address happens to point
+/// now, and a held letter is not fetched again at every read. The owner's
+/// `land` lands it where its address lands now.
+#[tokio::test]
+async fn a_waiting_letter_whose_address_moved_or_went_away_waits_for_the_owner() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let before =
+            talk::create_channel(&ready.handle, ready.owner.actor(), "Before", None, "team")
+                .await?;
+        let now =
+            talk::create_channel(&ready.handle, ready.owner.actor(), "Now", None, "team").await?;
+        // `help` was the helpdesk's address and is a channel's now; `desk`
+        // landed on one channel and lands on another now; `old` is gone.
+        for (local, record) in [("help", now.id.as_str()), ("desk", now.id.as_str())] {
+            incoming::set_alias(
+                &ready.handle,
+                incoming::AliasSetting {
+                    local: local.into(),
+                    target: "channel".into(),
+                    record: Some(record.into()),
+                },
+            )
+            .await?;
+        }
+        // Three letters whose readers stopped after the claim.
+        run(
+            &ready,
+            &format!(
+                "CREATE mail_fetched SET message_id = 'moved-1@example.com', alias = 'help',
+                     target = 'ticket', done = false, record = 'r-moved', claim = NONE;
+                 CREATE mail_fetched SET message_id = 'moved-2@example.com', alias = 'desk',
+                     target = 'channel', alias_record = '{before}', done = false,
+                     record = 'r-desk', claim = NONE;
+                 CREATE mail_fetched SET message_id = 'gone-1@example.com', alias = 'old',
+                     target = 'ticket', done = false, record = 'r-gone', claim = NONE;",
+                before = before.id
+            ),
+        )
+        .await?;
+        let heard = Heard::default();
+        let port = a_mailbox_holding(
+            vec![
+                from_cem("help@acme.test", "moved-1@example.com", "To the old desk"),
+                from_cem(
+                    "desk@acme.test",
+                    "moved-2@example.com",
+                    "To the first channel",
+                ),
+                from_cem("old@acme.test", "gone-1@example.com", "To an old address"),
+            ],
+            heard.clone(),
+        )
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+
+        assert_eq!(read_box(&ready).await?, (0, 0, 3));
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3"]);
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        assert_eq!(count(&ready, "channel_message").await?, 0);
+        assert_eq!(
+            waiting_letters(&ready).await?,
+            [
+                ("gone-1@example.com".to_string(), "gone".to_string()),
+                ("moved-1@example.com".to_string(), "moved".to_string()),
+                ("moved-2@example.com".to_string(), "moved".to_string()),
+            ]
+        );
+
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (0, 0, 3));
+        assert!(heard.bodies_asked().is_empty(), "a held letter was fetched");
+
+        decide(&ready, "moved-1@example.com", "land").await?;
+        decide(&ready, "moved-2@example.com", "leave").await?;
+        decide(&ready, "gone-1@example.com", "leave").await?;
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (1, 2, 0));
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        let mut posted = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(channel) FROM channel_message")
+            .await
+            .map_err(AppError::from)?;
+        let posted: Vec<String> = posted.take(0).map_err(AppError::from)?;
+        assert_eq!(posted, std::slice::from_ref(&now.id));
+        assert!(waiting_letters(&ready).await?.is_empty());
+        Ok(())
+    })
+    .await
+}
+
 /// One read takes so many bytes of messages, and the rest waits.
 #[tokio::test]
 async fn a_mailbox_read_stops_at_its_total() -> Result<()> {

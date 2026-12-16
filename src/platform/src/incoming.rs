@@ -709,7 +709,15 @@ async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
         .iter()
         .find(|alias| locals.iter().any(|local| local == &alias.local));
     let Some(alias) = alias else {
-        remember(ctx.handle(), &letter.message_id, None, None, "none").await?;
+        // A letter claimed before, and waiting, came to an address the
+        // workspace has no more: it waits for the owner, and is not fetched
+        // again at every read.
+        if hold_gone(ctx.handle(), ctx.now(), &letter.message_id).await? {
+            return Ok(One::Held);
+        }
+        if !remember(ctx.handle(), &letter.message_id, None, None, "none").await? {
+            return Ok(One::Skipped);
+        }
         return Ok(One::Unmatched);
     };
     // The claim is written before the lander runs. The unique index on
@@ -717,12 +725,15 @@ async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
     // a second lead. The letter waits until its record and its files are
     // written: a lander or a file that fails gives the claim back, and a
     // reader stopped mid-way leaves a claim that grows old and is taken again.
+    // A waiting letter whose address lands somewhere else now is not taken:
+    // it waits for the owner.
     let claimed = match claim(
         ctx.handle(),
         ctx.now(),
         &letter.message_id,
         Some(&alias.local),
         &alias.target,
+        alias.record.as_deref(),
     )
     .await?
     {
@@ -955,7 +966,7 @@ async fn already_among(handle: &Handle, ids: Vec<String>) -> Result<HashSet<Stri
 /// The letters that wait for the owner's word, as `review` says. A reader
 /// never takes one on its own.
 fn held_states() -> Vec<String> {
-    ["unsure"].map(str::to_string).to_vec()
+    ["unsure", "moved", "gone"].map(str::to_string).to_vec()
 }
 
 /// The ids among these that wait for the owner's word. They are not fetched:
@@ -1274,7 +1285,12 @@ struct ClaimRow {
 /// waiting and held by this reader; a waiting letter whose claim is old or
 /// was given back is taken over, with the record id it already had. A
 /// letter that waits for the owner's word is never taken; one the owner said
-/// to land is, and the owner's word is spent. The unique index on
+/// to land is, and the owner's word is spent. A waiting letter whose address
+/// now lands somewhere else than when it was claimed (another alias, target
+/// or channel or opening) is not taken: it waits for the owner (`moved`),
+/// because a read must not land old mail where an address happens to point
+/// now. A row claimed before version 105 has no `alias_record`, and is
+/// checked by its alias and its target. The unique index on
 /// `message_id` and the write's retry on a conflict let one reader through.
 pub(crate) async fn claim(
     handle: &Handle,
@@ -1282,20 +1298,32 @@ pub(crate) async fn claim(
     message_id: &str,
     alias: Option<&str>,
     target: &str,
+    alias_record: Option<&str>,
 ) -> Result<Claim> {
     let token = crate::ids::new_id();
     let committed = handle
         .guarded(
-            "LET $row = (SELECT done, claimed_at, review FROM mail_fetched
-                         WHERE message_id = $message_id LIMIT 1)[0];
+            "LET $alias_now = $alias ?? NONE;
+             LET $record_now = $alias_record ?? NONE;
+             LET $row = (SELECT done, claimed_at, review, alias, target, alias_record
+                         FROM mail_fetched WHERE message_id = $message_id LIMIT 1)[0];
+             LET $free = $row != NONE AND ($row.done ?? true) = false
+                 AND $row.review NOT IN $held
+                 AND ($row.claimed_at = NONE OR $row.claimed_at < <datetime> $stale);
+             LET $moved = $row.review != 'approved'
+                 AND ($row.alias != $alias_now OR $row.target != $target
+                     OR ($row.alias_record != NONE AND $row.alias_record != $record_now));
              IF $row = NONE {
-                 CREATE mail_fetched SET message_id = $message_id, alias = $alias ?? NONE,
-                     target = $target, done = false, record = $record, claim = $claim,
-                     claimed_at = <datetime> $now;
-             } ELSE IF ($row.done ?? true) = false AND $row.review NOT IN $held
-                 AND ($row.claimed_at = NONE OR $row.claimed_at < <datetime> $stale) {
+                 CREATE mail_fetched SET message_id = $message_id, alias = $alias_now,
+                     target = $target, alias_record = $record_now, done = false,
+                     record = $record, claim = $claim, claimed_at = <datetime> $now;
+             } ELSE IF $free AND $moved {
+                 UPDATE mail_fetched SET review = 'moved'
+                     WHERE message_id = $message_id AND done = false;
+             } ELSE IF $free {
                  UPDATE mail_fetched SET claim = $claim, claimed_at = <datetime> $now,
-                     record = record ?? $record, review = NONE
+                     record = record ?? $record, alias = $alias_now, target = $target,
+                     alias_record = $record_now, review = NONE
                      WHERE message_id = $message_id AND done = false;
              };
              RETURN (SELECT record, landed, done ?? true AS done, (claim ?? '') = $claim AS mine,
@@ -1305,6 +1333,7 @@ pub(crate) async fn claim(
         .bind("message_id", message_id.to_string())
         .bind("alias", alias.map(str::to_string))
         .bind("target", target.to_string())
+        .bind("alias_record", alias_record.map(str::to_string))
         .bind("record", crate::ids::new_id())
         .bind("claim", token)
         .bind("now", now)
@@ -1333,6 +1362,25 @@ pub(crate) async fn claim(
     } else {
         Claim::Held
     })
+}
+
+/// Hold a waiting letter whose address the workspace has no more for the
+/// owner (`gone`). False when no letter waits under this id, or a reader
+/// holds it now.
+async fn hold_gone(handle: &Handle, now: DateTime<Utc>, message_id: &str) -> Result<bool> {
+    let mut committed = handle
+        .guarded(
+            "UPDATE mail_fetched SET review = 'gone'
+                 WHERE message_id = $message_id AND done = false
+                     AND (claimed_at = NONE OR claimed_at < <datetime> $stale)
+                 RETURN VALUE message_id;",
+        )
+        .bind("message_id", message_id.to_string())
+        .bind("stale", now - CLAIM_FOR)
+        .run()
+        .await?;
+    let rows: Vec<String> = committed.answer()?;
+    Ok(!rows.is_empty())
 }
 
 /// Say which record a claimed letter landed on, before its files are kept.
@@ -1711,12 +1759,12 @@ where
                 fetched.skipped += 1;
                 continue;
             }
-            if closed.contains(&one.key) {
-                fetched.waiting += 1;
-                continue;
-            }
             if held.contains(&one.key) {
                 fetched.held += 1;
+                continue;
+            }
+            if closed.contains(&one.key) {
+                fetched.waiting += 1;
                 continue;
             }
             let size = one.size.map_or(limits.largest, |size| {

@@ -294,6 +294,13 @@ it is published.
   a letter older than those is not landed by a read even when the owner says
   to land it; `mail.waiting` names it by its `Message-ID` so it can be found.
   A webhook letter is not delivered again.
+- A letter waiting to be landed again is never landed where its address
+  happens to point now. A letter whose address lands somewhere else than
+  when it was first read (another target, channel or opening) waits for the
+  owner (`mail.waiting`) instead, and so does one whose address was removed:
+  it used to stay waiting and be fetched again at every read, taking the
+  read's limits. A held letter is not fetched until the owner decides; once
+  the owner says to land it, it lands where its address lands now.
 - Incoming mail writes nothing in an app the workspace switched off, never
   had, or left read-only. A letter to an alias of such an app used to open a
   lead, a ticket (and its sender's partner) or an applicant there. Now the
