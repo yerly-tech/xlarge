@@ -1085,6 +1085,67 @@ async fn an_old_customer_place_with_no_flag_is_brought_to_the_floor_on_upgrade()
     Ok(())
 }
 
+/// A customer place an older build wrote with the flag false, already on its
+/// warehouse and usage, is brought to the floor by the upgrade even though the
+/// warehouse pass does not rewrite the row.
+#[tokio::test]
+async fn an_old_customer_place_with_a_warehouse_is_brought_to_the_floor_on_upgrade() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (handle, _who) = migrated(&db, "acme").await?;
+    assert!(
+        xlarge_module_stock::seed(&handle).await?.is_some(),
+        "the first seed runs"
+    );
+
+    handle
+        .conn()
+        .query(
+            "REMOVE EVENT stock_location_of_these_kinds_issues_to_work ON TABLE stock_location;
+             CREATE stock_location SET code = 'CUST2', name = 'A second customer',
+                 kind = 'customer', issues_to_work = false,
+                 usage = 'customer', warehouse = stock_warehouse:ana;
+             UPDATE _schema_version:stock SET fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    xlarge_module_stock::migrate(&handle).await?;
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Place {
+        issues_to_work: bool,
+        usage: Option<String>,
+        warehouse: Option<String>,
+        version: i64,
+    }
+    let rows: Vec<serde_json::Value> = handle
+        .conn()
+        .query(
+            "SELECT issues_to_work, usage, version,
+                 IF warehouse != NONE THEN record::id(warehouse) END AS warehouse
+             FROM stock_location WHERE code = 'CUST2'",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let rows: Vec<Place> =
+        serde_json::from_value(serde_json::Value::Array(rows)).expect("the place as read");
+    assert_eq!(
+        rows,
+        [Place {
+            issues_to_work: true,
+            usage: Some("customer".into()),
+            warehouse: Some("ana".into()),
+            version: 2,
+        }],
+        "the old customer place was not brought to the floor by itself"
+    );
+    Ok(())
+}
+
 // ───────────────────── counted in another unit (ADR 0020) ─────────────────────
 
 /// ACID-1 is kept in KG. With a litre weighing `formula` of it, when given.
