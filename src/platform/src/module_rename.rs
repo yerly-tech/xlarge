@@ -50,8 +50,7 @@ fn not_plain(name: &str) -> AppError {
 
 /// What a batch that is one transaction says went wrong: the statement that
 /// failed, not the placeholder every other statement carries.
-fn checked(mut response: surrealdb::IndexedResults) -> Result<()> {
-    let errors = response.take_errors();
+fn checked(errors: std::collections::HashMap<usize, surrealdb::Error>) -> Result<()> {
     if errors.is_empty() {
         Ok(())
     } else {
@@ -153,6 +152,7 @@ async fn move_table(handle: &Handle, rename: &Rename<'_>, table: &str, now: &str
             .bind(("now_dot", format!("{}.", rename.now)))
             .await
             .map_err(AppError::from)
+            .map(|mut response| response.take_errors())
             .and_then(checked)
     })
     .await
@@ -229,6 +229,7 @@ async fn run(handle: &Handle, body: &'static str, earlier: &str, now: &str) -> R
             .bind(("now_dot", format!("{now}.")))
             .await
             .map_err(AppError::from)
+            .map(|mut response| response.take_errors())
             .and_then(checked)
     })
     .await
@@ -341,6 +342,7 @@ pub async fn move_platform(platform: &Handle, tenant: &str, rename: &Rename<'_>)
             .bind(("now", rename.now.to_string()))
             .await
             .map_err(AppError::from)
+            .map(|mut response| response.take_errors())
             .and_then(checked)
     })
     .await
