@@ -168,7 +168,7 @@
 
 /* Safir layout (safir.mjs) */
 :root {
-  --safir-space: 4px;
+  --safir-space: 0.25rem;
   --safir-gap: 18px;
   --safir-inset: 22px;
   --safir-edge: clamp(22px, 2.25vw, 42px);
