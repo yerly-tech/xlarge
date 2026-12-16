@@ -403,6 +403,8 @@
 "db.body_opens_a_transaction" = "Etwas, das wir an die Datenbank gesendet haben, versuchte, seine eigene Transaktion zu verwalten."
 "db.body_changes_database" = "Bei uns ist etwas schiefgelaufen: Etwas, das wir an die Datenbank gesendet haben, versuchte zu ändern, in welchem Arbeitsbereich sie sich befindet."
 "db.transaction_failed_without_a_cause" = "Die Datenbank hat einen Schreibvorgang abgelehnt und nicht gesagt, welche Regel ihn gestoppt hat."
+"module_rename.not_a_plain_name" = "Die Tabellen eines Moduls konnten nicht unter seinen neuen Namen verschoben werden: ein Name darunter stammt nicht von dieser Version."
+"module_rename.bad_keys" = "Der frühere und der jetzige Name eines Moduls sind gleich oder keine einfachen Namen."
 "money.currency_invalid" = "Das ist kein Währungscode. Drei Buchstaben, wie TRY oder EUR."
 "money.amount_invalid" = "Das ist kein Betrag."
 "money.currency_mismatch" = "Diese beiden Beträge sind in unterschiedlichen Währungen."

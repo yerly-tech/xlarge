@@ -403,6 +403,8 @@
 "db.body_opens_a_transaction" = "Something we sent to the database tried to manage its own transaction."
 "db.body_changes_database" = "Something went wrong on our side: something we sent to the database tried to change which workspace it was in."
 "db.transaction_failed_without_a_cause" = "The database refused a write and did not say which rule stopped it."
+"module_rename.not_a_plain_name" = "A module's tables could not be moved to its new name: a name among them is not one this build writes."
+"module_rename.bad_keys" = "A module's earlier name and its name now are the same, or are not plain names."
 "money.currency_invalid" = "That is not a currency code. Three letters, like TRY or EUR."
 "money.amount_invalid" = "That is not an amount."
 "money.currency_mismatch" = "Those two amounts are in different currencies."

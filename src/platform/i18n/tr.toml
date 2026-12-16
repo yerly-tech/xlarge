@@ -400,6 +400,8 @@
 "db.body_opens_a_transaction" = "Veritabanına gönderilen bir iş kendi işlemini yönetmeye çalıştı."
 "db.body_changes_database" = "Bizim tarafımızda bir sorun oldu: veritabanına gönderilen bir yazı başka bir çalışma alanına geçmeye çalıştı."
 "db.transaction_failed_without_a_cause" = "Veritabanı bir yazmayı reddetti ama hangi kuralın durdurduğunu söylemedi."
+"module_rename.not_a_plain_name" = "Bir modülün tabloları yeni adına taşınamadı: aralarındaki bir ad bu sürümün yazdığı bir ad değil."
+"module_rename.bad_keys" = "Bir modülün önceki adı ile şimdiki adı aynı ya da düz bir ad değil."
 "money.currency_invalid" = "Bu bir para birimi kodu değil. Üç harf, TRY veya EUR gibi."
 "money.amount_invalid" = "Bu bir tutar değil."
 "money.currency_mismatch" = "Bu iki tutar farklı para birimlerinde."
