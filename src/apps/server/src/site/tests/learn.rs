@@ -390,6 +390,13 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
         &[],
     );
     assert_ne!(not_now, "trainings.outside.not_now");
+    let payment_not_now = xlarge_platform::i18n::say_from(
+        xlarge_module_trainings::dictionary,
+        "en",
+        "trainings.outside.payment_not_now",
+        &[],
+    );
+    assert_ne!(payment_not_now, "trainings.outside.payment_not_now");
 
     let (status, body) = site
         .posts(
@@ -472,7 +479,8 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
         )
         .await;
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains(&not_now), "{body}");
+    assert!(body.contains(&payment_not_now), "{body}");
+    assert!(!body.contains(&not_now), "{body}");
     assert_eq!(
         site.rows("payment_transaction").await,
         0,

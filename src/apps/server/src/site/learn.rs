@@ -23,9 +23,12 @@ pub(super) fn quiz_notice(code: &str) -> String {
     .to_string()
 }
 
-fn notice_of(code: &str) -> String {
-    match code {
-        "entitlement.read_only" => "trainings.outside.not_now",
+fn notice_of(err: &AppError) -> String {
+    match err.code.as_str() {
+        "entitlement.read_only" => match err.params.get("module").map(String::as_str) {
+            Some("payment") => "trainings.outside.payment_not_now",
+            _ => "trainings.outside.not_now",
+        },
         other => other,
     }
     .to_string()
@@ -183,7 +186,7 @@ async fn learn_at(
                 if err.code == "trainings.outside.wrong_code" {
                     awaited = Some(asked);
                 }
-                notice = Some(notice_of(&err.code));
+                notice = Some(notice_of(&err));
             }
         }
     }
@@ -216,19 +219,19 @@ async fn learn_at(
             };
             match xlarge_module_trainings::outside::pay(ctx, learner_id, &course.id, ask).await {
                 Ok(paid) => page_url = paid.page,
-                Err(err) => notice = Some(notice_of(&err.code)),
+                Err(err) => notice = Some(notice_of(&err)),
             }
         } else if offered
             && course.price_kurus.is_none()
             && let Err(err) =
                 xlarge_module_trainings::outside::join(ctx, learner_id, &course.id).await
         {
-            notice = Some(notice_of(&err.code));
+            notice = Some(notice_of(&err));
         }
         if let Some(lesson) = text_field(&fields, "lesson")
             && let Err(err) = xlarge_module_trainings::outside::mark(ctx, learner_id, &lesson).await
         {
-            notice = Some(notice_of(&err.code));
+            notice = Some(notice_of(&err));
         }
         if fields.contains_key("quiz") {
             let mut answers = Vec::new();
@@ -253,7 +256,7 @@ async fn learn_at(
                 )
                 .await
             {
-                notice = Some(notice_of(&err.code));
+                notice = Some(notice_of(&err));
             }
         }
     }

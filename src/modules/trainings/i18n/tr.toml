@@ -219,6 +219,7 @@
 "trainings.outside.not_in" = "Bu ders, kurs ücretsiz ya da ödenmişse açılır."
 "trainings.outside.no_learner" = "Böyle bir öğrenen yok."
 "trainings.outside.not_now" = "Kurslar şimdilik yalnızca okunur: okunabilir, ancak yeni giriş, kayıt, yanıt ve ödeme alınmaz."
+"trainings.outside.payment_not_now" = "Ödemeler şimdilik duraklatıldı: kursları okumaya devam edebilirsiniz, ancak yeni ödeme alınmaz."
 "audit.action.trainings.offer_outside" = "Kurs siteye açıldı"
 "trainings.outside.title" = "Kurslar"
 "trainings.outside.free" = "Ücretsiz"
