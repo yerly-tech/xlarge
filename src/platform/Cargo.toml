@@ -75,7 +75,7 @@ quick-xml = { version = "0.41.0", default-features = false }
 # feature; this crate was chosen on 2026-11-12 (spec 178, B49). 0.42 is
 # the first line that closes RUSTSEC-2026-0187 (a stack overflow on a deeply
 # nested object); 0.40 has no patched release.
-lopdf = { version = "0.42.0", default-features = false }
+lopdf = { version = "0.48.0", default-features = false }
 # A directory people sign in with (spec 178, B53). Decided
 # 2026-11-13: default features off, so no native-tls and no OpenSSL.
 # `tls-rustls` alone does not compile: the crate requires `rustls-provider`

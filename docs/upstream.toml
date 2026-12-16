@@ -446,7 +446,7 @@ check = "whether the default cleaner still removes a script, an on* attribute an
 [[watch]]
 name = "lopdf"
 source = "crates:lopdf"
-pin = "0.42.0"
+pin = "0.48.0"
 pinned_in = "src/platform/Cargo.toml"
 why = "a PDF's words are read when it is stored, so search finds the file by what it says (spec 178, B49; decided 2026-11-12: pure Rust, text only)"
 check = "whether `Document::extract_text` still reads a page's content streams, and whether a new default feature would pull an image decoder this product does not want; the pin is exact and `default-features = false` in Cargo.toml"
