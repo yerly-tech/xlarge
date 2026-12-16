@@ -1,5 +1,6 @@
 -- stock, schema version 48: an old customer or production place is brought to
--- the expiry floor before the warehouse pass (in the recompute part, below).
+-- the expiry floor before the warehouse pass (in the recompute part, below), and a
+-- place of another kind written without the flag is given false.
 --
 -- stock, schema version 47: the money on a move carries its quantity's sign.
 -- Lines written before it stay as they are.
@@ -1635,9 +1636,16 @@ IF array::len(SELECT VALUE id FROM stock_warehouse WHERE code = 'ANA' LIMIT 1) =
 -- A customer or production place an older build wrote without the flag is
 -- brought to the floor first (the event above `-- recompute`): the
 -- warehouse pass below rewrites the row, and the event would refuse that
--- write and stop the upgrade. A second run finds none below the floor.
-UPDATE stock_location SET issues_to_work = true, version = version + 1
-WHERE kind IN ['customer', 'production'] AND issues_to_work != true;
+-- write and stop the upgrade. Writing the flag here takes it out of the
+-- filling of missing fields for the whole table, so a place of another kind
+-- written without it is given false here; one that has it keeps it. A second
+-- run finds none below the floor and none without the flag.
+UPDATE stock_location SET
+    issues_to_work = IF kind IN ['customer', 'production'] THEN true
+                     ELSE issues_to_work ?? false END,
+    version = version + 1
+WHERE (kind IN ['customer', 'production'] AND issues_to_work != true)
+   OR issues_to_work = NONE;
 UPDATE stock_location SET
     warehouse = IF warehouse = NONE THEN
                     parent.warehouse ?? parent.parent.warehouse ?? parent.parent.parent.warehouse
