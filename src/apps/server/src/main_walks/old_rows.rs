@@ -1038,8 +1038,9 @@ async fn every_old_row_has_the_fields_this_build_gives_a_default() -> Result<()>
 /// A bce99de workspace with stock on a shelf: an owner, a product in KG, a supplier
 /// and a shelf, and a receipt of 10 written under that build's guard, which
 /// kept the shelf's row under `[product, lot, place]`. With `stray`, a row
-/// under the id this build's guard names stands beside it, as an audit found
-/// one: the ledger's 10 on it too.
+/// under the id this build's guard names stands beside it: 3 against the
+/// ledger's 10, so keeping that row instead of rebuilding it from the moves
+/// leaves the wrong quantity.
 async fn a_bce99de_workspace_with_stock(stray: bool) -> Result<(Db, xlarge_platform::db::Handle)> {
     let (db, handle) = a_bce99de_workspace().await?;
     let mut rows = String::from(
@@ -1061,7 +1062,7 @@ async fn a_bce99de_workspace_with_stock(stray: bool) -> Result<(Db, xlarge_platf
         rows.push_str(
             "CREATE type::record('stock_on_hand',
                                  [product:acid, NONE, NONE, stock_location:stock])
-                 CONTENT { product: product:acid, location: stock_location:stock, qty: 10dec };",
+                 CONTENT { product: product:acid, location: stock_location:stock, qty: 3dec };",
         );
     }
     handle
@@ -1106,15 +1107,30 @@ async fn acid_rows_at_stock(
         .collect())
 }
 
-/// Audit AV: a shelf a bce99de workspace held stock on keeps one on-hand row
-/// after the upgrade, under the id its keys name, so the next receipt adds to
-/// it. Its row used to stay under the old id, the receipt's guard wrote a
-/// second row beside it, and `stock.levels` added both: 25 for 15.
+/// A shelf a bce99de workspace held stock on keeps one on-hand row after the
+/// upgrade, before any new receipt, under the id its keys name with the
+/// ledger's 10, so the next receipt adds to it. Its row used to stay under the
+/// old id, the receipt's guard wrote a second row beside it, and
+/// `stock.levels` added both: 25 for 15.
 #[tokio::test]
 async fn an_upgraded_shelf_keeps_one_on_hand_row_and_the_next_receipt_adds_to_it() -> Result<()> {
     let (db, handle) = a_bce99de_workspace_with_stock(false).await?;
     upgraded(&db, &handle).await?;
 
+    let rows = acid_rows_at_stock(&handle).await?;
+    assert_eq!(
+        rows.len(),
+        1,
+        "one row for the shelf after the upgrade: {rows:?}"
+    );
+    assert!(
+        rows[0].1,
+        "the row id names product, variant, lot and place: {rows:?}"
+    );
+    assert_eq!(
+        rows[0].2, "10",
+        "the ledger's sum after the upgrade: {rows:?}"
+    );
     xlarge_module_stock::actions::move_stock(
         &handle,
         "keeper",
@@ -1143,9 +1159,9 @@ async fn an_upgraded_shelf_keeps_one_on_hand_row_and_the_next_receipt_adds_to_it
     Ok(())
 }
 
-/// Audit AV, the audit's own path: an old row under an id its keys do not
-/// name beside the row they do name comes out of the upgrade as one row,
-/// carrying the ledger's sum, not either row's figure added to the other.
+/// An old row under an id its keys do not name beside the row they do name
+/// comes out of the upgrade as one row under the four-part id, carrying the
+/// ledger's sum and not either row's figure.
 #[tokio::test]
 async fn a_stray_on_hand_row_beside_the_named_one_is_folded_into_it() -> Result<()> {
     let (db, handle) = a_bce99de_workspace_with_stock(true).await?;
@@ -1157,9 +1173,19 @@ async fn a_stray_on_hand_row_beside_the_named_one_is_folded_into_it() -> Result<
     upgraded(&db, &handle).await?;
 
     let rows = acid_rows_at_stock(&handle).await?;
-    assert_eq!(rows.len(), 1, "one row for the shelf: {rows:?}");
-    assert!(rows[0].1, "the row is the one its keys name: {rows:?}");
-    assert_eq!(rows[0].2, "10", "the ledger's sum: {rows:?}");
+    assert_eq!(
+        rows.len(),
+        1,
+        "one row for the shelf after the upgrade: {rows:?}"
+    );
+    assert!(
+        rows[0].1,
+        "the row id names product, variant, lot and place: {rows:?}"
+    );
+    assert_eq!(
+        rows[0].2, "10",
+        "the ledger's sum after the upgrade: {rows:?}"
+    );
     let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
     assert_eq!(levels[0].on_hand.to_string(), "10", "{levels:?}");
     Ok(())
