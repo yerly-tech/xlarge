@@ -1,5 +1,5 @@
 -- stock, schema version 48: an old customer or production place is brought to
--- the expiry floor before the warehouse pass (`-- recompute`, below).
+-- the expiry floor before the warehouse pass, in the recompute below.
 --
 -- stock, schema version 47: the money on a move carries its quantity's sign.
 -- Lines written before it stay as they are.
