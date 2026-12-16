@@ -15,7 +15,8 @@
 #      indexes, functions) of N still in place, and no row changed or added
 #      beyond what a server writes by running (a sign-in, its jobs);
 #   5. N started again after it: it boots, serves the same screens, and the
-#      database carries N's definitions again and every row N-1 left.
+#      database carries N's definitions again, schema versions and
+#      fingerprints included, and every row N-1 left.
 #
 # What breaks is printed under "findings" and makes the rehearsal fail, but
 # going on: the whole way back and forward again is measured in one run, so
@@ -214,7 +215,7 @@ done
 stop_servers
 snapshot N
 for tenant in $WORKSPACES; do
-  echo "$tenant: $(wc -l <"$WORK/N.t_$tenant.rows" | tr -d ' ') rows, $(grep -c "^event" "$WORK/N.t_$tenant.rules") events, $(grep -P '^field\t' "$WORK/N.t_$tenant.rules" | grep -c ' ASSERT ') fields with an ASSERT"
+  echo "$tenant: $(wc -l <"$WORK/N.t_$tenant.rows" | tr -d ' ') rows, $(awk -F '\t' '$1 == "event"' "$WORK/N.t_$tenant.rules" | wc -l | tr -d ' ') events, $(awk -F '\t' '$1 == "field" && / ASSERT /' "$WORK/N.t_$tenant.rules" | wc -l | tr -d ' ') fields with an ASSERT"
 done
 
 say "3. N-1 on the database N left"
@@ -237,14 +238,16 @@ done
 stop_servers
 snapshot N-again
 say "   N's own definitions, back"
+# Every definition, schema versions and fingerprints included, against what N
+# first left. `same` refuses a snapshot that is missing or empty, so two files
+# nobody wrote cannot compare equal.
 for database in platform $(printf 't_%s ' $WORKSPACES); do
-  grep -vP '^version\t' "$WORK/N.$database.rules" >"$WORK/N.$database.defs"
-  grep -vP '^version\t' "$WORK/N-again.$database.rules" >"$WORK/N-again.$database.defs"
-  if diff -q "$WORK/N.$database.defs" "$WORK/N-again.$database.defs" >/dev/null; then
-    echo "$database: the same $(wc -l <"$WORK/N.$database.defs" | tr -d ' ') definitions as N left"
+  if python3 "$ROOT/scripts/rehearse/rollback-snapshot.py" same "$WORK/N.$database" "$WORK/N-again.$database" \
+    >"$WORK/N-again.$database.same" 2>&1; then
+    echo "$database: $(cat "$WORK/N-again.$database.same")"
   else
-    diff "$WORK/N.$database.defs" "$WORK/N-again.$database.defs" | cut -c1-240 | head -10
-    finding "N again does not carry the definitions it first left in $database: $(diff "$WORK/N.$database.defs" "$WORK/N-again.$database.defs" | grep -c '^[<>]') lines differ"
+    cut -c1-240 "$WORK/N-again.$database.same" | head -22
+    finding "N again does not carry the definitions it first left in $database: $(tail -1 "$WORK/N-again.$database.same")"
   fi
 done
 say "   what N kept of the rows N-1 left"

@@ -383,3 +383,73 @@ fn a_server_error_on_n_is_a_failure_and_a_screen_that_needs_a_context_is_not() {
     assert!(!text.contains("NO BASELINE"), "{text}");
     assert_eq!(kept, "acme sales.invoices\nworks stock.moves\n");
 }
+
+fn same(was: Option<&[&str]>, now: Option<&[&str]>) -> Output {
+    let dir = work("same");
+    let (a, b) = (dir.join("N.t_acme"), dir.join("N-again.t_acme"));
+    for (prefix, rules) in [(&a, was), (&b, now)] {
+        if let Some(rules) = rules {
+            let text: String = rules.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(file(prefix, "rules"), text).expect("rules");
+        }
+    }
+    let out = run(&[
+        "same",
+        a.to_str().expect("a path"),
+        b.to_str().expect("a path"),
+    ]);
+    std::fs::remove_dir_all(&dir).ok();
+    out
+}
+
+/// N started again carries exactly the definitions it first left, schema
+/// versions and fingerprints included. Two empty files, or a snapshot that
+/// was never written, are not two equal databases.
+#[test]
+fn n_again_carries_the_definitions_and_versions_it_first_left() {
+    let out = same(Some(RULES), Some(RULES));
+    assert!(out.status.success(), "{}", said(&out));
+
+    let restored = [
+        RULES[0],
+        RULES[1],
+        RULES[2],
+        RULES[3],
+        "version\t_schema_version\tstock\t46 fp-stock-46",
+    ];
+    let out = same(Some(RULES), Some(&restored));
+    assert!(
+        !out.status.success(),
+        "a version N did not restore passed: {}",
+        said(&out)
+    );
+    assert!(said(&out).contains("stock"), "{}", said(&out));
+
+    for (was, now) in [
+        (Some(&[][..]), Some(&[][..])),
+        (Some(RULES), Some(&[][..])),
+        (None, None),
+        (Some(RULES), None),
+    ] {
+        let out = same(was, now);
+        assert!(
+            !out.status.success(),
+            "{was:?} and {now:?} passed as the same definitions: {}",
+            said(&out)
+        );
+    }
+}
+
+/// `grep -P` is GNU grep's: the grep a Mac ships refuses it, and the files
+/// it was to fill were left empty and compared equal.
+#[test]
+fn the_rollback_rehearsal_uses_no_gnu_only_grep() {
+    let script = include_str!("../../../scripts/rehearse/rollback.sh");
+    for (number, line) in script.lines().enumerate() {
+        assert!(
+            !line.contains("grep -P") && !line.contains("grep -vP"),
+            "rollback.sh:{}: {line}",
+            number + 1
+        );
+    }
+}

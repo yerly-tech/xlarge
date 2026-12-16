@@ -3,6 +3,7 @@
 
     rollback-snapshot.py <http endpoint> <user> <password> <namespace> <database> <out prefix>
     rollback-snapshot.py compare <before prefix> <after prefix>
+    rollback-snapshot.py same <first prefix> <second prefix>
     rollback-snapshot.py menu < <answer to shell.describe>
     rollback-snapshot.py baseline <screens N opened> <out: main screens> <tenant>...
 
@@ -36,6 +37,11 @@ exits 1 when any of these is so:
   under another id, is a data change and fails.
 
 What only changed or was added in the definitions is printed and passes.
+
+`same` exits 0 when the two `.rules` files hold the same definitions, schema
+versions and fingerprints included, and 1 otherwise, printing the first lines
+that differ. A file that is missing or empty fails: a snapshot that was never
+written is not a database that kept its definitions.
 
 `menu` reads a server's answer to `shell.describe` and prints the screens its
 menu offers, one per line. An answer with no menu in it (a refusal, an error
@@ -172,6 +178,30 @@ def compare(before, after):
     raise SystemExit(1 if broken else 0)
 
 
+def same(first, second):
+    held = []
+    for prefix in (first, second):
+        try:
+            rules = read(prefix + ".rules")
+        except OSError as error:
+            raise SystemExit(f"no definitions to compare: {error}")
+        if not rules:
+            raise SystemExit(f"no definitions to compare: {prefix}.rules is empty")
+        if any(len(rule) != 4 for rule in rules):
+            raise SystemExit(f"{prefix}.rules is not a snapshot's: a line without four columns")
+        held.append(["\t".join(rule) for rule in rules])
+    was, now = (set(lines) for lines in held)
+    if was == now:
+        print(f"the same {len(was)} definitions, {sum(1 for l in was if l.startswith('version'))} of them schema versions")
+        raise SystemExit(0)
+    for line in sorted(was - now)[:10]:
+        print(f"< {line[:240]}")
+    for line in sorted(now - was)[:10]:
+        print(f"> {line[:240]}")
+    print(f"{len(was ^ now)} lines differ")
+    raise SystemExit(1)
+
+
 def menu():
     import re
     try:
@@ -227,6 +257,8 @@ def baseline(screens, out, tenants):
 
 if len(sys.argv) == 4 and sys.argv[1] == "compare":
     compare(sys.argv[2], sys.argv[3])
+if len(sys.argv) == 4 and sys.argv[1] == "same":
+    same(sys.argv[2], sys.argv[3])
 if len(sys.argv) == 2 and sys.argv[1] == "menu":
     menu()
 if len(sys.argv) >= 5 and sys.argv[1] == "baseline":
