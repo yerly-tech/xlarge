@@ -317,6 +317,7 @@ body {
   :is(.xl-topbar, #xl-menu-panel, #xl-menu-drawer) :is(button, select),
   .xl-topbar nav a,
   .xl-form-footer a,
+  .xl-helper-panel button,
   .xl-icon-button,
   .xl-button {
     min-inline-size: var(--safir-touch);

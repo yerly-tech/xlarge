@@ -1195,7 +1195,7 @@ export function Helper(props: {
           role="dialog"
           aria-label={t("helper.title")}
           tabindex="-1"
-          class="xl-edge-top xl-edge-bottom fixed inset-0 z-40 flex flex-col overflow-hidden bg-xl-card sm:inset-auto sm:end-4 sm:bottom-24 sm:h-[min(40rem,calc(100vh-8rem))] sm:w-96 sm:rounded-2xl sm:border sm:border-xl-stroke sm:shadow-2xl"
+          class="xl-helper-panel xl-edge-top xl-edge-bottom fixed inset-0 z-40 flex flex-col overflow-hidden bg-xl-card sm:inset-auto sm:end-4 sm:bottom-24 sm:h-[min(40rem,calc(100vh-8rem))] sm:w-96 sm:rounded-2xl sm:border sm:border-xl-stroke sm:shadow-2xl"
         >
           <header class="flex items-center gap-3 bg-xl-blue px-4 py-3.5 text-xl-on-blue">
             <span class="grid size-9 shrink-0 place-items-center rounded-full bg-xl-on-blue/15">
