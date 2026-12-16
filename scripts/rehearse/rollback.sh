@@ -116,12 +116,27 @@ stop_servers() {
   PIDS=("${PIDS[0]}")
 }
 
+# port_taken <port>: something on this machine accepts a connection there.
+# bash's own /dev/tcp, so any listener counts, not only one that speaks HTTP.
+port_taken() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
 # serve_all <binary> <label>: one server for each workspace, ports 18801 on;
-# prints how many seconds the slower of them took to answer /health.
+# prints how many seconds the slower of them took to answer /health. Every
+# port is checked before any server starts: a server left behind by a run
+# that died would answer /health in place of the one that could not bind, and
+# the rehearsal would count its answers as the new build's.
 PORTS=()
 serve_all() {
   local binary=$1 label=$2 port=18801 tenant started
   PORTS=()
+  for tenant in $WORKSPACES; do
+    port_taken "$port" &&
+      fail "port $port is taken before $label starts for $tenant: a server left behind by an earlier run? Stop it and run again"
+    port=$((port + 1))
+  done
+  port=18801
   started=$(date +%s)
   for tenant in $WORKSPACES; do
     "$binary" --db "$DB" serve --tenant "$tenant" --port "$port" >"$WORK/serve-$label-$tenant.log" 2>&1 &
@@ -165,7 +180,7 @@ menu() {
 # screens <label> <file of screens to open, one per line, as "tenant screen">:
 # writes "tenant screen status code" for each to $WORK/<label>.screens.
 screens() {
-  local label=$1 list=$2 at=0 tenant port token screen answer status
+  local label=$1 list=$2 at=0 tenant port token screen answer status code
   : >"$WORK/$label.screens"
   [ "$label" = N ] && : >"$list"
   for tenant in $WORKSPACES; do

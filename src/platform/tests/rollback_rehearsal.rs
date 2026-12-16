@@ -635,3 +635,55 @@ fn an_added_schema_version_row_fails_the_rollback() {
     assert!(!out.status.success(), "an added schema version passed: {text}");
     assert!(text.contains("VERSION added: payroll"), "{text}");
 }
+
+/// The body of one shell function of rollback.sh, `name() {` to its `}`.
+fn shell_function<'a>(script: &'a str, name: &str) -> &'a str {
+    let start = script
+        .find(&format!("\n{name}() {{\n"))
+        .unwrap_or_else(|| panic!("rollback.sh has no {name}()"));
+    let end = script[start + 1..]
+        .find("\n}\n")
+        .unwrap_or_else(|| panic!("{name}() does not end"));
+    &script[start..start + 1 + end]
+}
+
+/// `screens` sets `code` for each screen it opens; not declared local, it
+/// leaked into the whole script.
+#[test]
+fn the_screens_answer_code_is_local() {
+    let script = include_str!("../../../scripts/rehearse/rollback.sh");
+    let body = shell_function(script, "screens");
+    let locals = body
+        .lines()
+        .find(|line| line.trim_start().starts_with("local "))
+        .expect("screens() declares its locals");
+    assert!(
+        locals.split_whitespace().any(|word| word == "code"),
+        "code is not local in screens(): {locals}"
+    );
+}
+
+/// A server left behind by a run that died answers /health on the port a
+/// new one cannot bind: the rehearsal would ask the old server and count its
+/// answers as the new one's. Every port is checked before any server starts.
+#[test]
+fn a_taken_server_port_stops_the_rehearsal_before_a_server_starts() {
+    let script = include_str!("../../../scripts/rehearse/rollback.sh");
+    let body = shell_function(script, "serve_all");
+    let checked = body
+        .find("port_taken")
+        .expect("serve_all() does not check its ports");
+    let started = body
+        .find("serve --tenant")
+        .expect("serve_all() starts the servers");
+    assert!(
+        checked < started,
+        "the ports are checked after a server starts"
+    );
+    let check = shell_function(script, "port_taken");
+    assert!(check.contains("/dev/tcp/127.0.0.1/"), "{check}");
+    assert!(
+        body.contains("fail \"port $port is taken"),
+        "a taken port does not stop the rehearsal: {body}"
+    );
+}
