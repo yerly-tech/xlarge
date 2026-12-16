@@ -346,8 +346,6 @@ async fn learn_is_not_there_without_trainings() {
     assert!(codes.is_empty(), "{codes:?}");
 }
 
-/// Past its address's cap an ask is answered as every ask is, after the same
-/// floor, and mails nothing: the code mailed last still signs in.
 /// While trainings is read-only the site course pages still read, and take
 /// no new sign-in, enrolment, answer or payment. While only payment is
 /// read-only the priced course does not open, and the free one still does.
@@ -453,6 +451,8 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
     assert_eq!(site.rows("course_payment").await, 1, "free course seat");
 }
 
+/// Past its address's cap an ask is answered as every ask is, after the same
+/// floor, and mails nothing: the code mailed last still signs in.
 #[tokio::test]
 async fn an_address_past_its_cap_is_answered_alike_and_its_code_stands() {
     let site = site().await;
