@@ -572,3 +572,66 @@ fn a_decimal_changed_past_a_floats_digits_changes_the_rows_hash() {
         "the order of a row's fields changed its hash"
     );
 }
+
+/// A business row N left and N-1 deleted is data lost.
+#[test]
+fn a_deleted_row_fails_the_rollback() {
+    let dir = work("deleted");
+    let out = compare(
+        &dir,
+        RULES,
+        &[("app_user", "app_user:u1", USER), ("job", "job:j1", JOB)],
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    let text = said(&out);
+    assert!(!out.status.success(), "a deleted invoice passed: {text}");
+    assert!(text.contains("ROWS GONE: invoice: 1 of 1"), "{text}");
+}
+
+/// A module's `_schema_version` row that N-1 removed: the next N would take
+/// the module for one never installed.
+#[test]
+fn a_gone_schema_version_row_fails_the_rollback() {
+    let dir = work("version-gone");
+    let rules = [RULES[0], RULES[1], RULES[2], RULES[3]];
+    let out = compare(
+        &dir,
+        &rules,
+        &[
+            ("invoice", "invoice:i1", INVOICE),
+            ("app_user", "app_user:u1", USER),
+            ("job", "job:j1", JOB),
+        ],
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    let text = said(&out);
+    assert!(!out.status.success(), "a gone schema version passed: {text}");
+    assert!(text.contains("VERSION gone: stock"), "{text}");
+}
+
+/// A `_schema_version` row N-1 added, for a module N does not have.
+#[test]
+fn an_added_schema_version_row_fails_the_rollback() {
+    let dir = work("version-added");
+    let rules = [
+        RULES[0],
+        RULES[1],
+        RULES[2],
+        RULES[3],
+        RULES[4],
+        "version\t_schema_version\tpayroll\t3 fp-payroll-3",
+    ];
+    let out = compare(
+        &dir,
+        &rules,
+        &[
+            ("invoice", "invoice:i1", INVOICE),
+            ("app_user", "app_user:u1", USER),
+            ("job", "job:j1", JOB),
+        ],
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    let text = said(&out);
+    assert!(!out.status.success(), "an added schema version passed: {text}");
+    assert!(text.contains("VERSION added: payroll"), "{text}");
+}
