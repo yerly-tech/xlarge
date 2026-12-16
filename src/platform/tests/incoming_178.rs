@@ -77,6 +77,41 @@ fn no_network() {
     });
 }
 
+/// The subjects of the leads and tickets landed in this process. A lander is
+/// said once per process, so every test that lands one shares these and
+/// counts its own letters by subject.
+static LEADS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Mutex::default);
+static TICKETS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Mutex::default);
+
+fn landers() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        incoming::land_leads_with(Arc::new(|_ctx, arrived: Arrived| {
+            Box::pin(async move {
+                assert_eq!(arrived.from_address, "ada@example.com");
+                LEADS.lock().expect("leads").push(arrived.subject);
+                Ok("L1".to_string())
+            })
+        }));
+        incoming::land_tickets_with(Arc::new(|_ctx, arrived: Arrived| {
+            Box::pin(async move {
+                let mut tickets = TICKETS.lock().expect("tickets");
+                tickets.push(arrived.subject);
+                Ok(format!("T{}", tickets.len()))
+            })
+        }));
+    });
+}
+
+/// How many times a letter with this subject was landed.
+fn landed(seen: &Mutex<Vec<String>>, subject: &str) -> usize {
+    seen.lock()
+        .expect("landed")
+        .iter()
+        .filter(|one| one.as_str() == subject)
+        .count()
+}
+
 struct Ready {
     handle: xlarge_platform::db::Handle,
     owner: Ctx,
@@ -348,28 +383,7 @@ async fn a_mail_to_an_alias_lands_once_and_the_password_stays_sealed() -> Result
     let ready = ready().await?;
     let channel =
         talk::create_channel(&ready.handle, ready.owner.actor(), "Sales", None, "team").await?;
-    let leads = Arc::new(Mutex::new(Vec::<String>::new()));
-    let tickets = Arc::new(Mutex::new(Vec::<String>::new()));
-    let lead_seen = Arc::clone(&leads);
-    incoming::land_leads_with(Arc::new(move |_ctx, arrived: Arrived| {
-        let lead_seen = Arc::clone(&lead_seen);
-        Box::pin(async move {
-            lead_seen
-                .lock()
-                .expect("leads")
-                .push(arrived.subject.clone());
-            assert_eq!(arrived.from_address, "ada@example.com");
-            Ok("L1".to_string())
-        })
-    }));
-    let ticket_seen = Arc::clone(&tickets);
-    incoming::land_tickets_with(Arc::new(move |_ctx, arrived: Arrived| {
-        let ticket_seen = Arc::clone(&ticket_seen);
-        Box::pin(async move {
-            ticket_seen.lock().expect("tickets").push(arrived.subject);
-            Ok("T1".to_string())
-        })
-    }));
+    landers();
 
     let messages = vec![
         letter(
@@ -469,14 +483,8 @@ async fn a_mail_to_an_alias_lands_once_and_the_password_stays_sealed() -> Result
     assert!(text.contains("About the desk"), "{text}");
     assert!(text.contains("sam@example.com"), "{text}");
 
-    assert_eq!(
-        leads.lock().expect("leads").as_slice(),
-        ["A new press".to_string()]
-    );
-    assert_eq!(
-        tickets.lock().expect("tickets").as_slice(),
-        ["The door sticks".to_string()]
-    );
+    assert_eq!(landed(&LEADS, "A new press"), 1);
+    assert_eq!(landed(&TICKETS, "The door sticks"), 1);
 
     let mut files = ready
         .handle
@@ -494,8 +502,8 @@ async fn a_mail_to_an_alias_lands_once_and_the_password_stays_sealed() -> Result
         .await?;
     assert_eq!(again["landed"], 0, "{again}");
     assert_eq!(again["skipped"], 4, "{again}");
-    assert_eq!(leads.lock().expect("leads").len(), 1);
-    assert_eq!(tickets.lock().expect("tickets").len(), 1);
+    assert_eq!(landed(&LEADS, "A new press"), 1);
+    assert_eq!(landed(&TICKETS, "The door sticks"), 1);
 
     let mut secret = ready
         .handle
@@ -901,6 +909,80 @@ async fn letters_waiting_for_an_app_do_not_hold_back_the_ones_after_them() -> Re
     let fetched = incoming::fetch_within(&ready.owner, &limits).await?;
     assert_eq!((fetched.skipped, fetched.waiting), (1, 2), "{fetched:?}");
     assert!(heard.bodies_asked().is_empty());
+    Ok(())
+}
+
+/// A reader stopped before version 104 left its letter's row written and the
+/// letter unlanded: no record, nothing landed. Version 104's fill took every
+/// row from before for done, that one too, so the letter was skipped for
+/// ever. The upgrade after it gives such a row back to the mailbox, and the
+/// next read lands the letter once; a letter that did land stays done.
+#[tokio::test]
+async fn a_letter_a_crash_left_unlanded_before_version_104_is_read_again() -> Result<()> {
+    let ready = ready().await?;
+    landers();
+    incoming::set_alias(
+        &ready.handle,
+        incoming::AliasSetting {
+            local: "help".into(),
+            target: "ticket".into(),
+            record: None,
+        },
+    )
+    .await?;
+    // What version 104's fill made of a crash row, and of a letter landed
+    // whole, both read before it.
+    ready
+        .handle
+        .conn()
+        .query(format!(
+            "CREATE mail_fetched SET message_id = 'crashed-1@example.com', alias = 'help',
+                 target = 'ticket', landed = NONE, done = true, claim = NONE;
+             CREATE mail_fetched SET message_id = 'whole-1@example.com', alias = 'help',
+                 target = 'ticket', landed = 'T0', done = true, claim = NONE;
+             UPDATE type::record('{table}', 'identity') SET version = 104, fingerprint = NONE;",
+            table = xlarge_platform::schema::VERSION_TABLE
+        ))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    identity::migrate(&ready.handle).await?;
+
+    let port = a_mailbox(vec![
+        letter(
+            "Cem <cem@example.com>",
+            "help@acme.test",
+            "crashed-1@example.com",
+            "Left behind by a crash",
+            "The reader stopped before the ticket.",
+        ),
+        letter(
+            "Cem <cem@example.com>",
+            "help@acme.test",
+            "whole-1@example.com",
+            "Landed whole",
+            "This one has its ticket.",
+        ),
+    ])
+    .await;
+    incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+    ready
+        .call(
+            &ready.owner,
+            "mail.set_box",
+            a_box("127.0.0.1", port, "none"),
+        )
+        .await?;
+
+    let fetched = incoming::fetch(&ready.owner).await?;
+    assert_eq!((fetched.landed, fetched.skipped), (1, 1), "{fetched:?}");
+    assert_eq!(landed(&TICKETS, "Left behind by a crash"), 1);
+    assert_eq!(landed(&TICKETS, "Landed whole"), 0);
+
+    let again = incoming::fetch(&ready.owner).await?;
+    assert_eq!((again.landed, again.skipped), (0, 2), "{again:?}");
+    assert_eq!(landed(&TICKETS, "Left behind by a crash"), 1);
     Ok(())
 }
 

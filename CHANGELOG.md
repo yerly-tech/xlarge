@@ -281,6 +281,14 @@ it is published.
   otherwise a new customer is opened. A ticket from a letter whose topmost
   `Authentication-Results` does not show SPF, DKIM and DMARC all passing is
   marked `senderUnproved` (helpdesk schema 4), and its screen says so.
+- A letter a mailbox reader stopped on before identity schema 104 is read
+  again. That schema took every row from before it for done, so a letter
+  whose reader stopped before its record was written was skipped for ever.
+  Identity schema 105 makes such a row wait again (a lead, ticket, channel or
+  opening letter done with nothing landed and no claim), and the next read
+  lands the letter if the mailbox still holds it; a webhook letter is not
+  delivered again. A reader stopped after the old lander wrote its record and
+  before the row said so gets one more copy.
 - Incoming mail writes nothing in an app the workspace switched off, never
   had, or left read-only. A letter to an alias of such an app used to open a
   lead, a ticket (and its sender's partner) or an applicant there. Now the

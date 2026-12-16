@@ -3342,3 +3342,14 @@ UPDATE mail_group SET accepts_outside = false WHERE accepts_outside = NONE;
 -- Version 104: a letter remembered before it could wait is done. A bool
 -- cannot be NONE, so a later write of the row would be refused.
 UPDATE mail_fetched SET done = true WHERE done = NONE;
+-- Version 105: a reader stopped before version 104 left a landing letter's
+-- row with nothing landed, and the line above took it for done, so the
+-- letter was skipped for ever. Since 104 a landing letter is done only after
+-- its record is stamped, so only such an old row has this shape: it waits
+-- again, and a letter still in the mailbox lands at the next read. A reader
+-- stopped after the old lander wrote its record and before the row said so
+-- gets one more copy; a letter that never landed is worse. A webhook letter
+-- is not delivered again.
+UPDATE mail_fetched SET done = false
+    WHERE done = true AND landed = NONE AND claim = NONE
+        AND target IN ["channel", "lead", "ticket", "opening"];
