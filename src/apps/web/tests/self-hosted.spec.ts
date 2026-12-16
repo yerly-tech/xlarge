@@ -37,6 +37,17 @@ test("a fresh install generates separate root and namespace passwords", async ({
   expect(commands.at(-1)).toMatch(/^docker compose /);
   const first = prepare(info.outputPath("first"));
   const second = prepare(info.outputPath("second"));
+  const kept = info.outputPath("kept");
+  prepare(kept);
+  const envFile = join(kept, "deploy", ".env");
+  const smtpFile = join(kept, "deploy", "secrets", "smtp_url");
+  writeFileSync(envFile, readFileSync(envFile, "utf8") + "XLARGE_MAIL_FROM=ops@example.com\n");
+  writeFileSync(smtpFile, "smtps://example.com:465\n");
+  const envBefore = readFileSync(envFile, "utf8");
+  const smtpBefore = readFileSync(smtpFile, "utf8");
+  execFileSync("sh", ["-e"], { cwd: kept, input: commands.slice(0, -1).join("\n") });
+  expect(readFileSync(envFile, "utf8")).toBe(envBefore);
+  expect(readFileSync(smtpFile, "utf8")).toBe(smtpBefore);
   expect(first.root).not.toBe(second.root);
   expect(first.namespace).not.toBe(second.namespace);
   expect(deployment).toContain(commands.join("\n"));
