@@ -1092,7 +1092,7 @@ export function Helper(props: {
                             <span class={`truncate text-xs text-xl-navy ${notice.readAt ? "" : "font-bold"}`}>
                               {notice.sender.name ?? ""}
                             </span>
-                            <span class="shrink-0 text-[11px] text-xl-faint">{moment(notice.createdAt)}</span>
+                            <span class="shrink-0 text-xl-11 text-xl-faint">{moment(notice.createdAt)}</span>
                           </span>
                           <span class="line-clamp-2 text-sm text-xl-navy">
                             {t(notice.code, notice.params ?? undefined)}
@@ -1163,7 +1163,7 @@ export function Helper(props: {
               <For each={shown().messages}>
                 {(said) => (
                   <li class={`flex flex-col ${said.side === "person" ? "items-end" : "items-start"}`}>
-                    <span class="px-1 text-[11px] text-xl-faint">
+                    <span class="px-1 text-xl-11 text-xl-faint">
                       {t(said.side === "person" ? "helper.you" : "helper.team")}
                     </span>
                     <p

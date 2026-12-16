@@ -147,7 +147,7 @@ export function FrontPage(props: { door: Door; onLanguage: (chosen: string) => v
           <ProductMark large={false} />
           <div class="leading-tight">
             <span class="text-base font-semibold">{t("shell.product")}</span>
-            <div class="text-[11px] text-xl-muted">{t("demo.page.tagline")}</div>
+            <div class="text-xl-11 text-xl-muted">{t("demo.page.tagline")}</div>
           </div>
         </div>
         <span class="hidden items-center gap-1.5 rounded-full border border-xl-blue/20 bg-xl-blue-tint px-3 py-1 text-xs font-medium text-xl-blue lg:inline-flex">

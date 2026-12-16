@@ -96,13 +96,18 @@ test("an outside learner passes the quiz and verifies the certificate", async ({
   await expect(page.locator("body")).not.toContainText(email);
   await page.screenshot({ path: test.info().outputPath("certificate.png"), fullPage: true });
 
-  const pdf = await page.request.get(`${origin}/certificate/${certificateCode}`);
-  expect(pdf.ok(), `${pdf.status()} ${await pdf.text()}`).toBeTruthy();
-  expect(pdf.headers()["content-type"]).toContain("application/pdf");
-  expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
+  // The browser resolves the site's .localhost name, including on Linux.
+  const pdf = await page.evaluate(async (code) => {
+    const response = await fetch(`/certificate/${code}`);
+    const signature = await (await response.blob()).slice(0, 4).text();
+    return { ok: response.ok, status: response.status, type: response.headers.get("content-type"), signature };
+  }, certificateCode);
+  expect(pdf.ok, String(pdf.status)).toBeTruthy();
+  expect(pdf.type).toContain("application/pdf");
+  expect(pdf.signature).toBe("%PDF");
 
   // The same code with no certificate behind it is not a page.
-  const missing = await page.request.get(`${origin}/verify/nothingmatchesatall`);
-  expect(missing.status()).toBe(404);
+  const missing = await page.evaluate(async () => (await fetch("/verify/nothingmatchesatall")).status);
+  expect(missing).toBe(404);
   void token;
 });
