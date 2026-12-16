@@ -272,39 +272,172 @@ async fn upgrade_indexes(
 }
 
 /// 3.x term counts, decimal encodings and datetime ordering can be stale.
-/// Read only compiled schema identifiers. Each rebuild runs outside a transaction.
+///
+/// Every index this file defines, in any form it is written, is read back
+/// from the database (`INFO FOR TABLE`) rather than from the file's text: its
+/// definition, and the type of each field it covers wherever that field was
+/// defined, this module's file or another's. It is rebuilt unless every field
+/// it covers is a string, a bool, a record or a uuid, whose order did not
+/// change. A full-text or vector index is always rebuilt, and so is one over a
+/// field nobody typed, which may hold a decimal or a datetime. Each rebuild
+/// runs outside a transaction.
 async fn rebuild_indexes(handle: &Handle, surql: &str) -> Result<()> {
     let (definitions, _) = split_recompute(surql);
-    let (rest, indexes) = crate::surql::overwritten_indexes(definitions);
-    let fields: Vec<_> = defaults::fields_of(&rest)
-        .into_iter()
-        .filter(|field| {
-            field
-                .kind
-                .as_deref()
-                .is_some_and(|kind| kind.contains("datetime") || kind.contains("decimal"))
-        })
-        .map(|field| (field.name(), field.table))
-        .collect();
-    for index in indexes {
-        let needs_rebuild = index
-            .text
-            .split(|c: char| c.is_whitespace() || c == ',')
-            .any(|word| {
-                matches!(word, "FULLTEXT" | "HNSW" | "DISKANN")
-                    || fields
-                        .iter()
-                        .any(|(name, table)| name == word && table == &index.table)
-            });
-        if needs_rebuild {
-            define(
-                handle,
-                &format!("REBUILD INDEX {} ON {};", index.name, index.table),
-            )
-            .await?;
+    let mut by_table: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (name, table) in crate::surql::defined_indexes(definitions) {
+        by_table.entry(table).or_default().push(name);
+    }
+    for (table, names) in by_table {
+        let held = table_held(handle, &table).await?;
+        for name in names {
+            let Some(index) = held.indexes.get(&name) else {
+                continue;
+            };
+            if order_may_have_changed(index, &held.fields) {
+                define(handle, &format!("REBUILD INDEX {name} ON {table};")).await?;
+            }
         }
     }
     Ok(())
+}
+
+/// What `INFO FOR TABLE` says a table holds: its indexes and its fields, each
+/// by name with its definition. A field under an array is named with `.*`.
+struct TableHeld {
+    indexes: std::collections::HashMap<String, String>,
+    fields: std::collections::HashMap<String, String>,
+}
+
+/// `INFO FOR TABLE` takes no parameter for what it is about, so the name is
+/// written into the text: it is an identifier a schema file compiled into the
+/// program defines an index on (`surql::defined_indexes` keeps only those).
+async fn table_held(handle: &Handle, table: &str) -> Result<TableHeld> {
+    let info: Option<serde_json::Value> = handle
+        .conn()
+        .query(format!("INFO FOR TABLE {table}"))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let named = |key: &str| {
+        info.as_ref()
+            .and_then(|info| info.get(key))
+            .and_then(serde_json::Value::as_object)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|(name, text)| {
+                        Some((
+                            name.replace("[*]", ".*"),
+                            text.as_str()?.replace("[*]", ".*"),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok(TableHeld {
+        indexes: named("indexes"),
+        fields: named("fields"),
+    })
+}
+
+/// Whether an index, as the database defines it, may be ordered by a 3.x
+/// encoding that 4.x reads differently. Every doubt rebuilds.
+fn order_may_have_changed(index: &str, fields: &std::collections::HashMap<String, String>) -> bool {
+    let words: Vec<&str> = index.split_whitespace().collect();
+    let upper = |word: &str| word.trim_end_matches(';').to_ascii_uppercase();
+    if words.iter().any(|word| {
+        matches!(
+            upper(word).as_str(),
+            "FULLTEXT" | "SEARCH" | "HNSW" | "DISKANN" | "MTREE"
+        )
+    }) {
+        return true;
+    }
+    let Some(from) = words
+        .iter()
+        .position(|word| matches!(upper(word).as_str(), "FIELDS" | "COLUMNS"))
+    else {
+        return true;
+    };
+    let mut covered = String::new();
+    for word in &words[from + 1..] {
+        if matches!(
+            upper(word).as_str(),
+            "UNIQUE" | "COUNT" | "COMMENT" | "CONCURRENTLY" | "DEFER"
+        ) {
+            break;
+        }
+        covered.push_str(word);
+    }
+    let covered: Vec<&str> = covered
+        .trim_end_matches(';')
+        .split(',')
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .collect();
+    covered.is_empty()
+        || covered.iter().any(|field| {
+            *field != "id"
+                && !fields
+                    .get(*field)
+                    .and_then(|definition| type_of(definition))
+                    .is_some_and(keeps_its_order)
+        })
+}
+
+/// The type of a field definition, `option<record<partner>>` say: what follows
+/// `TYPE` up to the next clause. `None` for a field defined with no type.
+fn type_of(definition: &str) -> Option<String> {
+    let words: Vec<&str> = definition.split_whitespace().collect();
+    let at = words
+        .iter()
+        .position(|word| word.eq_ignore_ascii_case("TYPE"))?;
+    let mut kind = String::new();
+    for word in &words[at + 1..] {
+        if word.chars().all(|c| c.is_ascii_uppercase() || c == '_') && word.len() > 1 {
+            break;
+        }
+        kind.push_str(word);
+    }
+    Some(kind.trim_end_matches(';').to_string())
+}
+
+/// A string, bool, record or uuid, maybe optional: kinds whose index order
+/// 3.x and 4.x agree on. A record's tables are names, not kinds.
+fn keeps_its_order(kind: String) -> bool {
+    let mut outside = String::new();
+    let mut depth_in_record = 0usize;
+    let lower = kind.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(c) = rest.chars().next() {
+        if depth_in_record == 0 && rest.starts_with("record<") {
+            outside.push_str("record ");
+            depth_in_record = 1;
+            rest = &rest["record<".len()..];
+            continue;
+        }
+        if depth_in_record > 0 {
+            match c {
+                '<' => depth_in_record += 1,
+                '>' => depth_in_record -= 1,
+                _ => {}
+            }
+        } else {
+            outside.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    outside
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            matches!(
+                word,
+                "option" | "none" | "string" | "bool" | "record" | "uuid"
+            )
+        })
 }
 
 /// Say which modules a workspace carried, after a restore took its version

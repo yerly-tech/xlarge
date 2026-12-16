@@ -551,6 +551,44 @@ pub(crate) fn outer_words(code: &[char]) -> Vec<(String, usize, usize)> {
     found
 }
 
+/// Every index a file defines, `(name, table)`, whichever way it is written:
+/// `DEFINE INDEX OVERWRITE`, `DEFINE INDEX IF NOT EXISTS` or plain
+/// `DEFINE INDEX`, with or without `TABLE` before the table's name. Comments
+/// and strings are not read as statements.
+pub fn defined_indexes(text: &str) -> Vec<(String, String)> {
+    use crate::scan::{Token, surql_tokens};
+    let tokens = surql_tokens(text);
+    let word = |at: usize, wanted: &str| matches!(tokens.get(at), Some(Token::Ident(found)) if found.eq_ignore_ascii_case(wanted));
+    let name_at = |at: usize| match tokens.get(at) {
+        Some(Token::Ident(found)) if identifier(found) => Some(found.clone()),
+        _ => None,
+    };
+    let mut found = Vec::new();
+    for at in 0..tokens.len() {
+        if !word(at, "DEFINE") || !word(at + 1, "INDEX") {
+            continue;
+        }
+        let mut name = at + 2;
+        if word(name, "OVERWRITE") {
+            name += 1;
+        } else if word(name, "IF") && word(name + 1, "NOT") && word(name + 2, "EXISTS") {
+            name += 3;
+        }
+        if !word(name + 1, "ON") {
+            continue;
+        }
+        let table = if word(name + 2, "TABLE") {
+            name + 3
+        } else {
+            name + 2
+        };
+        if let (Some(name), Some(table)) = (name_at(name), name_at(table)) {
+            found.push((name, table));
+        }
+    }
+    found
+}
+
 fn identifier(word: &str) -> bool {
     !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
