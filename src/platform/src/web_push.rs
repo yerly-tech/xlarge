@@ -12,7 +12,7 @@ use aes_gcm::KeyInit;
 use base64::Engine;
 use p256::ecdsa::signature::Signer;
 use p256::elliptic_curve::sec1::ToSec1Point;
-use sha2_010::Sha256;
+use sha2::Sha256;
 
 use crate::db::Handle;
 use crate::egress::Answer;
