@@ -42,11 +42,15 @@ the same change.
 | A (`just rehearse rollback`) | `d48091f`, the commit before the newest schema change | `c89c869` | 9 commits; stock schema 46 to 47 | 3,072 | 210 of 210 | 3 s | 3 s |
 | B (`PREVIOUS=7170059^`) | `6772885` | `c89c869` | 39 commits; 11 schema files and manifests: accounting, invoice, payroll, purchase, stock and the platform schema | 4,173 | 239 of 239 | 3 s | 3 s |
 | C (the stricter comparison) | `d48091f` | `6cca88d` | 13 commits; stock schema 46 to 47 | 4,173 | 239 of 239 | 3 s | 3 s |
+| D (the script as committed, N-1 in its own target folder) | `d48091f` | `78661e8` | 20 commits; stock schema 46 to 47 | 4,173 | 239 of 239 | 3 s | 2 s |
 
 Runs A and B passed. Run C failed on one finding, finding 2 below: N's own
 menu offers a screen that answers 500, which runs A and B left out of the main
 screens without failing. Everything else in run C held under the stricter
-comparison. A run builds N-1 and N one after the other and takes 6 to 10
+comparison. Run D repeated run C with the script exactly as committed (N-1
+built into its own target folder, decimals hashed as written, the server
+ports checked before each start): N-1 and N built different binaries, and it
+failed on the same one finding and nothing else. A run builds N-1 and N one after the other and takes 6 to 10
 minutes here, almost all of it compiling.
 
 **What these runs cover, and what they do not.** Both workspaces were made by
@@ -147,7 +151,8 @@ stack AGENTS.md gives the debug walks. A release build was not tried.
   made with N-1 built into a folder of its own by a local change that was not
   committed, so runs A, B and C were none of them made by the script as it is
   committed: A and B by the shared folder, C by that local change. The
-  script now builds N-1 into `rollback-previous`.
+  script now builds N-1 into `rollback-previous`, and run D was made with it
+  as committed.
 - `laboratory` is no longer a kind `admin demo-workspace` knows. It answers
   `tenant.no_such_vertical`, and lists `manufacturing, retail, cafe,
   restaurant, grocery, pharmacy, hairdresser, wholesale, services,
