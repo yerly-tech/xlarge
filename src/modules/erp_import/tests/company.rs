@@ -312,7 +312,7 @@ async fn a_dry_run_is_loaded_only_in_the_company_it_was_made_in() -> Result<()> 
 #[tokio::test]
 async fn migration_moves_rows_and_grants_from_the_earlier_names() -> Result<()> {
     let world = World::new().await?;
-    let old = concat!("od", "oo");
+    let old = xlarge_module_erp_import::EARLIER_KEY;
     let old_permission = format!("{old}.load");
     let old_tables = format!(
         "DEFINE TABLE {old}_link SCHEMAFULL;
@@ -352,7 +352,7 @@ async fn migration_moves_rows_and_grants_from_the_earlier_names() -> Result<()> 
         "CREATE {old}_link:one SET kind = \"partner\", external_id = \"partner_acme\", record_id = \"partner:one\", fingerprint = \"abc\", version = 1;
          CREATE {old}_preview:one SET company = type::record(\"company\", \"the\"), role = \"partners\", digest = \"digest\", version = 1;
          CREATE {old}_screen:one SET company = type::record(\"company\", \"the\"), role = \"partners\", file = \"file:one\", day = \"2026-01-31\";
-         CREATE {old}_report:one SET company = type::record(\"company\", \"the\"), role = \"partners\", file = \"file:one\", line = 1, external_id = \"partner_acme\", outcome = \"create\";"
+         CREATE {old}_report:one SET company = type::record(\"company\", \"the\"), role = \"partners\", file = \"file:one\", line = 1, external_id = \"partner_acme\", outcome = \"refuse\", code = \"{old}.disagrees\";"
     );
     world
         .handle
@@ -386,11 +386,22 @@ async fn migration_moves_rows_and_grants_from_the_earlier_names() -> Result<()> 
         .check()
         .map_err(AppError::from)?;
     xlarge_module_erp_import::migrate(&world.handle).await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query("INFO FOR DB")
+        .await
+        .map_err(AppError::from)?;
+    let info: Option<Value> = response.take(0).map_err(AppError::from)?;
+    let tables: Vec<String> = info
+        .as_ref()
+        .and_then(|db| db["tables"].as_object())
+        .map(|tables| tables.keys().cloned().collect())
+        .unwrap_or_default();
     for suffix in ["_link", "_preview", "_screen", "_report"] {
-        assert_eq!(
-            count(&world.handle, &format!("{old}{suffix}")).await?,
-            0,
-            "the earlier {suffix} table kept rows"
+        assert!(
+            !tables.contains(&format!("{old}{suffix}")),
+            "the earlier {suffix} table is still defined: {tables:?}"
         );
         assert_eq!(
             count(&world.handle, &format!("erp_import{suffix}")).await?,
@@ -406,6 +417,16 @@ async fn migration_moves_rows_and_grants_from_the_earlier_names() -> Result<()> 
         .map_err(AppError::from)?;
     let rows: Vec<Value> = response.take(0).map_err(AppError::from)?;
     assert_eq!(rows[0]["kind"], "partner");
+    // A report row's code is one of this module's words, read through the
+    // dictionaries: it moves with the key.
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE code FROM erp_import_report:one")
+        .await
+        .map_err(AppError::from)?;
+    let codes: Vec<Option<String>> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(codes, [Some("erp_import.disagrees".to_string())]);
     let mut response = world
         .handle
         .conn()
