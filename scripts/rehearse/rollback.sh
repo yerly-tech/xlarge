@@ -145,23 +145,15 @@ serve_all() {
     sed -E 's/^[^ ]+ +//' | cut -c1-220 | sort | uniq -c | sort -rn | head -8
 }
 
-# The screens a workspace's menu offers, read from the shell N describes.
-# menu <port> <token>
+# The screens a workspace's menu offers, read from the shell N describes. A
+# menu that could not be read stops the rehearsal: that workspace would have
+# no screens to ask, and the other's would pass for both.
+# menu <tenant> <port> <token>
 menu() {
-  action "$1" "$2" shell.describe '{}' | python3 -c '
-import json, re, sys
-found = set()
-def walk(value):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key == "screen" and isinstance(item, str) and re.fullmatch(r"screen:[a-z_]+\.[a-z_]+", item):
-                found.add(item[len("screen:"):])
-            walk(item)
-    elif isinstance(value, list):
-        for item in value:
-            walk(item)
-walk(json.load(sys.stdin).get("nav"))
-print("\n".join(sorted(found)))'
+  action "$2" "$3" shell.describe '{}' >"$WORK/menu.$1.json"
+  python3 "$ROOT/scripts/rehearse/rollback-snapshot.py" menu <"$WORK/menu.$1.json" >"$WORK/menu.$1" ||
+    fail "N: the menu of $1 could not be read: $(head -c 300 "$WORK/menu.$1.json")"
+  sed "s/^/$1 /" "$WORK/menu.$1"
 }
 
 # screens <label> <file of screens to open, one per line, as "tenant screen">:
@@ -178,7 +170,10 @@ screens() {
       finding "$label: the owner of $tenant could not sign in"
       continue
     fi
-    [ "$label" = N ] && menu "$port" "$token" | sed "s/^/$tenant /" >>"$list"
+    if [ "$label" = N ]; then
+      menu "$tenant" "$port" "$token" >"$WORK/menu.$tenant.list"
+      cat "$WORK/menu.$tenant.list" >>"$list"
+    fi
     while read -r owner screen; do
       [ "$owner" = "$tenant" ] || continue
       answer="$(call "$port" "$token" "screen:$screen" '{}')"
@@ -204,11 +199,18 @@ for tenant in $WORKSPACES; do
 done
 serve_all "$NEXT_BIN" N
 screens N "$WORK/main"
-# The main screens are those N itself opened: a screen of the menu that
-# needs a record to open is not one a rollback can be asked to open.
-grep ' 200 ' "$WORK/N.screens" | awk '{ print $1, $2 }' >"$WORK/main"
-awk '$3 != 200 { print "  not opened by N itself, so not asked of N-1:", $1, $2, $3, $4 }' "$WORK/N.screens"
-[ -s "$WORK/main" ] || fail "N opened no screen of its own menu"
+# The main screens are those N itself opened, each workspace its own: a
+# screen of the menu that needs a record to open (a 4xx) is not one a rollback
+# can be asked to open. A workspace that brings no main screen of its own
+# stops the rehearsal; a server error on N is a finding of its own.
+python3 "$ROOT/scripts/rehearse/rollback-snapshot.py" baseline "$WORK/N.screens" "$WORK/main" $WORKSPACES \
+  >"$WORK/N.baseline"
+sed 's/^/  /' "$WORK/N.baseline"
+grep -q '^NO BASELINE: ' "$WORK/N.baseline" &&
+  fail "a workspace has no main screen of its own: $(grep '^NO BASELINE: ' "$WORK/N.baseline" | tr '\n' ' ')"
+grep '^SERVER ERROR: ' "$WORK/N.baseline" | while read -r _ _ tenant screen status code; do
+  finding "N: $tenant's screen $screen answered $status $code, before any rollback"
+done
 stop_servers
 snapshot N
 for tenant in $WORKSPACES; do

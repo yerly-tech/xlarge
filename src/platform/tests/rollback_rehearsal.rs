@@ -265,3 +265,121 @@ fn a_changed_fingerprint_fails_the_rollback() {
         said(&out)
     );
 }
+
+fn run_with_input(args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    let mut child = std::process::Command::new("python3")
+        .arg(script())
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("python3 runs the rehearsal's snapshot script");
+    child
+        .stdin
+        .take()
+        .expect("its input")
+        .write_all(input.as_bytes())
+        .expect("the input is written");
+    child.wait_with_output().expect("it ends")
+}
+
+/// The menu is how the rehearsal knows a workspace's screens. A refusal in
+/// place of a menu is not an empty menu: it fails.
+#[test]
+fn a_menu_the_server_refused_fails_instead_of_offering_nothing() {
+    let menu =
+        r#"{"nav":[{"items":[{"screen":"screen:sales.invoices"},{"screen":"screen:crm.deals"}]}]}"#;
+    let out = run_with_input(&["menu"], menu);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "crm.deals\nsales.invoices\n"
+    );
+    for refused in [
+        r#"{"code":"db.unexpected","message":"no"}"#,
+        "Internal Server Error",
+        "",
+        r#"{"nav":[]}"#,
+    ] {
+        let out = run_with_input(&["menu"], refused);
+        assert!(
+            !out.status.success(),
+            "{refused:?} read as a menu: {}",
+            said(&out)
+        );
+    }
+}
+
+fn baseline(screens: &str, tenants: &[&str]) -> (Output, String) {
+    let dir = work("baseline");
+    let list = dir.join("N.screens");
+    let main = dir.join("main");
+    std::fs::write(&list, screens).expect("the screens N opened");
+    let mut args = vec![
+        "baseline",
+        list.to_str().expect("a path"),
+        main.to_str().expect("a path"),
+    ];
+    args.extend_from_slice(tenants);
+    let out = run(&args);
+    let kept = std::fs::read_to_string(&main).unwrap_or_default();
+    std::fs::remove_dir_all(&dir).ok();
+    (out, kept)
+}
+
+/// Each workspace brings its own main screens. Before, one workspace that
+/// opened none passed as long as the other opened one.
+#[test]
+fn a_workspace_with_no_main_screen_of_its_own_fails_the_baseline() {
+    let (out, kept) = baseline(
+        "acme sales.invoices 200 -\nacme crm.deals 200 -\nworks stock.moves 404 screen.needs_record\n",
+        &["acme", "works"],
+    );
+    let text = said(&out);
+    assert!(
+        !out.status.success(),
+        "works opened nothing and passed: {text}"
+    );
+    assert!(text.contains("NO BASELINE: works"), "{text}");
+    assert!(!text.contains("NO BASELINE: acme"), "{text}");
+    assert_eq!(kept, "acme sales.invoices\nacme crm.deals\n");
+
+    let (out, _) = baseline("acme sales.invoices 200 -\n", &["acme", "works"]);
+    assert!(
+        said(&out).contains("NO BASELINE: works"),
+        "a workspace whose menu offered nothing passed: {}",
+        said(&out)
+    );
+}
+
+/// A screen that needs a record to open is left out and said; a server
+/// error is a failure of N itself, said apart from those.
+#[test]
+fn a_server_error_on_n_is_a_failure_and_a_screen_that_needs_a_context_is_not() {
+    let (out, kept) = baseline(
+        "acme sales.invoices 200 -\nacme stock.move 400 screen.needs_record\nworks stock.moves 200 -\n",
+        &["acme", "works"],
+    );
+    let text = said(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains("needs a context: acme stock.move 400"),
+        "{text}"
+    );
+    assert_eq!(kept, "acme sales.invoices\nworks stock.moves\n");
+
+    let (out, kept) = baseline(
+        "acme sales.invoices 200 -\nacme crm.deals 500 db.unexpected\nworks stock.moves 200 -\n",
+        &["acme", "works"],
+    );
+    let text = said(&out);
+    assert!(!out.status.success(), "a 500 on N passed: {text}");
+    assert!(
+        text.contains("SERVER ERROR: acme crm.deals 500 db.unexpected"),
+        "{text}"
+    );
+    assert!(!text.contains("NO BASELINE"), "{text}");
+    assert_eq!(kept, "acme sales.invoices\nworks stock.moves\n");
+}

@@ -3,6 +3,8 @@
 
     rollback-snapshot.py <http endpoint> <user> <password> <namespace> <database> <out prefix>
     rollback-snapshot.py compare <before prefix> <after prefix>
+    rollback-snapshot.py menu < <answer to shell.describe>
+    rollback-snapshot.py baseline <screens N opened> <out: main screens> <tenant>...
 
 Writes `<out prefix>.rules`: every definition the database carries, one per
 line, `kind<TAB>table<TAB>name<TAB>definition` — tables, fields, events,
@@ -34,6 +36,19 @@ exits 1 when any of these is so:
   under another id, is a data change and fails.
 
 What only changed or was added in the definitions is printed and passes.
+
+`menu` reads a server's answer to `shell.describe` and prints the screens its
+menu offers, one per line. An answer with no menu in it (a refusal, an error
+page, nothing) or a menu with no screen exits 1: a workspace whose menu could
+not be read has no screens to rehearse, not zero screens that all passed.
+
+`baseline` reads what N answered for each screen of each workspace's menu
+(`tenant screen status code`, one per line) and writes the screens N opened,
+`tenant screen`, as the main screens the rollback asks again. It prints
+`NO BASELINE: <tenant>` for a workspace that brings none of its own, and
+`SERVER ERROR: ...` for a screen N answered with a 5xx or not at all, and
+exits 1 for either. A screen that answered 4xx needs a record or another
+context to open; it is printed as `needs a context: ...` and left out.
 """
 
 import base64, collections, hashlib, json, sys, urllib.request
@@ -157,8 +172,65 @@ def compare(before, after):
     raise SystemExit(1 if broken else 0)
 
 
+def menu():
+    import re
+    try:
+        answer = json.load(sys.stdin)
+    except ValueError:
+        raise SystemExit("the answer to shell.describe is not JSON")
+    if not isinstance(answer, dict) or "nav" not in answer:
+        raise SystemExit(f"the answer to shell.describe has no menu: {json.dumps(answer)[:200]}")
+    found = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "screen" and isinstance(item, str) and re.fullmatch(r"screen:[a-z_]+\.[a-z_]+", item):
+                    found.add(item[len("screen:"):])
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(answer["nav"])
+    if not found:
+        raise SystemExit("the menu offers no screen")
+    print("\n".join(sorted(found)))
+    raise SystemExit(0)
+
+
+def baseline(screens, out, tenants):
+    broken = False
+    lines = [line.split() for line in open(screens) if line.strip()]
+    with open(out, "w") as main:
+        for tenant in tenants:
+            mine = [line for line in lines if line[0] == tenant]
+            opened = [line for line in mine if line[2] == "200"]
+            for line in opened:
+                main.write(f"{tenant} {line[1]}\n")
+            for line in mine:
+                status = line[2]
+                if status == "200":
+                    continue
+                if not status.isdigit() or not 400 <= int(status) < 500:
+                    print(f"SERVER ERROR: {' '.join(line)}")
+                    broken = True
+                else:
+                    print(f"needs a context: {' '.join(line)}")
+            if not opened:
+                print(f"NO BASELINE: {tenant}: N opened none of the {len(mine)} screens its menu offered")
+                broken = True
+            else:
+                print(f"{tenant}: {len(opened)} main screens of {len(mine)}")
+    raise SystemExit(1 if broken else 0)
+
+
 if len(sys.argv) == 4 and sys.argv[1] == "compare":
     compare(sys.argv[2], sys.argv[3])
+if len(sys.argv) == 2 and sys.argv[1] == "menu":
+    menu()
+if len(sys.argv) >= 5 and sys.argv[1] == "baseline":
+    baseline(sys.argv[2], sys.argv[3], sys.argv[4:])
 if len(sys.argv) != 7:
     raise SystemExit(__doc__)
 http, user, password, namespace, db, out = sys.argv[1:7]
