@@ -201,8 +201,8 @@ modules_in_this_build!(
     xlarge_module_feedback,
     // Spec 130: payroll, on the rates the owner accepted.
     xlarge_module_payroll,
-    // Spec 164: an Odoo 17/18 Community export, read on this side of the door.
-    xlarge_module_odoo,
+    // Spec 164: an export from another ERP, read on this side of the door.
+    xlarge_module_erp_import,
     // Spec 179: the public site. It depends on nothing.
     xlarge_module_website
 );

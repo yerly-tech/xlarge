@@ -11209,6 +11209,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "xlarge-module-erp-import"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "surrealdb",
+ "xlarge-module-accounting",
+ "xlarge-module-currency",
+ "xlarge-module-invoice",
+ "xlarge-module-partners",
+ "xlarge-module-products",
+ "xlarge-module-tax",
+ "xlarge-module-uom",
+ "xlarge-platform",
+ "zip",
+]
+
+[[package]]
 name = "xlarge-module-esign"
 version = "0.1.0"
 dependencies = [
@@ -11373,28 +11395,6 @@ dependencies = [
  "surrealdb",
  "xlarge-module-crm",
  "xlarge-platform",
-]
-
-[[package]]
-name = "xlarge-module-odoo"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "hex",
- "rust_decimal",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "surrealdb",
- "xlarge-module-accounting",
- "xlarge-module-currency",
- "xlarge-module-invoice",
- "xlarge-module-partners",
- "xlarge-module-products",
- "xlarge-module-tax",
- "xlarge-module-uom",
- "xlarge-platform",
- "zip",
 ]
 
 [[package]]
@@ -11986,6 +11986,7 @@ dependencies = [
  "xlarge-module-emergency",
  "xlarge-module-employees",
  "xlarge-module-equipment",
+ "xlarge-module-erp-import",
  "xlarge-module-esign",
  "xlarge-module-expense",
  "xlarge-module-feedback",
@@ -11997,7 +11998,6 @@ dependencies = [
  "xlarge-module-lunch",
  "xlarge-module-manufacturing",
  "xlarge-module-meetings",
- "xlarge-module-odoo",
  "xlarge-module-ohs",
  "xlarge-module-okr",
  "xlarge-module-partners",

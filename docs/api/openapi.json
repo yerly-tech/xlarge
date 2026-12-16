@@ -9091,26 +9091,26 @@
       "confirm": false
     },
     {
-      "name": "odoo.commit",
-      "module": "odoo",
+      "name": "erp_import.commit",
+      "module": "erp_import",
       "summary": "Load the partners, products, accounts, open customer invoices and opening entry a dry run of these same files accepted",
-      "permission": "odoo.load",
+      "permission": "erp_import.load",
       "kind": "write",
       "confirm": false
     },
     {
-      "name": "odoo.preview",
-      "module": "odoo",
-      "summary": "Say what an Odoo export would create, leave, refuse or skip, writing none of it",
-      "permission": "odoo.load",
+      "name": "erp_import.preview",
+      "module": "erp_import",
+      "summary": "Say what an export from another ERP would create, leave, refuse or skip, writing none of it",
+      "permission": "erp_import.load",
       "kind": "write",
       "confirm": false
     },
     {
-      "name": "odoo.report",
-      "module": "odoo",
-      "summary": "List the last Odoo dry run or load, as the owner's screen shows it",
-      "permission": "odoo.load",
+      "name": "erp_import.report",
+      "module": "erp_import",
+      "summary": "List the last dry run or load from another ERP, as the owner's screen shows it",
+      "permission": "erp_import.load",
       "kind": "read",
       "confirm": false
     },

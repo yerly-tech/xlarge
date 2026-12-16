@@ -132,6 +132,12 @@ schema_sha256 = "0f9152ea591aeac3d7b3846299e5aa09631675542b791a7019d516b5f1a8232
 extends_sha256 = "fbba2300f94ad0bdbdb1c10087c7755b6ce752ca6bf2e19362886fe61683511b"
 
 [[module]]
+key = "erp_import"
+schema_version = 4
+schema_sha256 = "ad111d8b4b9811721b596bc89292d67fb3a1726eba30555c33f12d515828ccd4"
+extends_sha256 = "8bdbabf9e1c66e4863dae5686f8d5782be4f2eb164396d3e8b6233abecfddd60"
+
+[[module]]
 key = "esign"
 schema_version = 3
 schema_sha256 = "8f07c0124e17c216210d73e7504c1ae97a76abdb8ce5f49e9566c40710fb3693"
@@ -202,12 +208,6 @@ key = "meetings"
 schema_version = 4
 schema_sha256 = "e5478db8b61545210d4854b9ccacc8bc53ca644f75801b467fb98ebf904a18bc"
 extends_sha256 = "b96252604500c1a148fd9d8ef85165a929236d886b9a8eadaf8ce1fba25ba473"
-
-[[module]]
-key = "odoo"
-schema_version = 3
-schema_sha256 = "6f4b6c75a801b657444a147a8cdbcd4c851864040317f0b93a31928ceb21d164"
-extends_sha256 = "8bdbabf9e1c66e4863dae5686f8d5782be4f2eb164396d3e8b6233abecfddd60"
 
 [[module]]
 key = "ohs"

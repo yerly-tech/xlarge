@@ -8351,49 +8351,49 @@ DEFINE EVENT OVERWRITE payroll_line_frozen ON TABLE payroll_line
          OR ($event != "DELETE" AND $after.run.state != 'draft')
     THEN { THROW '{"code":"payroll.frozen","field":"run"}' };
 
--- @@ odoo 1
-DEFINE TABLE OVERWRITE odoo_link SCHEMAFULL;
-DEFINE FIELD OVERWRITE kind ON odoo_link TYPE string
+-- @@ erp_import 1
+DEFINE TABLE OVERWRITE erp_import_link SCHEMAFULL;
+DEFINE FIELD OVERWRITE kind ON erp_import_link TYPE string
     ASSERT string::len(string::trim($value)) > 0;
-DEFINE FIELD OVERWRITE external_id ON odoo_link TYPE string
+DEFINE FIELD OVERWRITE external_id ON erp_import_link TYPE string
     ASSERT string::len(string::trim($value)) > 0;
-DEFINE FIELD OVERWRITE record_id ON odoo_link TYPE string
+DEFINE FIELD OVERWRITE record_id ON erp_import_link TYPE string
     ASSERT string::len(string::trim($value)) > 0;
-DEFINE FIELD OVERWRITE fingerprint ON odoo_link TYPE string;
-DEFINE FIELD OVERWRITE version ON odoo_link TYPE int DEFAULT 1;
-DEFINE INDEX OVERWRITE odoo_link_key ON odoo_link FIELDS kind, external_id UNIQUE;
+DEFINE FIELD OVERWRITE fingerprint ON erp_import_link TYPE string;
+DEFINE FIELD OVERWRITE version ON erp_import_link TYPE int DEFAULT 1;
+DEFINE INDEX OVERWRITE erp_import_link_key ON erp_import_link FIELDS kind, external_id UNIQUE;
 
-DEFINE EVENT OVERWRITE odoo_link_version_moves ON TABLE odoo_link
+DEFINE EVENT OVERWRITE erp_import_link_version_moves ON TABLE erp_import_link
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
-    THEN { THROW '{"code":"odoo.stale","field":"version"}' };
+    THEN { THROW '{"code":"erp_import.stale","field":"version"}' };
 
-DEFINE TABLE OVERWRITE odoo_preview SCHEMAFULL;
-DEFINE FIELD OVERWRITE role ON odoo_preview TYPE string
+DEFINE TABLE OVERWRITE erp_import_preview SCHEMAFULL;
+DEFINE FIELD OVERWRITE role ON erp_import_preview TYPE string
     ASSERT string::len(string::trim($value)) > 0;
-DEFINE FIELD OVERWRITE digest ON odoo_preview TYPE string
+DEFINE FIELD OVERWRITE digest ON erp_import_preview TYPE string
     ASSERT string::len($value) > 0;
-DEFINE FIELD OVERWRITE version ON odoo_preview TYPE int DEFAULT 1;
-DEFINE INDEX OVERWRITE odoo_preview_role ON odoo_preview FIELDS role UNIQUE;
+DEFINE FIELD OVERWRITE version ON erp_import_preview TYPE int DEFAULT 1;
+DEFINE INDEX OVERWRITE erp_import_preview_role ON erp_import_preview FIELDS role UNIQUE;
 
-DEFINE EVENT OVERWRITE odoo_preview_version_moves ON TABLE odoo_preview
+DEFINE EVENT OVERWRITE erp_import_preview_version_moves ON TABLE erp_import_preview
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
-    THEN { THROW '{"code":"odoo.stale","field":"version"}' };
+    THEN { THROW '{"code":"erp_import.stale","field":"version"}' };
 
-DEFINE TABLE OVERWRITE odoo_screen SCHEMAFULL;
-DEFINE FIELD OVERWRITE role ON odoo_screen TYPE string
+DEFINE TABLE OVERWRITE erp_import_screen SCHEMAFULL;
+DEFINE FIELD OVERWRITE role ON erp_import_screen TYPE string
     ASSERT string::len(string::trim($value)) > 0;
-DEFINE FIELD OVERWRITE file ON odoo_screen TYPE string
+DEFINE FIELD OVERWRITE file ON erp_import_screen TYPE string
     ASSERT string::len(string::trim($value)) > 0;
-DEFINE FIELD OVERWRITE day ON odoo_screen TYPE option<string>;
-DEFINE INDEX OVERWRITE odoo_screen_role ON odoo_screen FIELDS role UNIQUE;
+DEFINE FIELD OVERWRITE day ON erp_import_screen TYPE option<string>;
+DEFINE INDEX OVERWRITE erp_import_screen_role ON erp_import_screen FIELDS role UNIQUE;
 
-DEFINE TABLE OVERWRITE odoo_report SCHEMAFULL;
-DEFINE FIELD OVERWRITE role ON odoo_report TYPE string;
-DEFINE FIELD OVERWRITE file ON odoo_report TYPE string;
-DEFINE FIELD OVERWRITE line ON odoo_report TYPE int;
-DEFINE FIELD OVERWRITE external_id ON odoo_report TYPE string;
-DEFINE FIELD OVERWRITE outcome ON odoo_report TYPE string;
-DEFINE FIELD OVERWRITE code ON odoo_report TYPE option<string>;
+DEFINE TABLE OVERWRITE erp_import_report SCHEMAFULL;
+DEFINE FIELD OVERWRITE role ON erp_import_report TYPE string;
+DEFINE FIELD OVERWRITE file ON erp_import_report TYPE string;
+DEFINE FIELD OVERWRITE line ON erp_import_report TYPE int;
+DEFINE FIELD OVERWRITE external_id ON erp_import_report TYPE string;
+DEFINE FIELD OVERWRITE outcome ON erp_import_report TYPE string;
+DEFINE FIELD OVERWRITE code ON erp_import_report TYPE option<string>;
 
 -- @@ stock__extends 0
 DEFINE FIELD OVERWRITE stock_lot_tracked ON product TYPE bool DEFAULT false;
