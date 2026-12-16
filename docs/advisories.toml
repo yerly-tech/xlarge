@@ -77,23 +77,137 @@ why = "needs Rust code that calls reblessive itself, and none here does (docs/pl
 fixed = ">= 4.0.0"
 until = 2026-12-31
 
-# Notices, not vulnerabilities. cargo audit calls each crate unmaintained; every
-# one arrives through a parent this project pins on purpose, and no cheap
-# replacement is on the other side of it. They are not rows above because
-# doctor only triages vulnerabilities, and a row for a notice is reported as a
-# row nothing needs.
-#
-# atomic-polyfill 1.0.3  in the lock through an optional dependency no build here turns on (checked 2026-11-15)
-# bincode 1.3.3          typst-library -> syntect; moves with typst
-# bincode 2.0.1          surrealdb-kvs-mem -> surrealmx; moves with surrealdb
-# paste 1.0.15           proc macro used by typst (biblatex) and candle (gemm)
-# pin-utils 0.1.1        async-imap 0.11.3; async-imap has no release without it
-# rustybuzz 0.20.1       typst-pdf -> krilla; moves with typst
-# smartstring 1.0.1      rhai 1.27.0; the engine is pinned and uses its strings
-# ttf-parser 0.25.1      typst's fontdb; moves with typst
-# unsafe-libyaml 0.2.11  typst-library -> serde_yaml 0.9; moves with typst
-# yaml-rust 0.4.5        typst-library -> syntect; moves with typst
+# Unmaintained notices: no vulnerability is reported for these crates. Each row
+# says who reaches it and why no compatible bump removes it.
+[[triaged]]
+id = "RUSTSEC-2023-0089"
+crate = "atomic-polyfill"
+why = "marked unmaintained, not vulnerable; only in the lock through inactive optional rstar_0_8..0_11 features of geo-types (rstar -> heapless 0.7.17 -> atomic-polyfill), no build enables it, and the active copies are heapless 0.8.0 via rstar 0.12.2 and heapless 0.9.4 via rstar 0.14.0"
+until = 2027-02-28
 
+[[triaged]]
+id = "RUSTSEC-2024-0320"
+crate = "yaml-rust"
+why = "marked unmaintained, not vulnerable; only typst-library 0.15.1 -> syntect 5.3.0 loads bundled syntax YAML, never YAML from outside, and syntect 5.3.0 and typst 0.15.1 are the latest compatible releases, so it moves with typst"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2024-0436"
+crate = "paste"
+why = "marked unmaintained, not vulnerable; compile-time proc macro used only by typst biblatex and hayagriva, by exact-pinned candle 0.11.1 through gemm and pulp, and by exact-pinned tokenizers 0.23.2, all at latest compatible versions, so it moves with them"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2024-0449"
+crate = "unsafe-libyaml"
+why = "marked unmaintained, not vulnerable; only typst-library 0.15.1 and hayagriva 0.10.1 -> serde_yaml 0.9.34 parse bundled style data, never YAML from outside, and serde_yaml 0.9 is deprecated with no newer release, so it moves with typst"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2025-0141"
+crate = "bincode"
+why = "marked unmaintained, not vulnerable; bincode 1.3.3 only loads the syntect 5.3.0 syntax dump used by typst, and bincode 2.0.1 only runs inside surrealdb-kvs-mem 3.3.5 -> surrealmx 0.27.0 memory storage, both at latest compatible versions, so it moves with typst and surrealdb"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0192"
+crate = "ttf-parser"
+why = "marked unmaintained, not vulnerable; fontdb 0.23.0, lopdf 0.42.0, rustybuzz 0.20.1, typst 0.15.1 and usvg 0.47.0 parse only the fonts xlarge supplies while printing PDFs or SVGs, all at latest compatible versions, so it moves with typst and lopdf"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0206"
+crate = "rustybuzz"
+why = "marked unmaintained, not vulnerable; typst-pdf 0.15.1 -> krilla 0.8.2, typst-layout 0.15.1 and usvg 0.47.0 shape text for PDF and SVG output using the fonts xlarge supplies, all at latest compatible versions, so it moves with typst"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0441"
+crate = "pin-utils"
+why = "marked unmaintained, not vulnerable; async-imap 0.12.0 uses its pin macros in the mailbox client, is exact-pinned in xlarge-platform, and its latest release still needs pin-utils, so no compatible bump exists"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0542"
+crate = "humantime"
+why = "marked unmaintained, not vulnerable; after object_store 0.14.2 -> 0.14.3 dropped it, only surrealdb-core 3.3.5 -> object_store 0.13.2 and surrealdb-rpc 3.3.5 remain, both pinned with surrealdb 3.3.5 and no compatible bump exists, so it moves with surrealdb 4.x"
+until = 2027-02-28
+
+# heapless 0.6.1 and 0.7.17 stay only in inactive optional rstar_0_8..0_11
+# lock entries of geo-types; the active 0.8.0 reaches only rstar 0.12.2 via
+# surrealdb-core 3.3.5 through geo 0.32.0 and geo-types 0.7.21. rstar uses only the fixed-capacity
+# heapless BinaryHeap of plain distance entries, whose Drop cannot panic, and
+# never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or
+# FindMutView types. geo 0.32.0 is latest; geo 0.34 needs surrealdb 4.x.
+[[triaged]]
+id = "RUSTSEC-2026-0574"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0575"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0576"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0577"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0578"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0579"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0580"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0581"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+[[triaged]]
+id = "RUSTSEC-2026-0582"
+crate = "heapless"
+why = "unsound path cannot run: heapless 0.6.1/0.7.17 are only inactive optional geo-types entries and active 0.8.0 reaches only surrealdb-core 3.3.5 (geo 0.32.0 and geo-types 0.7.21) -> rstar 0.12.2, whose fixed-capacity BinaryHeap holds plain distance entries with no panicking Drop and never builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or FindMutView types; geo 0.32.0 is latest and geo 0.34 needs surrealdb 4.x"
+fixed = ">= 0.9.4"
+until = 2027-02-28
+
+# smartstring 1.0.1 stays in the lock through rhai 1.27.0; cargo audit 0.23.0
+# reported no RustSec advisory for it on 2026-12-16.
+#
+# pin-project-lite 0.2.17 and 0.2.18 were yanked; Cargo.lock and both fixture
+# locks carry 0.2.19 (checked 2026-12-16), so no row is needed.
+#
 # url 2.5.8 -> 2.5.9 (2026-11-28). RUSTSEC-2026-0592 was a stack overflow in
 # Url::origin() on nested blob: URLs; the workspace now locks 2.5.9, which
 # carries the fix, so it is not a triaged exception.
@@ -128,5 +242,5 @@ until = 2027-02-20
 [[triaged]]
 id = "RUSTSEC-2026-0555"
 crate = "chrono-tz"
-why = "marked unmaintained, not vulnerable; it goes with chrono in the same planned move"
+why = "marked unmaintained, not vulnerable; xlarge-platform, attendance and campaigns use it directly for tenant timezones, all versions are affected, and it goes with chrono in the same planned move"
 until = 2027-02-20
