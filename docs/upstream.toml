@@ -470,9 +470,15 @@ check = "whether SigningKey::sign still yields a 64-byte R||S signature and Secr
 [[watch]]
 name = "hkdf"
 source = "crates:hkdf"
-pin = "0.12.4"
+# Moved from 0.12.4 to 0.13.0 on 2026-12-16. 0.13 speaks hmac 0.13 and
+# digest 0.11, so the hash is the workspace sha2 0.11 and the old sha2 0.10
+# alias is gone. Hkdf and HkdfExtract keep their names as aliases of the new
+# GenericHkdf and GenericHkdfExtract, HmacImpl is unsealed, the `std` feature
+# is removed, and the crate needs Rust 1.85 and edition 2024. Measured on
+# 0.13.0: the platform Web Push tests pass.
+pin = "0.13.0"
 pinned_in = "src/platform/Cargo.toml"
-why = "Web Push derives the content key with HKDF-SHA256 as RFC 8291 specifies (spec 178, B47). 0.12 is the one already in the lock; it speaks digest 0.10, so the hash is sha2 0.10.9 and not the workspace sha2 0.11."
+why = "Web Push derives the content key with HKDF-SHA256 as RFC 8291 specifies (spec 178, B47). 0.13 is already in the lock through webauthn; it speaks digest 0.11, so the hash is the workspace sha2 0.11."
 check = "whether Hkdf::new still extracts with the salt first and expand still fills a 16-byte key and a 12-byte nonce; the pin is exact"
 
 [[watch]]
