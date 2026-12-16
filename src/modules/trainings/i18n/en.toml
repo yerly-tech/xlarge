@@ -218,6 +218,7 @@
 "trainings.outside.no_payment" = "Payments are not on for this workspace."
 "trainings.outside.not_in" = "This lesson opens when the course is free or paid."
 "trainings.outside.no_learner" = "There is no such learner."
+"trainings.outside.not_now" = "Courses are read-only for now: you can still read them, but new sign-ins, enrolments, answers and payments are paused."
 "audit.action.trainings.offer_outside" = "Course opened on the site"
 "trainings.outside.title" = "Courses"
 "trainings.outside.free" = "Free"

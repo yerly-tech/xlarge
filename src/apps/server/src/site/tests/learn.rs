@@ -3,12 +3,21 @@
 
 use super::*;
 
+use xlarge_module_payment::model::Save as PaymentSave;
+use xlarge_module_payment::settings;
+use xlarge_module_trainings::learning;
+use xlarge_module_trainings::model::{CourseAt, LessonSave, NewCourse, QuestionSave};
 use xlarge_module_trainings::outside;
+use xlarge_module_trainings::outside::OutsideOffer;
+use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Db;
+use xlarge_platform::identity::Role;
 
 const HOST: &str = "acme.sites.test";
 
 struct Site {
     app: Router,
+    db: Db,
     handle: xlarge_platform::db::Handle,
     ctx: xlarge_platform::context::Ctx,
 }
@@ -63,13 +72,18 @@ async fn site_with(trainings_live: bool) -> Site {
     .await
     .expect("the machine");
     let app = app_router(api_for(
-        db,
+        db.clone(),
         Served::ByHost {
             domain: "lab.test".into(),
         },
         Some("sites.test"),
     ));
-    Site { app, handle, ctx }
+    Site {
+        app,
+        db,
+        handle,
+        ctx,
+    }
 }
 
 impl Site {
@@ -113,6 +127,200 @@ impl Site {
             .await
             .expect("a session read")
     }
+
+    async fn posts(
+        &self,
+        path: &str,
+        cookie: Option<&str>,
+        fields: &[(&str, &str)],
+    ) -> (u16, String) {
+        let form = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", form_escape(value)))
+            .collect::<Vec<_>>()
+            .join("&");
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("host", HOST)
+            .header("accept-language", "en")
+            .header("content-type", "application/x-www-form-urlencoded");
+        if let Some(cookie) = cookie {
+            builder = builder.header("cookie", cookie);
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(builder.body(Body::from(form)).expect("a request"))
+            .await
+            .expect("a response");
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .expect("a body");
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    async fn rows(&self, table: &str) -> usize {
+        let mut response = self
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM type::table($table)")
+            .bind(("table", table.to_string()))
+            .await
+            .expect("a count");
+        let ids: Vec<String> = response.take(0).expect("a count");
+        ids.len()
+    }
+}
+
+async fn admin(site: &Site) -> Ctx {
+    let token = session_for(&site.handle, "mia@example.com", Role::Manager).await;
+    Ctx::open(
+        &site.db,
+        &xlarge_platform::files::Store::in_memory(),
+        "acme",
+        &token,
+    )
+    .await
+    .expect("an admin")
+}
+
+async fn publish_and_offer(
+    admin: &Ctx,
+    code: &str,
+    title: &str,
+    price_kurus: Option<i64>,
+) -> String {
+    let rows = learning::draft(
+        admin,
+        NewCourse {
+            code: code.into(),
+            title: title.into(),
+            summary: Some("How to leave".into()),
+            training: None,
+            method: None,
+            iso: None,
+            pass_mark: Some(80),
+        },
+    )
+    .await
+    .expect("a draft");
+    let course = rows
+        .into_iter()
+        .find(|row| row.code == code.to_uppercase())
+        .expect("the course");
+    let lessons = learning::save_lesson(
+        admin,
+        LessonSave {
+            course: course.id.clone(),
+            id: None,
+            title: "Leave the building".into(),
+            kind: "text".into(),
+            body: Some("Walk to the door.".into()),
+            file: None,
+        },
+    )
+    .await
+    .expect("a lesson");
+    let lesson = lessons.into_iter().next().expect("a lesson").id;
+    for n in 1..=5 {
+        learning::save_question(
+            admin,
+            QuestionSave {
+                course: course.id.clone(),
+                id: None,
+                prompt: format!("Question {n}"),
+                choices: "Yes\nNo".into(),
+                correct: 0,
+            },
+        )
+        .await
+        .expect("a question");
+    }
+    learning::publish(
+        admin,
+        CourseAt {
+            id: course.id.clone(),
+            version: Some(1),
+        },
+    )
+    .await
+    .expect("published");
+    outside::offer(
+        admin,
+        OutsideOffer {
+            course: course.id.clone(),
+            price_kurus,
+        },
+    )
+    .await
+    .expect("on the site");
+    lesson
+}
+
+struct Courses {
+    site: Site,
+    free_lesson: String,
+    cookie: String,
+}
+
+async fn courses() -> Courses {
+    let site = site().await;
+    xlarge_module_payment::migrate(&site.handle)
+        .await
+        .expect("payment");
+    xlarge_platform::entitlement::grant(&site.db, "acme", "payment", None, None)
+        .await
+        .expect("a payment grant");
+    xlarge_platform::plan::keep(
+        &site.db,
+        "acme",
+        xlarge_platform::plan::Draft {
+            plan: "standart".into(),
+            paid_until: None,
+            kept_app: None,
+            grandfathered: false,
+            trial_started: Some("2026-01-01".into()),
+            trial_ends: Some("2099-01-01".into()),
+            language: Some("en".into()),
+            readonly_until: None,
+            warned_23: false,
+            warned_28: false,
+        },
+    )
+    .await
+    .expect("a trial");
+    settings::save(
+        &site.ctx,
+        PaymentSave {
+            kind: "demo".into(),
+            enabled: true,
+            live: false,
+            api_key: None,
+            secret: None,
+            fee_profile: None,
+            iban: None,
+            currency: None,
+            version: 0,
+        },
+    )
+    .await
+    .expect("demo");
+    let admin = admin(&site).await;
+    let free_lesson = publish_and_offer(&admin, "fire-1", "Fire safety", None).await;
+    publish_and_offer(&admin, "fire-2", "Fire marshal", Some(2500)).await;
+    let learner = outside::sign_up_named(&site.ctx, "ada@example.com", Some("Ada Lovelace"))
+        .await
+        .expect("a learner");
+    let secret = outside::issue_session(&site.ctx, &learner.id)
+        .await
+        .expect("a session");
+    Courses {
+        site,
+        free_lesson,
+        cookie: outside::learn_cookie(&secret),
+    }
 }
 
 /// A workspace whose trainings module is off has no courses on its site: the
@@ -140,6 +348,111 @@ async fn learn_is_not_there_without_trainings() {
 
 /// Past its address's cap an ask is answered as every ask is, after the same
 /// floor, and mails nothing: the code mailed last still signs in.
+/// While trainings is read-only the site course pages still read, and take
+/// no new sign-in, enrolment, answer or payment. While only payment is
+/// read-only the priced course does not open, and the free one still does.
+#[tokio::test]
+async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
+    let courses = courses().await;
+    let site = &courses.site;
+    let platform = site.db.platform().await.expect("the platform");
+    xlarge_platform::entitlement::mark_read_only(&platform, "acme", &["trainings".to_string()])
+        .await
+        .expect("read-only");
+    let not_now = xlarge_platform::i18n::say_from(
+        xlarge_module_trainings::dictionary,
+        "en",
+        "trainings.outside.not_now",
+        &[],
+    );
+    assert_ne!(not_now, "trainings.outside.not_now");
+
+    let (status, body) = site
+        .posts(
+            "/learn/fire-1",
+            Some(&courses.cookie),
+            &[("lesson", courses.free_lesson.as_str())],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&not_now), "{body}");
+
+    let quiz = [
+        ("quiz", "1"),
+        ("q0", "0"),
+        ("q1", "0"),
+        ("q2", "0"),
+        ("q3", "0"),
+        ("q4", "0"),
+    ];
+    let (status, body) = site
+        .posts("/learn/fire-1", Some(&courses.cookie), &quiz)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&not_now), "{body}");
+
+    let (status, body) = site
+        .posts(
+            "/learn/fire-2",
+            Some(&courses.cookie),
+            &[("provider", "demo")],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&not_now), "{body}");
+
+    let (status, body) = site
+        .posts("/learn", None, &[("email", "new@example.com")])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&not_now), "{body}");
+
+    for table in [
+        "course_payment",
+        "course_progress",
+        "course_attempt",
+        "course_certificate",
+        "course_learner_code",
+        "payment_transaction",
+    ] {
+        assert_eq!(site.rows(table).await, 0, "{table}");
+    }
+    let (status, _, body) = send(&site.app, "GET", HOST, "/learn/fire-1", "en").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Fire safety"), "{body}");
+
+    xlarge_platform::entitlement::clear_read_only_in(&platform, "acme", &["trainings".to_string()])
+        .await
+        .expect("writable trainings");
+    xlarge_platform::entitlement::mark_read_only(&platform, "acme", &["payment".to_string()])
+        .await
+        .expect("read-only payment");
+
+    let (status, body) = site
+        .posts(
+            "/learn/fire-2",
+            Some(&courses.cookie),
+            &[("provider", "demo")],
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&not_now), "{body}");
+    assert_eq!(
+        site.rows("payment_transaction").await,
+        0,
+        "payment_transaction"
+    );
+    assert_eq!(site.rows("course_payment").await, 0, "priced course seat");
+
+    let (status, body) = site
+        .posts("/learn/fire-1", Some(&courses.cookie), &[])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains(&not_now), "{body}");
+    assert!(body.contains("Leave the building"), "{body}");
+    assert_eq!(site.rows("course_payment").await, 1, "free course seat");
+}
+
 #[tokio::test]
 async fn an_address_past_its_cap_is_answered_alike_and_its_code_stands() {
     let site = site().await;

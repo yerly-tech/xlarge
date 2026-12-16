@@ -17,6 +17,7 @@ Bir **kurs** taslak olarak açılır, dondurulmuş bir sürüm olarak yayımlan�
 ## Bilmekte yarar var
 - Yayımlanmış bir sürüm değişmez. Yayımlamak sonraki taslağı açar.
 - Yayımlanmış bir kurs siteye açılabilir. Dışarıdan bir öğrenen e-posta ile kaydolur. Ücretli kurs ödeme bağlantısından ödenir ve ilerleme saklanır. Personel kaydı açılmaz.
+- Uygulama yalnızca okunurken sitenin kurs sayfaları okumaya açık kalır; yeni giriş, kayıt, yanıt ya da ödeme almaz.
 - Bir geçme tek bir eğitim kaydı yazar. Bir metodu yetkilendirmez: laboratuvar kimin çalıştırabileceğine yine kendisi karar verir.
 - Yanıtlar ve puan kişinin kendisinindir. Geçmiş, verildiklerini söyler ve değerlerini tutmaz.
 - Bir atamanın ya da bir yetkinlik satırının geçmişini okumak için satıra tıklayın.

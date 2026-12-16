@@ -218,6 +218,7 @@
 "trainings.outside.no_payment" = "Zahlungen sind in diesem Arbeitsbereich nicht an."
 "trainings.outside.not_in" = "Diese Lektion öffnet sich, wenn der Kurs kostenlos oder bezahlt ist."
 "trainings.outside.no_learner" = "Diesen Lernenden gibt es nicht."
+"trainings.outside.not_now" = "Kurse sind vorerst nur zum Lesen: Sie lassen sich weiter lesen, nehmen aber keine neuen Anmeldungen, Einschreibungen, Antworten oder Zahlungen an."
 "audit.action.trainings.offer_outside" = "Kurs auf der Seite geöffnet"
 "trainings.outside.title" = "Kurse"
 "trainings.outside.free" = "Kostenlos"

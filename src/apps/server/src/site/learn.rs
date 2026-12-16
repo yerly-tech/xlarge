@@ -23,6 +23,14 @@ pub(super) fn quiz_notice(code: &str) -> String {
     .to_string()
 }
 
+fn notice_of(code: &str) -> String {
+    match code {
+        "entitlement.read_only" => "trainings.outside.not_now",
+        other => other,
+    }
+    .to_string()
+}
+
 /// The public courses. An `xl_learn` cookie carries the learner's session
 /// secret, never their record id.
 pub(super) async fn learn_index(
@@ -173,7 +181,7 @@ async fn learn_at(
                 if err.code == "trainings.outside.wrong_code" {
                     awaited = Some(asked);
                 }
-                notice = Some(err.code);
+                notice = Some(notice_of(&err.code));
             }
         }
     }
@@ -206,18 +214,18 @@ async fn learn_at(
             };
             match xlarge_module_trainings::outside::pay(ctx, learner_id, &course.id, ask).await {
                 Ok(paid) => page_url = paid.page,
-                Err(err) => notice = Some(err.code),
+                Err(err) => notice = Some(notice_of(&err.code)),
             }
         } else if course.price_kurus.is_none()
             && let Err(err) =
                 xlarge_module_trainings::outside::join(ctx, learner_id, &course.id).await
         {
-            notice = Some(err.code);
+            notice = Some(notice_of(&err.code));
         }
         if let Some(lesson) = text_field(&fields, "lesson")
             && let Err(err) = xlarge_module_trainings::outside::mark(ctx, learner_id, &lesson).await
         {
-            notice = Some(err.code);
+            notice = Some(notice_of(&err.code));
         }
         if fields.contains_key("quiz") {
             let mut answers = Vec::new();
@@ -242,7 +250,7 @@ async fn learn_at(
                 )
                 .await
             {
-                notice = Some(err.code);
+                notice = Some(notice_of(&err.code));
             }
         }
     }
