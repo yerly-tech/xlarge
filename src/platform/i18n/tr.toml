@@ -2020,7 +2020,7 @@
 "site.self_hosted.step1.title" = "Sunucuyu hazırlayın ve başlatın"
 "site.self_hosted.step1.body" = "Bu komutlar depoyu klonlar, veritabanının root kullanıcısı ve ad alanı kullanıcısı için ayrı parolalar oluşturur ve kapsayıcıları başlatır. Sunucu yalnızca ad alanı kullanıcısının parolasını alır. İlk derleme dört çekirdekte yaklaşık dokuz dakika sürer."
 "site.self_hosted.step2.title" = "İlk çalışma alanını açın"
-"site.self_hosted.step2.body" = "Atölye türü on beş çekirdek türden biridir. Komut bir giriş kodu yazdırır. XLARGE_TENANT=acme değerini deploy/.env dosyasına ekleyin, ayarı yeniden okuması için ikinci komutu çalıştırın, sunucunun adresini açın, \"Kodum var\" seçeneğini seçin ve adresinizle kodu girin."
+"site.self_hosted.step2.body" = "Atölye türü on beş çekirdek türden biridir. Komut bir giriş kodu yazdırır. XLARGE_TENANT=acme değerini deploy/.env dosyasında düzenleyin, ayarı yeniden okuması için ikinci komutu çalıştırın, sunucunun adresini açın, \"Kodum var\" seçeneğini seçin ve adresinizle kodu girin."
 "site.self_hosted.step3.title" = "Tablolarınızı içeri alın"
 "site.self_hosted.step3.body" = "İçe Aktarma ekranı önce müşteri ve tedarikçiler, sonra ürünler için CSV veya Excel (.xlsx) dosyası alır. Sütunlar Türkçe, İngilizce ve Almanca tanınır; kopyalanan satırlar da aynı şekilde yüklenir."
 "site.self_hosted.step4.title" = "Yedekleyin ve güncelleyin"

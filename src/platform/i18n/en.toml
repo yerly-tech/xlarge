@@ -2023,7 +2023,7 @@
 "site.self_hosted.step1.title" = "Prepare the server and start it"
 "site.self_hosted.step1.body" = "These commands clone the repository, generate separate passwords for the database root user and the namespace user, and start the containers. The server receives only the namespace password. The first build takes about nine minutes on four cores."
 "site.self_hosted.step2.title" = "Create the first workspace"
-"site.self_hosted.step2.body" = "The workshop kind is one of the fifteen core kinds. The command prints a sign-in code. Put XLARGE_TENANT=acme in deploy/.env, run the second command to read it again, open the address of the server, choose \"I have a code\", and sign in with your address and the code."
+"site.self_hosted.step2.body" = "The workshop kind is one of the fifteen core kinds. The command prints a sign-in code. Edit XLARGE_TENANT=acme in deploy/.env, run the second command to read it again, open the address of the server, choose \"I have a code\", and sign in with your address and the code."
 "site.self_hosted.step3.title" = "Bring your spreadsheets in"
 "site.self_hosted.step3.body" = "The Imports screen takes CSV or Excel (.xlsx) files for customers and suppliers first, then products. Columns are recognized in Turkish, English and German, and a pasted block of rows works the same way."
 "site.self_hosted.step4.title" = "Back up and upgrade"

@@ -2024,7 +2024,7 @@
 "site.self_hosted.step1.title" = "Server vorbereiten und starten"
 "site.self_hosted.step1.body" = "Diese Befehle klonen das Repository, erzeugen getrennte Passwörter für den Root-Benutzer der Datenbank und den Namespace-Benutzer und starten die Container. Der Server erhält nur das Passwort des Namespace-Benutzers. Der erste Build dauert auf vier Kernen etwa neun Minuten."
 "site.self_hosted.step2.title" = "Ersten Arbeitsbereich anlegen"
-"site.self_hosted.step2.body" = "Die Betriebsart Werkstatt ist eine der fünfzehn Kern-Betriebsarten. Der Befehl gibt einen Anmeldecode aus. Tragen Sie XLARGE_TENANT=acme in deploy/.env ein, führen Sie den zweiten Befehl aus, um die Einstellung neu zu lesen, öffnen Sie die Adresse des Servers, wählen Sie \"Ich habe einen Code\" und melden Sie sich mit Ihrer Adresse und dem Code an."
+"site.self_hosted.step2.body" = "Die Betriebsart Werkstatt ist eine der fünfzehn Kern-Betriebsarten. Der Befehl gibt einen Anmeldecode aus. Bearbeiten Sie XLARGE_TENANT=acme in deploy/.env, führen Sie den zweiten Befehl aus, um die Einstellung neu zu lesen, öffnen Sie die Adresse des Servers, wählen Sie \"Ich habe einen Code\" und melden Sie sich mit Ihrer Adresse und dem Code an."
 "site.self_hosted.step3.title" = "Tabellen übernehmen"
 "site.self_hosted.step3.body" = "Der Bildschirm Importe nimmt CSV- oder Excel-Dateien (.xlsx) für Kunden und Lieferanten zuerst, dann für Produkte. Spalten werden auf Türkisch, Englisch und Deutsch erkannt; eingefügte Zeilen funktionieren genauso."
 "site.self_hosted.step4.title" = "Sichern und aktualisieren"
