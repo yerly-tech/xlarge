@@ -18,7 +18,7 @@ import { language, t } from "./i18n";
 import { Icon } from "./icons";
 import { toServer } from "./door";
 import { SignUp } from "./signup";
-import { SECTOR_ICONS, SitePages, readPlace } from "./site";
+import { SECTOR_ICONS, SitePages, readPlace, selfHostedPath } from "./site";
 
 /** What the server says at the front door (`demo.rs`). */
 export type Door = {
@@ -157,11 +157,11 @@ export function FrontPage(props: { door: Door; onLanguage: (chosen: string) => v
       </header>
       <nav aria-label={t("site.nav.label")} class="border-b border-xl-stroke bg-xl-card px-4 py-2 md:px-8">
         <ul class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          <For each={[{ href: "/#apps", label: "site.nav.apps", on: place().view === "apps" || place().view === "app" }, { href: "/#sectors", label: "site.nav.sectors", on: place().view === "sectors" }, { href: "/#pricing", label: "site.nav.pricing", on: place().view === "pricing" }, { href: "/#try", label: "site.nav.try", on: place().view === "try" }]}>
+          <For each={[{ href: () => "/#apps", label: "site.nav.apps", on: place().view === "apps" || place().view === "app" }, { href: () => "/#sectors", label: "site.nav.sectors", on: place().view === "sectors" }, { href: () => "/#pricing", label: "site.nav.pricing", on: place().view === "pricing" }, { href: () => "/#try", label: "site.nav.try", on: place().view === "try" }, { href: () => selfHostedPath(), label: "site.nav.self_hosted", on: place().view === "self_hosted" }]}>
             {(item) => (
               <li>
                 <a
-                  href={item.href}
+                  href={item.href()}
                   aria-current={item.on ? "page" : undefined}
                   class={item.on ? "font-semibold text-xl-navy" : "text-xl-muted hover:text-xl-navy"}
                 >

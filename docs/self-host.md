@@ -71,14 +71,12 @@ own model keeps it and its own level.
 
 ```sh
 git clone https://github.com/yerly-tech/xlarge && cd xlarge
-cp deploy/.env.example deploy/.env      # then set XLARGE_DB_PASSWORD and the rest
-chmod 600 deploy/.env                   # the root password is not for other local users
-mkdir -p deploy/secrets
-chmod 700 deploy/secrets
+sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
+chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+mkdir -p deploy/secrets && chmod 700 deploy/secrets
 openssl rand -hex 32 > deploy/secrets/db_password
-printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
-  "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
-: > deploy/secrets/smtp_url                # or the smtps:// URL
+printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
+: > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
