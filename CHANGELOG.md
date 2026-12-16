@@ -127,7 +127,7 @@ it is published.
 
 ### Fixed
 
-- fix: The expiring-batch bell now follows each product's Alert days, just like the On hand list. It uses thirty days when no value is set.
+- The expiring-batch bell now follows each product's Alert days, just like the On hand list. It uses thirty days when no value is set.
 - A checkout on Windows with `core.autocrlf` (Git for Windows' default) no longer turns text files to CRLF: a `.gitattributes` keeps them LF. The help articles' `+++` front matter is read byte for byte, and three help-article tests failed on such a checkout; they pass on one made with the attributes in place. Files already in the repository are LF, so nothing changes for a Linux or macOS checkout.
 - An assistant's question was sometimes held back for no reason: the request's own byte count or session code happened to hold the same characters as a record. Those two headers now pass only when they hold exactly what the product wrote there; anything else under their names is checked as before.
 - A series declaration that lost a write race no longer answers `db.conflict`: `series::ensure` now runs its create through the guarded transaction, and quality takes the series turn before numbering a nonconformity, incident or complaint, so eight simultaneous deliveries of one laboratory result open one nonconformity without a conflict error.
