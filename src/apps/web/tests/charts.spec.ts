@@ -35,6 +35,11 @@ function each(node: unknown, visit: (object: Record<string, unknown>) => void): 
   }
 }
 
+// Finish outstanding chart requests before the browser closes.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 /** Change the answers that draw the energy chart before the client reads them. */
 async function changeEnergy(page: Page, change: (object: Record<string, unknown>) => void): Promise<void> {
   await page.route("**/api/v1/action", async (route) => {

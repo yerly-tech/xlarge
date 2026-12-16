@@ -12,8 +12,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 0.875rem;
+  gap: calc(2 * var(--safir-space));
+  padding: calc(2 * var(--safir-space)) calc(3.5 * var(--safir-space));
   border-bottom: 1px solid var(--color-xl-stroke);
 }
 
@@ -22,27 +22,24 @@
   flex: 1 1 14rem;
   min-width: 0;
   align-items: center;
-  gap: 0.5rem;
+  gap: calc(2 * var(--safir-space));
   height: var(--xl-control);
-  padding: 0 0.625rem;
-  border: 1px solid var(--color-xl-stroke);
-  border-radius: 0.5rem;
-  background: var(--color-xl-card);
+  padding: 0 calc(2.5 * var(--safir-space));
+  border: 1px solid var(--color-xl-edge);
+  border-radius: var(--safir-control-radius);
+  background: var(--color-xl-field);
   color: var(--color-xl-faint);
 }
 .xl-list-search:focus-within {
-  border-color: var(--color-xl-focus);
-  outline: var(--xl-focus-width) solid var(--color-xl-focus);
-  outline-offset: -1px;
+  background: var(--color-xl-card);
 }
 .xl-list-search input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 100%;
+  height: var(--xl-control);
   background: transparent;
   color: var(--color-xl-navy);
-  font-size: 0.875rem;
-  outline: none;
+  font-size: var(--text-xl-14);
 }
 .xl-list-search input::placeholder {
   color: var(--color-xl-faint);
@@ -53,20 +50,21 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 0.375rem;
-  height: var(--xl-control);
-  padding: 0 0.75rem;
+  gap: calc(1.5 * var(--safir-space));
+  min-height: var(--xl-control);
+  max-width: 100%;
+  padding: 0 calc(3 * var(--safir-space));
   border: 1px solid var(--color-xl-stroke);
-  border-radius: 0.5rem;
+  border-radius: var(--safir-control-radius);
   background: var(--color-xl-card);
   color: var(--color-xl-navy);
-  font-size: 0.875rem;
+  font-size: var(--text-xl-14);
   font-weight: 500;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .xl-list-tool:hover {
-  background: var(--color-xl-field);
+  background: var(--color-xl-hover);
 }
 .xl-list-tool[aria-expanded="true"],
 .xl-list-tool[data-active="true"] {
@@ -79,34 +77,34 @@
    pressed. Pushed to the end of the bar. */
 .xl-list-switch {
   display: inline-flex;
-  flex: none;
-  gap: 0.125rem;
-  padding: 0.125rem;
+  max-width: 100%;
+  gap: calc(0.5 * var(--safir-space));
+  padding: calc(0.5 * var(--safir-space));
   border: 1px solid var(--color-xl-stroke);
-  border-radius: 0.5rem;
+  border-radius: var(--safir-control-radius);
   background: var(--color-xl-field);
 }
 .xl-list-switches {
   display: flex;
+  max-width: 100%;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: calc(2 * var(--safir-space));
   margin-inline-start: auto;
 }
 .xl-list-switch button {
-  min-height: 1.5rem;
-  height: calc(var(--xl-control) - 0.375rem);
-  padding: 0 0.625rem;
+  min-height: calc(var(--xl-control) - 0.375rem);
+  padding: 0 calc(2.5 * var(--safir-space));
   border-radius: 0.375rem;
   color: var(--color-xl-muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-xl-13);
   font-weight: 500;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .xl-list-switch button[aria-pressed="true"] {
   background: var(--color-xl-card);
   color: var(--color-xl-navy);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--safir-depth);
 }
 
 /* What a tool opens. In the top layer (the popover attribute), so the card's
@@ -118,9 +116,9 @@
   width: min(22rem, calc(100vw - 1rem));
   max-height: min(30rem, calc(100dvh - 2rem));
   overflow: auto;
-  padding: 0.875rem;
+  padding: calc(3.5 * var(--safir-space));
   border: 1px solid var(--color-xl-stroke);
-  border-radius: 0.75rem;
+  border-radius: var(--safir-radius);
   background: var(--color-xl-overlay);
   color: var(--color-xl-navy);
   box-shadow: var(--shadow-xl-overlay);
@@ -128,35 +126,35 @@
 .xl-list-popover:popover-open {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: calc(3 * var(--safir-space));
 }
 .xl-list-popover label {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--safir-space);
   color: var(--color-xl-muted);
-  font-size: 0.75rem;
+  font-size: var(--text-xl-12);
   font-weight: 600;
 }
 .xl-list-popover label > .xl-input {
   width: 100%;
   color: var(--color-xl-navy);
-  font-size: 0.875rem;
+  font-size: var(--text-xl-14);
   font-weight: 400;
 }
 .xl-list-popover-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: calc(2 * var(--safir-space));
 }
 
 /* An active grouping, pivot or saved filter: one press takes it away. */
 .xl-list-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.5rem 0.875rem;
+  gap: calc(2 * var(--safir-space));
+  padding: calc(2 * var(--safir-space)) calc(3.5 * var(--safir-space));
   border-bottom: 1px solid var(--color-xl-stroke);
 }
 .xl-list-chip {
@@ -164,13 +162,13 @@
   max-width: 100%;
   min-height: 1.75rem;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0.125rem 0.5rem 0.125rem 0.75rem;
+  gap: calc(1.5 * var(--safir-space));
+  padding: calc(0.5 * var(--safir-space)) calc(2 * var(--safir-space)) calc(0.5 * var(--safir-space)) calc(3 * var(--safir-space));
   border: 1px solid var(--color-xl-blue);
   border-radius: 9999px;
   background: var(--color-xl-blue-tint);
   color: var(--color-xl-blue-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-xl-13);
   font-weight: 500;
   text-align: start;
   overflow-wrap: anywhere;
@@ -207,6 +205,19 @@
     inset-inline-start: 0;
   }
 
+  /* Leave room for unbroken codes beside the rail and open panel. */
+  .xl-list-table thead th,
+  .xl-list-table tbody td {
+    padding-inline: calc(3 * var(--safir-space));
+  }
+
+  /* Each unbroken badge sets its column's minimum width. Leave more
+     room for text when several states share a row. */
+  .xl-list-table .xl-badge {
+    gap: var(--safir-space);
+    padding-inline: calc(2 * var(--safir-space));
+  }
+
   /* Free text wraps, inside a word when it must (an e-mail address), but never
      to a letter a line; a column that grows keeps more. */
   .xl-list-table thead th.xl-column-text {
@@ -231,7 +242,7 @@
   /* Over its own cells, which start where the line does. */
   text-align: start;
   /* A border does not travel with a sticky cell in a collapsed table. */
-  box-shadow: inset 0 -1px 0 var(--color-xl-stroke);
+  box-shadow: inset 0 -1px 0 var(--color-xl-grid);
 }
 
 .xl-list-table tbody tr {
@@ -241,11 +252,24 @@
 .xl-list-table tbody tr:last-child {
   border-bottom: 0;
 }
-.xl-list-table tbody tr:hover > td {
-  background: var(--color-xl-field);
+.xl-list-table tbody tr:is(:hover, :focus-within) > td {
+  background: var(--color-xl-hover);
+}
+.xl-list-box:focus-visible,
+.xl-list-table button:focus-visible {
+  outline-offset: calc(-1 * var(--xl-focus-width));
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .xl-list-switch button,
+  .xl-list-chip,
+  .xl-list-tool,
+  .xl-list-table button {
+    min-height: var(--safir-touch);
+    min-width: var(--safir-touch);
+  }
 }
 .xl-list-table tbody td {
-  padding: 0.375rem 0.875rem;
+  padding: calc(1.5 * var(--safir-space)) calc(3.5 * var(--safir-space));
   vertical-align: middle;
   font-size: var(--xl-table-text);
   line-height: var(--xl-table-leading);
@@ -254,29 +278,29 @@
 /* Compact: a badge (24 px) and the row's line still fit in 32 px, and the
    bar and the header row give up their air, so that sixteen rows are in view
    at 1280 × 800 (spec 213's acceptance). */
-@media (min-width: 640px) {
+@media (width > 760px) and (not (any-pointer: coarse)) {
   .compact main .xl-list-table tbody td {
-    padding-top: 0.1875rem;
-    padding-bottom: 0.1875rem;
+    padding-top: calc(0.75 * var(--safir-space));
+    padding-bottom: calc(0.75 * var(--safir-space));
   }
   .compact main .xl-list-table thead th {
-    padding-top: 0.25rem;
-    padding-bottom: 0.25rem;
+    padding-top: var(--safir-space);
+    padding-bottom: var(--safir-space);
   }
   .compact .xl-list-bar {
-    padding-top: 0.25rem;
-    padding-bottom: 0.25rem;
+    padding-top: var(--safir-space);
+    padding-bottom: var(--safir-space);
   }
 }
 
-/* An amount or a count reads down its right edge, its digits in columns. */
+/* An amount or a count reads down its inline end, its digits in columns. */
 .xl-list-figure {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .xl-list-table thead th.xl-list-figure {
-  text-align: right;
+  text-align: end;
 }
 
 /* A code is never broken in two (spec 007). */
@@ -319,12 +343,12 @@
   }
   .xl-list-table tbody tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) fit-content(50%);
     align-items: start;
-    gap: 0.25rem 0.75rem;
+    gap: var(--safir-space) calc(3 * var(--safir-space));
     height: auto;
-    min-height: 2.75rem;
-    padding: 0.75rem 0.875rem;
+    min-height: var(--safir-row);
+    padding: calc(3 * var(--safir-space)) calc(3.5 * var(--safir-space));
   }
   .xl-list-table tbody td {
     display: block;
@@ -336,31 +360,36 @@
     text-align: start;
     white-space: normal;
   }
-  .xl-list-table tbody tr:hover > td {
+  .xl-list-table tbody tr:is(:hover, :focus-within) > td {
     background: transparent;
   }
-  .xl-list-table tbody tr[data-opens]:not([data-opens=""]):hover {
-    background: var(--color-xl-field);
+  .xl-list-table tbody tr[data-opens]:not([data-opens=""]):is(:hover, :focus-within) {
+    background: var(--color-xl-hover);
   }
   .xl-list-table tbody td.xl-cell-title {
     grid-column: 1;
     grid-row: 1;
-    font-size: 0.9375rem;
+    font-size: var(--text-xl-15);
     font-weight: 600;
-    line-height: 1.5rem;
+    line-height: var(--text-xl-15--line-height);
   }
   .xl-list-table tbody td.xl-cell-badge {
     grid-column: 2;
     grid-row: 1;
     justify-self: end;
   }
+  .xl-list-table .xl-badge {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .xl-list-table tbody td.xl-cell-line {
-    font-size: 0.875rem;
-    line-height: 1.25rem;
+    font-size: var(--text-xl-14);
+    line-height: var(--text-xl-14--line-height);
   }
   .xl-list-table tbody td.xl-cell-more {
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: var(--text-xl-12);
+    line-height: var(--text-xl-12--line-height);
   }
   .xl-list-table tbody td[data-empty] {
     display: none;
@@ -370,7 +399,7 @@
     white-space: normal;
   }
   .xl-cell-label {
-    margin-inline-end: 0.375rem;
+    margin-inline-end: calc(1.5 * var(--safir-space));
     color: var(--color-xl-muted);
     font-weight: 400;
   }

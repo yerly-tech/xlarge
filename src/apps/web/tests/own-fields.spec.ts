@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, revealEntry, signIn, unique } from "./session";
+import { labels, press, revealEntry, signIn, unique } from "./session";
 
 // Fields of your own and rule tables (spec 134), walked at a phone's width
 // and a laptop's and photographed: a sector choice on partners, and a rule
@@ -73,7 +73,7 @@ for (const [width, height, name] of [
     await expect(page.getByRole("cell", { name: tableName })).toBeVisible();
     await page.getByRole("cell", { name: tableName }).click();
     await expect(page.getByRole("heading", { name: tableName })).toBeVisible();
-    await page.getByRole("button", { name: text("rules.title.row_form"), exact: true }).click();
+    await press(page.getByRole("button", { name: text("rules.title.row_form"), exact: true }));
     const rowForm = page.getByRole("dialog");
     await rowForm.getByLabel(text("rules.field.when"), { exact: true }).fill("amount between 0 and 99");
     await rowForm.getByLabel(text("rules.field.answer"), { exact: true }).fill("manager");

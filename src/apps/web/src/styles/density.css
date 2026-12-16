@@ -3,28 +3,15 @@
 
    The sizes live once, in src/index.css: --xl-row, --xl-control and the
    table's text. This file only applies them to the components that draw a row
-   or a control. A phone is always comfortable: every rule starts at 640 px, so
-   nothing a finger presses gets smaller. Unlayered, so it wins over the
-   component layer it adjusts. */
+   or a control. Compact spacing applies to larger screens without touch. */
 
-@media (min-width: 640px) {
-  .compact .xl-button {
-    min-height: var(--xl-control);
-    height: var(--xl-control);
-    padding-block: 0;
-  }
-
-  .compact .xl-icon-button {
-    width: var(--xl-control);
-    height: var(--xl-control);
-  }
-
+@media (width > 760px) and (not (any-pointer: coarse)) {
   .compact input.xl-input:not([type="checkbox"], [type="radio"]),
-  .compact select.xl-input {
+  .compact select.xl-input:not([multiple]) {
     min-height: var(--xl-control);
     height: var(--xl-control);
     padding-block: 0;
-    font-size: 0.8125rem;
+    font-size: var(--text-xl-13);
   }
 
   /* A list's row: one line of 13 px text in 32 px. A row with a second line
@@ -33,13 +20,13 @@
     height: var(--xl-row);
   }
   .compact main table tbody td {
-    padding-top: 0.25rem;
-    padding-bottom: 0.25rem;
+    padding-top: var(--safir-space);
+    padding-bottom: var(--safir-space);
     font-size: var(--xl-table-text);
     line-height: var(--xl-table-leading);
   }
   .compact main table thead th {
-    padding-top: 0.375rem;
-    padding-bottom: 0.375rem;
+    padding-top: calc(1.5 * var(--safir-space));
+    padding-bottom: calc(1.5 * var(--safir-space));
   }
 }

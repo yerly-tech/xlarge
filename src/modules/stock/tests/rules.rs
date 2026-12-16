@@ -1402,6 +1402,16 @@ async fn on_hand_is_derived_from_the_ledger_and_never_stored_by_a_caller() -> Re
         "what is on hand is not a row a caller removes",
     );
     assert_eq!(refused.code, "stock.on_hand_is_derived");
+    // The upgrade's fold variable lets through only a row under an id its
+    // keys do not name; every row here is the one its keys name.
+    let refused = refusal(
+        handle
+            .guarded("LET $fold_on_hand = true; DELETE stock_on_hand")
+            .run()
+            .await,
+        "the fold's variable does not delete the row its keys name",
+    );
+    assert_eq!(refused.code, "stock.on_hand_is_derived");
 
     // Nothing may set it by hand: the row is the guard's. A caller may not
     // create one, edit its quantity, or upsert its way in.

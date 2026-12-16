@@ -10,12 +10,12 @@
   .xl-badge {
     display: inline-flex;
     align-items: center;
-    gap: 0.375rem;
-    padding: 0.125rem 0.625rem;
-    border-radius: 9999px;
+    gap: calc(1.5 * var(--safir-space));
+    padding: calc(0.5 * var(--safir-space)) calc(2.5 * var(--safir-space));
+    border-radius: var(--safir-control-radius);
     font-size: var(--text-xl-12);
     font-weight: 600;
-    line-height: 1.25rem;
+    line-height: var(--text-xl-14--line-height);
     white-space: nowrap;
   }
   .xl-badge::before {
@@ -26,6 +26,27 @@
     border-radius: 9999px;
     background: currentColor;
   }
+  .xl-badge.xl-tone-neutral {
+    background: var(--color-xl-badge-neutral-tint);
+    color: var(--color-xl-badge-neutral);
+  }
+  .xl-badge.xl-tone-info {
+    background: var(--color-xl-badge-info-tint);
+    color: var(--color-xl-badge-info);
+  }
+  .xl-badge.xl-tone-success {
+    background: var(--color-xl-badge-success-tint);
+    color: var(--color-xl-badge-success);
+  }
+  .xl-badge.xl-tone-warning {
+    background: var(--color-xl-badge-warning-tint);
+    color: var(--color-xl-badge-warning);
+  }
+  .xl-badge.xl-tone-danger {
+    background: var(--color-xl-badge-danger-tint);
+    color: var(--color-xl-badge-danger);
+  }
+
   .xl-tone-neutral {
     background: var(--color-xl-field);
     color: var(--color-xl-muted);
@@ -57,7 +78,7 @@
   .xl-skeleton-rows {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    gap: calc(2 * var(--safir-space));
   }
 
   /* Nothing here yet: an icon, one sentence, and the screen's first action
@@ -66,8 +87,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.75rem;
-    padding: 2.5rem 1rem;
+    gap: calc(3 * var(--safir-space));
+    padding: calc(10 * var(--safir-space)) calc(4 * var(--safir-space));
     text-align: center;
   }
   .xl-empty-icon {
@@ -93,9 +114,9 @@
   .xl-toast {
     display: flex;
     align-items: flex-start;
-    gap: 0.625rem;
+    gap: calc(2.5 * var(--safir-space));
     margin: 0;
-    padding: 0.75rem 1rem;
+    padding: calc(3 * var(--safir-space)) calc(4 * var(--safir-space));
     border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
     border-radius: 0.5rem;
     font-size: var(--text-xl-14);
@@ -107,14 +128,14 @@
     flex: none;
     width: 1.125rem;
     height: 1.125rem;
-    margin-top: 0.0625rem;
+    margin-top: calc(0.25 * var(--safir-space));
   }
 
   /* "You may not": grey and calm, with who can help (components/feedback.tsx). */
   .xl-refusal {
     max-width: 28rem;
     margin-inline: auto;
-    padding: 2rem;
+    padding: calc(8 * var(--safir-space));
     text-align: center;
   }
   .xl-refusal-icon {
@@ -128,7 +149,7 @@
     color: var(--color-xl-muted);
   }
   .xl-refusal-words {
-    margin: 1rem 0 0;
+    margin: calc(4 * var(--safir-space)) 0 0;
     font-size: var(--text-xl-14);
     line-height: var(--text-xl-14--line-height);
     font-weight: 600;
@@ -136,19 +157,19 @@
     overflow-wrap: break-word;
   }
   .xl-refusal-hint {
-    margin: 0.5rem 0 0;
+    margin: calc(2 * var(--safir-space)) 0 0;
     font-size: var(--text-xl-14);
     line-height: var(--text-xl-14--line-height);
     color: var(--color-xl-muted);
   }
   .xl-refusal-action {
-    margin-top: 1.25rem;
+    margin-top: calc(5 * var(--safir-space));
   }
 
   /* "Are you sure?" beside what is about to happen: a screen's Confirm, and
      the yes and no a button or a step asks inline (renderer.tsx, Asking). */
   .xl-confirm {
-    padding: 1.25rem;
+    padding: calc(5 * var(--safir-space));
     border: 1px solid color-mix(in srgb, var(--color-xl-warning) 30%, transparent);
     border-radius: 0.75rem;
     background: var(--color-xl-warning-tint);
@@ -157,8 +178,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 0.75rem;
+    gap: calc(2 * var(--safir-space));
+    padding: calc(2 * var(--safir-space)) calc(3 * var(--safir-space));
     border-radius: 0.5rem;
   }
   .xl-confirm-words {
@@ -171,8 +192,8 @@
   .xl-confirm-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 1rem;
+    gap: calc(2 * var(--safir-space));
+    margin-top: calc(4 * var(--safir-space));
   }
 
   /* The page header: the icon chip, the title, a line under it with the
@@ -181,7 +202,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem 1rem;
+    gap: calc(3 * var(--safir-space)) calc(4 * var(--safir-space));
   }
   /* The title keeps a width of its own before the buttons go to the next
      line; it is a basis, not a size a word must fit. */
@@ -190,7 +211,7 @@
     flex: 1 1 12rem;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.125rem 0.75rem;
+    gap: calc(0.5 * var(--safir-space)) calc(3 * var(--safir-space));
     min-width: 0;
   }
   /* The heading holds the title and the state, so a screen reader hears
@@ -198,8 +219,8 @@
      number, then the state, the line under it. */
   .xl-page-heading {
     display: contents;
-    font-size: var(--text-xl-24);
-    line-height: var(--text-xl-24--line-height);
+    font-size: var(--safir-headline);
+    line-height: var(--text-xl-30--line-height);
     font-weight: 700;
     letter-spacing: -0.025em;
     color: var(--color-xl-navy);
@@ -221,8 +242,13 @@
   }
   .xl-page-state {
     display: inline-flex;
+    min-width: 0;
     order: 2;
     letter-spacing: normal;
+  }
+  .xl-page-state .xl-badge {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .xl-header-actions {
     position: relative;
@@ -230,7 +256,7 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 0.5rem;
+    gap: calc(2 * var(--safir-space));
     max-width: 100%;
   }
   /* From 640 px every button is in the row and the menu's button is not
@@ -258,9 +284,9 @@
   .xl-step {
     position: relative;
     display: flex;
-    gap: 0.75rem;
+    gap: calc(3 * var(--safir-space));
     min-width: 0;
-    padding-bottom: 1rem;
+    padding-bottom: calc(4 * var(--safir-space));
   }
   .xl-step:last-child {
     padding-bottom: 0;
@@ -271,7 +297,7 @@
     position: absolute;
     top: 1.75rem;
     bottom: 0;
-    left: calc(0.875rem - 1px);
+    inset-inline-start: calc(0.875rem - 1px);
     width: 2px;
     background: var(--color-xl-stroke);
   }
@@ -310,7 +336,7 @@
   .xl-step[data-current] .xl-step-mark {
     box-shadow:
       0 0 0 2px var(--color-xl-card),
-      0 0 0 4px currentColor;
+      0 0 0 var(--safir-space) currentColor;
   }
   .xl-step[data-current] .xl-step-name {
     font-weight: 700;
@@ -319,9 +345,9 @@
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    gap: 0.375rem;
+    gap: calc(1.5 * var(--safir-space));
     min-width: 0;
-    padding-top: 0.25rem;
+    padding-top: var(--safir-space);
   }
   .xl-step-name {
     font-size: var(--text-xl-14);
@@ -333,9 +359,10 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: calc(2 * var(--safir-space));
   }
   .xl-step .xl-badge {
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   @container (min-width: 48rem) {
@@ -345,14 +372,14 @@
     .xl-step {
       flex: 1 1 0;
       flex-direction: column;
-      padding-right: 0.75rem;
+      padding-inline-end: calc(3 * var(--safir-space));
       padding-bottom: 0;
     }
     .xl-step::before {
       top: calc(0.875rem - 1px);
-      right: 0;
+      inset-inline-end: 0;
       bottom: auto;
-      left: 2.25rem;
+      inset-inline-start: 2.25rem;
       width: auto;
       height: 2px;
     }
@@ -366,21 +393,21 @@
   .xl-detail {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: calc(3 * var(--safir-space));
     container-type: inline-size;
   }
   .xl-facts {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem 2rem;
+    gap: calc(3 * var(--safir-space)) calc(8 * var(--safir-space));
     margin: 0;
-    padding-bottom: 1rem;
+    padding-bottom: calc(4 * var(--safir-space));
     border-bottom: 1px solid var(--color-xl-stroke);
   }
   .xl-fact {
     display: flex;
     flex-direction: column;
-    gap: 0.125rem;
+    gap: calc(0.5 * var(--safir-space));
     min-width: 0;
   }
   .xl-fact-label {
@@ -400,21 +427,21 @@
   .xl-detail-list {
     display: grid;
     grid-template-columns: fit-content(45%) minmax(0, 1fr);
-    column-gap: 1.5rem;
+    column-gap: calc(6 * var(--safir-space));
     margin: 0;
     font-size: var(--text-xl-14);
     line-height: var(--text-xl-14--line-height);
   }
   .xl-detail-label {
     min-width: 8rem;
-    padding: 0.625rem 0;
+    padding: calc(2.5 * var(--safir-space)) 0;
     border-bottom: 1px dashed var(--color-xl-stroke);
     color: var(--color-xl-muted);
   }
   .xl-detail-value {
     min-width: 0;
     margin: 0;
-    padding: 0.5rem 0;
+    padding: calc(2 * var(--safir-space)) 0;
     border-bottom: 1px dashed var(--color-xl-stroke);
     font-weight: 500;
     color: var(--color-xl-navy);
@@ -431,9 +458,6 @@
   /* A phone, under 640 px: the header's first button, and the rest folded
      into one menu behind a button, each 44 px high (WCAG 2.5.8 and rule 15). */
   @media (max-width: 639.98px) {
-    .xl-header-actions .xl-button {
-      min-height: 2.75rem;
-    }
     /* With a menu, the buttons take a line of their own under the title: the
        first one as wide as is left, its words wrapping in a long language,
        and the menu's button beside it. */
@@ -448,8 +472,6 @@
     }
     .xl-header-more {
       flex: none;
-    }
-    .xl-header-more {
       display: inline-flex;
     }
     .xl-header-rest {
@@ -457,17 +479,17 @@
     }
     .xl-header-rest[data-open="true"] {
       position: absolute;
-      top: calc(100% + 0.25rem);
-      right: 0;
+      top: calc(100% + var(--safir-space));
+      inset-inline-end: 0;
       z-index: var(--xl-z-overlay);
       display: flex;
       flex-direction: column;
       align-items: stretch;
-      gap: 0.25rem;
+      gap: var(--safir-space);
       min-width: 100%;
       width: max-content;
-      max-width: calc(100vw - 2rem);
-      padding: 0.375rem;
+      max-width: calc(100vw - 8 * var(--safir-space));
+      padding: calc(1.5 * var(--safir-space));
       border: 1px solid var(--color-xl-stroke);
       border-radius: 0.75rem;
       background: var(--color-xl-overlay);
