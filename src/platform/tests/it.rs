@@ -83,6 +83,7 @@ mod report_requests;
 mod report_runs;
 mod reset;
 mod roleless_user;
+mod rollback_rehearsal;
 mod schema_versions;
 mod second_step;
 mod series;

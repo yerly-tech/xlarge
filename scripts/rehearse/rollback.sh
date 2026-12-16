@@ -11,8 +11,9 @@
 #      row, by id and content;
 #   4. N-1 started on the same database: it boots, the owners sign in, and the
 #      main screens N opened answer; stopped, and compared with step 3 - every
-#      row and every guard (events, ASSERTs, unique indexes, functions) of N
-#      still in place;
+#      row, every schema version and every guard (events, ASSERTs, unique
+#      indexes, functions) of N still in place, and no row changed or added
+#      beyond what a server writes by running (a sign-in, its jobs);
 #   5. N started again after it: it boots, serves the same screens, and the
 #      database carries N's definitions again and every row N-1 left.
 #
@@ -83,14 +84,19 @@ snapshot() {
 }
 
 # compare <before> <after> <what is being said>: prints the difference, and a
-# finding for each database whose guards or rows did not survive.
+# finding for each database whose guards, schema versions or rows did not
+# survive, or whose rows changed in more than a server writes by running.
 compare() {
   local database
   for database in platform $(printf 't_%s ' $WORKSPACES); do
     echo "$database:"
-    python3 "$ROOT/scripts/rehearse/rollback-snapshot.py" compare "$WORK/$1.$database" "$WORK/$2.$database" |
-      tee "$WORK/$2.$database.compare" | cut -c1-240 | head -60
-    [ "${PIPESTATUS[0]}" = 0 ] || finding "$3, in $database: $(grep -cE '^  (GUARD|ROWS GONE)' "$WORK/$2.$database.compare") guards or tables of rows lost (the list above; the whole in $2.$database.compare)"
+    # Into a file first: a long difference cut short by `head` would stop
+    # the comparison itself, and its status would say so, not the data.
+    python3 "$ROOT/scripts/rehearse/rollback-snapshot.py" compare "$WORK/$1.$database" "$WORK/$2.$database" \
+      >"$WORK/$2.$database.compare" 2>&1
+    local status=$?
+    cut -c1-240 "$WORK/$2.$database.compare" | head -60
+    [ "$status" = 0 ] || finding "$3, in $database: $(grep -cE '^  (GUARD|VERSION|ROWS GONE|ROW CHANGED|ROW ADDED)' "$WORK/$2.$database.compare") guards, schema versions or rows lost or changed (the list above; the whole in $2.$database.compare)"
   done
 }
 

@@ -16,11 +16,24 @@ Written for `just rehearse rollback`, which compares what the newer build left
 with what the older one leaves after it. It needs nothing but Python's own
 library, like `index-check.py` beside it.
 
-`compare` prints what the second snapshot lost or changed of the first: a
-guard (an event, a field with an ASSERT, a unique index, a function, a table's
-permissions) gone or changed, a row gone, then what merely changed or was
-added. It exits 1 when a guard or a row of the first is not in the second as
-it was, and 0 otherwise.
+And `<out prefix>.cells`: `table<TAB>id<TAB>field<TAB>hash of the value`, so
+a changed row says which of its fields changed.
+
+`compare` prints what the second snapshot lost or changed of the first, and
+exits 1 when any of these is so:
+
+- a guard (an event, a field with an ASSERT, a unique index, a function, a
+  table's permissions) is gone or changed;
+- a module's `_schema_version` row is gone, added, or carries another version
+  or fingerprint: an older build that downgrades a version has rewritten what
+  the newer one's schema says it is;
+- a row is gone;
+- a row changed in anything but the fields a server writes by running
+  (`MAY_CHANGE` below), or a row was added to a table a server does not add to
+  by being used (`MAY_GROW`). An invoice whose amount changed, or a copy of it
+  under another id, is a data change and fails.
+
+What only changed or was added in the definitions is printed and passes.
 """
 
 import base64, collections, hashlib, json, sys, urllib.request
@@ -43,35 +56,94 @@ def guard(kind, definition):
     return False
 
 
+# What a server changes in rows it already has, by running and nothing else:
+# a sign-in counts its tries (src/platform/src/identity/opening.rs), a job is
+# taken and put down with its next run (src/platform/src/jobs.rs), a session is
+# used, the health check beats. Any other field of these tables, a password
+# say, is a data change like an invoice's amount.
+MAY_CHANGE = {
+    "app_user": {"failed_attempts", "locked_until", "trying", "trying_at"},
+    "job": {"next_run_at", "next_run_ns", "last_run_at", "last_error", "runs",
+            "failures", "locked_by", "locked_until"},
+    "session": {"last_used_at"},
+    "health_scratch": {"beat"},
+}
+# The tables a server adds rows to by being used: who signed in, and the
+# record of what they did. A row added anywhere else is a data change.
+MAY_GROW = {"audit", "session"}
+# How many rows of one table a failure lists before it only counts.
+LISTED = 12
+
+
+def cells(path):
+    found = collections.defaultdict(dict)
+    for table, row, field, hashed in read(path):
+        found[(table, row)][field] = hashed
+    return found
+
+
 def compare(before, after):
     broken = False
     was = {(k, t, n): d for k, t, n, d in read(before + ".rules")}
     now = {(k, t, n): d for k, t, n, d in read(after + ".rules")}
-    gone_guards, changed_guards, other = [], [], []
+    gone_guards, changed_guards, versions, other = [], [], [], []
     for key, definition in sorted(was.items()):
         kind, table, name = key
         label = f"{kind} {table + '.' if table and kind != 'table' else ''}{name}"
-        if key not in now:
+        if kind == "version":
+            if key not in now:
+                versions.append(f"gone: {name} {definition}")
+            elif now[key] != definition:
+                versions.append(f"changed: {name} was {definition}, now {now[key]}")
+        elif key not in now:
             (gone_guards if guard(kind, definition) else other).append(f"gone: {label}")
         elif now[key] != definition:
             line = f"changed: {label}\n      was: {definition[:400]}\n      now: {now[key][:400]}"
             (changed_guards if guard(kind, definition) else other).append(line)
     for key in sorted(set(now) - set(was)):
         kind, table, name = key
-        other.append(f"added: {kind} {table + '.' if table and kind != 'table' else ''}{name}")
+        if kind == "version":
+            versions.append(f"added: {name} {now[key]}")
+        else:
+            other.append(f"added: {kind} {table + '.' if table and kind != 'table' else ''}{name}")
     for line in gone_guards + changed_guards:
         print(f"  GUARD {line}")
+        broken = True
+    for line in versions:
+        print(f"  VERSION {line}")
         broken = True
     for line in other:
         print(f"  {line}")
 
     rows_was = {(t, i): h for t, i, h in read(before + ".rows")}
     rows_now = {(t, i): h for t, i, h in read(after + ".rows")}
+    cells_was, cells_now = cells(before + ".cells"), cells(after + ".cells")
     lost = collections.Counter(t for t, i in rows_was if (t, i) not in rows_now)
-    changed = collections.Counter(t for (t, i), h in rows_was.items() if rows_now.get((t, i), h) != h)
-    added = collections.Counter(t for t, i in rows_now if (t, i) not in rows_was)
+    changed, added = collections.Counter(), collections.Counter()
+    wrong = collections.defaultdict(list)
+    for (table, row), hashed in sorted(rows_was.items()):
+        if rows_now.get((table, row), hashed) == hashed:
+            continue
+        changed[table] += 1
+        was_row, now_row = cells_was.get((table, row), {}), cells_now.get((table, row), {})
+        fields = sorted(f for f in set(was_row) | set(now_row) if was_row.get(f) != now_row.get(f))
+        # A row whose fields cannot be told apart is not known to have changed
+        # only where a server writes.
+        unexpected = [f for f in fields if f not in MAY_CHANGE.get(table, set())] if fields else ["?"]
+        if unexpected:
+            wrong[table].append(f"ROW CHANGED: {row}: {', '.join(unexpected)}")
+    for table, row in sorted(set(rows_now) - set(rows_was)):
+        added[table] += 1
+        if table not in MAY_GROW:
+            wrong[table].append(f"ROW ADDED: {row}")
     for table, count in sorted(lost.items()):
         print(f"  ROWS GONE: {table}: {count} of {sum(1 for t, _ in rows_was if t == table)}")
+        broken = True
+    for table, lines in sorted(wrong.items()):
+        for line in lines[:LISTED]:
+            print(f"  {line}")
+        if len(lines) > LISTED:
+            print(f"  ... and {len(lines) - LISTED} more in {table}")
         broken = True
     for table, count in sorted(changed.items()):
         print(f"  rows changed: {table}: {count}")
@@ -79,7 +151,9 @@ def compare(before, after):
         print(f"  rows added: {table}: {count}")
     print(f"  {len(was)} definitions and {len(rows_was)} rows before; "
           f"{len(gone_guards) + len(changed_guards)} guards gone or changed, "
-          f"{sum(lost.values())} rows gone, {sum(changed.values())} changed, {sum(added.values())} added")
+          f"{len(versions)} schema versions gone, added or changed, "
+          f"{sum(lost.values())} rows gone, {sum(changed.values())} changed, {sum(added.values())} added, "
+          f"{sum(len(lines) for lines in wrong.values())} of those not what a server does by running")
     raise SystemExit(1 if broken else 0)
 
 
@@ -125,9 +199,14 @@ with open(out + ".rules", "w") as f:
     for line in sorted(rules):
         f.write("\t".join(line) + "\n")
 
-with open(out + ".rows", "w") as f:
+def hashed(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+with open(out + ".rows", "w") as whole, open(out + ".cells", "w") as each:
     for table in tables:
         rows = sql(f"SELECT * FROM `{table}` WITH NOINDEX;")[0]
         for row in rows:
-            body = json.dumps(row, sort_keys=True, default=str)
-            f.write(f"{table}\t{row.get('id')}\t{hashlib.sha256(body.encode()).hexdigest()[:16]}\n")
+            whole.write(f"{table}\t{row.get('id')}\t{hashed(row)}\n")
+            for field, value in sorted(row.items()):
+                each.write(f"{table}\t{row.get('id')}\t{field}\t{hashed(value)}\n")
