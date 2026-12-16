@@ -354,6 +354,10 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
     let courses = courses().await;
     let site = &courses.site;
     let platform = site.db.platform().await.expect("the platform");
+    let code = outside::request_code(&site.ctx, "new@example.com", None)
+        .await
+        .expect("a code")
+        .expect("a code to mail");
     xlarge_platform::entitlement::mark_read_only(&platform, "acme", &["trainings".to_string()])
         .await
         .expect("read-only");
@@ -405,16 +409,28 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains(&not_now), "{body}");
 
+    let (secret, body) = site
+        .sends(&[("email", "new@example.com"), ("one_time_code", &code.code)])
+        .await;
+    assert_eq!(secret, None, "{body}");
+    assert!(body.contains(&not_now), "{body}");
+
     for table in [
         "course_payment",
         "course_progress",
         "course_attempt",
         "course_certificate",
-        "course_learner_code",
         "payment_transaction",
     ] {
         assert_eq!(site.rows(table).await, 0, "{table}");
     }
+    assert_eq!(site.rows("course_learner_code").await, 1, "code kept");
+    assert_eq!(site.rows("course_learner").await, 1, "a new learner");
+    assert_eq!(
+        site.rows("course_learner_session").await,
+        1,
+        "a new session"
+    );
     let (status, _, body) = send(&site.app, "GET", HOST, "/learn/fire-1", "en").await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Fire safety"), "{body}");
