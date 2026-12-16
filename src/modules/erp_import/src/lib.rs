@@ -34,6 +34,11 @@ use xlarge_platform::error::Result;
 use xlarge_platform::manifest::ModuleManifest;
 use xlarge_platform::{db::Handle, schema};
 
+/// The key this module had in earlier builds, the one place it is written.
+/// A workspace brought up by this build has its tables, its marks and its
+/// grants moved from it to this module's key (`rename`).
+pub const EARLIER_KEY: &str = "odoo";
+
 /// This module's declaration, parsed from the file next to the code.
 pub fn manifest() -> Result<ModuleManifest> {
     ModuleManifest::parse(include_str!("../module.toml"))

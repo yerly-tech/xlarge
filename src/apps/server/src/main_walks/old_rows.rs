@@ -310,6 +310,172 @@ async fn a_bce99de_workspace() -> Result<(Db, xlarge_platform::db::Handle)> {
     Ok((db, handle))
 }
 
+/// The import module was renamed. A bce99de workspace held it under its
+/// earlier key: its tables, its seed note and schema version, a person's
+/// grant, and the platform's grant and app day. After this build's boot every
+/// one of them is under the new key, the rows keep their ids, and the earlier
+/// tables are gone (`REMOVE TABLE`, not only emptied).
+#[tokio::test]
+async fn a_bce99de_workspace_keeps_its_import_under_the_new_key() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace().await?;
+    let earlier = xlarge_module_erp_import::EARLIER_KEY;
+    let manifest = xlarge_module_erp_import::manifest()?;
+    let now = manifest.key.as_str();
+    assert!(
+        sections().iter().any(|(key, _, _)| *key == earlier),
+        "the fixture holds the module under its earlier key"
+    );
+
+    // What that build wrote. The fixture has only the definitions; the schema
+    // version under the earlier key is the loader's.
+    xlarge_platform::seed::once(&handle, earlier, || async { Ok(0) }).await?;
+    handle
+        .conn()
+        .query(
+            "CREATE type::record($link, 'kept') CONTENT {
+                 kind: 'partner', external_id: 'res_partner_1',
+                 record_id: 'partner:kept', fingerprint: 'f'
+             };
+             CREATE app_user:clerk CONTENT {
+                 email: 'clerk@example.com', name: 'Clerk', role: 'staff',
+                 state: 'active', added: [$grant]
+             };",
+        )
+        .bind(("link", format!("{earlier}_link")))
+        .bind(("grant", format!("{earlier}.load")))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    xlarge_platform::entitlement::grant(&db, "acme", earlier, None, None).await?;
+    db.platform()
+        .await?
+        .conn()
+        .query("CREATE workspace_app SET tenant = 'acme', app = $app, since = '2026-11-01'")
+        .bind(("app", earlier.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let versions = |handle: &xlarge_platform::db::Handle| {
+        let handle = handle.clone();
+        async move {
+            let rows: Vec<serde_json::Value> = handle
+                .conn()
+                .query("SELECT record::id(id) AS key, version FROM _schema_version")
+                .await
+                .map_err(AppError::from)?
+                .take(0)
+                .map_err(AppError::from)?;
+            Ok::<_, AppError>(rows)
+        }
+    };
+    assert!(
+        versions(&handle)
+            .await?
+            .iter()
+            .any(|row| row["key"] == earlier),
+        "the loader wrote the earlier key's schema version"
+    );
+
+    // The boot, and what it reads from the platform afterwards. No grant of the
+    // community modules: a boot alone must find the module.
+    crate::admin::bring_up_to_date(&handle).await?;
+    crate::workspace::arrivals(&db, &handle, "acme").await?;
+
+    let info: Option<serde_json::Value> = handle
+        .conn()
+        .query("INFO FOR DB")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let tables: Vec<String> = info
+        .as_ref()
+        .and_then(|db| db["tables"].as_object())
+        .map(|tables| tables.keys().cloned().collect())
+        .unwrap_or_default();
+    let left: Vec<&String> = tables
+        .iter()
+        .filter(|table| table.starts_with(&format!("{earlier}_")))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "the earlier tables are still defined: {left:?}"
+    );
+    assert!(
+        tables.iter().any(|table| *table == format!("{now}_link")),
+        "the link table is not under the new key: {tables:?}"
+    );
+
+    let link: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE external_id FROM type::record($link, 'kept')")
+        .bind(("link", format!("{now}_link")))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(link, ["res_partner_1"], "the link row keeps its id");
+
+    let versions = versions(&handle).await?;
+    let version_of = |key: &str| {
+        versions
+            .iter()
+            .find(|row| row["key"] == key)
+            .map(|row| row["version"].clone())
+    };
+    assert_eq!(
+        version_of(now),
+        Some(serde_json::json!(manifest.schema_version)),
+        "{versions:?}"
+    );
+    assert_eq!(version_of(earlier), None, "{versions:?}");
+    assert_eq!(
+        version_of(&format!("{earlier}__extends")),
+        None,
+        "{versions:?}"
+    );
+
+    let sown: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM _seeded")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert!(sown.iter().any(|key| key == now), "{sown:?}");
+    assert!(!sown.iter().any(|key| key == earlier), "{sown:?}");
+
+    let added: Vec<Option<Vec<String>>> = handle
+        .conn()
+        .query("SELECT VALUE added FROM app_user:clerk")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(added, [Some(vec![format!("{now}.load")])]);
+
+    let granted: Vec<String> = xlarge_platform::entitlement::list(&db, "acme")
+        .await?
+        .into_iter()
+        .map(|row| row.module)
+        .collect();
+    assert!(granted.iter().any(|key| key == now), "{granted:?}");
+    assert!(!granted.iter().any(|key| key == earlier), "{granted:?}");
+    let apps: Vec<String> = db
+        .platform()
+        .await?
+        .conn()
+        .query("SELECT VALUE app FROM workspace_app WHERE tenant = 'acme'")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert_eq!(apps, [now]);
+    Ok(())
+}
+
 /// What the old database defines: each table, and the fields `INFO FOR TABLE`
 /// shows for it with their definitions, a nested name written `list.*.name`.
 async fn defined(
