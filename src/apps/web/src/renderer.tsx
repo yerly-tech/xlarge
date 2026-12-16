@@ -621,7 +621,7 @@ export function Page(props: { root: Component; ctx: RenderContext }): JSX.Elemen
         </div>
       }
     >
-      <div class="flex flex-col gap-5">
+      <div class="flex flex-col gap-(--safir-gap)">
         <Show when={betaNotice()}>
           <Toast tone="warning">{props.ctx.t("module.stage.beta_notice")}</Toast>
         </Show>
@@ -872,7 +872,7 @@ function Block(props: Props): JSX.Element {
         );
       case "Detail":
         return (
-          <section class="xl-card px-5 py-1.5">
+          <section class="xl-card px-(--safir-inset) py-1.5">
             <Render component={props.component} ctx={props.ctx} />
           </section>
         );
@@ -880,7 +880,7 @@ function Block(props: Props): JSX.Element {
         // `Render` rings the form a guide names. A dialog form is its button.
         if (p().dialog === true) return <Render component={props.component} ctx={props.ctx} />;
         return (
-          <section class="xl-card p-5">
+          <section class="xl-card p-(--safir-inset)">
             <Show when={p().title}>
               <h2 class="mb-4 text-[15px] font-semibold">{props.ctx.t(String(p().title))}</h2>
             </Show>
@@ -889,7 +889,7 @@ function Block(props: Props): JSX.Element {
         );
       case "Wizard":
         return (
-          <section class="xl-card p-5">
+          <section class="xl-card p-(--safir-inset)">
             <Render component={props.component} ctx={props.ctx} />
           </section>
         );

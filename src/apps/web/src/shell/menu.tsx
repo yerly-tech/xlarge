@@ -403,7 +403,7 @@ export function Sidebar(props: {
     <>
       {/* From 1024 px: the rail, and the panel beside it or over the page. */}
       <aside class="relative z-30 hidden h-full min-h-0 shrink-0 lg:flex">
-        <div ref={(element) => (rail = element)} class="flex w-14 shrink-0 flex-col items-center bg-xl-rail pt-3 pb-3">
+        <div ref={(element) => (rail = element)} class="flex w-(--safir-side-folded) shrink-0 flex-col items-center bg-xl-rail pt-3 pb-3">
           <span title={props.here.workspace.name} class="shrink-0">
             <Show
               when={logo()}
@@ -436,7 +436,7 @@ export function Sidebar(props: {
                   aria-controls="xl-menu-panel"
                   aria-pressed={panelOpen() && place().key === shown() ? "true" : "false"}
                   aria-current={currentGroup() === place().key ? "true" : undefined}
-                  class={`relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-xl-rail-text ${
+                  class={`relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg ${
                     panelOpen() && place().key === shown() ? "bg-xl-rail-active" : "hover:bg-xl-rail-active"
                   }`}
                   onClick={() => choosePlace(place().key)}
@@ -454,7 +454,7 @@ export function Sidebar(props: {
           <Show when={panelFolded()}>
             <button
               type="button"
-              class="mt-2 hidden size-11 shrink-0 cursor-pointer place-items-center rounded-lg xl:grid text-xl-rail-muted hover:bg-xl-rail-active hover:text-xl-rail-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-xl-rail-text"
+              class="mt-2 hidden size-11 shrink-0 cursor-pointer place-items-center rounded-lg xl:grid text-xl-rail-muted hover:bg-xl-rail-active hover:text-xl-rail-text"
               aria-label={t("shell.menu_unfold")}
               title={t("shell.menu_unfold")}
               onClick={() => togglePanel()}
@@ -467,11 +467,11 @@ export function Sidebar(props: {
           ref={(element) => (panel = element)}
           id="xl-menu-panel"
           onKeyDown={panelKeys}
-          class={`w-60 shrink-0 flex-col border-e border-xl-stroke bg-xl-card ${
-            floating() ? "absolute inset-y-0 start-14 z-40 flex shadow-sm" : panelFolded() ? "hidden" : "hidden xl:flex"
+          class={`w-(--safir-side) shrink-0 flex-col border-e border-xl-stroke bg-xl-card ${
+            floating() ? "absolute inset-y-0 start-(--safir-side-folded) z-40 flex shadow-sm" : panelFolded() ? "hidden" : "hidden xl:flex"
           }`}
         >
-          <div class="flex h-16 shrink-0 items-center gap-2 border-b border-xl-stroke pe-2 ps-4">
+          <div class="flex h-(--safir-bar) shrink-0 items-center gap-2 border-b border-xl-stroke pe-2 ps-4">
             <p class="min-w-0 flex-1 truncate text-sm font-bold text-xl-navy" title={props.here.workspace.name}>
               {props.here.workspace.name}
             </p>
@@ -489,12 +489,12 @@ export function Sidebar(props: {
             </button>
           </div>
           <div class="shrink-0 px-3 pt-3 pb-1">
-            <label class="flex h-9 items-center gap-2 rounded-lg border border-xl-stroke bg-xl-field px-2.5 focus-within:border-xl-blue focus-within:ring-2 focus-within:ring-xl-blue">
+            <label class="xl-menu-search flex h-xl-control items-center gap-2 rounded-(--safir-control-radius) border border-xl-edge bg-xl-field px-2.5">
               <Icon name="search" class="size-4 shrink-0 text-xl-muted" />
               <input
                 ref={(element) => (search = element)}
                 type="search"
-                class="min-w-0 flex-1 bg-transparent text-sm text-xl-navy outline-none placeholder:text-xl-muted"
+                class="h-xl-control min-w-0 flex-1 bg-transparent text-sm text-xl-navy placeholder:text-xl-muted"
                 placeholder={t("shell.menu_search")}
                 aria-label={t("shell.menu_search")}
                 onInput={(event) => setQuery(event.currentTarget.value)}
@@ -751,10 +751,10 @@ function MenuEntry(props: {
       </Show>
       <button
         type="button"
-        class={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-2 pe-8 ps-2.5 text-start text-[13.5px] ${
+        class={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-(--safir-control-radius) py-2 pe-8 ps-2.5 text-start text-xl-14 ${
           props.current
             ? `${entryAccent().tint} ${entryAccent().text} font-semibold`
-            : "text-xl-navy hover:bg-xl-field"
+            : "text-xl-text hover:bg-xl-hover"
         }`}
         aria-current={props.current ? "page" : undefined}
         data-tour={bareScreen(props.entry.screen)}

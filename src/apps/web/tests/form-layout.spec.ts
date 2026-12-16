@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, pickLanguage, signIn, unique } from "./session";
+import { labels, openEntry, pickLanguage, press, signIn, unique } from "./session";
 
 // A form, its fields and its dialog (spec 213, phase 2, lane 2B): two columns
 // from 1024 px with the buttons in view, one column on a phone with the
@@ -144,7 +144,7 @@ for (const [width, height] of [
     await openEntry(page, text("partners.nav.partners"));
     await page.getByRole("cell", { name: what }).first().click();
     await expect(page.getByRole("heading", { level: 1, name: what })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: text("erasure.action.ask") }).click();
+    await press(page.getByRole("button", { name: text("erasure.action.ask"), exact: true }));
     const dialog = page.getByRole("dialog", { name: text("erasure.action.ask") });
     await expect(dialog).toBeVisible();
     const box = await dialog.boundingBox();

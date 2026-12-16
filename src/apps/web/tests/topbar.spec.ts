@@ -80,7 +80,8 @@ test("compact draws a list row at 32 px and a control at 30 px, kept after a rel
   const name = await partnersList(page, text, token);
   const comfortable = await sizes(page, name);
   expect(comfortable.row).toBeGreaterThan(32);
-  expect(comfortable.button).toBe(36);
+  expect(comfortable.button).toBe(40);
+  expect(comfortable.input).toBe(40);
 
   const panel = await openSettings(page, text("shell.settings"));
   const compact = panel.getByRole("button", { name: text("shell.density.compact"), exact: true });
@@ -113,10 +114,38 @@ test("compact draws a list row at 32 px and a control at 30 px, kept after a rel
   // A phone is drawn comfortable whatever was chosen: a finger's targets do
   // not shrink.
   await page.setViewportSize({ width: 390, height: 844 });
-  const icon = await page.locator("header .xl-icon-button").locator("visible=true").first().boundingBox();
-  expect(Math.round(icon?.height ?? 0)).toBe(36);
-  const button = await page.locator("main .xl-button").locator("visible=true").first().boundingBox();
-  expect(Math.round(button?.height ?? 0)).toBeGreaterThanOrEqual(36);
+  for (const control of ["header .xl-icon-button", "main .xl-button", "main .xl-list-search input", "main .xl-list-tool"]) {
+    const box = await page.locator(control).locator("visible=true").first().boundingBox();
+    expect(box?.height ?? 0, control).toBeGreaterThanOrEqual(44);
+    expect(box?.width ?? 0, control).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test.describe("touch with a saved compact preference", () => {
+  test.use({ hasTouch: true });
+
+  test("a wide tablet and a narrow RTL form keep touch targets", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.addInitScript(() => localStorage.setItem("xlarge.density", "compact"));
+    await signIn(page);
+    await expect(page.locator("html")).toHaveClass(/compact/);
+    const text = await labels(page);
+    await openEntry(page, text("partners.nav.partners"));
+    const create = page.getByRole("button", { name: text("partners.action.create"), exact: true });
+    await expect(create).toBeVisible();
+    expect((await create.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await create.tap();
+    const name = page.getByLabel(text("partners.field.name"));
+    await expect(name).toBeVisible();
+    await page.evaluate(() => { document.documentElement.dir = "rtl"; });
+    await page.setViewportSize({ width: 360, height: 800 });
+    for (const target of [name, page.getByRole("button", { name: text("action.save"), exact: true })]) {
+      const box = await target.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.locator("main").evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(0);
+  });
 });
 
 test("on a phone the trail is the screen's name, and a cut crumb has its whole name on hover", async ({

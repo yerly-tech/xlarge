@@ -12,7 +12,7 @@
     align-items: center;
     gap: 0.375rem;
     padding: 0.125rem 0.625rem;
-    border-radius: 9999px;
+    border-radius: var(--safir-control-radius);
     font-size: var(--text-xl-12);
     font-weight: 600;
     line-height: 1.25rem;
@@ -26,6 +26,27 @@
     border-radius: 9999px;
     background: currentColor;
   }
+  .xl-badge.xl-tone-neutral {
+    background: var(--color-xl-badge-neutral-tint);
+    color: var(--color-xl-badge-neutral);
+  }
+  .xl-badge.xl-tone-info {
+    background: var(--color-xl-badge-info-tint);
+    color: var(--color-xl-badge-info);
+  }
+  .xl-badge.xl-tone-success {
+    background: var(--color-xl-badge-success-tint);
+    color: var(--color-xl-badge-success);
+  }
+  .xl-badge.xl-tone-warning {
+    background: var(--color-xl-badge-warning-tint);
+    color: var(--color-xl-badge-warning);
+  }
+  .xl-badge.xl-tone-danger {
+    background: var(--color-xl-badge-danger-tint);
+    color: var(--color-xl-badge-danger);
+  }
+
   .xl-tone-neutral {
     background: var(--color-xl-field);
     color: var(--color-xl-muted);
@@ -198,8 +219,8 @@
      number, then the state, the line under it. */
   .xl-page-heading {
     display: contents;
-    font-size: var(--text-xl-24);
-    line-height: var(--text-xl-24--line-height);
+    font-size: var(--safir-headline);
+    line-height: var(--text-xl-30--line-height);
     font-weight: 700;
     letter-spacing: -0.025em;
     color: var(--color-xl-navy);
@@ -221,8 +242,13 @@
   }
   .xl-page-state {
     display: inline-flex;
+    min-width: 0;
     order: 2;
     letter-spacing: normal;
+  }
+  .xl-page-state .xl-badge {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .xl-header-actions {
     position: relative;
@@ -271,7 +297,7 @@
     position: absolute;
     top: 1.75rem;
     bottom: 0;
-    left: calc(0.875rem - 1px);
+    inset-inline-start: calc(0.875rem - 1px);
     width: 2px;
     background: var(--color-xl-stroke);
   }
@@ -336,6 +362,7 @@
     gap: 0.5rem;
   }
   .xl-step .xl-badge {
+    overflow-wrap: anywhere;
     white-space: normal;
   }
   @container (min-width: 48rem) {
@@ -345,14 +372,14 @@
     .xl-step {
       flex: 1 1 0;
       flex-direction: column;
-      padding-right: 0.75rem;
+      padding-inline-end: 0.75rem;
       padding-bottom: 0;
     }
     .xl-step::before {
       top: calc(0.875rem - 1px);
-      right: 0;
+      inset-inline-end: 0;
       bottom: auto;
-      left: 2.25rem;
+      inset-inline-start: 2.25rem;
       width: auto;
       height: 2px;
     }
@@ -431,9 +458,6 @@
   /* A phone, under 640 px: the header's first button, and the rest folded
      into one menu behind a button, each 44 px high (WCAG 2.5.8 and rule 15). */
   @media (max-width: 639.98px) {
-    .xl-header-actions .xl-button {
-      min-height: 2.75rem;
-    }
     /* With a menu, the buttons take a line of their own under the title: the
        first one as wide as is left, its words wrapping in a long language,
        and the menu's button beside it. */
@@ -458,7 +482,7 @@
     .xl-header-rest[data-open="true"] {
       position: absolute;
       top: calc(100% + 0.25rem);
-      right: 0;
+      inset-inline-end: 0;
       z-index: var(--xl-z-overlay);
       display: flex;
       flex-direction: column;

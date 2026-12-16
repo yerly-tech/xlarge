@@ -22,12 +22,20 @@ Two things had to stay true while the look changed:
 
 ## Decision
 
-**Colours are tokens, in one file.** The previous panel's palette, with its
-values unchanged, lives in `src/apps/web/src/index.css` as `--color-xl-*`,
-redefined for dark mode and nowhere else. Tailwind's own palette is switched
+**Colours are tokens, in one file.** The palette lives in
+`src/apps/web/src/index.css` as `--color-xl-*`, with overrides for dark
+mode in the same file. Tailwind's own palette is switched
 off, and `just lint` refuses a palette class or a hex colour anywhere else in
 the client. Dark mode is a class on `<html>`, chosen by a switch (follow the
 computer, light, dark) and kept in the browser.
+
+The shared Safir tokens live in `design/safir/tokens.json` (version 1).
+The web shell and controls use Safir Calm. From `src/apps/web`, run
+`node safir.mjs` to check the marked CSS blocks against the shared tokens
+or `node safir.mjs --write` to refresh them. The web build uses the
+checked-in CSS. The rail has its own focus colour. Badges keep the same
+foreground and background together in either theme. Compact rows and controls
+apply above 760 px on devices without a coarse pointer.
 
 **The server says what things mean. The client says how they look.**
 
