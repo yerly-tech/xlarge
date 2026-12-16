@@ -1034,3 +1034,133 @@ async fn every_old_row_has_the_fields_this_build_gives_a_default() -> Result<()>
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
+
+/// A bce99de workspace with stock on a shelf: an owner, a product in KG, a supplier
+/// and a shelf, and a receipt of 10 written under that build's guard, which
+/// kept the shelf's row under `[product, lot, place]`. With `stray`, a row
+/// under the id this build's guard names stands beside it, as an audit found
+/// one: the ledger's 10 on it too.
+async fn a_bce99de_workspace_with_stock(stray: bool) -> Result<(Db, xlarge_platform::db::Handle)> {
+    let (db, handle) = a_bce99de_workspace().await?;
+    let mut rows = String::from(
+        "CREATE app_user:keeper CONTENT { email: 'keeper@example.com', name: 'Keeper',
+                                          role: 'owner', state: 'active' };
+         CREATE uom:kg CONTENT { code: 'KG', name: 'Kilogram', category: 'mass', factor: 1dec };
+         CREATE product:acid CONTENT { sku: 'ACID-OLD', name: 'Sulphuric acid', unit: uom:kg };
+         CREATE stock_location:supplier CONTENT { code: 'SUPPLIER', name: 'Supplier',
+                                                  kind: 'supplier' };
+         CREATE stock_location:stock CONTENT { code: 'STOCK', name: 'Stock', kind: 'internal' };
+         CREATE stock_move CONTENT { product: product:acid, location: stock_location:supplier,
+                                     qty: -10dec, reason: 'receipt', by: app_user:keeper,
+                                     moved_on: '2026-11-02' };
+         CREATE stock_move CONTENT { product: product:acid, location: stock_location:stock,
+                                     qty: 10dec, reason: 'receipt', by: app_user:keeper,
+                                     moved_on: '2026-11-02' };",
+    );
+    if stray {
+        rows.push_str(
+            "CREATE type::record('stock_on_hand',
+                                 [product:acid, NONE, NONE, stock_location:stock])
+                 CONTENT { product: product:acid, location: stock_location:stock, qty: 10dec };",
+        );
+    }
+    handle
+        .conn()
+        .query(rows)
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok((db, handle))
+}
+
+/// Every on-hand row of the acid at STOCK: its id, whether that id is the
+/// one this build's guard names for its keys, and its quantity.
+async fn acid_rows_at_stock(
+    handle: &xlarge_platform::db::Handle,
+) -> Result<Vec<(String, bool, String)>> {
+    let rows: Vec<serde_json::Value> = handle
+        .conn()
+        .query(
+            "SELECT <string> id AS id,
+                    id = type::record('stock_on_hand',
+                        IF owner = NONE THEN [product, variant, lot, location]
+                        ELSE [product, variant, lot, location, owner] END) AS named,
+                    <string> qty AS qty
+             FROM stock_on_hand
+             WHERE product = product:acid AND location = stock_location:stock",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_str().unwrap_or_default().to_string(),
+                r["named"].as_bool().unwrap_or(false),
+                r["qty"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect())
+}
+
+/// Audit AV: a shelf a bce99de workspace held stock on keeps one on-hand row
+/// after the upgrade, under the id its keys name, so the next receipt adds to
+/// it. Its row used to stay under the old id, the receipt's guard wrote a
+/// second row beside it, and `stock.levels` added both: 25 for 15.
+#[tokio::test]
+async fn an_upgraded_shelf_keeps_one_on_hand_row_and_the_next_receipt_adds_to_it() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace_with_stock(false).await?;
+    upgraded(&db, &handle).await?;
+
+    xlarge_module_stock::actions::move_stock(
+        &handle,
+        "keeper",
+        "receipt",
+        xlarge_module_stock::model::Moving {
+            sku: "ACID-OLD".into(),
+            lot: None,
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: "5".parse().expect("a number"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-12-16",
+    )
+    .await?;
+
+    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
+    assert_eq!(levels.len(), 1, "{levels:?}");
+    assert_eq!(levels[0].on_hand.to_string(), "15", "{levels:?}");
+    let rows = acid_rows_at_stock(&handle).await?;
+    assert_eq!(rows.len(), 1, "one row for the shelf: {rows:?}");
+    assert!(rows[0].1, "the row is the one its keys name: {rows:?}");
+    assert_eq!(rows[0].2, "15", "{rows:?}");
+    Ok(())
+}
+
+/// Audit AV, the audit's own path: an old row under an id its keys do not
+/// name beside the row they do name comes out of the upgrade as one row,
+/// carrying the ledger's sum, not either row's figure added to the other.
+#[tokio::test]
+async fn a_stray_on_hand_row_beside_the_named_one_is_folded_into_it() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace_with_stock(true).await?;
+    assert_eq!(
+        acid_rows_at_stock(&handle).await?.len(),
+        2,
+        "the old workspace has two"
+    );
+    upgraded(&db, &handle).await?;
+
+    let rows = acid_rows_at_stock(&handle).await?;
+    assert_eq!(rows.len(), 1, "one row for the shelf: {rows:?}");
+    assert!(rows[0].1, "the row is the one its keys name: {rows:?}");
+    assert_eq!(rows[0].2, "10", "the ledger's sum: {rows:?}");
+    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
+    assert_eq!(levels[0].on_hand.to_string(), "10", "{levels:?}");
+    Ok(())
+}
