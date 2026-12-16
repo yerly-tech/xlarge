@@ -5,9 +5,21 @@ back has to be known. `just rehearse rollback` (`scripts/rehearse/rollback.sh`)
 builds the previous build (N-1) and this checkout (N), starts N on a throwaway
 database with two workspaces in use, stops it, starts N-1 on the same
 database, and then starts N again. At each step it checks that the server
-boots, that the owners sign in and the main screens answer, and that every row
-and every guard N left is still there. Guards are events, fields with an
-`ASSERT` or `READONLY`, unique indexes, functions and table permissions.
+boots, that the owners sign in and the main screens answer, and that every row,
+every schema version and every guard N left is still there. Guards are events,
+fields with an `ASSERT` or `READONLY`, unique indexes, functions and table
+permissions.
+
+Since run C the comparison is stricter. A row changed in any field other than
+the ones a server writes by running (a sign-in's try count and the
+`updated_at` it stamps, a job's next run, a session's last use, the health
+check, the door's counters), a row added outside `audit`, `session` and the
+door's counters, and a `_schema_version` row gone, added or changed (version or
+fingerprint) each fail the rehearsal, on both legs. N started again must carry
+exactly the definitions it first left, schema versions and fingerprints
+included. Each workspace must have a menu that could be read and main screens
+of its own, and a server error on N itself fails the rehearsal apart from the
+screens that need a record to open.
 
 These are findings, written down as measured. Nothing found here is fixed in
 the same change.
@@ -27,17 +39,30 @@ the same change.
 
 | run | N-1 | N | between them | rows N left | screens | N-1 to /health | N again to /health |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A (`just rehearse rollback`) | `d48091f`, the commit before the newest schema change | `c89c869` | 9 commits; stock schema 45 to 46 | 3,072 | 210 of 210 | 3 s | 3 s |
+| A (`just rehearse rollback`) | `d48091f`, the commit before the newest schema change | `c89c869` | 9 commits; stock schema 46 to 47 | 3,072 | 210 of 210 | 3 s | 3 s |
 | B (`PREVIOUS=7170059^`) | `6772885` | `c89c869` | 39 commits; 11 schema files and manifests: accounting, invoice, payroll, purchase, stock and the platform schema | 4,173 | 239 of 239 | 3 s | 3 s |
+| C (the stricter comparison) | `d48091f` | `6cca88d` | 13 commits; stock schema 46 to 47 | 4,173 | 239 of 239 | 3 s | 3 s |
 
-Both runs passed. A run builds N-1 and N one after the other and takes 6 to 10
+Runs A and B passed. Run C failed on one finding, finding 2 below: N's own
+menu offers a screen that answers 500, which runs A and B left out of the main
+screens without failing. Everything else in run C held under the stricter
+comparison. A run builds N-1 and N one after the other and takes 6 to 10
 minutes here, almost all of it compiling.
+
+**What these runs cover, and what they do not.** Both workspaces were made by
+N, so N-1 only ever met a database N had made: these runs measure going back
+(N-1 on N's database) and starting N again after it. They do not measure the
+way forward that comes first in a real deploy: N upgrading a database that
+N-1 made and wrote to. Nor do they measure business writes by N-1 (see the
+end of finding 1). The server's real start-up path did run each time
+(`serve` brings the workspace's schema up to date at boot, in
+`src/apps/server/src/lib.rs`).
 
 ## Findings
 
-### 1. Going back kept every guard and every row (runs A and B)
+### 1. Going back kept every guard and every row (runs A, B and C)
 
-In both runs, N-1 booted on the database N had brought forward. It printed no
+In all three runs, N-1 booted on the database N had brought forward. It printed no
 warnings and no errors at boot, and it opened every main screen N had opened.
 Once N-1 was stopped, nothing was missing:
 
@@ -46,14 +71,22 @@ Once N-1 was stopped, nothing was missing:
   `ASSERT` in `acme`, and 347 events and 1,286 such fields in `works`. N-1 did
   not apply its own older text over any module whose stored version was newer
   than its own.
-- **Schema versions:** no `_schema_version` row was changed.
+- **Schema versions:** no `_schema_version` row was changed, in version or
+  fingerprint.
 - **Rows:** none gone. What N-1 changed is what a server does when someone
   signs in and its jobs run, in each workspace: one `app_user` (the sign-in),
   six `job` rows (rescheduled), and new `audit` and `session` rows. In the
-  platform database, one `health_scratch` row changed.
+  platform database, one `health_scratch` row changed. Run C checked this
+  field by field: in each workspace one `app_user` changed in `trying`,
+  `trying_at` and `updated_at` only (`updated_at` is `VALUE time::now()`), and
+  no business row was changed or added. In a second try of run C the clock
+  crossed one of the door's quarter-hour windows and N-1 added a `door_count`
+  row; the comparison counts the door's counters as the door's own.
 
 N, started again, opened the same screens. Each database carried exactly the
-definitions N had left the first time. Every row N-1 left was still there.
+definitions N had left the first time; in run C the schema versions and
+fingerprints were compared too, and were the same. Every row N-1 left was
+still there.
 
 **Not measured by these two runs.** Every schema change in both ranges raised
 its module's version. A change that edits a module's file without raising its
@@ -65,22 +98,25 @@ rehearse it, run with `PREVIOUS` set to a build from before such a change.
 
 **Also not measured:** writes. N-1 only read, signed in and ran its jobs. A
 write by N-1 that one of N's newer guards refuses (in run A, the stock move
-value against its quantity's sign, stock schema 46) is the next question for
+value against its quantity's sign, stock schema 47) is the next question for
 this rehearsal. The answer decides whether a rolled-back server can be used,
 or only read.
 
-### 2. N's own menu offers a screen that fails: `crm.deals` on the general demo (run B)
+### 2. N's own menu offers a screen that fails: `crm.deals` on the general demo (runs B and C)
 
 On `acme`, made with `admin demo-workspace --kind general`, `screen:crm.deals`
 answered `500 db.unexpected`. The server log says
 `unmapped database error kind="NotFound"`. This happened on N before any
-rollback, so the rehearsal left the screen out of its main screens. A fresh
+rollback. In run B the rehearsal left the screen out of its main screens and
+passed; since run C a server error on N is a finding, and it fails the
+rehearsal until the screen is fixed. A fresh
 general demo workspace served by `c89c869` alone fails the same way three
 times in a row. The menu offers a screen that cannot open.
 
 Run A's menus held 210 screens and run B's 240. The general demo did not sow
 the same workspace twice (1,263 rows in `acme` in run A, 2,364 in run B), and
-`crm.deals` was in run B's menu only. Why the demo differs from run to run was
+`crm.deals` was in run B's menu only. Run C's general demo was run B's size
+again (2,364 rows in `acme`), and `crm.deals` failed again. Why the demo differs from run to run was
 not looked into.
 
 ### 3. A debug server overflows a worker's stack answering `shell.describe` (Linux)
@@ -97,6 +133,12 @@ stack AGENTS.md gives the debug walks. A release build was not tried.
   rehearsal's build prints `justfile does not contain recipe '_build-wait'`.
   The build then runs without waiting its turn. `rollback` hides that message
   for its own N-1 build.
+- N-1 and N are built into the same target folder. Cargo names a workspace's
+  own crates by their path inside the workspace, so the two checkouts' crates
+  share one fingerprint, and whether N is rebuilt after N-1 depends on the
+  files' times. On a fresh clone the first try of run C stopped at `N-1 and N
+  built the same binary`. Run C was then made with N-1 built into a target
+  folder of its own; that change is not part of this rehearsal yet.
 - `laboratory` is no longer a kind `admin demo-workspace` knows. It answers
   `tenant.no_such_vertical`, and lists `manufacturing, retail, cafe,
   restaurant, grocery, pharmacy, hairdresser, wholesale, services,
