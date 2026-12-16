@@ -1190,3 +1190,118 @@ async fn a_stray_on_hand_row_beside_the_named_one_is_folded_into_it() -> Result<
     assert_eq!(levels[0].on_hand.to_string(), "10", "{levels:?}");
     Ok(())
 }
+
+/// A restored takeout of an old workspace runs the place floor in the upgrade
+/// path and ends where an in-place upgrade does: one row for each old place,
+/// the same flags.
+#[tokio::test]
+async fn a_restored_old_workspace_runs_the_place_floor_and_ends_the_same() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace().await?;
+    let store = Store::in_memory();
+
+    // Places a bce99de workspace could hold from before the floor: a customer and
+    // a production place below the floor, a shelf that issues to work, and a
+    // supplier that does not.
+    handle
+        .conn()
+        .query(
+            "REMOVE EVENT stock_location_of_these_kinds_issues_to_work ON TABLE stock_location;
+             CREATE stock_location:customer SET code = 'CUSTOMER', name = 'Customers',
+                 kind = 'customer', issues_to_work = false;
+             CREATE stock_location:production SET code = 'PRODUCTION', name = 'Production',
+                 kind = 'production', issues_to_work = false;
+             CREATE stock_location:stock SET code = 'STOCK', name = 'Stock',
+                 kind = 'internal', issues_to_work = true;
+             CREATE stock_location:supplier SET code = 'SUPPLIER', name = 'Suppliers',
+                 kind = 'supplier';",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    let old_takeout = tenant::export(&db, &store, "acme").await?;
+    upgraded(&db, &handle).await?;
+
+    let read = async |handle: &xlarge_platform::db::Handle| -> Result<Vec<serde_json::Value>> {
+        handle
+            .conn()
+            .query(
+                "SELECT code, issues_to_work, version, usage,
+                     IF warehouse != NONE THEN record::id(warehouse) END AS warehouse
+                 FROM stock_location
+                 WHERE code IN ['CUSTOMER', 'PRODUCTION', 'STOCK', 'SUPPLIER']
+                 ORDER BY code",
+            )
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)
+    };
+    let original = read(&handle).await?;
+    let codes: Vec<&str> = original
+        .iter()
+        .map(|row| row["code"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        codes,
+        ["CUSTOMER", "PRODUCTION", "STOCK", "SUPPLIER"],
+        "one row for each old place after the upgrade: {original:?}"
+    );
+    let flags: Vec<(String, serde_json::Value)> = original
+        .iter()
+        .map(|row| {
+            (
+                row["code"].as_str().unwrap_or_default().to_string(),
+                row["issues_to_work"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("CUSTOMER".to_string(), serde_json::json!(true)),
+            ("PRODUCTION".to_string(), serde_json::json!(true)),
+            ("STOCK".to_string(), serde_json::json!(true)),
+            ("SUPPLIER".to_string(), serde_json::json!(false)),
+        ],
+        "{original:?}"
+    );
+
+    // The old takeout, restored by this build, runs the same upgrade.
+    let (restored, _) = restore(
+        &db,
+        &store,
+        "acme_back",
+        "Acme",
+        &old_takeout,
+        "acme.xlarge",
+    )
+    .await?;
+    let back = db.tenant(&restored.id()?).await?;
+    assert_eq!(
+        read(&back).await?,
+        original,
+        "the restored old workspace did not end as the upgraded one"
+    );
+
+    // A takeout of the upgraded workspace restores with the floor run again
+    // and writes nothing.
+    let upgraded_takeout = tenant::export(&db, &store, "acme").await?;
+    let (again, _) = restore(
+        &db,
+        &store,
+        "acme_again",
+        "Acme",
+        &upgraded_takeout,
+        "acme.xlarge",
+    )
+    .await?;
+    let again = db.tenant(&again.id()?).await?;
+    assert_eq!(
+        read(&again).await?,
+        original,
+        "the restored upgraded workspace did not end the same"
+    );
+    Ok(())
+}
