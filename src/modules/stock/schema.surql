@@ -1685,4 +1685,12 @@ WHERE company = NONE;
 -- A storage category from before `allow_new` takes a mix, which is what it
 -- already did. Left alone once somebody has named a rule.
 UPDATE stock_storage_category SET allow_new = 'mixed' WHERE allow_new = NONE;
+-- Stock version 48. ensure_rule leaves existing rules alone. Replace only
+-- the fixed window of the enabled rule shipped before this version.
+UPDATE alert_rule:`stock.lot_expiring`
+SET name = "A batch on a shelf expires within the product's alert window",
+    query = string::replace(query, '30d', "duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30)")
+WHERE enabled AND author = NONE
+    AND name = 'A batch on a shelf expires within thirty days'
+    AND query = "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot WHERE expires_on != NONE AND expires_on >= $today AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') AND id IN (SELECT VALUE lot FROM stock_on_hand WHERE qty > 0dec AND location.kind = 'internal')";
 COMMIT TRANSACTION;

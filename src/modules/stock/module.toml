@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 47
+schema_version = 48
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]

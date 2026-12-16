@@ -393,18 +393,19 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 }
 
 /// The warnings this module keeps declared on every start (spec 016): a batch
-/// on a shelf whose last day is within thirty days. Declared, not sown, so a
-/// workspace made before it is given it and one that turned it off keeps it
-/// off (`notify::ensure_rule`).
+/// on a shelf within its product's alert window (default `batches::SOON_DAYS`).
+/// Read the item by product ID, as written by `levels::set_item`, because
+/// alert rules cannot use `$parent`. Existing rules keep their enabled state.
 pub async fn declare_rules(handle: &Handle) -> Result<()> {
     xlarge_platform::notify::ensure_rule(
         handle,
         xlarge_platform::notify::NewRule {
             key: "stock.lot_expiring".into(),
-            name: "A batch on a shelf expires within thirty days".into(),
+            name: "A batch on a shelf expires within the product's alert window".into(),
             query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
                     WHERE expires_on != NONE AND expires_on >= $today \
-                    AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
+                    AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
+                        duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d') \
                     AND id IN (SELECT VALUE lot FROM stock_on_hand \
                                WHERE qty > 0dec AND location.kind = 'internal')"
                 .into(),
