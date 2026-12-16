@@ -225,6 +225,7 @@
 "trainings.outside.free" = "Free"
 "trainings.outside.email_label" = "E-mail"
 "trainings.outside.sign" = "Sign up"
+"trainings.outside.join" = "Join the course"
 "trainings.outside.code_confirm" = "Confirm"
 "trainings.outside.code_label" = "Code from the e-mail"
 "trainings.outside.code_sent" = "We sent a code to that address. Write it here to continue."

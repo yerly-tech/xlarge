@@ -225,6 +225,7 @@
 "trainings.outside.free" = "Ücretsiz"
 "trainings.outside.email_label" = "E-posta"
 "trainings.outside.sign" = "Kaydol"
+"trainings.outside.join" = "Kursa katıl"
 "trainings.outside.code_confirm" = "Onayla"
 "trainings.outside.code_label" = "E-postadaki kod"
 "trainings.outside.code_sent" = "Bu adrese bir kod gönderdik. Devam etmek için buraya yazın."

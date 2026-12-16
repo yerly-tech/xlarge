@@ -454,11 +454,11 @@ async fn a_read_only_trainings_takes_nothing_new_from_the_site() {
         assert_eq!(site.rows(table).await, 0, "{table}");
     }
     assert_eq!(site.rows("course_learner_code").await, 1, "code kept");
-    assert_eq!(site.rows("course_learner").await, 1, "a new learner");
+    assert_eq!(site.rows("course_learner").await, 1, "no new learner");
     assert_eq!(
         site.rows("course_learner_session").await,
         1,
-        "a new session"
+        "no new session"
     );
     let (status, _, body) = send(&site.app, "GET", HOST, "/learn/fire-1", "en").await;
     assert_eq!(status, 200, "{body}");
@@ -664,4 +664,55 @@ async fn a_caller_past_the_door_s_limit_is_refused_even_with_the_right_code() {
             .await
             .expect("the door")
     );
+}
+
+/// A signed-in learner who is not enrolled in a free course joins it with one
+/// button: the page shows the join form instead of the e-mail form, and the
+/// post enrols them without mailing a code. A visitor still signs up with an
+/// e-mail, and a priced course keeps its pay form.
+#[tokio::test]
+async fn a_signed_in_learner_joins_a_free_course_with_one_button() {
+    let courses = courses().await;
+    let site = &courses.site;
+    assert_eq!(site.rows("course_payment").await, 0);
+    assert_eq!(site.rows("course_learner_code").await, 0);
+
+    let (status, visitor) = site.gets("/learn/fire-1", None).await;
+    assert_eq!(status, 200, "{visitor}");
+    assert!(visitor.contains("name=\"email\""), "{visitor}");
+    assert!(!visitor.contains("Join the course"), "{visitor}");
+
+    let (status, body) = site.gets("/learn/fire-1", Some(&courses.cookie)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains(
+            "<form method=\"post\" action=\"/learn/FIRE-1\"><button>Join the course</button></form>"
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("name=\"email\""), "{body}");
+    assert!(!body.contains("Leave the building"), "{body}");
+
+    let before = site.rows("course_payment").await;
+    let (status, body) = site
+        .posts("/learn/fire-1", Some(&courses.cookie), &[])
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        site.rows("course_payment").await,
+        before + 1,
+        "free course seat"
+    );
+    assert_eq!(site.rows("course_learner_code").await, 0, "no sign-in code");
+
+    let (status, body) = site.gets("/learn/fire-1", Some(&courses.cookie)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Leave the building"), "{body}");
+    assert!(!body.contains("Join the course"), "{body}");
+
+    let (status, body) = site.gets("/learn/fire-2", Some(&courses.cookie)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("25.00 TRY"), "{body}");
+    assert!(body.contains("name=\"provider\""), "{body}");
+    assert!(!body.contains("Join the course"), "{body}");
 }

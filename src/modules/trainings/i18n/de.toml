@@ -225,6 +225,7 @@
 "trainings.outside.free" = "Kostenlos"
 "trainings.outside.email_label" = "E-Mail"
 "trainings.outside.sign" = "Anmelden"
+"trainings.outside.join" = "Am Kurs teilnehmen"
 "trainings.outside.code_confirm" = "Bestätigen"
 "trainings.outside.code_label" = "Code aus der E-Mail"
 "trainings.outside.code_sent" = "Wir haben einen Code an diese Adresse gesendet. Geben Sie ihn hier ein, um fortzufahren."
