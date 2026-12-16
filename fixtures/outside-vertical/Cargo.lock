@@ -11901,7 +11901,7 @@ dependencies = [
  "object_store 0.14.2",
  "p256 0.14.0",
  "qrcode",
- "quick-xml 0.41.0",
+ "quick-xml 0.42.0",
  "reqwest 0.13.5",
  "rig-core",
  "rust_decimal",

@@ -135,7 +135,8 @@ reaching for the driver's own is reaching for a partial commit.
 And quick-xml: surrealdb-core 3.3.5 holds 0.39.4, below RustSec's 0.41.0,
 through object_store 0.13.2, its buckets on S3 or Azure, by their range
 (cargo tree -i quick-xml@0.39.4, 2026-10-15). This product defines no bucket;
-its own files go through object_store 0.14 on quick-xml 0.41.0.
+its own files go through object_store 0.14 on quick-xml 0.41.0, and its
+spreadsheet and document readers use quick-xml 0.42.0 directly.
 And surrealkv: 0.21.4, under 3.3.0, 3.3.4 and 3.3.5, can lose a commit it confirmed
 when the process is killed with SIGKILL (surrealkv issue 428, the company's
 SurrealDB rule 16); 1.0.0 fixes it and no SurrealDB release carries it yet.

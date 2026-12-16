@@ -70,7 +70,7 @@ ulid = { workspace = true }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # The XML inside those zip files, read as a stream rather than by hand. Already
 # in the tree through object_store; declared here because this crate names it.
-quick-xml = { version = "0.41.0", default-features = false }
+quick-xml = { version = "0.42.0", default-features = false }
 # A PDF's words are in its content streams. Pure Rust, text only, no image
 # feature; this crate was chosen on 2026-11-12 (spec 178, B49). 0.42 is
 # the first line that closes RUSTSEC-2026-0187 (a stack overflow on a deeply
