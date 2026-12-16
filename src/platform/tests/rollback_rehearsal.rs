@@ -539,3 +539,36 @@ fn the_previous_build_has_a_target_folder_of_its_own() {
         "the N-1 binary is not copied out of its own folder"
     );
 }
+
+fn hash_of(json: &str) -> String {
+    let out = run_with_input(&["hash"], json);
+    assert!(out.status.success(), "{json}: {}", said(&out));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A row is hashed from the database's JSON answer. Read through Python's
+/// floats, two amounts that differ past the 17th digit came out one number
+/// and hashed the same: an amount N-1 rewrote that far down passed.
+#[test]
+fn a_decimal_changed_past_a_floats_digits_changes_the_rows_hash() {
+    let was = hash_of(r#"{"id":"invoice:i1","amount":0.10000000000000000001}"#);
+    let now = hash_of(r#"{"id":"invoice:i1","amount":0.10000000000000000002}"#);
+    assert_ne!(was, now, "two decimals hashed the same");
+    let big = hash_of(r#"{"amount":123456789012345678901234567890.5}"#);
+    let near = hash_of(r#"{"amount":123456789012345678901234567890.6}"#);
+    assert_ne!(big, near, "two large decimals hashed the same");
+    // Integers stay exact, and a number is not the string with its digits.
+    assert_ne!(
+        hash_of(r#"{"n":12345678901234567891}"#),
+        hash_of(r#"{"n":12345678901234567892}"#)
+    );
+    assert_ne!(
+        hash_of(r#"{"amount":0.1}"#),
+        hash_of(r#"{"amount":"0.1"}"#)
+    );
+    assert_eq!(
+        hash_of(r#"{"b":1.50,"a":"x"}"#),
+        hash_of(r#"{"a":"x","b":1.50}"#),
+        "the order of a row's fields changed its hash"
+    );
+}

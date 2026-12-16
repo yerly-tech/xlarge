@@ -6,6 +6,7 @@
     rollback-snapshot.py same <first prefix> <second prefix>
     rollback-snapshot.py menu < <answer to shell.describe>
     rollback-snapshot.py baseline <screens N opened> <out: main screens> <tenant>...
+    rollback-snapshot.py hash < <a JSON value>
 
 Writes `<out prefix>.rules`: every definition the database carries, one per
 line, `kind<TAB>table<TAB>name<TAB>definition` — tables, fields, events,
@@ -21,6 +22,10 @@ library, like `index-check.py` beside it.
 
 And `<out prefix>.cells`: `table<TAB>id<TAB>field<TAB>hash of the value`, so
 a changed row says which of its fields changed.
+
+A hash is taken of the database's JSON with every number as it was written:
+a decimal is never read as a float, so two amounts that differ in their
+twentieth digit hash apart. `hash` prints the hash of the JSON value it reads.
 
 `compare` prints what the second snapshot lost or changed of the first, and
 exits 1 when any of these is so:
@@ -263,6 +268,40 @@ def baseline(screens, out, tenants):
     raise SystemExit(1 if broken else 0)
 
 
+class Decimal(str):
+    """A JSON number with a fraction or an exponent, kept as the text the
+    database wrote. Read as a Python float, two amounts that differ past the
+    17th digit were one number, and an amount N-1 rewrote that far down
+    hashed the same. Integers are Python's own, exact at any size."""
+
+
+def load(source):
+    return json.load(source, parse_float=Decimal)
+
+
+def canonical(value):
+    """One text for one value: a decimal as the digits it was written with,
+    unquoted, so it is neither a float nor the string with those digits; keys
+    sorted, so the order of a row's fields does not count."""
+    if isinstance(value, Decimal):
+        return str.__str__(value)
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{json.dumps(str(k))}:{canonical(v)}" for k, v in sorted(value.items())) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(canonical(v) for v in value) + "]"
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return json.dumps(value)
+    return json.dumps(str(value))
+
+
+def hashed(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()[:16]
+
+
+# `hash < <json>`: the hash a snapshot gives that value, for the tests.
+if len(sys.argv) == 2 and sys.argv[1] == "hash":
+    print(hashed(load(sys.stdin)))
+    raise SystemExit(0)
 if len(sys.argv) == 4 and sys.argv[1] == "compare":
     compare(sys.argv[2], sys.argv[3])
 if len(sys.argv) == 4 and sys.argv[1] == "same":
@@ -280,7 +319,7 @@ def sql(text):
     request = urllib.request.Request(http + "/sql", data=text.encode(), method="POST", headers={
         "Accept": "application/json", "surreal-ns": namespace, "surreal-db": db,
         "Authorization": "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()})
-    answers = json.load(urllib.request.urlopen(request))
+    answers = load(urllib.request.urlopen(request))
     for answer in answers:
         if answer.get("status") != "OK":
             raise SystemExit(f"{db}: {text[:160]}: {answer.get('result')}")
@@ -310,10 +349,6 @@ if "_schema_version" in tables:
 with open(out + ".rules", "w") as f:
     for line in sorted(rules):
         f.write("\t".join(line) + "\n")
-
-def hashed(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:16]
-
 
 with open(out + ".rows", "w") as whole, open(out + ".cells", "w") as each:
     for table in tables:
