@@ -515,9 +515,9 @@ check = "whether TLS_SERVER_ROOTS still fills a rustls RootCertStore; the pin is
 [[watch]]
 name = "aes-gcm"
 source = "crates:aes-gcm"
-pin = "0.10.3"
+pin = "0.11.1"
 pinned_in = "src/platform/Cargo.toml"
-why = "Web Push encrypts one record with AES-128-GCM (spec 178, B47; decided 2026-11-13: RustCrypto, pin 0.10.3). The getrandom feature is off; this product draws its own bytes."
+why = "Web Push encrypts one record with AES-128-GCM (spec 178, B47; decided 2026-11-13: RustCrypto, pin 0.11.1). The getrandom feature is off; this product draws its own bytes."
 check = "whether Aes128Gcm still seals a record with a 16-byte key and a 12-byte nonce and refuses a changed tag; the pin is exact and `default-features = false` in Cargo.toml"
 
 [[watch]]
