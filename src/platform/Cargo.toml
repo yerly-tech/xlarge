@@ -96,7 +96,7 @@ mail-parser = { version = "=0.11.9", default-features = false }
 # with the same rustls. Not a second TLS stack.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12", "aws_lc_rs"] }
 webpki-roots = "=1.0.12"
-# Web Push (spec 178, B47). p256 0.13.2 and hkdf 0.13.0 are already in the
+# Web Push (spec 178, B47). p256 0.14.0 and hkdf 0.13.0 are already in the
 # lock. aes-gcm 0.10.3 was pinned on 2026-11-13. `ecdh` is not a default
 # of p256. hkdf 0.13 speaks digest 0.11, so the hash is the workspace sha2
 # 0.11, already in the lock beside p256.
