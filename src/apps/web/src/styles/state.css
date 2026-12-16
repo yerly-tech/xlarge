@@ -297,7 +297,7 @@
     position: absolute;
     top: 1.75rem;
     bottom: 0;
-    inset-inline-start: calc(0.875rem - 1px);
+    inset-inline-start: calc(var(--text-xl-14) - 1px);
     width: 2px;
     background: var(--color-xl-stroke);
   }
@@ -376,10 +376,10 @@
       padding-bottom: 0;
     }
     .xl-step::before {
-      top: calc(0.875rem - 1px);
+      top: calc(var(--text-xl-14) - 1px);
       inset-inline-end: 0;
       bottom: auto;
-      inset-inline-start: 2.25rem;
+      inset-inline-start: var(--text-xl-30--line-height);
       width: auto;
       height: 2px;
     }
