@@ -183,9 +183,9 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
         "platform/src/module_rename.rs",
         "recode",
-        "one `UPDATE type::table($now) SET <field> = …` per code field the renamed \
-         module names in a constant (`Rename::codes`); the field is checked by `plain` \
-         and refused otherwise, the table and every value are bound",
+        "one `UPDATE $to SET <field> = …` per code field the renamed module names in \
+         a constant (`Rename::codes`), run on each copied row; the field is checked \
+         by `plain` and refused otherwise, the record and every value are bound",
     ),
     (
         "platform/src/module_rename.rs",
