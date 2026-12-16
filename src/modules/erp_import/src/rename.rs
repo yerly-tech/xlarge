@@ -1,8 +1,30 @@
-//! Move stored rows and permission grants from the names earlier builds used.
+//! This module's earlier key, and moving what a workspace and the platform
+//! kept under it (`xlarge_platform::module_rename`).
 
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
+use xlarge_platform::module_rename::{self, Rename};
 
-pub async fn migrate_old_names(handle: &Handle, new_key: &str) -> Result<bool> {
-    xlarge_platform::module_rename::move_earlier_names(handle, new_key).await
+/// A report row's refusal code is one of this module's codes, and is read
+/// through the dictionaries: it moves with the key.
+const CODES: &[(&str, &str)] = &[("report", "code")];
+
+fn rename(now: &str) -> Rename<'_> {
+    Rename {
+        earlier: crate::EARLIER_KEY,
+        now,
+        codes: CODES,
+    }
+}
+
+/// A workspace's tables, grants, jobs and marks.
+pub async fn move_workspace(handle: &Handle) -> Result<bool> {
+    let manifest = crate::manifest()?;
+    module_rename::move_workspace(handle, &rename(&manifest.key)).await
+}
+
+/// One workspace's rows in the platform's database.
+pub async fn move_platform(platform: &Handle, tenant: &str) -> Result<()> {
+    let manifest = crate::manifest()?;
+    module_rename::move_platform(platform, tenant, &rename(&manifest.key)).await
 }

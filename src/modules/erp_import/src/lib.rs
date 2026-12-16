@@ -81,12 +81,29 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     Ok(None)
 }
 
-/// Bring one tenant's database up to this module's schema version.
+/// Bring one tenant's database up to this module's schema version. What the
+/// workspace kept under the earlier key moves first, so the apply is an
+/// upgrade of those tables and not a second, empty set beside them.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
+    let moved = rename::move_workspace(handle).await?;
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await?;
-    let moved = rename::migrate_old_names(handle, &manifest.key).await?;
     Ok(applied || moved)
+}
+
+/// Move a workspace's tables, people's grants, jobs and marks from
+/// [`EARLIER_KEY`] to this module's key. A boot runs it before it reads which
+/// modules the workspace carries: that read looks for this key. Returns
+/// whether anything was under the earlier key.
+pub async fn move_earlier_key(handle: &Handle) -> Result<bool> {
+    rename::move_workspace(handle).await
+}
+
+/// Move one workspace's rows in the platform's database from
+/// [`EARLIER_KEY`]: its grant, its app day, what it pays for, and the
+/// server's free list. `platform` is a handle on the platform's database.
+pub async fn move_earlier_grants(platform: &Handle, tenant: &str) -> Result<()> {
+    rename::move_platform(platform, tenant).await
 }
 
 /// Apply what this module adds to other modules' tables.

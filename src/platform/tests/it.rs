@@ -62,6 +62,7 @@ mod licences;
 mod links;
 mod module_boundary;
 mod module_map;
+mod module_rename;
 mod notify;
 mod numbers;
 mod outgoing;

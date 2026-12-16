@@ -164,6 +164,35 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          function and parameter name that follows it",
     ),
     (
+        "platform/src/module_rename.rs",
+        "body",
+        "one of this file's `const &str` statements (`MOVE_GRANTS`, `MOVE_JOBS`, \
+         `MOVE_SEED_NOTE`, `MOVE_SCHEMA_VERSION`) handed to `run`, or the batch \
+         `move_table` writes from its own text around `table` and `recode` (see \
+         those); every value is bound",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "table",
+        "a table name read back out of the workspace's own `INFO FOR DB` that begins \
+         with a renamed module's earlier key, a constant in that module's crate, and \
+         `_`; spliced into `REMOVE TABLE` because the statement takes no bound name. \
+         `plain` (ASCII letters, digits and underscore) checks it first and any other \
+         name is refused",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "recode",
+        "one `UPDATE type::table($now) SET <field> = …` per code field the renamed \
+         module names in a constant (`Rename::codes`); the field is checked by `plain` \
+         and refused otherwise, the table and every value are bound",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "MOVE_PLATFORM",
+        "this file's own `const &str`; the workspace and both keys are bound",
+    ),
+    (
         "door/src/restore.rs",
         "what",
         "the argument of `described`, which is called with two things only: \
