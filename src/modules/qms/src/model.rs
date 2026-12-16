@@ -29,7 +29,7 @@ pub struct CapaRow {
     pub source_id: String,
     /// `open`, `in_progress` or `closed`.
     pub state: String,
-    /// The address of the person who opened it.
+    /// The opener's email address, or `system` for the machine.
     pub opened_by: String,
     pub opened_at: String,
     pub closed_at: Option<String>,

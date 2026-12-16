@@ -22,8 +22,10 @@ use crate::model::{
 
 const SERIES: &str = "qms.capa";
 
+// Match fn::who for the machine without masking other missing accounts.
 const FIELDS: &str = "record::id(id) AS id, number, title, source_kind, source_id, state, \
-     opened_by.email AS opened_by, <string> opened_at AS opened_at, \
+     IF opened_by = app_user:system THEN 'system' ELSE opened_by.email END AS opened_by, \
+     <string> opened_at AS opened_at, \
      IF closed_at = NONE THEN NONE ELSE <string> closed_at END AS closed_at, version";
 
 const ACTION_FIELDS: &str = "record::id(id) AS id, record::id(capa) AS capa, kind, what, \

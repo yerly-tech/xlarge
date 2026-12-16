@@ -167,6 +167,54 @@ async fn a_nonconformity_opens_one_capa_and_the_second_points_at_the_first() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn a_capa_keeps_its_system_or_human_opener_on_retry_and_read() -> Result<()> {
+    let world = ready().await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let source = nonconformity(&world, "A result was out of specification").await?;
+    let first = capa::open_for(&machine, "nonconformity", &source).await?;
+    assert!(!first.already);
+    assert_eq!(first.capa.row.opened_by, "system");
+    let retry = capa::open_for(&machine, "nonconformity", &source).await?;
+    assert!(retry.already);
+    assert_eq!(retry.id, first.id);
+    assert_eq!(retry.number, first.number);
+    assert_eq!(retry.capa.row.opened_by, "system");
+
+    let other = nonconformity(&world, "A log was incomplete").await?;
+    let human = capa::open_for(&world.owner, "nonconformity", &other).await?;
+    let list = ask(&world.owner, "qms.capas", json!({})).await?;
+    let rows = list["rows"].as_array().expect("CAPA rows");
+    assert_eq!(rows.len(), 2);
+    for (id, opener) in [(&first.id, "system"), (&human.id, "owner@example.com")] {
+        let detail = ask(&world.owner, "qms.capa", json!({ "id": id })).await?;
+        assert_eq!(detail["openedBy"], opener);
+        let listed = rows
+            .iter()
+            .find(|row| row["id"] == id.as_str())
+            .expect("listed CAPA");
+        assert_eq!(listed["openedBy"], opener);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_human_opener_is_still_an_error() -> Result<()> {
+    let world = ready().await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE capa:orphan SET number = 'CAPA-2026-0001', title = 'Missing opener',
+                 source_kind = 'nonconformity', source_id = 'issue', opened_by = app_user:missing",
+        )
+        .await?
+        .check()?;
+    let err = capa::row(&world.handle, "orphan").await.unwrap_err();
+    assert_eq!(code(err), "db.unexpected");
+    Ok(())
+}
+
 /// Open refuses a close. In progress refuses until the action is done and
 /// effectiveness is recorded. Then it closes, and a closed one takes no more.
 #[tokio::test]

@@ -127,6 +127,7 @@ it is published.
 
 ### Fixed
 
+- QMS can read CAPAs opened by scheduled jobs, including those saved before a delivery failed. The list and detail responses show `system` in `openedBy` for these CAPAs and the current email address for a person.
 - An assistant's question was sometimes held back for no reason: the request's own byte count or session code happened to hold the same characters as a record. Those two headers now pass only when they hold exactly what the product wrote there; anything else under their names is checked as before.
 - A series declaration that lost a write race no longer answers `db.conflict`: `series::ensure` now runs its create through the guarded transaction, and quality takes the series turn before numbering a nonconformity, incident or complaint, so eight simultaneous deliveries of one laboratory result open one nonconformity without a conflict error.
 - The money on a stock move carries its quantity's sign. A receipt with a negative value, or goods sent back to a supplier with a positive one, was accepted and left the shelf at an average nobody paid, below zero at worst. Both are now refused on the value's field (`stock.value_against_the_quantity`); a receipt of zero and a return of a negative value go through as before. Moves already written stay as they are. A workspace whose stock already stands at a negative average can still receive a transfer in transit: the goods arrive at the average of that moment instead of carrying a negative cost. The help page says the rule in Turkish, English and German (stock schema 47).
