@@ -833,6 +833,129 @@ async fn an_expired_lot_is_not_sent_to_a_customer_from_the_places_a_workspace_st
     Ok(())
 }
 
+/// A customer or production place an older build wrote without the flag, and
+/// without a warehouse, is brought to the floor by the upgrade. The event that
+/// refuses such a row is defined again before the recompute, so the warehouse
+/// pass that rewrites the row would otherwise be refused and stop the upgrade,
+/// and the place would keep taking expired batches until somebody fixed it.
+// invariant 1127
+#[tokio::test]
+async fn an_old_customer_or_production_place_is_brought_to_the_floor_on_upgrade() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (handle, who) = migrated(&db, "acme").await?;
+    assert!(
+        xlarge_module_stock::seed(&handle).await?.is_some(),
+        "the first seed runs"
+    );
+    xlarge_module_products::actions::create(
+        &handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "ACID-1".into(),
+            name: "Sulphuric acid".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await?;
+    let acid = product(&handle).await?;
+    lot_tracked(&handle, &acid).await?;
+    actions::find_or_create_lot(
+        &handle,
+        NewLot {
+            sku: "ACID-1".into(),
+            code: "OLD".into(),
+            produced_on: None,
+            expires_on: Some("2026-09-17".into()),
+        },
+    )
+    .await?;
+    let carrying = |from: &str, to: &str| Moving {
+        sku: "ACID-1".into(),
+        lot: Some("OLD".into()),
+        from: from.into(),
+        to: to.into(),
+        qty: "1".parse().expect("a number"),
+        unit: None,
+        value: None,
+        reference: None,
+    };
+    actions::move_stock(
+        &handle,
+        &who,
+        "receipt",
+        carrying("SUPPLIER", "STOCK"),
+        "2026-09-01",
+    )
+    .await?;
+
+    // What a build before the floor could leave behind.
+    handle
+        .conn()
+        .query(
+            "REMOVE EVENT stock_location_of_these_kinds_issues_to_work ON TABLE stock_location;
+             CREATE stock_location SET code = 'CUST2', name = 'A second customer',
+                 kind = 'customer', issues_to_work = false;
+             CREATE stock_location SET code = 'LINE2', name = 'A second line',
+                 kind = 'production', issues_to_work = false;
+             UPDATE _schema_version:stock SET fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    xlarge_module_stock::migrate(&handle).await?;
+
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    struct Place {
+        code: String,
+        issues_to_work: bool,
+        warehouse: Option<String>,
+        version: i64,
+    }
+    let read = || async {
+        let rows: Vec<serde_json::Value> = handle
+            .conn()
+            .query(
+                "SELECT code, issues_to_work, version,
+                     IF warehouse != NONE THEN <string> warehouse END AS warehouse
+                 FROM stock_location WHERE code IN ['CUST2', 'LINE2'] ORDER BY code",
+            )
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        let rows: Vec<Place> =
+            serde_json::from_value(serde_json::Value::Array(rows)).expect("the places as read");
+        Result::<Vec<Place>>::Ok(rows)
+    };
+    let upgraded = read().await?;
+    assert_eq!(upgraded.len(), 2, "{upgraded:?}");
+    for place in &upgraded {
+        assert!(place.issues_to_work, "not brought to the floor: {place:?}");
+        assert!(place.warehouse.is_some(), "no warehouse: {place:?}");
+    }
+
+    let refused = actions::move_stock(&handle, &who, "issue", carrying("STOCK", "CUST2"), TODAY)
+        .await
+        .expect_err("a batch past its day, sold to an old customer place");
+    assert_eq!(refused.code, "stock.lot_expired", "{refused:?}");
+
+    // A second run finds nothing below the floor and writes nothing.
+    handle
+        .conn()
+        .query("UPDATE _schema_version:stock SET fingerprint = NONE;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    xlarge_module_stock::migrate(&handle).await?;
+    assert_eq!(read().await?, upgraded, "the second run wrote a place");
+    Ok(())
+}
+
 // ───────────────────── counted in another unit (ADR 0020) ─────────────────────
 
 /// ACID-1 is kept in KG. With a litre weighing `formula` of it, when given.

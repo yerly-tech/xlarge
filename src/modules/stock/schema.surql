@@ -1629,6 +1629,12 @@ IF array::len(SELECT VALUE id FROM stock_warehouse WHERE code = 'ANA' LIMIT 1) =
     CREATE stock_warehouse:ana SET code = 'ANA', name = 'Ana depo',
         company = type::record('company', 'the');
 };
+-- A customer or production place an older build wrote without the flag is
+-- brought to the floor first (the event above `-- recompute`): the
+-- warehouse pass below rewrites the row, and the event would refuse that
+-- write and stop the upgrade. A second run finds none below the floor.
+UPDATE stock_location SET issues_to_work = true, version = version + 1
+WHERE kind IN ['customer', 'production'] AND issues_to_work != true;
 UPDATE stock_location SET
     warehouse = IF warehouse = NONE THEN
                     parent.warehouse ?? parent.parent.warehouse ?? parent.parent.parent.warehouse
