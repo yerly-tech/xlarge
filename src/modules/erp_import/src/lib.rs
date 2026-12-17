@@ -106,6 +106,14 @@ pub async fn move_earlier_grants(platform: &Handle, tenant: &str) -> Result<()> 
     rename::move_platform(platform, tenant).await
 }
 
+/// Move the price list's lines for this app from [`EARLIER_KEY`] to this
+/// module's key, in every version (`xlarge_platform::prices::move_app_lines`).
+/// `platform` is a handle on the platform's database.
+pub async fn move_earlier_prices(platform: &Handle) -> Result<()> {
+    let manifest = manifest()?;
+    xlarge_platform::prices::move_app_lines(platform, EARLIER_KEY, &manifest.key).await
+}
+
 /// Apply what this module adds to other modules' tables.
 pub async fn extend(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;

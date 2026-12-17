@@ -469,6 +469,42 @@ pub async fn seed_opening(platform: &Handle, apps: &[AppFact], known: &Known) ->
     Ok(true)
 }
 
+/// Move an app's lines from the key an earlier build gave it to the key it
+/// has now, in every version, including retired versions still pinned by
+/// paid workspaces, with the record id that names the key. A version that
+/// already prices the key now keeps that line, and the earlier one goes. One
+/// transaction; a second run finds nothing under the earlier key and does
+/// nothing.
+pub async fn move_app_lines(platform: &Handle, earlier: &str, now: &str) -> Result<()> {
+    if earlier == now {
+        return Err(AppError::internal("price.not_written"));
+    }
+    platform
+        .conn()
+        .query(
+            "BEGIN TRANSACTION;
+             FOR $line IN (SELECT * FROM price_line WHERE app = $earlier) {
+                 LET $kept = (SELECT VALUE id FROM price_line
+                     WHERE version = $line.version AND app = $now);
+                 IF array::len($kept) = 0 {
+                     CREATE type::record('price_line',
+                         string::concat(<string> $line.version, '-app-', $now))
+                     SET version = $line.version, app = $now, bundle = NONE,
+                         usd = $line.usd, lira = $line.lira, eur = $line.eur,
+                         outside_cap = $line.outside_cap;
+                 };
+                 DELETE $line.id;
+             };
+             COMMIT TRANSACTION;",
+        )
+        .bind(("earlier", earlier.to_string()))
+        .bind(("now", now.to_string()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 /// Rename the purchased line in every version, including retired versions
 /// still pinned by paid workspaces. Keep negotiated rates and entitlements.
 async fn migrate_laboratory(platform: &Handle) -> Result<()> {
