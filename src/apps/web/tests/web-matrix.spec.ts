@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { labels, press, openEntry, signIn, unique } from "./session";
 
 // A grid of one product's two attributes, typed once, becomes lines on a
 // sales order and on a purchase order (spec 187). The prices, the empty
@@ -117,7 +117,7 @@ for (const [width, height, size] of [
     await starting.getByRole("button", { name: text("purchase.action.new_order"), exact: true }).click();
     await expect(page.getByRole("heading", { name: /^SAS-\d{4}-\d{4}\b/ })).toBeVisible();
 
-    await page.getByRole("button", { name: text("purchase.action.matrix"), exact: true }).click();
+    await press(page.getByRole("button", { name: text("purchase.action.matrix"), exact: true }));
     const buying = page.getByRole("dialog");
     await choose(buying.getByRole("combobox", { name: text("purchase.field.product") }), text, sku);
     await expect(buying.getByRole("textbox", { name: "M Red" })).toBeVisible({ timeout: 15_000 });

@@ -11,6 +11,7 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
+use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
 use xlarge_module_stock::model::{Moving, NewLocation};
@@ -559,6 +560,155 @@ async fn a_closed_count_does_not_change() -> Result<()> {
     Ok(())
 }
 
+/// Two people press close at the same moment: one closes the stocktake, the
+/// other is told it is closed, and the one line that differs asked once. The
+/// manager approves everything that waits, and the shelf holds what was
+/// counted, not twice the difference.
+// invariant 258
+#[tokio::test]
+async fn a_count_closed_twice_at_once_asks_for_each_difference_once() -> Result<()> {
+    let (_db, handle, keeper, manager) = ready().await?;
+    let count = counts::open_count(
+        &keeper,
+        counts::Opening {
+            place: "STOCK".into(),
+        },
+    )
+    .await?;
+    counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")).await?;
+
+    let (one, two) = tokio::join!(
+        counts::close_count(&keeper, &count.id),
+        counts::close_count(&keeper, &count.id)
+    );
+    let refused: Vec<String> = [one, two]
+        .into_iter()
+        .filter_map(Result::err)
+        .map(code_of)
+        .collect();
+    assert_eq!(refused, vec!["stock.count_is_closed".to_string()]);
+    let requests = asked(&handle).await?;
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    let closed = counts::count(&handle, &count.id).await?;
+    assert_eq!(closed.state, "closed");
+    assert_eq!(
+        closed.lines[0].request.as_deref(),
+        requests[0]["id"].as_str()
+    );
+
+    assert_eq!(approve_everything(&handle, &manager).await?, 1);
+    assert_eq!(on_hand(&handle, "ACID", "STOCK").await?, d("12"));
+    Ok(())
+}
+
+/// Close and cancel at the same moment: one of them happens. A cancelled
+/// stocktake asked for nothing, and a closed one asked for its difference.
+/// Both orders, so each gets to start first.
+#[tokio::test]
+async fn a_count_closed_and_cancelled_at_once_never_asks_when_cancelled() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    let mut waiting = 0;
+    for close_first in [true, false, true, false] {
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: "STOCK".into(),
+            },
+        )
+        .await?;
+        counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")).await?;
+        counts::count_line(&keeper, counting(&count.id, "BASE", "STOCK", "7")).await?;
+        let (closed, cancelled) = if close_first {
+            tokio::join!(
+                counts::close_count(&keeper, &count.id),
+                counts::cancel_count(&keeper, &count.id)
+            )
+        } else {
+            let (cancelled, closed) = tokio::join!(
+                counts::cancel_count(&keeper, &count.id),
+                counts::close_count(&keeper, &count.id)
+            );
+            (closed, cancelled)
+        };
+        let refused: Vec<String> = [closed, cancelled]
+            .into_iter()
+            .filter_map(Result::err)
+            .map(code_of)
+            .collect();
+        assert_eq!(refused, vec!["stock.count_is_closed".to_string()]);
+
+        let now = counts::count(&handle, &count.id).await?;
+        let raised = asked(&handle).await?.len() - waiting;
+        waiting += raised;
+        match now.state.as_str() {
+            "cancelled" => {
+                assert_eq!(raised, 0, "a cancelled stocktake asked for something");
+                assert!(now.lines.iter().all(|line| line.request.is_none()));
+            }
+            state => {
+                assert_eq!(state, "closed");
+                assert_eq!(raised, 2);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A line counted again while the stocktake closes: what is asked for is what
+/// the line says, never the count it replaced.
+#[tokio::test]
+async fn a_line_counted_again_during_the_close_asks_for_what_it_says() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    for close_first in [true, false, true, false] {
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: "STOCK".into(),
+            },
+        )
+        .await?;
+        counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")).await?;
+        let again = counting(&count.id, "ACID", "STOCK", "15");
+        let (closed, counted) = if close_first {
+            tokio::join!(
+                counts::close_count(&keeper, &count.id),
+                counts::count_line(&keeper, again)
+            )
+        } else {
+            let (counted, closed) = tokio::join!(
+                counts::count_line(&keeper, again),
+                counts::close_count(&keeper, &count.id)
+            );
+            (closed, counted)
+        };
+        if let Err(refused) = counted {
+            assert_eq!(code_of(refused), "stock.count_is_closed");
+        }
+        match closed {
+            // Somebody changed the sheet while it was being closed: nothing
+            // was asked for, and it is closed as it now reads.
+            Err(refused) => {
+                assert_eq!(code_of(refused), "stock.stale");
+                counts::close_count(&keeper, &count.id).await?;
+            }
+            Ok(closed) => assert_eq!(closed.state, "closed"),
+        }
+        let now = counts::count(&handle, &count.id).await?;
+        let mine: Vec<serde_json::Value> = asked(&handle)
+            .await?
+            .into_iter()
+            .filter(|request| request["reference"].as_str() == Some(now.code.as_str()))
+            .collect();
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert_eq!(
+            now.lines[0].difference,
+            mine[0]["qty"].as_str().map(d),
+            "{mine:?}"
+        );
+    }
+    Ok(())
+}
+
 fn line(id: &str, sku: &str, qty: &str) -> transfers::NewTransferLine {
     transfers::NewTransferLine {
         id: id.into(),
@@ -744,6 +894,149 @@ async fn goods_in_transit_keep_the_cost_they_left_at() -> Result<()> {
     assert_eq!(arrived.on_hand_qty, d("20"), "{arrived:?}");
     assert_eq!(arrived.on_hand_value, d("3000"), "{arrived:?}");
     assert_eq!(arrived.moving, Some(d("150")), "{arrived:?}");
+    Ok(())
+}
+
+/// The module's actions behind the registry's door, as a client reaches them.
+fn registry() -> Result<Registry> {
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    Ok(registry)
+}
+
+/// The running rows of one product: what is held and what it is worth.
+async fn running_cost(handle: &Handle, sku: &str) -> Result<Vec<serde_json::Value>> {
+    handle
+        .conn()
+        .query(
+            "SELECT <string> qty AS qty, <string> value AS value, <string> unvalued AS unvalued
+             FROM stock_cost WHERE product.sku = $sku",
+        )
+        .bind(("sku", sku.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+async fn new_product(handle: &Handle, sku: &str) -> Result<()> {
+    xlarge_module_products::actions::create(
+        handle,
+        xlarge_module_products::model::NewRecord {
+            sku: sku.into(),
+            name: sku.into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The money on a move carries its quantity's sign (ADR 0019): what comes in
+/// is worth something or nothing, and what goes back takes its worth with it.
+/// The other sign would leave goods on the shelf at a negative average, or
+/// send them away and raise the worth of what stayed.
+#[tokio::test]
+async fn the_money_on_a_move_carries_its_quantitys_sign() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    new_product(&handle, "SIGNED").await?;
+    let registry = registry()?;
+    let call = async |action: &str, from: &str, to: &str, qty: &str, value: &str| {
+        registry
+            .call(
+                &keeper,
+                action,
+                serde_json::json!({
+                    "sku": "SIGNED", "from": from, "to": to, "qty": qty, "value": value,
+                }),
+            )
+            .await
+    };
+    call("stock.receive", "SUPPLIER", "STOCK", "20", "200").await?;
+    let before = running_cost(&handle, "SIGNED").await?;
+    assert_eq!(before.len(), 1, "{before:?}");
+
+    for (action, from, to, value) in [
+        ("stock.receive", "SUPPLIER", "STOCK", "-100"),
+        ("stock.transfer", "STOCK", "SUPPLIER", "500"),
+    ] {
+        let refused = call(action, from, to, "10", value)
+            .await
+            .expect_err("money against its quantity");
+        assert_eq!(
+            refused.code, "stock.value_against_the_quantity",
+            "{action}: {refused:?}"
+        );
+        assert_eq!(refused.field.as_deref(), Some("value"), "{action}");
+        assert_eq!(
+            running_cost(&handle, "SIGNED").await?,
+            before,
+            "{action}: a refused move changed what the stock is worth"
+        );
+        assert_eq!(on_hand(&handle, "SIGNED", "STOCK").await?, d("20"));
+    }
+
+    // A return takes its worth back out, and goods may arrive for nothing.
+    call("stock.transfer", "STOCK", "SUPPLIER", "10", "-100").await?;
+    let returned = actions::cost(&handle, "SIGNED").await?;
+    assert_eq!(returned.on_hand_qty, d("10"), "{returned:?}");
+    assert_eq!(returned.on_hand_value, d("100"), "{returned:?}");
+    call("stock.receive", "SUPPLIER", "STOCK", "10", "0").await?;
+    let free = actions::cost(&handle, "SIGNED").await?;
+    assert_eq!(free.on_hand_qty, d("20"), "{free:?}");
+    assert_eq!(free.on_hand_value, d("100"), "{free:?}");
+    assert_eq!(free.unvalued, Decimal::ZERO, "{free:?}");
+    Ok(())
+}
+
+/// A workspace whose stock already stands at a negative average still
+/// receives what it has in transit: the cost the goods left at has the wrong
+/// sign for goods arriving, so they come in at the average of the shelf they
+/// reach, and the transfer is not stuck.
+#[tokio::test]
+async fn goods_that_left_at_a_negative_average_still_arrive() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    new_product(&handle, "BELOW").await?;
+    let registry = registry()?;
+    let call =
+        async |action: &str, body: serde_json::Value| registry.call(&keeper, action, body).await;
+    let moved = |from: &str, to: &str, qty: &str, value: &str| {
+        serde_json::json!({
+            "sku": "BELOW", "from": from, "to": to, "qty": qty, "value": value,
+        })
+    };
+    // Ten for 100.00, and one of them returned for 550.00: nine at -50.00.
+    call("stock.receive", moved("SUPPLIER", "STOCK", "10", "100")).await?;
+    call("stock.transfer", moved("STOCK", "SUPPLIER", "1", "-550")).await?;
+    let below = actions::cost(&handle, "BELOW").await?;
+    assert_eq!(below.moving, Some(d("-50")), "{below:?}");
+
+    let transfer = call(
+        "stock.new_transfer",
+        serde_json::json!({ "from": "STOCK", "to": "LAB" }),
+    )
+    .await?;
+    let id = transfer["id"].as_str().expect("a transfer").to_string();
+    call(
+        "stock.transfer_line",
+        serde_json::json!({ "id": id, "sku": "BELOW", "qty": "4" }),
+    )
+    .await?;
+    call("stock.send_transfer", serde_json::json!({ "id": id })).await?;
+    // Five at -50.00 stay, and five more for 1250.00 make ten at 100.00.
+    call("stock.receive", moved("SUPPLIER", "STOCK", "5", "1250")).await?;
+    let waiting = actions::cost(&handle, "BELOW").await?;
+    assert_eq!(waiting.moving, Some(d("100")), "{waiting:?}");
+
+    let received = call("stock.receive_transfer", serde_json::json!({ "id": id })).await?;
+    assert_eq!(received["state"], "received", "{received}");
+    assert_eq!(on_hand(&handle, "BELOW", "LAB").await?, d("4"));
+    let arrived = actions::cost(&handle, "BELOW").await?;
+    assert_eq!(arrived.on_hand_qty, d("14"), "{arrived:?}");
+    assert_eq!(arrived.on_hand_value, d("1400"), "{arrived:?}");
     Ok(())
 }
 

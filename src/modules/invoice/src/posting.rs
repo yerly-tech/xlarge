@@ -2,6 +2,9 @@
 //! issued, every payment and every customer's return, each with its amounts in
 //! the workspace's own currency at the rate its invoice carries, and whether
 //! it still stands or was undone — cancelled or voided — and on which day.
+//! Our return to a supplier in another currency also carries what its goods
+//! took off the stock, so the ledger takes the same off 153 and posts the
+//! difference between the two rates to the realised gain or loss.
 //! A payment in another currency also carries the difference between that
 //! rate and the rate of the day it was paid, for the ledger to post once
 //! to the realised gain or loss (spec 178, A8).
@@ -44,7 +47,10 @@ pub struct ToPost {
     pub vat: Decimal,
     /// A part inside the net, where a document has one (spec 130: a
     /// payroll's social security), posted by a profile line naming `other`;
-    /// `remainder` is the rest of the net. Nought for an invoice's documents.
+    /// `remainder` is the rest of the net. Of our return to a supplier it is
+    /// what the goods took off the stock, which may be more than the net: the
+    /// net less it is the `gain`, and what it has beyond the net the `loss`.
+    /// Nought for an invoice's other documents.
     pub other: Decimal,
     pub gross: Decimal,
     /// The VAT a customer withholds, in the workspace's currency. Nought when
@@ -144,6 +150,9 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         .await
         .map_err(AppError::from)?;
     let issued: Vec<String> = response.take(0).map_err(AppError::from)?;
+    // What the goods of our returns took off the stock, asked of purchase
+    // once, at the first return that needs it.
+    let mut sent_back: Option<std::collections::HashMap<String, Decimal>> = None;
     for id in issued {
         // A counter sale already posted the revenue, the VAT and the money
         // (spec 088). Issuing the draft must not post them again.
@@ -157,6 +166,22 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let net = in_base(invoice.net, row.rate, places);
         let vat = in_base(invoice.vat, row.rate, places);
         let withheld = in_base(invoice.withheld, row.rate, places);
+        // Our return's goods left the shelf at the rate they came in at; its
+        // net is at the rate of its own day. In the workspace's own currency
+        // there is no rate to differ by, and the net is what is posted.
+        let other = if row.kind != "return" {
+            Decimal::ZERO
+        } else if row.currency.eq_ignore_ascii_case(&row.base_currency) {
+            net
+        } else {
+            let values = match &mut sent_back {
+                Some(values) => values,
+                none => none.insert(crate::purchases::sent_back(handle).await?),
+            };
+            values
+                .get(&id)
+                .map_or(net, |value| in_base(*value, None, places))
+        };
         out.push(ToPost {
             document: format!("invoice:{id}"),
             profile: if row.kind == "return" {
@@ -176,7 +201,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             undone_on: row.cancelled_on.clone(),
             net,
             vat,
-            other: Decimal::ZERO,
+            other,
             gross: net + vat,
             withheld,
             account: None,

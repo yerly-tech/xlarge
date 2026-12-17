@@ -20,9 +20,13 @@ for (const [width, height, name] of [
     await entry.click();
     await expect(page.getByRole("heading", { name: text("identity.title.people") }).first()).toBeVisible();
 
+    const home = page.waitForResponse((response) =>
+      response.url().endsWith("/api/v1/action") && response.request().postDataJSON()?.action === "help.home",
+    );
     await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
     const bubble = page.getByRole("dialog", { name: text("helper.title") });
     await expect(bubble).toBeVisible();
+    expect((await home).ok()).toBeTruthy();
     await expect(bubble.getByText(text("helper.for_this_screen"))).toBeVisible();
     await expect(bubble.getByRole("button", { name: text("helper.write_to_team") })).toHaveCount(0);
     await expect(bubble.getByText(text("helper.write_to_team"))).toHaveCount(0);

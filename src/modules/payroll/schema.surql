@@ -1,3 +1,8 @@
+-- payroll, schema version 7: a company session reads the runs of its
+-- companies and writes none. A run is written only by the module's own
+-- actions, so it never closes without telling the books. Versions 1 to 6
+-- stay.
+--
 -- payroll, schema version 6 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 5 stay.
 --
@@ -93,8 +98,9 @@ DEFINE EVENT OVERWRITE payroll_card_is_kept ON TABLE payroll_card
 -- ───────────────────────────── runs ─────────────────────────────
 --
 -- A month's run: draft, reviewed, closed, or cancelled; each move at the
--- version read.
-DEFINE TABLE OVERWRITE payroll_run SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+-- version read. A company session reads it and never writes it: closing tells
+-- the books in the same transaction, which a plain change of state would not.
+DEFINE TABLE OVERWRITE payroll_run SCHEMAFULL PERMISSIONS FOR select WHERE (company ?? type::record('company', 'the')) IN $auth.companies, FOR create, update, delete NONE;
 -- The company this run belongs to (spec 189). Closing posts into this
 -- company's books, never the company the runner is working in. A row written
 -- before the field has none stored, and a read treats that as `company:the`.

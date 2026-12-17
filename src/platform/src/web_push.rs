@@ -12,7 +12,7 @@ use aes_gcm::KeyInit;
 use base64::Engine;
 use p256::ecdsa::signature::Signer;
 use p256::elliptic_curve::sec1::ToSec1Point;
-use sha2_010::Sha256;
+use sha2::Sha256;
 
 use crate::db::Handle;
 use crate::egress::Answer;
@@ -390,9 +390,9 @@ fn aes_seal(cek: &[u8; 16], nonce: &[u8; 12], padded: &[u8]) -> Result<Vec<u8>> 
     use aes_gcm::aead::Aead;
     let cipher = aes_gcm::Aes128Gcm::new_from_slice(cek)
         .map_err(|_| AppError::new("notify.push_bad_key"))?;
-    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from_slice(nonce);
+    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from(*nonce);
     cipher
-        .encrypt(nonce, padded)
+        .encrypt(&nonce, padded)
         .map_err(|_| AppError::new("notify.push_bad_key"))
 }
 
@@ -400,9 +400,9 @@ fn aes_open(cek: &[u8; 16], nonce: &[u8; 12], sealed: &[u8]) -> Result<Vec<u8>> 
     use aes_gcm::aead::Aead;
     let cipher = aes_gcm::Aes128Gcm::new_from_slice(cek)
         .map_err(|_| AppError::new("notify.push_bad_key"))?;
-    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from_slice(nonce);
+    let nonce = aes_gcm::aead::Nonce::<aes_gcm::Aes128Gcm>::from(*nonce);
     cipher
-        .decrypt(nonce, sealed)
+        .decrypt(&nonce, sealed)
         .map_err(|_| AppError::new("notify.push_bad_key"))
 }
 
@@ -650,6 +650,40 @@ mod tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 0x01;
         assert!(device.open(&tampered).is_err());
+    }
+
+    #[test]
+    fn rfc8291_encryption_example_derives_its_key_and_opens() {
+        // Source: RFC 8291 Section 5 and Appendix A, https://www.rfc-editor.org/rfc/rfc8291.txt
+        let ua_private = "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94";
+        let ua_public = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+        let as_private = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw";
+        let as_public = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8";
+        let auth = "BTBZMqHH6r4Tts7J_aSIgg";
+        let salt = "DGv6ra1nlYgDCS1FRnbzlw";
+        let body = "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN";
+        let decode = |text: &str| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(text)
+                .expect("RFC 8291 base64url")
+        };
+        let ua_secret = p256::SecretKey::from_slice(&decode(ua_private)).expect("UA private key");
+        let as_secret = p256::SecretKey::from_slice(&decode(as_private)).expect("AS private key");
+        let ua_public = decode(ua_public);
+        let as_public = decode(as_public);
+        let auth = decode(auth);
+        let salt = decode(salt);
+        assert_eq!(public_of(&ua_secret), ua_public);
+        assert_eq!(public_of(&as_secret), as_public);
+        let (cek, nonce) =
+            content_key(&as_secret, &ua_public, &auth, &salt, &ua_public, &as_public)
+                .expect("content key");
+        assert_eq!(b64(&cek), "oIhVW04MRdy2XN9CiKLxTg");
+        assert_eq!(b64(&nonce), "4h_95klXJ5E_qnoN");
+        let body = decode(body);
+        assert_eq!(body.len(), 144);
+        let opened = decrypt(&body, &ua_secret, &auth).expect("decrypt RFC 8291 body");
+        assert_eq!(opened, b"When I grow up, I want to be a watermelon");
     }
 
     #[test]

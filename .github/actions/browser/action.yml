@@ -1,0 +1,68 @@
+# The browser walks, installed and run the same way wherever they are asked
+# for: the short set on a pull request, the whole set on a tag or by hand, and
+# the whole set in four parts every night. The fetch stays in each job, because
+# this folder is empty until that step has run (src/platform/tests/source.rs).
+#
+# `command` is the one difference between those runs: `--grep @path`, a shard,
+# or nothing.
+
+name: browser walks
+description: Install the web client and the server, then run a Playwright command.
+
+inputs:
+  command:
+    description: The Playwright command to run in src/apps/web.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/room
+    - uses: ./.github/actions/rust
+    - uses: ./.github/actions/node
+    # The server the walks talk to is a Rust binary. A warm cache is what makes
+    # the short set quick enough for every pull request.
+    - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+      with:
+        # One name for both jobs: the nightly walk on main fills the cache the
+        # pull requests read. A job's own name would leave theirs empty for ever.
+        shared-key: browser
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - run: npm ci
+      shell: bash
+      working-directory: src/apps/web
+    - name: the web client shipped dependencies have no unresolved high advisory
+      run: npm audit --omit=dev --audit-level=high
+      shell: bash
+      working-directory: src/apps/web
+    # Types first. Playwright strips them without reading them, so without
+    # this line no machine anywhere checks the TypeScript.
+    - run: npx tsc --noEmit -p .
+      shell: bash
+      working-directory: src/apps/web
+    - run: npx playwright install --with-deps chromium
+      shell: bash
+      working-directory: src/apps/web
+    - name: build the server the browser tests talk to
+      # Playwright starts the server itself and gives it four minutes to
+      # answer. On a machine that has never built this project, `cargo run`
+      # spends longer than that compiling and the tests time out having tested
+      # nothing. Built here, the same command starts in a second.
+      # The same `-p` as playwright.config.ts: without it cargo picks other
+      # features for a few shared crates, and the walk's `cargo run` compiled
+      # most of the server again inside its four minutes (2026-12-14).
+      run: cargo build -p xlarge-server --bin xlarge-server
+      shell: bash
+    # The web tests start the real server themselves, so this also proves the
+    # binary runs on a machine that is not the one it was written on.
+    - run: ${{ inputs.command }}
+      shell: bash
+      working-directory: src/apps/web
+    - name: what the page showed, when a walk failed
+      if: failure()
+      run: tail -n +1 src/apps/web/test-results/*/error-context.md | head -n 400 || true
+      shell: bash
+    - name: what the server said, when a walk failed
+      if: failure()
+      run: tail -n 80 target/tmp/passkey-server.log || true
+      shell: bash

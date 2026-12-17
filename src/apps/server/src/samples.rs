@@ -26,6 +26,8 @@ use serde_json::{Map, Value, json};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
+mod general;
+
 /// The sets, by name.
 const SETS: &[(&str, &str)] = &[
     ("general", include_str!("../samples/general.toml")),
@@ -156,20 +158,43 @@ fn language_table(table: &toml::Table) -> bool {
 /// workspace has not got is left out. Answers how many were written.
 pub async fn sow(owner: &Ctx, kind: &str, language: &str) -> Result<usize> {
     let registry = crate::modules::registry()?;
+    let (written, _) = sow_set(owner, &registry, kind, language).await?;
+    Ok(written)
+}
+
+/// The same for a workspace made to be shown: a general business also gets
+/// its working day.
+pub async fn sow_for_show(owner: &Ctx, kind: &str, language: &str) -> Result<usize> {
+    let registry = crate::modules::registry()?;
+    // On the heap: a day is long, and a server thread's stack is not.
+    let (mut written, saved) = Box::pin(sow_set(owner, &registry, kind, language)).await?;
+    if kind == crate::demo::FRONT_DOOR {
+        let today = owner.today().date;
+        written += Box::pin(general::sow(owner, &registry, language, today, &saved)).await?;
+    }
+    Ok(written)
+}
+
+async fn sow_set(
+    owner: &Ctx,
+    registry: &xlarge_platform::registry::Registry,
+    kind: &str,
+    language: &str,
+) -> Result<(usize, BTreeMap<String, Value>)> {
     let set = parsed(set_of(kind))?;
     let history = parsed_history()?;
     let today = owner.today().date;
     let mut saved: BTreeMap<String, Value> = BTreeMap::new();
     let mut written = 0;
     for step in set.step.iter().chain(history.step.iter()) {
-        if write_step(&registry, owner, step, language, today, &mut saved).await? {
+        if write_step(registry, owner, step, language, today, &mut saved).await? {
             written += 1;
         }
     }
     for age in &history.age {
         written += apply_age(owner, age, today, &saved).await?;
     }
-    Ok(written)
+    Ok((written, saved))
 }
 
 async fn write_step(
@@ -789,5 +814,330 @@ mod tests {
                 }
             }
         }
+    }
+    async fn general_workspace(db: &xlarge_platform::db::Db, key: &str) -> Ctx {
+        crate::provision_as(
+            db,
+            xlarge_platform::tenant::NewTenant {
+                key: key.into(),
+                name: key.into(),
+                timezone: None,
+                base_currency: None,
+                state: None,
+            },
+            Some("general"),
+            None,
+        )
+        .await
+        .expect("a general workspace");
+        let handle = db
+            .tenant(&xlarge_platform::db::TenantId::parse(key).expect("key"))
+            .await
+            .expect("handle");
+        let email = "owner@example.com";
+        let password = "a long enough password";
+        xlarge_platform::identity::create_user(
+            &handle,
+            xlarge_platform::identity::NewUser {
+                email: email.into(),
+                name: "Owner".into(),
+                role: xlarge_platform::identity::Role::Owner,
+                password: Some(password.into()),
+            },
+        )
+        .await
+        .expect("owner");
+        let grant = xlarge_platform::identity::sign_in(&handle, email, password)
+            .await
+            .expect("session");
+        let files = xlarge_platform::files::Store::in_memory();
+        let id = xlarge_platform::db::TenantId::parse(key).expect("key");
+        crate::demo::owner_of_the_day(db, &files, &id, &grant.token, "general")
+            .await
+            .expect("context")
+    }
+
+    async fn rows_of(handle: &xlarge_platform::db::Handle, query: &str) -> Vec<Value> {
+        let mut found = handle.conn().query(query).await.expect("query");
+        found.take(0).unwrap_or_default()
+    }
+
+    async fn number(handle: &xlarge_platform::db::Handle, query: &str) -> usize {
+        rows_of(handle, query)
+            .await
+            .first()
+            .and_then(|row| row.get("count"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize
+    }
+
+    async fn company_snapshot(handle: &xlarge_platform::db::Handle) -> Vec<Vec<Value>> {
+        let queries = [
+            "SELECT code, name, kind, email, city FROM partner WHERE kind IN ['customer', 'supplier'] ORDER BY code;",
+            "SELECT sku, name FROM product ORDER BY sku;",
+            "SELECT product.sku AS sku, price, vat FROM list_price WHERE product != NONE ORDER BY sku;",
+            "SELECT code, revision, state, currency, valid_until FROM quote ORDER BY code, revision;",
+            "SELECT number, state, issued_on, due_on, currency, customer_name FROM invoice ORDER BY number;",
+            "SELECT invoice.number AS invoice, paid_on, amount, method FROM invoice_payment ORDER BY invoice, paid_on, amount;",
+            "SELECT number, day, net, vat FROM purchase_invoice ORDER BY number;",
+            "SELECT invoice.number AS invoice, paid_on, amount, method FROM purchase_payment ORDER BY invoice, paid_on;",
+            "SELECT product.sku AS sku, location.code AS location, qty FROM stock_on_hand ORDER BY sku, location;",
+            "SELECT product.sku AS sku, location.code AS location, qty, reason, reference, moved_on FROM stock_move ORDER BY moved_on, sku, location, qty, reference;",
+            "SELECT title, amount, state FROM crm_deal ORDER BY title;",
+            "SELECT summary, due_on, type.code AS type_code FROM activity WHERE done = false ORDER BY due_on, summary;",
+            "SELECT day, note, state FROM appointment ORDER BY day, note;",
+            "SELECT subject, action, state FROM approval_request ORDER BY subject, action, state;",
+            "SELECT number, day, description, source, journal FROM journal_entry ORDER BY number;",
+        ];
+        let mut out = Vec::new();
+        for query in queries {
+            out.push(rows_of(handle, query).await);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn the_general_working_day_has_the_numbers_and_is_repeatable() {
+        let db = xlarge_platform::db::Db::in_memory()
+            .await
+            .expect("database");
+        db.set_clock(xlarge_platform::clock::Clock::fixed("2026-12-14T09:00:00Z").expect("clock"));
+        let ctx = general_workspace(&db, "general_day").await;
+        let started = std::time::Instant::now();
+        let written = sow_for_show(&ctx, "general", "en").await.expect("sown");
+        println!(
+            "GENERAL sow written={written} elapsed={:?}",
+            started.elapsed()
+        );
+        let handle = ctx.handle();
+        let registry = crate::modules::registry().expect("registry");
+        let today = ctx.today().date;
+
+        let partners = rows_of(handle, "SELECT name, kind, email, tax_number FROM partner WHERE kind IN ['customer', 'supplier'] ORDER BY code;").await;
+        assert!(
+            (25..=40).contains(&partners.len()),
+            "partners: {}",
+            partners.len()
+        );
+        for partner in &partners {
+            let email = partner["email"].as_str().expect("an example address");
+            assert!(email.ends_with("@example.com"), "{email}");
+            assert!(partner["tax_number"].is_null(), "{partner}");
+            assert!(!partner["name"].as_str().unwrap_or_default().is_empty());
+        }
+        let customers = partners.iter().filter(|p| p["kind"] == "customer").count();
+        let suppliers = partners.iter().filter(|p| p["kind"] == "supplier").count();
+        assert!(customers >= 10 && suppliers >= 5);
+
+        let products = rows_of(handle, "SELECT sku, name FROM product ORDER BY sku;").await;
+        assert!(
+            (30..=50).contains(&products.len()),
+            "products: {}",
+            products.len()
+        );
+        let prices = number(
+            handle,
+            "SELECT count() AS count FROM list_price WHERE product != NONE AND price > 0dec GROUP ALL;",
+        )
+        .await;
+        assert_eq!(prices, products.len(), "every product has a price");
+
+        let deals = rows_of(handle, "SELECT title, amount FROM crm_deal ORDER BY title;").await;
+        assert!(deals.len() >= 2, "deals: {deals:?}");
+
+        let moves = number(handle, "SELECT count() AS count FROM stock_move GROUP ALL;").await;
+        assert!(moves >= 10, "stock moves: {moves}");
+        let levels = registry
+            .call(&ctx, "stock.levels", json!({}))
+            .await
+            .expect("levels");
+        let low = levels
+            .as_array()
+            .expect("levels")
+            .iter()
+            .filter(|level| level["low"] == true)
+            .count();
+        assert_eq!(low, 2, "two products run low: {levels}");
+        let short = rows_of(
+            handle,
+            "SELECT VALUE product FROM stock_on_hand WHERE location.kind = 'internal' AND qty < 5dec AND qty >= 0dec;",
+        )
+        .await;
+        assert_eq!(short.len(), 2, "two shelves below five: {short:?}");
+
+        let quotes = rows_of(handle, "SELECT state FROM quote ORDER BY code, revision;").await;
+        assert_eq!(quotes.len(), 5, "five offers: {quotes:?}");
+        let states: std::collections::BTreeSet<String> = quotes
+            .iter()
+            .filter_map(|row| row["state"].as_str().map(str::to_string))
+            .collect();
+        for state in ["draft", "sent", "accepted", "rejected", "superseded"] {
+            assert!(
+                states.contains(state),
+                "missing quote state {state}: {states:?}"
+            );
+        }
+
+        let sales = rows_of(
+            handle,
+            "SELECT issued_on, due_on FROM invoice WHERE state = 'issued' ORDER BY issued_on;",
+        )
+        .await;
+        let months: std::collections::BTreeSet<String> = sales
+            .iter()
+            .filter_map(|row| row["issued_on"].as_str().map(|d| d[..7].to_string()))
+            .collect();
+        assert!(months.len() >= 3, "sales span three months: {months:?}");
+        let earliest = sales
+            .iter()
+            .filter_map(|row| row["issued_on"].as_str())
+            .min()
+            .expect("an issue day");
+        let oldest = (today - chrono::Duration::days(80))
+            .format("%Y-%m-%d")
+            .to_string();
+        assert!(earliest <= oldest.as_str(), "an old sale: {earliest}");
+        assert!(
+            sales
+                .iter()
+                .any(|row| row["due_on"].as_str() == Some(today.to_string().as_str())),
+            "one is due today: {sales:?}"
+        );
+        assert!(
+            sales.iter().any(|row| row["due_on"]
+                .as_str()
+                .is_some_and(|due| due < today.to_string().as_str())),
+            "one is late: {sales:?}"
+        );
+        assert!(
+            number(
+                handle,
+                "SELECT count() AS count FROM invoice_payment GROUP ALL;"
+            )
+            .await
+                > 0
+        );
+
+        let bills = rows_of(handle, "SELECT day FROM purchase_invoice ORDER BY day;").await;
+        assert!(bills.len() >= 3, "purchase invoices: {bills:?}");
+        let bill_months: std::collections::BTreeSet<String> = bills
+            .iter()
+            .filter_map(|row| row["day"].as_str().map(|d| d[..7].to_string()))
+            .collect();
+        assert!(
+            bill_months.len() >= 3,
+            "purchase invoices span three months: {bill_months:?}"
+        );
+        assert!(
+            number(
+                handle,
+                "SELECT count() AS count FROM purchase_payment GROUP ALL;"
+            )
+            .await
+                >= 3
+        );
+        assert!(
+            number(
+                handle,
+                "SELECT count() AS count FROM journal_entry GROUP ALL;"
+            )
+            .await
+                > 0
+        );
+
+        let metrics = registry
+            .call(&ctx, "shell.metrics", json!({}))
+            .await
+            .expect("metrics");
+        assert!(
+            metrics["waitingForMe"].as_u64().unwrap_or(0) >= 2,
+            "{metrics}"
+        );
+        assert!(metrics["myPending"].as_u64().unwrap_or(0) >= 1, "{metrics}");
+        assert!(
+            metrics["myActivities"].as_u64().unwrap_or(0) >= 3,
+            "{metrics}"
+        );
+        let inbox = registry
+            .call(&ctx, "approvals.inbox", json!({ "limit": 50 }))
+            .await
+            .expect("inbox");
+        assert_eq!(inbox["rows"].as_array().map(Vec::len), Some(2), "{inbox}");
+        let mine = registry
+            .call(&ctx, "activities.mine", json!({}))
+            .await
+            .expect("mine");
+        assert!(
+            mine["today"].as_array().map(Vec::len).unwrap_or(0) >= 3,
+            "{mine}"
+        );
+
+        let month = today.format("%Y-%m").to_string();
+        let calendar = registry
+            .call(&ctx, "calendar.month", json!({ "month": month }))
+            .await
+            .expect("calendar");
+        let appointments = calendar["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|item| item["module"] == "appointment")
+            .count();
+        assert!(appointments >= 4, "this week has appointments: {calendar}");
+        let week_after = (today + chrono::Duration::days(4))
+            .format("%Y-%m-%d")
+            .to_string();
+        let week_items = calendar["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|item| {
+                item["module"] == "appointment"
+                    && item["day"].as_str().is_some_and(|day| {
+                        day >= today.to_string().as_str() && day <= week_after.as_str()
+                    })
+            })
+            .count();
+        assert!(week_items >= 4, "appointments this week: {calendar}");
+
+        let second = general_workspace(&db, "general_day_two").await;
+        sow_for_show(&second, "general", "en")
+            .await
+            .expect("sown twice");
+        assert_eq!(
+            company_snapshot(handle).await,
+            company_snapshot(second.handle()).await,
+            "the same seed gives the same company"
+        );
+    }
+
+    #[test]
+    fn the_general_trade_words_are_in_turkish_english_and_german() {
+        let value: toml::Value =
+            toml::from_str(include_str!("../samples/general_trade.toml")).expect("the trade data");
+        let mut tables = Vec::new();
+        language_tables(&value, &mut tables);
+        assert!(!tables.is_empty());
+        for table in &tables {
+            for language in ["tr", "en", "de"] {
+                assert!(
+                    table
+                        .get(language)
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|word| !word.trim().is_empty()),
+                    "{language}: {table:?}"
+                );
+            }
+        }
+        let products = value
+            .get("product")
+            .and_then(toml::Value::as_array)
+            .expect("products");
+        let first = products
+            .first()
+            .and_then(|row| row.get("name"))
+            .expect("a product name");
+        assert_eq!(in_language(first, "tr"), Value::String("Silgi".into()));
+        assert_eq!(in_language(first, "en"), Value::String("Eraser".into()));
     }
 }

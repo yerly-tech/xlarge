@@ -15,6 +15,7 @@ The **Stock value** screen lists every product in stock on a day with what is on
 
 ## Good to know
 - Each receipt with a price averages into what is on hand; what leaves goes out at the average of its moment. A move between two of your own shelves changes nothing.
+- What was paid carries the sign of the goods. A receipt takes a value of zero or more. Goods going back to a supplier take theirs as a negative value, such as -100, which takes it back out of the average. The other sign is refused, and nothing moves.
 - Goods that arrived with no price are counted at nothing and said so, never shown as free.
 - A delivery note tells the books what it cost at the average of its moment, in the same step that writes it (621 against 153). Goods back from a customer onto a shelf put their cost back.
 - The books hold this from the day this version reached your workspace. Deliveries and receipts before it are not posted after the fact: what was on the shelves then is the opening entry your accountant writes.

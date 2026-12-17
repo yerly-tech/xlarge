@@ -1348,7 +1348,14 @@ async fn run() -> Result<()> {
                         per_day,
                         "this server takes sign-ups at its bare domain"
                     );
-                    Some(sign_up::SignUp::new(terms, legal, per_day).with_plans(plans_on))
+                    let signup = sign_up::SignUp::new(terms, legal, per_day).with_plans(plans_on);
+                    #[cfg(debug_assertions)]
+                    let signup = if std::env::var_os("XLARGE_WALK_MAIL_DNS").is_some() {
+                        signup.with_mail_lookup(std::sync::Arc::new(|_| Box::pin(async { true })))
+                    } else {
+                        signup
+                    };
+                    Some(signup)
                 }
             };
             let db = connect(&settings).await?;
@@ -1418,7 +1425,7 @@ async fn run() -> Result<()> {
                     tenant::migrate(&db).await?;
                     let mut served = 0;
                     for record in tenant::list(&db).await? {
-                        if record.state()?.serves_requests() {
+                        if record.demo_pending != Some(true) && record.state()?.serves_requests() {
                             let handle = db.tenant_as_server(&record.id()?).await?;
                             bring_up_to_date(&handle).await?;
                             xlarge_platform::identity::use_workspace_name(&handle, &record.name)

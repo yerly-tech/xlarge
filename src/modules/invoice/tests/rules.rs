@@ -185,7 +185,9 @@ fn a_line(invoice: &Invoice, product: Option<&str>, qty: &str, price: &str, vat:
     }
 }
 
-/// Each number fits its column; what they come to would not fit a sum.
+/// Each number fits its column; what they come to would not fit a sum. The
+/// person is told the limit, also when the product is past what a decimal
+/// holds, and a line just below it is taken.
 #[tokio::test]
 async fn a_line_too_large_to_total_is_refused() -> Result<()> {
     let world = ready().await?;
@@ -196,13 +198,29 @@ async fn a_line_too_large_to_total_is_refused() -> Result<()> {
         &[("1", "10", "KDV20")],
     )
     .await?;
-    let large = a_line(&draft, None, "1000000000", "1000000000", "KDV20");
-    let err = invoices::add_line(&world.ctx, large)
-        .await
-        .expect_err("a line of 10^18 was stored");
-    assert_eq!(err.code, "db.invalid_value");
+    for (qty, price) in [
+        ("1000000000", "1000000000"),
+        // The limit itself.
+        ("1000000000", "1000000"),
+        ("100000000000000", "1000000000000000000000000000"),
+    ] {
+        let large = a_line(&draft, None, qty, price, "KDV20");
+        let err = invoices::add_line(&world.ctx, large)
+            .await
+            .expect_err("a line at or above 10^15 was stored");
+        assert_eq!(err.code, "invoice.line_too_large", "{qty} x {price}");
+        assert_eq!(err.field.as_deref(), Some("qty"));
+        assert_eq!(
+            err.params.get("most").map(String::as_str),
+            Some("1000000000000000")
+        );
+        let after = invoices::get(&world.handle, &draft.row.id).await?;
+        assert_eq!(after.lines.len(), 1);
+    }
+    let below = a_line(&draft, None, "999999999", "1000000", "KDV20");
+    invoices::add_line(&world.ctx, below).await?;
     let after = invoices::get(&world.handle, &draft.row.id).await?;
-    assert_eq!(after.lines.len(), 1);
+    assert_eq!(after.lines.len(), 2);
     Ok(())
 }
 
@@ -972,6 +990,103 @@ async fn an_export_invoice_carries_no_vat_and_its_customs_codes() -> Result<()> 
         .await,
         "invoice.export_is_abroad",
     );
+    Ok(())
+}
+
+/// An invoice written straight to the database already issued or already
+/// cancelled carries what one issued through the action carries: its number,
+/// its profile and its day, a rate for another currency, a buyer abroad for an
+/// export. Refused, it takes no number from the series.
+// invariant 389
+// invariant 393
+#[tokio::test]
+async fn an_invoice_created_already_issued_is_as_whole_as_an_issued_one() -> Result<()> {
+    let world = ready().await?;
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    let first = issued(&world, &draft, None).await?;
+    assert_eq!(first.row.state, "issued");
+    assert_eq!(first.row.number.as_deref(), Some("EAR2026000000001"));
+    assert_eq!(first.row.profile.as_deref(), Some("earsiv"));
+    assert_eq!(first.row.issued_on.as_deref(), Some("2026-09-30"));
+
+    // The same customer, currency and days as the invoice above, and only
+    // what each case adds.
+    let created = |extra: &str| {
+        format!(
+            "LET $like = (SELECT * FROM ONLY type::record('invoice', $id));
+             CREATE invoice SET kind = 'sale', partner = $like.partner,
+                 company = $like.company, base_currency = $like.base_currency,
+                 places = $like.places, written_on = $like.written_on,
+                 due_on = $like.due_on, payment_days = $like.payment_days,
+                 customer_name = $like.customer_name, created_by = $like.created_by,
+                 {extra}"
+        )
+    };
+    let whole = "number = 'EAR2026000000090', profile = 'earsiv', issued_on = '2026-09-30'";
+    let abroad = "number = 'EXP2026000000090', profile = 'export', issued_on = '2026-09-30'";
+    for state in ["issued", "cancelled"] {
+        for (extra, code) in [
+            ("currency = 'TRY'".to_string(), "invoice.not_numbered"),
+            (
+                "currency = 'TRY', number = 'EAR2026000000090', issued_on = '2026-09-30'".into(),
+                "invoice.not_numbered",
+            ),
+            (
+                "currency = 'TRY', profile = 'earsiv', issued_on = '2026-09-30'".into(),
+                "invoice.not_numbered",
+            ),
+            (
+                "currency = 'TRY', number = 'EAR2026000000090', profile = 'earsiv'".into(),
+                "invoice.not_numbered",
+            ),
+            (
+                "currency = 'TRY', brought = true, issued_on = '2026-09-30'".into(),
+                "invoice.not_numbered",
+            ),
+            (format!("currency = 'USD', {whole}"), "invoice.needs_a_rate"),
+            (
+                format!("currency = 'TRY', {abroad}"),
+                "invoice.export_is_abroad",
+            ),
+        ] {
+            refused_with(
+                direct(
+                    &world.handle,
+                    &created(&format!("state = '{state}', {extra}")),
+                    &first.row.id,
+                )
+                .await,
+                code,
+            );
+        }
+    }
+    let mut counted = world
+        .handle
+        .conn()
+        .query("SELECT VALUE id FROM invoice")
+        .await
+        .map_err(AppError::from)?;
+    let kept: Vec<surrealdb::types::RecordId> = counted.take(0).map_err(AppError::from)?;
+    assert_eq!(kept.len(), 1, "a refused invoice leaves no row");
+
+    // The next invoice issued through the action follows the first.
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    let second = issued(&world, &draft, None).await?;
+    assert_eq!(second.row.number.as_deref(), Some("EAR2026000000002"));
+
+    // A whole one is taken, and so is one brought from another program, which
+    // keeps the number it arrived with and has no profile.
+    for extra in [
+        whole,
+        "brought = true, number = 'OLD-7', issued_on = '2026-09-30'",
+    ] {
+        direct(
+            &world.handle,
+            &created(&format!("state = 'issued', currency = 'TRY', {extra}")),
+            &first.row.id,
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -2026,5 +2141,152 @@ async fn a_loyalty_discount_over_mixed_vat_sums_exactly() -> Result<()> {
         .map(|line| line.row.loyalty_discount)
         .sum();
     assert_eq!(shares, 1200);
+    Ok(())
+}
+
+/// Looking up whether a customer's sales order already has an issued sale
+/// invoice reads directly by `sales_order`, ignoring drafts, down payments,
+/// cancelled invoices and other partners, and still finds the order after
+/// more than 200 newer issued invoices for the same customer.
+#[tokio::test]
+async fn an_orders_issued_invoice_is_found_however_many_invoices_came_after() -> Result<()> {
+    let world = ready().await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        xlarge_module_sales::model::NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("Filter paper".into()),
+            qty: d("2"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    confirm(&world, &order.row.id).await?;
+
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "no invoice yet"
+    );
+
+    // A down-payment invoice on the order is not the final sale invoice.
+    published::issue_down_payment(&world.ctx, &order.row.id, "pay-1", 5_000).await?;
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "a down-payment invoice does not count as invoicing the order"
+    );
+
+    let draft = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "a draft invoice does not count as issued"
+    );
+
+    let done = issued(&world, &draft, None).await?;
+    assert!(
+        published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "the issued sale invoice is found"
+    );
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.abroad, &order.row.id).await?,
+        "another partner does not see this order as invoiced"
+    );
+
+    // Write 205 newer issued invoices for the same customer so the order's
+    // invoice falls past issued_for_customer's 200-row cap.
+    let mut query = String::new();
+    for n in 1..=205u32 {
+        let seq = 1000 + n;
+        query.push_str(&format!(
+            "CREATE type::record('invoice', 'later{n}') SET
+                 company = type::record('company', 'the'),
+                 number = 'EAR2026{seq:09}',
+                 profile = 'earsiv',
+                 state = 'issued',
+                 kind = 'sale',
+                 partner = type::record('partner', $partner),
+                 currency = 'TRY',
+                 base_currency = 'TRY',
+                 places = 2,
+                 written_on = '2026-10-01',
+                 issued_on = '2026-10-01',
+                 due_on = '2026-10-01',
+                 payment_days = 0,
+                 customer_name = 'Customer',
+                 customer_country = 'TR',
+                 customer_e_invoice = false,
+                 created_by = type::record('app_user', $user),
+                 created_at = d'2099-01-01T00:{:02}:{:02}Z';\n",
+            n / 60,
+            n % 60,
+        ));
+    }
+    world
+        .handle
+        .conn()
+        .query(query)
+        .bind(("partner", world.customer.clone()))
+        .bind(("user", world.ctx.principal().user.clone()))
+        .await?
+        .check()?;
+
+    let recent = published::issued_for_customer(&world.handle, &world.customer).await?;
+    assert!(
+        !recent.iter().any(|row| row.row.id == done.row.id),
+        "the order's invoice is now past the 200-row portal window"
+    );
+    assert!(
+        published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "the direct order lookup still finds it past 200 newer invoices"
+    );
+
+    // Check that the index on sales_order is used by the query plan.
+    let mut explained = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(partner) FROM invoice
+             WHERE sales_order = type::record('sales_order', $order)
+               AND state = 'issued'
+               AND (kind ?? 'sale') = 'sale'
+             EXPLAIN",
+        )
+        .bind(("order", order.row.id.clone()))
+        .await?;
+    let plan: Vec<serde_json::Value> = explained.take(0)?;
+    let plan_text = serde_json::to_string(&plan).expect("plan json");
+    assert!(
+        plan_text.contains("invoice_sales_order"),
+        "expected invoice_sales_order in query plan, got {plan_text}"
+    );
+
+    // Once cancelled, the order no longer has an issued invoice.
+    invoices::cancel(
+        &world.ctx,
+        At {
+            id: done.row.id.clone(),
+            version: done.row.version,
+        },
+    )
+    .await?;
+    assert!(
+        !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
+        "a cancelled invoice does not count as issued"
+    );
     Ok(())
 }

@@ -62,6 +62,7 @@ not_a_tool = [
   "mail.set_reply_to", "mail.set_server", "mail.standing", "mail.try_server",
   "mail.box", "mail.set_box", "mail.remove_box", "mail.fetch",
   "mail.aliases", "mail.set_alias", "mail.remove_alias", "mail.receive",
+  "mail.waiting", "mail.decide_waiting",
   "mail.groups", "mail.save_group", "mail.post_group", "mail.remove_group",
   "platform.recycle", "platform.recycle_preview", "platform.recycle_rules",
   "platform.remove_recycle", "platform.save_recycle",

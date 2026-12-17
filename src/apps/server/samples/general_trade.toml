@@ -1,0 +1,295 @@
+# The general kind's working day: invented customers, suppliers, products,
+# deals and to-dos, beside the first rows in general.toml. Names, addresses and
+# numbers are invented; every address is at example.com and no tax number is kept.
+# turkish-on-purpose: sample data a visitor reads in Turkish, beside its English and its German.
+[[customer]]
+name = { tr = "Papatya Kırtasiye Ltd. Şti.", en = "Daisy Stationery Ltd", de = "Gänseblümchen Schreibwaren GmbH" }
+email = "daisy.stationery@example.com"
+city = { tr = "İstanbul", en = "Istanbul", de = "Istanbul" }
+[[customer]]
+name = { tr = "Mavi Defter Ticaret Ltd.", en = "Blue Notebook Trading Ltd", de = "Blaues Heft Handel GmbH" }
+email = "blue.notebook@example.com"
+city = { tr = "Ankara", en = "Ankara", de = "Ankara" }
+[[customer]]
+name = { tr = "Kuzey Işık Büro Ltd.", en = "Northlight Office Ltd", de = "Nordlicht Büro GmbH" }
+email = "northlight.office@example.com"
+city = { tr = "İzmir", en = "Izmir", de = "Izmir" }
+[[customer]]
+name = { tr = "Elma Şekeri Ticaret Ltd.", en = "Candy Apple Trading Ltd", de = "Liebesapfel Handel GmbH" }
+email = "candy.apple@example.com"
+city = { tr = "Bursa", en = "Bursa", de = "Bursa" }
+[[customer]]
+name = { tr = "Yağmur Ofis Malzemeleri Ltd.", en = "Rain Office Supplies Ltd", de = "Regen Bürobedarf GmbH" }
+email = "rain.office@example.com"
+city = { tr = "Antalya", en = "Antalya", de = "Antalya" }
+[[customer]]
+name = { tr = "Limon Fidanı Ticaret Ltd.", en = "Lemon Sapling Trading Ltd", de = "Zitronenbaum Handel GmbH" }
+email = "lemon.sapling@example.com"
+city = { tr = "Konya", en = "Konya", de = "Konya" }
+[[customer]]
+name = { tr = "Bulut Kalem Ltd.", en = "Cloud Pen Ltd", de = "Wolkenstift GmbH" }
+email = "cloud.pen@example.com"
+city = { tr = "Kayseri", en = "Kayseri", de = "Kayseri" }
+[[customer]]
+name = { tr = "Zeytin Dalı Kırtasiye Ltd.", en = "Olive Branch Stationery Ltd", de = "Olivenzweig Schreibwaren GmbH" }
+email = "olive.branch@example.com"
+city = { tr = "Eskişehir", en = "Eskisehir", de = "Eskisehir" }
+[[customer]]
+name = { tr = "Kırmızı Bisiklet Büro Ltd.", en = "Red Bicycle Office Ltd", de = "Rotes Fahrrad Büro GmbH" }
+email = "red.bicycle@example.com"
+city = { tr = "Adana", en = "Adana", de = "Adana" }
+[[customer]]
+name = { tr = "Mercan Kırtasiye Ltd.", en = "Coral Stationery Ltd", de = "Korallen Schreibwaren GmbH" }
+email = "coral.stationery@example.com"
+city = { tr = "Gaziantep", en = "Gaziantep", de = "Gaziantep" }
+[[customer]]
+name = { tr = "Sardunya Ticaret Ltd.", en = "Geranium Trading Ltd", de = "Geranien Handel GmbH" }
+email = "geranium.trading@example.com"
+city = { tr = "İstanbul", en = "Istanbul", de = "Istanbul" }
+[[customer]]
+name = { tr = "Çınar Gölgesi Ofis Ltd.", en = "Plane Tree Office Ltd", de = "Platanen Schatten Büro GmbH" }
+email = "plane.tree@example.com"
+city = { tr = "Ankara", en = "Ankara", de = "Ankara" }
+[[customer]]
+name = { tr = "Küçük Fener Ticaret Ltd.", en = "Little Lantern Trading Ltd", de = "Kleine Laterne Handel GmbH" }
+email = "little.lantern@example.com"
+city = { tr = "İzmir", en = "Izmir", de = "Izmir" }
+[[customer]]
+name = { tr = "Portakal Çiçeği Büro Ltd.", en = "Orange Blossom Office Ltd", de = "Orangenblüte Büro GmbH" }
+email = "orange.blossom@example.com"
+city = { tr = "Bursa", en = "Bursa", de = "Bursa" }
+[[customer]]
+name = { tr = "Gümüş Kâğıt Ticaret Ltd.", en = "Silver Paper Trading Ltd", de = "Silberpapier Handel GmbH" }
+email = "silver.paper@example.com"
+city = { tr = "Antalya", en = "Antalya", de = "Antalya" }
+[[customer]]
+name = { tr = "Bahar Esintisi Kırtasiye Ltd.", en = "Spring Breeze Stationery Ltd", de = "Frühlingsbrise Schreibwaren GmbH" }
+email = "spring.breeze@example.com"
+city = { tr = "Konya", en = "Konya", de = "Konya" }
+[[customer]]
+name = { tr = "Yonca Büro Ltd.", en = "Clover Office Ltd", de = "Klee Büro GmbH" }
+email = "clover.office@example.com"
+city = { tr = "Kayseri", en = "Kayseri", de = "Kayseri" }
+[[customer]]
+name = { tr = "Fındık Kabuğu Ticaret Ltd.", en = "Hazelnut Shell Trading Ltd", de = "Haselnussschale Handel GmbH" }
+email = "hazelnut.shell@example.com"
+city = { tr = "Eskişehir", en = "Eskisehir", de = "Eskisehir" }
+[[customer]]
+name = { tr = "Fesleğen Büro Ltd.", en = "Basil Office Ltd", de = "Basilikum Büro GmbH" }
+email = "basil.office@example.com"
+city = { tr = "İstanbul", en = "Istanbul", de = "Istanbul" }
+[[customer]]
+name = { tr = "Kiraz Çiçeği Kırtasiye Ltd.", en = "Cherry Blossom Stationery Ltd", de = "Kirschblüte Schreibwaren GmbH" }
+email = "cherry.blossom@example.com"
+city = { tr = "Ankara", en = "Ankara", de = "Ankara" }
+[[customer]]
+name = { tr = "Deniz Yıldızı Ofis Ltd.", en = "Starfish Office Ltd", de = "Seestern Büro GmbH" }
+email = "starfish.office@example.com"
+city = { tr = "İzmir", en = "Izmir", de = "Izmir" }
+[[customer]]
+name = { tr = "Kavak Yaprağı Ticaret Ltd.", en = "Poplar Leaf Trading Ltd", de = "Pappelblatt Handel GmbH" }
+email = "poplar.leaf@example.com"
+city = { tr = "Bursa", en = "Bursa", de = "Bursa" }
+[[customer]]
+name = { tr = "Gökyüzü Kalem Ltd.", en = "Sky Pen Ltd", de = "Himmelsstift GmbH" }
+email = "sky.pen@example.com"
+city = { tr = "Antalya", en = "Antalya", de = "Antalya" }
+[[supplier]]
+name = { tr = "Anadolu Kâğıt Tedarik Ltd.", en = "Anatolia Paper Supply Ltd", de = "Anatolien Papierlieferung GmbH" }
+email = "anatolia.paper@example.com"
+city = { tr = "Ankara", en = "Ankara", de = "Ankara" }
+[[supplier]]
+name = { tr = "Marmara Büro Dağıtım Ltd.", en = "Marmara Office Distribution Ltd", de = "Marmara Bürovertrieb GmbH" }
+email = "marmara.office@example.com"
+city = { tr = "İstanbul", en = "Istanbul", de = "Istanbul" }
+[[supplier]]
+name = { tr = "Ege Kalem Fabrikası Ltd.", en = "Aegean Pen Factory Ltd", de = "Ägäische Stiftfabrik GmbH" }
+email = "aegean.pen@example.com"
+city = { tr = "İzmir", en = "Izmir", de = "Izmir" }
+[[supplier]]
+name = { tr = "Karadeniz Kırtasiye Toptan Ltd.", en = "Black Sea Stationery Wholesale Ltd", de = "Schwarzmeer Schreibwaren Großhandel GmbH" }
+email = "blacksea.stationery@example.com"
+city = { tr = "Trabzon", en = "Trabzon", de = "Trabzon" }
+[[supplier]]
+name = { tr = "Akdeniz Ofis Ürünleri Ltd.", en = "Mediterranean Office Products Ltd", de = "Mittelmeer Büroprodukte GmbH" }
+email = "mediterranean.office@example.com"
+city = { tr = "Antalya", en = "Antalya", de = "Antalya" }
+[[supplier]]
+name = { tr = "İç Anadolu Kâğıt Ltd.", en = "Central Anatolia Paper Ltd", de = "Zentralanatolien Papier GmbH" }
+email = "central.paper@example.com"
+city = { tr = "Konya", en = "Konya", de = "Konya" }
+[[supplier]]
+name = { tr = "Trakya Ambalaj Tedarik Ltd.", en = "Thrace Packaging Supply Ltd", de = "Thrakien Verpackungslieferung GmbH" }
+email = "thrace.packaging@example.com"
+city = { tr = "Edirne", en = "Edirne", de = "Edirne" }
+[[supplier]]
+name = { tr = "Toros Defter Sanayi Ltd.", en = "Taurus Notebook Works Ltd", de = "Taurus Heftwerk GmbH" }
+email = "taurus.notebook@example.com"
+city = { tr = "Adana", en = "Adana", de = "Adana" }
+[[supplier]]
+name = { tr = "Boğaz Kırtasiye Tedarik Ltd.", en = "Bosphorus Stationery Supply Ltd", de = "Bosporus Schreibwarenlieferung GmbH" }
+email = "bosphorus.stationery@example.com"
+city = { tr = "İstanbul", en = "Istanbul", de = "Istanbul" }
+[[product]]
+sku = "YEN-001"
+name = { tr = "Silgi", en = "Eraser", de = "Radiergummi" }
+price = "6.50"
+[[product]]
+sku = "YEN-002"
+name = { tr = "Cetvel", en = "Ruler", de = "Lineal" }
+price = "14.00"
+[[product]]
+sku = "YEN-003"
+name = { tr = "Makas", en = "Scissors", de = "Schere" }
+price = "42.50"
+[[product]]
+sku = "YEN-004"
+name = { tr = "Yapıştırıcı", en = "Glue Stick", de = "Klebestift" }
+price = "18.90"
+[[product]]
+sku = "YEN-005"
+name = { tr = "Bant", en = "Adhesive Tape", de = "Klebeband" }
+price = "9.75"
+[[product]]
+sku = "YEN-006"
+name = { tr = "Zımba", en = "Stapler", de = "Tacker" }
+price = "135.00"
+[[product]]
+sku = "YEN-007"
+name = { tr = "Ataç", en = "Paper Clip", de = "Büroklammer" }
+price = "4.25"
+[[product]]
+sku = "YEN-008"
+name = { tr = "Fosforlu Kalem", en = "Highlighter", de = "Textmarker" }
+price = "22.00"
+[[product]]
+sku = "YEN-009"
+name = { tr = "Kurşun Kalem", en = "Pencil", de = "Bleistift" }
+price = "7.50"
+[[product]]
+sku = "YEN-010"
+name = { tr = "Boyama Kalemi", en = "Coloured Pencil", de = "Buntstift" }
+price = "11.50"
+[[product]]
+sku = "YEN-011"
+name = { tr = "Resim Defteri", en = "Sketchbook", de = "Skizzenbuch" }
+price = "48.00"
+[[product]]
+sku = "YEN-012"
+name = { tr = "Dosya Klasörü", en = "File Folder", de = "Aktenordner" }
+price = "32.00"
+[[product]]
+sku = "YEN-013"
+name = { tr = "Arşiv Kutusu", en = "Archive Box", de = "Archivbox" }
+price = "65.00"
+[[product]]
+sku = "YEN-014"
+name = { tr = "A4 Fotokopi Kağıdı", en = "A4 Copy Paper", de = "A4 Kopierpapier" }
+price = "89.90"
+[[product]]
+sku = "YEN-015"
+name = { tr = "Not Kağıdı", en = "Sticky Note", de = "Haftnotiz" }
+price = "15.00"
+[[product]]
+sku = "YEN-016"
+name = { tr = "Kraft Kağıt", en = "Kraft Paper", de = "Kraftpapier" }
+price = "28.50"
+[[product]]
+sku = "YEN-017"
+name = { tr = "Zarf", en = "Envelope", de = "Umschlag" }
+price = "6.00"
+[[product]]
+sku = "YEN-018"
+name = { tr = "Etiket", en = "Label Sticker", de = "Etikett" }
+price = "13.25"
+[[product]]
+sku = "YEN-019"
+name = { tr = "Masa Takvimi", en = "Desk Calendar", de = "Tischkalender" }
+price = "54.00"
+[[product]]
+sku = "YEN-020"
+name = { tr = "Hesap Makinesi", en = "Calculator", de = "Taschenrechner" }
+price = "185.00"
+[[product]]
+sku = "YEN-021"
+name = { tr = "Kalemlik", en = "Pen Holder", de = "Stiftehalter" }
+price = "39.90"
+[[product]]
+sku = "YEN-022"
+name = { tr = "Evrak Çantası", en = "Document Bag", de = "Aktentasche" }
+price = "210.00"
+[[product]]
+sku = "YEN-023"
+name = { tr = "Yazı Tahtası", en = "Whiteboard", de = "Whiteboard" }
+price = "320.00"
+[[product]]
+sku = "YEN-024"
+name = { tr = "Tahta Kalemi", en = "Whiteboard Marker", de = "Whiteboard-Marker" }
+price = "24.50"
+[[product]]
+sku = "YEN-025"
+name = { tr = "Dosya Standı", en = "Letter Tray", de = "Dokumentenablage" }
+price = "72.00"
+[[product]]
+sku = "YEN-026"
+name = { tr = "Planlayıcı", en = "Planner", de = "Planer" }
+price = "96.00"
+[[product]]
+sku = "YEN-027"
+name = { tr = "Mürekkep", en = "Ink Bottle", de = "Tintenflasche" }
+price = "58.00"
+[[product]]
+sku = "YEN-028"
+name = { tr = "Toner", en = "Toner Cartridge", de = "Tonerkartusche" }
+price = "740.00"
+[[product]]
+sku = "YEN-029"
+name = { tr = "Kablosuz Fare", en = "Wireless Mouse", de = "Funkmaus" }
+price = "245.00"
+[[product]]
+sku = "YEN-030"
+name = { tr = "Klavye", en = "Keyboard", de = "Tastatur" }
+price = "390.00"
+[[product]]
+sku = "YEN-031"
+name = { tr = "USB Bellek", en = "USB Drive", de = "USB-Stick" }
+price = "165.00"
+[[product]]
+sku = "YEN-032"
+name = { tr = "Masa Lambası", en = "Desk Lamp", de = "Schreibtischlampe" }
+price = "275.00"
+[[product]]
+sku = "YEN-033"
+name = { tr = "Çöp Kovası", en = "Waste Bin", de = "Abfalleimer" }
+price = "84.00"
+[[deal]]
+title = { tr = "Bahar kırtasiye paketi", en = "Spring stationery package", de = "Frühlings-Schreibwarenpaket" }
+amount = "18500.00"
+[[deal]]
+title = { tr = "Ofis yenileme siparişi", en = "Office refresh order", de = "Büro-Auffrischungsauftrag" }
+amount = "32750.00"
+[[activity]]
+type = "todo"
+summary = { tr = "Açık faturaları ara", en = "Call about open invoices", de = "Offene Rechnungen nachfragen" }
+note = { tr = "Yıldız Ticaret ve Papatya Kırtasiye", en = "Star Trading and Daisy Stationery", de = "Stern Handel und Gänseblümchen Schreibwaren" }
+[[activity]]
+type = "call"
+summary = { tr = "Sipariş teslimatını doğrula", en = "Confirm the order delivery", de = "Lieferung der Bestellung bestätigen" }
+note = { tr = "Mavi Defter Ticaret", en = "Blue Notebook Trading", de = "Blaues Heft Handel" }
+[[activity]]
+type = "email"
+summary = { tr = "Teklifleri gözden geçir", en = "Review the open quotes", de = "Offene Angebote prüfen" }
+note = { tr = "Bu haftaki müşteri yanıtları", en = "This week's customer replies", de = "Kundenantworten dieser Woche" }
+[[appointment_note]]
+text = { tr = "Numune teslimi ve sipariş görüşmesi", en = "Sample drop-off and order review", de = "Musterabgabe und Auftragsprüfung" }
+[[approval_reference]]
+text = { tr = "Dönem sonu sayım farkı", en = "Period-end count difference", de = "Inventurdifferenz zum Periodenende" }
+[[quote_note]]
+text = { tr = "Bahar kampanyası", en = "Spring campaign", de = "Frühlingsaktion" }
+[word]
+opening_stock = { tr = "Açılış stoku", en = "Opening stock", de = "Anfangsbestand" }
+workshop_issue = { tr = "Atölyeye çıkış", en = "Issued to the workshop", de = "Ausgabe an die Werkstatt" }
+payment = { tr = "Müşteri ödemesi", en = "Customer payment", de = "Kundenzahlung" }
+supplier_purchase = { tr = "Dönem alımı", en = "Regular purchase", de = "Regelmäßiger Einkauf" }
+supplier_payment = { tr = "Tedarikçi ödemesi", en = "Supplier payment", de = "Lieferantenzahlung" }
+waiting_order = { tr = "Onay bekleyen sipariş", en = "Order waiting for approval", de = "Bestellung zur Genehmigung" }

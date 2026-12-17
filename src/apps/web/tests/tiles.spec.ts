@@ -141,7 +141,7 @@ test("Today and the overview are a grid of tiles, one card deep (spec 213, 3A)",
   await scanBothThemes(page, "the overview");
 });
 
-test("on a 390 px phone the tiles are one column and nothing scrolls sideways (spec 213, 3A)", async ({ page }) => {
+test("on a 390 px phone the tiles are one column and nothing scrolls sideways (spec 213, 3A)", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
   const text = await labels(page);

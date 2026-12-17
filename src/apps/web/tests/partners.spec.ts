@@ -13,7 +13,7 @@ import { labels, openEntry, showFullMenu, signIn, unique, valueBeside } from "./
 // server what a code means and then checks the page says exactly that, which
 // also proves the dictionary reaches the browser at all.
 
-test("a partner added in the form appears in the list", async ({ page }) => {
+test("a partner added in the form appears in the list", { tag: "@path" }, async ({ page }) => {
   await signIn(page);
   const text = await labels(page);
 

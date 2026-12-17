@@ -17,7 +17,7 @@ import { labels, openEntry, signIn, unique } from "./session";
 // The expected text is never written here. A test that hardcodes a label is a
 // second copy of the dictionary, and the two drift.
 
-test("a product is added with a unit chosen from the module that owns units", async ({ page }) => {
+test("a product is added with a unit chosen from the module that owns units", { tag: "@path" }, async ({ page }) => {
   await signIn(page);
   const text = await labels(page);
 

@@ -9,6 +9,9 @@ publish = false
 # One test binary, tests/it.rs, not one per file in tests/.
 autotests = false
 
+[features]
+test-support = []
+
 [dependencies]
 # The agent's model (spec 033): rig behind `agents::provider::Provider`.
 rig-core = { workspace = true }
@@ -72,7 +75,7 @@ quick-xml = { version = "0.41.0", default-features = false }
 # feature; this crate was chosen on 2026-11-12 (spec 178, B49). 0.42 is
 # the first line that closes RUSTSEC-2026-0187 (a stack overflow on a deeply
 # nested object); 0.40 has no patched release.
-lopdf = { version = "0.42.0", default-features = false }
+lopdf = { version = "0.48.0", default-features = false }
 # A directory people sign in with (spec 178, B53). Decided
 # 2026-11-13: default features off, so no native-tls and no OpenSSL.
 # `tls-rustls` alone does not compile: the crate requires `rustls-provider`
@@ -85,23 +88,22 @@ ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls"
 # can install the aws-lc-rs provider. Not a second provider.
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
 # Incoming mail over IMAP (spec 178). Decided 2026-11-13:
-# async-imap 0.11, default features off, runtime-tokio, over this workspace's
+# async-imap, default features off, runtime-tokio, over this workspace's
 # rustls. mail-parser 0.11 reads the message. Both pins are exact.
-async-imap = { version = "=0.11.3", default-features = false, features = ["runtime-tokio"] }
+async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"] }
 mail-parser = { version = "=0.11.9", default-features = false }
 # Already in the lock through lettre. Named here so the mailbox can speak TLS
 # with the same rustls. Not a second TLS stack.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12", "aws_lc_rs"] }
 webpki-roots = "=1.0.12"
-# Web Push (spec 178, B47). p256 0.13.2 and hkdf 0.12.4 are already in the
-# lock. aes-gcm 0.10.3 was pinned on 2026-11-13. `ecdh` is not a default
-# of p256. hkdf 0.12 speaks digest 0.10, so the hash is sha2 0.10.9, already
-# in the lock beside p256; the workspace sha2 is 0.11 and cannot be that hash.
+# Web Push (spec 178, B47). p256 0.14.0 and hkdf 0.13.0 are already in the
+# lock. aes-gcm 0.11.1 was pinned on 2026-12-16. `ecdh` is not a default
+# of p256. hkdf 0.13 speaks digest 0.11, so the hash is the workspace sha2
+# 0.11, already in the lock beside p256.
 # aes-gcm's getrandom feature is left off: this crate draws its own bytes.
 p256 = { version = "=0.14.0", features = ["ecdh"] }
-hkdf = { version = "=0.12.4" }
-sha2_010 = { package = "sha2", version = "=0.10.9" }
-aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes", "alloc"] }
+hkdf = { version = "=0.13.0" }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }
 # Passkey registration and sign-in (spec 206). Attestation and experimental
 # conditional UI stay off; state serialisation persists short-lived ceremonies
 # in the server database, never in a client cookie. Measured on webauthn-rs 0.6.3.
@@ -113,6 +115,8 @@ webauthn-rs = { version = "=0.6.3", default-features = false, features = ["dange
 toml = { workspace = true }
 
 [dev-dependencies]
+# Integration tests link the platform as a library, without cfg(test).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 futures = { workspace = true }
 # A signing certificate and key made in the certificate test, so no key is kept in the tree.
 rcgen = { workspace = true }

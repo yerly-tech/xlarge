@@ -380,7 +380,17 @@ pub(crate) async fn serve(
     company: Option<CompanyDoor>,
 ) -> Result<()> {
     let registry = modules::registry()?;
-    start_the_jobs(db.clone(), store.clone(), served.clone(), registry.clone()).await?;
+    if let Some(demo) = &demo {
+        demo.start_pool(&db, &store).await?;
+    }
+    start_the_jobs(
+        db.clone(),
+        store.clone(),
+        served.clone(),
+        registry.clone(),
+        demo.clone(),
+    )
+    .await?;
     start_idle_workspaces(db.clone());
     // The vectors behind `.similar` (spec 148, part E), made again in the
     // background when the model changes or a record is new.

@@ -266,7 +266,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Batches on a shelf whose last day comes within thirty days",
+            summary: "Batches on a shelf whose last day comes within the product's alert days",
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(

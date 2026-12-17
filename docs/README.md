@@ -43,7 +43,7 @@ a year later.
 | 0003 | A rewrite, and two editions | The previous system is read-only reference; this one is rebuilt with a free edition and a paid one. |
 | 0004 | What gets a version number | Only what somebody installs or depends on; not every document. |
 | 0005 | Editions and the boundary rule | Open code, paid operation (spec 207 amendment 1): what two or more verticals can use is the core's and community, CAPA, electronic signatures, procedures, recalls and statistics included; a laboratory's ISO/IEC 17025 accreditation is the private `xlarge-lims` vertical's, hosted only; `xlarge-cloud` (renamed from `xlarge-enterprise` on 2026-11-25) is the hosted operation only. The core, `xlarge-cloud` and each vertical are their own repositories, pinned to one immutable core tag and named by a compatibility manifest. |
-| 0006 | Year one scope and the first slice | The laboratory first, commercial modules after, and when this repository goes public. |
+| 0006 | Year one scope and the first slice | The laboratory first, commercial modules after, and when this repository goes public. Since spec 207 (2026-11-23) the core is the general community ERP, and laboratory work is the private, hosted `xlarge-lims`, not self-hosted. |
 | 0007 | Cross-cutting rules | Time, money, error codes, roles, the ledger, costing, agents, customisation, identifiers — the rules no module may re-argue. |
 | 0008 | Repository layout and the stack | Rust and axum in one binary, SurrealDB with a database per workspace, SolidJS and A2UI, proven in phase 0 before anything was built on it. |
 | 0009 | A module is a folder, and a screen is a file | A module is a crate with a manifest, a schema, surfaces and tests; the platform knows no module's name. |
@@ -75,7 +75,7 @@ a year later.
 | 0035 | A workspace as a connector | Each workspace is its own OAuth authorization server and MCP resource at its own address. |
 | 0036 | The moving average in the books | Stock is worth its moving weighted average, written in each move's own transaction, and the books post that. |
 | 0037 | The owner switches the modules | The owner switches community modules on and off; the server keeps what a module depends on. |
-| 0038 | The hosted service's free modules and sign-up | The free list is a server setting checked at boot; a module not on it is paid. Amended 2026-12-11: on the hosted service `plans.md` supersedes it (the core plus one app free, each further app priced, a trial at sign-up); the free list stays for a server of one's own. |
+| 0038 | The hosted service's free modules and sign-up | The free list is a server setting checked at boot; a module not on it is paid. Amended 2026-12-11: on the hosted service `plans.md` supersedes it (the core plus one app free, each further app priced, a trial at sign-up); the free list stays for a server of one's own. Amended 2026-12-14: `XLARGE_PLANS` and the free list are never set together, hosted sign-up needs no free list, and the hosted stack's files are not in this repository. |
 | 0039 | The owner's own takeout | The owner downloads the same file a restore reads, kept outside the workspace for seven days. |
 | 0040 | A group of workspaces, and the one door across | Workspaces form a group by each owner's consent, and one door reads across it. |
 | 0041 | The dealer door | A `dealers` module and a `/dealer/v1/` door that Yerly's server calls; off until `XLARGE_DEALER_DOOR=on`. |

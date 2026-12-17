@@ -17,6 +17,7 @@ use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::ids;
+use xlarge_platform::notify;
 use xlarge_platform::tenant;
 
 struct World {
@@ -415,6 +416,57 @@ async fn shipping_writes_one_note_moves_the_batches_and_ships_nothing_twice() ->
     Ok(())
 }
 
+/// A delivery note and its lines are written once: neither can be deleted or
+/// changed, even straight on the table.
+#[tokio::test]
+async fn a_delivery_note_and_its_lines_cannot_be_deleted() -> Result<()> {
+    let world = ready().await?;
+    let note = a_note(&world).await?;
+    let line: Vec<serde_json::Value> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM stock_delivery_line
+             WHERE delivery = type::record('stock_delivery', $id)
+             ORDER BY position LIMIT 1",
+        )
+        .bind(("id", note.id.clone()))
+        .await?
+        .take(0)?;
+    let line = line[0].as_str().expect("a line of the note").to_string();
+
+    for (what, statement, id, expected) in [
+        (
+            "deleting one line",
+            "DELETE type::record('stock_delivery_line', $id)",
+            line,
+            "stock.delivery_immutable",
+        ),
+        (
+            "deleting the note",
+            "DELETE type::record('stock_delivery', $id)",
+            note.id.clone(),
+            "stock.delivery_immutable",
+        ),
+        (
+            "changing the customer on the note",
+            "UPDATE type::record('stock_delivery', $id) SET partner_name = 'Someone Else'",
+            note.id.clone(),
+            "db.readonly",
+        ),
+    ] {
+        let refused = match world.handle.guarded(statement).bind("id", id).run().await {
+            Ok(_) => panic!("{what} must be refused"),
+            Err(err) => err,
+        };
+        assert_eq!(refused.code, expected, "{what}");
+    }
+
+    let sheet = delivery::sheet(&world.handle, &note.id).await?;
+    assert_eq!(sheet["rows"].as_array().map(Vec::len), Some(2));
+    Ok(())
+}
+
 /// Two people ship the same order at the same moment: one note is written, the
 /// line ships what it ordered and no more, and the second is refused.
 #[tokio::test]
@@ -641,14 +693,104 @@ async fn a_batch_reads_whole_prints_its_code_and_warns_before_it_expires() -> Re
 
     // And the managers are told, as of an expired one.
     actions::declare_rules(&world.handle).await?;
-    xlarge_platform::notify::evaluate(&world.ctx).await?;
-    let told: Vec<serde_json::Value> = world
+    assert_eq!(expiring_codes(&world).await?, ["B"]);
+    Ok(())
+}
+
+async fn expiring_codes(world: &World) -> Result<Vec<String>> {
+    assert_eq!(notify::evaluate(&world.ctx).await?.broken, 0);
+    let mut codes: Vec<String> = world
         .handle
         .conn()
         .query("SELECT VALUE params.code FROM notification WHERE code = 'stock.alert.lot_expiring'")
         .await?
         .take(0)?;
-    assert_eq!(told, vec![serde_json::json!("B")]);
+    codes.sort();
+    Ok(codes)
+}
+
+async fn expiring_with_alert(days: i64) -> Result<Vec<String>> {
+    use xlarge_module_stock::{actions, levels};
+    let world = ready().await?;
+    actions::declare_rules(&world.handle).await?;
+    let acid = actions::scan(&world.handle, "ACID")
+        .await?
+        .into_iter()
+        .find(|hit| hit.what == "product")
+        .expect("acid");
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({ "id": acid.id, "alertDays": days }))
+            .expect("a setting"),
+    )
+    .await?;
+    expiring_codes(&world).await
+}
+
+#[tokio::test]
+async fn expiring_bell_reaches_december_at_120_days() -> Result<()> {
+    assert_eq!(expiring_with_alert(120).await?, ["A", "B"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn expiring_bell_at_zero_days_only_warns_on_the_expiry_date() -> Result<()> {
+    assert!(expiring_with_alert(0).await?.is_empty());
+    Ok(())
+}
+
+async fn expiring_rule(handle: &Handle) -> Result<notify::Rule> {
+    Ok(notify::rules(handle)
+        .await?
+        .into_iter()
+        .find(|rule| rule.key == "stock.lot_expiring")
+        .expect("the expiring rule"))
+}
+
+#[tokio::test]
+async fn expiring_bell_upgrades_only_the_enabled_shipped_rule() -> Result<()> {
+    use xlarge_module_stock::actions;
+    const OLD: &str = "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
+                       WHERE expires_on != NONE AND expires_on >= $today \
+                       AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
+                       AND id IN (SELECT VALUE lot FROM stock_on_hand \
+                                  WHERE qty > 0dec AND location.kind = 'internal')";
+    let world = ready().await?;
+    let handle = &world.handle;
+    actions::declare_rules(handle).await?;
+    let fresh = expiring_rule(handle).await?;
+    let old_name = "A batch on a shelf expires within thirty days";
+    for (query, enabled) in [
+        ("SELECT code FROM stock_lot", true),
+        (OLD, false),
+        (OLD, true),
+    ] {
+        notify::put_rule(
+            handle,
+            notify::NewRule {
+                key: fresh.key.clone(),
+                name: old_name.into(),
+                query: query.into(),
+                code: fresh.code.clone(),
+                level: Some(notify::Level::Warning),
+                role: Some(Role::Manager),
+                link: fresh.link.clone(),
+            },
+        )
+        .await?;
+        notify::set_rule_enabled(handle, &fresh.key, enabled).await?;
+        actions::declare_rules(handle).await?;
+        let rule = expiring_rule(handle).await?;
+        assert_eq!(rule.enabled, enabled);
+        if enabled && query == OLD {
+            assert_ne!(rule.query, OLD);
+            assert_eq!(rule.query, fresh.query);
+            assert_eq!(rule.name, fresh.name);
+        } else {
+            assert_eq!(rule.query, query);
+            assert_eq!(rule.name, old_name);
+        }
+    }
     Ok(())
 }
 

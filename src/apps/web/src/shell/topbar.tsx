@@ -52,7 +52,7 @@ export function TopBar(props: {
   onSignOut: () => void;
 }): JSX.Element {
   return (
-    <header class="xl-edge-top sticky top-0 z-20 flex h-[calc(4rem_+_env(safe-area-inset-top,0px))] shrink-0 items-center gap-1.5 border-b border-xl-stroke bg-xl-card px-3 sm:gap-2 sm:px-5">
+    <header class="xl-topbar xl-edge-top sticky top-0 z-20 flex h-[calc(var(--safir-bar)_+_env(safe-area-inset-top,0px))] shrink-0 items-center gap-(--safir-space) border-b border-xl-stroke bg-xl-card px-(--safir-edge) sm:gap-2">
       <button
         ref={(element) => props.toggleRef(element)}
         type="button"
@@ -67,13 +67,13 @@ export function TopBar(props: {
       <Trail crumbs={props.crumbs} onOpen={props.onOpen} />
       <button
         type="button"
-        class="hidden h-9 w-56 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-xl-stroke bg-xl-field px-3 text-sm text-xl-muted hover:border-xl-faint md:flex xl:w-72"
+        class="hidden h-xl-control w-56 shrink-0 cursor-pointer items-center gap-2 rounded-(--safir-control-radius) border border-xl-stroke bg-xl-field px-3 text-sm text-xl-muted hover:border-xl-faint md:flex xl:w-72"
         data-tour="search"
         onClick={() => props.onSearch()}
       >
         <Icon name="search" class="size-4 shrink-0" />
         <span class="min-w-0 flex-1 truncate text-start">{t("shell.search")}</span>
-        <kbd class="ms-auto rounded border border-xl-stroke bg-xl-card px-1.5 font-sans text-[11px] font-medium text-xl-muted">
+        <kbd class="ms-auto rounded border border-xl-stroke bg-xl-card px-1.5 font-sans text-xl-11 font-medium text-xl-muted">
           ⌘K
         </kbd>
       </button>
@@ -142,7 +142,7 @@ function Trail(props: { crumbs: Crumb[]; onOpen: (screen: string) => void }): JS
                 <a
                   href="#"
                   title={crumb().text}
-                  class="truncate rounded-sm hover:text-xl-navy hover:underline focus-visible:outline-2 focus-visible:outline-xl-blue"
+                  class="truncate rounded-sm hover:text-xl-navy hover:underline"
                   onClick={(event) => {
                     event.preventDefault();
                     const screen = crumb().screen;
@@ -208,7 +208,7 @@ function Account(props: {
   }
 
   const item =
-    "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-xl-navy hover:bg-xl-field focus-visible:bg-xl-field focus-visible:outline-none";
+    "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-xl-navy hover:bg-xl-hover focus-visible:bg-xl-hover";
 
   return (
     <div ref={root} class="relative shrink-0">
@@ -216,7 +216,7 @@ function Account(props: {
         ref={button}
         id="xl-account"
         type="button"
-        class="flex h-9 cursor-pointer items-center gap-2 rounded-lg px-1 hover:bg-xl-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-xl-blue sm:pe-2"
+        class="flex min-h-xl-control cursor-pointer items-center justify-center gap-2 rounded-(--safir-control-radius) px-1 hover:bg-xl-hover sm:pe-2"
         title={props.email}
         aria-haspopup="menu"
         aria-expanded={menu() ? "true" : "false"}
@@ -241,7 +241,7 @@ function Account(props: {
           {initials(props.email.split("@")[0] ?? "")}
         </span>
         <span aria-hidden="true" class="hidden max-w-40 min-w-0 flex-col text-start leading-tight xl:flex">
-          <span class="truncate text-[13px] font-semibold text-xl-navy">{props.email}</span>
+          <span class="truncate text-xl-13 font-semibold text-xl-navy">{props.email}</span>
           <span class="truncate text-xs text-xl-muted">{props.role}</span>
         </span>
         <Icon name="chevron-down" class="hidden size-4 shrink-0 text-xl-muted sm:block" />
@@ -322,7 +322,7 @@ function Bell(props: {
       >
         <Icon name="bell" />
         <Show when={props.notices.length > 0}>
-          <span aria-hidden="true" class="absolute top-1 end-1 grid h-4 min-w-4 place-items-center rounded-full border-2 border-xl-card bg-xl-danger px-1 text-[10px] font-bold text-xl-on-blue">
+          <span aria-hidden="true" class="absolute top-1 end-1 grid h-4 min-w-4 place-items-center rounded-full border-2 border-xl-card bg-xl-danger px-1 text-xl-10 font-bold text-xl-on-blue">
             {props.notices.length}
           </span>
         </Show>
@@ -331,7 +331,7 @@ function Bell(props: {
         {/* The header is sticky, so a long list has to scroll inside the menu.
             Otherwise the last action sits below the viewport, where a click
             cannot reach it. */}
-        <div class="xl-card absolute end-0 z-40 mt-2 flex max-h-[min(24rem,calc(100dvh-5rem))] w-80 flex-col overflow-hidden p-1 text-sm">
+        <div class="xl-card absolute end-0 z-40 mt-2 flex max-h-[min(24rem,calc(100dvh-5rem))] w-80 max-w-[calc(100vw-6rem)] flex-col overflow-hidden p-1 text-sm">
           <ul class="min-h-0 flex-1 overflow-y-auto">
             <For each={props.notices}>
               {(notice) => (

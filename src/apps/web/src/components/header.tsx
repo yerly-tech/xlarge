@@ -5,7 +5,7 @@
 // and an open flag. Dialogs and confirmations are drawn on the document
 // (Portal), so they show whether the menu is open or not.
 
-import { createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type Component } from "../protocol";
 import { Icon } from "../icons";
@@ -40,6 +40,15 @@ export function HeaderActions(props: { actions: Component[]; ctx: RenderContext 
 
   const first = () => props.actions.slice(0, 1);
   const rest = () => props.actions.slice(1);
+
+  // A guide can point at an action inside the folded phone menu.
+  createEffect(
+    () => {
+      const id = props.ctx.highlight?.();
+      return !!id && rest().some((action) => action.id === id);
+    },
+    (guided) => { setOpen(guided); },
+  );
 
   const close = (focus: boolean) => {
     if (!open()) return;

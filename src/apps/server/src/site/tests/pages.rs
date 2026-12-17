@@ -125,9 +125,18 @@ async fn published_pages_are_on_the_sitemap_and_a_redirect_moves() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)
@@ -231,9 +240,18 @@ async fn a_published_page_is_served_as_html() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)
@@ -380,9 +398,18 @@ async fn the_read_api_serves_published_pages_and_the_menu() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)

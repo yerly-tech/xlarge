@@ -19,6 +19,9 @@ const { request } = await import("../src/request.ts");
 const { LONGEST_WAIT_MS } = await import("../src/retry.ts");
 
 const original = globalThis.fetch;
+// Rust supplies the test budget in milliseconds. Keep the default for standalone runs.
+const budgetMs = Number(process.argv[2] ?? 400);
+let timer;
 
 function hangingFetch() {
   globalThis.fetch = (_path, init) =>
@@ -46,7 +49,9 @@ try {
       () => "returned",
       (error) => error,
     ),
-    new Promise((resolve) => setTimeout(() => resolve("hung"), 400)),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve("hung"), budgetMs);
+    }),
   ]);
   if (hung === "hung") throw new Error("a fetch that never returns was not aborted");
   if (hung instanceof Error && hung.message.includes("not given")) throw hung;
@@ -67,6 +72,7 @@ try {
   }
   if (!callerAborted) throw new Error("the caller's signal did not abort the fetch");
 } finally {
+  clearTimeout(timer);
   globalThis.fetch = original;
 }
 

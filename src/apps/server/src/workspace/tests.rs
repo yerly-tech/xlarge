@@ -55,6 +55,26 @@ fn plans_replace_the_free_list_and_a_server_of_ones_own_runs_none() {
     );
 }
 
+/// The record of the hosted service's sign-up says what `plans_or_free`
+/// does: plans replace the free list there. It points at no hosted compose
+/// file, because the hosted stacks are not kept in this repository.
+#[test]
+fn the_hosted_record_names_plans_and_no_compose_file_that_left() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let record = std::fs::read_to_string(
+        root.join("docs/adr/0038-the-hosted-service-s-free-modules-and-sign-up.md"),
+    )
+    .expect("ADR 0038");
+    assert!(
+        record.contains("XLARGE_PLANS"),
+        "ADR 0038 names the setting that replaces the free list"
+    );
+    assert!(
+        !record.contains("deploy/hosted/compose.yml"),
+        "ADR 0038 points at a compose file this repository does not hold"
+    );
+}
+
 /// Every kind, the laboratory's included, and every bundle names a module
 /// this build carries or one still to come; a module the build carries is
 /// not in the list of those to come, so the line goes the day it arrives.

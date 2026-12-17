@@ -262,3 +262,199 @@ async fn a_site_host_is_still_the_site_when_the_server_serves_the_client() {
 
     std::fs::remove_dir_all(&folder).ok();
 }
+
+/// A subdomain that names no workspace is the site 404, and the workspace
+/// database is never opened for it.
+#[tokio::test]
+async fn an_unknown_site_subdomain_answers_the_404_and_opens_nothing() {
+    let db = xlarge_platform::db::Db::in_memory()
+        .await
+        .expect("a database");
+    xlarge_platform::tenant::migrate(&db)
+        .await
+        .expect("the platform schema");
+    let app = app_router(api_for(
+        db.clone(),
+        Served::ByHost {
+            domain: "lab.test".into(),
+        },
+        Some("sites.test"),
+    ));
+    let before = db.pooled().await;
+
+    for path in ["/", "/sitemap.xml"] {
+        let (status, content_type, body) = send(&app, "GET", "nobody.sites.test", path, "en").await;
+        assert_eq!(status, 404, "{path}");
+        site_page(&body, &content_type);
+        assert!(body.contains("Page not found"), "{path}: {body}");
+        assert!(
+            !db.pooled_has("t_nobody").await,
+            "{path} opened the workspace database"
+        );
+        assert_eq!(db.pooled().await, before, "{path} grew the pool");
+    }
+}
+
+/// A workspace whose record says it is deleted is no more a site than an
+/// unknown name, even a custom domain its old row still points at.
+#[tokio::test]
+async fn a_deleted_workspace_s_site_answers_the_404_and_opens_nothing() {
+    let db = xlarge_platform::db::Db::in_memory()
+        .await
+        .expect("a database");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "gone".into(),
+            name: "Gone".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("gone");
+    xlarge_platform::tenant::delete(&db, &xlarge_platform::files::Store::in_memory(), "gone")
+        .await
+        .expect("deleted");
+    // A row left from before the deletion names the workspace that is gone.
+    proved(&db, "gone.customer.test", "gone").await;
+    let app = app_router(api_for(
+        db.clone(),
+        Served::ByHost {
+            domain: "lab.test".into(),
+        },
+        Some("sites.test"),
+    ));
+    let before = db.pooled().await;
+
+    for host in ["gone.sites.test", "gone.customer.test"] {
+        for path in ["/", "/sitemap.xml"] {
+            let (status, content_type, body) = send(&app, "GET", host, path, "en").await;
+            assert_eq!(status, 404, "{host}{path}");
+            site_page(&body, &content_type);
+            assert!(body.contains("Page not found"), "{host}{path}: {body}");
+            assert!(
+                !db.pooled_has("t_gone").await,
+                "{host}{path} opened the deleted workspace database"
+            );
+            assert_eq!(db.pooled().await, before, "{host}{path} grew the pool");
+        }
+    }
+}
+
+/// A workspace that exists but published no site still answers as it did:
+/// the site 404, through the workspace database.
+#[tokio::test]
+async fn an_existing_workspace_with_no_site_still_answers_as_before() {
+    let db = xlarge_platform::db::Db::in_memory()
+        .await
+        .expect("a database");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("acme");
+    db.forget("t_acme").await;
+    let app = app_router(api_for(
+        db.clone(),
+        Served::ByHost {
+            domain: "lab.test".into(),
+        },
+        Some("sites.test"),
+    ));
+
+    for path in ["/", "/sitemap.xml"] {
+        let (status, content_type, body) = send(&app, "GET", "acme.sites.test", path, "en").await;
+        assert_eq!(status, 404, "{path}");
+        site_page(&body, &content_type);
+        assert!(body.contains("Page not found"), "{path}: {body}");
+        assert!(
+            db.pooled_has("t_acme").await,
+            "{path} still opens the existing workspace"
+        );
+    }
+}
+
+/// The site gate over an app, with the site guarded by these numbers, as
+/// `http::router` builds it.
+fn gated(api: Api, limits: &xlarge_door::Limits) -> Router {
+    let site = limited(api.clone(), limits);
+    Router::new()
+        .fallback(|| async { "the app" })
+        .layer(axum::middleware::from_fn_with_state(
+            Gate { api, site },
+            only_the_site,
+        ))
+}
+
+/// One request for the site root from this address, straight from the
+/// visitor: no proxy stands in front in these tests.
+async fn asks(app: &Router, host: &str, from: &str) -> u16 {
+    use axum::extract::ConnectInfo;
+
+    let peer: std::net::SocketAddr = format!("{from}:40000").parse().expect("an address");
+    let request = Request::builder()
+        .method("GET")
+        .uri("/")
+        .header("host", host)
+        .extension(ConnectInfo(peer))
+        .body(Body::empty())
+        .expect("a request");
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("a response")
+        .status()
+        .as_u16()
+}
+
+/// A name nobody has is still the site request: the 404 goes out behind the
+/// same per-address minute as every other site page, and is refused at it.
+#[tokio::test]
+async fn unknown_names_are_counted_under_the_site_s_limit() {
+    let db = xlarge_platform::db::Db::in_memory()
+        .await
+        .expect("a database");
+    xlarge_platform::tenant::migrate(&db)
+        .await
+        .expect("the platform schema");
+    let limits = xlarge_door::Limits {
+        ordinary_per_minute: 3,
+        burst: 2,
+        ..xlarge_door::Limits::testing()
+    };
+    let app = gated(
+        api_for(
+            db,
+            Served::ByHost {
+                domain: "lab.test".into(),
+            },
+            Some("sites.test"),
+        ),
+        &limits,
+    );
+    let flooding = "203.0.113.9";
+    let inside = limits.ordinary_per_minute * limits.burst;
+    for at in 0..inside {
+        let status = asks(&app, &format!("nobody-{at}.sites.test"), flooding).await;
+        assert_eq!(status, 404, "ask {at} is the site 404, inside the minute");
+    }
+    assert_eq!(
+        asks(&app, &format!("nobody-{inside}.sites.test"), flooding).await,
+        429,
+        "unknown names are counted and refused with the site pages"
+    );
+    assert_ne!(
+        asks(&app, "nobody-else.sites.test", "198.51.100.7").await,
+        429,
+        "another visitor has a minute of their own"
+    );
+}

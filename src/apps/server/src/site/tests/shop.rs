@@ -8,9 +8,18 @@ async fn the_shop_serves_a_published_product_and_hides_a_draft() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)
@@ -173,9 +182,18 @@ async fn a_size_with_no_variant_says_it_is_not_for_sale() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)
@@ -314,9 +332,18 @@ async fn a_portal_customer_keeps_a_published_product_on_a_wishlist() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)
@@ -510,9 +537,18 @@ async fn the_product_feed_is_xml_and_csv_on_the_site_host() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)

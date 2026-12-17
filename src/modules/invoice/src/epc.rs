@@ -70,7 +70,10 @@ pub async fn ask(handle: &Handle, company: &str) -> Result<Option<String>> {
 /// has no name, or the invoice's company has no single euro IBAN. The amount is the open
 /// balance in whole minor units, half up at the currency's places.
 pub async fn for_invoice(handle: &Handle, invoice: &Invoice) -> Result<Option<String>> {
-    if invoice.row.currency != "EUR" || invoice.open <= Decimal::ZERO {
+    if invoice.row.currency != "EUR"
+        || invoice.row.kind == "return"
+        || invoice.open <= Decimal::ZERO
+    {
         return Ok(None);
     }
     let Some(places) = u32::try_from(invoice.row.places)

@@ -1,0 +1,17 @@
+[test-groups.scale-deadlines]
+max-threads = 1
+
+[profile.ci]
+fail-fast = false
+retries = 0
+slow-timeout = "60s"
+
+[profile.ci.junit]
+path = "junit.xml"
+
+# Reserve the whole runner for the stock and accounting scale reads so
+# unrelated tests cannot consume their wall-clock budgets.
+[[profile.ci.overrides]]
+filter = 'test(/_inside_a_deadline_at_scale$/)'
+test-group = "scale-deadlines"
+threads-required = "num-test-threads"

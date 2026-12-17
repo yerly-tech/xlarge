@@ -1,3 +1,16 @@
+-- stock, schema version 49: an old customer or production place is brought to
+-- the expiry floor before the warehouse pass (in the recompute part, below), and a
+-- place of another kind written without the flag is given false.
+-- stock, schema version 48: an on-hand row an older build kept under an id
+-- its keys do not name is folded, once, into the row they do name, at the
+-- ledger's sum (the recompute section, below).
+--
+-- stock, schema version 47: the money on a move carries its quantity's sign.
+-- Lines written before it stay as they are.
+--
+-- stock, schema version 46: what a supplier's bill asks beyond or below its
+-- receipts is added to the stock value (`stock_value_share`, below).
+--
 -- stock, schema version 45 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 44 stay.
 --
@@ -185,7 +198,8 @@ DEFINE FIELD OVERWRITE unit ON stock_move TYPE option<record<uom>> READONLY;
 -- of the receipt, like the quantity, and a unit cost is a derivation — the
 -- previous system stored the derivation, could not correct it after a reversing
 -- move, and watched it drift. Here a wrong price is undone by a reversing move
--- carrying a negative value, and the average moves back by itself.
+-- carrying a negative value, and the average moves back by itself. The guard
+-- below refuses the other sign: money against its quantity.
 DEFINE FIELD OVERWRITE value ON stock_move TYPE option<decimal>;
 
 DEFINE FIELD OVERWRITE reason ON stock_move TYPE string
@@ -328,6 +342,17 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             THROW '{"code":"stock.value_belongs_on_a_shelf","field":"value"}'
         };
 
+        -- And it carries that line's sign (ADR 0019): what comes in is worth
+        -- something or nothing, and what goes back takes its worth with it.
+        -- A receipt of a negative value, or a return that paid in, left the
+        -- shelf at an average no purchase ever had. The signs are compared,
+        -- never multiplied: a product of two large decimals can overflow.
+        IF $after.value != NONE
+            AND (($after.value < 0dec AND $after.qty > 0dec)
+                 OR ($after.value > 0dec AND $after.qty < 0dec)) {
+            THROW '{"code":"stock.value_against_the_quantity","field":"value"}'
+        };
+
         -- Consignment is somebody else's goods on our shelf. It is counted,
         -- and it is not ours to value: a price on it would enter the average.
         IF $after.owner != NONE AND $after.value != NONE {
@@ -462,9 +487,21 @@ DEFINE INDEX OVERWRITE stock_on_hand_key ON stock_on_hand FIELDS key;
 -- not at all. A caller who sends any other figure is refused, and a caller who
 -- writes the ledger's figure has changed no quantity the ledger does not
 -- already hold. A move is what changes the sum.
+-- A row is never deleted, with one exception: while the upgrade below folds a
+-- row an older build kept under an id its keys do not name (`$fold_on_hand`),
+-- that row, and only such a row, may go. The row its keys name never does.
 DEFINE EVENT OVERWRITE stock_on_hand_is_the_guards_to_write ON TABLE stock_on_hand
-    WHEN $event = "DELETE"
-         OR ($after.qty != $before.qty
+    WHEN ($event = "DELETE"
+          AND (($fold_on_hand ?? false) != true
+               OR $before.id = type::record('stock_on_hand',
+                   IF $before.owner = NONE THEN
+                       [$before.product, $before.variant, $before.lot, $before.location]
+                   ELSE
+                       [$before.product, $before.variant, $before.lot, $before.location,
+                        $before.owner]
+                   END)))
+         OR ($event != "DELETE"
+             AND $after.qty != $before.qty
              AND $after.qty != ((SELECT VALUE math::sum(qty) FROM stock_move
                                  WHERE product = $after.product
                                        AND variant = $after.variant
@@ -1466,6 +1503,38 @@ DEFINE EVENT OVERWRITE stock_landed_cost_line_is_a_drafts ON TABLE stock_landed_
          OR $event = "DELETE"
     THEN { THROW '{"code":"stock.landed_cost_not_a_draft"}' };
 
+-- stock, schema version 46: a supplier's bill on the stock value.
+--
+-- A bill that asks more or less than its receipts were received at moves 153
+-- by the difference, so it moves the goods' worth too: one row per billed
+-- receipt, `value` what its share added to the running value (`stock_cost`)
+-- or took off it, and `left_already` the part the shelf could not carry,
+-- which the same transaction sends from 153 to the cost of goods. Written
+-- once, with the bill; a day's value reads it as it reads a landed cost.
+DEFINE TABLE OVERWRITE stock_value_share SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON stock_value_share TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
+DEFINE FIELD OVERWRITE product ON stock_value_share TYPE record<product> READONLY
+    ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE variant ON stock_value_share TYPE option<record<product_variant>> READONLY;
+-- The bill and the receipt as the books name them, and the supplier's number.
+DEFINE FIELD OVERWRITE bill ON stock_value_share TYPE string READONLY;
+DEFINE FIELD OVERWRITE document ON stock_value_share TYPE string READONLY;
+DEFINE FIELD OVERWRITE reference ON stock_value_share TYPE string READONLY;
+-- The day the books put the difference on.
+DEFINE FIELD OVERWRITE day ON stock_value_share TYPE string READONLY
+    ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE value ON stock_value_share TYPE decimal READONLY;
+DEFINE FIELD OVERWRITE left_already ON stock_value_share TYPE decimal READONLY;
+DEFINE FIELD OVERWRITE by ON stock_value_share TYPE record<app_user> READONLY;
+DEFINE FIELD OVERWRITE at ON stock_value_share TYPE datetime DEFAULT time::now() READONLY;
+-- A receipt takes one share of a bill.
+DEFINE INDEX OVERWRITE stock_value_share_once ON stock_value_share FIELDS bill, document UNIQUE;
+DEFINE EVENT OVERWRITE stock_value_share_is_written_once ON TABLE stock_value_share
+    WHEN $event = "UPDATE" OR $event = "DELETE"
+    THEN { THROW '{"code":"stock.cost_is_derived"}' };
+
 -- stock, schema version 29 (spec 178, A35): a carrier's delivery price.
 --
 -- One kind: a fixed fee, bands by weight in grams, bands by amount in whole
@@ -1505,6 +1574,46 @@ DEFINE FIELD OVERWRITE allow_new ON stock_storage_category TYPE string DEFAULT '
 -- behind, and the file is offered again on the next boot.
 BEGIN TRANSACTION;
 UPDATE stock_on_hand SET qty = qty WHERE key = NONE;
+-- An older build's guard kept a shelf's row under `[product, lot, place]`;
+-- this one names `[product, variant, lot, place]` and the owner when there is
+-- one. Left alone, the old row stayed beside the one the next move wrote, and
+-- every total counted the shelf twice. Once, and only while such a row exists:
+-- each is deleted and the row its keys name written with the ledger's own sum
+-- for them, so a figure on either row is never added to the other. The
+-- variable lets the DELETE through `stock_on_hand_is_the_guards_to_write`
+-- for a row whose id its keys do not name, and for nothing else.
+LET $fold_on_hand = array::len(
+    SELECT VALUE id FROM stock_on_hand
+    WHERE id != type::record('stock_on_hand',
+        IF owner = NONE THEN [product, variant, lot, location]
+        ELSE [product, variant, lot, location, owner] END)
+    LIMIT 1
+) > 0;
+IF $fold_on_hand {
+    LET $strays = SELECT id, product, variant, lot, location, owner FROM stock_on_hand
+        WHERE id != type::record('stock_on_hand',
+            IF owner = NONE THEN [product, variant, lot, location]
+            ELSE [product, variant, lot, location, owner] END);
+    FOR $r IN $strays {
+        DELETE stock_on_hand WHERE id = $r.id;
+        LET $parts = IF $r.owner = NONE THEN
+            [$r.product, $r.variant, $r.lot, $r.location]
+        ELSE
+            [$r.product, $r.variant, $r.lot, $r.location, $r.owner]
+        END;
+        LET $sum = (SELECT VALUE math::sum(qty) FROM stock_move
+                    WHERE product = $r.product
+                          AND variant = $r.variant
+                          AND lot = $r.lot
+                          AND location = $r.location
+                          AND owner = $r.owner
+                    GROUP ALL)[0] ?? 0dec;
+        UPSERT type::record('stock_on_hand', $parts)
+            SET product = $r.product, variant = $r.variant, lot = $r.lot,
+                location = $r.location, owner = $r.owner, qty = $sum, at = time::now();
+    };
+};
+LET $fold_on_hand = false;
 -- The running rows written before spec 199 mixed every company. Rebuild both
 -- derived tables once from the append-only moves, whose warehouse carries the
 -- company. One transaction (opened above) does the zeroing and the rebuild, so
@@ -1579,6 +1688,19 @@ IF array::len(SELECT VALUE id FROM stock_warehouse WHERE code = 'ANA' LIMIT 1) =
     CREATE stock_warehouse:ana SET code = 'ANA', name = 'Ana depo',
         company = type::record('company', 'the');
 };
+-- A customer or production place an older build wrote without the flag is
+-- brought to the floor first (the event above `-- recompute`): the
+-- warehouse pass below rewrites the row, and the event would refuse that
+-- write and stop the upgrade. Writing the flag here takes it out of the
+-- filling of missing fields for the whole table, so a place of another kind
+-- written without it is given false here; one that has it keeps it. A second
+-- run finds none below the floor and none without the flag.
+UPDATE stock_location SET
+    issues_to_work = IF kind IN ['customer', 'production'] THEN true
+                     ELSE issues_to_work ?? false END,
+    version = version + 1
+WHERE (kind IN ['customer', 'production'] AND issues_to_work != true)
+   OR issues_to_work = NONE;
 UPDATE stock_location SET
     warehouse = IF warehouse = NONE THEN
                     parent.warehouse ?? parent.parent.warehouse ?? parent.parent.parent.warehouse

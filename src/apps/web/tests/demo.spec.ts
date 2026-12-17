@@ -14,7 +14,7 @@ import { doorOffers, frontDoor, labels, signIn, skipTour } from "./session";
 // to this machine, and a different origin from the page the button was on — so
 // the session reaches it only through the address, as it would in production.
 
-test("the front page sends a visitor into a workspace of their own, signed in", async ({ page }) => {
+test("the front page sends a visitor into a workspace of their own, signed in", { tag: "@path" }, async ({ page }) => {
   // A real session, standing in for the one a sandbox's owner would get: this
   // suite's server answers for one workspace at every address.
   const session = await signIn(page);

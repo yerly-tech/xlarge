@@ -64,6 +64,7 @@ async fn ready() -> Result<World> {
     xlarge_module_accounting::extend(&handle).await?;
     xlarge_module_accounting::ledger::seed(&handle).await?;
     xlarge_module_bank::migrate(&handle).await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "bank", None, None).await?;
     identity::create_user(
         &handle,
         NewUser {
@@ -405,6 +406,53 @@ async fn the_morning_notice_excludes_overdue_cheques() -> Result<()> {
             .and_then(|n| n.as_str())
             == Some("this-week")
     }));
+    Ok(())
+}
+
+/// The morning notice writes its notifications, so its own answer is not
+/// `unchanged` and the chain keeps the call; a morning with none is.
+#[tokio::test]
+async fn the_morning_notice_is_in_the_chain_when_it_tells_somebody() -> Result<()> {
+    let world = ready().await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_bank::actions::definitions())?;
+    let before = xlarge_platform::audit::all(&world.handle).await?.len();
+    let nothing = registry
+        .call(&world.ctx, "bank.cheques_due", json!({}))
+        .await?;
+    assert_eq!(nothing["unchanged"], true, "{nothing}");
+    assert_eq!(
+        xlarge_platform::audit::all(&world.handle).await?.len(),
+        before,
+        "a morning with no cheque due writes nothing"
+    );
+
+    cheques::add(
+        &world.ctx,
+        NewCheque {
+            kind: "received".into(),
+            partner: None,
+            bank: "Ziraat".into(),
+            account: None,
+            number: "this-week".into(),
+            amount: d("10"),
+            currency: None,
+            due_on: "2026-10-03".into(),
+            note: None,
+        },
+    )
+    .await?;
+    let answer = registry
+        .call(&world.ctx, "bank.cheques_due", json!({}))
+        .await?;
+    assert!(answer.get("unchanged").is_none(), "{answer}");
+    let chain = xlarge_platform::audit::all(&world.handle).await?;
+    assert_eq!(chain.len(), before + 1, "{chain:?}");
+    assert_eq!(
+        chain.last().expect("an entry").action,
+        "bank.cheques_due",
+        "the chain says the morning told somebody"
+    );
     Ok(())
 }
 

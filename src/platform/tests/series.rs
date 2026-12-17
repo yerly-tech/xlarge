@@ -445,3 +445,62 @@ async fn changes_and_numbers_taken_at_once_never_meet() -> Result<()> {
     );
     Ok(())
 }
+
+/// A declaration that collides with another writer is run again instead of
+/// answering `db.conflict`. The colliding transaction here writes and removes
+/// the row it made, so a fallback read after the refusal finds nothing; only
+/// the retried declaration can make the series.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_declaration_that_collides_is_made_again() -> Result<()> {
+    let handle = ready().await?;
+    handle
+        .conn()
+        .query(
+            "DEFINE EVENT slow_create ON TABLE number_series
+             WHEN $event = \"CREATE\" THEN { SLEEP 100ms; };",
+        )
+        .await?
+        .check()?;
+    let other = handle.own_session().await?;
+    let colliding = tokio::spawn(async move {
+        let mut raw = other
+            .conn()
+            .query(
+                "BEGIN;
+                 CREATE type::record('number_series', 'order') SET
+                     key = 'order', prefix = 'ORD-', padding = 6,
+                     reset = 'never', show_period = false, period = '', next = 0;
+                 DELETE type::record('number_series', 'order');
+                 COMMIT;",
+            )
+            .await
+            .map_err(|err| err.to_string())?;
+        let errors = raw.take_errors();
+        if !errors.is_empty() {
+            return Err(format!("{errors:?}"));
+        }
+        Ok::<(), String>(())
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let made = series::ensure(
+        &handle,
+        NewSeries {
+            key: "order".into(),
+            prefix: "ORD-".into(),
+            padding: 6,
+            reset: Reset::Never,
+            show_period: false,
+        },
+    )
+    .await?;
+    colliding
+        .await
+        .expect("the other writer finished")
+        .expect("it committed");
+    assert_eq!(made.key, "order");
+    assert_eq!(
+        series::get(&handle, "order").await?.map(|row| row.key),
+        Some("order".into())
+    );
+    Ok(())
+}

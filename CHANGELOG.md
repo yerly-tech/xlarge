@@ -13,6 +13,13 @@ it is published.
 
 ### Added
 
+- `just rehearse rollback` rehearses going back one build. It builds the previous build and this one, starts this one on a throwaway database with two workspaces in use, and then starts the previous build on the same database. It checks that the older build boots and serves each workspace's own main screens, that every row, schema version and guard (events, `ASSERT`s, unique indexes, functions) the newer build left is still there, that no row changed or was added beyond what a server writes by running (a sign-in, its jobs, the door's counters), and that the newer build starts again afterwards with exactly the definitions and schema versions it first left. A server error on the newer build's own screens fails it too. `PREVIOUS=<commit or tag>` picks the build to go back to. The first measurements and findings are in `docs/measurements/rollback-2026-12-16-linux.md`.
+- The general demo opens on a working day: 25 customers and 10 suppliers, 36 products with prices, three months of sales and purchase invoices with payments, stock with two products running low, five offers in different states, a week of appointments, two approvals waiting for the owner and three activities due today, all written through the product's own actions. The demo also opens with accounting, CRM and appointments; a business that signs up as general is given the same modules as before. The workspace is named in the visitor's language.
+- A public site can open a private demo directly through `/start`, with a chosen kind, sample language and extra apps or modules. The demo server prepares up to four workspaces in advance. Each visitor gets the full ten minutes from handoff, or an hour with the e-mail code.
+- A form can take its boxes from a read. `boxes = "/<read key>"` names what the screen read, one `{ name, label, input, example, checks }` per box; the client draws a `Field` for each and sends what it holds under the row `name`, so a formula names its typed inputs at run time instead of the surface writing one field for every input it might need. The catalog refuses a path no read of that screen fills.
+- Hosted sign-up accepts personal email, checks mail routing and requires a tax number. Each business gets one trial and can open further workspaces on the free plan.
+- Hosted Laboratory Standard and Pro bundles replace the single laboratory offer. Existing subscribers move to Pro at their saved rate.
+
 - `cargo install xlarge` is prepared: the installer's command is now the package `xlarge` and its library `xlarge-installer`, both ready for crates.io with no tests, fakes or test signing keys in them. The server's package is `xlarge-server`; its library keeps the name `xlarge`, so a build that depends on it writes `xlarge = { package = "xlarge-server", … }` and changes no code. Binaries and commands are the same.
 - `scripts/fresh-history.sh` takes any revision (a tag, a branch or a commit id), where it took only a tag, and an optional message: without one the new commit says `xlarge <tag>` for a version tag and `xlarge: the source, as first published` for anything else, so a throwaway tag, a branch name or a commit id is never published. The export also leaves out the maintainer's checklist for publishing, which holds no step for a reader, and the export check fails when it is in the tree or an exported file names its path.
 - The public scan reads an allow list inside a folder the export leaves out (a `public-scan-allow.toml` of its own, which alone judges that folder), so the exported list names no private path and its digests fit the tree with and without the folder; a new test exports the tree on every test run and fails when an exported file or the exported allow list names a private path.
@@ -121,7 +128,26 @@ it is published.
 
 ### Fixed
 
+- An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).
+- The expiring-batch bell now follows each product's Alert days, just like the On hand list. It uses thirty days when no value is set.
+- A workspace upgraded from an older build keeps one on-hand row per shelf. That build kept a shelf's row under its product, batch and place; this one names the variant too, so the old row stayed beside the one the next move wrote, and the stock levels counted the shelf twice (a receipt of 5 onto 10 read 25). Coming up to date now folds every row whose id its keys do not name into the row they do name, once, at the ledger's own sum for that product, variant, batch, place and owner. The derived-row guard lets that delete through only during the upgrade and only for such a row; no caller can delete one (stock schema 48).
+- A checkout on Windows with `core.autocrlf` (Git for Windows' default) no longer turns text files to CRLF: a `.gitattributes` keeps them LF. The help articles' `+++` front matter is read byte for byte, and three help-article tests failed on such a checkout; they pass on one made with the attributes in place. Files already in the repository are LF, so nothing changes for a Linux or macOS checkout.
+- An assistant's question was sometimes held back for no reason: the request's own byte count or session code happened to hold the same characters as a record. Those two headers now pass only when they hold exactly what the product wrote there; anything else under their names is checked as before.
+- A series declaration that lost a write race no longer answers `db.conflict`: `series::ensure` now runs its create through the guarded transaction, and quality takes the series turn before numbering a nonconformity, incident or complaint, so eight simultaneous deliveries of one laboratory result open one nonconformity without a conflict error.
+- The money on a stock move carries its quantity's sign. A receipt with a negative value, or goods sent back to a supplier with a positive one, was accepted and left the shelf at an average nobody paid, below zero at worst. Both are now refused on the value's field (`stock.value_against_the_quantity`); a receipt of zero and a return of a negative value go through as before. Moves already written stay as they are. A workspace whose stock already stands at a negative average can still receive a transfer in transit: the goods arrive at the average of that moment instead of carrying a negative cost. The help page says the rule in Turkish, English and German (stock schema 47).
+- Closing a stocktake asks for each difference once. The requests were raised one by one and the stocktake closed after them, so two people closing it at once each raised the same difference, and approving both put it on the shelf twice; a close and a cancel at once left requests for a cancelled stocktake. The close, its requests and the lines that name them are now one transaction: the second person is told the stocktake is closed and has asked for nothing, and a line counted again while the stocktake closes is refused as changed (`stock.stale`) instead of asking for the count it replaced. For modules, `approval::requests_in` in `xlarge-platform` checks requests as `ask_in` does and hands back the statement that writes them, to run in the module's own transaction; `ask` and `ask_in` are called as before.
+- A public site subdomain answers only for a workspace the platform still has: an unknown or deleted workspace, and a proved custom domain whose workspace is gone, gets the site's ordinary 404 page without opening that workspace's database. The answer is still counted under the site's per-address limit.
+- A return to a supplier (`kind = 'return'`) is no longer counted as a customer receivable, overdue reminder, open invoice in the digest or salesperson's monthly sale. The database's computed `invoice.owed` and the invoice screen both report zero open on a supplier return (matching the ledger, which posts it to supplier payables rather than customer receivables), customer payments and customer returns against it are refused (`invoice.return_is_not_a_receivable`), the receivables book, aging, customer credits, bank open-receivables suggestions, customer portal, overdue alerts and monthly commission query all exclude `kind = 'return'`, and existing workspaces' overdue alert rules stop firing on supplier returns without rewriting user-edited rules (invoice schema 31).
+- A supplier return in another currency takes off the stock account what its goods took off the stock. Account 153 was credited the return invoice's net at the rate of its own day, so goods bought at one rate and sent back at another left 153 above or below what stock is worth for good. The ledger now credits 153 the return's own cost and posts the gap between the two rates in the same entry, a gain on 646 or a loss on 656; 320 is still debited what the return invoice says, and a return in the workspace's own currency posts as before. A workspace that already has the profile gains the two lines at the next start and keeps the accounts its owner named (accounting schema 34). A return already posted stays as it was written: where its rate had moved, 153 needs a correcting entry by hand.
+- An invoice line too large to total is refused with its limit: `invoice.add_line` answers `invoice.line_too_large` on the quantity, saying that quantity times unit price must stay below 10^15 and to lower one of them or split the line. It used to answer the general `db.invalid_value`, which named no limit. The database rule is unchanged.
+- A bill between two companies of one workspace is no longer posted with the whole VAT owed to the supplier when its invoice withheld part of it. The bill's lines now keep the invoice line's withholding code and fraction, the bill shows the VAT withheld, and `purchase.post_intercompany` refuses it with `purchase.intercompany_withholding` and tells the books nothing, until the withheld part has an account. The invoice itself is issued as before, and a bill without withholding posts as before. A draft bill written before this keeps no withholding (purchase schema 26).
+- A supplier's bill that asks more or less than the goods were received at moves the stock value by the same amount as 153. The books took the difference and the goods did not: ten kilograms received at 1,000 and billed at 1,050 left 1,050 on 153 and 1,000 in the valuation, and sold at the old cost they left 50 on 153 for good. The bill's transaction now adds the difference to the goods still on the shelf, as a landed cost is, and to their average; what an empty shelf cannot carry, or what would take its value below nought, goes to the cost of goods (621). Bills entered before this version are not revalued after the fact. Stock is at schema 46.
+- An owner's takeout is finished and removed only by the server that still holds its lease: one whose lease ran out no longer deletes the file another server made or marks that row failed. A takeout made ready before its bell and mail were sent is told at the next round, not only by the round that made it.
+- A dropship order and a subcontracting service order are billed once, also when two people enter the supplier's invoice at the same moment under different numbers. Both bills used to be kept, so the supplier was owed twice and the VAT and a dropship's cost were posted twice: only a read before the write looked for an earlier bill, where an order with receipts is held by a unique index on each receipt. Such a bill now carries its order in `once_per_order`, unique in the database, and the second person is told that somebody billed it a moment ago (purchase schema 27).
+- A dealer's credit hold is released as soon as its sales order has an issued invoice, however many newer invoices for that dealer came after it. Releasing holds used to scan the customer's last 200 issued invoices through `issued_for_customer`, so an order invoiced before 200 later invoices kept its credit held forever; `dealers` now asks `invoice::published::has_issued_for_order`, which looks up the order directly on the new `invoice_sales_order` index (invoice schema 30).
+- Rolling back to an older server build no longer removes database guards defined by a newer schema. At boot, `bring_up_to_date` skipped applying a module whose stored schema version was higher than this build's, and `remove_what_this_build_does_not_define` still dropped every event of that module it did not know. At boot, definitions belonging to a module (or to the platform, `identity`) whose stored version is newer than this build's are now left alone, with one warning logged per newer module naming both versions; a restore keeps stripping untrusted takeout definitions as before.
 - The upgrade that gives old customer portal links a company is finished at the next start when it failed half way. The schema was recorded as applied before that pass ran, so after a failure an old link could stay with no company, where nobody could see or withdraw it, or a session opened before the upgrade stayed open. Every start now looks for a link with no company, ends the open portal sessions first and then places the links; once every link has a company, a start signs nobody out. A link that was opened between a failed upgrade and this version already took the first company and is not moved.
+- One subscription whose order cannot be written, because its VAT rate was put away for example, no longer stops the ones after it. The hourly job skips it and goes on; its answer and its entry in the audit chain name the orders written and each failed subscription with its code, where a failed run used to leave the orders it had already written unnamed. A run with nothing due leaves no entry. A person who runs it renews only the companies they are in, and the answer names nothing of another company.
 - A sign-up on the site makes nobody while the customer portal or partners is read-only. Both halves went around the registry's check, so after a trial ended the form still mailed links, and answering one still made a partner and a portal link. Both posts now answer 503 with a page that says sign-up is closed for now, before anything is kept, mailed or spent: a link mailed earlier finishes the sign-up once the app is open again, within its day.
 - The evaluation harness measures a started call on the same scripted clock as its one-second budget, and the unanswered-call test spends that second inside the reply: the time a loaded machine takes to prepare the request no longer shortens the recorded call, while the test still proves the call never answered.
 - A script run no longer ends the server by using up its thread's stack. An action a script calls runs on the server's own threads, as a request's does, where its frames used to sit on the script's 2 MiB; and that thread has 16 MiB, where the most the interpreter was measured to need at its own caps is 2.3 MiB in a release build and 4.8 MiB in a debug build. On a server with own scripts switched on (`XLARGE_SCRIPTS=on`, off by default), a script the owner approved whose function called itself to the cap inside a deeply nested expression stopped the whole process. The stage robot did not reach the limit in a release build; in a plain debug build it did, and five tests ended the test run with it.
@@ -260,6 +286,40 @@ it is published.
   otherwise a new customer is opened. A ticket from a letter whose topmost
   `Authentication-Results` does not show SPF, DKIM and DMARC all passing is
   marked `senderUnproved` (helpdesk schema 4), and its screen says so.
+- A letter a mailbox reader stopped on before identity schema 104 is no
+  longer lost. That schema took every row from before it for done, so a
+  letter whose reader stopped before its record was written was skipped for
+  ever. Its row cannot say whether the reader stopped before the record or
+  after it (a record from before 104 does not name its letter), so identity
+  schema 105 lands neither on its own: such a letter (a lead, ticket, channel
+  or opening letter done with nothing landed) waits for the owner. The new
+  `mail.waiting` lists every letter not landed yet, oldest first, with why it
+  waits; `mail.decide_waiting` lands one at the next read or leaves it
+  unlanded. A read looks only at the newest 2,000 messages of the mailbox, so
+  a letter older than those is not landed by a read even when the owner says
+  to land it; `mail.waiting` names it by its `Message-ID` so it can be found.
+  A webhook letter is not delivered again.
+- A letter waiting to be landed again is never landed where its address
+  happens to point now. A letter whose address lands somewhere else than
+  when it was first read (another target, channel or opening) waits for the
+  owner (`mail.waiting`) instead, and so does one whose address was removed:
+  it used to stay waiting and be fetched again at every read, taking the
+  read's limits. A held letter is not fetched until the owner decides; once
+  the owner says to land it, it lands where its address lands now.
+- Incoming mail writes nothing in an app the workspace switched off, never
+  had, or left read-only. A letter to an alias of such an app used to open a
+  lead, a ticket (and its sender's partner) or an applicant there. Now the
+  webhook receiver answers `entitlement.not_enabled` or
+  `entitlement.read_only`, and the nightly read counts the letter in
+  `waiting` and goes on to the next one. The letter lands once the app is
+  open again, and one that waits is not fetched again before that, so it
+  takes no part of a night's limit.
+- A file on a webhook letter makes no document in a documents app that is
+  switched off or read-only. The letter's record and all its files are kept
+  first; the delivery is then refused and waits, and a later one makes the
+  documents on the same record.
+- `mail.set_alias` refuses a lead, ticket or job opening target whose app
+  the workspace does not have (`entitlement.not_enabled`).
 - An upgrade whose file backfills two new fields below its `-- recompute`
   line no longer stops at the first: the fields stay loose until the recompute
   has run. A workspace with `mail_group` rows from before schema 84 refused
@@ -281,6 +341,26 @@ it is published.
   recorded: a journal line's debit or a stock move's quantity could again
   hold a number whose sum ends SurrealDB 3.3.5 (GHSA-g422-fj9r-m92g). The
   definitions are now bounded once, before the fill reads them.
+- An invoice written to the database already issued or already cancelled
+  carries what issuing a draft asks for: its number, its profile and its day,
+  a rate for another currency, and a buyer abroad for an export. The database
+  asked this only when a draft was issued, so a direct write could leave an
+  issued invoice with no number. No action of this product writes one that
+  way. Rows already kept and a restored takeout stay as they are (invoice
+  schema 32).
+- A return to a supplier is priced at the supplier's invoice it names. Where
+  the paper had asked another price or VAT than the order, the return invoice
+  and what came off the open amount were still at the order's prices: goods
+  ordered at 100 and billed at 110 left 10 open after all of them went back,
+  and a payment of it was taken. A supplier's invoice now keeps what it would
+  have asked at the order's prices, and a return takes its share of what the
+  paper asked, net and VAT (purchase schema 25). An invoice entered before this
+  version reads as before.
+- A return to a supplier happens whole or not at all. Its number, stock's
+  move, the return invoice and the return itself are one transaction. They
+  were written one after another, so a return whose invoice was refused (the
+  supplier's card had been changed to a customer's) had already sent the goods
+  back, again on every try, with no return to count them against the receipt.
 - Goods received for a purchase order arrive once. Stock's move, the
   receipt, what the books are owed and the order's state are one transaction,
   so a receipt stopped half way leaves no goods on the shelf, and of two
@@ -361,6 +441,10 @@ first told the customer the wrong thing (invariant 859).
   creation of an earlier month could let both through; every create, review
   and close of a company's year now writes one `payroll_year` row first.
   Payroll schema version 5.
+- A person's company session reads payroll runs and no longer writes them. The
+  database let it set a reviewed run to closed, which closed the month for
+  good with nothing told to the books; a run is now written only by payroll's
+  own actions. Payroll schema version 7.
 
 - `xlarge restore` never deletes a workspace before its backup is proved good.
   Every restore used to end in `tenant.exists` with the live data already gone.
