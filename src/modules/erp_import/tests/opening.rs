@@ -670,6 +670,92 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
     Ok(())
 }
 
+/// An older build posted the opening under the module's earlier key and
+/// stopped before it wrote its link. The ledger keeps an entry as it was
+/// written, key and all, so after the upgrade the retry finds that entry and
+/// links it, and the books get no second opening.
+#[tokio::test]
+async fn a_half_finished_opening_from_the_earlier_key_is_not_posted_twice() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    books_ready(&world, &owner).await?;
+    let opening = world.attach(&owner, "opening.csv").await?;
+    let body = opening_alone(&opening, "2026-01-31");
+    world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    let partner = |external_id: &'static str| {
+        let handle = world.handle.clone();
+        async move {
+            let found: Vec<String> = handle
+                .conn()
+                .query(
+                    "SELECT VALUE record_id FROM erp_import_link
+                     WHERE kind = 'partner' AND external_id = $id",
+                )
+                .bind(("id", external_id))
+                .await
+                .map_err(AppError::from)?
+                .take(0)
+                .map_err(AppError::from)?;
+            found
+                .into_iter()
+                .next()
+                .ok_or_else(|| AppError::internal("action.bad_output"))
+        }
+    };
+    let line = |account: &str, partner: Option<String>, debit: &str, credit: &str| {
+        xlarge_module_accounting::published::OpeningLine {
+            account: account.into(),
+            partner,
+            debit: money(debit),
+            credit: money(credit),
+            note: None,
+        }
+    };
+    // What the older build posted for opening.csv, under its own key.
+    let company = xlarge_platform::company::write_company(owner.handle(), None)?;
+    let earlier = format!(
+        "{}.opening:{company}:2026-01-31",
+        xlarge_module_erp_import::EARLIER_KEY
+    );
+    let posted = xlarge_module_accounting::published::add_entry_once(
+        &owner,
+        &earlier,
+        "2026-01-31",
+        "Opening from another ERP",
+        vec![
+            line("120", Some(partner("partner_acme").await?), "40", "0"),
+            line("320", Some(partner("partner_bolt").await?), "0", "25"),
+            line("500", None, "0", "15"),
+        ],
+    )
+    .await?;
+    let xlarge_module_accounting::published::Once::Written(entry) = posted else {
+        panic!("the older build's entry was not written: {posted:?}");
+    };
+    let journals_before = count(&world.handle, "journal_entry").await?;
+    assert_eq!(opening_link(&world.handle, "2026-01-31").await?, None);
+
+    let again = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    quiet(&again);
+    assert_eq!(row(&again, "opening", "2026-01-31")["outcome"], "left");
+    assert_eq!(
+        count(&world.handle, "journal_entry").await?,
+        journals_before,
+        "the opening the older build posted is not posted again"
+    );
+    assert_eq!(
+        opening_link(&world.handle, "2026-01-31").await?,
+        Some(entry)
+    );
+    Ok(())
+}
+
 async fn opening_link(handle: &Handle, day: &str) -> Result<Option<String>> {
     let found: Vec<String> = handle
         .conn()

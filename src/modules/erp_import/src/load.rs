@@ -23,7 +23,7 @@ use surrealdb::types::SurrealValue;
 
 use xlarge_module_accounting::published::OpeningLine;
 use xlarge_module_accounting::published::add_account;
-use xlarge_module_accounting::published::{Once, add_entry_once};
+use xlarge_module_accounting::published::{Once, add_entry_once, posted_under};
 use xlarge_module_invoice::published::bring as bring_invoice;
 use xlarge_module_invoice::published::mark_e_invoice;
 use xlarge_module_invoice::published::{BroughtInvoice, BroughtLine};
@@ -970,7 +970,7 @@ async fn write_opening(ctx: &Ctx, draft: &plan::OpeningDraft) -> Result<Once> {
         });
     }
     let company = xlarge_platform::company::write_company(ctx.handle(), None)?;
-    let posting = format!("erp_import.opening:{company}:{}", draft.day);
+    let posting = opening_posting(ctx, &company, &draft.day).await?;
     add_entry_once(
         ctx,
         &posting,
@@ -979,6 +979,18 @@ async fn write_opening(ctx: &Ctx, draft: &plan::OpeningDraft) -> Result<Once> {
         lines,
     )
     .await
+}
+
+/// The opening's posting key. An earlier build posted it under the module's
+/// earlier key, and the ledger keeps an entry as it was written, key and all:
+/// an opening that build posted and did not link is found under that key, and
+/// linked, rather than posted a second time under the key now.
+async fn opening_posting(ctx: &Ctx, company: &str, day: &str) -> Result<String> {
+    let earlier = format!("{}.opening:{company}:{day}", crate::EARLIER_KEY);
+    if posted_under(ctx.handle(), &earlier).await?.is_some() {
+        return Ok(earlier);
+    }
+    Ok(format!("erp_import.opening:{company}:{day}"))
 }
 
 /// The dry run remembers the file's checksum. An opening file also remembers
