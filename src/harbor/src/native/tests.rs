@@ -572,6 +572,154 @@ fn a_move_killed_after_the_store_was_set_aside_is_rolled_back_onto_it() {
     assert_eq!(imports(&world), 0);
 }
 
+/// Whether a folder of the data directory is named as the store a release
+/// wrote and a backup, `database-<release>-<backup>`.
+fn left_by(world: &Held, release: &str) -> Option<PathBuf> {
+    std::fs::read_dir(&world.places.data)
+        .expect("data")
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("database-{release}-"))
+        })
+        .map(|entry| entry.path())
+}
+
+fn journal_of(world: &Held) -> serde_json::Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(world.places.install.join(update::JOURNAL_FILE)).expect("journal"),
+    )
+    .expect("json")
+}
+
+/// 3.3.5 on its own store, the store 4.1 wrote intact beside it, the 3.x
+/// programs published and the journal closed.
+fn back_on_3x(world: &Held) {
+    let data = &world.places.data;
+    assert_eq!(
+        std::fs::read(data.join("database").join("3x-store")).expect("the 3.x store"),
+        b"3.3.5 rows\n",
+        "3.3.5 runs on its own store"
+    );
+    assert!(!data.join("database-0.1.0").exists());
+    let left = left_by(world, "0.2.0").expect("what 4.1 wrote is kept beside it");
+    assert!(
+        !left.join("3x-store").exists(),
+        "the folder named as 4.1's store is not the 3.x store"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.places.install.join("current"))
+            .expect("current")
+            .trim(),
+        "0.1.0"
+    );
+    assert_eq!(
+        std::fs::read(world.places.install.join("bin").join("surreal")).expect("surreal"),
+        b"surreal-3-bytes"
+    );
+    assert_eq!(journal_of(world)["open"], false);
+}
+
+/// Review of c3a8f68, finding 1 (a): a failed move whose rollback stops after
+/// the 3.x store went back. The next run finishes the rollback on that store:
+/// it does not move it away, does not start 3.3.5 on an empty one, and
+/// restores nothing over it.
+#[test]
+fn a_rollback_stopped_after_the_store_went_back_is_finished_on_that_store() {
+    let world = on_3x("put-back-rerun");
+    world.host.failing_imports.set(1);
+    set_halt(Some("put_back"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    assert_eq!(journal_of(&world)["open"], true);
+    let updated = native(&world)
+        .perform("update", &world.env)
+        .expect("the rollback is finished");
+    assert_eq!(updated["rolled_back"], true, "{updated}");
+    back_on_3x(&world);
+    assert_eq!(imports(&world), 1, "nothing restored over the 3.x store");
+    assert!(!world.places.data.join("files").join("maintenance").exists());
+}
+
+/// Review of c3a8f68, finding 1 (b): the rollback run once more, as if its
+/// last save was lost and the kill came before the journal recorded the
+/// put-back, finds the 3.x store in place and leaves both stores as they are.
+#[test]
+fn a_rollback_run_again_on_a_store_already_back_changes_nothing() {
+    let world = on_3x("put-back-third");
+    world.host.failing_imports.set(1);
+    set_halt(Some("put_back"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    native(&world)
+        .perform("update", &world.env)
+        .expect("the rollback is finished");
+    back_on_3x(&world);
+    let left = left_by(&world, "0.2.0").expect("4.1's store");
+    let mut journal = journal_of(&world);
+    journal["open"] = serde_json::Value::Bool(true);
+    let steps: Vec<serde_json::Value> = journal["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .filter(|step| !step.as_str().is_some_and(|s| s.starts_with("put_back")))
+        .filter(|step| *step != "rolled_back")
+        .cloned()
+        .collect();
+    journal["steps"] = serde_json::Value::Array(steps);
+    std::fs::write(
+        world.places.install.join(update::JOURNAL_FILE),
+        serde_json::to_string_pretty(&journal).expect("json"),
+    )
+    .expect("journal");
+    let updated = native(&world)
+        .perform("update", &world.env)
+        .expect("a third run");
+    assert_eq!(updated["rolled_back"], true, "{updated}");
+    back_on_3x(&world);
+    assert_eq!(
+        left_by(&world, "0.2.0"),
+        Some(left),
+        "4.1's store untouched"
+    );
+    assert_eq!(imports(&world), 1, "nothing restored over the 3.x store");
+}
+
+/// Review of c3a8f68, finding 1 (d): `xlarge rollback` stopped after the 3.x
+/// store went back. The next run finishes it on that store and restores the
+/// backup once, as a rollback by hand does.
+#[test]
+fn a_rollback_by_hand_stopped_after_the_store_went_back_is_finished_on_that_store() {
+    let mut world = on_3x("put-back-by-hand");
+    native(&world)
+        .perform("update", &world.env)
+        .expect("update");
+    *world.host.database.borrow_mut() = b"written on 4.1\n".to_vec();
+    world.system.clock += Duration::from_secs(60);
+    set_halt(Some("put_back"));
+    let error = native(&world)
+        .perform("rollback", &world.env)
+        .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    world.system.clock += Duration::from_secs(60);
+    let rolled = native(&world)
+        .perform("rollback", &world.env)
+        .expect("the rollback is finished");
+    assert_eq!(rolled["rolled_back"], true, "{rolled}");
+    back_on_3x(&world);
+    assert_eq!(world.host.database.borrow().as_slice(), b"kept\n");
+    assert_eq!(imports(&world), 2, "the move's import and one restore");
+}
+
 /// `xlarge rollback` after a move puts the 3.x store back and restores the
 /// pre-move backup on 3.3.5, the rollback the deployment guide gives.
 #[test]

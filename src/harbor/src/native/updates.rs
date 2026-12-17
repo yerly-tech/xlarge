@@ -155,15 +155,26 @@ impl Native<'_> {
         self.maintenance(true)?;
         self.stop()?;
         let moved = journal.steps.iter().any(|step| step == "set_aside");
-        if moved {
-            self.put_store_back(&journal)?;
+        // The put-back is journaled before anything else can fail, so a
+        // rollback run again does not move the store it put back.
+        if moved && !journal.steps.iter().any(|step| step == "put_back") {
+            if self.put_store_back(&journal)? == PutBack::Empty {
+                journal.steps.push("put_back_empty".to_string());
+            }
+            journal.steps.push("put_back".to_string());
+            journal.save()?;
+            if halt_after("put_back") {
+                return Err(Error::Plan("stopped after put_back".into()));
+            }
         }
         self.publish_version(&journal.from_version)?;
         self.restart()?;
         // A failed move leaves the old store as the old release left it: the
         // backup is not written over it. A rollback by hand restores, as it
-        // always has.
-        if !moved || journal.by_hand {
+        // always has, and so does a store that had to start empty: an empty
+        // store never comes up unrestored.
+        let empty = journal.steps.iter().any(|step| step == "put_back_empty");
+        if !moved || journal.by_hand || empty {
             let folder = journal.backup_dir.join(&journal.backup);
             self.restore_folder(&folder)?;
         }
@@ -244,34 +255,49 @@ impl Native<'_> {
 
     /// The store the move set aside goes back in place. The one the new
     /// SurrealDB wrote is kept beside it, named by the release and the backup.
-    fn put_store_back(&self, journal: &Journal) -> Result<(), Error> {
+    ///
+    /// What is done is read from the folders, not guessed: a store already
+    /// back is left alone, and the store in place is moved away only when the
+    /// one set aside is there to take its place.
+    fn put_store_back(&self, journal: &Journal) -> Result<PutBack, Error> {
         let store = self.store();
         let kept = self.kept_store(&journal.from_version);
-        if store.exists() {
-            let left = self.places.data.join(format!(
-                "database-{}-{}",
-                journal.to_version, journal.backup
-            ));
-            if left.exists() {
-                return Err(Error::Plan(format!(
-                    "{} is in the way of the store {} wrote; move it away and run the rollback again",
-                    left.display(),
-                    journal.to_version
-                )));
+        let left = self.places.data.join(format!(
+            "database-{}-{}",
+            journal.to_version, journal.backup
+        ));
+        if !kept.exists() {
+            if store.exists() {
+                // Already back, or never set aside: the store in place is the
+                // one the old release ran on.
+                return Ok(PutBack::InPlace);
             }
-            rename(&store, &left)?;
-        }
-        if kept.exists() {
-            rename(&kept, &store)?;
-        } else {
-            // Nothing was set aside yet, or it is gone: the restore that
-            // follows fills an empty store.
+            // Neither is there: the store starts empty and the backup is
+            // restored into it.
             std::fs::create_dir_all(&store).map_err(|source| Error::Io {
                 path: store.clone(),
                 source,
             })?;
+            return Ok(PutBack::Empty);
         }
-        Ok(())
+        if store.exists() {
+            if left.exists() {
+                return Err(Error::Plan(format!(
+                    "{kept} is the store {from} ran on and {store} is the one {to} wrote, \
+                     which the rollback keeps as {left}; {left} is already taken. \
+                     Move {left} away, leave {kept} and {store} where they are, \
+                     and run the rollback again",
+                    kept = kept.display(),
+                    store = store.display(),
+                    left = left.display(),
+                    from = journal.from_version,
+                    to = journal.to_version,
+                )));
+            }
+            rename(&store, &left)?;
+        }
+        rename(&kept, &store)?;
+        Ok(PutBack::Moved)
     }
 
     fn publish_version(&self, version: &str) -> Result<(), Error> {
@@ -345,6 +371,17 @@ fn database_pin(pins: &[BinaryPin]) -> String {
         .find(|pin| pin.role == "database")
         .map(|pin| pin.version.clone())
         .unwrap_or_default()
+}
+
+/// What [`Native::put_store_back`] found and did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PutBack {
+    /// The store set aside went back in place.
+    Moved,
+    /// The store in place was already the old release's; nothing moved.
+    InPlace,
+    /// Neither store was there; an empty one was made for the restore.
+    Empty,
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), Error> {
