@@ -234,7 +234,7 @@
 "stock.expiry_days_out_of_range" = "Use, removal and alert are from the expiry day itself out to a hundred years."
 "stock.title.lot" = "Batch"
 "stock.title.lot_history" = "What happened to it"
-"stock.title.expiring" = "Expiring within thirty days"
+"stock.title.expiring" = "Expiring within the product's alert days"
 "stock.action.print_label" = "Print the label"
 "stock.field.at" = "When"
 "stock.field.what" = "What"

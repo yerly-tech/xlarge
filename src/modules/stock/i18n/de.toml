@@ -234,7 +234,7 @@
 "stock.expiry_days_out_of_range" = "Verwendung, Entnahme und Hinweis reichen vom Ablauftag selbst bis zu hundert Jahren."
 "stock.title.lot" = "Charge"
 "stock.title.lot_history" = "Verlauf"
-"stock.title.expiring" = "Läuft innerhalb von dreißig Tagen ab"
+"stock.title.expiring" = "Läuft innerhalb der Hinweis-Tage des Produkts ab"
 "stock.action.print_label" = "Etikett drucken"
 "stock.field.at" = "Wann"
 "stock.field.what" = "Was"

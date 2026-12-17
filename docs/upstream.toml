@@ -135,7 +135,8 @@ reaching for the driver's own is reaching for a partial commit.
 And quick-xml: surrealdb-core 3.3.5 holds 0.39.4, below RustSec's 0.41.0,
 through object_store 0.13.2, its buckets on S3 or Azure, by their range
 (cargo tree -i quick-xml@0.39.4, 2026-10-15). This product defines no bucket;
-its own files go through object_store 0.14 on quick-xml 0.41.0.
+its own files go through object_store 0.14 on quick-xml 0.41.0, and its
+spreadsheet and document readers use quick-xml 0.42.0 directly.
 And surrealkv: 0.21.4, under 3.3.0, 3.3.4 and 3.3.5, can lose a commit it confirmed
 when the process is killed with SIGKILL (surrealkv issue 428, the company's
 SurrealDB rule 16); 1.0.0 fixes it and no SurrealDB release carries it yet.
@@ -446,7 +447,7 @@ check = "whether the default cleaner still removes a script, an on* attribute an
 [[watch]]
 name = "lopdf"
 source = "crates:lopdf"
-pin = "0.42.0"
+pin = "0.48.0"
 pinned_in = "src/platform/Cargo.toml"
 why = "a PDF's words are read when it is stored, so search finds the file by what it says (spec 178, B49; decided 2026-11-12: pure Rust, text only)"
 check = "whether `Document::extract_text` still reads a page's content streams, and whether a new default feature would pull an image decoder this product does not want; the pin is exact and `default-features = false` in Cargo.toml"
@@ -470,9 +471,15 @@ check = "whether SigningKey::sign still yields a 64-byte R||S signature and Secr
 [[watch]]
 name = "hkdf"
 source = "crates:hkdf"
-pin = "0.12.4"
+# Moved from 0.12.4 to 0.13.0 on 2026-12-16. 0.13 speaks hmac 0.13 and
+# digest 0.11, so the hash is the workspace sha2 0.11 and the old sha2 0.10
+# alias is gone. Hkdf and HkdfExtract keep their names as aliases of the new
+# GenericHkdf and GenericHkdfExtract, HmacImpl is unsealed, the `std` feature
+# is removed, and the crate needs Rust 1.85 and edition 2024. Measured on
+# 0.13.0: the platform Web Push tests pass.
+pin = "0.13.0"
 pinned_in = "src/platform/Cargo.toml"
-why = "Web Push derives the content key with HKDF-SHA256 as RFC 8291 specifies (spec 178, B47). 0.12 is the one already in the lock; it speaks digest 0.10, so the hash is sha2 0.10.9 and not the workspace sha2 0.11."
+why = "Web Push derives the content key with HKDF-SHA256 as RFC 8291 specifies (spec 178, B47). 0.13 is already in the lock through webauthn; it speaks digest 0.11, so the hash is the workspace sha2 0.11."
 check = "whether Hkdf::new still extracts with the salt first and expand still fills a 16-byte key and a 12-byte nonce; the pin is exact"
 
 [[watch]]
@@ -515,9 +522,9 @@ check = "whether TLS_SERVER_ROOTS still fills a rustls RootCertStore; the pin is
 [[watch]]
 name = "aes-gcm"
 source = "crates:aes-gcm"
-pin = "0.10.3"
+pin = "0.11.1"
 pinned_in = "src/platform/Cargo.toml"
-why = "Web Push encrypts one record with AES-128-GCM (spec 178, B47; decided 2026-11-13: RustCrypto, pin 0.10.3). The getrandom feature is off; this product draws its own bytes."
+why = "Web Push encrypts one record with AES-128-GCM (spec 178, B47; decided 2026-11-13: RustCrypto, pin 0.11.1). The getrandom feature is off; this product draws its own bytes."
 check = "whether Aes128Gcm still seals a record with a 16-byte key and a 12-byte nonce and refuses a changed tag; the pin is exact and `default-features = false` in Cargo.toml"
 
 [[watch]]

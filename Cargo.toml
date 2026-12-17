@@ -287,11 +287,11 @@ libc = "0.2"
 kamadak-exif = "=0.6.2"
 # A single sign-on provider's ID token checked against its published keys
 # (spec 074): RS256 or ES256, the algorithm taken from the key. Pinned at
-# 11.1.0 with the pem and aws-lc-rs features; surrealdb-core keeps its own
+# 12.0.0 with the pem and aws-lc-rs features; surrealdb-core keeps its own
 # 10.4.0, so this is a second copy. The openidconnect crate would bring a
 # second HTTP stack, and discovery, the token exchange and the keys are
 # three plain HTTPS calls through the egress check.
-jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["use_pem", "aws_lc_rs"] }
+jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 # SurrealDB 3.3 pinned on purpose: 3.0 -> 3.2 carried breaking changes and an
 # upgrade is a deliberate act, never a side effect. kv-mem is what lets every
 # test open its own database in memory. 3.3.5 is the floor (spec 137, moved

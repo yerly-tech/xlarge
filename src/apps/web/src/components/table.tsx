@@ -14,7 +14,7 @@ import { Badge } from "./badge";
 import { toneOf } from "../look";
 import "../styles/table.css";
 
-/** Formats that are a figure: right-aligned, their digits in columns. */
+/** Formats that are a figure: aligned to the inline end, their digits in columns. */
 const FIGURES = new Set(["money", "kurus", "number", "decimal"]);
 
 function isFigure(column: Column): boolean {
@@ -586,7 +586,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   const table = () => (
     <div
       ref={scroller}
-      class="xl-list-box overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-xl-blue"
+      class="xl-list-box overflow-x-auto"
       data-wide={wide() ? "" : undefined}
       tabindex={wide() ? 0 : undefined}
       role={wide() ? "region" : undefined}
@@ -691,7 +691,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
                         data-empty={index() > 0 && shown().text === "" ? "" : undefined}
                         style={
                           index() === 0 && item().depth > 0
-                            ? { "padding-inline-start": `${0.875 + item().depth}rem` }
+                            ? { "padding-inline-start": `calc((3 + ${item().depth} * 4) * var(--safir-space))` }
                             : undefined
                         }
                       >

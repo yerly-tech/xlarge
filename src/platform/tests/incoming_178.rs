@@ -77,6 +77,83 @@ fn no_network() {
     });
 }
 
+/// The subjects of the leads and tickets the landers were handed in one test.
+#[derive(Debug, Default)]
+struct Handed {
+    leads: Vec<String>,
+    tickets: Vec<String>,
+}
+
+tokio::task_local! {
+    /// The test a lander runs for. A lander is said once per process and the
+    /// tests of this binary run at once, so each test that lands mail runs
+    /// in its own scope ([`landing`]) and asserts every letter handed over in
+    /// it, never only the ones it expected.
+    static HANDED: Arc<Mutex<Handed>>;
+}
+
+/// Run one test's body in its own scope of what the landers were handed.
+async fn landing(body: impl std::future::Future<Output = Result<()>>) -> Result<()> {
+    landers();
+    HANDED.scope(Arc::default(), body).await
+}
+
+/// The leads and the tickets handed over so far in this test.
+fn handed() -> (Vec<String>, Vec<String>) {
+    let handed = HANDED.with(Arc::clone);
+    let handed = handed.lock().expect("handed");
+    (handed.leads.clone(), handed.tickets.clone())
+}
+
+fn this_test() -> Arc<Mutex<Handed>> {
+    HANDED
+        .try_with(Arc::clone)
+        .expect("a lander ran outside the scope of a test")
+}
+
+fn landers() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        incoming::land_leads_with(Arc::new(|_ctx, arrived: Arrived| {
+            Box::pin(async move {
+                assert_eq!(arrived.from_address, "ada@example.com");
+                this_test()
+                    .lock()
+                    .expect("leads")
+                    .leads
+                    .push(arrived.subject);
+                Ok("L1".to_string())
+            })
+        }));
+        // A ticket is a real row, under the letter's own id as the helpdesk
+        // writes it, so a test counts the tickets the workspace holds.
+        incoming::land_tickets_with(Arc::new(|ctx: Ctx, arrived: Arrived| {
+            Box::pin(async move {
+                this_test()
+                    .lock()
+                    .expect("tickets")
+                    .tickets
+                    .push(arrived.subject.clone());
+                let id = if arrived.record.is_empty() {
+                    xlarge_platform::ids::new_id()
+                } else {
+                    arrived.record.clone()
+                };
+                ctx.handle()
+                    .conn()
+                    .query("CREATE type::record('ticket', $id) SET title = $title")
+                    .bind(("id", id.clone()))
+                    .bind(("title", arrived.subject))
+                    .await
+                    .map_err(AppError::from)?
+                    .check()
+                    .map_err(AppError::from)?;
+                Ok(id)
+            })
+        }));
+    });
+}
+
 struct Ready {
     handle: xlarge_platform::db::Handle,
     owner: Ctx,
@@ -345,182 +422,167 @@ async fn speak(mut socket: tokio::net::TcpStream, held: &[Held], heard: &Heard) 
 
 #[tokio::test]
 async fn a_mail_to_an_alias_lands_once_and_the_password_stays_sealed() -> Result<()> {
-    let ready = ready().await?;
-    let channel =
-        talk::create_channel(&ready.handle, ready.owner.actor(), "Sales", None, "team").await?;
-    let leads = Arc::new(Mutex::new(Vec::<String>::new()));
-    let tickets = Arc::new(Mutex::new(Vec::<String>::new()));
-    let lead_seen = Arc::clone(&leads);
-    incoming::land_leads_with(Arc::new(move |_ctx, arrived: Arrived| {
-        let lead_seen = Arc::clone(&lead_seen);
-        Box::pin(async move {
-            lead_seen
-                .lock()
-                .expect("leads")
-                .push(arrived.subject.clone());
-            assert_eq!(arrived.from_address, "ada@example.com");
-            Ok("L1".to_string())
-        })
-    }));
-    let ticket_seen = Arc::clone(&tickets);
-    incoming::land_tickets_with(Arc::new(move |_ctx, arrived: Arrived| {
-        let ticket_seen = Arc::clone(&ticket_seen);
-        Box::pin(async move {
-            ticket_seen.lock().expect("tickets").push(arrived.subject);
-            Ok("T1".to_string())
-        })
-    }));
+    landing(async {
+        let ready = ready().await?;
+        let channel =
+            talk::create_channel(&ready.handle, ready.owner.actor(), "Sales", None, "team").await?;
 
-    let messages = vec![
-        letter(
-            "Sam <sam@example.com>",
-            "desk@acme.test",
-            "channel-1@example.com",
-            "About the desk",
-            "The channel should hear this.",
-        ),
-        with_a_file(
-            "Ada <ada@example.com>",
-            "sales@acme.test",
-            "lead-1@example.com",
-            "A new press",
-        ),
-        letter(
-            "Bea <bea@example.com>",
-            "support@acme.test",
-            "ticket-1@example.com",
-            "The door sticks",
-            "It will not close.",
-        ),
-        letter(
-            "Nobody <nobody@example.com>",
-            "elsewhere@acme.test",
-            "none-1@example.com",
-            "Not for us",
-            "No alias.",
-        ),
-    ];
-    let port = a_mailbox(messages).await;
-    incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
-    let entered = serde_json::json!({
-        "host": "127.0.0.1",
-        "port": port,
-        "security": "none",
-        "account": "inbox@acme.test",
-        "password": &*SECRET,
-        "folder": "INBOX",
-    });
-    let refused = ready
-        .call(&ready.manager, "mail.set_box", entered.clone())
-        .await
-        .expect_err("the owner's alone");
-    assert_eq!(refused.code, "action.not_allowed");
+        let messages = vec![
+            letter(
+                "Sam <sam@example.com>",
+                "desk@acme.test",
+                "channel-1@example.com",
+                "About the desk",
+                "The channel should hear this.",
+            ),
+            with_a_file(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "lead-1@example.com",
+                "A new press",
+            ),
+            letter(
+                "Bea <bea@example.com>",
+                "support@acme.test",
+                "ticket-1@example.com",
+                "The door sticks",
+                "It will not close.",
+            ),
+            letter(
+                "Nobody <nobody@example.com>",
+                "elsewhere@acme.test",
+                "none-1@example.com",
+                "Not for us",
+                "No alias.",
+            ),
+        ];
+        let port = a_mailbox(messages).await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        let entered = serde_json::json!({
+            "host": "127.0.0.1",
+            "port": port,
+            "security": "none",
+            "account": "inbox@acme.test",
+            "password": &*SECRET,
+            "folder": "INBOX",
+        });
+        let refused = ready
+            .call(&ready.manager, "mail.set_box", entered.clone())
+            .await
+            .expect_err("the owner's alone");
+        assert_eq!(refused.code, "action.not_allowed");
 
-    let shown = ready.call(&ready.owner, "mail.set_box", entered).await?;
-    assert_eq!(shown["mailbox"]["host"], "127.0.0.1");
-    assert_eq!(shown["passwordKept"], true);
-    assert!(
-        !shown.to_string().contains(SECRET.as_str()),
-        "the password came back: {shown}"
-    );
+        let shown = ready.call(&ready.owner, "mail.set_box", entered).await?;
+        assert_eq!(shown["mailbox"]["host"], "127.0.0.1");
+        assert_eq!(shown["passwordKept"], true);
+        assert!(
+            !shown.to_string().contains(SECRET.as_str()),
+            "the password came back: {shown}"
+        );
 
-    ready
-        .call(
-            &ready.manager,
-            "mail.set_alias",
-            serde_json::json!({
-                "local": "Desk",
-                "target": "channel",
-                "record": channel.id,
-            }),
-        )
-        .await?;
-    ready
-        .call(
-            &ready.manager,
-            "mail.set_alias",
-            serde_json::json!({ "local": "sales", "target": "lead" }),
-        )
-        .await?;
-    ready
-        .call(
-            &ready.manager,
-            "mail.set_alias",
-            serde_json::json!({ "local": "support", "target": "ticket" }),
-        )
-        .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({
+                    "local": "Desk",
+                    "target": "channel",
+                    "record": channel.id,
+                }),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "sales", "target": "lead" }),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "support", "target": "ticket" }),
+            )
+            .await?;
 
-    let fetched = ready
-        .call(&ready.owner, "mail.fetch", serde_json::json!({}))
-        .await?;
-    assert_eq!(fetched["landed"], 3, "{fetched}");
-    assert_eq!(fetched["unmatched"], 1, "{fetched}");
-    assert_eq!(fetched["skipped"], 0, "{fetched}");
+        let fetched = ready
+            .call(&ready.owner, "mail.fetch", serde_json::json!({}))
+            .await?;
+        assert_eq!(fetched["landed"], 3, "{fetched}");
+        assert_eq!(fetched["unmatched"], 1, "{fetched}");
+        assert_eq!(fetched["skipped"], 0, "{fetched}");
 
-    let mut messages = ready
-        .handle
-        .conn()
-        .query("SELECT text FROM channel_message")
-        .await
-        .map_err(AppError::from)?;
-    let texts: Vec<serde_json::Value> = messages.take(0).map_err(AppError::from)?;
-    assert_eq!(texts.len(), 1, "{texts:?}");
-    let text = texts[0]["text"].as_str().unwrap_or("");
-    assert!(text.contains("About the desk"), "{text}");
-    assert!(text.contains("sam@example.com"), "{text}");
+        let mut messages = ready
+            .handle
+            .conn()
+            .query("SELECT text FROM channel_message")
+            .await
+            .map_err(AppError::from)?;
+        let texts: Vec<serde_json::Value> = messages.take(0).map_err(AppError::from)?;
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        let text = texts[0]["text"].as_str().unwrap_or("");
+        assert!(text.contains("About the desk"), "{text}");
+        assert!(text.contains("sam@example.com"), "{text}");
 
-    assert_eq!(
-        leads.lock().expect("leads").as_slice(),
-        ["A new press".to_string()]
-    );
-    assert_eq!(
-        tickets.lock().expect("tickets").as_slice(),
-        ["The door sticks".to_string()]
-    );
+        assert_eq!(
+            handed(),
+            (
+                vec!["A new press".to_string()],
+                vec!["The door sticks".to_string()]
+            )
+        );
 
-    let mut files = ready
-        .handle
-        .conn()
-        .query("SELECT name, about FROM attachment")
-        .await
-        .map_err(AppError::from)?;
-    let files: Vec<serde_json::Value> = files.take(0).map_err(AppError::from)?;
-    assert_eq!(files.len(), 1, "{files:?}");
-    assert_eq!(files[0]["name"], "note.txt");
-    assert_eq!(files[0]["about"], "crm_lead:L1");
+        let mut files = ready
+            .handle
+            .conn()
+            .query("SELECT name, about FROM attachment")
+            .await
+            .map_err(AppError::from)?;
+        let files: Vec<serde_json::Value> = files.take(0).map_err(AppError::from)?;
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0]["name"], "note.txt");
+        assert_eq!(files[0]["about"], "crm_lead:L1");
 
-    let again = ready
-        .call(&ready.owner, "mail.fetch", serde_json::json!({}))
-        .await?;
-    assert_eq!(again["landed"], 0, "{again}");
-    assert_eq!(again["skipped"], 4, "{again}");
-    assert_eq!(leads.lock().expect("leads").len(), 1);
-    assert_eq!(tickets.lock().expect("tickets").len(), 1);
+        let again = ready
+            .call(&ready.owner, "mail.fetch", serde_json::json!({}))
+            .await?;
+        assert_eq!(again["landed"], 0, "{again}");
+        assert_eq!(again["skipped"], 4, "{again}");
+        assert_eq!(
+            handed(),
+            (
+                vec!["A new press".to_string()],
+                vec!["The door sticks".to_string()]
+            )
+        );
 
-    let mut secret = ready
-        .handle
-        .conn()
-        .query("SELECT sealed FROM mail_box_secret")
-        .await
-        .map_err(AppError::from)?;
-    let secret: Vec<serde_json::Value> = secret.take(0).map_err(AppError::from)?;
-    let sealed = secret[0]["sealed"].as_str().unwrap_or("");
-    assert!(!sealed.is_empty());
-    assert!(!sealed.contains(SECRET.as_str()), "{sealed}");
+        let mut secret = ready
+            .handle
+            .conn()
+            .query("SELECT sealed FROM mail_box_secret")
+            .await
+            .map_err(AppError::from)?;
+        let secret: Vec<serde_json::Value> = secret.take(0).map_err(AppError::from)?;
+        let sealed = secret[0]["sealed"].as_str().unwrap_or("");
+        assert!(!sealed.is_empty());
+        assert!(!sealed.contains(SECRET.as_str()), "{sealed}");
 
-    let mut audit = ready
-        .handle
-        .conn()
-        .query("SELECT * FROM audit")
-        .await
-        .map_err(AppError::from)?;
-    let audit: Vec<serde_json::Value> = audit.take(0).map_err(AppError::from)?;
-    let audit = serde_json::to_string(&audit).unwrap_or_default();
-    assert!(
-        !audit.contains(SECRET.as_str()),
-        "the password is in the chain"
-    );
-    Ok(())
+        let mut audit = ready
+            .handle
+            .conn()
+            .query("SELECT * FROM audit")
+            .await
+            .map_err(AppError::from)?;
+        let audit: Vec<serde_json::Value> = audit.take(0).map_err(AppError::from)?;
+        let audit = serde_json::to_string(&audit).unwrap_or_default();
+        assert!(
+            !audit.contains(SECRET.as_str()),
+            "the password is in the chain"
+        );
+        Ok(())
+    })
+    .await
 }
 
 /// Incoming IMAP signs in with XOAUTH2 from the workspace grant. A token still
@@ -902,6 +964,392 @@ async fn letters_waiting_for_an_app_do_not_hold_back_the_ones_after_them() -> Re
     assert_eq!((fetched.skipped, fetched.waiting), (1, 2), "{fetched:?}");
     assert!(heard.bodies_asked().is_empty());
     Ok(())
+}
+
+/// Send the identity schema back to `version` and run its upgrade again.
+async fn upgrade_from(ready: &Ready, version: u32) -> Result<()> {
+    ready
+        .handle
+        .conn()
+        .query(format!(
+            "UPDATE type::record('{table}', 'identity') SET version = {version}, fingerprint = NONE;",
+            table = xlarge_platform::schema::VERSION_TABLE
+        ))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    identity::migrate(&ready.handle).await?;
+    Ok(())
+}
+
+async fn run(ready: &Ready, query: &str) -> Result<()> {
+    ready
+        .handle
+        .conn()
+        .query(query.to_string())
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+async fn count(ready: &Ready, table: &str) -> Result<usize> {
+    let mut found = ready
+        .handle
+        .conn()
+        .query(format!("SELECT VALUE id FROM {table}"))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    Ok(rows.len())
+}
+
+/// What `mail.fetch` answered, as (landed, skipped, held).
+async fn read_box(ready: &Ready) -> Result<(i64, i64, i64)> {
+    let fetched = ready
+        .call(&ready.owner, "mail.fetch", serde_json::json!({}))
+        .await?;
+    let number = |field: &str| fetched[field].as_i64().unwrap_or(-1);
+    Ok((number("landed"), number("skipped"), number("held")))
+}
+
+/// The letters `mail.waiting` lists for the owner, as (message id, review),
+/// sorted.
+async fn waiting_letters(ready: &Ready) -> Result<Vec<(String, String)>> {
+    let listed = ready
+        .call(&ready.owner, "mail.waiting", serde_json::json!({}))
+        .await?;
+    let mut found: Vec<(String, String)> = listed["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|item| {
+            (
+                item["messageId"].as_str().unwrap_or("").to_string(),
+                item["review"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+async fn decide(ready: &Ready, message_id: &str, decision: &str) -> Result<serde_json::Value> {
+    ready
+        .call(
+            &ready.owner,
+            "mail.decide_waiting",
+            serde_json::json!({ "messageId": message_id, "decision": decision }),
+        )
+        .await
+}
+
+fn from_cem(to: &str, id: &str, subject: &str) -> Held {
+    Held::plain(letter(
+        "Cem <cem@example.com>",
+        to,
+        id,
+        subject,
+        "Words of the letter.",
+    ))
+}
+
+/// A reader stopped before version 104 left its letter's row with nothing
+/// landed. It stopped before the lander ran, or after the lander wrote the
+/// record under an id of its own and before the row said so: the row is the
+/// same, and a record from before 104 does not name its letter. Landing it
+/// again could give the customer a second ticket, and skipping it could lose
+/// the letter, so the upgrade does neither: the letter waits for the owner,
+/// who finds it in `mail.waiting` and lands it or leaves it. A letter that
+/// landed whole stays done, and the upgrade run again holds nothing again.
+#[tokio::test]
+async fn a_letter_a_crash_left_unlanded_before_version_104_waits_for_the_owner() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        incoming::set_alias(
+            &ready.handle,
+            incoming::AliasSetting {
+                local: "help".into(),
+                target: "ticket".into(),
+                record: None,
+            },
+        )
+        .await?;
+        // What version 104's fill made of three letters read before it: one
+        // whose reader stopped before the ticket, one whose reader stopped
+        // after the ticket and before the row said so (the ticket is there,
+        // under an id the row does not name), and one landed whole.
+        run(
+            &ready,
+            "CREATE ticket:old1 SET title = 'Its ticket was written';
+             CREATE mail_fetched SET message_id = 'crashed-1@example.com', alias = 'help',
+                 target = 'ticket', landed = NONE, done = true, claim = NONE;
+             CREATE mail_fetched SET message_id = 'written-1@example.com', alias = 'help',
+                 target = 'ticket', landed = NONE, done = true, claim = NONE;
+             CREATE mail_fetched SET message_id = 'whole-1@example.com', alias = 'help',
+                 target = 'ticket', landed = 'T0', done = true, claim = NONE;",
+        )
+        .await?;
+        upgrade_from(&ready, 104).await?;
+
+        let heard = Heard::default();
+        let port = a_mailbox_holding(
+            vec![
+                from_cem(
+                    "help@acme.test",
+                    "crashed-1@example.com",
+                    "Left behind by a crash",
+                ),
+                from_cem(
+                    "help@acme.test",
+                    "written-1@example.com",
+                    "Its ticket was written",
+                ),
+                from_cem("help@acme.test", "whole-1@example.com", "Landed whole"),
+            ],
+            heard.clone(),
+        )
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+
+        assert_eq!(read_box(&ready).await?, (0, 1, 2));
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        assert!(heard.bodies_asked().is_empty(), "a held letter was fetched");
+        assert_eq!(count(&ready, "ticket").await?, 1);
+        assert_eq!(
+            waiting_letters(&ready).await?,
+            [
+                ("crashed-1@example.com".to_string(), "unsure".to_string()),
+                ("written-1@example.com".to_string(), "unsure".to_string()),
+            ]
+        );
+        let refused = ready
+            .call(&ready.manager, "mail.waiting", serde_json::json!({}))
+            .await
+            .expect_err("the owner's alone");
+        assert_eq!(refused.code, "action.not_allowed");
+        let refused = decide(&ready, "whole-1@example.com", "land")
+            .await
+            .expect_err("a letter that is done");
+        assert_eq!(refused.code, "mail.waiting_no_such");
+        let refused = decide(&ready, "crashed-1@example.com", "later")
+            .await
+            .expect_err("no such decision");
+        assert_eq!(refused.code, "mail.waiting_bad_decision");
+
+        // The owner finds the ticket of the one and not of the other.
+        decide(&ready, "written-1@example.com", "leave").await?;
+        decide(&ready, "crashed-1@example.com", "land").await?;
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (1, 2, 0));
+        let crashed = (Vec::new(), vec!["Left behind by a crash".to_string()]);
+        assert_eq!(handed(), crashed);
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(count(&ready, "ticket").await?, 2);
+        assert!(waiting_letters(&ready).await?.is_empty());
+
+        // A later schema runs the whole file again: nothing is held again.
+        upgrade_from(&ready, 104).await?;
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (0, 3, 0));
+        assert_eq!(handed(), crashed);
+        assert!(heard.bodies_asked().is_empty());
+        assert!(waiting_letters(&ready).await?.is_empty());
+        assert_eq!(count(&ready, "ticket").await?, 2);
+        Ok(())
+    })
+    .await
+}
+
+/// A workspace upgraded straight from before version 104: its rows have no
+/// `done` at all. Version 104's fill and the hold after it run in one
+/// upgrade, in that order: a letter left unlanded waits for the owner, and one
+/// landed whole is done.
+#[tokio::test]
+async fn an_upgrade_from_before_version_104_holds_a_letter_left_unlanded() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        incoming::set_alias(
+            &ready.handle,
+            incoming::AliasSetting {
+                local: "help".into(),
+                target: "ticket".into(),
+                record: None,
+            },
+        )
+        .await?;
+        // The table as version 103 had it, and two rows it wrote.
+        run(
+            &ready,
+            "REMOVE FIELD IF EXISTS done ON mail_fetched;
+             REMOVE FIELD IF EXISTS record ON mail_fetched;
+             REMOVE FIELD IF EXISTS claim ON mail_fetched;
+             REMOVE FIELD IF EXISTS claimed_at ON mail_fetched;
+             REMOVE FIELD IF EXISTS review ON mail_fetched;
+             REMOVE FIELD IF EXISTS alias_record ON mail_fetched;
+             CREATE mail_fetched SET message_id = 'crashed-2@example.com', alias = 'help',
+                 target = 'ticket', landed = NONE;
+             CREATE mail_fetched SET message_id = 'whole-2@example.com', alias = 'help',
+                 target = 'ticket', landed = 'T0';",
+        )
+        .await?;
+        let mut before = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE done FROM mail_fetched")
+            .await
+            .map_err(AppError::from)?;
+        let before: Vec<Option<bool>> = before.take(0).map_err(AppError::from)?;
+        assert_eq!(before, [None, None], "the rows are not as 103 left them");
+        upgrade_from(&ready, 103).await?;
+
+        let port = a_mailbox(vec![
+            letter(
+                "Cem <cem@example.com>",
+                "help@acme.test",
+                "crashed-2@example.com",
+                "Left behind by a crash",
+                "Words.",
+            ),
+            letter(
+                "Cem <cem@example.com>",
+                "help@acme.test",
+                "whole-2@example.com",
+                "Landed whole",
+                "Words.",
+            ),
+        ])
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        assert_eq!(read_box(&ready).await?, (0, 1, 1));
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        assert_eq!(
+            waiting_letters(&ready).await?,
+            [("crashed-2@example.com".to_string(), "unsure".to_string())]
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// A letter waiting to be landed again (its reader stopped after it claimed
+/// it) is held for the owner when its address now lands somewhere else, or
+/// nowhere: a read never lands old mail where the address happens to point
+/// now, and a held letter is not fetched again at every read. The owner's
+/// `land` lands it where its address lands now.
+#[tokio::test]
+async fn a_waiting_letter_whose_address_moved_or_went_away_waits_for_the_owner() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let before =
+            talk::create_channel(&ready.handle, ready.owner.actor(), "Before", None, "team")
+                .await?;
+        let now =
+            talk::create_channel(&ready.handle, ready.owner.actor(), "Now", None, "team").await?;
+        // `help` was the helpdesk's address and is a channel's now; `desk`
+        // landed on one channel and lands on another now; `old` is gone.
+        for (local, record) in [("help", now.id.as_str()), ("desk", now.id.as_str())] {
+            incoming::set_alias(
+                &ready.handle,
+                incoming::AliasSetting {
+                    local: local.into(),
+                    target: "channel".into(),
+                    record: Some(record.into()),
+                },
+            )
+            .await?;
+        }
+        // Three letters whose readers stopped after the claim.
+        run(
+            &ready,
+            &format!(
+                "CREATE mail_fetched SET message_id = 'moved-1@example.com', alias = 'help',
+                     target = 'ticket', done = false, record = 'r-moved', claim = NONE;
+                 CREATE mail_fetched SET message_id = 'moved-2@example.com', alias = 'desk',
+                     target = 'channel', alias_record = '{before}', done = false,
+                     record = 'r-desk', claim = NONE;
+                 CREATE mail_fetched SET message_id = 'gone-1@example.com', alias = 'old',
+                     target = 'ticket', done = false, record = 'r-gone', claim = NONE;",
+                before = before.id
+            ),
+        )
+        .await?;
+        let heard = Heard::default();
+        let port = a_mailbox_holding(
+            vec![
+                from_cem("help@acme.test", "moved-1@example.com", "To the old desk"),
+                from_cem(
+                    "desk@acme.test",
+                    "moved-2@example.com",
+                    "To the first channel",
+                ),
+                from_cem("old@acme.test", "gone-1@example.com", "To an old address"),
+            ],
+            heard.clone(),
+        )
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+
+        assert_eq!(read_box(&ready).await?, (0, 0, 3));
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3"]);
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        assert_eq!(count(&ready, "channel_message").await?, 0);
+        assert_eq!(
+            waiting_letters(&ready).await?,
+            [
+                ("gone-1@example.com".to_string(), "gone".to_string()),
+                ("moved-1@example.com".to_string(), "moved".to_string()),
+                ("moved-2@example.com".to_string(), "moved".to_string()),
+            ]
+        );
+
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (0, 0, 3));
+        assert!(heard.bodies_asked().is_empty(), "a held letter was fetched");
+
+        decide(&ready, "moved-1@example.com", "land").await?;
+        decide(&ready, "moved-2@example.com", "leave").await?;
+        decide(&ready, "gone-1@example.com", "leave").await?;
+        heard.forget();
+        assert_eq!(read_box(&ready).await?, (1, 2, 0));
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(handed(), (Vec::new(), Vec::new()));
+        let mut posted = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(channel) FROM channel_message")
+            .await
+            .map_err(AppError::from)?;
+        let posted: Vec<String> = posted.take(0).map_err(AppError::from)?;
+        assert_eq!(posted, std::slice::from_ref(&now.id));
+        assert!(waiting_letters(&ready).await?.is_empty());
+        Ok(())
+    })
+    .await
 }
 
 /// One read takes so many bytes of messages, and the rest waits.
