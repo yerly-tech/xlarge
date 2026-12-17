@@ -23,7 +23,10 @@ impl Native<'_> {
         let moves_store = crate::manifest::store_moves(&from_database, &to_database);
         if moves_store {
             // Refused before maintenance goes on: nothing has changed yet.
-            self.nothing_set_aside_as(&from)?;
+            // Maintenance already on says an update did not finish, and the
+            // folder may hold the live store.
+            let unfinished = self.places.data.join("files").join("maintenance").exists();
+            self.nothing_set_aside_as(&from, unfinished)?;
         }
         let mut journal = Journal {
             kind: "native".to_string(),
@@ -49,7 +52,11 @@ impl Native<'_> {
         if moves_store {
             // The backup above was taken by the old server on the old
             // SurrealDB. Its store is set aside whole and the new SurrealDB
-            // never opens it.
+            // never opens it. The intent is journaled before the rename, so a
+            // run killed between the two still puts the store back.
+            self.nothing_set_aside_as(&from, false)?;
+            journal.steps.push("setting_aside".to_string());
+            journal.save()?;
             self.step(&mut journal, "set_aside", env, |this| {
                 this.set_store_aside(&from)
             })?;
@@ -96,10 +103,11 @@ impl Native<'_> {
         // A swap that never reached a healthy start is rolled back. Stopping
         // earlier than that did not change the binaries; the journal says so
         // and the next attempt starts clean only after it is removed.
-        if journal
+        if (journal
             .steps
             .iter()
-            .any(|step| step == "swap" || step == "set_aside")
+            .any(|step| step == "swap" || step == "set_aside" || step == "setting_aside")
+            || self.store_is_set_aside(&journal.from_version))
             && !journal.steps.iter().any(|step| step == "health")
         {
             return self.rollback_journal(journal, env);
@@ -154,7 +162,11 @@ impl Native<'_> {
         let _ = env;
         self.maintenance(true)?;
         self.stop()?;
-        let moved = journal.steps.iter().any(|step| step == "set_aside");
+        let moved = journal
+            .steps
+            .iter()
+            .any(|step| step == "set_aside" || step == "setting_aside")
+            || self.store_is_set_aside(&journal.from_version);
         // The put-back is journaled before anything else can fail, so a
         // rollback run again does not move the store it put back.
         if moved && !journal.steps.iter().any(|step| step == "put_back") {
@@ -227,8 +239,27 @@ impl Native<'_> {
         self.places.data.join(format!("database-{version}"))
     }
 
-    fn nothing_set_aside_as(&self, version: &str) -> Result<(), Error> {
+    /// The store a version ran on is set aside and nothing, or an empty
+    /// store, is in its place: what a move killed half way leaves.
+    fn store_is_set_aside(&self, version: &str) -> bool {
+        let store = self.store();
+        self.kept_store(version).exists()
+            && !std::fs::read_dir(&store).is_ok_and(|mut entries| entries.next().is_some())
+    }
+
+    /// `unfinished`: an update that did not finish may have set the live
+    /// store aside under this name, so the operator is not told to move it.
+    fn nothing_set_aside_as(&self, version: &str, unfinished: bool) -> Result<(), Error> {
         let kept = self.kept_store(version);
+        if kept.exists() && unfinished {
+            return Err(Error::Plan(format!(
+                "{kept} may hold the store {version} ran on: an update that did not finish \
+                 set it aside, and maintenance is still on. Do not move it away. If {store} \
+                 is missing or empty, rename {kept} to {store}, then run the update again",
+                kept = kept.display(),
+                store = self.store().display(),
+            )));
+        }
         if kept.exists() {
             return Err(Error::Plan(format!(
                 "{} is already a store set aside; move it away before this update moves the database again",
@@ -242,10 +273,12 @@ impl Native<'_> {
     /// new SurrealDB starts on an empty one.
     fn set_store_aside(&self, version: &str) -> Result<(), Error> {
         self.stop()?;
-        self.nothing_set_aside_as(version)?;
         let store = self.store();
         if store.exists() {
             rename(&store, &self.kept_store(version))?;
+            if halt_after("set_aside_renamed") {
+                return Err(Error::Plan("stopped after set_aside_renamed".into()));
+            }
         }
         std::fs::create_dir_all(&store).map_err(|source| Error::Io {
             path: store.clone(),

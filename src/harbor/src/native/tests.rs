@@ -720,6 +720,66 @@ fn a_rollback_by_hand_stopped_after_the_store_went_back_is_finished_on_that_stor
     assert_eq!(imports(&world), 2, "the move's import and one restore");
 }
 
+/// Review of c3a8f68, finding 2 (c): an update killed inside the set-aside,
+/// after the store was renamed and before the journal recorded it. The next
+/// `update` or `rollback` puts the 3.x store back as `database`.
+fn killed_inside_the_set_aside(name: &str, action: &str) {
+    let world = on_3x(name);
+    set_halt(Some("set_aside_renamed"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("killed");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    let data = &world.places.data;
+    assert!(data.join("database-0.1.0").join("3x-store").exists());
+    assert!(!data.join("database").exists());
+    let rolled = native(&world)
+        .perform(action, &world.env)
+        .expect("the store is put back");
+    assert_eq!(rolled["rolled_back"], true, "{rolled}");
+    assert_eq!(
+        std::fs::read(data.join("database").join("3x-store")).expect("back"),
+        b"3.3.5 rows\n"
+    );
+    assert!(!data.join("database-0.1.0").exists());
+    assert_eq!(imports(&world), 0, "nothing restored over the 3.x store");
+    assert_eq!(journal_of(&world)["open"], false);
+    assert!(!data.join("files").join("maintenance").exists());
+}
+
+#[test]
+fn an_update_killed_inside_the_set_aside_is_put_back_by_the_next_update() {
+    killed_inside_the_set_aside("set-aside-killed-update", "update");
+}
+
+#[test]
+fn an_update_killed_inside_the_set_aside_is_put_back_by_a_rollback() {
+    killed_inside_the_set_aside("set-aside-killed-rollback", "rollback");
+}
+
+/// Review of c3a8f68, finding 2: with the journal removed by hand and
+/// maintenance still on, the refusal does not tell the operator to move away
+/// the folder that may hold the live store.
+#[test]
+fn a_store_set_aside_by_an_unfinished_update_is_not_called_one_to_move_away() {
+    let world = on_3x("set-aside-no-journal");
+    set_halt(Some("set_aside_renamed"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("killed");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    std::fs::remove_file(world.places.install.join(update::JOURNAL_FILE)).expect("journal");
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("refused")
+        .to_string();
+    assert!(!error.contains("move it away before"), "{error}");
+    assert!(error.contains("Do not move it away"), "{error}");
+    assert!(error.contains("database-0.1.0"), "{error}");
+}
+
 /// `xlarge rollback` after a move puts the 3.x store back and restores the
 /// pre-move backup on 3.3.5, the rollback the deployment guide gives.
 #[test]
