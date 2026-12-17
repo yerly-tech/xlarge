@@ -1,5 +1,11 @@
-//! A rebuilt 4.x datetime index and the integer keys used for 3.x must agree
-//! on ranges crossing a whole millisecond.
+//! A datetime index built on SurrealDB 4.x and the integer keys used for 3.x
+//! must agree on ranges crossing a whole millisecond.
+//!
+//! The index here is a fresh one, defined and filled on 4.x. A 3.3.5 store
+//! does not carry its indexes over: it reaches 4.1 by export and import, which
+//! builds every index anew (the server's `main_walks::surrealdb_3_3_5`), and an
+//! index whose order may have changed is rebuilt once by the schema step
+//! (`index_build.rs`).
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};

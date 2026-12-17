@@ -95,9 +95,17 @@ it is published.
 
 ### Changed
 
-- The server and Rust client use SurrealDB 4.1.0. Bounded reads preserve
-  record order and schema upgrades rebuild full-text, decimal and datetime
-  indexes once. Back up 3.x stores before the separate, one-way conversion.
+- The server and Rust client use SurrealDB 4.1.0. A store written by 3.3.5
+  moves by a takeout on 3.3.5 imported into a new 4.1 store, never by the
+  engine's one-way conversion: harbor's update does it and rolls back onto the
+  untouched 3.3.5 store if the import fails, and `deploy/README.md` gives the
+  steps by hand and the rollback. An import no longer replays the events a
+  takeout carries (none fires during an import, and a restore replaces them
+  with this build's), so a 3.3.5 takeout restores on 4.1, which refuses one of
+  its events. Schema upgrades rebuild once every index whose order may have
+  changed (full-text and vector indexes, and any over a field that is not a
+  string, bool, record or uuid), wherever its fields are defined and however
+  the index is written.
 
 - The English and Turkish READMEs open with a global headline, link straight to `https://xl.yerly.app`, carry the Ratatui badge and add an Acknowledgements section; the self-host drill's default previous build is now `7bf65e6`, the first published commit.
 - The community core is FSL-1.1-ALv2, the Functional Source License with the Apache 2.0 future licence: `LICENSE` is its text, `LICENSES/Apache-2.0.txt` the future licence's, the workspace and fixtures say `FSL-1.1-ALv2`, `deny.toml` allows it for our own crates, `NOTICE` names the SurrealDB Business Source License limit, and `TRADEMARKS.md` says what the names Yerly XL and Yerly permit. Contributions are accepted under the Yerly XL CLA (`CLA.md`, `CLA-corporate.md`), recorded in `.github/cla-signers.txt`; the pull request template asks for it instead of a sign-off (ADR 0029, amended 2026-12-13).
