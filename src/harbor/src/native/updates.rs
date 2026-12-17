@@ -289,9 +289,11 @@ impl Native<'_> {
     /// The store the move set aside goes back in place. The one the new
     /// SurrealDB wrote is kept beside it, named by the release and the backup.
     ///
-    /// What is done is read from the folders, not guessed: a store already
-    /// back is left alone, and the store in place is moved away only when the
-    /// one set aside is there to take its place.
+    /// What is done is read from the folders and the journal, not guessed: a
+    /// store already back is left alone, and a store the new SurrealDB may
+    /// have written is never taken for the old one. With the store set aside
+    /// gone, that store is kept as `left` and the backup is restored into an
+    /// empty one.
     fn put_store_back(&self, journal: &Journal) -> Result<PutBack, Error> {
         let store = self.store();
         let kept = self.kept_store(&journal.from_version);
@@ -300,13 +302,20 @@ impl Native<'_> {
             journal.to_version, journal.backup
         ));
         if !kept.exists() {
-            if store.exists() {
-                // Already back, or never set aside: the store in place is the
-                // one the old release ran on.
+            let renamed = journal.steps.iter().any(|step| step == "set_aside");
+            if store.exists() && (left.exists() || !renamed) {
+                // Already back (the new store is kept as `left`), or never
+                // set aside (the run stopped before the rename): the store in
+                // place is the one the old release ran on.
                 return Ok(PutBack::InPlace);
             }
-            // Neither is there: the store starts empty and the backup is
-            // restored into it.
+            if store.exists() {
+                // The store set aside is gone, and the one in place is the
+                // one the new SurrealDB was given: kept, never reopened by
+                // the old release.
+                rename(&store, &left)?;
+            }
+            // The store starts empty and the backup is restored into it.
             std::fs::create_dir_all(&store).map_err(|source| Error::Io {
                 path: store.clone(),
                 source,
@@ -413,7 +422,8 @@ enum PutBack {
     Moved,
     /// The store in place was already the old release's; nothing moved.
     InPlace,
-    /// Neither store was there; an empty one was made for the restore.
+    /// The store set aside was gone; an empty one was made for the restore,
+    /// and the store in place, if any, was kept as the new release's.
     Empty,
 }
 
