@@ -440,3 +440,92 @@ async fn a_sign_up_with_plans_is_a_trial_and_the_days_move_it() {
     assert!(names.iter().any(|name| name == "Front"), "{names:?}");
     let _ = (shop_host, fallen.readonly_until);
 }
+
+/// The app a trial used most counts the import app's records written before
+/// its rename. The audit chain keeps each action under the key it had then,
+/// so a trial still open on the upgrade keeps the app it used most, whatever
+/// key wrote its records.
+#[tokio::test]
+async fn the_most_used_app_counts_the_import_app_under_its_earlier_key() {
+    no_network();
+    let db = Db::in_memory()
+        .await
+        .expect("a database")
+        .with_clock(Clock::fixed(STARTED).expect("a clock"));
+    let files = xlarge_platform::files::Store::in_memory();
+    tenant::create(
+        &db,
+        tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: Some(State::Trial),
+        },
+    )
+    .await
+    .expect("the workspace");
+    let platform = db.platform().await.expect("platform");
+    plan::keep_on(
+        &platform,
+        "acme",
+        plan::Draft {
+            trial_started: Some("2026-10-23".into()),
+            trial_ends: Some("2026-11-22".into()),
+            language: Some("en".into()),
+            ..plan::Draft::of("standart", None, None, false)
+        },
+    )
+    .await
+    .expect("the trial");
+    let ctx = xlarge_platform::context::Ctx::system(&db, &files, "acme")
+        .await
+        .expect("the machine");
+    let handle = db
+        .tenant_as_server(ctx.tenant())
+        .await
+        .expect("the workspace");
+    xlarge_platform::identity::migrate(&handle)
+        .await
+        .expect("the workspace's tables");
+    let earlier = format!("{}.commit", xlarge_module_erp_import::EARLIER_KEY);
+    let written = [
+        (earlier.as_str(), "1"),
+        (earlier.as_str(), "2"),
+        (earlier.as_str(), "3"),
+        ("purchase.create_order", "1"),
+        ("purchase.create_order", "2"),
+    ];
+    for (action, id) in written {
+        xlarge_platform::audit::write(
+            &handle,
+            xlarge_platform::audit::Record {
+                tenant: "acme",
+                action,
+                principal: ctx.principal(),
+                input: None,
+                before: None,
+                after: Some(json!({ "id": id })),
+                subject: Some(xlarge_platform::audit::Subject {
+                    kind: "record".into(),
+                    id: id.into(),
+                }),
+            },
+        )
+        .await
+        .expect("an audit entry");
+    }
+
+    db.advance_days(30);
+    crate::trial::pass(&db, &files).await.expect("day 30");
+
+    let fallen = plan::of(&platform, "acme")
+        .await
+        .expect("read")
+        .expect("a plan");
+    assert_eq!(fallen.plan, "ucretsiz");
+    let now = xlarge_module_erp_import::manifest()
+        .expect("the manifest")
+        .key;
+    assert_eq!(fallen.kept_app.as_deref(), Some(now.as_str()));
+}

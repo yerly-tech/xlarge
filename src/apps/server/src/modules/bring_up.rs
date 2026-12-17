@@ -264,6 +264,16 @@ pub(super) async fn move_renamed(handle: &Handle) -> Result<()> {
     Ok(())
 }
 
+/// The key a module has now, for a key an earlier build gave it. What was
+/// written under the earlier key and is never rewritten (the audit chain)
+/// still counts for the module it was written by. Any other key is itself.
+pub(crate) fn key_now(key: &str) -> Result<String> {
+    if key == xlarge_module_erp_import::EARLIER_KEY {
+        return Ok(xlarge_module_erp_import::manifest()?.key);
+    }
+    Ok(key.to_string())
+}
+
 /// The platform's half, for one workspace: its grant, its app days, what it
 /// pays for, and the server's free list. `migrate_all` holds only the
 /// workspace's handle, so a boot runs this where it first reads the
