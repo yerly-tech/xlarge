@@ -2280,7 +2280,7 @@ async fn a_stopped_cost_rebuild_leaves_the_old_totals_to_run_again() -> Result<(
         .query(
             "REMOVE EVENT stock_move_cost_is_written_once ON TABLE stock_move_cost;
              REMOVE EVENT stock_cost_is_the_moves_to_write ON TABLE stock_cost;
-             REMOVE EVENT stock_location_of_these_kinds_issues_to_work ON TABLE stock_location;
+             REMOVE EVENT stock_location_nests_among_shelves ON TABLE stock_location;
              DELETE stock_cost;
              REMOVE FIELD IF EXISTS company ON stock_cost;
              REMOVE FIELD IF EXISTS company ON stock_move_cost;
@@ -2296,7 +2296,8 @@ async fn a_stopped_cost_rebuild_leaves_the_old_totals_to_run_again() -> Result<(
                  on_hand_value = 999dec, average = 999dec, unvalued = 0dec,
                  at = $m.at, moved_on = $m.moved_on;
              CREATE stock_location SET code = 'BROKEN', name = 'Broken',
-                 kind = 'customer', issues_to_work = false;
+                 kind = 'supplier',
+                 parent = (SELECT VALUE id FROM stock_location WHERE kind = 'internal' LIMIT 1)[0];
              UPDATE _schema_version:stock SET fingerprint = NONE;",
         )
         .bind(("product", product))
@@ -2330,12 +2331,14 @@ async fn a_stopped_cost_rebuild_leaves_the_old_totals_to_run_again() -> Result<(
     assert_eq!(line, [d("999")], "the old valuation line is still there");
 
     // The place is put right and the next boot runs the pass from the old
-    // rows: the file was never recorded after the refusal.
+    // rows: the file was never recorded after the refusal. A supplier hung
+    // under a shelf is a refusal the recompute does not repair, so it stops
+    // the pass where an old customer place no longer would.
     world
         .handle
         .conn()
         .query(
-            "UPDATE stock_location SET issues_to_work = true, version = version + 1
+            "UPDATE stock_location SET parent = NONE, version = version + 1
              WHERE code = 'BROKEN';",
         )
         .await

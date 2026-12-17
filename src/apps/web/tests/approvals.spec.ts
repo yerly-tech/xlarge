@@ -135,7 +135,9 @@ test("the person who asked is not offered it to decide, and somebody who can is"
   expect(mine.myPending).toBeGreaterThanOrEqual(1);
   await openEntry(page, text("shell.nav.dashboard"));
   const theirs = page.getByText(text("shell.metric.my_pending"), { exact: true });
-  await expect(theirs.locator("xpath=preceding-sibling::p[1]")).toHaveText(String(mine.myPending));
+  await expect(page.locator("[data-xl-tile]").filter({ has: theirs }).locator(".xl-tile-figure")).toHaveText(
+    String(mine.myPending),
+  );
 
   // And their inbox does not hold it.
   await openEntry(page, text("approvals.nav.waiting"));
@@ -156,7 +158,9 @@ test("the person who asked is not offered it to decide, and somebody who can is"
   expect(waiting.waitingForMe).toBeGreaterThanOrEqual(1);
   await openEntry(page, text("shell.nav.dashboard"));
   const forMe = page.getByText(text("shell.metric.waiting_for_me"), { exact: true });
-  await expect(forMe.locator("xpath=preceding-sibling::p[1]")).toHaveText(String(waiting.waitingForMe));
+  await expect(page.locator("[data-xl-tile]").filter({ has: forMe }).locator(".xl-tile-figure")).toHaveText(
+    String(waiting.waitingForMe),
+  );
 
   // Asked anyway, through the door, the asker is told who can.
   const step = (await waitingFrom(page, owner, asker.email))[0] as unknown as { id: string };

@@ -169,6 +169,7 @@ pub async fn take_quiz(
     answers: Vec<i64>,
     name: Option<&str>,
 ) -> Result<QuizOutcome> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
     let offer = ready_offer(ctx.handle(), course).await?;
     if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
         rename(ctx, learner, name).await?;

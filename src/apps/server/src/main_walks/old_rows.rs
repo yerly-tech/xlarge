@@ -1034,3 +1034,274 @@ async fn every_old_row_has_the_fields_this_build_gives_a_default() -> Result<()>
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
+
+/// A bce99de workspace with stock on a shelf: an owner, a product in KG, a supplier
+/// and a shelf, and a receipt of 10 written under that build's guard, which
+/// kept the shelf's row under `[product, lot, place]`. With `stray`, a row
+/// under the id this build's guard names stands beside it: 3 against the
+/// ledger's 10, so keeping that row instead of rebuilding it from the moves
+/// leaves the wrong quantity.
+async fn a_bce99de_workspace_with_stock(stray: bool) -> Result<(Db, xlarge_platform::db::Handle)> {
+    let (db, handle) = a_bce99de_workspace().await?;
+    let mut rows = String::from(
+        "CREATE app_user:keeper CONTENT { email: 'keeper@example.com', name: 'Keeper',
+                                          role: 'owner', state: 'active' };
+         CREATE uom:kg CONTENT { code: 'KG', name: 'Kilogram', category: 'mass', factor: 1dec };
+         CREATE product:acid CONTENT { sku: 'ACID-OLD', name: 'Sulphuric acid', unit: uom:kg };
+         CREATE stock_location:supplier CONTENT { code: 'SUPPLIER', name: 'Supplier',
+                                                  kind: 'supplier' };
+         CREATE stock_location:stock CONTENT { code: 'STOCK', name: 'Stock', kind: 'internal' };
+         CREATE stock_move CONTENT { product: product:acid, location: stock_location:supplier,
+                                     qty: -10dec, reason: 'receipt', by: app_user:keeper,
+                                     moved_on: '2026-11-02' };
+         CREATE stock_move CONTENT { product: product:acid, location: stock_location:stock,
+                                     qty: 10dec, reason: 'receipt', by: app_user:keeper,
+                                     moved_on: '2026-11-02' };",
+    );
+    if stray {
+        rows.push_str(
+            "CREATE type::record('stock_on_hand',
+                                 [product:acid, NONE, NONE, stock_location:stock])
+                 CONTENT { product: product:acid, location: stock_location:stock, qty: 3dec };",
+        );
+    }
+    handle
+        .conn()
+        .query(rows)
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok((db, handle))
+}
+
+/// Every on-hand row of the acid at STOCK: its id, whether that id is the
+/// one this build's guard names for its keys, and its quantity.
+async fn acid_rows_at_stock(
+    handle: &xlarge_platform::db::Handle,
+) -> Result<Vec<(String, bool, String)>> {
+    let rows: Vec<serde_json::Value> = handle
+        .conn()
+        .query(
+            "SELECT <string> id AS id,
+                    id = type::record('stock_on_hand',
+                        IF owner = NONE THEN [product, variant, lot, location]
+                        ELSE [product, variant, lot, location, owner] END) AS named,
+                    <string> qty AS qty
+             FROM stock_on_hand
+             WHERE product = product:acid AND location = stock_location:stock",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_str().unwrap_or_default().to_string(),
+                r["named"].as_bool().unwrap_or(false),
+                r["qty"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect())
+}
+
+/// A shelf a bce99de workspace held stock on keeps one on-hand row after the
+/// upgrade, before any new receipt, under the id its keys name with the
+/// ledger's 10, so the next receipt adds to it. Its row used to stay under the
+/// old id, the receipt's guard wrote a second row beside it, and
+/// `stock.levels` added both: 25 for 15.
+#[tokio::test]
+async fn an_upgraded_shelf_keeps_one_on_hand_row_and_the_next_receipt_adds_to_it() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace_with_stock(false).await?;
+    upgraded(&db, &handle).await?;
+
+    let rows = acid_rows_at_stock(&handle).await?;
+    assert_eq!(
+        rows.len(),
+        1,
+        "one row for the shelf after the upgrade: {rows:?}"
+    );
+    assert!(
+        rows[0].1,
+        "the row id names product, variant, lot and place: {rows:?}"
+    );
+    assert_eq!(
+        rows[0].2, "10",
+        "the ledger's sum after the upgrade: {rows:?}"
+    );
+    xlarge_module_stock::actions::move_stock(
+        &handle,
+        "keeper",
+        "receipt",
+        xlarge_module_stock::model::Moving {
+            sku: "ACID-OLD".into(),
+            lot: None,
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: "5".parse().expect("a number"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-12-16",
+    )
+    .await?;
+
+    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
+    assert_eq!(levels.len(), 1, "{levels:?}");
+    assert_eq!(levels[0].on_hand.to_string(), "15", "{levels:?}");
+    let rows = acid_rows_at_stock(&handle).await?;
+    assert_eq!(rows.len(), 1, "one row for the shelf: {rows:?}");
+    assert!(rows[0].1, "the row is the one its keys name: {rows:?}");
+    assert_eq!(rows[0].2, "15", "{rows:?}");
+    Ok(())
+}
+
+/// An old row under an id its keys do not name beside the row they do name
+/// comes out of the upgrade as one row under the four-part id, carrying the
+/// ledger's sum and not either row's figure.
+#[tokio::test]
+async fn a_stray_on_hand_row_beside_the_named_one_is_folded_into_it() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace_with_stock(true).await?;
+    assert_eq!(
+        acid_rows_at_stock(&handle).await?.len(),
+        2,
+        "the old workspace has two"
+    );
+    upgraded(&db, &handle).await?;
+
+    let rows = acid_rows_at_stock(&handle).await?;
+    assert_eq!(
+        rows.len(),
+        1,
+        "one row for the shelf after the upgrade: {rows:?}"
+    );
+    assert!(
+        rows[0].1,
+        "the row id names product, variant, lot and place: {rows:?}"
+    );
+    assert_eq!(
+        rows[0].2, "10",
+        "the ledger's sum after the upgrade: {rows:?}"
+    );
+    let levels = xlarge_module_stock::levels::levels(&handle, Some("acid")).await?;
+    assert_eq!(levels[0].on_hand.to_string(), "10", "{levels:?}");
+    Ok(())
+}
+
+/// A restored takeout of an old workspace runs the place floor in the upgrade
+/// path and ends where an in-place upgrade does: one row for each old place,
+/// the same flags.
+#[tokio::test]
+async fn a_restored_old_workspace_runs_the_place_floor_and_ends_the_same() -> Result<()> {
+    let (db, handle) = a_bce99de_workspace().await?;
+    let store = Store::in_memory();
+
+    // Places a bce99de workspace could hold from before the floor: a customer and
+    // a production place below the floor, a shelf that issues to work, and a
+    // supplier that does not.
+    handle
+        .conn()
+        .query(
+            "REMOVE EVENT stock_location_of_these_kinds_issues_to_work ON TABLE stock_location;
+             CREATE stock_location:customer SET code = 'CUSTOMER', name = 'Customers',
+                 kind = 'customer', issues_to_work = false;
+             CREATE stock_location:production SET code = 'PRODUCTION', name = 'Production',
+                 kind = 'production', issues_to_work = false;
+             CREATE stock_location:stock SET code = 'STOCK', name = 'Stock',
+                 kind = 'internal', issues_to_work = true;
+             CREATE stock_location:supplier SET code = 'SUPPLIER', name = 'Suppliers',
+                 kind = 'supplier';",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    let old_takeout = tenant::export(&db, &store, "acme").await?;
+    upgraded(&db, &handle).await?;
+
+    let read = async |handle: &xlarge_platform::db::Handle| -> Result<Vec<serde_json::Value>> {
+        handle
+            .conn()
+            .query(
+                "SELECT code, issues_to_work, version, usage,
+                     IF warehouse != NONE THEN record::id(warehouse) END AS warehouse
+                 FROM stock_location
+                 WHERE code IN ['CUSTOMER', 'PRODUCTION', 'STOCK', 'SUPPLIER']
+                 ORDER BY code",
+            )
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)
+    };
+    let original = read(&handle).await?;
+    let codes: Vec<&str> = original
+        .iter()
+        .map(|row| row["code"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        codes,
+        ["CUSTOMER", "PRODUCTION", "STOCK", "SUPPLIER"],
+        "one row for each old place after the upgrade: {original:?}"
+    );
+    let flags: Vec<(String, serde_json::Value)> = original
+        .iter()
+        .map(|row| {
+            (
+                row["code"].as_str().unwrap_or_default().to_string(),
+                row["issues_to_work"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("CUSTOMER".to_string(), serde_json::json!(true)),
+            ("PRODUCTION".to_string(), serde_json::json!(true)),
+            ("STOCK".to_string(), serde_json::json!(true)),
+            ("SUPPLIER".to_string(), serde_json::json!(false)),
+        ],
+        "{original:?}"
+    );
+
+    // The old takeout, restored by this build, runs the same upgrade.
+    let (restored, _) = restore(
+        &db,
+        &store,
+        "acme_back",
+        "Acme",
+        &old_takeout,
+        "acme.xlarge",
+    )
+    .await?;
+    let back = db.tenant(&restored.id()?).await?;
+    assert_eq!(
+        read(&back).await?,
+        original,
+        "the restored old workspace did not end as the upgraded one"
+    );
+
+    // A takeout of the upgraded workspace restores with the floor run again
+    // and writes nothing.
+    let upgraded_takeout = tenant::export(&db, &store, "acme").await?;
+    let (again, _) = restore(
+        &db,
+        &store,
+        "acme_again",
+        "Acme",
+        &upgraded_takeout,
+        "acme.xlarge",
+    )
+    .await?;
+    let again = db.tenant(&again.id()?).await?;
+    assert_eq!(
+        read(&again).await?,
+        original,
+        "the restored upgraded workspace did not end the same"
+    );
+    Ok(())
+}

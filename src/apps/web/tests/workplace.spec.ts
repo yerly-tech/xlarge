@@ -69,7 +69,9 @@ for (const [width, height, name] of [
     await expect(page.getByRole("dialog")).toBeHidden();
     // The area picker loads when the screen opens: open it again.
     await menu(page, text("workplace.nav.cafeteria"));
+    await expect(page.getByRole("heading", { level: 1, name: text("workplace.title.cafeteria") })).toBeVisible();
     await menu(page, text("workplace.nav.cleaning"));
+    await expect(page.getByRole("heading", { level: 1, name: text("workplace.title.cleaning") })).toBeVisible();
     await press(page.getByRole("button", { name: text("workplace.action.create_task"), exact: true }));
     const making = page.getByRole("dialog");
     await making.getByLabel(text("workplace.field.area")).selectOption({ label: area });
