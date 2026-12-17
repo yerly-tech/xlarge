@@ -816,7 +816,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          `taking` refuses anything else before a word is written (spec 013)",
     ),
     (
-        "modules/sales/src/orders.rs",
+        "modules/sales/src/orders/write.rs",
         "take",
         "`series::taking(...)` for a sales order's number, as for a quote's: \
          the platform's SurrealQL in the write's own transaction, so a refused \
