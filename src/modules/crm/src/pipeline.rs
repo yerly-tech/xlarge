@@ -217,7 +217,7 @@ pub async fn sow(handle: &Handle) -> Result<usize> {
                      name = $sales, position = 1;
              };
              LET $pipeline = (SELECT VALUE id FROM crm_pipeline
-                 WHERE name = $sales AND company_ref = type::record('company', $company) LIMIT 1)[0];
+                 WHERE name = $sales AND company_ref = type::record('company', $company) ORDER BY id LIMIT 1)[0];
              IF array::len(SELECT VALUE id FROM crm_stage
                  WHERE company_ref = type::record('company', $company) LIMIT 1) = 0 {
                  FOR $stage IN $stages {

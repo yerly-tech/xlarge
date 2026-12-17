@@ -255,7 +255,7 @@ pub(crate) async fn identifying(handle: &Handle) -> Result<Vec<String>> {
     for table in TABLES {
         let mut rows = handle
             .conn()
-            .query("SELECT * FROM type::table($table) LIMIT 500;")
+            .query("SELECT * FROM type::table($table) ORDER BY id LIMIT 500;")
             .bind(("table", table))
             .await
             .map_err(AppError::from)?;

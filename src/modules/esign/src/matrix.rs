@@ -41,7 +41,7 @@ pub async fn permits(ctx: &Ctx, kind: &str, meaning: &str) -> Result<bool> {
         .query(
             "SELECT VALUE record::id(id) FROM signing_right
              WHERE document_kind = $kind AND meaning = $meaning AND holder IN $holders
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("kind", kind.to_string()))
         .bind(("meaning", meaning.to_string()))
@@ -160,7 +160,7 @@ async fn find_holder(ctx: &Ctx, kind: &str, meaning: &str, holder: &str) -> Resu
         .query(
             "SELECT VALUE record::id(id) FROM signing_right
              WHERE document_kind = $kind AND meaning = $meaning AND holder = $holder
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("kind", kind.to_string()))
         .bind(("meaning", meaning.to_string()))

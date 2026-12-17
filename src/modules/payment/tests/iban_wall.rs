@@ -181,7 +181,9 @@ async fn open_transfer(registry: &Registry, ctx: &Ctx, invoice: &str) -> Result<
 async fn issue(ctx: &Ctx, handle: &Handle) -> Result<String> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM partner WHERE name = 'Deniz Su' LIMIT 1")
+        .query(
+            "SELECT VALUE record::id(id) FROM partner WHERE name = 'Deniz Su' ORDER BY id LIMIT 1",
+        )
         .await?;
     let partner: Option<String> = response.take(0)?;
     let draft = invoices::create(

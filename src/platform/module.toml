@@ -490,6 +490,7 @@ quantities = [
   # Which version of a module's schema this workspace carries. The one number
   # the whole migration turns on.
   "_schema_version.version",
+  "_schema_version.index_format",
   # The tier a policy starts at: an adjustment above this much needs that
   # policy's approvers. Stored because it is a decision somebody made, not a
   # figure derived from anything.

@@ -833,6 +833,10 @@ pub async fn decide(
         LET $s = (SELECT * FROM $step)[0];
         LET $request = $s.request;
         LET $r = (SELECT * FROM $request)[0];
+        -- Bind the effect's input at transaction scope. It is protected
+        -- inside a 4.1 block. Keep each decision in one RETURN statement.
+        LET $input = $r.input;
+        RETURN {{
         IF $r.state != 'pending' {{
             THROW '{{\"code\":\"approvals.already_resolved\"}}'
         }};
@@ -877,7 +881,6 @@ pub async fn decide(
         -- The names above this line are this function's working, and an effect
         -- that reached for them would break the day they were renamed — with a
         -- 500 inside the approving transaction and no check to say why.
-        LET $input = $r.input;
         LET $about = $r.about;
         LET $asker = $r.requested_by;
         LET $request_id = record::id($request);
@@ -901,6 +904,7 @@ pub async fn decide(
             {books};
         }};
         RETURN {{ outcome: 'approved', left: 0 }};
+        }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
         books = crate::books::statement()
@@ -1197,7 +1201,7 @@ pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {
 pub async fn ensure_default_policy(handle: &Handle, subject: &str, steps: &[&str]) -> Result<bool> {
     let mut committed = handle
         .guarded(
-            "LET $has = (SELECT VALUE id FROM approval_policy WHERE subject = $subject LIMIT 1);
+            "LET $has = (SELECT VALUE id FROM approval_policy WHERE subject = $subject ORDER BY id LIMIT 1);
              LET $wrote = IF array::len($has) = 0 {
                  CREATE approval_policy SET subject = $subject, steps = $steps;
                  true

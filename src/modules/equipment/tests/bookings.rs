@@ -599,7 +599,7 @@ async fn one_workspace_s_bookings_and_readings_are_nobody_else_s() -> Result<()>
     let ours = acme.handle.clone();
     let mine: Option<String> = ours
         .conn()
-        .query("RETURN (SELECT VALUE record::id(id) FROM equipment LIMIT 1)[0]")
+        .query("RETURN (SELECT VALUE record::id(id) FROM equipment ORDER BY id LIMIT 1)[0]")
         .await
         .map_err(AppError::from)?
         .take(0)

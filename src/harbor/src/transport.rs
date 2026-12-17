@@ -1247,6 +1247,7 @@ mod tests {
             digest: format!("sha256:{}", digest.to_string().repeat(64)),
         };
         ReleaseManifest {
+            database_version: None,
             version: version.to_string(),
             images: Images {
                 database: image("surrealdb/surrealdb", digests[0]),

@@ -227,7 +227,7 @@ fn course_of(value: Option<&str>) -> &'static str {
 pub async fn seed(handle: &Handle) -> Result<usize> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM pos_floor LIMIT 1")
+        .query("SELECT VALUE record::id(id) FROM pos_floor ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let found: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -488,7 +488,7 @@ async fn open_order_of(handle: &Handle, table: &str) -> Result<Option<String>> {
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM pos_sale
-             WHERE table = type::record('pos_table', $table) AND state = 'draft'{READ_AND} LIMIT 1",
+             WHERE table = type::record('pos_table', $table) AND state = 'draft'{READ_AND} ORDER BY id LIMIT 1",
         ))
         .bind(("table", table.to_string()))
         .bind(("xl_open", open))

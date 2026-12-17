@@ -303,7 +303,7 @@ async fn an_ordinary_move_cannot_reach_the_counting_place() -> Result<()> {
         let direct = handle
             .guarded(format!(
                 "CREATE stock_move SET
-                     product = (SELECT VALUE id FROM product LIMIT 1)[0],
+                     product = (SELECT VALUE id FROM product ORDER BY id LIMIT 1)[0],
                      location = (SELECT VALUE id FROM stock_location
                                  WHERE code = 'COUNT')[0],
                      qty = -999dec, reason = 'adjustment', reference = {reference},
@@ -521,7 +521,7 @@ async fn an_adjustment_cannot_be_posted_under_another_subjects_policy() -> Resul
     let product: Vec<serde_json::Value> = handle
         .conn()
         .query(
-            "SELECT VALUE record::id(id) FROM product LIMIT 1;
+            "SELECT VALUE record::id(id) FROM product ORDER BY id LIMIT 1;
              ",
         )
         .await

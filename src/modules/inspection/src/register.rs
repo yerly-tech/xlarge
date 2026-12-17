@@ -335,7 +335,7 @@ async fn existing(handle: &Handle, employee: &str, scheme: &str) -> Result<Optio
             "SELECT VALUE record::id(id) FROM inspection_authorisation
              WHERE employee = type::record('employees', $employee)
                AND scheme = type::record('inspection_scheme', $scheme)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("employee", employee.to_string()))
         .bind(("scheme", scheme.to_string()))

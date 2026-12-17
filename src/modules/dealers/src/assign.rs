@@ -509,7 +509,7 @@ async fn spots(handle: &Handle) -> Result<Vec<Spot>> {
         .query(format!(
             "SELECT record::id(id) AS id, tier
              FROM dealer WHERE active = true
-             LIMIT {MOST}"
+             ORDER BY id LIMIT {MOST}"
         ))
         .await
         .map_err(AppError::from)?;
@@ -548,7 +548,7 @@ async fn loads(handle: &Handle) -> Result<BTreeMap<String, i64>> {
         .query(format!(
             "SELECT record::id(id) AS id, record::id(dealer) AS dealer
              FROM dealer_lead WHERE state IN ['offered', 'accepted']
-             LIMIT {MOST}"
+             ORDER BY id LIMIT {MOST}"
         ))
         .await
         .map_err(AppError::from)?;

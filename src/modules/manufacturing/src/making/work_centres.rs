@@ -60,7 +60,7 @@ pub(super) async fn centre_by_code(handle: &Handle, code: &str) -> Result<String
     let mut response = handle
         .company_read()
         .conn()
-        .query(format!("SELECT VALUE record::id(id) FROM mfg_centre WHERE code_key = fn::fold_key($code) {READ_AND} LIMIT 1"))
+        .query(format!("SELECT VALUE record::id(id) FROM mfg_centre WHERE code_key = fn::fold_key($code) {READ_AND} ORDER BY id LIMIT 1"))
         .bind(("code", code.trim().to_string()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))

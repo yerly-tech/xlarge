@@ -120,7 +120,7 @@ async fn the_aiag_example_prints_27_9_percent_and_ndc_4() -> Result<()> {
     let mut stored = world
         .handle
         .conn()
-        .query("SELECT * FROM msa_study; SELECT * FROM msa_reading LIMIT 1;")
+        .query("SELECT * FROM msa_study; SELECT * FROM msa_reading ORDER BY id LIMIT 1;")
         .await
         .map_err(AppError::from)?;
     let studies: Vec<Value> = stored.take(0).map_err(AppError::from)?;

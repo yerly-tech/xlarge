@@ -18,6 +18,13 @@ impl Native<'_> {
         let pins = ordered(&env.next_pins)?;
         // Checksums before the backup, and before a binary is replaced.
         let bytes = fetch_all(self.fetch, &pins)?;
+        let from_database = self.database_of(&from);
+        let to_database = database_pin(&env.next_pins);
+        let moves_store = crate::manifest::store_moves(&from_database, &to_database);
+        if moves_store {
+            // Refused before maintenance goes on: nothing has changed yet.
+            self.nothing_set_aside_as(&from)?;
+        }
         let mut journal = Journal {
             kind: "native".to_string(),
             open: true,
@@ -28,6 +35,7 @@ impl Native<'_> {
             backup_dir: env.backup_dir.clone(),
             steps: Vec::new(),
             failure: None,
+            by_hand: false,
         };
         self.step(&mut journal, "maintenance_on", env, |this| {
             this.maintenance(true)
@@ -38,11 +46,29 @@ impl Native<'_> {
         self.step(&mut journal, "verify", env, |_this| {
             backup::verify(&backup.folder(&env.backup_dir))
         })?;
+        if moves_store {
+            // The backup above was taken by the old server on the old
+            // SurrealDB. Its store is set aside whole and the new SurrealDB
+            // never opens it.
+            self.step(&mut journal, "set_aside", env, |this| {
+                this.set_store_aside(&from)
+            })?;
+        }
         self.step(&mut journal, "swap", env, |this| {
             this.lay_down(&manifest, &pins, &bytes, env)?;
             Ok(())
         })?;
         self.step(&mut journal, "start", env, |this| this.restart())?;
+        if moves_store {
+            if let Err(error) = self.restore_folder(&backup.folder(&env.backup_dir)) {
+                journal.failure = Some(format!(
+                    "the backup did not go into SurrealDB {to_database}'s store: {error}"
+                ));
+                journal.save()?;
+                return self.rollback_journal(journal, env);
+            }
+            self.step(&mut journal, "carry", env, |_| Ok(()))?;
+        }
         let health = self.status_report()?;
         if !health.all_healthy() {
             journal.failure = Some("not healthy. logs: xlarge logs server".to_string());
@@ -70,7 +96,10 @@ impl Native<'_> {
         // A swap that never reached a healthy start is rolled back. Stopping
         // earlier than that did not change the binaries; the journal says so
         // and the next attempt starts clean only after it is removed.
-        if journal.steps.iter().any(|step| step == "swap")
+        if journal
+            .steps
+            .iter()
+            .any(|step| step == "swap" || step == "set_aside")
             && !journal.steps.iter().any(|step| step == "health")
         {
             return self.rollback_journal(journal, env);
@@ -97,6 +126,10 @@ impl Native<'_> {
         }
         // Before the release is stopped, not after.
         backup::verify(&record.backup_dir.join(&record.backup))?;
+        let mut steps = vec!["swap".to_string()];
+        if record.moved_store {
+            steps.push("set_aside".to_string());
+        }
         let journal = Journal {
             kind: "native".to_string(),
             open: true,
@@ -105,8 +138,9 @@ impl Native<'_> {
             to_version: record.to_version.clone(),
             backup: record.backup.clone(),
             backup_dir: record.backup_dir.clone(),
-            steps: vec!["swap".to_string()],
+            steps,
             failure: Some(format!("restored {}", record.backup)),
+            by_hand: true,
         };
         journal.save()?;
         self.rollback_journal(journal, env)
@@ -120,10 +154,19 @@ impl Native<'_> {
         let _ = env;
         self.maintenance(true)?;
         self.stop()?;
+        let moved = journal.steps.iter().any(|step| step == "set_aside");
+        if moved {
+            self.put_store_back(&journal)?;
+        }
         self.publish_version(&journal.from_version)?;
         self.restart()?;
-        let folder = journal.backup_dir.join(&journal.backup);
-        self.restore_folder(&folder)?;
+        // A failed move leaves the old store as the old release left it: the
+        // backup is not written over it. A rollback by hand restores, as it
+        // always has.
+        if !moved || journal.by_hand {
+            let folder = journal.backup_dir.join(&journal.backup);
+            self.restore_folder(&folder)?;
+        }
         let health = self.status_report()?;
         if health.all_healthy() {
             self.maintenance(false)?;
@@ -145,6 +188,90 @@ impl Native<'_> {
             detail: Some(detail),
             health,
         })
+    }
+
+    /// The SurrealDB the programs of an installed version run, from that
+    /// version's pins. Empty when they cannot be read, which is a move.
+    fn database_of(&self, version: &str) -> String {
+        let path = self
+            .places
+            .install
+            .join("versions")
+            .join(version)
+            .join("pins.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Vec<BinaryPin>>(&text).ok())
+            .map(|pins| database_pin(&pins))
+            .unwrap_or_default()
+    }
+
+    /// The store the database service opens.
+    fn store(&self) -> PathBuf {
+        self.places.data.join("database")
+    }
+
+    /// Where the store a version ran on is kept once a move sets it aside.
+    fn kept_store(&self, version: &str) -> PathBuf {
+        self.places.data.join(format!("database-{version}"))
+    }
+
+    fn nothing_set_aside_as(&self, version: &str) -> Result<(), Error> {
+        let kept = self.kept_store(version);
+        if kept.exists() {
+            return Err(Error::Plan(format!(
+                "{} is already a store set aside; move it away before this update moves the database again",
+                kept.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Stop the services and keep the store as it is under another name; the
+    /// new SurrealDB starts on an empty one.
+    fn set_store_aside(&self, version: &str) -> Result<(), Error> {
+        self.stop()?;
+        self.nothing_set_aside_as(version)?;
+        let store = self.store();
+        if store.exists() {
+            rename(&store, &self.kept_store(version))?;
+        }
+        std::fs::create_dir_all(&store).map_err(|source| Error::Io {
+            path: store.clone(),
+            source,
+        })
+    }
+
+    /// The store the move set aside goes back in place. The one the new
+    /// SurrealDB wrote is kept beside it, named by the release and the backup.
+    fn put_store_back(&self, journal: &Journal) -> Result<(), Error> {
+        let store = self.store();
+        let kept = self.kept_store(&journal.from_version);
+        if store.exists() {
+            let left = self.places.data.join(format!(
+                "database-{}-{}",
+                journal.to_version, journal.backup
+            ));
+            if left.exists() {
+                return Err(Error::Plan(format!(
+                    "{} is in the way of the store {} wrote; move it away and run the rollback again",
+                    left.display(),
+                    journal.to_version
+                )));
+            }
+            rename(&store, &left)?;
+        }
+        if kept.exists() {
+            rename(&kept, &store)?;
+        } else {
+            // Nothing was set aside yet, or it is gone: the restore that
+            // follows fills an empty store.
+            std::fs::create_dir_all(&store).map_err(|source| Error::Io {
+                path: store.clone(),
+                source,
+            })?;
+        }
+        Ok(())
     }
 
     fn publish_version(&self, version: &str) -> Result<(), Error> {
@@ -194,13 +321,37 @@ impl Native<'_> {
 }
 
 fn rollback_steps(record: &Record) -> Vec<String> {
-    vec![
+    let mut steps = vec![
         "turn maintenance on".to_string(),
         "stop the three services".to_string(),
+    ];
+    if record.moved_store {
+        steps.push(format!(
+            "put back the store {} ran on, which the update set aside",
+            record.from_version
+        ));
+    }
+    steps.extend([
         format!("put {}'s programs back", record.from_version),
         format!("restore {}", record.backup),
         "start the three services and turn maintenance off".to_string(),
-    ]
+    ]);
+    steps
+}
+
+/// The SurrealDB version the pins name.
+fn database_pin(pins: &[BinaryPin]) -> String {
+    pins.iter()
+        .find(|pin| pin.role == "database")
+        .map(|pin| pin.version.clone())
+        .unwrap_or_default()
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), Error> {
+    std::fs::rename(from, to).map_err(|source| Error::Io {
+        path: to.to_path_buf(),
+        source,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,6 +365,10 @@ struct Journal {
     backup_dir: PathBuf,
     steps: Vec<String>,
     failure: Option<String>,
+    /// `xlarge rollback`, not a failed update: the backup is restored even
+    /// over a store a move set aside.
+    #[serde(default)]
+    by_hand: bool,
 }
 
 impl Journal {
@@ -255,6 +410,9 @@ struct Record {
     backup_dir: PathBuf,
     from_version: String,
     to_version: String,
+    /// The update moved the database to a new store and set the old one aside.
+    #[serde(default)]
+    moved_store: bool,
 }
 
 fn remember(journal: &Journal) -> Result<(), Error> {
@@ -280,6 +438,7 @@ fn remember(journal: &Journal) -> Result<(), Error> {
             backup_dir: journal.backup_dir.clone(),
             from_version: journal.from_version.clone(),
             to_version: journal.to_version.clone(),
+            moved_store: journal.steps.iter().any(|step| step == "set_aside"),
         },
     );
     history.entries.truncate(update::ROLLBACK_KEEP);

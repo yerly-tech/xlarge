@@ -247,6 +247,16 @@ there stops the apply before the fingerprint is written, so a fold that makes
 two rows collide leaves the workspace refusing to come up to date and naming
 them, rather than holding a duplicate nobody can see.
 
+**Index upgrades.** On the first application after a 3.x upgrade, the
+platform runs a separate `REBUILD INDEX` for each index a module's file
+defines, written `OVERWRITE`, `IF NOT EXISTS` or plain, unless the database
+says every field it covers is a string, a bool, a record or a uuid. It reads
+the index and its fields' types from the database (`INFO FOR TABLE`), so a
+field another module types counts, and a field nobody typed is rebuilt: it may
+hold a decimal or a datetime. Full-text and vector indexes are always rebuilt.
+It records the index format only once all rebuilds succeed. Fresh workspaces
+start with the 4.x format.
+
 **An index is sent again only when it changed.** On SurrealDB 3.3.4 a `DEFINE
 INDEX … OVERWRITE` over an index that is there builds it again from every row,
 the same definition included, so a file sent whole rebuilt every index in it

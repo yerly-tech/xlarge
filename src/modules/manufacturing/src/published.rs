@@ -109,7 +109,7 @@ pub async fn named_on_item(handle: &Handle, user: &str, item: &str) -> Result<bo
                  fn::fold_key(sku) = fn::fold_key($item)
                  OR fn::fold_key(product.name) = fn::fold_key($item)
                ) {READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("user", user.to_string()))
         .bind(("item", item.to_string()))

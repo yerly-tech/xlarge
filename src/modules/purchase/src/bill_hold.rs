@@ -194,7 +194,7 @@ async fn already(handle: &Handle, partner: &str, number: &str, company: &str) ->
              WHERE partner = type::record('partner', $partner)
                AND number = $number
                AND record::id(company ?? type::record('company', 'the')) = $company
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("partner", partner.to_string()))
         .bind(("number", number.to_string()))

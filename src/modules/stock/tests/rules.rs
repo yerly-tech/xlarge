@@ -99,7 +99,7 @@ async fn migrated(db: &Db, name: &str) -> Result<(Handle, String)> {
 pub(super) async fn product(handle: &Handle) -> Result<String> {
     let rows: Vec<serde_json::Value> = handle
         .conn()
-        .query("SELECT record::id(id) AS id FROM product LIMIT 1")
+        .query("SELECT record::id(id) AS id FROM product ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -1643,7 +1643,7 @@ async fn average_cost_is_computed_from_the_ledger_at_read_time() -> Result<()> {
         handle
             .guarded(
                 "CREATE stock_move SET
-                     product = (SELECT VALUE id FROM product LIMIT 1)[0],
+                     product = (SELECT VALUE id FROM product ORDER BY id LIMIT 1)[0],
                      location = stock_location:supplier,
                      qty = 1dec, value = 5dec, reason = 'receipt',
                      by = type::record('app_user', $by)",
@@ -2272,7 +2272,7 @@ async fn a_lots_history_is_authored_in_order_and_keeps_no_copy_of_a_name() -> Re
     // Nothing about the person is on the row itself.
     let stored: Vec<serde_json::Value> = handle
         .conn()
-        .query("SELECT * FROM stock_lot_event LIMIT 1")
+        .query("SELECT * FROM stock_lot_event ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -3008,7 +3008,7 @@ async fn the_lot_status_read_can_be_made_inside_the_callers_transaction() -> Res
                      CREATE stock_lot_event SET
                          lot = type::record('stock_lot', $id),
                          what = 'note', note = 'attached to a result',
-                         by = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+                         by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
                      IF $lot.status != 'usable' {
                          THROW '{\"code\":\"stock.lot_expired\",\"field\":\"lot\"}'
                      };",
@@ -3112,7 +3112,7 @@ async fn a_batch_is_named_by_its_code_at_every_door() -> Result<()> {
     // And the same word at the other door.
     let by_id: Vec<serde_json::Value> = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM stock_lot LIMIT 1")
+        .query("SELECT VALUE record::id(id) FROM stock_lot ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?
         .take(0)

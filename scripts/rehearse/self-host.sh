@@ -4,8 +4,9 @@
 #
 #   1. an earlier build installed with `docker compose up`, and a workshop made
 #      by one command and used - a customer, a product on the shelf, a repair;
-#   2. upgraded in place to this build, the way the guide says - the same
-#      volumes, a new image - and the records it held still there;
+#   2. upgraded to this build the way deploy/README.md says for SurrealDB
+#      3.3.5 - a takeout on the earlier build, this build on a new store in the
+#      same volume, the takeout imported - and the records it held still there;
 #   3. the guide spreadsheets: customers and suppliers, then products;
 #   4. a day of work: a repair opened, worked and repaired;
 #   5. a backup taken, put back under a new name, and checked - its people, its
@@ -50,8 +51,11 @@ fail() {
 dc() {
   local from=$1
   shift
+  local store=()
+  # The earlier build's store, which this build never opens (step 2).
+  [ "$from" = "$WORK/previous" ] && store=(-f "$WORK/previous.yml")
   docker compose -p "$PROJECT" --env-file "$WORK/.env" \
-    -f "$from/deploy/docker-compose.yml" -f "$WORK/secrets.yml" "$@"
+    -f "$from/deploy/docker-compose.yml" -f "$WORK/secrets.yml" "${store[@]}" "$@"
 }
 stop_everything() {
   dc "$ROOT" down -v --rmi local >/dev/null 2>&1 || true
@@ -74,7 +78,8 @@ printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' R
 chmod 644 "$WORK"/secrets/*
 # The earlier release gets the same shell-free entrypoint: its pinned database
 # image has no /bin/sh, and this drill is about the server upgrade, not that fix.
-cat >"$WORK/secrets.yml" <<EOF
+# Only the earlier release: this build's own file opens its own store.
+cat >"$WORK/previous.yml" <<EOF
 services:
   database:
     entrypoint:
@@ -85,6 +90,8 @@ services:
       - --import-file
       - /run/secrets/namespace.surql
       - surrealkv:///home/nonroot/xlarge.db
+EOF
+cat >"$WORK/secrets.yml" <<EOF
 secrets:
   db_password:
     file: $WORK/secrets/db_password
@@ -170,8 +177,19 @@ confirmed="$(api "$OWNER" repair.confirm "{\"id\":\"$BEFORE_REPAIR\",\"version\"
 version="$(printf "%s" "$confirmed" | field version)"
 api "$OWNER" repair.start "{\"id\":\"$BEFORE_REPAIR\",\"version\":$version}" >/dev/null
 
-say "2. upgraded in place: the same volumes, this build"
+say "2. upgraded the way the guide says: a takeout on the earlier build, imported by this one"
+MOVE=before-surrealdb-4.xlarge
+dc "$WORK/previous" exec -T server touch /srv/xlarge/files/maintenance || fail "the maintenance flag"
+dc "$WORK/previous" exec -T server xlarge-server admin tenant export --tenant acme \
+  --out "/srv/xlarge/files/$MOVE" >/dev/null 2>&1 || fail "the export on the earlier build"
+dc "$WORK/previous" exec -T server xlarge-server admin tenant restore-check \
+  --file "/srv/xlarge/files/$MOVE" >"$WORK/check.log" 2>&1 || fail "restore-check: $(tail -3 "$WORK/check.log")"
+dc "$WORK/previous" stop >/dev/null 2>&1 || fail "the earlier stack did not stop"
 dc "$ROOT" up -d --build >"$WORK/up.log" 2>&1 || fail "this build did not come up: $(tail -3 "$WORK/up.log")"
+dc "$ROOT" exec -T server xlarge-server admin tenant import --tenant acme --name "Acme Workshop" \
+  --file "/srv/xlarge/files/$MOVE" >"$WORK/move.log" 2>&1 || fail "the import: $(tail -3 "$WORK/move.log")"
+dc "$ROOT" restart server >/dev/null 2>&1 || fail "the server did not restart"
+dc "$ROOT" exec -T server rm -f /srv/xlarge/files/maintenance || fail "the maintenance flag"
 sleep 2
 healthy
 # A session taken before the upgrade is still a session after it.

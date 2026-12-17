@@ -314,7 +314,7 @@ async fn partner_named(ctx: &Ctx, name: &str) -> Result<String> {
     let mut found = ctx
         .handle()
         .conn()
-        .query("SELECT record::id(id) AS id FROM partner WHERE name = $name LIMIT 1;")
+        .query("SELECT record::id(id) AS id FROM partner WHERE name = $name ORDER BY id LIMIT 1;")
         .bind(("name", name.to_string()))
         .await
         .map_err(AppError::from)?;

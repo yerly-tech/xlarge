@@ -9,6 +9,7 @@ mod operator;
 mod provisioning;
 mod restoring;
 mod schemas;
+mod surrealdb_3_3_5;
 mod takeout_files;
 
 // ─────────────────────── from the previous phase ───────────────────────

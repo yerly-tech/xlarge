@@ -134,7 +134,7 @@ async fn an_asset_from_before_the_field_still_reads() -> Result<()> {
     handle
         .conn()
         .query(
-            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE fixed_asset:old SET code = 'OLD-1', name = 'Before companies',
                  category = asset_category:computers, acquired_on = '2026-08-20',
                  cost = 1000dec, life_months = 12, created_by = $owner;",

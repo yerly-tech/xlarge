@@ -574,7 +574,7 @@ async fn grouped(handle: &Handle, picking: &str) -> Result<bool> {
         .query(
             "SELECT VALUE record::id(id) FROM stock_pick_batch_line
              WHERE pickings CONTAINS $picking AND batch.state = 'open'
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("picking", picking.to_string()))
         .await

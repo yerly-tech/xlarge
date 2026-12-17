@@ -75,7 +75,7 @@ impl LeadBook for CrmLeads {
                        AND source = 'website'
                        AND state = 'active'
                        AND merged_into = NONE
-                     LIMIT 500",
+                     ORDER BY id LIMIT 500",
                 )
                 .bind(("ids", ids))
                 .await

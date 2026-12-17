@@ -202,7 +202,7 @@ async fn a_check_is_judged_by_its_tolerance_and_keeps_it() -> Result<()> {
             &world.handle,
             "CREATE quality_check SET point = type::record('check_point', $id), value = 9dec,
                  min_value = 6.0dec, max_value = 7.5dec, passed = true,
-                 checked_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 checked_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
             &point.id,
         )
         .await,
@@ -213,7 +213,7 @@ async fn a_check_is_judged_by_its_tolerance_and_keeps_it() -> Result<()> {
             &world.handle,
             "CREATE quality_check SET point = type::record('check_point', $id), value = 7dec,
                  min_value = 1dec, max_value = 7.5dec, passed = true,
-                 checked_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 checked_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
             &point.id,
         )
         .await,
@@ -682,7 +682,7 @@ async fn a_checklist_run_keeps_its_items_and_completes_once() -> Result<()> {
         direct(
             &world.handle,
             "UPDATE type::record('checklist_run', $id) SET state = 'completed',
-                 completed_at = time::now(), completed_by = (SELECT VALUE id FROM app_user LIMIT 1)[0],
+                 completed_at = time::now(), completed_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0],
                  version = version + 1",
             &run.row.id,
         )
@@ -1008,7 +1008,7 @@ async fn an_open_escalation_keeps_the_incidents_company() -> Result<()> {
              CREATE type::record('incident', 'south') SET
                  company = type::record('company', 'south'), number = 'OLY-2026-9999',
                  title = 'South incident', happened_on = '2026-09-30',
-                 created_by = (SELECT VALUE id FROM app_user LIMIT 1)[0];",
+                 created_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];",
         )
         .await?
         .check()?;

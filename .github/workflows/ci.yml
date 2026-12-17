@@ -218,9 +218,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   build:
-    # Unoptimized walks and report rendering exceeded the runners' budgets.
+    # The 4.1 schema and restore walks exceeded the partition budget at opt-level 1.
     env:
-      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "2"
       # Every part extracts every test binary, including its symbol table.
       CARGO_PROFILE_TEST_STRIP: "symbols"
     needs: paths
