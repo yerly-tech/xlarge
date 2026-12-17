@@ -242,6 +242,17 @@ impl Mount {
         all
     }
 
+    /// Each carried or mounted module's key, build schema version and own
+    /// schema file, so boot can leave a newer module's tables alone.
+    pub fn module_schemas(&self) -> Result<Vec<(String, u32, &'static str)>> {
+        let mut all = Vec::with_capacity(self.modules.len() + self.carried.len());
+        for module in self.carried.iter().chain(&self.modules) {
+            let manifest = (module.manifest)()?;
+            all.push((manifest.key, manifest.schema_version, module.schema));
+        }
+        Ok(all)
+    }
+
     /// Bring one workspace up to this set: every module's own schema, then
     /// every module's additions to another's table, then every seed and job
     /// of what is mounted.

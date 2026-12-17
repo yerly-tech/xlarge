@@ -32,6 +32,12 @@ pub(crate) struct Gate {
     pub(crate) site: Router,
 }
 
+/// A request whose host names a site but no workspace is behind it: the site
+/// router answers its ordinary 404, behind the site guard, and opens no
+/// workspace database.
+#[derive(Clone, Copy)]
+struct NoSuchSite;
+
 /// A site host is answered by [`router`]. Anything else continues into the
 /// signed-in app. Runs first, because it is the last layer on the app router.
 pub(crate) async fn only_the_site(
@@ -40,16 +46,28 @@ pub(crate) async fn only_the_site(
     next: Next,
 ) -> Response {
     let (mut parts, body) = request.into_parts();
-    let tenant = match tenant_of(&gate.api, &parts.headers).await {
-        Some(tenant) => Some(tenant),
+    let (tenant, answers_as_site) = match tenant_of(&gate.api, &parts.headers).await {
+        Some(tenant) => {
+            if still_there(&gate.api, &tenant).await {
+                (Some(tenant), true)
+            } else {
+                parts.extensions.insert(NoSuchSite);
+                (None, true)
+            }
+        }
         // A restaurant that is this server's only workspace has no site host.
         // The table QR and the counter kiosk are still its own (spec 178).
-        None => guest_counter_on_its_own_server(&gate.api, parts.uri.path()),
+        None => match guest_counter_on_its_own_server(&gate.api, parts.uri.path()) {
+            Some(tenant) => (Some(tenant), true),
+            None => (None, false),
+        },
     };
-    let Some(tenant) = tenant else {
+    if !answers_as_site {
         return next.run(Request::from_parts(parts, body)).await;
-    };
-    parts.extensions.insert(tenant);
+    }
+    if let Some(tenant) = tenant {
+        parts.extensions.insert(tenant);
+    }
     let request = Request::from_parts(parts, body);
     let mut response = match gate.site.clone().oneshot(request).await {
         Ok(response) => response,
@@ -90,7 +108,18 @@ pub(crate) fn router(api: Api) -> Router {
 /// by the address the door trusts, every request ordinary.
 pub(crate) fn limited(api: Api, limits: &xlarge_door::Limits) -> Router {
     let guard = xlarge_door::guard::Guard::new(api.client_header.clone(), limits);
-    xlarge_door::guard::around_a_site(unlimited(api), guard, SAME_FOR_EVERYBODY)
+    let site = unlimited(api).layer(axum::middleware::from_fn(no_such_site));
+    xlarge_door::guard::around_a_site(site, guard, SAME_FOR_EVERYBODY)
+}
+
+/// The site answer to a host that names no workspace. It runs after the
+/// site guard, so these refusals are counted and limited like any other site
+/// request, and before any handler, so nothing opens a database.
+async fn no_such_site(request: Request, next: Next) -> Response {
+    if request.extensions().get::<NoSuchSite>().is_some() {
+        return missing_page(request.headers());
+    }
+    next.run(request).await
 }
 
 /// The site's own router. Every path it does not know is the same 404 page,
@@ -254,6 +283,21 @@ pub(crate) async fn tenant_of(api: &Api, headers: &HeaderMap) -> Option<TenantId
         return None;
     }
     xlarge_platform::site_host::workspace_of(&api.db, &host).await
+}
+
+/// Whether the platform still has this workspace and it has not been deleted.
+///
+/// A site host that names anything else is nobody: [`only_the_site`] gives it
+/// the site 404 and opens no workspace database. A lookup that fails for any
+/// other reason is read the same way, because a site page is not worth
+/// answering from a register this server cannot read.
+pub(crate) async fn still_there(api: &Api, tenant: &TenantId) -> bool {
+    match xlarge_platform::tenant::get(&api.db, tenant.as_str()).await {
+        Ok(record) => record
+            .state()
+            .is_ok_and(|state| state != xlarge_platform::tenant::State::Deleted),
+        Err(_) => false,
+    }
 }
 
 /// The host, without a port, in lower case. An address with no host names

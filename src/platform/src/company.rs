@@ -33,7 +33,8 @@ use crate::identity::DEFAULT_COMPANY;
 /// cards stay shared lists. A subscription carries the company its orders
 /// belong to. A warehouse belongs to one company. A stock
 /// move, a picking and a valuation line follow that warehouse. A landed cost
-/// belongs to the company of the receipts it spreads over. A pick list
+/// belongs to the company of the receipts it spreads over, and a bill's share
+/// of the stock value to the company whose shelf the receipt went onto. A pick list
 /// belongs to the company of the transfers it groups. A transfer between
 /// shelves belongs to the company of the shelf it leaves, and a stocktake
 /// to the company of the shelf it counts; their lines are reached through
@@ -92,6 +93,7 @@ pub const TAGGED: &[&str] = &[
     "stock_move_cost",
     "stock_cost",
     "stock_landed_cost",
+    "stock_value_share",
     "stock_pick_batch",
     "stock_transfer",
     "stock_count",
@@ -288,6 +290,14 @@ pub const RULE: &str = "PERMISSIONS FOR select, create, update, delete \
 /// not the legal company. CRM keeps its boundary in `company_ref` (spec 199).
 pub const RULE_REF: &str = "PERMISSIONS FOR select, create, update, delete \
      WHERE (company_ref ?? type::record('company', 'the')) IN $auth.companies";
+
+/// [`RULE`] for a table the server alone writes: a company session reads its
+/// companies' rows and creates, changes and deletes none. For a record whose
+/// move must do something else in the same transaction, as closing a payroll
+/// run tells the books.
+pub const RULE_READ_ONLY: &str = "PERMISSIONS FOR select \
+     WHERE (company ?? type::record('company', 'the')) IN $auth.companies, \
+     FOR create, update, delete NONE";
 
 /// The company predicate, for a filter list that adds its own `WHERE`.
 /// A row with no company yet is the workspace's first company, `company:the`.

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { labels, revealEntry, showFullMenu, signIn, unique } from "./session";
+import { touch } from "./safir";
 
 // People talk on a record and to each other (spec 077). The owner writes on a
 // partner conversation and names an analyst; the analyst is told on the
@@ -140,6 +141,18 @@ for (const [width, height, name] of [
       await expect(bubble.getByText(words)).toBeVisible();
     }
     const line = bubble.getByRole("listitem").filter({ hasText: wrong });
+    if (name === "phone") {
+      const small = await bubble.locator("button").evaluateAll(
+        (buttons, min) =>
+          buttons
+            .filter((button) => button.getClientRects().length > 0)
+            .map((button) => button.getBoundingClientRect())
+            .filter((box) => box.width < min || box.height < min)
+            .map((box) => `${box.width}x${box.height}`),
+        touch,
+      );
+      expect(small, "small buttons in the chat are finger targets").toEqual([]);
+    }
     await line.getByRole("button", { name: text("talk.take_back") }).click();
     await line.getByRole("button", { name: text("talk.take_back") }).click();
     await expect(bubble.getByText(wrong)).toHaveCount(0);

@@ -96,15 +96,7 @@ pub async fn release(ctx: &Ctx, dealer: &str) -> Result<()> {
     if held.is_empty() {
         return Ok(());
     }
-    let invoiced: Vec<String> = if ctx.workspace_has("invoice") {
-        xlarge_module_invoice::published::issued_for_customer(handle, dealer)
-            .await?
-            .into_iter()
-            .filter_map(|invoice| invoice.row.sales_order)
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let has_invoice = ctx.workspace_has("invoice");
     let now = ctx.now();
     for order in held {
         let done = match &order.sales_order {
@@ -112,7 +104,14 @@ pub async fn release(ctx: &Ctx, dealer: &str) -> Result<()> {
                 let cancelled = xlarge_module_sales::published::order_to_deliver(handle, sales)
                     .await?
                     .is_some_and(|order| order.state == "cancelled");
-                cancelled || invoiced.contains(sales)
+                if cancelled {
+                    true
+                } else if has_invoice {
+                    xlarge_module_invoice::published::has_issued_for_order(handle, dealer, sales)
+                        .await?
+                } else {
+                    false
+                }
             }
             None => order.created_at + chrono::Duration::minutes(MINUTES_TO_ORDER) < now,
         };

@@ -12,7 +12,7 @@
 # typst-library 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0, through
 # typst-as-lib. citationberg reads CSL styles and locales for bibliographies;
 # report templates have none, and nothing a person sends reaches it. Moves with
-# typst's next release. This project's own quick-xml is 0.41.0 and is patched.
+# typst's next release. This project's own quick-xml is 0.42.0 and is patched.
 [[triaged]]
 id = "RUSTSEC-2026-0194"
 crate = "quick-xml"

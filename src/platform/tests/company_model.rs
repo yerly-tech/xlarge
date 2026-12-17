@@ -17,6 +17,7 @@ use xlarge_platform::egress::{self, Answer, Egress, Outgoing};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::identity;
 use xlarge_platform::tenant::{self, NewTenant};
+use xlarge_platform::test_support::deadline;
 
 type Future<T> = BoxFuture<'static, Result<T>>;
 
@@ -347,7 +348,7 @@ async fn a_hanging_model_hits_the_ask_s_budget_and_the_next_answers() -> Result<
         Some("second")
     );
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < deadline(5_000),
         "the budget cut the wait"
     );
     Ok(())

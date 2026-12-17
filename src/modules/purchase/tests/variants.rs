@@ -7,8 +7,10 @@
 use rust_decimal::Decimal;
 use xlarge_module_products::model::{NewAttribute, NewVariant, ProductAttributes};
 use xlarge_module_products::{actions as products, variants as product_variants};
-use xlarge_module_purchase::model::{NewLine, NewOrder, NewReturn, NewSupplierPrice, Receiving};
-use xlarge_module_purchase::{orders, prices, returns};
+use xlarge_module_purchase::model::{
+    NewLine, NewOrder, NewReturn, NewSupplierInvoice, NewSupplierPrice, Receiving,
+};
+use xlarge_module_purchase::{orders, prices, returns, supplier_invoices};
 use xlarge_platform::error::{AppError, Result};
 
 use super::rules;
@@ -290,6 +292,49 @@ async fn a_receipt_and_its_return_move_the_line_s_variant() -> Result<()> {
     product_variants::archive_variant(&world.handle, &acid.medium, medium.version).await?;
     returns::send_back(&world.buyer, sending(&receipt, "1")).await?;
     assert_eq!(held(&world, &acid).await?, (d("2"), d("0")));
+    Ok(())
+}
+
+/// A bill that asks more than a size was received at moves that size's value,
+/// which is where its receipt put the goods, and not the product's own.
+#[tokio::test]
+async fn a_bill_s_difference_lands_on_the_variant_received() -> Result<()> {
+    let world = rules::ready().await?;
+    let acid = acid_with_size(&world).await?;
+    let line = approved_line(&world, Some(&acid.medium), "5").await?;
+    orders::receive(&world.buyer, arriving(&line, "5")).await?;
+    let held = async || {
+        let mut response = world
+            .handle
+            .conn()
+            .query("SELECT VALUE [record::id(id), <string> value] FROM stock_cost")
+            .await
+            .map_err(AppError::from)?;
+        response.take::<Vec<Vec<String>>>(0).map_err(AppError::from)
+    };
+    let before = held().await?;
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0][0], acid.medium, "the size's own row");
+    let order = orders::line(&world.handle, &line).await?.order;
+    let bill = supplier_invoices::enter(
+        &world.buyer,
+        NewSupplierInvoice {
+            id: order,
+            number: "SUP-M".into(),
+            day: world.buyer.today().to_string(),
+            net: Some(Some(d(&before[0][1]) + d("7"))),
+            vat: None,
+        },
+    )
+    .await?;
+    assert_eq!(bill.difference, d("7"));
+    assert_eq!(
+        held().await?,
+        vec![vec![
+            acid.medium.clone(),
+            (d(&before[0][1]) + d("7")).normalize().to_string()
+        ]]
+    );
     Ok(())
 }
 

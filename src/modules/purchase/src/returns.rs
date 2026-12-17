@@ -7,7 +7,9 @@
 //! issues (accountant question 21, a), through the invoice module: of type
 //! IADE, to the supplier, naming their invoice, its line the purchase's — the
 //! VAT rate and the price as bought, the quantity sent back — sealed, to be
-//! issued from its own screen.
+//! issued from its own screen. When the number it names is an invoice entered
+//! here that asked another price or another VAT than the order, the line is at
+//! that invoice's: goods that all go back leave nothing of it to pay.
 
 use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
@@ -20,7 +22,8 @@ use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::{ids, series};
 
 use crate::model::{NewReturn, PurchaseReturn, Returnable};
-use crate::orders::tidy;
+use crate::orders::{money, places_of, tidy};
+use crate::supplier_invoices;
 
 /// The return series: TIA-2026-0001, counted again each year.
 pub const SERIES: &str = "purchase.return";
@@ -182,6 +185,52 @@ struct Received {
     vat_rate: Decimal,
     partner: String,
     currency: String,
+    company: String,
+}
+
+impl Received {
+    /// The price, after the discount, and the VAT rate the return invoice
+    /// carries for this quantity: the order line's, moved to what the named
+    /// invoice asked. Each is written with the fewest places that still come to
+    /// the same amount, and a rate that still does is the line's own: only a
+    /// paper whose VAT is not the line's rate gives a rate of its own.
+    fn at(
+        &self,
+        qty: Decimal,
+        asked: Option<&supplier_invoices::Asked>,
+        places: u32,
+    ) -> (Decimal, Decimal) {
+        let ordered =
+            self.unit_price * ((Decimal::ONE_HUNDRED - self.discount) / Decimal::ONE_HUNDRED);
+        let (by_price, by_rate) =
+            asked.map_or((Decimal::ONE, Decimal::ONE), |asked| asked.factors(places));
+        if by_price == Decimal::ONE && by_rate == Decimal::ONE {
+            return (ordered, self.vat_rate);
+        }
+        let net = |price: Decimal| money(qty * price, places);
+        let price = ordered * by_price;
+        let goods = net(price);
+        let price = shortest(price, 6, |short| net(short) == goods);
+        let vat = |rate: Decimal| money(goods * rate / Decimal::ONE_HUNDRED, places);
+        let rate = self.vat_rate * by_rate;
+        let tax = vat(rate);
+        let rate = if vat(self.vat_rate) == tax {
+            self.vat_rate
+        } else {
+            shortest(rate, 2, |short| vat(short) == tax)
+        };
+        (price, rate)
+    }
+}
+
+/// A number with the fewest decimal places, from `places` up, that is as good
+/// as the number itself.
+fn shortest(number: Decimal, places: u32, same: impl Fn(Decimal) -> bool) -> Decimal {
+    (places..number.scale())
+        .map(|places| Rounding::HalfUp.apply(number, places))
+        .find(|short| same(*short))
+        .unwrap_or(number)
+        .normalize()
 }
 
 async fn received(handle: &Handle, id: &str) -> Result<Received> {
@@ -201,7 +250,9 @@ async fn received(handle: &Handle, id: &str) -> Result<Received> {
                     order_line.vat_code AS vat_code,
                     order_line.vat_rate AS vat_rate,
                     record::id(order_line.purchase_order.partner) AS partner,
-                    order_line.purchase_order.currency AS currency
+                    order_line.purchase_order.currency AS currency,
+                    record::id(order_line.purchase_order.company
+                        ?? type::record('company', 'the')) AS company
              FROM type::record('purchase_receipt', $id) WHERE {RECEIPT_IN}"
         ))
         .bind(("id", id.trim().to_string()))
@@ -214,7 +265,7 @@ async fn received(handle: &Handle, id: &str) -> Result<Received> {
 }
 
 /// Goods of one receipt sent back to their supplier, with the return invoice
-/// written for them.
+/// written for them: all of it, or none.
 pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
     let handle = ctx.handle();
     if input.qty <= Decimal::ZERO {
@@ -230,7 +281,7 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
             .to_string();
     the_series(handle).await?;
     let period = series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone());
-    let take = series::taking(SERIES, &period, "code")?;
+    let take = series::taking(SERIES, &period, "return_code")?;
     // One return at a time: what is left of a receipt is read and spent
     // before anybody else reads it.
     let _one_at_a_time = series::hold(handle).await;
@@ -251,18 +302,7 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
     value.rescale(places);
     let id = ids::new_id();
     let today = ctx.today().to_string();
-    // The company check is `received`, above. A receipt this request cannot
-    // see has already returned, so this take does not spend a TIA number.
-    // The code first, so the stock move and the invoice can name it.
-    let mut response = handle
-        .conn()
-        .query(format!("{take} RETURN $code;"))
-        .await
-        .map_err(AppError::from)?;
-    let last = response.num_statements().saturating_sub(1);
-    let code: Option<String> = response.take(last).map_err(AppError::from)?;
-    let code = code.ok_or_else(|| AppError::internal("purchase.return_not_numbered"))?;
-    xlarge_module_stock::published::send_back(
+    let goods = xlarge_module_stock::published::return_move(
         handle,
         &ctx.principal().user,
         xlarge_module_stock::published::SendingBack {
@@ -272,7 +312,6 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
             qty: input.qty,
             unit: found.unit.clone(),
             value,
-            reference: code.clone(),
             // The receipt's, not the line's: an older receipt went to the
             // default whatever the line named.
             variant: found.variant.clone(),
@@ -280,48 +319,73 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
         &today,
     )
     .await?;
-    let invoice = xlarge_module_invoice::published::return_to_supplier(
+    let asked = supplier_invoices::named(handle, &found.company, &found.partner, &number).await?;
+    let (unit_price, vat_rate) = found.at(
+        input.qty,
+        asked.as_ref(),
+        places_of(handle, &found.currency).await?,
+    );
+    let (invoice, draft) = xlarge_module_invoice::published::return_to_supplier(
         ctx,
         xlarge_module_invoice::published::ReturnToSupplier {
             partner: found.partner.clone(),
             currency: found.currency.clone(),
             refers_to_number: number.clone(),
             refers_to_date: invoiced_on.clone(),
-            note: Some(format!("{code}: {reason}")),
+            note: Some(reason.clone()),
             lines: vec![xlarge_module_invoice::published::ReturnLine {
                 sku: found.sku.clone(),
                 description: found.description.clone(),
                 qty: input.qty,
                 unit: found.unit.clone(),
-                unit_price: found.unit_price * (Decimal::ONE_HUNDRED - found.discount)
-                    / Decimal::ONE_HUNDRED,
+                unit_price,
                 vat_code: found.vat_code.clone(),
-                vat_rate: found.vat_rate,
+                vat_rate,
             }],
         },
     )
     .await?;
-    handle
-        .guarded(
-            "CREATE type::record('purchase_return', $id) SET code = $code,
-                 receipt = type::record('purchase_receipt', $receipt), qty = type::decimal($qty),
-                 reason = $reason, supplier_invoice_number = $number,
-                 supplier_invoice_date = $invoiced_on, value = type::decimal($value),
-                 invoice = type::record('invoice', $invoice), returned_on = $today,
-                 by = type::record('app_user', $by);",
-        )
-        .bind("id", id.clone())
-        .bind("code", code)
-        .bind("receipt", found.id)
-        .bind("qty", input.qty.to_string())
-        .bind("reason", reason)
-        .bind("number", number)
-        .bind("invoiced_on", invoiced_on)
-        .bind("value", value.to_string())
-        .bind("invoice", invoice)
-        .bind("today", today)
-        .bind("by", ctx.principal().user.clone())
-        .run()
-        .await?;
+    // The number, stock's move, the invoice and the return in one
+    // transaction: refused or stopped anywhere, it leaves none of them and
+    // gives its TIA number back. The number comes first, so the move and the
+    // invoice can name it. The receipt's own rule counts the returns
+    // committed by then, so a second return at the same moment, from another
+    // server, is refused there with its goods and its invoice. The return's
+    // values are named apart from the move's (`$return_qty` is in the
+    // receipt's unit, the move's `$qty` in the product's).
+    let (open, companies) = company::bound(handle);
+    let moves = &goods.statement;
+    let drafted = draft.statement;
+    let mut written = handle
+        .guarded(format!(
+            "{take}
+             {moves};
+             {drafted}
+             CREATE type::record('purchase_return', $return_id) SET code = $return_code,
+                 receipt = type::record('purchase_receipt', $return_receipt),
+                 qty = type::decimal($return_qty), reason = $return_reason,
+                 supplier_invoice_number = $return_invoice_number,
+                 supplier_invoice_date = $return_invoice_date,
+                 value = type::decimal($return_value),
+                 invoice = type::record('invoice', $return_invoice), returned_on = $returned_on,
+                 by = type::record('app_user', $by);"
+        ))
+        .bind(draft.bind, draft.values)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("return_id", id.clone())
+        .bind("return_receipt", found.id)
+        .bind("return_qty", input.qty.to_string())
+        .bind("return_reason", reason)
+        .bind("return_invoice_number", number)
+        .bind("return_invoice_date", invoiced_on)
+        .bind("return_value", value.to_string())
+        .bind("return_invoice", invoice)
+        .bind("returned_on", today);
+    // `$by` is among the move's.
+    for (key, bound) in goods.binds {
+        written = written.bind(key, bound);
+    }
+    written.run().await?;
     get(handle, &id).await
 }

@@ -17,7 +17,7 @@ async function caller(page: Page, token: string) {
   };
 }
 
-test("a payment and a return lower what is open on an issued invoice", async ({ page }) => {
+test("a payment and a return lower what is open on an issued invoice", { tag: "@path" }, async ({ page }) => {
   const token = await signIn(page);
   const text = await labels(page);
   const call = await caller(page, token);

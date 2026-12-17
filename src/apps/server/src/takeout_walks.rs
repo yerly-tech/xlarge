@@ -36,6 +36,50 @@ async fn download(fixture: &Fixture, token: &str, id: &str) -> (u16, String) {
         .await
 }
 
+/// A takeout marked ready before its bell and mail are sent is still told
+/// after a restart: the next round finds it, not only the round that made it.
+#[tokio::test]
+async fn a_takeout_made_before_a_restart_is_told_after_it() {
+    let fixture = ready().await;
+    let owner = fixture.owner().await;
+    let (status, asked) = ask(&fixture, &owner, "workspace.takeout_ask").await;
+    assert_eq!(status, 200, "{asked}");
+
+    // A server claims and makes it, then stops before it tells the owner.
+    let platform = fixture.db.platform().await.expect("the platform");
+    let now = fixture.db.clock().now();
+    let taken = xlarge_platform::takeout::claim(&platform, now)
+        .await
+        .expect("the platform")
+        .expect("one to make");
+    let made = xlarge_platform::takeout::make(&fixture.db, &fixture.files, &taken)
+        .await
+        .expect("made");
+    assert_eq!(made.state, "ready");
+
+    // The next round, after the restart, tells the owner.
+    crate::takeout::round(&fixture.db, &fixture.files)
+        .await
+        .expect("a round");
+    let (_, bell) = ask(&fixture, &owner, "notify.list").await;
+    assert!(
+        bell.to_string().contains("workspace.takeout_ready"),
+        "the owner was not told after the restart: {bell}"
+    );
+    let handle = fixture.db.tenant(&fixture.tenant).await.expect("a handle");
+    let kinds: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE kind FROM mail")
+        .await
+        .expect("the outbox")
+        .take(0)
+        .expect("its kinds");
+    assert!(
+        kinds.iter().any(|kind| kind == "takeout"),
+        "no mail was queued after the restart: {kinds:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_owner_alone_asks_downloads_and_restores_a_takeout_once_a_day() {
     let fixture = ready().await;

@@ -6,7 +6,7 @@ import { labels, openEntry, signIn, unique, valueBeside } from "./session";
 // The expected text is never written here: every label comes from the
 // dictionary the server sends.
 
-test("a sales order is written, confirmed and then left as it was confirmed", async ({ page }) => {
+test("a sales order is written, confirmed and then left as it was confirmed", { tag: "@path" }, async ({ page }) => {
   const token = await signIn(page);
   const text = await labels(page);
   const customer = `Customer ${unique()}`;

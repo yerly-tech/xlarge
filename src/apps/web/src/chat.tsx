@@ -406,7 +406,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
         <For each={open().rows}>
           {(said) => (
             <li class={`flex flex-col gap-0.5 ${said.mine ? "items-end" : "items-start"}`}>
-              <span class="px-1 text-[11px] text-xl-faint">
+              <span class="px-1 text-xl-11 text-xl-faint">
                 {said.mine ? t("talk.you") : (said.by?.name ?? t("talk.former"))} · {moment(said.at)}
               </span>
               <Show
@@ -431,14 +431,14 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
                   fallback={
                     <button
                       type="button"
-                      class="cursor-pointer px-1 text-[11px] text-xl-muted hover:text-xl-danger"
+                      class="cursor-pointer px-1 text-xl-11 text-xl-muted hover:text-xl-danger"
                       onClick={() => setAskingBack(said.id)}
                     >
                       {t("talk.take_back")}
                     </button>
                   }
                 >
-                  <span class="flex items-center gap-2 px-1 text-[11px]">
+                  <span class="flex items-center gap-2 px-1 text-xl-11">
                     <button
                       type="button"
                       class="cursor-pointer font-semibold text-xl-danger"
@@ -572,7 +572,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
                         <span class={`truncate text-xs text-xl-navy ${row.unread ? "font-bold" : ""}`}>
                           {row.other.name ?? t("talk.former")}
                         </span>
-                        <span class="shrink-0 text-[11px] text-xl-faint">{moment(row.lastAt)}</span>
+                        <span class="shrink-0 text-xl-11 text-xl-faint">{moment(row.lastAt)}</span>
                       </span>
                       <span class="line-clamp-2 text-sm text-xl-navy">
                         {row.last ?? t("talk.taken_back_line")}
@@ -656,7 +656,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
                       said.reactions.find((row) => row.emoji === emoji)?.count ?? 0;
                     return (
                       <li class={`flex flex-col gap-0.5 ${said.mine ? "items-end" : "items-start"}`}>
-                        <span class="px-1 text-[11px] text-xl-faint">
+                        <span class="px-1 text-xl-11 text-xl-faint">
                           {said.mine ? t("talk.you") : (said.by?.name ?? t("talk.former"))} · {moment(said.at)}
                         </span>
                         <Show

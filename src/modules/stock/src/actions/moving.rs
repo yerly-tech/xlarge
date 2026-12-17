@@ -409,6 +409,17 @@ pub(crate) async fn prepared(
 /// Every row of `$moves` written as `move_stock` writes one, for a caller's
 /// own transaction. The caller binds `$moves` and what `move_binds` gives.
 pub(crate) fn moves_statement() -> String {
+    each_move("$m.reference", "$m.books_reference")
+}
+
+/// The same, every move named by `$return_code`: a document whose number is
+/// taken in the caller's transaction, above these statements, and is not known
+/// when the rows are made.
+pub(crate) fn return_moves_statement() -> String {
+    each_move("$return_code", "$return_code")
+}
+
+fn each_move(reference: &'static str, books_reference: &'static str) -> String {
     format!(
         "FOR $m IN $moves {{
              LET $product_id = $m.product_id;
@@ -420,13 +431,13 @@ pub(crate) fn moves_statement() -> String {
              LET $unit_id = $m.unit_id;
              LET $paid_value = $m.paid_value;
              LET $reason = $m.reason;
-             LET $reference = $m.reference;
+             LET $reference = {reference};
              LET $rate_currency = $m.rate_currency;
              LET $rate = $m.rate;
              LET $rate_day = $m.rate_day;
              LET $out_id = $m.out_id;
              LET $in_id = $m.in_id;
-             LET $books_reference = $m.books_reference;
+             LET $books_reference = {books_reference};
              {body}
          }};",
         body = move_body(books::statement())

@@ -77,7 +77,13 @@ pub fn router(api: crate::http::Api) -> Router {
 async fn here(api: &crate::http::Api, headers: &HeaderMap) -> Option<(String, Ctx, Settings)> {
     let tenant = match api.served.workspace_of(headers) {
         Ok(tenant) => tenant,
-        Err(_) => crate::site::tenant_of(api, headers).await?,
+        Err(_) => {
+            let tenant = crate::site::tenant_of(api, headers).await?;
+            if !crate::site::still_there(api, &tenant).await {
+                return None;
+            }
+            tenant
+        }
     };
     let live = xlarge_platform::entitlement::live(&api.db, tenant.as_str())
         .await

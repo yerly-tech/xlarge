@@ -2,7 +2,7 @@ key = "payroll"
 name = "Payroll"
 group = "organisation"
 edition = "community"
-schema_version = 6
+schema_version = 7
 stage = "beta"
 # A pay card is a person's, read through what employees publishes.
 depends_on = ["employees"]

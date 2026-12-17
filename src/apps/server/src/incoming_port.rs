@@ -230,10 +230,13 @@ mod tests {
     use super::*;
     use xlarge_platform::context::Ctx;
     use xlarge_platform::db::{Db, TenantId};
+    use xlarge_platform::entitlement;
     use xlarge_platform::files::Store;
     use xlarge_platform::identity::{self, NewUser, Role};
     use xlarge_platform::incoming::Arrived;
     use xlarge_platform::tenant::{self, NewTenant};
+
+    use crate::walk_helpers::{Fixture, ready};
 
     const PASSWORD: &str = "a long enough password";
 
@@ -430,5 +433,333 @@ mod tests {
         assert_eq!(row["email"], "bea@example.com");
         let bodies: Vec<String> = found.take(1).expect("the thread");
         assert_eq!(bodies, vec!["It will not close.".to_string()]);
+    }
+
+    /// One action, as a screen calls it.
+    async fn asked(
+        server: &Fixture,
+        token: &str,
+        action: &str,
+        context: serde_json::Value,
+    ) -> (u16, serde_json::Value) {
+        server
+            .post(
+                serde_json::json!({ "surfaceId": "", "action": action, "context": context }),
+                Some(token),
+            )
+            .await
+    }
+
+    /// One action that has to work.
+    async fn done(
+        server: &Fixture,
+        token: &str,
+        action: &str,
+        context: serde_json::Value,
+    ) -> serde_json::Value {
+        let (status, body) = asked(server, token, action, context).await;
+        assert_eq!(status, 200, "{action}: {body}");
+        body
+    }
+
+    async fn alias(server: &Fixture, token: &str, local: &str, target: &str) {
+        done(
+            server,
+            token,
+            "mail.set_alias",
+            serde_json::json!({ "local": local, "target": target }),
+        )
+        .await;
+    }
+
+    async fn close(server: &Fixture, module: &str) {
+        let platform = server.db.platform().await.expect("the platform");
+        entitlement::mark_read_only(&platform, server.tenant.as_str(), &[module.to_string()])
+            .await
+            .expect("read-only");
+    }
+
+    async fn open_again(server: &Fixture, module: &str) {
+        let platform = server.db.platform().await.expect("the platform");
+        entitlement::clear_read_only_in(&platform, server.tenant.as_str(), &[module.to_string()])
+            .await
+            .expect("open again");
+    }
+
+    /// How many rows a table of the workspace holds.
+    async fn rows(server: &Fixture, table: &str) -> usize {
+        let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+        let mut found = handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM type::table($table)")
+            .bind(("table", table.to_string()))
+            .await
+            .expect("read");
+        let ids: Vec<String> = found.take(0).expect("the ids");
+        ids.len()
+    }
+
+    /// Whether a letter waits with nobody holding it: claimed once, given
+    /// back, and not remembered as done.
+    async fn waits_free(server: &Fixture, message_id: &str) -> bool {
+        let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+        let mut found = handle
+            .conn()
+            .query(
+                "SELECT VALUE done = false AND claim = NONE AND claimed_at = NONE
+                 FROM mail_fetched WHERE message_id = $id",
+            )
+            .bind(("id", message_id.to_string()))
+            .await
+            .expect("read");
+        let found: Vec<bool> = found.take(0).expect("the letter");
+        found == [true]
+    }
+
+    /// A letter as a provider's webhook posts it, in `mail.receive`'s input.
+    /// Each file is its name and its bytes in base64.
+    fn posted(to: &str, id: &str, files: &[(&str, &str)]) -> serde_json::Value {
+        let files: Vec<serde_json::Value> = files
+            .iter()
+            .map(|(name, content)| {
+                serde_json::json!({
+                    "Name": name, "ContentType": "text/plain",
+                    "Content": content,
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "From": "Ada <ada@example.com>", "To": format!("{to}@acme.test"),
+            "Subject": "A press", "TextBody": "Please call me.", "MessageID": id,
+            "Attachments": files,
+        });
+        serde_json::json!({ "body": body.to_string() })
+    }
+
+    /// A letter to an alias whose app the workspace left read-only opens
+    /// nothing there and waits; delivered again once the app is open, it
+    /// opens its one record.
+    #[tokio::test]
+    async fn a_letter_to_a_closed_app_lands_nothing_and_waits() {
+        let server = ready().await;
+        let token = server.owner().await;
+        alias(&server, &token, "sales", "lead").await;
+        close(&server, "crm").await;
+
+        let letter = posted("sales", "closed-1@example.com", &[]);
+        let (status, refused) = asked(&server, &token, "mail.receive", letter.clone()).await;
+        assert_eq!(
+            refused["code"], "entitlement.read_only",
+            "{status} {refused}"
+        );
+        assert_eq!(refused["params"]["module"], "crm", "{refused}");
+        assert_eq!(
+            rows(&server, "crm_lead").await,
+            0,
+            "a closed app was written"
+        );
+        assert!(waits_free(&server, "closed-1@example.com").await);
+
+        open_again(&server, "crm").await;
+        let landed = done(&server, &token, "mail.receive", letter.clone()).await;
+        assert_eq!(landed["target"], "lead", "{landed}");
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+        let again = done(&server, &token, "mail.receive", letter).await;
+        assert_eq!(again["target"], "none", "{again}");
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+    }
+
+    /// A letter to an alias whose app the workspace does not have opens
+    /// nothing: no ticket, and no partner for its sender either.
+    #[tokio::test]
+    async fn a_letter_to_an_app_the_workspace_does_not_have_lands_nothing() {
+        let server = ready().await;
+        let token = server.owner().await;
+        alias(&server, &token, "help", "ticket").await;
+        entitlement::revoke(&server.db, server.tenant.as_str(), "helpdesk")
+            .await
+            .expect("switched off");
+        let partners = rows(&server, "partner").await;
+
+        let letter = posted("help", "absent-1@example.com", &[]);
+        let (status, refused) = asked(&server, &token, "mail.receive", letter).await;
+        assert_eq!(
+            refused["code"], "entitlement.not_enabled",
+            "{status} {refused}"
+        );
+        assert_eq!(refused["params"]["module"], "helpdesk", "{refused}");
+        assert_eq!(rows(&server, "ticket").await, 0, "a closed app was written");
+        assert_eq!(rows(&server, "partner").await, partners);
+        assert!(waits_free(&server, "absent-1@example.com").await);
+
+        // A ticket may open a partner for its sender, so a read-only
+        // partners app keeps the letter waiting too.
+        entitlement::grant(&server.db, server.tenant.as_str(), "helpdesk", None, None)
+            .await
+            .expect("switched on");
+        close(&server, "partners").await;
+        let letter = posted("help", "absent-1@example.com", &[]);
+        let (status, refused) = asked(&server, &token, "mail.receive", letter.clone()).await;
+        assert_eq!(
+            refused["code"], "entitlement.read_only",
+            "{status} {refused}"
+        );
+        assert_eq!(rows(&server, "partner").await, partners);
+        open_again(&server, "partners").await;
+        let landed = done(&server, &token, "mail.receive", letter).await;
+        assert_eq!(landed["target"], "ticket", "{landed}");
+        assert_eq!(rows(&server, "ticket").await, 1);
+    }
+
+    /// Speaks just enough IMAP to list these letters and hand them over, for
+    /// as many connections as the test opens.
+    async fn a_mailbox(letters: Vec<String>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let letters = letters.clone();
+                tokio::spawn(async move { speak(socket, &letters).await });
+            }
+        });
+        port
+    }
+
+    async fn speak(socket: tokio::net::TcpStream, letters: &[String]) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let _ = write.write_all(b"* OK IMAP4rev1 Service Ready\r\n").await;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let mut words = line.split_whitespace();
+            let tag = words.next().unwrap_or("A").to_string();
+            let command = words.next().unwrap_or("").to_ascii_uppercase();
+            let mut answer = String::new();
+            if command == "SELECT" {
+                answer.push_str(&format!("* {} EXISTS\r\n", letters.len()));
+            } else if command == "FETCH" {
+                let set = words.next().unwrap_or("1");
+                let (first, last) = set.split_once(':').unwrap_or((set, set));
+                let first: usize = first.parse().expect("a number");
+                let last: usize = last.parse().expect("a number");
+                for number in first..=last {
+                    let letter = &letters[number - 1];
+                    if line.contains("RFC822.SIZE") {
+                        let header = letter
+                            .lines()
+                            .find(|line| line.starts_with("Message-ID:"))
+                            .expect("an id");
+                        answer.push_str(&format!(
+                            "* {number} FETCH (RFC822.SIZE {} INTERNALDATE \"14-Nov-2026 08:00:00 +0000\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{header}\r\n\r\n)\r\n",
+                            letter.len(),
+                            header.len() + 4
+                        ));
+                    } else {
+                        answer.push_str(&format!(
+                            "* {number} FETCH (BODY[] {{{}}}\r\n{letter})\r\n",
+                            letter.len()
+                        ));
+                    }
+                }
+            }
+            answer.push_str(&format!("{tag} OK {command} completed\r\n"));
+            let _ = write.write_all(answer.as_bytes()).await;
+        }
+    }
+
+    fn mailed(to: &str, id: &str) -> String {
+        format!(
+            "From: Ada <ada@example.com>\r\nTo: {to}@acme.test\r\nSubject: A press\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease call.\r\n"
+        )
+    }
+
+    /// The night's read goes past a letter whose app is closed: the letter
+    /// after it lands, and the first one waits until its app is open.
+    #[tokio::test]
+    async fn a_mailbox_read_goes_past_a_letter_to_a_closed_app() {
+        let server = ready().await;
+        let token = server.owner().await;
+        alias(&server, &token, "sales", "lead").await;
+        alias(&server, &token, "help", "ticket").await;
+        let port = a_mailbox(vec![
+            mailed("sales", "night-1@example.com"),
+            mailed("help", "night-2@example.com"),
+        ])
+        .await;
+        xlarge_platform::incoming::allow_inside(&format!("127.0.0.1:{port}")).expect("allowed");
+        done(
+            &server,
+            &token,
+            "mail.set_box",
+            serde_json::json!({
+                "host": "127.0.0.1", "port": port, "security": "none",
+                "account": "inbox@acme.test", "password": "a mailbox password",
+                "folder": "INBOX",
+            }),
+        )
+        .await;
+        close(&server, "crm").await;
+
+        for night in 1..=2 {
+            let fetched = done(&server, &token, "mail.fetch", serde_json::json!({})).await;
+            assert_eq!(fetched["waiting"], 1, "night {night}: {fetched}");
+            assert_eq!(fetched["landed"], i32::from(night == 1), "{fetched}");
+            assert_eq!(fetched["skipped"], i32::from(night == 2), "{fetched}");
+            assert_eq!(
+                rows(&server, "crm_lead").await,
+                0,
+                "a closed app was written"
+            );
+            assert_eq!(rows(&server, "ticket").await, 1);
+            assert!(waits_free(&server, "night-1@example.com").await);
+        }
+
+        open_again(&server, "crm").await;
+        let fetched = done(&server, &token, "mail.fetch", serde_json::json!({})).await;
+        assert_eq!(fetched["landed"], 1, "{fetched}");
+        assert_eq!(fetched["waiting"], 0, "{fetched}");
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+        assert_eq!(rows(&server, "ticket").await, 1);
+    }
+
+    /// Files on a letter make no document where the documents app is closed.
+    /// The record and every file on it are kept, the letter waits, and the
+    /// delivery after the app is open makes the documents on that record.
+    #[tokio::test]
+    async fn a_file_on_a_letter_makes_no_document_in_a_closed_documents_app() {
+        let server = ready().await;
+        let token = server.owner().await;
+        alias(&server, &token, "sales", "lead").await;
+        close(&server, "documents").await;
+        let documents = rows(&server, "document").await;
+        let files = rows(&server, "attachment").await;
+
+        let letter = posted(
+            "sales",
+            "files-1@example.com",
+            &[("one.txt", "b25l"), ("two.txt", "dHdv")],
+        );
+        let (status, refused) = asked(&server, &token, "mail.receive", letter.clone()).await;
+        assert_eq!(
+            refused["code"], "entitlement.read_only",
+            "{status} {refused}"
+        );
+        assert_eq!(refused["params"]["module"], "documents", "{refused}");
+        assert_eq!(rows(&server, "document").await, documents);
+        assert_eq!(rows(&server, "crm_lead").await, 1);
+        assert_eq!(
+            rows(&server, "attachment").await,
+            files + 2,
+            "a file was lost"
+        );
+        assert!(waits_free(&server, "files-1@example.com").await);
+
+        open_again(&server, "documents").await;
+        done(&server, &token, "mail.receive", letter).await;
+        assert_eq!(rows(&server, "document").await, documents + 2);
+        assert_eq!(rows(&server, "attachment").await, files + 2);
+        assert_eq!(rows(&server, "crm_lead").await, 1);
     }
 }

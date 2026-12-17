@@ -49,6 +49,11 @@ event and an upgrade's catch-up run the same words, held equal by a test.
   against 397, 197 against 153, and 689 against 153, at the shelf line's cost.
   Goods received by hand from no supplier still do not, so the balance sheet's
   153 may differ from the valuation by them.
+- What a supplier's bill asks beyond or below its receipts moves the running
+  value and 153 by the same amount, in the bill's transaction. What is still on
+  the shelf carries all of it, as it carries a landed cost; what an empty
+  shelf, or a value that would pass below nought, cannot carry goes on to 621.
+  Bills entered before this are not revalued after the fact.
 - 0019's open question — Turkish statutory practice — is now a question with a
   name on it: the method, 621 rather than 770, and 153 against 320 on receipt
   are the accountant's to confirm (M5), built without waiting and revised if

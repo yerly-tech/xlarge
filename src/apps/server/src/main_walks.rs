@@ -197,6 +197,65 @@ async fn a_workspace_from_the_phase_2_build_keeps_its_rows_and_its_seeds() -> Re
         .await?;
         assert_eq!(stock.rows.len(), 1, "{way}: {:?}", stock.rows);
         assert_eq!(stock.rows[0].qty.to_string(), "10", "{way}");
+        // Audit AU-2: the next receipt adds to that row. The phase-2 build
+        // kept it under `[product, lot, place]`; left there, the receipt's
+        // guard wrote a second row under the id the keys name, 15 beside 10.
+        let owner: Option<String> = handle
+            .conn()
+            .query("RETURN (SELECT VALUE record::id(id) FROM app_user WHERE email = 'owner@example.com')[0]")
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        xlarge_module_stock::actions::move_stock(
+            handle,
+            &owner.expect("the owner"),
+            "receipt",
+            xlarge_module_stock::model::Moving {
+                sku: "P2-ACID".into(),
+                lot: None,
+                from: "SUPPLIER".into(),
+                to: "STOCK".into(),
+                qty: "5".parse().expect("a number"),
+                unit: None,
+                value: None,
+                reference: None,
+            },
+            "2026-12-16",
+        )
+        .await?;
+        let stock = xlarge_module_stock::actions::on_hand(
+            handle,
+            xlarge_platform::page::Page::default(),
+            Some("P2-ACID"),
+        )
+        .await?;
+        assert_eq!(stock.rows.len(), 1, "{way}: {:?}", stock.rows);
+        assert_eq!(stock.rows[0].qty.to_string(), "15", "{way}");
+        assert_eq!(
+            xlarge_module_stock::published::qty_of(handle, "P2-ACID", "STOCK", None)
+                .await?
+                .to_string(),
+            "15",
+            "{way}"
+        );
+        let strays: Option<i64> = handle
+            .conn()
+            .query(
+                "RETURN count(SELECT id FROM stock_on_hand
+                    WHERE id != type::record('stock_on_hand',
+                        IF owner = NONE THEN [product, variant, lot, location]
+                        ELSE [product, variant, lot, location, owner] END))",
+            )
+            .await
+            .map_err(AppError::from)?
+            .take(0)
+            .map_err(AppError::from)?;
+        assert_eq!(
+            strays,
+            Some(0),
+            "{way}: rows under an id their keys do not name"
+        );
         // The next customer is numbered after the last one it had.
         let next = xlarge_module_partners::actions::create(
             handle,

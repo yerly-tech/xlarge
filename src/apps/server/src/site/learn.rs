@@ -23,6 +23,17 @@ pub(super) fn quiz_notice(code: &str) -> String {
     .to_string()
 }
 
+fn notice_of(err: &AppError) -> String {
+    match err.code.as_str() {
+        "entitlement.read_only" => match err.params.get("module").map(String::as_str) {
+            Some("payment") => "trainings.outside.payment_not_now",
+            _ => "trainings.outside.not_now",
+        },
+        other => other,
+    }
+    .to_string()
+}
+
 /// The public courses. An `xl_learn` cookie carries the learner's session
 /// secret, never their record id.
 pub(super) async fn learn_index(
@@ -30,7 +41,7 @@ pub(super) async fn learn_index(
     headers: HeaderMap,
     tenant: Option<Extension<TenantId>>,
 ) -> Response {
-    learn_at(&api, headers, tenant, None, HashMap::new(), None).await
+    learn_at(&api, headers, tenant, None, None, None).await
 }
 
 pub(super) async fn learn_index_send(
@@ -40,7 +51,7 @@ pub(super) async fn learn_index_send(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Form(fields): Form<HashMap<String, String>>,
 ) -> Response {
-    learn_at(&api, headers, tenant, peer, fields, None).await
+    learn_at(&api, headers, tenant, peer, Some(fields), None).await
 }
 
 pub(super) async fn learn_course(
@@ -49,7 +60,7 @@ pub(super) async fn learn_course(
     tenant: Option<Extension<TenantId>>,
     Path(code): Path<String>,
 ) -> Response {
-    learn_at(&api, headers, tenant, None, HashMap::new(), Some(code)).await
+    learn_at(&api, headers, tenant, None, None, Some(code)).await
 }
 
 pub(super) async fn learn_course_send(
@@ -60,7 +71,7 @@ pub(super) async fn learn_course_send(
     Path(code): Path<String>,
     Form(fields): Form<HashMap<String, String>>,
 ) -> Response {
-    learn_at(&api, headers, tenant, peer, fields, Some(code)).await
+    learn_at(&api, headers, tenant, peer, Some(fields), Some(code)).await
 }
 
 /// Sign in with an address. Without a code, one is mailed to it and nobody is
@@ -103,9 +114,11 @@ async fn learn_at(
     headers: HeaderMap,
     tenant: Option<Extension<TenantId>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    fields: HashMap<String, String>,
+    fields: Option<HashMap<String, String>>,
     code: Option<String>,
 ) -> Response {
+    let offered = fields.is_some();
+    let fields = fields.unwrap_or_default();
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
@@ -173,7 +186,7 @@ async fn learn_at(
                 if err.code == "trainings.outside.wrong_code" {
                     awaited = Some(asked);
                 }
-                notice = Some(err.code);
+                notice = Some(notice_of(&err));
             }
         }
     }
@@ -206,18 +219,19 @@ async fn learn_at(
             };
             match xlarge_module_trainings::outside::pay(ctx, learner_id, &course.id, ask).await {
                 Ok(paid) => page_url = paid.page,
-                Err(err) => notice = Some(err.code),
+                Err(err) => notice = Some(notice_of(&err)),
             }
-        } else if course.price_kurus.is_none()
+        } else if offered
+            && course.price_kurus.is_none()
             && let Err(err) =
                 xlarge_module_trainings::outside::join(ctx, learner_id, &course.id).await
         {
-            notice = Some(err.code);
+            notice = Some(notice_of(&err));
         }
         if let Some(lesson) = text_field(&fields, "lesson")
             && let Err(err) = xlarge_module_trainings::outside::mark(ctx, learner_id, &lesson).await
         {
-            notice = Some(err.code);
+            notice = Some(notice_of(&err));
         }
         if fields.contains_key("quiz") {
             let mut answers = Vec::new();
@@ -242,7 +256,7 @@ async fn learn_at(
                 )
                 .await
             {
-                notice = Some(err.code);
+                notice = Some(notice_of(&err));
             }
         }
     }

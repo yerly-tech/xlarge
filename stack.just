@@ -428,7 +428,7 @@ _stack-advice:
     echo "          debug = \"line-tables-only\""
     echo "        Want the full map? Write debug = true there, and this stops asking."
 
-# Run the product for real: two-servers, boots-at-once, help-at-boot, table, crowd, connector, bell, listeners, restore, big-takeout, served-client, never-negative, four-eyes, thirty-first-day, confined, equipment, books, single-sign-on, outbox, report-recipients, talk, supplier-invoice, door-burst, modules, sign-up, takeout, group, dealers, pos, or all (docker and self-host need Docker and build from source: by hand, before a release; upgrade opens a store the previous SurrealDB wrote, by name when the pin moves; row-lookups times lists and a boot as tables grow, spec 138; index-boot rebuilds only the indexes that need it, spec 139; many-tenants-memory samples RSS as workspaces grow, spec 151; fifty-workspaces is the spec 145 F4 day on fifty)
+# Run the product for real: two-servers, boots-at-once, help-at-boot, table, crowd, connector, bell, listeners, restore, big-takeout, served-client, never-negative, four-eyes, thirty-first-day, confined, equipment, books, single-sign-on, outbox, report-recipients, talk, supplier-invoice, door-burst, modules, sign-up, takeout, group, dealers, pos, or all (docker and self-host need Docker and build from source: by hand, before a release; upgrade opens a store the previous SurrealDB wrote, by name when the pin moves; row-lookups times lists and a boot as tables grow, spec 138; index-boot rebuilds only the indexes that need it, spec 139; many-tenants-memory samples RSS as workspaces grow, spec 151; fifty-workspaces is the spec 145 F4 day on fifty; rollback builds the previous build and this one and starts the previous on the database this one brought forward, PREVIOUS=<commit or tag> to choose it)
 [group('rust')]
 rehearse name="all":
     #!/usr/bin/env bash
@@ -446,7 +446,9 @@ rehearse name="all":
     # lists as the tables they look in grow tenfold, and a boot over a hundred
     # thousand entries (spec 138); index-boot boots that workspace seven ways
     # to show a boot rebuilds only the indexes that need it (spec 139);
-    # many-tenants-memory samples RSS as workspaces grow (spec 151). All
+    # many-tenants-memory samples RSS as workspaces grow (spec 151); rollback
+    # builds the product twice and starts the older build on the newer's
+    # database (blue-green, phase 1). All
     # take minutes. Ask for them by name, and
     # before a release.
     # The server pinned in docs/upstream.toml, not the `surreal` on the PATH
@@ -1180,3 +1182,22 @@ _sides:
       printf "%s\n" "${refused[@]}"
       exit 1
     fi
+
+# The short set of browser walks every pull request runs (tagged @path in
+# src/apps/web/tests, and run by ci.yml's browser-path job). The same server
+# settings as just e2e, and the stack a debug test future needs: the Rust
+# recipes set RUST_MIN_STACK too, and without it a sign-in overflows the
+# server's worker.
+[group('web')]
+[doc("The short browser walks every pull request runs (tagged @path)")]
+e2e-path grep="@path":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    port="${XLARGE_E2E_PORT:-3001}"
+    if lsof -ti ":$port" >/dev/null 2>&1; then
+      echo "Something is already listening on $port."
+      echo "  $(lsof -ti ":$port" | head -1 | xargs -I{} ps -o command= -p {} 2>/dev/null | cut -c1-80)"
+      echo "Run the tests somewhere else: XLARGE_E2E_PORT=3011 just e2e-path"
+      exit 1
+    fi
+    cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}}

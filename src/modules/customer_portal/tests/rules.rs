@@ -568,7 +568,8 @@ async fn an_invoice(
                  partner = type::record('partner', $partner),
                  company = type::record('company', $company),
                  currency = 'TRY', base_currency = 'TRY', places = 2,
-                 written_on = '2026-11-20', due_on = '2026-12-20', payment_days = 30,
+                 written_on = '2026-11-20', issued_on = '2026-11-20',
+                 due_on = '2026-12-20', payment_days = 30,
                  customer_name = 'Acme Kimya', customer_country = 'TR',
                  created_by = type::record('app_user', $by), version = 1",
         )

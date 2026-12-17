@@ -152,8 +152,8 @@ pub async fn receive(ctx: &Ctx, input: NewComplaint) -> Result<Complaint> {
     };
     let id = ids::new_id();
     let company = company::write_company(handle, None)?;
-    let take = numbered(handle, ctx.now(), ctx.timezone(), SERIES, "SK-").await?;
     let _one_at_a_time = series::hold(handle).await;
+    let take = numbered(handle, ctx.now(), ctx.timezone(), SERIES, "SK-").await?;
     handle
         .guarded(format!(
             "{take}

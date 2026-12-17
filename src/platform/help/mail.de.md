@@ -21,5 +21,6 @@ Jede E-Mail, die der Arbeitsbereich an jemanden außerhalb sendet, steht hier, d
 - Derselbe Bericht geht nie zweimal an dieselbe Adresse.
 - Eine Adresse wird 90 Tage nach dem Versand aus dieser Liste gelöscht; wird die Person gelöscht, für die sie bestimmt ist, verschwinden Adresse und Text sofort.
 - Anmeldecodes und Einladungen stehen nicht hier: Sie gehen sofort.
+- Eine E-Mail an einen Alias, dessen App ausgeschaltet oder nur zum Lesen ist, wird nicht abgelegt: Sie wartet im Postfach und wird abgelegt, sobald die App wieder offen ist.
 - Jede E-Mail gehört zu einer Firma: zur Firma des Datensatzes, um den es geht, sonst zur Firma, in der der Absender gerade arbeitete. Ein Manager einiger Firmen sieht, korrigiert und sendet nur die E-Mails dieser Firmen; der Inhaber sieht die aller Firmen.
 - Jede Firma des Arbeitsbereichs hat ihre eigene Antwortadresse. Ein Manager setzt sie nur für eine Firma, der er angehört, nie für eine andere; jede E-Mail geht mit der Adresse der Firma, zu der sie gehört.

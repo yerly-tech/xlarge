@@ -36,6 +36,18 @@ async fn site_api() -> Api {
             xlarge_platform::clock::Clock::fixed("2026-11-14T10:00:30Z")
                 .expect("a written instant"),
         );
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     api_for(
         db,
         Served::ByHost {

@@ -203,27 +203,27 @@ const EXCEPTIONS: &[Exception] = &[
     // The laboratory's exceptions (lab_results, lab_samples, lab_methods)
     // left with its modules (spec 207 step 2.5); its repository scans them.
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/ratings.rs",
         item: "operator_report",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor aggregate applies READ_AND and the company binds before any channel is read",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "opens_since",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor count applies both the source company and READ_AND",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "row",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor read applies READ_AND and validates the returned company before reading its channel",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "row_by_token",
         reason: "livechat_conversation is PERMISSIONS NONE; the public token lookup stays on the editor connection with READ_AND and then validates the stored company",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "conversations",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor list applies READ_AND and its company binds before any channel is read",
     },
@@ -243,27 +243,27 @@ const EXCEPTIONS: &[Exception] = &[
         reason: "campaign_recipient is PERMISSIONS NONE; the source campaign's company is validated and the editor aggregate applies both that company and READ_AND",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/consent.rs",
         item: "withdraw_by_token",
         reason: "campaign_recipient is PERMISSIONS NONE; the public token lookup stays on the editor connection with READ_AND and withdraws only in the recipient's stored company",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/tracking.rs",
         item: "opened",
         reason: "campaign_recipient is PERMISSIONS NONE; the public token update stays on the editor connection with READ_AND and the trial write keeps the recipient's company",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/dispatch.rs",
         item: "still_waiting",
         reason: "campaign_recipient is PERMISSIONS NONE; the source campaign's company is validated and the editor count applies both that company and READ_AND",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/consent.rs",
         item: "consents",
         reason: "contact_consent is PERMISSIONS NONE; the narrow consent action stays on the editor connection and applies READ_AND",
     },
     Exception {
-        file: "campaigns/src/sending.rs",
+        file: "campaigns/src/sending/consent.rs",
         item: "consent_on",
         reason: "contact_consent is PERMISSIONS NONE; the send decision stays on the editor connection and applies the recipient's company and READ_AND",
     },
@@ -356,6 +356,13 @@ const EXCEPTIONS: &[Exception] = &[
         file: "quality/src/checklists.rs",
         item: "run",
         reason: "the response joins app_user for who started, completed and ticked it, and that table grants a record session no reads. READ_IN and its binds keep the company wall on the editor connection",
+    },
+    Exception {
+        file: "invoice/src/invoices/drafts.rs",
+        item: "DRAFT_WRITTEN",
+        reason: "a draft's CREATE, shared by a draft written alone and the return invoice a \
+                 purchase return writes in its own transaction. Its company is bound by \
+                 draft_values, which takes it from write_company",
     },
     Exception {
         file: "invoice/src/collections.rs",
@@ -598,19 +605,13 @@ const FILTERED_FIRST: &[(&str, &[&str])] = &[
     ),
     (
         "service/src/jobs.rs",
-        &[
-            "update",
-            "reschedule",
-            "start",
-            "add",
-            "remove_line",
-            "completion_state",
-            "completion_write",
-            "complete",
-            "cancel",
-            "invoice",
-        ],
+        &["update", "reschedule", "start", "cancel", "invoice"],
     ),
+    (
+        "service/src/jobs/completion.rs",
+        &["completion_state", "completion_write", "complete"],
+    ),
+    ("service/src/jobs/lines.rs", &["add", "remove_line"]),
     ("workplace/src/cafeteria.rs", &["update"]),
     ("workplace/src/catering.rs", &["update", "delete"]),
     (

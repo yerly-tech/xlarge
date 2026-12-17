@@ -9,9 +9,18 @@ async fn the_blog_serves_a_published_post_its_feed_and_a_moderated_comment() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)
@@ -193,9 +202,18 @@ async fn the_forum_is_a_page_a_customer_can_post_on() {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
-    xlarge_platform::tenant::migrate(&db)
-        .await
-        .expect("the platform schema");
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await
+    .expect("the workspace");
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)

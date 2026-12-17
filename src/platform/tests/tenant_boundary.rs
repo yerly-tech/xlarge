@@ -47,7 +47,7 @@ fn product_sources() -> Vec<PathBuf> {
                 ) {
                     stack.push(path);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(".rs") && name != "tests.rs" {
                 out.push(path);
             }
         }
@@ -246,13 +246,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the day (spec 178)",
     ),
     (
-        "modules/campaigns/src/sending.rs",
+        "modules/campaigns/src/sending/consent.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
     ),
     (
-        "modules/campaigns/src/sending.rs",
+        "modules/campaigns/src/sending/consent.rs",
         "where_clause",
         "assembled a few lines above from a `Vec<&str>` of this function's \
          own literals (`address CONTAINS $query` and the two cursor \
@@ -353,6 +353,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`series::taking(...)` for an expense voucher's or a return form's number: \
          the key is one of two constants `series_of` picks by kind, and the period \
          is `series::period_at`'s, the year of the day (spec 026)",
+    ),
+    (
+        "modules/invoice/src/invoices/drafts.rs",
+        "DRAFT_WRITTEN",
+        "a `const &str` of this file: a draft's CREATE, every value read from the \
+         bound `$invoice_draft`, shared with the return to a supplier (spec 025)",
     ),
     (
         "modules/invoice/src/invoices/figures.rs",
@@ -628,9 +634,32 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/purchase/src/returns.rs",
+        "drafted",
+        "`published::return_to_supplier`'s statement, which is the invoice \
+         module's `return_written()`: this code's own words; every value is read \
+         from the bound `$invoice_draft` or a `LET` of this body (spec 025)",
+    ),
+    (
+        "modules/purchase/src/returns.rs",
+        "moves",
+        "`published::return_move`'s statement, which is stock's \
+         `actions::return_moves_statement()`: the literal statements of one move \
+         run per row of the bound `$moves`; every value is bound (spec 025)",
+    ),
+    (
+        "modules/purchase/src/returns.rs",
         "take",
         "`series::taking(...)` for a return to a supplier's number, taken first so \
          the stock move and the return invoice can name it (spec 025)",
+    ),
+    (
+        "modules/purchase/src/supplier_invoices.rs",
+        "revalued",
+        "`published::billed`'s statement, which is stock's `value_share::statement`: \
+         this code's own words around the platform's books statement; every value is \
+         read from a bound `$value_share…` parameter, the company wall's, or a `LET` of that text. Spliced \
+         in so a bill, what it tells the books and what it adds to the stock value \
+         are one transaction",
     ),
     (
         "modules/purchase/src/rfqs.rs",
@@ -723,20 +752,20 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code counts; every value the evidence answered is bound (spec 108)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "after",
         "one of two literals in this function: the cursor comparison, or an \
          empty string when there is no cursor. The cursor's time and id are \
          bound as `$after` and `$after_id`",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "take",
         "`series::taking(...)` for an opening's number: the key is the module's `SERIES` \
          constant and the period `series::period_now`'s (spec 119)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
@@ -818,7 +847,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         COMPANY_PREDICATE,
     ),
     (
-        "modules/service/src/jobs.rs",
+        "modules/service/src/jobs/completion.rs",
         "set",
         "`completion_write`'s private callers build only field assignments from \
          fixed words and numeric progress already read or computed here; record \
@@ -882,7 +911,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          module's `SERIES` constant and the period `series::period_now`'s (spec 017)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "books",
         "`books::statement()`: the platform's own `&'static str`, a fixed \
          CREATE of a `books.entry_due` outbox row whose every value is a bound \
@@ -890,7 +919,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "take",
         "`series::taking(...)` for a delivery note's number, as for a quote's: \
          the platform's SurrealQL in the write's own transaction, so a refused \
@@ -1044,7 +1073,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          every value it sets is bound (spec 033)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "field",
         "the display field a module declared in its `module.toml` \
          (`[[similar]] display`, or the literal `name`); `plain_ident` keeps \
@@ -1052,17 +1081,25 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          caller reaches the name (spec 148, part C)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "wall",
         "`company::wall` answers a fixed predicate over a path written in \
          `company.rs`, and `true` stands for a shared table; company ids and \
          the open flag are bound (spec 189)",
     ),
     (
-        "platform/src/agents/guard.rs",
+        "platform/src/agents/guard/names.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` from `db::READ_DEADLINE`, \
          which nothing outside the crate sets",
+    ),
+    (
+        "platform/src/approval.rs",
+        "WRITE_REQUESTS",
+        "a `const &str` of this file: a request's CREATE and its steps', one per \
+         row of the bound `$asks`; every value is read from that row. A const \
+         because `requests_in` hands the same words to a module's own \
+         transaction",
     ),
     (
         "platform/src/approval.rs",
@@ -1167,32 +1204,45 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          (spec 081); the workspace, the modules and the note are bound",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "body",
         "the re-application a restore runs: a constant around `Catalog::erase_one`, \
          which is built from the same checked declarations; each copy is bound as \
          `$copy` (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "day",
         "`day_of(..)`: a declared field's plain name, or that name inside \
          `time::format(…, '%Y-%m-%d')`; the cutoff day itself is bound (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "field",
         "a field the same declarations name, refused unless it is a plain word \
          the schema defines on that table (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
         "link",
         "a link field a `[[keeps]]` names, refused unless it is a plain word the \
          schema defines as a `record<…>` (spec 030)",
     ),
     (
-        "platform/src/erasure.rs",
+        "platform/src/erasure/sweep.rs",
+        "table",
+        "a table a module's `[[personal]]` or `[[keeps]]` names, read from the \
+         build's own manifests into the catalog, refused unless it is a plain \
+         word and a table that module's schema defines (spec 030)",
+    ),
+    (
+        "platform/src/erasure/work.rs",
+        "field",
+        "a field the same declarations name, refused unless it is a plain word \
+         the schema defines on that table (spec 030)",
+    ),
+    (
+        "platform/src/erasure/work.rs",
         "table",
         "a table a module's `[[personal]]` or `[[keeps]]` names, read from the \
          build's own manifests into the catalog, refused unless it is a plain \

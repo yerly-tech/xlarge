@@ -45,6 +45,7 @@ xlarge-module-invoice = { path = "../invoice" }
 xlarge-module-partners = { path = "../partners" }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 # Eight writers at once on one product (spec 079's write-skew test).
 futures = { workspace = true }
 # A product is counted in a unit, so the tests that make one need uom too — in

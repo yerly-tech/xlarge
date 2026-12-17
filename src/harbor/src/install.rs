@@ -282,7 +282,7 @@ fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
     const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
     // FILE_GENERIC_READ | FILE_GENERIC_WRITE. AddAccessAllowedAce does not
     // map GENERIC_READ, so these are the specific rights 0600 names.
-    const FILE_READ_WRITE: u32 = 0x1200_89 | 0x1201_16;
+    const FILE_READ_WRITE: u32 = 0x0012_0089 | 0x0012_0116;
 
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut std::ffi::c_void;

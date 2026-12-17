@@ -919,3 +919,208 @@ async fn a_listed_dealer_is_on_the_city_list_and_its_page_shows_the_tier() -> Re
     assert_eq!(left[0].name, "Pier Supply");
     Ok(())
 }
+
+/// A dealer's credit hold is released as soon as its sales order has an issued
+/// invoice, however many newer invoices for that dealer came after it.
+#[tokio::test]
+async fn a_dealers_hold_is_released_however_many_invoices_came_after() -> Result<()> {
+    let world = ready().await?;
+    xlarge_module_invoice::migrate(&world.handle).await?;
+    xlarge_module_invoice::extend(&world.handle).await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
+    let files = Store::in_memory();
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let owner = Ctx::open(&world.db, &files, "acme", &grant.token).await?;
+    let machine = Ctx::system(&world.db, &files, "acme").await?;
+
+    let dealer = cards::mark(
+        &owner,
+        NewDealer {
+            partner: world.partner.clone(),
+            tier: Some("gold".into()),
+            territory: Some("Ege".into()),
+            credit_limit: Some(d("1000.00")),
+            note: None,
+            listed: false,
+        },
+    )
+    .await?
+    .id;
+    cards::open(
+        &owner,
+        Opening {
+            product: "PAPER".into(),
+            price: d("100.00"),
+            vat: "KDV20".into(),
+            version: 0,
+        },
+    )
+    .await?;
+    let invitation = links::invite(&owner, &dealer, world.db.clock().now()).await?;
+    let claimed = links::claim(
+        &machine,
+        Claim {
+            secret: invitation.secret,
+            business_id: "biz-1".into(),
+            business_name: "Ege Kafe".into(),
+        },
+        world.db.clock().now(),
+    )
+    .await?;
+    let caller = links::caller(&world.handle, &claimed.secret)
+        .await?
+        .expect("a caller");
+    let dealer_ctx = machine.acting_for("dealer", &caller.link)?;
+
+    // 7 × 100 × 1.2 = 840.00 held under a 1,000.00 credit limit.
+    let held = orders::place(
+        &dealer_ctx,
+        &caller,
+        NewOrder {
+            lines: vec![OrderLine {
+                sku: "PAPER".into(),
+                qty: d("7"),
+            }],
+            note: None,
+            reference: None,
+        },
+    )
+    .await?;
+    let sales = xlarge_module_sales::orders::create(
+        &owner,
+        xlarge_module_sales::orders::NewOrder {
+            partner: dealer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    xlarge_module_sales::orders::add_line(
+        &owner,
+        xlarge_module_sales::model::NewLine {
+            id: sales.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("Filter paper".into()),
+            qty: d("7"),
+            unit: None,
+            unit_price: Some(d("100.00")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let sales = xlarge_module_sales::orders::get(&world.handle, &sales.row.id).await?;
+    xlarge_module_sales::orders::confirm(
+        &owner,
+        xlarge_module_sales::model::At {
+            id: sales.row.id.clone(),
+            version: sales.row.version,
+        },
+    )
+    .await?;
+    orders::made(&dealer_ctx, &caller, &held.id, &sales.row.id).await?;
+
+    // A draft invoice does not release the hold yet.
+    let draft = xlarge_module_invoice::invoices::from_order(&owner, &sales.row.id).await?;
+    orders::release(&owner, &dealer).await?;
+    let still_held = orders::one(&world.handle, &caller.link, &held.id)
+        .await?
+        .expect("the order stays");
+    assert_eq!(still_held.state, "held", "draft invoice leaves the hold");
+
+    // Issue the order's invoice, then write 205 newer issued invoices for the
+    // same dealer so the order's invoice falls past the 200-row portal list.
+    let issued = xlarge_module_invoice::invoices::issue(
+        &owner,
+        xlarge_module_invoice::model::Issuing {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    let mut query = String::new();
+    for n in 1..=205u32 {
+        let seq = 1000 + n;
+        query.push_str(&format!(
+            "CREATE type::record('invoice', 'later{n}') SET
+                 company = type::record('company', 'the'),
+                 number = 'EAR2026{seq:09}',
+                 profile = 'earsiv',
+                 state = 'issued',
+                 kind = 'sale',
+                 partner = type::record('partner', $partner),
+                 currency = 'TRY',
+                 base_currency = 'TRY',
+                 places = 2,
+                 written_on = '2026-10-13',
+                 issued_on = '2026-10-13',
+                 due_on = '2026-10-13',
+                 payment_days = 0,
+                 customer_name = 'Aegean Supply',
+                 customer_country = 'TR',
+                 customer_e_invoice = false,
+                 created_by = type::record('app_user', $user),
+                 created_at = d'2099-01-01T00:{:02}:{:02}Z';\n",
+            n / 60,
+            n % 60,
+        ));
+    }
+    world
+        .handle
+        .conn()
+        .query(query)
+        .bind(("partner", dealer.clone()))
+        .bind(("user", owner.principal().user.clone()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+
+    let recent =
+        xlarge_module_invoice::published::issued_for_customer(&world.handle, &dealer).await?;
+    assert!(
+        !recent.iter().any(|row| row.row.id == issued.row.id),
+        "the order's invoice is now past the 200-row portal window"
+    );
+
+    // Owed reads the open invoice alone (840.00), not the invoice plus the hold,
+    // and marks the dealer order released.
+    let (owed, currency) = orders::owed(&owner, &dealer).await?;
+    assert_eq!((owed, currency.as_str()), (d("840.00"), "TRY"));
+    let released = orders::one(&world.handle, &caller.link, &held.id)
+        .await?
+        .expect("the order stays");
+    assert_eq!(released.state, "released");
+
+    // Once that invoice is paid, the full credit limit is open again.
+    xlarge_module_invoice::published::record_payment(
+        &owner,
+        xlarge_module_invoice::published::NewPayment {
+            id: issued.row.id,
+            paid_on: "2026-10-13".into(),
+            amount: d("840.00"),
+            method: "transfer".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    let next = orders::place(
+        &dealer_ctx,
+        &caller,
+        NewOrder {
+            lines: vec![OrderLine {
+                sku: "PAPER".into(),
+                qty: d("7"),
+            }],
+            note: None,
+            reference: None,
+        },
+    )
+    .await?;
+    assert_eq!(next.amount, d("840.00"));
+    Ok(())
+}

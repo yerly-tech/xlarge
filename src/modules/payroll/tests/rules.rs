@@ -593,6 +593,65 @@ async fn closed_the_books_hold_its_four_lines_once_and_the_run_stays() -> Result
     Ok(())
 }
 
+/// A company session reads a run and never writes one: closed there, a run
+/// would be closed for good with nothing told to the books. It stays as the
+/// actions left it, and closing it through them posts its four lines once.
+#[tokio::test]
+async fn a_company_session_reads_a_run_and_never_writes_one() -> Result<()> {
+    let world = world().await?;
+    the_year(&world.owner, &[]).await?;
+    accept_the_year(&world.owner).await?;
+    a_card(&world.owner, &world.ayse, "2025-06-01", "30000").await?;
+    let run = worked(&world.owner, &a_run(&world.owner, "2026-01").await?).await?;
+    let reviewed = runs::review(&world.owner, at_version(&run)).await?;
+
+    let session = world.owner.handle().company_read();
+    // The session is the person's own, not the editor connection, and the run
+    // is one it may read.
+    let mut seen = session
+        .conn()
+        .query("RETURN $auth.id != NONE; SELECT VALUE state FROM type::record('payroll_run', $id);")
+        .bind(("id", run.row.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let signed_in: Option<bool> = seen.take(0).map_err(AppError::from)?;
+    assert_eq!(signed_in, Some(true), "a person's company session");
+    let state: Option<String> = seen.take(1).map_err(AppError::from)?;
+    assert_eq!(state.as_deref(), Some("reviewed"));
+
+    // Whether a refused write answers an error or no row is the database's to
+    // say; what is stored is what this test is about.
+    for write in [
+        "UPDATE type::record('payroll_run', $id) SET state = 'closed',
+             closed_on = '2026-01-31', version = version + 1",
+        "CREATE payroll_run:typed SET month = '2026-02',
+             company = type::record('company', 'the'),
+             created_by = type::record('app_user', $me)",
+        "DELETE type::record('payroll_run', $id)",
+    ] {
+        session
+            .conn()
+            .query(write)
+            .bind(("id", run.row.id.clone()))
+            .bind(("me", world.owner.actor().to_string()))
+            .await
+            .ok();
+    }
+    let kept = runs::list(&world.owner).await?;
+    assert_eq!(kept.len(), 1, "no run made or deleted: {kept:?}");
+    assert_eq!(kept[0].row.id, run.row.id);
+    assert_eq!(kept[0].row.state, "reviewed");
+    assert_eq!(kept[0].row.version, reviewed.row.version);
+
+    let closed = runs::close(&world.owner, at_version(&reviewed)).await?;
+    assert_eq!(closed.row.state, "closed");
+    let document = format!("payroll_run:{}", run.row.id);
+    assert_eq!(the_journal(&world, &document).await?.len(), 4);
+    // Told again, it is kept once.
+    assert_eq!(the_journal(&world, &document).await?.len(), 4);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_cancelled_run_gives_its_month_back_and_counts_for_nothing() -> Result<()> {
     let world = world().await?;

@@ -164,7 +164,20 @@ pub async fn list(ctx: &Ctx, surface: &str) -> Result<serde_json::Value> {
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
-    Ok(serde_json::json!({ "filters": rows }))
+    let me = ctx.principal().user.as_str();
+    let filters: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|row| {
+            let mine = row.user == me;
+            let mut value =
+                serde_json::to_value(row).map_err(|_| AppError::internal("action.bad_output"))?;
+            if let Some(object) = value.as_object_mut() {
+                object.insert("mine".into(), serde_json::Value::Bool(mine));
+            }
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(serde_json::json!({ "filters": filters }))
 }
 
 pub async fn save(ctx: &Ctx, asked: Saving) -> Result<Saved> {
