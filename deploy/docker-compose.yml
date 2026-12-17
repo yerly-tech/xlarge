@@ -27,7 +27,12 @@ services:
       - 0.0.0.0:8000
       - --import-file
       - /run/secrets/namespace.surql
-      - surrealkv:///home/nonroot/xlarge.db
+      # SurrealDB 4's own store. SurrealDB 3.3.5 kept `xlarge.db` in the same
+      # volume; 4.1 refuses that store, and this file never points 4.1 at it.
+      # An existing 3.x install moves by export and import, and its old store
+      # stays as it was for the rollback (deploy/README.md, "Upgrading from
+      # SurrealDB 3.3.5").
+      - surrealkv:///home/nonroot/xlarge-v4.db
     # The first root user, from the environment rather than the command line:
     # a command line is in the machine process list for every user to read.
     # Read only when the volume is empty, and inert after that (SurrealDB

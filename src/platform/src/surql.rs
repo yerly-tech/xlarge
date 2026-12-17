@@ -119,6 +119,53 @@ pub fn statements(text: &str) -> Vec<String> {
     result
 }
 
+/// A takeout's rows without the events it defines: what an import replays.
+///
+/// An event is code, not data. The replay runs under `OPTION IMPORT`, which
+/// fires none, and a restore removes every event the takeout carried right
+/// after it and defines this build's own. Replayed, an event an older
+/// SurrealDB wrote can be refused by this one, and the whole restore with it:
+/// a takeout of the last build on SurrealDB 3.3.5 sets `$before` in an event,
+/// a protected variable in 4.1. Every other statement, comment and line is
+/// kept as it was.
+pub fn without_events(text: &str) -> String {
+    let code: Vec<char> = code_only(text).chars().collect();
+    let original: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    let mut take = |from: usize, to: usize| {
+        let head: String = code[from..to].iter().collect();
+        let first_two = words(&head).into_iter().take(2).collect::<Vec<_>>();
+        // The comments and line breaks before the statement stay, an export's
+        // banners among them; the statement itself goes.
+        let to = if first_two == ["DEFINE", "EVENT"] {
+            code[from..to]
+                .iter()
+                .position(|c| !c.is_whitespace())
+                .map_or(to, |at| from + at)
+        } else {
+            to
+        };
+        kept.extend(original[from..to].iter());
+    };
+    let mut depth: i64 = 0;
+    let mut start = 0;
+    for (at, c) in code.iter().enumerate() {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ';' if depth <= 0 => {
+                take(start, at + 1);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < original.len() {
+        take(start, original.len());
+    }
+    kept
+}
+
 /// The words of a piece of code, upper-cased, with everything that is not a
 /// letter, a digit or an underscore as a separator.
 fn words(code: &str) -> Vec<String> {
@@ -1548,5 +1595,31 @@ mod tests {
         assert_eq!(pieces.len(), 2, "{pieces:?}");
         assert!(pieces[0].starts_with("DEFINE EVENT"));
         assert!(pieces[1].starts_with("INSERT"));
+    }
+
+    #[test]
+    fn a_replay_leaves_out_the_events_and_keeps_everything_else() {
+        let dump = "OPTION IMPORT;\n\
+            DEFINE TABLE entry SCHEMAFULL;\n\
+            DEFINE FIELD day ON entry TYPE string;\n\
+            DEFINE EVENT kept_whole ON entry WHEN $event = 'UPDATE' THEN { \
+                LET $before = 1; THROW 'a; DEFINE EVENT in a string'; };\n\
+            -- TABLE DATA: entry; DEFINE EVENT in a comment\n\
+            define event lower ON entry THEN { RETURN [1, 2]; };\n\
+            INSERT [{ id: entry:a, day: 'DEFINE EVENT; not a statement' }];";
+        let replayed = without_events(dump);
+        assert!(!replayed.contains("kept_whole"), "{replayed}");
+        assert!(!replayed.contains("define event lower"), "{replayed}");
+        assert!(!replayed.contains("LET $before"), "{replayed}");
+        for kept in [
+            "OPTION IMPORT;",
+            "DEFINE TABLE entry SCHEMAFULL;",
+            "DEFINE FIELD day ON entry TYPE string;",
+            "-- TABLE DATA: entry; DEFINE EVENT in a comment",
+            "INSERT [{ id: entry:a, day: 'DEFINE EVENT; not a statement' }];",
+        ] {
+            assert!(replayed.contains(kept), "{kept} is gone: {replayed}");
+        }
+        assert_eq!(statements(&replayed).len(), 4, "{replayed}");
     }
 }

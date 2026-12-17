@@ -15,6 +15,7 @@ fn manifest(version: &str, digests: [char; 3]) -> ReleaseManifest {
         digest: format!("sha256:{}", digest.to_string().repeat(64)),
     };
     ReleaseManifest {
+        database_version: None,
         version: version.to_string(),
         images: Images {
             database: image("surrealdb/surrealdb", digests[0]),
@@ -434,6 +435,178 @@ fn an_update_stopped_after_the_swap_is_rolled_back_by_the_next_run() {
     .expect("json");
     assert_eq!(journal["open"], false);
     assert_eq!(journal["kind"], "native");
+}
+
+/// A native install whose programs run SurrealDB 3.3.5, its store holding a
+/// file of its own, and an update to programs that run 4.1.
+fn on_3x(name: &str) -> Held {
+    let mut world = held(name, b"server-1");
+    let old_surreal = b"surreal-3-bytes";
+    world.pins[0] = pin("database", "surreal", "3.3.5", old_surreal);
+    world
+        .fetch
+        .insert(world.pins[0].artifact(), old_surreal.to_vec());
+    native(&world)
+        .perform("install", &world.env)
+        .expect("install");
+    std::fs::write(
+        world.places.data.join("database").join("3x-store"),
+        b"3.3.5 rows\n",
+    )
+    .expect("the 3.x store");
+    *world.host.database.borrow_mut() = b"kept\n".to_vec();
+    world.system.clock += Duration::from_secs(60);
+    world
+}
+
+fn imports(world: &Held) -> usize {
+    world
+        .host
+        .commands()
+        .iter()
+        .filter(|(_, args)| args.iter().any(|arg| arg == "import"))
+        .count()
+}
+
+/// Spec: an existing 3.x store reaches SurrealDB 4.1 one way. The old server
+/// backs it up on 3.3.5, the store is set aside whole, 4.1 starts on an empty
+/// one, and the backup is imported into it.
+#[test]
+fn a_move_to_surrealdb_4_sets_the_3x_store_aside_and_imports_the_backup() {
+    let world = on_3x("move");
+    let updated = native(&world)
+        .perform("update", &world.env)
+        .expect("update");
+    assert_eq!(updated["rolled_back"], false, "{updated}");
+    let data = &world.places.data;
+    assert!(
+        !data.join("database").join("3x-store").exists(),
+        "4.1 runs on a store of its own"
+    );
+    assert_eq!(
+        std::fs::read(data.join("database-0.1.0").join("3x-store")).expect("kept"),
+        b"3.3.5 rows\n",
+        "the 3.x store is kept as it was"
+    );
+    assert_eq!(world.host.database.borrow().as_slice(), b"kept\n");
+    let commands = world.host.commands();
+    let export = commands
+        .iter()
+        .position(|(_, args)| args.iter().any(|arg| arg == "export"))
+        .expect("the backup");
+    let import = commands
+        .iter()
+        .position(|(_, args)| args.iter().any(|arg| arg == "import"))
+        .expect("the import");
+    assert!(export < import, "the backup is taken first");
+    assert_eq!(imports(&world), 1);
+    let history =
+        std::fs::read_to_string(world.places.install.join(HISTORY_FILE)).expect("history");
+    assert!(history.contains("\"moved_store\": true"), "{history}");
+}
+
+/// A move whose import fails starts 3.3.5 again on its own store, untouched:
+/// nothing is restored over it. What 4.1 wrote is kept beside it.
+#[test]
+fn a_failed_move_starts_3x_again_on_its_untouched_store() {
+    let world = on_3x("move-fails");
+    world.host.failing_imports.set(1);
+    let updated = native(&world)
+        .perform("update", &world.env)
+        .expect("update");
+    assert_eq!(updated["rolled_back"], true, "{updated}");
+    assert!(
+        updated["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("SurrealDB 4.1.0")),
+        "{updated}"
+    );
+    let data = &world.places.data;
+    assert_eq!(
+        std::fs::read(data.join("database").join("3x-store")).expect("back"),
+        b"3.3.5 rows\n",
+        "3.3.5 runs on its store as it was"
+    );
+    assert!(!data.join("database-0.1.0").exists());
+    let left = std::fs::read_dir(data)
+        .expect("data")
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("database-0.2.0-")
+        });
+    assert!(left, "what 4.1 wrote is kept beside it");
+    assert_eq!(imports(&world), 1, "nothing restored over the 3.x store");
+    assert_eq!(
+        std::fs::read_to_string(world.places.install.join("current"))
+            .expect("current")
+            .trim(),
+        "0.1.0"
+    );
+    let surreal = world.places.install.join("bin").join("surreal");
+    assert_eq!(std::fs::read(surreal).expect("surreal"), b"surreal-3-bytes");
+    assert!(!data.join("files").join("maintenance").exists());
+}
+
+/// A move killed after the store was set aside is rolled back by the next run
+/// onto the 3.x store.
+#[test]
+fn a_move_killed_after_the_store_was_set_aside_is_rolled_back_onto_it() {
+    let world = on_3x("move-killed");
+    set_halt(Some("set_aside"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    let updated = native(&world)
+        .perform("update", &world.env)
+        .expect("resume");
+    assert_eq!(updated["rolled_back"], true);
+    assert_eq!(
+        std::fs::read(world.places.data.join("database").join("3x-store")).expect("back"),
+        b"3.3.5 rows\n"
+    );
+    assert_eq!(imports(&world), 0);
+}
+
+/// `xlarge rollback` after a move puts the 3.x store back and restores the
+/// pre-move backup on 3.3.5, the rollback the deployment guide gives.
+#[test]
+fn a_rollback_by_hand_after_a_move_restores_the_backup_on_3x() {
+    let mut world = on_3x("move-back");
+    native(&world)
+        .perform("update", &world.env)
+        .expect("update");
+    *world.host.database.borrow_mut() = b"written on 4.1\n".to_vec();
+    world.system.clock += Duration::from_secs(60);
+    let plan = native(&world)
+        .perform(
+            "rollback",
+            &Env {
+                yes: false,
+                ..world.env.clone()
+            },
+        )
+        .expect("plan");
+    assert!(plan.to_string().contains("set aside"), "{plan}");
+    world.env.yes = true;
+    let rolled = native(&world)
+        .perform("rollback", &world.env)
+        .expect("rollback");
+    assert_eq!(rolled["rolled_back"], true, "{rolled}");
+    let data = &world.places.data;
+    assert_eq!(
+        std::fs::read(data.join("database").join("3x-store")).expect("back"),
+        b"3.3.5 rows\n"
+    );
+    assert_eq!(world.host.database.borrow().as_slice(), b"kept\n");
+    assert_eq!(
+        std::fs::read(world.places.install.join("bin").join("surreal")).expect("surreal"),
+        b"surreal-3-bytes"
+    );
 }
 
 #[test]

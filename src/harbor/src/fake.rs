@@ -205,6 +205,14 @@ pub struct FakeDocker {
     /// The server's database and files, when a test cares what a rollback puts
     /// back. `None` keeps the placeholder copies the other tests read.
     pub workspace: RefCell<Option<WorkspaceBytes>>,
+    /// The store the database opened at the last start, as compose.yml names
+    /// it. `None` until a test says which store the stack runs on; then a
+    /// start on another store sets `workspace`'s database aside under this
+    /// name and opens the other one, empty the first time.
+    pub store: RefCell<Option<String>>,
+    /// The databases of the stores the stack is not running on, by name, and
+    /// whether their workspace is deleted.
+    pub stores: RefCell<BTreeMap<String, (Vec<u8>, bool)>>,
 }
 
 /// The bytes a fake server is holding: the export, and the data folder.
@@ -307,11 +315,46 @@ impl Default for FakeDocker {
             stops: Cell::new(0),
             refuse: None,
             workspace: RefCell::new(None),
+            store: RefCell::new(None),
+            stores: RefCell::new(BTreeMap::new()),
         }
     }
 }
 
 impl FakeDocker {
+    /// Open the store compose.yml names, setting the one open before aside.
+    fn open_store(&self, dir: &Path) {
+        let Ok(compose) = std::fs::read_to_string(dir.join("compose.yml")) else {
+            return;
+        };
+        let Some(named) = compose
+            .split_whitespace()
+            .find(|word| word.starts_with("surrealkv://"))
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let mut store = self.store.borrow_mut();
+        let Some(open) = store.clone() else {
+            return;
+        };
+        if open == named {
+            return;
+        }
+        if let Some(workspace) = self.workspace.borrow_mut().as_mut() {
+            let mut stores = self.stores.borrow_mut();
+            stores.insert(
+                open,
+                (std::mem::take(&mut workspace.database), workspace.deleted),
+            );
+            // A store never opened has no workspace in it at all.
+            let (database, deleted) = stores.remove(&named).unwrap_or((Vec::new(), true));
+            workspace.database = database;
+            workspace.deleted = deleted;
+        }
+        *store = Some(named);
+    }
+
     /// A Docker that refuses whatever `refuse` says, for one step.
     fn refusing(&self) -> Result<(), String> {
         match &self.refuse {
@@ -333,9 +376,10 @@ impl Docker for FakeDocker {
         self.containers.clone()
     }
 
-    fn compose_up(&self, _dir: &Path) -> Result<(), String> {
+    fn compose_up(&self, dir: &Path) -> Result<(), String> {
         self.up.set(true);
         self.ups.set(self.ups.get() + 1);
+        self.open_store(dir);
         // A release that does not come up healthy is one that rewrote the
         // data before it failed. The rollback has to put the old bytes back.
         if self.ups.get() <= self.unhealthy_ups
