@@ -95,7 +95,7 @@ it is published.
 
 ### Changed
 
-- The server and Rust client use SurrealDB 4.1.0. A store written by 3.3.5
+- The server and Rust client use SurrealDB 4.1.1. A store written by 3.3.5
   moves by a takeout on 3.3.5 imported into a new 4.1 store, never by the
   engine's one-way conversion: harbor's update does it and rolls back onto the
   untouched 3.3.5 store if the import fails, and `deploy/README.md` gives the
@@ -125,7 +125,7 @@ it is published.
   drawer. It is used from the keyboard with the arrow keys and Escape (spec
   213, phase 1 lane B).
 
-- The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.0
+- The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.1
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
 ### Removed
