@@ -15,7 +15,7 @@
 .xl-board {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1.25rem 1rem;
+  gap: calc(5 * var(--safir-space)) calc(4 * var(--safir-space));
   align-items: start;
 }
 
@@ -34,6 +34,12 @@
 }
 
 @media (min-width: 1024px) {
+  /* A chart can use space beside the first figures even when full-width
+     groups follow them. Keep forms and lists in their normal reading order. */
+  .xl-board:has(> .xl-span > .contents > figure.xl-chart) {
+    grid-auto-flow: dense;
+  }
+
   .xl-board > .xl-span {
     grid-column: span var(--xl-span-wide, 12) / span var(--xl-span-wide, 12);
   }
@@ -44,7 +50,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: calc(2 * var(--safir-space));
 }
 
 /* ── A group: a card's title over its tiles, on the page, not on a card ── */
@@ -52,14 +58,14 @@
 .xl-group {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: calc(3 * var(--safir-space));
 }
 
 .xl-group-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
+  gap: calc(2 * var(--safir-space)) calc(3 * var(--safir-space));
 }
 
 .xl-group-title {
@@ -78,15 +84,15 @@
 .xl-tile {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: calc(2 * var(--safir-space));
   min-width: 0;
-  padding: 1rem 1.25rem;
+  padding: calc(4 * var(--safir-space)) calc(5 * var(--safir-space));
 }
 
 .xl-tile-head {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: calc(3 * var(--safir-space));
   min-width: 0;
 }
 

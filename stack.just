@@ -428,7 +428,7 @@ _stack-advice:
     echo "          debug = \"line-tables-only\""
     echo "        Want the full map? Write debug = true there, and this stops asking."
 
-# Run the product for real: two-servers, boots-at-once, help-at-boot, table, crowd, connector, bell, listeners, restore, big-takeout, served-client, never-negative, four-eyes, thirty-first-day, confined, equipment, books, single-sign-on, outbox, report-recipients, talk, supplier-invoice, door-burst, modules, sign-up, takeout, group, dealers, pos, or all (docker and self-host need Docker and build from source: by hand, before a release; upgrade opens a store the previous SurrealDB wrote, by name when the pin moves; row-lookups times lists and a boot as tables grow, spec 138; index-boot rebuilds only the indexes that need it, spec 139; many-tenants-memory samples RSS as workspaces grow, spec 151; fifty-workspaces is the spec 145 F4 day on fifty)
+# Run the product for real: two-servers, boots-at-once, help-at-boot, table, crowd, connector, bell, listeners, restore, big-takeout, served-client, never-negative, four-eyes, thirty-first-day, confined, equipment, books, single-sign-on, outbox, report-recipients, talk, supplier-invoice, door-burst, modules, sign-up, takeout, group, dealers, pos, or all (docker and self-host need Docker and build from source: by hand, before a release; upgrade opens a store the previous SurrealDB wrote, by name when the pin moves; row-lookups times lists and a boot as tables grow, spec 138; index-boot rebuilds only the indexes that need it, spec 139; many-tenants-memory samples RSS as workspaces grow, spec 151; fifty-workspaces is the spec 145 F4 day on fifty; rollback builds the previous build and this one and starts the previous on the database this one brought forward, PREVIOUS=<commit or tag> to choose it)
 [group('rust')]
 rehearse name="all":
     #!/usr/bin/env bash
@@ -446,7 +446,9 @@ rehearse name="all":
     # lists as the tables they look in grow tenfold, and a boot over a hundred
     # thousand entries (spec 138); index-boot boots that workspace seven ways
     # to show a boot rebuilds only the indexes that need it (spec 139);
-    # many-tenants-memory samples RSS as workspaces grow (spec 151). All
+    # many-tenants-memory samples RSS as workspaces grow (spec 151); rollback
+    # builds the product twice and starts the older build on the newer's
+    # database (blue-green, phase 1). All
     # take minutes. Ask for them by name, and
     # before a release.
     # The server pinned in docs/upstream.toml, not the `surreal` on the PATH

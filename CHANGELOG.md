@@ -13,6 +13,7 @@ it is published.
 
 ### Added
 
+- `just rehearse rollback` rehearses going back one build. It builds the previous build and this one, starts this one on a throwaway database with two workspaces in use, and then starts the previous build on the same database. It checks that the older build boots and serves each workspace's own main screens, that every row, schema version and guard (events, `ASSERT`s, unique indexes, functions) the newer build left is still there, that no row changed or was added beyond what a server writes by running (a sign-in, its jobs, the door's counters), and that the newer build starts again afterwards with exactly the definitions and schema versions it first left. A server error on the newer build's own screens fails it too. `PREVIOUS=<commit or tag>` picks the build to go back to. The first measurements and findings are in `docs/measurements/rollback-2026-12-16-linux.md`.
 - The general demo opens on a working day: 25 customers and 10 suppliers, 36 products with prices, three months of sales and purchase invoices with payments, stock with two products running low, five offers in different states, a week of appointments, two approvals waiting for the owner and three activities due today, all written through the product's own actions. The demo also opens with accounting, CRM and appointments; a business that signs up as general is given the same modules as before. The workspace is named in the visitor's language.
 - A public site can open a private demo directly through `/start`, with a chosen kind, sample language and extra apps or modules. The demo server prepares up to four workspaces in advance. Each visitor gets the full ten minutes from handoff, or an hour with the e-mail code.
 - A form can take its boxes from a read. `boxes = "/<read key>"` names what the screen read, one `{ name, label, input, example, checks }` per box; the client draws a `Field` for each and sends what it holds under the row `name`, so a formula names its typed inputs at run time instead of the surface writing one field for every input it might need. The catalog refuses a path no read of that screen fills.
@@ -129,7 +130,12 @@ it is published.
 
 ### Fixed
 
+- An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).
+- The expiring-batch bell now follows each product's Alert days, just like the On hand list. It uses thirty days when no value is set.
+- A workspace upgraded from an older build keeps one on-hand row per shelf. That build kept a shelf's row under its product, batch and place; this one names the variant too, so the old row stayed beside the one the next move wrote, and the stock levels counted the shelf twice (a receipt of 5 onto 10 read 25). Coming up to date now folds every row whose id its keys do not name into the row they do name, once, at the ledger's own sum for that product, variant, batch, place and owner. The derived-row guard lets that delete through only during the upgrade and only for such a row; no caller can delete one (stock schema 48).
+- A checkout on Windows with `core.autocrlf` (Git for Windows' default) no longer turns text files to CRLF: a `.gitattributes` keeps them LF. The help articles' `+++` front matter is read byte for byte, and three help-article tests failed on such a checkout; they pass on one made with the attributes in place. Files already in the repository are LF, so nothing changes for a Linux or macOS checkout.
 - An assistant's question was sometimes held back for no reason: the request's own byte count or session code happened to hold the same characters as a record. Those two headers now pass only when they hold exactly what the product wrote there; anything else under their names is checked as before.
+- A VAT refusal on a sales quote, order, template or published quote line marks the `vatCode` field, the VAT box on the form, instead of `vat` (#42).
 - A series declaration that lost a write race no longer answers `db.conflict`: `series::ensure` now runs its create through the guarded transaction, and quality takes the series turn before numbering a nonconformity, incident or complaint, so eight simultaneous deliveries of one laboratory result open one nonconformity without a conflict error.
 - The money on a stock move carries its quantity's sign. A receipt with a negative value, or goods sent back to a supplier with a positive one, was accepted and left the shelf at an average nobody paid, below zero at worst. Both are now refused on the value's field (`stock.value_against_the_quantity`); a receipt of zero and a return of a negative value go through as before. Moves already written stay as they are. A workspace whose stock already stands at a negative average can still receive a transfer in transit: the goods arrive at the average of that moment instead of carrying a negative cost. The help page says the rule in Turkish, English and German (stock schema 47).
 - Closing a stocktake asks for each difference once. The requests were raised one by one and the stocktake closed after them, so two people closing it at once each raised the same difference, and approving both put it on the shelf twice; a close and a cancel at once left requests for a cancelled stocktake. The close, its requests and the lines that name them are now one transaction: the second person is told the stocktake is closed and has asked for nothing, and a line counted again while the stocktake closes is refused as changed (`stock.stale`) instead of asking for the count it replaced. For modules, `approval::requests_in` in `xlarge-platform` checks requests as `ask_in` does and hands back the statement that writes them, to run in the module's own transaction; `ask` and `ask_in` are called as before.
@@ -283,6 +289,26 @@ it is published.
   otherwise a new customer is opened. A ticket from a letter whose topmost
   `Authentication-Results` does not show SPF, DKIM and DMARC all passing is
   marked `senderUnproved` (helpdesk schema 4), and its screen says so.
+- A letter a mailbox reader stopped on before identity schema 104 is no
+  longer lost. That schema took every row from before it for done, so a
+  letter whose reader stopped before its record was written was skipped for
+  ever. Its row cannot say whether the reader stopped before the record or
+  after it (a record from before 104 does not name its letter), so identity
+  schema 105 lands neither on its own: such a letter (a lead, ticket, channel
+  or opening letter done with nothing landed) waits for the owner. The new
+  `mail.waiting` lists every letter not landed yet, oldest first, with why it
+  waits; `mail.decide_waiting` lands one at the next read or leaves it
+  unlanded. A read looks only at the newest 2,000 messages of the mailbox, so
+  a letter older than those is not landed by a read even when the owner says
+  to land it; `mail.waiting` names it by its `Message-ID` so it can be found.
+  A webhook letter is not delivered again.
+- A letter waiting to be landed again is never landed where its address
+  happens to point now. A letter whose address lands somewhere else than
+  when it was first read (another target, channel or opening) waits for the
+  owner (`mail.waiting`) instead, and so does one whose address was removed:
+  it used to stay waiting and be fetched again at every read, taking the
+  read's limits. A held letter is not fetched until the owner decides; once
+  the owner says to land it, it lands where its address lands now.
 - Incoming mail writes nothing in an app the workspace switched off, never
   had, or left read-only. A letter to an alias of such an app used to open a
   lead, a ticket (and its sender's partner) or an applicant there. Now the

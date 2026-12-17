@@ -4,6 +4,142 @@
 use crate::walk_helpers::*;
 
 #[tokio::test]
+async fn a_draft_invoices_history_says_what_changed() -> xlarge_platform::error::Result<()> {
+    use serde_json::json;
+    use xlarge_platform::{audit, context::Ctx};
+
+    let server = ready().await;
+    let owner = server.owner().await;
+    let ctx = Ctx::open(&server.db, &server.files, server.tenant.as_str(), &owner).await?;
+    let registry = crate::modules::registry()?;
+    let call = |action: &'static str, input| registry.call(&ctx, action, input);
+    let customer = call(
+        "partners.create",
+        json!({ "name": "Acme", "kind": "customer", "taxNumber": "1234567890",
+                "city": "Ankara", "address": "Gul Sokak 3" }),
+    )
+    .await?;
+    let draft = call(
+        "invoice.create",
+        json!({ "partner": customer["id"], "note": "First", "paymentDays": 7 }),
+    )
+    .await?;
+    let id = &draft["id"];
+    let edit =
+        json!({ "id": id, "version": draft["version"], "note": "Revised", "paymentDays": 14 });
+    call("invoice.update", edit.clone()).await?;
+    let stale = call("invoice.update", edit).await.unwrap_err();
+    assert_eq!(stale.code, "invoice.stale");
+
+    call(
+        "invoice.add_line",
+        json!({ "id": id, "description": "Analysis", "qty": "1",
+                "unitPrice": "100", "vatCode": "KDV20" }),
+    )
+    .await?;
+    let now = call("invoice.invoice", json!({ "id": id })).await?;
+    let issued = call(
+        "invoice.issue",
+        json!({ "id": id, "version": now["version"] }),
+    )
+    .await?;
+    let frozen = call(
+        "invoice.update",
+        json!({ "id": id, "version": issued["version"], "note": "Too late" }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(frozen.code, "invoice.frozen");
+
+    let entries = audit::all(ctx.handle()).await?;
+    let mut updates = entries
+        .iter()
+        .filter(|entry| entry.action == "invoice.update");
+    let entry = updates.next().expect("the draft edit");
+    assert!(updates.next().is_none(), "refused edits leave no entry");
+    let before = entry.before.as_ref().expect("the draft before the edit");
+    assert_eq!(before["note"], "First");
+    assert_eq!(before["paymentDays"], 7);
+    assert_eq!(before["dueOn"], draft["dueOn"]);
+    assert_eq!(
+        audit::changed(Some(before), entry.after.as_ref()),
+        ["dueOn", "note", "paymentDays", "version"]
+    );
+
+    let history = call("audit.history", json!({ "kind": "invoice", "id": id })).await?;
+    let update = history["rows"]
+        .as_array()
+        .expect("history rows")
+        .iter()
+        .find(|row| row["action"] == "invoice.update")
+        .expect("the edit in the invoice's history");
+    assert_eq!(
+        update["changed"],
+        json!([
+            "invoice.field.due_on",
+            "invoice.field.note",
+            "invoice.field.payment_days"
+        ])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_drafts_autopost_history_names_its_fields() -> xlarge_platform::error::Result<()> {
+    use serde_json::json;
+    use xlarge_platform::context::Ctx;
+
+    let server = ready().await;
+    let owner = server.owner().await;
+    let ctx = Ctx::open(&server.db, &server.files, server.tenant.as_str(), &owner).await?;
+    let registry = crate::modules::registry()?;
+    let call = |action: &'static str, input| registry.call(&ctx, action, input);
+    let customer = call(
+        "partners.create",
+        json!({ "name": "Acme", "kind": "customer", "taxNumber": "1234567890",
+                "city": "Ankara", "address": "Gul Sokak 3" }),
+    )
+    .await?;
+    let draft = call(
+        "invoice.create",
+        json!({ "partner": customer["id"], "note": "First", "paymentDays": 7 }),
+    )
+    .await?;
+    let id = &draft["id"];
+    call(
+        "invoice.set_autopost",
+        json!({ "id": id, "version": draft["version"], "autoPost": "at_date",
+                "postOn": "2027-02-01" }),
+    )
+    .await?;
+
+    let history = call("audit.history", json!({ "kind": "invoice", "id": id })).await?;
+    let autopost = history["rows"]
+        .as_array()
+        .expect("history rows")
+        .iter()
+        .find(|row| row["action"] == "invoice.set_autopost")
+        .expect("the autopost change in the invoice's history");
+    assert_eq!(
+        autopost["changed"],
+        json!(["invoice.field.auto_post", "invoice.field.post_on"])
+    );
+    for language in ["tr", "en", "de"] {
+        let words = crate::modules::dictionary(language)?;
+        for field in ["invoice.field.auto_post", "invoice.field.post_on"] {
+            assert!(
+                words
+                    .get(field)
+                    .and_then(serde_json::Value::as_str)
+                    .is_some(),
+                "{language} has no word for {field}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_write_that_arrives_over_http_is_in_the_chain() {
     let server = ready().await;
     let token = server.owner().await;

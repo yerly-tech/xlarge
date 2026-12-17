@@ -98,110 +98,113 @@ async fn ask_with(fixture: &Fixture, token: &str, action: &str, context: Value) 
 #[tokio::test]
 async fn the_owner_pays_a_month_by_card_against_the_fake() {
     let fake = Fake::new("api-key", "secret").expect("fake");
-    pay::serve(fake.keys(), false, fake.egress());
-    let server = ready().await;
-    plant(&server).await;
-    let owner = server.owner().await;
-    let (status, shown) = ask(&server, &owner, "workspace.subscription").await;
-    assert_eq!(status, 200, "{shown}");
-    assert_eq!(shown["mayPay"], true, "{shown}");
+    pay::with_serve(fake.keys(), false, fake.egress(), async {
+        let server = ready().await;
+        plant(&server).await;
+        let owner = server.owner().await;
+        let (status, shown) = ask(&server, &owner, "workspace.subscription").await;
+        assert_eq!(status, 200, "{shown}");
+        assert_eq!(shown["mayPay"], true, "{shown}");
 
-    let (status, away) = ask_with(&server, &owner, "workspace.buy", agreed()).await;
-    assert_eq!(status, 200, "{away}");
-    assert_eq!(away["away"], true, "{away}");
-    let link = away["secretLink"].as_str().expect("a page");
-    assert!(link.starts_with("https://"), "{link}");
-    let token = link.rsplit('/').next().expect("a token");
+        let (status, away) = ask_with(&server, &owner, "workspace.buy", agreed()).await;
+        assert_eq!(status, 200, "{away}");
+        assert_eq!(away["away"], true, "{away}");
+        let link = away["secretLink"].as_str().expect("a page");
+        assert!(link.starts_with("https://"), "{link}");
+        let token = link.rsplit('/').next().expect("a token");
 
-    let manager = server.joins(Role::Manager).await;
-    let (status, refused) = ask(&server, &manager, "workspace.buy").await;
-    assert_eq!(status, 403, "{refused}");
-    assert_eq!(refused["code"], "action.not_allowed");
+        let manager = server.joins(Role::Manager).await;
+        let (status, refused) = ask(&server, &manager, "workspace.buy").await;
+        assert_eq!(status, 403, "{refused}");
+        assert_eq!(refused["code"], "action.not_allowed");
 
-    let before = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
-        .await
-        .expect("read")
-        .expect("billing");
-    assert_eq!(before.paid_until.as_deref(), Some("2026-06-01"));
+        let before = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
+            .await
+            .expect("read")
+            .expect("billing");
+        assert_eq!(before.paid_until.as_deref(), Some("2026-06-01"));
 
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/pay/iyzico/callback")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(axum::body::Body::from(format!("token={token}")))
-        .expect("a request");
-    let response = server.router().oneshot(request).await.expect("a response");
-    assert_eq!(response.status().as_u16(), 303, "callback");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/pay/iyzico/callback")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from(format!("token={token}")))
+            .expect("a request");
+        let response = server.router().oneshot(request).await.expect("a response");
+        assert_eq!(response.status().as_u16(), 303, "callback");
 
-    let after = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
-        .await
-        .expect("read")
-        .expect("billing");
-    assert_ne!(after.paid_until.as_deref(), Some("2026-06-01"));
-    let paid_until = after.paid_until.clone();
-    let conversation_id = fake
-        .conversation_of(token)
-        .expect("the fake saw this checkout");
+        let after = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
+            .await
+            .expect("read")
+            .expect("billing");
+        assert_ne!(after.paid_until.as_deref(), Some("2026-06-01"));
+        let paid_until = after.paid_until.clone();
+        let conversation_id = fake
+            .conversation_of(token)
+            .expect("the fake saw this checkout");
 
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/pay/iyzico/webhook")
-        .header("content-type", "application/json")
-        .body(axum::body::Body::from(
-            json!({
-                "iyziEventType": "CHECKOUT_FORM_AUTH",
-                "iyziPaymentId": "pay-1",
-                "paymentConversationId": conversation_id,
-                "status": "SUCCESS"
-            })
-            .to_string(),
-        ))
-        .expect("a request");
-    let response = server.router().oneshot(request).await.expect("a response");
-    assert_eq!(response.status().as_u16(), 401, "missing signature");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/pay/iyzico/webhook")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                json!({
+                    "iyziEventType": "CHECKOUT_FORM_AUTH",
+                    "iyziPaymentId": "pay-1",
+                    "paymentConversationId": conversation_id,
+                    "status": "SUCCESS"
+                })
+                .to_string(),
+            ))
+            .expect("a request");
+        let response = server.router().oneshot(request).await.expect("a response");
+        assert_eq!(response.status().as_u16(), 401, "missing signature");
 
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/pay/iyzico/webhook")
-        .header("content-type", "application/json")
-        .header("x-iyz-signature-v3", "deadbeef")
-        .body(axum::body::Body::from(
-            json!({
-                "iyziEventType": "CHECKOUT_FORM_AUTH",
-                "iyziPaymentId": "pay-1",
-                "paymentConversationId": conversation_id,
-                "status": "SUCCESS"
-            })
-            .to_string(),
-        ))
-        .expect("a request");
-    let response = server.router().oneshot(request).await.expect("a response");
-    assert_eq!(response.status().as_u16(), 401, "wrong signature");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/pay/iyzico/webhook")
+            .header("content-type", "application/json")
+            .header("x-iyz-signature-v3", "deadbeef")
+            .body(axum::body::Body::from(
+                json!({
+                    "iyziEventType": "CHECKOUT_FORM_AUTH",
+                    "iyziPaymentId": "pay-1",
+                    "paymentConversationId": conversation_id,
+                    "status": "SUCCESS"
+                })
+                .to_string(),
+            ))
+            .expect("a request");
+        let response = server.router().oneshot(request).await.expect("a response");
+        assert_eq!(response.status().as_u16(), 401, "wrong signature");
 
-    let header = fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-1", &conversation_id, "SUCCESS");
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/pay/iyzico/webhook")
-        .header("content-type", "application/json")
-        .header("x-iyz-signature-v3", header)
-        .body(axum::body::Body::from(
-            json!({
-                "iyziEventType": "CHECKOUT_FORM_AUTH",
-                "iyziPaymentId": "pay-1",
-                "paymentConversationId": conversation_id,
-                "status": "SUCCESS"
-            })
-            .to_string(),
-        ))
-        .expect("a request");
-    let response = server.router().oneshot(request).await.expect("a response");
-    assert_eq!(response.status().as_u16(), 200, "already applied");
+        let header =
+            fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-1", &conversation_id, "SUCCESS");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/pay/iyzico/webhook")
+            .header("content-type", "application/json")
+            .header("x-iyz-signature-v3", header)
+            .body(axum::body::Body::from(
+                json!({
+                    "iyziEventType": "CHECKOUT_FORM_AUTH",
+                    "iyziPaymentId": "pay-1",
+                    "paymentConversationId": conversation_id,
+                    "status": "SUCCESS"
+                })
+                .to_string(),
+            ))
+            .expect("a request");
+        let response = server.router().oneshot(request).await.expect("a response");
+        assert_eq!(response.status().as_u16(), 200, "already applied");
 
-    let still = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
-        .await
-        .expect("read")
-        .expect("billing");
-    assert_eq!(still.paid_until, paid_until);
+        let still = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
+            .await
+            .expect("read")
+            .expect("billing");
+        assert_eq!(still.paid_until, paid_until);
+    })
+    .await;
 }
 
 /// The card's entries in the workspace's own chain.
@@ -323,37 +326,39 @@ async fn a_card_payment_leaves_one_entry_in_the_workspace_chain_webhook_first() 
 #[tokio::test]
 async fn a_card_payment_is_dated_on_the_database_clock_in_the_workspace_zone() {
     let fake = Fake::new("api-key", "secret").expect("fake");
-    pay::serve(fake.keys(), false, fake.egress());
-    let server = ready().await;
-    let zone = xlarge_platform::tenant::get(&server.db, "acme")
-        .await
-        .expect("the workspace")
-        .timezone;
-    assert_eq!(zone, "Europe/Istanbul");
-    plant(&server).await;
-    let owner = server.owner().await;
-    let (status, away) = ask_with(&server, &owner, "workspace.buy", agreed()).await;
-    assert_eq!(status, 200, "{away}");
-    let link = away["secretLink"].as_str().expect("a page");
-    let token = link.rsplit('/').next().expect("a token");
-    server
-        .db
-        .set_clock(xlarge_platform::clock::Clock::fixed("2026-06-01T21:30:00Z").expect("a clock"));
+    pay::with_serve(fake.keys(), false, fake.egress(), async {
+        let server = ready().await;
+        let zone = xlarge_platform::tenant::get(&server.db, "acme")
+            .await
+            .expect("the workspace")
+            .timezone;
+        assert_eq!(zone, "Europe/Istanbul");
+        plant(&server).await;
+        let owner = server.owner().await;
+        let (status, away) = ask_with(&server, &owner, "workspace.buy", agreed()).await;
+        assert_eq!(status, 200, "{away}");
+        let link = away["secretLink"].as_str().expect("a page");
+        let token = link.rsplit('/').next().expect("a token");
+        server.db.set_clock(
+            xlarge_platform::clock::Clock::fixed("2026-06-01T21:30:00Z").expect("a clock"),
+        );
 
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/pay/iyzico/callback")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(axum::body::Body::from(format!("token={token}")))
-        .expect("a request");
-    let response = server.router().oneshot(request).await.expect("a response");
-    assert_eq!(response.status().as_u16(), 303, "callback");
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/pay/iyzico/callback")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from(format!("token={token}")))
+            .expect("a request");
+        let response = server.router().oneshot(request).await.expect("a response");
+        assert_eq!(response.status().as_u16(), 303, "callback");
 
-    let after = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
-        .await
-        .expect("read")
-        .expect("billing");
-    assert_eq!(after.paid_until.as_deref(), Some("2026-07-02"));
+        let after = prices::billing_of(&server.db.platform().await.expect("platform"), "acme")
+            .await
+            .expect("read")
+            .expect("billing");
+        assert_eq!(after.paid_until.as_deref(), Some("2026-07-02"));
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -401,29 +406,31 @@ async fn the_owner_asks_for_a_quarter_by_transfer() {
 async fn a_checkout_or_a_transfer_without_both_consents_is_refused() {
     pay::serve_iban("TR330006100519786457841326");
     let fake = Fake::new("api-key", "secret").expect("fake");
-    pay::serve(fake.keys(), false, fake.egress());
-    let server = ready().await;
-    plant(&server).await;
-    let owner = server.owner().await;
-    let bodies = [
-        json!({}),
-        json!({ "preInformation": true, "distanceContract": false, "noWithdrawal": true }),
-        json!({ "preInformation": false, "distanceContract": true, "noWithdrawal": true }),
-        json!({ "preInformation": true, "distanceContract": true, "noWithdrawal": false }),
-        json!({ "preInformation": false, "noWithdrawal": true }),
-    ];
-    for action in [
-        "workspace.buy",
-        "workspace.ask_quarter",
-        "workspace.ask_year",
-    ] {
-        for context in &bodies {
-            let (status, refused) = ask_with(&server, &owner, action, context.clone()).await;
-            assert_eq!(status, 400, "{action}: {refused}");
-            assert_eq!(
-                refused["code"], "pay.consent_required",
-                "{action}: {refused}"
-            );
+    pay::with_serve(fake.keys(), false, fake.egress(), async {
+        let server = ready().await;
+        plant(&server).await;
+        let owner = server.owner().await;
+        let bodies = [
+            json!({}),
+            json!({ "preInformation": true, "distanceContract": false, "noWithdrawal": true }),
+            json!({ "preInformation": false, "distanceContract": true, "noWithdrawal": true }),
+            json!({ "preInformation": true, "distanceContract": true, "noWithdrawal": false }),
+            json!({ "preInformation": false, "noWithdrawal": true }),
+        ];
+        for action in [
+            "workspace.buy",
+            "workspace.ask_quarter",
+            "workspace.ask_year",
+        ] {
+            for context in &bodies {
+                let (status, refused) = ask_with(&server, &owner, action, context.clone()).await;
+                assert_eq!(status, 400, "{action}: {refused}");
+                assert_eq!(
+                    refused["code"], "pay.consent_required",
+                    "{action}: {refused}"
+                );
+            }
         }
-    }
+    })
+    .await;
 }

@@ -75,4 +75,5 @@ test("a screen that follows its record is read again when it changes", async ({ 
   await act("partners.update", { id: made.id, version: made.version, name: `Renamed ${stamp}` });
   tell();
   await expect(page.getByRole("heading", { name: `Renamed ${stamp}` })).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
 });

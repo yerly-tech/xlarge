@@ -15,7 +15,7 @@ export default defineConfig({
   use: { baseURL: `http://127.0.0.1:${client}`, locale: "tr-TR" },
   webServer: [
     {
-      command: `cargo run --quiet --bin xlarge -- --db mem:// --helper off --pos on --scripts on serve --port ${port}`,
+      command: `cargo run --quiet -p xlarge-server --bin xlarge-server -- --db mem:// --helper off --pos on --scripts on serve --port ${port}`,
       cwd: "../../..",
       url: `http://127.0.0.1:${port}/health`,
       reuseExistingServer: false,

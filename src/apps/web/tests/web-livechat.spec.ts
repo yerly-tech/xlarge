@@ -11,9 +11,13 @@ test("a visitor opens chat and leaves an offline message", async ({ page }) => {
   const link = page.locator('a[href="/chat"]');
   await expect(link).toBeVisible();
   await expect(page.locator("script")).toHaveCount(0);
-  const widget = await page.request.get(`${origin}/chat/widget.js`);
-  expect(widget.ok()).toBeTruthy();
-  expect(await widget.text()).toContain("a.href = '/chat'");
+  // Resolve the site's .localhost name in the same browser as the shop.
+  const widget = await page.evaluate(async () => {
+    const response = await fetch("/chat/widget.js");
+    return { ok: response.ok, body: await response.text() };
+  });
+  expect(widget.ok).toBeTruthy();
+  expect(widget.body).toContain("a.href = '/chat'");
 
   await link.click();
   await expect(page.getByText(text("livechat.page.offline"))).toBeVisible();

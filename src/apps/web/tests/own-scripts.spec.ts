@@ -48,7 +48,7 @@ for (const [width, height, name] of [
     if (await confirming.isVisible()) {
       await confirming.getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
     }
-    await expect(page.getByText(text("scripts.status.approved"), { exact: true })).toBeVisible();
+    await expect(page.getByRole("cell", { name: text("scripts.status.approved"), exact: true })).toBeVisible();
     await fits();
   });
 }
