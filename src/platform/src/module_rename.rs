@@ -9,8 +9,9 @@
 //! its jobs, whose keys begin with the module's key, and each person's grants
 //! (`app_user.added`, `app_user.modules`). The platform's database keeps the
 //! workspace's grant (`entitlement`), the day each app was turned on
-//! (`workspace_app`), what it pays for (`workspace_billing`) and the server's
-//! free list (`entitlement_free`).
+//! (`workspace_app`), what it pays for (`workspace_billing`), the app its
+//! free plan keeps (`workspace_plan.kept_app`) and the server's free list
+//! (`entitlement_free`).
 //!
 //! Each table moves in one transaction: its rows are copied under the same
 //! record ids and the earlier table is removed, or nothing happens. The
@@ -291,8 +292,9 @@ pub async fn move_workspace(handle: &Handle, rename: &Rename<'_>) -> Result<bool
 }
 
 /// The platform's rows for one workspace: its grant, the day each app was
-/// turned on, what it pays for and has for nothing, and the server's free
-/// list. A row already under the key now is kept, and the earlier one goes;
+/// turned on, what it pays for and has for nothing, the app its free plan
+/// keeps (read against the catalog, which knows only the key now), and the
+/// server's free list. A row already under the key now is kept, and the earlier one goes;
 /// of two app days the first stays. The grant takes the workspace's
 /// `entitlement_turn` first, as every switch of its modules does, so a switch
 /// beside it goes again and reads the moved row.
@@ -321,6 +323,7 @@ const MOVE_PLATFORM: &str = "BEGIN TRANSACTION;
         SET apps = array::distinct(array::map(apps, |$app| IF $app = $earlier THEN $now ELSE $app END))
         WHERE $earlier IN apps;
     UPDATE type::record('workspace_billing', $tenant) SET free_app = $now WHERE free_app = $earlier;
+    UPDATE type::record('workspace_plan', $tenant) SET kept_app = $now WHERE kept_app = $earlier;
     UPDATE entitlement_free:server
         SET modules = array::distinct(array::map(modules, |$module| IF $module = $earlier THEN $now ELSE $module END))
         WHERE $earlier IN modules;

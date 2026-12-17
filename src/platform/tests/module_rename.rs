@@ -263,7 +263,11 @@ async fn the_platform_rows_of_one_workspace_move() -> Result<()> {
         &platform,
         "CREATE workspace_app SET tenant = 'acme', app = 'old', since = '2026-01-02';
          CREATE workspace_app SET tenant = 'acme', app = 'partners', since = '2026-01-03';
-         CREATE workspace_billing:acme SET apps = ['partners', 'old'], free_app = 'old';",
+         CREATE workspace_billing:acme SET apps = ['partners', 'old'], free_app = 'old';
+         CREATE workspace_plan:acme SET plan = 'ucretsiz', kept_app = 'old', grandfathered = false,
+             warned_23 = false, warned_28 = false;
+         CREATE workspace_plan:globex SET plan = 'ucretsiz', kept_app = 'old', grandfathered = false,
+             warned_23 = false, warned_28 = false;",
     )
     .await?;
 
@@ -309,6 +313,19 @@ async fn the_platform_rows_of_one_workspace_move() -> Result<()> {
         )
         .await?,
         [serde_json::json!({ "apps": ["partners", "fresh"], "free_app": "fresh" })]
+    );
+    // The app the free plan keeps is read against the catalog, which knows
+    // only the key now.
+    assert_eq!(
+        rows(
+            &platform,
+            "SELECT record::id(id) AS tenant, kept_app FROM workspace_plan ORDER BY tenant"
+        )
+        .await?,
+        [
+            serde_json::json!({ "tenant": "acme", "kept_app": "fresh" }),
+            serde_json::json!({ "tenant": "globex", "kept_app": "old" }),
+        ]
     );
     let free: Vec<String> = entitlement::free(&db)
         .await?

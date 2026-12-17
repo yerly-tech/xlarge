@@ -100,8 +100,8 @@ pub async fn move_earlier_key(handle: &Handle) -> Result<bool> {
 }
 
 /// Move one workspace's rows in the platform's database from
-/// [`EARLIER_KEY`]: its grant, its app day, what it pays for, and the
-/// server's free list. `platform` is a handle on the platform's database.
+/// [`EARLIER_KEY`]: its grant, its app day, what it pays for, the app its
+/// free plan keeps, and the server's free list. `platform` is a handle on the platform's database.
 pub async fn move_earlier_grants(platform: &Handle, tenant: &str) -> Result<()> {
     rename::move_platform(platform, tenant).await
 }

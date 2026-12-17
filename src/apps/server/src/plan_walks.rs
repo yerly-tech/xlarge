@@ -569,3 +569,45 @@ async fn the_opening_price_list_is_seeded_only_when_hosted() {
         1
     );
 }
+
+/// **A free workspace that kept the import app before its rename still opens
+/// its modules screen.** An earlier build stored the app the free plan keeps
+/// under the import module's earlier key, chosen by the owner or by the end of
+/// the trial. The catalog knows only the key now, so the boot moves the kept
+/// app with the module's other platform rows.
+#[tokio::test]
+async fn a_free_workspace_that_kept_the_import_app_under_its_earlier_key_opens_its_modules() {
+    let server = ready().await;
+    let owner = server.owner().await;
+    let earlier = xlarge_module_erp_import::EARLIER_KEY;
+    let now = xlarge_module_erp_import::manifest()
+        .expect("the manifest")
+        .key;
+    let platform = server.db.platform().await.expect("platform");
+    plan::keep_on(
+        &platform,
+        "acme",
+        plan::Draft::of("ucretsiz", None, Some(earlier.to_string()), false),
+    )
+    .await
+    .expect("what the earlier build wrote");
+
+    let handle = server
+        .db
+        .tenant_as_server(&server.tenant)
+        .await
+        .expect("the workspace");
+    crate::workspace::arrivals(&server.db, &handle, "acme")
+        .await
+        .expect("the boot");
+
+    let kept = plan::of(&platform, "acme")
+        .await
+        .expect("read")
+        .expect("a plan");
+    assert_eq!(kept.kept_app.as_deref(), Some(now.as_str()));
+    let (status, listed) = ask(&server, &owner, "workspace.modules", json!({})).await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["plan"]["key"], "ucretsiz", "{listed}");
+    assert_eq!(listed["plan"]["keptApp"], now.as_str(), "{listed}");
+}
