@@ -885,6 +885,34 @@ fn a_failed_move_whose_3x_store_is_gone_restores_onto_an_empty_store() {
     restored_onto_an_empty_store(&world, &rolled, before);
 }
 
+/// The rollback above killed after it kept 4.1's store aside and made the
+/// empty one, before the journal recorded the put-back. The next run does
+/// not take that empty store for the 3.x one: it restores the backup into it.
+#[test]
+fn a_rollback_killed_after_it_emptied_the_store_restores_on_the_next_run() {
+    let world = on_3x("emptied-killed");
+    set_halt(Some("start"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    write_on_41(&world);
+    *world.host.database.borrow_mut() = b"written on 4.1\n".to_vec();
+    std::fs::remove_dir_all(world.places.data.join("database-0.1.0")).expect("3.x store");
+    set_halt(Some("put_back_emptied"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("killed");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    assert!(left_by(&world, "0.2.0").is_some(), "4.1's store kept aside");
+    let before = imports(&world);
+    let rolled = native(&world)
+        .perform("update", &world.env)
+        .expect("the rollback is finished");
+    restored_onto_an_empty_store(&world, &rolled, before);
+}
+
 /// `xlarge rollback` after a move puts the 3.x store back and restores the
 /// pre-move backup on 3.3.5, the rollback the deployment guide gives.
 #[test]

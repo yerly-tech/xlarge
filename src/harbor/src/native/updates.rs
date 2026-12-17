@@ -242,9 +242,7 @@ impl Native<'_> {
     /// The store a version ran on is set aside and nothing, or an empty
     /// store, is in its place: what a move killed half way leaves.
     fn store_is_set_aside(&self, version: &str) -> bool {
-        let store = self.store();
-        self.kept_store(version).exists()
-            && !std::fs::read_dir(&store).is_ok_and(|mut entries| entries.next().is_some())
+        self.kept_store(version).exists() && !holds_anything(&self.store())
     }
 
     /// `unfinished`: an update that did not finish may have set the live
@@ -303,13 +301,16 @@ impl Native<'_> {
         ));
         if !kept.exists() {
             let renamed = journal.steps.iter().any(|step| step == "set_aside");
-            if store.exists() && (left.exists() || !renamed) {
+            // An empty store is never taken for the old one: a rollback
+            // killed after it made one restores into it on the next run.
+            let holds = holds_anything(&store);
+            if holds && (left.exists() || !renamed) {
                 // Already back (the new store is kept as `left`), or never
                 // set aside (the run stopped before the rename): the store in
                 // place is the one the old release ran on.
                 return Ok(PutBack::InPlace);
             }
-            if store.exists() {
+            if holds {
                 // The store set aside is gone, and the one in place is the
                 // one the new SurrealDB was given: kept, never reopened by
                 // the old release.
@@ -320,6 +321,9 @@ impl Native<'_> {
                 path: store.clone(),
                 source,
             })?;
+            if halt_after("put_back_emptied") {
+                return Err(Error::Plan("stopped after put_back_emptied".into()));
+            }
             return Ok(PutBack::Empty);
         }
         if store.exists() {
@@ -425,6 +429,11 @@ enum PutBack {
     /// The store set aside was gone; an empty one was made for the restore,
     /// and the store in place, if any, was kept as the new release's.
     Empty,
+}
+
+/// A folder that exists and holds at least one entry.
+fn holds_anything(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 fn rename(from: &Path, to: &Path) -> Result<(), Error> {
