@@ -18,6 +18,7 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::ids;
 use xlarge_platform::notify;
+use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
 struct World {
@@ -224,6 +225,7 @@ async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() 
         &second.row.id,
         &held.lines[0].line,
         &id,
+        None,
         d("1"),
     )
     .await
@@ -1747,6 +1749,750 @@ async fn shipping_a_named_size_takes_that_size() -> Result<()> {
     assert_eq!(
         internal_of(&world.handle, "SIZE", Some(&medium.id)).await?,
         d("0")
+    );
+    Ok(())
+}
+
+/// A reservation is for the ordered size: stock of another size on the same
+/// product is not held for it, and the schema refuses a hold that reaches it.
+#[tokio::test]
+async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
+    let world = ready().await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "SIZED".into(),
+            name: "Sized drum".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("stocked".into()),
+        },
+    )
+    .await?;
+    let product = xlarge_module_products::published::by_sku(&world.handle, "SIZED")
+        .await?
+        .expect("the drum")
+        .id;
+    let size = xlarge_module_products::variants::add_attribute(
+        &world.handle,
+        xlarge_module_products::model::NewAttribute {
+            name: "Size".into(),
+            values: vec!["M".into()],
+            sequence: None,
+        },
+    )
+    .await?;
+    let product_row = xlarge_module_products::actions::get(&world.handle, &product).await?;
+    xlarge_module_products::variants::set_on_product(
+        &world.handle,
+        xlarge_module_products::model::ProductAttributes {
+            id: product.clone(),
+            version: product_row.version,
+            attributes: vec![size.id.clone()],
+        },
+    )
+    .await?;
+    let medium = xlarge_module_products::variants::add_variant(
+        &world.handle,
+        xlarge_module_products::model::NewVariant {
+            product: product.clone(),
+            code: Some("SIZED-M".into()),
+            barcode: None,
+            values: vec![size.values[0].id.clone()],
+            price_extra: None,
+            cost: None,
+        },
+    )
+    .await?;
+    // Only size M is on the shelf; its own default has nothing.
+    xlarge_module_stock::actions::receive_with_serials(
+        &world.handle,
+        &world.keeper,
+        Moving {
+            sku: "SIZED".into(),
+            lot: None,
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: d("5"),
+            unit: None,
+            value: Some(d("10")),
+            reference: Some("R-SIZED".into()),
+        },
+        None,
+        "2026-08-01",
+        Some(medium.id.clone()),
+    )
+    .await?;
+    assert_eq!(
+        internal_of(&world.handle, "SIZED", None).await?,
+        Decimal::ZERO
+    );
+    assert_eq!(
+        internal_of(&world.handle, "SIZED", Some(&medium.id)).await?,
+        d("5")
+    );
+
+    // An order for the default asks for five, and its own shelf is empty.
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: Some("SIZED".into()),
+            variant: None,
+            description: None,
+            qty: d("5"),
+            unit: None,
+            unit_price: Some(d("10")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let order = orders::get(&world.handle, &order.row.id).await?;
+    let confirmed = orders::confirm(
+        &world.ctx,
+        At {
+            id: order.row.id,
+            version: order.row.version,
+        },
+    )
+    .await?;
+    let view = delivery::reserve_order(&world.handle, &confirmed.row.id).await?;
+    assert_eq!(
+        view.lines[0].reserved,
+        Decimal::ZERO,
+        "the size stock was held for the default"
+    );
+
+    // A hold on the default may not reach the size shelf either.
+    let err = delivery::hold(
+        &world.handle,
+        &confirmed.row.id,
+        &view.lines[0].line,
+        &product,
+        None,
+        d("1"),
+    )
+    .await
+    .expect_err("the size shelf answered for the default");
+    assert_eq!(err.code, "stock.over_reserved");
+
+    // The order for the size gets it.
+    let named = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: named.row.id.clone(),
+            version: None,
+            panel: None,
+            product: Some("SIZED".into()),
+            variant: Some(medium.id.clone()),
+            description: None,
+            qty: d("5"),
+            unit: None,
+            unit_price: Some(d("10")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let named = orders::get(&world.handle, &named.row.id).await?;
+    let named = orders::confirm(
+        &world.ctx,
+        At {
+            id: named.row.id,
+            version: named.row.version,
+        },
+    )
+    .await?;
+    let held = delivery::reserve_order(&world.handle, &named.row.id).await?;
+    assert_eq!(held.lines[0].reserved, d("5"));
+    Ok(())
+}
+
+/// A stocked line added after confirmation is held as soon as it is written.
+#[tokio::test]
+async fn a_line_added_to_a_confirmed_order_is_reserved() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "4").await?;
+    the_reserve_hook(&world, &order.row.id).await?;
+
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_products::actions::definitions())?;
+    registry.add(xlarge_module_sales::actions::definitions())?;
+    registry.add_hooks(xlarge_module_stock::hooks::definitions())?;
+    registry
+        .call(
+            &world.ctx,
+            "sales.add_order_line",
+            serde_json::json!({
+                "id": order.row.id,
+                "product": "ACID",
+                "qty": "2",
+                "unitPrice": "10",
+                "vatCode": "KDV20",
+            }),
+        )
+        .await?;
+
+    let view = delivery::view(&world.handle, &order.row.id, "2026-10-02").await?;
+    let added = view
+        .lines
+        .iter()
+        .find(|line| line.position == 3)
+        .expect("the added line");
+    assert_eq!(added.sku.as_deref(), Some("ACID"));
+    assert_eq!(added.ordered, d("2"));
+    assert_eq!(
+        added.reserved,
+        d("2"),
+        "the line added after confirmation holds nothing"
+    );
+    Ok(())
+}
+
+/// A reservation row written before sizes existed carries no variant. It
+/// still reads as the default size, ships its order, goes back when released
+/// and goes back when the order is cancelled.
+async fn a_reservation_written_before_sizes(world: &World, order: &Order, qty: &str) -> Result<()> {
+    let line = order
+        .lines
+        .iter()
+        .find(|line| line.row.product.is_some())
+        .expect("a product line");
+    let product = line.row.product_id.clone().expect("the product id");
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE type::record(\x27stock_reservation\x27, $line) SET
+                 sales_order = type::record(\x27sales_order\x27, $order),
+                 product = type::record(\x27product\x27, $product),
+                 qty = type::decimal($qty), at = time::now();",
+        )
+        .bind(("line", line.row.id.clone()))
+        .bind(("order", order.row.id.clone()))
+        .bind(("product", product))
+        .bind(("qty", qty.to_string()))
+        .await?
+        .check()?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reservation_written_before_sizes_still_ships_releases_and_cancels() -> Result<()> {
+    let world = ready().await?;
+
+    // Upgrade a named size alongside the default so a missing fill is visible.
+    let (_, medium) = sized_product(&world, "SIZED", "M").await?;
+    receive_sized(&world, "SIZED", Some(&medium), "1", "R-M").await?;
+    let named = sized_order(&world, "SIZED", Some(&medium), "1").await?;
+
+    // It ships and lowers the shelf as a default-size hold.
+    let shipped = an_order(&world, "2").await?;
+    a_reservation_written_before_sizes(&world, &shipped, "2").await?;
+    without_the_reservation_check(&world.handle).await?;
+    a_reservation_written_before_sizes(&world, &named, "1").await?;
+    apply_stock_schema_again(&world.handle).await?;
+    assert_eq!(
+        reserved_size(&world.handle, &named.lines[0].row.id).await?,
+        Some(medium)
+    );
+    let view = delivery::view(&world.handle, &shipped.row.id, "2026-10-02").await?;
+    assert_eq!(view.lines[0].reserved, d("2"));
+    delivery::ship_order(&world.ctx, &shipped.row.id).await?;
+    let after = delivery::view(&world.handle, &shipped.row.id, "2026-10-02").await?;
+    assert_eq!(after.lines[0].shipped, d("2"));
+    assert_eq!(after.lines[0].reserved, Decimal::ZERO);
+    assert_eq!(internal_of(&world.handle, "ACID", None).await?, d("16"));
+
+    // Releasing gives it back.
+    let released = an_order(&world, "2").await?;
+    a_reservation_written_before_sizes(&world, &released, "2").await?;
+    delivery::release_order(&world.handle, &released.row.id).await?;
+    let back = delivery::view(&world.handle, &released.row.id, "2026-10-02").await?;
+    assert_eq!(back.lines[0].reserved, Decimal::ZERO);
+
+    // Cancelling through the sales action runs the release hook.
+    let cancelled = an_order(&world, "2").await?;
+    a_reservation_written_before_sizes(&world, &cancelled, "2").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_products::actions::definitions())?;
+    registry.add(xlarge_module_sales::actions::definitions())?;
+    registry.add_hooks(xlarge_module_stock::hooks::definitions())?;
+    registry
+        .call(
+            &world.ctx,
+            "sales.cancel_order",
+            serde_json::json!({
+                "id": cancelled.row.id,
+                "version": cancelled.row.version,
+            }),
+        )
+        .await?;
+    let gone = delivery::view(&world.handle, &cancelled.row.id, "2026-10-02").await?;
+    assert_eq!(gone.lines[0].reserved, Decimal::ZERO);
+    Ok(())
+}
+
+/// A stocked product with one size, its default variant and the size id.
+async fn sized_product(world: &World, sku: &str, size_code: &str) -> Result<(String, String)> {
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: sku.into(),
+            name: format!("Sized {sku}"),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("stocked".into()),
+        },
+    )
+    .await?;
+    let product = xlarge_module_products::published::by_sku(&world.handle, sku)
+        .await?
+        .expect("the sized product")
+        .id;
+    let size = xlarge_module_products::variants::add_attribute(
+        &world.handle,
+        xlarge_module_products::model::NewAttribute {
+            name: format!("Size {sku}"),
+            values: vec![size_code.into()],
+            sequence: None,
+        },
+    )
+    .await?;
+    let row = xlarge_module_products::actions::get(&world.handle, &product).await?;
+    xlarge_module_products::variants::set_on_product(
+        &world.handle,
+        xlarge_module_products::model::ProductAttributes {
+            id: product.clone(),
+            version: row.version,
+            attributes: vec![size.id.clone()],
+        },
+    )
+    .await?;
+    let variant = xlarge_module_products::variants::add_variant(
+        &world.handle,
+        xlarge_module_products::model::NewVariant {
+            product: product.clone(),
+            code: Some(format!("{sku}-{size_code}")),
+            barcode: None,
+            values: vec![size.values[0].id.clone()],
+            price_extra: None,
+            cost: None,
+        },
+    )
+    .await?;
+    Ok((product, variant.id))
+}
+
+async fn receive_sized(
+    world: &World,
+    sku: &str,
+    variant: Option<&str>,
+    qty: &str,
+    reference: &str,
+) -> Result<()> {
+    xlarge_module_stock::actions::receive_with_serials(
+        &world.handle,
+        &world.keeper,
+        Moving {
+            sku: sku.into(),
+            lot: None,
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: d(qty),
+            unit: None,
+            value: Some(d("10")),
+            reference: Some(reference.into()),
+        },
+        None,
+        "2026-08-01",
+        variant.map(str::to_string),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A confirmed order for one stocked line, written by the sales actions as
+/// the main path writes it.
+async fn sized_order(world: &World, sku: &str, variant: Option<&str>, qty: &str) -> Result<Order> {
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: Some(sku.into()),
+            variant: variant.map(str::to_string),
+            description: None,
+            qty: d(qty),
+            unit: None,
+            unit_price: Some(d("10")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let order = orders::get(&world.handle, &order.row.id).await?;
+    orders::confirm(
+        &world.ctx,
+        At {
+            id: order.row.id.clone(),
+            version: order.row.version,
+        },
+    )
+    .await
+}
+
+/// Schema 49 had no variant in the shelf check, so a row as it stored it is
+/// written with the check out of the way; applying this schema restores it.
+async fn without_the_reservation_check(handle: &Handle) -> Result<()> {
+    handle
+        .conn()
+        .query("REMOVE EVENT stock_reservation_within_the_shelves ON TABLE stock_reservation;")
+        .await?
+        .check()?;
+    Ok(())
+}
+
+async fn a_reservation_without_a_size(
+    handle: &Handle,
+    line: &str,
+    order: &str,
+    product: &str,
+    qty: &str,
+) -> Result<()> {
+    handle
+        .conn()
+        .query(
+            "CREATE type::record('stock_reservation', $line) SET
+                 sales_order = type::record('sales_order', $order),
+                 product = type::record('product', $product),
+                 qty = type::decimal($qty), at = time::now();",
+        )
+        .bind(("line", line.to_string()))
+        .bind(("order", order.to_string()))
+        .bind(("product", product.to_string()))
+        .bind(("qty", qty.to_string()))
+        .await?
+        .check()?;
+    Ok(())
+}
+
+async fn apply_stock_schema_again(handle: &Handle) -> Result<()> {
+    handle
+        .conn()
+        .query("UPDATE _schema_version:stock SET fingerprint = NONE;")
+        .await?
+        .check()?;
+    xlarge_module_stock::migrate(handle).await?;
+    Ok(())
+}
+
+async fn reserved_size(handle: &Handle, line: &str) -> Result<Option<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE IF variant = NONE THEN NONE ELSE record::id(variant) END
+             FROM type::record('stock_reservation', $line)",
+        )
+        .bind(("line", line.to_string()))
+        .await?;
+    let sizes: Vec<Option<String>> = response.take(0)?;
+    Ok(sizes.into_iter().next().expect("a reservation row"))
+}
+
+async fn reserved_qty(handle: &Handle, line: &str) -> Result<Decimal> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE qty FROM type::record('stock_reservation', $line)")
+        .bind(("line", line.to_string()))
+        .await?;
+    let qtys: Vec<Decimal> = response.take(0)?;
+    Ok(qtys.into_iter().next().expect("a reservation row"))
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize, SurrealValue)]
+struct ReservationSnapshot {
+    id: String,
+    sales_order: String,
+    product: String,
+    variant: Option<String>,
+    qty: Decimal,
+    at: String,
+}
+
+async fn reservations(handle: &Handle) -> Result<Vec<ReservationSnapshot>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, record::id(sales_order) AS sales_order,
+                    record::id(product) AS product,
+                    IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
+                    qty, <string> at AS at
+             FROM stock_reservation ORDER BY id",
+        )
+        .await?;
+    response.take(0).map_err(Into::into)
+}
+
+/// A reservation row a workspace carried from schema 49: its order line names
+/// a size and the row has none. Applying this schema gives it that size, so
+/// another order cannot hold the same goods, a second hold on it succeeds,
+/// and applying again changes nothing.
+#[tokio::test]
+async fn a_sized_reservation_written_before_sizes_is_given_its_size() -> Result<()> {
+    let world = ready().await?;
+    let (product, medium) = sized_product(&world, "SIZED", "M").await?;
+    receive_sized(&world, "SIZED", Some(&medium), "5", "R-1").await?;
+    let first = sized_order(&world, "SIZED", Some(&medium), "3").await?;
+    let line = first.lines[0].row.id.clone();
+    without_the_reservation_check(&world.handle).await?;
+    a_reservation_without_a_size(&world.handle, &line, &first.row.id, &product, "3").await?;
+
+    apply_stock_schema_again(&world.handle).await?;
+    assert_eq!(
+        reserved_size(&world.handle, &line).await?,
+        Some(medium.clone()),
+        "the reservation written before sizes did not take the size its line names"
+    );
+
+    // Another order asks for three of the same size: only two are free.
+    let second = sized_order(&world, "SIZED", Some(&medium), "3").await?;
+    let second_line = second.lines[0].row.id.clone();
+    let err = delivery::hold(
+        &world.handle,
+        &second.row.id,
+        &second_line,
+        &product,
+        Some(&medium),
+        d("3"),
+    )
+    .await
+    .expect_err("the same goods were promised twice");
+    assert_eq!(err.code, "stock.over_reserved");
+
+    // More arrives, and a second hold on the same line succeeds.
+    receive_sized(&world, "SIZED", Some(&medium), "3", "R-2").await?;
+    delivery::hold(
+        &world.handle,
+        &first.row.id,
+        &line,
+        &product,
+        Some(&medium),
+        d("3"),
+    )
+    .await?;
+    assert_eq!(reserved_qty(&world.handle, &line).await?, d("6"));
+    assert_eq!(
+        reserved_size(&world.handle, &line).await?,
+        Some(medium.clone())
+    );
+
+    // Applying the schema again changes nothing.
+    let before = reservations(&world.handle).await?;
+    apply_stock_schema_again(&world.handle).await?;
+    assert_eq!(reservations(&world.handle).await?, before);
+    Ok(())
+}
+
+/// A sized reservation row from schema 49 still ships, releases and cancels
+/// after the schema gives it its size.
+#[tokio::test]
+async fn a_sized_reservation_written_before_sizes_still_ships_releases_and_cancels() -> Result<()> {
+    let world = ready().await?;
+    let (product, medium) = sized_product(&world, "SIZED", "M").await?;
+    receive_sized(&world, "SIZED", Some(&medium), "5", "R-1").await?;
+    let shipped = sized_order(&world, "SIZED", Some(&medium), "2").await?;
+    let released = sized_order(&world, "SIZED", Some(&medium), "2").await?;
+    let cancelled = sized_order(&world, "SIZED", Some(&medium), "2").await?;
+    let shipped_line = shipped.lines[0].row.id.clone();
+    let released_line = released.lines[0].row.id.clone();
+    let cancelled_line = cancelled.lines[0].row.id.clone();
+    without_the_reservation_check(&world.handle).await?;
+    for (line, order) in [
+        (&shipped_line, &shipped),
+        (&released_line, &released),
+        (&cancelled_line, &cancelled),
+    ] {
+        a_reservation_without_a_size(&world.handle, line, &order.row.id, &product, "2").await?;
+    }
+
+    apply_stock_schema_again(&world.handle).await?;
+    for line in [&shipped_line, &released_line, &cancelled_line] {
+        assert_eq!(
+            reserved_size(&world.handle, line).await?,
+            Some(medium.clone())
+        );
+    }
+
+    delivery::ship_order(&world.ctx, &shipped.row.id).await?;
+    let after = delivery::view(&world.handle, &shipped.row.id, "2026-10-02").await?;
+    assert_eq!(after.lines[0].shipped, d("2"));
+    assert_eq!(after.lines[0].reserved, Decimal::ZERO);
+    assert_eq!(
+        internal_of(&world.handle, "SIZED", None).await?,
+        Decimal::ZERO
+    );
+    assert_eq!(
+        internal_of(&world.handle, "SIZED", Some(&medium)).await?,
+        d("3")
+    );
+
+    delivery::release_order(&world.handle, &released.row.id).await?;
+    let back = delivery::view(&world.handle, &released.row.id, "2026-10-02").await?;
+    assert_eq!(back.lines[0].reserved, Decimal::ZERO);
+    assert_eq!(
+        reserved_size(&world.handle, &released_line).await?,
+        Some(medium.clone())
+    );
+
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_products::actions::definitions())?;
+    registry.add(xlarge_module_sales::actions::definitions())?;
+    registry.add_hooks(xlarge_module_stock::hooks::definitions())?;
+    registry
+        .call(
+            &world.ctx,
+            "sales.cancel_order",
+            serde_json::json!({
+                "id": cancelled.row.id,
+                "version": cancelled.row.version,
+            }),
+        )
+        .await?;
+    let gone = delivery::view(&world.handle, &cancelled.row.id, "2026-10-02").await?;
+    assert_eq!(gone.lines[0].reserved, Decimal::ZERO);
+    assert_eq!(
+        reserved_size(&world.handle, &cancelled_line).await?,
+        Some(medium.clone())
+    );
+    Ok(())
+}
+
+/// A default-size row, a kit row, a row whose line is gone and a row whose
+/// size is gone are left as they are, and applying twice changes nothing.
+#[tokio::test]
+async fn the_size_fill_leaves_default_kit_and_missing_rows_unchanged() -> Result<()> {
+    let world = ready().await?;
+    let (product, medium) = sized_product(&world, "SIZED", "M").await?;
+    receive_sized(&world, "SIZED", Some(&medium), "5", "R-1").await?;
+    let plain = sized_order(&world, "SIZED", None, "2").await?;
+    let plain_line = plain.lines[0].row.id.clone();
+    let sized = sized_order(&world, "SIZED", Some(&medium), "1").await?;
+    let sized_line = sized.lines[0].row.id.clone();
+    let acid = xlarge_module_products::published::by_sku(&world.handle, "ACID")
+        .await?
+        .expect("acid")
+        .id;
+    let (vanishing_product, vanishing_size) = sized_product(&world, "VANISH", "M").await?;
+    let vanishing = sized_order(&world, "VANISH", Some(&vanishing_size), "1").await?;
+    let vanishing_line = vanishing.lines[0].row.id.clone();
+    // The size no longer exists, as an old workspace could have after a
+    // variant was removed before variants were kept.
+    world
+        .handle
+        .conn()
+        .query(
+            "REMOVE EVENT product_variant_is_kept ON product_variant;
+             DELETE type::record('product_variant', $variant);",
+        )
+        .bind(("variant", vanishing_size.clone()))
+        .await?
+        .check()?;
+
+    without_the_reservation_check(&world.handle).await?;
+    a_reservation_without_a_size(&world.handle, &plain_line, &plain.row.id, &product, "1").await?;
+    let kit_line = format!("{sized_line}-kit-{acid}");
+    a_reservation_without_a_size(&world.handle, &kit_line, &plain.row.id, &acid, "1").await?;
+    let gone_line = "01goneoldreservation000000";
+    a_reservation_without_a_size(&world.handle, gone_line, &plain.row.id, &acid, "1").await?;
+    a_reservation_without_a_size(
+        &world.handle,
+        &vanishing_line,
+        &vanishing.row.id,
+        &vanishing_product,
+        "1",
+    )
+    .await?;
+
+    // Only the real order line next to its kit component should change.
+    a_reservation_without_a_size(&world.handle, &sized_line, &sized.row.id, &product, "1").await?;
+    let mut before = reservations(&world.handle).await?;
+    before
+        .iter_mut()
+        .find(|row| row.id == sized_line)
+        .expect("the sized line")
+        .variant = Some(medium);
+    apply_stock_schema_again(&world.handle).await?;
+    assert_eq!(reserved_size(&world.handle, &plain_line).await?, None);
+    assert_eq!(reserved_size(&world.handle, &kit_line).await?, None);
+    assert_eq!(reserved_size(&world.handle, gone_line).await?, None);
+    assert_eq!(reserved_size(&world.handle, &vanishing_line).await?, None);
+    assert_eq!(
+        reservations(&world.handle).await?,
+        before,
+        "a default, kit, gone-line or gone-size row changed"
+    );
+    apply_stock_schema_again(&world.handle).await?;
+    assert_eq!(reservations(&world.handle).await?, before);
+    Ok(())
+}
+
+/// The fill moves the size on an old row without raising the quantity check,
+/// even when that size has no shelf behind it.
+#[tokio::test]
+async fn the_size_fill_does_not_raise_the_quantity_check() -> Result<()> {
+    let world = ready().await?;
+    let (product, medium) = sized_product(&world, "SIZED", "M").await?;
+    // Only the default shelf has goods; the order line names size M.
+    receive_sized(&world, "SIZED", None, "5", "R-DEFAULT").await?;
+    let order = sized_order(&world, "SIZED", Some(&medium), "5").await?;
+    let line = order.lines[0].row.id.clone();
+    without_the_reservation_check(&world.handle).await?;
+    a_reservation_without_a_size(&world.handle, &line, &order.row.id, &product, "5").await?;
+
+    apply_stock_schema_again(&world.handle).await?;
+    assert_eq!(
+        reserved_size(&world.handle, &line).await?,
+        Some(medium.clone())
+    );
+    assert_eq!(reserved_qty(&world.handle, &line).await?, d("5"));
+    assert_eq!(internal_of(&world.handle, "SIZED", None).await?, d("5"));
+    assert_eq!(
+        internal_of(&world.handle, "SIZED", Some(&medium)).await?,
+        Decimal::ZERO
     );
     Ok(())
 }

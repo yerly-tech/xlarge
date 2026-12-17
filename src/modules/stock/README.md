@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 49 |
+| Schema version | 50 |
 
 ## What it holds
 
@@ -63,9 +63,10 @@ arrive here as a move.
   batches (`stock_lot_tracked`).
 
 - **Reservations** (`stock_reservation`, spec 015): what is held for one
-  sales order line, its id the line's. The sum held for a product never passes
-  what its internal shelves have; a hold that would is refused in the schema
-  (`stock.over_reserved`).
+  sales order line, its id the line's, and the size it names (none is the
+  product's default). The sum held for a product and size never passes what
+  its internal shelves have of that size; a hold that would is refused in the
+  schema (`stock.over_reserved`).
 - **A place inside another** (spec 016): an internal place may have a
   `parent`, and is shown by its path (`STOCK / A / 3`). Only internal places
   nest; a place inside itself or one of its own is refused in the schema.

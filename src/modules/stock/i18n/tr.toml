@@ -48,6 +48,7 @@
 "stock.no_such_variant" = "Böyle bir varyant yok."
 "stock.variant_not_of_product" = "Bu varyant bu ürüne ait değil."
 "stock.variant_archived" = "Bu varyant arşivde. Mal kabul etmeden önce geri alın."
+"stock.reservation_variant_stays" = "Bir rezervasyon verildiği bedeni korur; sonradan değiştirilemez."
 "stock.lot_event_immutable" = "Bir partiye ne olduğu bir kayıttır, not değil: düzeltilemez, silinemez."
 "stock.on_hand_is_derived" = "Eldeki miktar hareketlerden sayılır; kimsenin düzenlediği bir satır değildir."
 "stock.stale" = "Siz okurken başkası bunu değiştirdi. Yeniden açın."

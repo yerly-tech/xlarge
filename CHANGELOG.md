@@ -128,6 +128,7 @@ it is published.
 
 ### Fixed
 
+- Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
 - An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).
 - The expiring-batch bell now follows each product's Alert days, just like the On hand list. It uses thirty days when no value is set.
 - A workspace upgraded from an older build keeps one on-hand row per shelf. That build kept a shelf's row under its product, batch and place; this one names the variant too, so the old row stayed beside the one the next move wrote, and the stock levels counted the shelf twice (a receipt of 5 onto 10 read 25). Coming up to date now folds every row whose id its keys do not name into the row they do name, once, at the ledger's own sum for that product, variant, batch, place and owner. The derived-row guard lets that delete through only during the upgrade and only for such a row; no caller can delete one (stock schema 48).

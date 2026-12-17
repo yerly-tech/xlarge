@@ -165,12 +165,18 @@ fn delivery_status(states: &[LineState]) -> &'static str {
     }
 }
 
-/// What one company's internal shelves have free for this product.
+/// What one company's internal shelves have free for this product and size.
 ///
-/// `company` is the sales order's company (spec 189). Another company's
+/// `variant` none is the product's default, the shelf a receipt of that default
+/// writes. `company` is the sales order's company (spec 189). Another company's
 /// shelves are not this order's to promise, and a place with no warehouse
 /// reads as `company:the`.
-async fn free_of(handle: &Handle, product: &str, company: &str) -> Result<Decimal> {
+async fn free_of(
+    handle: &Handle,
+    product: &str,
+    variant: Option<&str>,
+    company: &str,
+) -> Result<Decimal> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
@@ -183,17 +189,22 @@ async fn free_of(handle: &Handle, product: &str, company: &str) -> Result<Decima
              -- variant, with nothing received, is that empty shelf.
              LET $there = <decimal>((SELECT math::sum(qty) AS q FROM stock_on_hand
                            WHERE product = $product AND location.kind = 'internal'
+                                 AND variant = IF ($variant ?? NONE) = NONE THEN NONE
+                                               ELSE type::record('product_variant', $variant) END
                                  AND owner = NONE
                                  AND (location.warehouse.company ?? type::record('company', 'the')) = $company
                                  AND ($xl_open = true OR record::id(location.warehouse.company ?? type::record('company', 'the')) IN $xl_companies)
                            GROUP ALL)[0].q ?? 0);
              LET $held = <decimal>((SELECT math::sum(qty) AS q FROM stock_reservation
                           WHERE product = $product
+                                AND variant = IF ($variant ?? NONE) = NONE THEN NONE
+                                              ELSE type::record('product_variant', $variant) END
                                 AND (sales_order.company ?? type::record('company', 'the')) = $company
                           GROUP ALL)[0].q ?? 0);
              RETURN $there - $held;",
         )
         .bind(("id", product.to_string()))
+        .bind(("variant", variant.map(str::to_string)))
         .bind(("shelf_company", company.to_string()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
@@ -203,13 +214,14 @@ async fn free_of(handle: &Handle, product: &str, company: &str) -> Result<Decima
     Ok(free.unwrap_or_default())
 }
 
-/// Hold this much more for one line. Refused by the schema if it would hold
-/// more than the shelves have (`stock.over_reserved`).
+/// Hold this much more for one line of one size. Refused by the schema if it
+/// would hold more than that size has on the shelves (`stock.over_reserved`).
 pub async fn hold(
     handle: &Handle,
     order: &str,
     line: &str,
     product: &str,
+    variant: Option<&str>,
     qty: Decimal,
 ) -> Result<()> {
     handle
@@ -217,11 +229,14 @@ pub async fn hold(
             "UPSERT type::record('stock_reservation', $line) SET
                  sales_order = type::record('sales_order', $order),
                  product = type::record('product', $product),
+                 variant = IF ($variant ?? NONE) = NONE THEN NONE
+                           ELSE type::record('product_variant', $variant) END,
                  qty = (qty ?? 0dec) + type::decimal($qty), at = time::now();",
         )
         .bind("line", line)
         .bind("order", order)
         .bind("product", product)
+        .bind("variant", variant.map(str::to_string))
         .bind("qty", qty.to_string())
         .run()
         .await
@@ -244,26 +259,35 @@ pub async fn reserve_order(handle: &Handle, id: &str) -> Result<OrderDelivery> {
         if needs <= Decimal::ZERO {
             continue;
         }
-        let Some(product) = order
-            .lines
-            .iter()
-            .find(|line| line.id == state.line)
-            .and_then(|line| line.product.clone())
-        else {
+        let Some(line) = order.lines.iter().find(|line| line.id == state.line) else {
             continue;
         };
+        let Some(product) = line.product.clone() else {
+            continue;
+        };
+        let variant =
+            crate::actions::receipt_variant(handle, &product, line.variant.as_deref()).await?;
         let parts = crate::kits::components(handle, &product).await?;
         if parts.is_empty() {
-            let take = needs.min(free_of(handle, &product, &order.company).await?);
+            let take =
+                needs.min(free_of(handle, &product, variant.as_deref(), &order.company).await?);
             if take > Decimal::ZERO {
-                hold(handle, &order.id, &state.line, &product, take).await?;
+                hold(
+                    handle,
+                    &order.id,
+                    &state.line,
+                    &product,
+                    variant.as_deref(),
+                    take,
+                )
+                .await?;
             }
             continue;
         }
         let mut take = needs;
         for part in &parts {
             let can = crate::kits::kits_from(
-                free_of(handle, &part.component, &order.company).await?,
+                free_of(handle, &part.component, None, &order.company).await?,
                 part.qty,
             );
             take = take.min(can);
@@ -275,6 +299,7 @@ pub async fn reserve_order(handle: &Handle, id: &str) -> Result<OrderDelivery> {
                     &order.id,
                     &format!("{}-kit-{}", state.line, part.component),
                     &part.component,
+                    None,
                     take * part.qty,
                 )
                 .await?;

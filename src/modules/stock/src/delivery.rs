@@ -3,7 +3,7 @@
 //! The order is `sales`'s, read through its published functions; what is held
 //! for it, what is taken off the shelves and the note that goes with the goods
 //! are this module's. A reservation is one row per order line, and the sum held
-//! for a product never passes what its internal shelves have (the schema's
+//! for a product and size never exceeds the stock of that size (the schema's
 //! rule). Shipping writes the note, its lines and their moves in one
 //! transaction, so a refusal on the last line takes the first with it.
 

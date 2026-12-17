@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 49
+schema_version = 50
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -44,7 +44,7 @@ actions = [
   "stock.carriers", "stock.save_carrier", "stock.charge_shipping", "stock.set_carrier_rule",
   "stock.landed_costs", "stock.landed_cost", "stock.add_landed_cost", "stock.post_landed_cost",
 ]
-hooks = ["stock.a_product_with_stock_is_no_service", "stock.reserves_a_confirmed_order", "stock.a_shipped_order_stays", "stock.releases_a_cancelled_order"]        # other modules' actions this one runs before or after
+hooks = ["stock.a_product_with_stock_is_no_service", "stock.reserves_a_confirmed_order", "stock.reserves_a_line_added_to_a_confirmed_order", "stock.a_shipped_order_stays", "stock.releases_a_cancelled_order"]        # other modules' actions this one runs before or after
 events = []       # domain events this module subscribes to
 approvals = ["stock.adjust", "stock.issue"]  # posted only once a second person says yes
 surfaces = ["stock.adjust_form", "stock.list", "stock.issue", "stock.receive", "stock.batches_form", "stock.order_delivery", "stock.delivery", "stock.delivery_sheet", "stock.delivery_file", "stock.deliveries", "stock.places", "stock.place", "stock.on_hand", "stock.product_stock", "stock.lot", "stock.lot_label", "stock.counts", "stock.count", "stock.transfers", "stock.transfer_document", "stock.value", "stock.overview_card", "stock.pick_batches", "stock.pick_phone", "stock.carriers", "stock.routes", "stock.procurements", "stock.procurement"]

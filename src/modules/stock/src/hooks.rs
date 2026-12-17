@@ -60,6 +60,29 @@ pub fn definitions() -> Vec<HookDef> {
             },
         },
         HookDef {
+            name: "stock.reserves_a_line_added_to_a_confirmed_order",
+            action: "sales.add_order_line",
+            // After: the line is already written. A draft waits for its
+            // confirmation; a confirmed order holds what this line needs now.
+            when: When::After,
+            summary: "A stocked line added to a confirmed order holds what the shelves have free",
+            handler: |ctx, input, _| {
+                Box::pin(async move {
+                    let id = input["id"].as_str().unwrap_or_default().to_string();
+                    let Some(order) =
+                        xlarge_module_sales::published::order_to_deliver(ctx.handle(), &id).await?
+                    else {
+                        return Ok(());
+                    };
+                    if order.state != "confirmed" {
+                        return Ok(());
+                    }
+                    crate::delivery::reserve_order(ctx.handle(), &id).await?;
+                    Ok(())
+                })
+            },
+        },
+        HookDef {
             name: "stock.a_shipped_order_stays",
             action: "sales.cancel_order",
             // A guard: the delivery notes are this module's rows, and the goods
