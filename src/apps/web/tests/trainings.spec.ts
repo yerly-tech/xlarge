@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, revealEntry, signIn, unique } from "./session";
+import { labels, press, revealEntry, signIn, unique } from "./session";
 
 // Trainings, certificates and badges (spec 120), walked at a phone's width and
 // a laptop's and photographed: a forklift licence recorded for somebody with
@@ -70,7 +70,7 @@ for (const [width, height, name] of [
     await adding.getByLabel(text("trainings.field.badge"), { exact: true }).fill(badge);
     await adding.getByRole("button", { name: text("trainings.action.add_badge"), exact: true }).click();
     await expect(page.getByRole("cell", { name: badge, exact: true })).toBeVisible();
-    await page.getByRole("button", { name: text("trainings.action.award"), exact: true }).click();
+    await press(page.getByRole("button", { name: text("trainings.action.award"), exact: true }));
     const awarding = page.getByRole("dialog");
     await awarding
       .getByRole("combobox", { name: text("trainings.field.badge"), exact: true })

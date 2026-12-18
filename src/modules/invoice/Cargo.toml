@@ -32,7 +32,7 @@ typst = { workspace = true }
 typst-as-lib = { workspace = true }
 typst-pdf = { workspace = true }
 typst-layout = { workspace = true }
-lopdf = { version = "0.42.0", default-features = false }
+lopdf = { version = "0.48.0", default-features = false }
 base64 = { workspace = true }
 # Customers, products, selling VAT rates and currencies through their owners'
 # doors, and a draft written from a sales order (spec 020).

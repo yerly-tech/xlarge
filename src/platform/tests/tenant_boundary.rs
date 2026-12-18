@@ -164,6 +164,35 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          function and parameter name that follows it",
     ),
     (
+        "platform/src/module_rename.rs",
+        "body",
+        "one of this file's `const &str` statements (`MOVE_GRANTS`, `MOVE_JOBS`, \
+         `MOVE_SEED_NOTE`, `MOVE_SCHEMA_VERSION`) handed to `run`, or the batch \
+         `move_table` writes from its own text around `table` and `recode` (see \
+         those); every value is bound",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "table",
+        "a table name read back out of the workspace's own `INFO FOR DB` that begins \
+         with a renamed module's earlier key, a constant in that module's crate, and \
+         `_`; spliced into `REMOVE TABLE` because the statement takes no bound name. \
+         `plain` (ASCII letters, digits and underscore) checks it first and any other \
+         name is refused",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "recode",
+        "one `UPDATE $to SET <field> = …` per code field the renamed module names in \
+         a constant (`Rename::codes`), run on each copied row; the field is checked \
+         by `plain` and refused otherwise, the record and every value are bound",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "MOVE_PLATFORM",
+        "this file's own `const &str`; the workspace and both keys are bound",
+    ),
+    (
         "door/src/restore.rs",
         "what",
         "the argument of `described`, which is called with two things only: \
@@ -752,20 +781,20 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code counts; every value the evidence answered is bound (spec 108)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "after",
         "one of two literals in this function: the cursor comparison, or an \
          empty string when there is no cursor. The cursor's time and id are \
          bound as `$after` and `$after_id`",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "take",
         "`series::taking(...)` for an opening's number: the key is the module's `SERIES` \
          constant and the period `series::period_now`'s (spec 119)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
@@ -911,7 +940,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          module's `SERIES` constant and the period `series::period_now`'s (spec 017)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "books",
         "`books::statement()`: the platform's own `&'static str`, a fixed \
          CREATE of a `books.entry_due` outbox row whose every value is a bound \
@@ -919,7 +948,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "take",
         "`series::taking(...)` for a delivery note's number, as for a quote's: \
          the platform's SurrealQL in the write's own transaction, so a refused \
@@ -1327,7 +1356,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          keeps only plain identifiers, and the fingerprint's key is bound",
     ),
     (
-        "platform/src/outgoing.rs",
+        "platform/src/outgoing/retention.rs",
         "forget_person_sql",
         "the fixed statement that clears a person's mail: its only outside value \
          is the person, written as `$person` inside `forget_person` and bound \
@@ -1335,7 +1364,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code's words (spec 030, spec 076)",
     ),
     (
-        "platform/src/outgoing.rs",
+        "platform/src/outgoing/limits.rs",
         "statement",
         "a `&'static str`: one of the two literals `Count::take` writes, one per \
          count table, the key and the cap bound (spec 076)",

@@ -125,7 +125,7 @@ xlarge-module-workplace = { path = "../../modules/workplace" }
 xlarge-module-lunch = { path = "../../modules/lunch" }
 xlarge-module-feedback = { path = "../../modules/feedback" }
 xlarge-module-payroll = { path = "../../modules/payroll" }
-xlarge-module-odoo = { path = "../../modules/odoo" }
+xlarge-module-erp-import = { path = "../../modules/erp_import" }
 # The public site (spec 179). It depends on nothing.
 xlarge-module-website = { path = "../../modules/website" }
 xlarge-module-uom = { path = "../../modules/uom" }

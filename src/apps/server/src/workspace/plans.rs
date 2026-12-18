@@ -128,8 +128,11 @@ pub async fn migrate_billing(db: &Db) -> Result<usize> {
 
 /// The opening price list, on a hosted database that has none (spec 146).
 /// A server of one's own is left without one. A list already there, draft
-/// or published, is not replaced.
+/// or published, is not replaced. First, on every boot, a list an earlier
+/// build wrote prices the import app under the key it has now, in every
+/// version, so it is never quoted at 0.
 pub async fn seed_prices(db: &Db, hosted: bool) -> Result<bool> {
+    xlarge_module_erp_import::move_earlier_prices(&db.platform().await?).await?;
     if !hosted {
         return Ok(false);
     }

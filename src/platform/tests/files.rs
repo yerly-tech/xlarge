@@ -436,7 +436,7 @@ fn allow_write(path: &std::path::Path) {
 #[cfg(windows)]
 fn deny_write(path: &std::path::Path) {
     // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, and not FILE_GENERIC_WRITE.
-    set_user_access(path, 0x1200_89 | 0x1200_a0);
+    set_user_access(path, 0x0012_0089 | 0x0012_00a0);
 }
 
 #[cfg(windows)]

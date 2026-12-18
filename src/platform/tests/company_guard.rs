@@ -203,27 +203,27 @@ const EXCEPTIONS: &[Exception] = &[
     // The laboratory's exceptions (lab_results, lab_samples, lab_methods)
     // left with its modules (spec 207 step 2.5); its repository scans them.
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/ratings.rs",
         item: "operator_report",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor aggregate applies READ_AND and the company binds before any channel is read",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "opens_since",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor count applies both the source company and READ_AND",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "row",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor read applies READ_AND and validates the returned company before reading its channel",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "row_by_token",
         reason: "livechat_conversation is PERMISSIONS NONE; the public token lookup stays on the editor connection with READ_AND and then validates the stored company",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "conversations",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor list applies READ_AND and its company binds before any channel is read",
     },

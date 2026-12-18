@@ -329,11 +329,11 @@ pub enum ConfigCommand {
     },
 }
 
-/// `xlarge import odoo`. Commit is `--yes` after the dry run.
+/// `xlarge import erp`. Commit is `--yes` after the dry run.
 #[derive(Debug, Subcommand)]
 pub enum ImportCommand {
-    /// Count an Odoo export, and commit it only with `--yes`.
-    Odoo {
+    /// Count an export from another ERP, and commit it only with `--yes`.
+    Erp {
         /// The export folder.
         folder: PathBuf,
         /// Commit the dry run. Without this, nothing is written.

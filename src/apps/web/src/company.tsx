@@ -45,7 +45,7 @@ export function CompanySwitcher(props: { onSwitched?: () => void }) {
   return (
     <Show when={companies.length > 1}>
       <select
-        class="h-9 max-w-[7.5rem] shrink-0 rounded-lg border border-xl-stroke bg-xl-field px-2 text-sm text-xl-navy sm:max-w-52"
+        class="h-xl-control min-w-0 max-w-[min(7.5rem,24vw)] rounded-(--safir-control-radius) border border-xl-edge bg-xl-field px-2 text-sm text-xl-navy sm:max-w-52"
         aria-label={t("shell.company")}
         value={current()}
         onChange={(event) => void choose(event.currentTarget.value)}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { pickLanguage, revealEntry, signIn, unique } from "./session";
+import { pickLanguage, press, revealEntry, signIn, unique } from "./session";
 
 // YerlyBot opens the invoice list (spec 150, A2) and the booking dialog
 // filled in (spec 150, B2). The company's model is the in-process stand-in,
@@ -305,7 +305,7 @@ for (const lang of ["tr", "en"] as const) {
           await expect(bubble).toBeHidden();
         }
 
-        await page.getByRole("button", { name: text("appointment.action.cancel"), exact: true }).click();
+        await press(page.getByRole("button", { name: text("appointment.action.cancel"), exact: true }));
         const cancelling = page.getByRole("dialog", { name: text("appointment.action.cancel") });
         // English names both this submit and the dialog's own cancel "Cancel".
         await cancelling.locator("button[type=submit]").click();

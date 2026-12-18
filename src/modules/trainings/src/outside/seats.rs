@@ -108,6 +108,7 @@ async fn create_seat(
 /// Open a free course, or say whether a priced one is already paid.
 /// A priced course is not paid here.
 pub async fn join(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
     let offer = ready_offer(ctx.handle(), course).await?;
     learner_row(ctx.handle(), learner).await?;
     if offer.price_kurus.is_none() {
@@ -132,6 +133,8 @@ pub async fn join(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
 /// Open the pay link for a priced course. Demo is collected here. A transfer
 /// admits while the payment stays pending. iyzico admits from [`noted`].
 pub async fn pay(ctx: &Ctx, learner: &str, course: &str, ask: PayAsk) -> Result<Paid> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
+    ctx.refuse_read_only("payment", "payment.begin")?;
     let offer = ready_offer(ctx.handle(), course).await?;
     let Some(amount) = offer.price_kurus else {
         return Err(AppError::new("trainings.outside.price").on_field("priceKurus"));
@@ -240,6 +243,9 @@ async fn ensure_attempt(
 
 /// Collect a pending demo, then admit when the payment is done.
 /// A transfer that already admitted returns that seat.
+///
+/// This stays open while trainings or payment is read-only: it admits a
+/// payment the learner already made.
 pub async fn settle(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
     let offer = ready_offer(ctx.handle(), course).await?;
     let Some(seat) = seat_row(ctx.handle(), learner, &offer.course).await? else {
@@ -276,6 +282,9 @@ pub async fn settle(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
 }
 
 /// A signed iyzico notice. A done course payment admits once.
+///
+/// This stays open while trainings or payment is read-only: it admits a
+/// payment the learner already made.
 pub async fn noted(ctx: &Ctx, notice: NoticeIn) -> Result<Option<String>> {
     let attempt = pay::webhook(ctx, notice).await?;
     let opened = pay::opened(ctx, &attempt.id).await?;
@@ -306,6 +315,7 @@ pub async fn noted(ctx: &Ctx, notice: NoticeIn) -> Result<Option<String>> {
 /// Mark a lesson done. The course is free or already paid, and the lesson
 /// belongs to the revision published now. A second mark changes nothing.
 pub async fn mark(ctx: &Ctx, learner: &str, lesson: &str) -> Result<Progress> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
     learner_row(ctx.handle(), learner).await?;
     let lesson = lesson_face(ctx.handle(), lesson).await?;
     let face = course_face(ctx.handle(), &lesson.course).await?;

@@ -16,6 +16,7 @@ pub async fn sign_up(ctx: &Ctx, email: &str) -> Result<Learner> {
 /// Sign up with the name the certificate prints. A learner who already has a
 /// name keeps it; one who has none takes the name given here.
 pub async fn sign_up_named(ctx: &Ctx, email: &str, name: Option<&str>) -> Result<Learner> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
     let email = email_of(email)?;
     let name = name.map(name_of).transpose()?;
     if let Some(found) = learner_by_email(ctx.handle(), &email).await? {
@@ -73,6 +74,7 @@ pub const CODE_WINDOW: &str = "1h";
 /// address mailed `CODES_PER_ADDRESS` codes within `CODE_WINDOW` gets none,
 /// and `None` tells the caller to mail nothing and answer as it always does.
 pub async fn request_code(ctx: &Ctx, email: &str, name: Option<&str>) -> Result<Option<Code>> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
     let email = email_of(email)?;
     name.map(name_of).transpose()?;
     let email = address_of(ctx.handle(), email).await?;
@@ -129,6 +131,7 @@ pub async fn prove(
     code: &str,
     name: Option<&str>,
 ) -> Result<(Learner, String)> {
+    ctx.refuse_read_only("trainings", "trainings.outside")?;
     let email = email_of(email)?;
     name.map(name_of).transpose()?;
     let email = address_of(ctx.handle(), email).await?;

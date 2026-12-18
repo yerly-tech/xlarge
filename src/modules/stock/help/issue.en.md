@@ -14,7 +14,7 @@ Giving stock out moves a product from one place to another: from a shelf to prod
 3. Choose the two places under **From** and **To**; for example from STOCK to PRODUCTION.
 4. Type **How much**, in the product's unit; add a **Reference** if you wish.
 5. Click **Give it out**. You land on the **Batches** list.
-6. To see what is left, open **On hand**. It shows each product's **On hand**, **Reserved**, **Free** and **In transit**, the batches expiring within thirty days, and every batch by place.
+6. To see what is left, open **On hand**. It shows each product's **On hand**, **Reserved**, **Free** and **In transit**, and every batch by place. It flags batches expiring within the product's alert window, which defaults to thirty days.
 
 ## Good to know
 - A shelf never goes below nought. Asking for more is refused, and you are told how much is there.

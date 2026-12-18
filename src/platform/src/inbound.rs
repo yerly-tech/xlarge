@@ -234,9 +234,13 @@ pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<La
             }
         }
     };
-    let (alias, target) = match &route {
-        Route::Reply { .. } => (None, "reply".to_string()),
-        Route::Alias(alias) => (Some(alias.local.clone()), alias.target.clone()),
+    let (alias, target, alias_record) = match &route {
+        Route::Reply { .. } => (None, "reply".to_string(), None),
+        Route::Alias(alias) => (
+            Some(alias.local.clone()),
+            alias.target.clone(),
+            alias.record.clone(),
+        ),
     };
     let claimed = match incoming::claim(
         ctx.handle(),
@@ -244,11 +248,15 @@ pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<La
         &letter.message_id,
         alias.as_deref(),
         &target,
+        alias_record.as_deref(),
     )
     .await?
     {
         incoming::Claim::Mine(claimed) => claimed,
         incoming::Claim::Done => return Ok(nothing()),
+        // The letter waits for the owner's word (`mail.waiting`): a second
+        // delivery does not decide it.
+        incoming::Claim::Review => return Ok(nothing()),
         incoming::Claim::Held => return Err(AppError::busy("mail.inbound_busy")),
     };
     match land_claimed(ctx, &letter, route, &claimed).await {

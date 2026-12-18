@@ -185,7 +185,8 @@ async fn fall(db: &Db, record: &Tenant, plan: &plan::WorkspacePlan) -> Result<()
 }
 
 /// The app whose records were written most during the trial. A tie is the
-/// first of them in the catalog. Core writes are not an app's.
+/// first of them in the catalog. Core writes are not an app's. A renamed
+/// module's writes under its earlier key count for its app now.
 async fn most_used(db: &Db, tenant: &str) -> Result<Option<String>> {
     let id = xlarge_platform::db::TenantId::parse(tenant.to_string())?;
     let handle = db.tenant(&id).await?;
@@ -204,7 +205,9 @@ async fn most_used(db: &Db, tenant: &str) -> Result<Option<String>> {
         if entitlement::is_platform(module) {
             continue;
         }
-        let Some(app) = xlarge_catalog::apps::app_of(module) else {
+        // The chain keeps an action under the key its module had then.
+        let module = modules::key_now(module)?;
+        let Some(app) = xlarge_catalog::apps::app_of(&module) else {
             continue;
         };
         *counts.entry(app.to_string()).or_default() += 1;
