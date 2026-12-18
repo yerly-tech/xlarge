@@ -374,7 +374,12 @@ that: it puts the store it set aside back and restores the pre-move backup on
 3.3.5. If that store is gone, it keeps the one 4.1 wrote beside it, as
 `database-<release>-<backup>`, and restores onto an empty store. When that name
 is already taken by an earlier rollback of the same update, it refuses and
-names the folders: move that folder away and run it again. Rows written
+names the folders: move that folder away and run it again. Harbor writes the
+SurrealDB version into the store (`database/.xlarge-surrealdb`) before it
+starts one on it, and never starts 3.3.5 on a store 4.x wrote: such a rollback
+is refused before anything stops, naming the folders. A move killed before its
+store was fully set aside is put back by the next run, and its backup is not
+offered to `xlarge rollback --backup` later. Rows written
 on 4.1 after the flag came off are not in either; a takeout of 4.1 is not
 promised to restore on 3.3.5.
 

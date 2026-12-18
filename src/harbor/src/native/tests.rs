@@ -974,6 +974,124 @@ fn a_rollback_naming_an_older_backup_whose_left_folder_exists_is_refused() {
     );
 }
 
+/// Review of e8284b4, finding 1: a move killed inside the set-aside (B1) and
+/// put back, then a completed move (B2) whose 4.1 store holds data. Returns
+/// B1's id; `database` is 4.1's store and `database-0.1.0` the 3.x one.
+fn an_interrupted_move_then_a_completed_one(world: &mut Held) -> String {
+    set_halt(Some("set_aside_renamed"));
+    let error = native(world)
+        .perform("update", &world.env)
+        .expect_err("killed");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    let b1 = journal_of(world)["backup"]
+        .as_str()
+        .expect("B1")
+        .to_string();
+    let resumed = native(world)
+        .perform("rollback", &world.env)
+        .expect("the store is put back");
+    assert_eq!(resumed["rolled_back"], true, "{resumed}");
+    world.system.clock += Duration::from_secs(60);
+    let second = native(world)
+        .perform("update", &world.env)
+        .expect("the second move");
+    assert_eq!(second["rolled_back"], false, "{second}");
+    assert_ne!(second["backup"].as_str(), Some(b1.as_str()));
+    write_on_41(world);
+    *world.host.database.borrow_mut() = b"written on 4.1\n".to_vec();
+    world.system.clock += Duration::from_secs(60);
+    world.env.backup_id = Some(b1.clone());
+    b1
+}
+
+/// Nothing changed: 4.x programs, `current` 0.2.0, 4.1's store and the 3.x
+/// store as they were, nothing imported.
+fn nothing_changed_on_41(world: &Held, imports_before: usize) {
+    let data = &world.places.data;
+    assert_eq!(imports(world), imports_before, "nothing imported");
+    assert_ne!(
+        std::fs::read(world.places.install.join("bin").join("surreal")).expect("surreal"),
+        b"surreal-3-bytes",
+        "SurrealDB stays at 4.x"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.places.install.join("current"))
+            .expect("current")
+            .trim(),
+        "0.2.0"
+    );
+    assert_eq!(
+        std::fs::read(data.join("database").join("41-store")).expect("4.1's store"),
+        b"4.1 rows\n",
+        "4.1's store untouched"
+    );
+    assert_eq!(
+        std::fs::read(data.join("database-0.1.0").join("3x-store")).expect("3.x store"),
+        b"3.3.5 rows\n",
+        "the 3.x store untouched"
+    );
+    assert_eq!(world.host.database.borrow().as_slice(), b"written on 4.1\n");
+}
+
+/// Review of e8284b4, finding 1: the interrupted move's backup B1 is not one
+/// to roll back to. `xlarge rollback --backup B1 --yes` is refused and 3.3.5
+/// never starts on, or imports into, the store 4.1 wrote.
+#[test]
+fn a_rollback_to_the_backup_of_an_interrupted_move_is_refused() {
+    let mut world = on_3x("interrupted-b1");
+    let b1 = an_interrupted_move_then_a_completed_one(&mut world);
+    let before = imports(&world);
+    let error = native(&world)
+        .perform("rollback", &world.env)
+        .expect_err("refused")
+        .to_string();
+    assert!(error.contains(&b1), "{error}");
+    nothing_changed_on_41(&world, before);
+}
+
+/// Review of e8284b4, finding 1, with B1 recorded as e8284b4 recorded it
+/// (`moved_store: false`): the store's own marker says SurrealDB 4.1 wrote
+/// it, so 3.3.5 is not started on it, and the refusal names the folders.
+#[test]
+fn a_rollback_never_starts_3x_on_a_store_4x_wrote() {
+    let mut world = on_3x("interrupted-b1-old-history");
+    let b1 = an_interrupted_move_then_a_completed_one(&mut world);
+    let path = world.places.install.join(HISTORY_FILE);
+    let mut history: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|_| "{}".into()))
+            .unwrap_or_else(|_| serde_json::json!({}));
+    let mut entries = history["entries"].as_array().cloned().unwrap_or_default();
+    if !entries.iter().any(|entry| entry["backup"] == b1.as_str()) {
+        entries.push(serde_json::json!({
+            "backup": b1,
+            "backup_dir": world.env.backup_dir,
+            "from_version": "0.1.0",
+            "to_version": "0.2.0",
+        }));
+    }
+    for entry in &mut entries {
+        if entry["backup"] == b1.as_str() {
+            entry["moved_store"] = serde_json::Value::Bool(false);
+        }
+    }
+    history["entries"] = serde_json::Value::Array(entries);
+    std::fs::write(&path, serde_json::to_string_pretty(&history).expect("json")).expect("history");
+    let before = imports(&world);
+    let error = native(&world)
+        .perform("rollback", &world.env)
+        .expect_err("refused")
+        .to_string();
+    let data = &world.places.data;
+    assert!(
+        error.contains(&data.join("database").display().to_string()),
+        "{error}"
+    );
+    assert!(error.contains("database-0.1.0"), "{error}");
+    assert!(error.contains("4.1"), "{error}");
+    nothing_changed_on_41(&world, before);
+}
+
 /// `xlarge rollback` after a move puts the 3.x store back and restores the
 /// pre-move backup on 3.3.5, the rollback the deployment guide gives.
 #[test]

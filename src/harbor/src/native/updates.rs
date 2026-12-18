@@ -65,7 +65,12 @@ impl Native<'_> {
             this.lay_down(&manifest, &pins, &bytes, env)?;
             Ok(())
         })?;
-        self.step(&mut journal, "start", env, |this| this.restart())?;
+        self.step(&mut journal, "start", env, |this| {
+            // Stamped before the start: the new SurrealDB writes its format
+            // into the store as soon as it opens it.
+            this.stamp_store(&to_database)?;
+            this.restart()
+        })?;
         if moves_store {
             if let Err(error) = self.restore_folder(&backup.folder(&env.backup_dir)) {
                 journal.failure = Some(format!(
@@ -134,6 +139,11 @@ impl Native<'_> {
         }
         // Before the release is stopped, not after.
         backup::verify(&record.backup_dir.join(&record.backup))?;
+        if !record.moved_store {
+            // The store stays where it is, so it must be one the older
+            // SurrealDB can open: nothing is stopped or changed otherwise.
+            self.store_opens_on(&record.from_version, &record.to_version)?;
+        }
         let mut steps = vec!["swap".to_string()];
         if record.moved_store {
             steps.push("set_aside".to_string());
@@ -179,6 +189,9 @@ impl Native<'_> {
                 return Err(Error::Plan("stopped after put_back".into()));
             }
         }
+        // Whatever the journal and the history say, an older SurrealDB never
+        // starts on a store a newer major wrote.
+        self.store_opens_on(&journal.from_version, &journal.to_version)?;
         self.publish_version(&journal.from_version)?;
         self.restart()?;
         // A failed move leaves the old store as the old release left it: the
@@ -198,7 +211,15 @@ impl Native<'_> {
             .failure
             .clone()
             .unwrap_or_else(|| format!("restored {}", journal.backup));
-        remember(&journal)?;
+        // A move killed between its intent and the end of the set-aside
+        // leaves no backup to roll back to: what it went back to is not what
+        // its record would say.
+        let interrupted_move = !journal.by_hand
+            && journal.steps.iter().any(|step| step == "setting_aside")
+            && !journal.steps.iter().any(|step| step == "set_aside");
+        if !interrupted_move {
+            remember(&journal)?;
+        }
         journal.open = false;
         journal.failure = Some(detail.clone());
         journal.steps.push("rolled_back".to_string());
@@ -227,6 +248,46 @@ impl Native<'_> {
             .and_then(|text| serde_json::from_str::<Vec<BinaryPin>>(&text).ok())
             .map(|pins| database_pin(&pins))
             .unwrap_or_default()
+    }
+
+    /// Writes into the store the SurrealDB version that is about to open it.
+    pub(super) fn stamp_store(&self, database: &str) -> Result<(), Error> {
+        let store = self.store();
+        if database.is_empty() || !store.is_dir() {
+            return Ok(());
+        }
+        install::write(&store.join(STORE_MARKER), &format!("{database}\n"), false)
+    }
+
+    /// Refused when the store in place was written by a newer SurrealDB
+    /// major than the one `version` runs: that SurrealDB cannot open it, and
+    /// a restore into it would write over the newer release's data. A store
+    /// without a marker, or a version whose pins cannot be read, is not
+    /// refused.
+    fn store_opens_on(&self, version: &str, newer: &str) -> Result<(), Error> {
+        let store = self.store();
+        let wants = self.database_of(version);
+        let Ok(text) = std::fs::read_to_string(store.join(STORE_MARKER)) else {
+            return Ok(());
+        };
+        let wrote = text.trim();
+        match (major(wrote), major(&wants)) {
+            (Some(wrote_major), Some(wants_major)) if wrote_major > wants_major => {}
+            _ => return Ok(()),
+        }
+        let kept = self.kept_store(version);
+        let where_kept = if kept.exists() {
+            format!(" The store {version} ran on is {}.", kept.display())
+        } else {
+            String::new()
+        };
+        Err(Error::Plan(format!(
+            "{store} was written by SurrealDB {wrote}, and {version} runs SurrealDB {wants}, \
+             which cannot open it: {version} is not started on it and nothing is restored \
+             into it.{where_kept} Roll back with a backup taken by the update to {newer} \
+             that set that store aside, or leave {store} where it is",
+            store = store.display(),
+        )))
     }
 
     /// The store the database service opens.
@@ -463,6 +524,14 @@ enum PutBack {
     Empty,
 }
 
+/// The file in the store naming the SurrealDB version that last opened it.
+const STORE_MARKER: &str = ".xlarge-surrealdb";
+
+/// The major of a version such as `4.1.1`.
+fn major(version: &str) -> Option<u64> {
+    version.split('.').next()?.trim().parse().ok()
+}
+
 /// A folder that exists and holds at least one entry.
 fn holds_anything(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
@@ -559,7 +628,12 @@ fn remember(journal: &Journal) -> Result<(), Error> {
             backup_dir: journal.backup_dir.clone(),
             from_version: journal.from_version.clone(),
             to_version: journal.to_version.clone(),
-            moved_store: journal.steps.iter().any(|step| step == "set_aside"),
+            // The intent, not the end of the set-aside: a move that began
+            // may have renamed the store.
+            moved_store: journal
+                .steps
+                .iter()
+                .any(|step| step == "set_aside" || step == "setting_aside"),
         },
     );
     history.entries.truncate(update::ROLLBACK_KEEP);
