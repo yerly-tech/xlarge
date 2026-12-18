@@ -576,7 +576,7 @@ pub async fn void_leaf(ctx: &Ctx, input: VoidLeaf) -> Result<serde_json::Value> 
             .query(format!(
                 "SELECT {LEAF_FIELDS} FROM cheque_leaf
                  WHERE account = type::record('bank_account', $account)
-                   AND number = $number AND {READ_IN} LIMIT 1"
+                   AND number = $number AND {READ_IN} ORDER BY id LIMIT 1"
             ))
             .bind(("account", account.id.clone()))
             .bind(("number", number.clone()))

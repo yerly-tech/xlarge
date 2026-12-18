@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::{self, READ_AND, READ_IN};
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -190,7 +190,7 @@ pub async fn spawn_next(ctx: &Ctx, task_id: &str) -> Result<Option<String>> {
              WHERE task = type::record('project_task', $task) {READ_AND};
              SELECT IF milestone = NONE THEN NONE ELSE record::id(milestone) END AS milestone,
                     note, priority, <string>planned_hours AS planned
-             FROM type::record('project_task', $task) WHERE {READ_IN};"
+             FROM project_task WHERE id = type::record('project_task', $task) {READ_AND};"
         ))
         .bind(("task", task.id.clone()))
         .bind(("xl_open", open))

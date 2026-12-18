@@ -91,7 +91,7 @@ async fn a_database_with_data_in_it_survives_the_next_schema() -> Result<()> {
     // The new field is there, empty, on the row that existed before it did.
     let mut response = handle
         .conn()
-        .query("SELECT nickname FROM app_user LIMIT 1")
+        .query("SELECT nickname FROM app_user ORDER BY id LIMIT 1")
         .await?;
     let rows: Vec<serde_json::Value> = response.take(0)?;
     assert_eq!(rows.len(), 1);
@@ -512,7 +512,7 @@ async fn an_edited_addition_reaches_a_workspace_that_already_exists() -> Result<
         .check()?;
     let mut response = handle
         .conn()
-        .query("SELECT stock_note FROM app_user LIMIT 1")
+        .query("SELECT stock_note FROM app_user ORDER BY id LIMIT 1")
         .await?;
     let rows: Vec<serde_json::Value> = response.take(0)?;
     assert_eq!(rows[0]["stock_note"], "bay 4");

@@ -31,7 +31,7 @@ pub async fn overview(
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PROGRAMME_FIELDS} FROM calibration WHERE state = 'active' LIMIT 10000"
+            "SELECT {PROGRAMME_FIELDS} FROM calibration WHERE state = 'active' ORDER BY id LIMIT 10000"
         ))
         .await
         .map_err(AppError::from)?;
@@ -88,7 +88,7 @@ pub async fn figures(handle: &Handle, on_day: &str) -> Result<serde_json::Value>
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PROGRAMME_FIELDS} FROM calibration WHERE state = 'active' LIMIT 10000"
+            "SELECT {PROGRAMME_FIELDS} FROM calibration WHERE state = 'active' ORDER BY id LIMIT 10000"
         ))
         .await
         .map_err(AppError::from)?;

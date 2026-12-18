@@ -57,7 +57,7 @@ async fn erasing_a_lead_clears_its_whatsapp_thread_and_keeps_the_title() {
 
     let mut response = handle
         .conn()
-        .query("SELECT record::id(id) AS id, record::id(lead) AS lead FROM crm_whatsapp_thread LIMIT 1")
+        .query("SELECT record::id(id) AS id, record::id(lead) AS lead FROM crm_whatsapp_thread ORDER BY id LIMIT 1")
         .await
         .expect("a read");
     let threads: Vec<serde_json::Value> = response.take(0).expect("rows");

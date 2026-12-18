@@ -372,7 +372,7 @@ pub async fn sweep(handle: &Handle, now: DateTime<Utc>) -> Result<()> {
              DELETE oauth_request WHERE expires_at < type::datetime($day_ago);
              DELETE oauth_code WHERE expires_at < type::datetime($day_ago);
              DELETE oauth_refresh WHERE expires_at < type::datetime($now)
-                 OR spent_at < type::datetime($day_ago);
+                 OR (spent_at != NONE AND spent_at < type::datetime($day_ago));
              -- The `state`s of single sign-ins whose end is a day gone
              -- (spec 074).
              DELETE sso_spent WHERE expires_at < type::datetime($day_ago);",

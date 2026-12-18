@@ -31,7 +31,7 @@ const FIELDS: &str = "record::id(id) AS id, sku, sku_key, name, barcode, customs
                          AS expense_account, \
                       IF tax != NONE THEN tax \
                          ELSE IF category = NONE THEN NONE ELSE category.tax END AS tax, \
-                      { LET $product = id; (SELECT VALUE record::id(tag) FROM product_tag_link WHERE product = $product) } AS tags, \
+                      { LET $product = id; (SELECT VALUE record::id(tag) FROM product_tag_link WHERE product = $product ORDER BY id) } AS tags, \
                       type::decimal(weight ?? 0) AS weight, \
                       type::decimal(volume ?? 0) AS volume, \
                       variant_limit ?? 200 AS variant_limit, \

@@ -303,6 +303,7 @@ mod tests {
             digest: digest(mark),
         };
         ReleaseManifest {
+            database_version: None,
             version: version.to_string(),
             images: Images {
                 database: image("surrealdb/surrealdb", marks[0]),

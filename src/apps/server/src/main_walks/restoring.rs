@@ -462,11 +462,12 @@ async fn a_restore_that_stops_half_way_leaves_nothing_anybody_can_sign_in_to() -
     let store = Store::in_memory();
     a_stocked_workspace(&db).await?;
     // A name this build could not have written, which the clean-up
-    // refuses to splice — after the workspace exists.
+    // refuses to splice — after the workspace exists. A table, because a
+    // takeout's events are never replayed (`surql::without_events`).
     let tampered = a_takeout_with(
         &db,
         &store,
-        "DEFINE EVENT OVERWRITE `not-a-plain-name` ON TABLE stock_move WHEN true THEN {};",
+        "DEFINE TABLE OVERWRITE `not-a-plain-name` SCHEMALESS;",
     )
     .await?;
     let refused = restore(

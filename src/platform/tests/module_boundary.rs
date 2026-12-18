@@ -2506,13 +2506,13 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
             &stock,
             Kind::Rust,
             None,
-            "LET $m = (SELECT * FROM ONLY stock_move LIMIT 1); RETURN $m.by.password_hash",
+            "LET $m = (SELECT * FROM ONLY stock_move ORDER BY id LIMIT 1); RETURN $m.by.password_hash",
         ),
         (
             &stock,
             Kind::Rust,
             None,
-            "SELECT (SELECT VALUE $parent.by.password_hash FROM ONLY stock_lot LIMIT 1) AS h FROM stock_move",
+            "SELECT (SELECT VALUE $parent.by.password_hash FROM ONLY stock_lot ORDER BY id LIMIT 1) AS h FROM stock_move",
         ),
         (
             &stock,
@@ -2690,7 +2690,7 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
             &stock,
             Kind::Rust,
             None,
-            "LET $x = (SELECT * FROM ONLY stock_move LIMIT 1); RETURN $x.qty",
+            "LET $x = (SELECT * FROM ONLY stock_move ORDER BY id LIMIT 1); RETURN $x.qty",
         ),
         (
             &stock,

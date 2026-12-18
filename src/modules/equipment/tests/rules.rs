@@ -531,7 +531,7 @@ async fn a_new_maintenance_request_starts_new_corrective_and_unstarted() -> Resu
     let err = refused(
         raw(
             &handle,
-            "CREATE maintenance_request SET equipment = (SELECT VALUE id FROM equipment LIMIT 1)[0], \
+            "CREATE maintenance_request SET equipment = (SELECT VALUE id FROM equipment ORDER BY id LIMIT 1)[0], \
              title = 'x', state = 'in_progress', started_on = '2026-09-18'",
         )
         .await,
@@ -874,7 +874,7 @@ async fn a_plan_s_interval_of_zero_days_is_refused() -> Result<()> {
     let err = refused(
         raw(
             &handle,
-            "CREATE maintenance_plan SET equipment = (SELECT VALUE id FROM equipment LIMIT 1)[0], \
+            "CREATE maintenance_plan SET equipment = (SELECT VALUE id FROM equipment ORDER BY id LIMIT 1)[0], \
                       title = 'x', interval_days = 0, next_due_on = '2026-12-01'",
         )
         .await,

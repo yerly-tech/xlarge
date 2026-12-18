@@ -245,7 +245,7 @@ pub(super) async fn who_could_decide(
 pub async fn ensure_default_policy(handle: &Handle, subject: &str, steps: &[&str]) -> Result<bool> {
     let mut committed = handle
         .guarded(
-            "LET $has = (SELECT VALUE id FROM approval_policy WHERE subject = $subject LIMIT 1);
+            "LET $has = (SELECT VALUE id FROM approval_policy WHERE subject = $subject ORDER BY id LIMIT 1);
              LET $wrote = IF array::len($has) = 0 {
                  CREATE approval_policy SET subject = $subject, steps = $steps;
                  true

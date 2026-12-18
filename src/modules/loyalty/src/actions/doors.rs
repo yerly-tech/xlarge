@@ -24,7 +24,7 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT VALUE record::id(id) FROM loyalty_program WHERE {READ_IN} LIMIT 1"
+            "SELECT VALUE record::id(id) FROM loyalty_program WHERE {READ_IN} ORDER BY id LIMIT 1"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))

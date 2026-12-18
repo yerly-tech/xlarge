@@ -284,8 +284,8 @@ if [ "$COMPOSE" = 1 ]; then
   esac
   prepare_compose_work
   COMPOSE_HOST_ALIAS=$(compose_host_alias)
-  docker image inspect surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9 >/dev/null 2>&1 ||
-    fail "surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9 is not present locally; this rehearsal does not pull it"
+  docker image inspect surrealdb/surrealdb:v4.1.1@sha256:8b4a09863f9c50b04bfc4fba87a18a2ac513eda6714b7dbf36aa4023a504c7e5 >/dev/null 2>&1 ||
+    fail "surrealdb/surrealdb:v4.1.1@sha256:8b4a09863f9c50b04bfc4fba87a18a2ac513eda6714b7dbf36aa4023a504c7e5 is not present locally; this rehearsal does not pull it"
   docker image inspect debian:trixie-slim >/dev/null 2>&1 ||
     fail "debian:trixie-slim is not present locally; this rehearsal does not pull it"
   rustup target list --installed 2>/dev/null | grep -q '^aarch64-unknown-linux-musl$' ||
@@ -1346,7 +1346,7 @@ run_compose_one() {
 name: ${PROJECT}
 services:
   database:
-    image: surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9
+    image: surrealdb/surrealdb:v4.1.1@sha256:8b4a09863f9c50b04bfc4fba87a18a2ac513eda6714b7dbf36aa4023a504c7e5
     container_name: xlarge-151-database
     entrypoint: ["/bin/sh", "-c", "exec /surreal start --bind 0.0.0.0:8000 surrealkv://\$\$HOME/xlarge.db"]
     env_file:
@@ -1448,7 +1448,7 @@ EOF
   cp "$LINUX_BIN" "$WORK/image/xlarge-server"
   cp "$ROOT/deploy/server/backup.sh" "$WORK/image/backup.sh"
   cat >"$WORK/image/Dockerfile" <<'EOF'
-FROM surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9 AS certs
+FROM surrealdb/surrealdb:v4.1.1@sha256:8b4a09863f9c50b04bfc4fba87a18a2ac513eda6714b7dbf36aa4023a504c7e5 AS certs
 FROM debian:trixie-slim
 # The hosted image installs ca-certificates. The
 # local model is plain http, but the server builds one rustls client for it

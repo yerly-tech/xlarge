@@ -319,7 +319,7 @@ async fn matching(handle: &Handle, rule: &Rule, now: DateTime<Utc>) -> Result<Ve
     let mut request = handle
         .conn()
         .query(format!(
-            "SELECT VALUE record::id(id) FROM type::table($table) {clause}{wall} LIMIT {PASS}"
+            "SELECT VALUE record::id(id) FROM type::table($table) {clause}{wall} ORDER BY id LIMIT {PASS}"
         ))
         .bind(("table", rule.table.clone()))
         .bind(("cut", cut))

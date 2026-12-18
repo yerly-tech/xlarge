@@ -100,6 +100,7 @@ IMPORT_CODE=(
   src/apps/server/src/screen_walks/every_field.rs
   src/apps/server/tests/fixtures/kind-grants.toml
   'src/apps/server/tests/fixtures/bce99de/*'
+  'src/apps/server/tests/fixtures/surrealdb-3.3.5/*'
   src/platform/tests/fixtures/schema-versions.toml
   '*Cargo.lock'
   CHANGELOG.md

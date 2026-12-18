@@ -158,7 +158,7 @@ pub async fn transcript_proved(
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM livechat_conversation
-             WHERE proof_kept = $kept AND proof_at > <datetime> $since {READ_AND} LIMIT 1"
+             WHERE proof_kept = $kept AND proof_at > <datetime> $since {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("kept", kept.clone()))
         .bind(("since", since))

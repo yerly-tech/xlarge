@@ -406,7 +406,7 @@ pub async fn revise(ctx: &Ctx, at: At) -> Result<Quote> {
                  CREATE quote_line_choice SET
                      line = (SELECT VALUE id FROM quote_line
                              WHERE quote = type::record('quote', $id)
-                               AND position = $choice.position LIMIT 1)[0],
+                               AND position = $choice.position ORDER BY id LIMIT 1)[0],
                      quote = type::record('quote', $id),
                      added_by = $choice.added_by;
              }};",

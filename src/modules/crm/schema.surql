@@ -1,4 +1,4 @@
--- crm, schema version 12 (spec 091, spec 174, spec 175, spec 178, spec 196, spec 199): leads in the
+-- crm, schema version 13 (spec 091, spec 174, spec 175, spec 178, spec 196, spec 199): leads in the
 -- workspace's own pipeline, their activities, the reasons a lead is lost, the
 -- website's form, and deals on one or more pipelines. The default pipeline is
 -- Sales. A duplicate is merged into the older lead: the newer one stays, marked
@@ -670,7 +670,7 @@ UPDATE crm_credit_once SET company_ref = type::record('company', 'the') WHERE co
 IF array::len(SELECT VALUE id FROM crm_pipeline WHERE name = 'crm.pipeline.sales' LIMIT 1) = 0 {
     CREATE crm_pipeline SET name = 'crm.pipeline.sales', position = 1;
 };
-LET $sales = (SELECT VALUE id FROM crm_pipeline WHERE name = 'crm.pipeline.sales' LIMIT 1)[0];
+LET $sales = (SELECT VALUE id FROM crm_pipeline WHERE name = 'crm.pipeline.sales' ORDER BY id LIMIT 1)[0];
 UPDATE crm_stage SET pipeline = $sales, version = version + 1 WHERE pipeline = NONE;
 UPDATE crm_deal SET state = 'active', version = version + 1 WHERE state = NONE;
 UPDATE crm_lead SET priority = 'low', version = version + 1 WHERE priority = NONE;

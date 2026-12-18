@@ -398,7 +398,7 @@ services:
       - 0.0.0.0:8000
       - --import-file
       - /run/secrets/namespace.surql
-      - surrealkv:///home/nonroot/xlarge.db
+      - {store}
     env_file:
       - ./secrets/database.env
     environment:
@@ -511,6 +511,7 @@ volumes:
         server = images.server.reference(),
         caddy = images.caddy.reference(),
         domain = domain,
+        store = crate::manifest::compose_store(plan.manifest.database()),
     )
 }
 
@@ -543,6 +544,7 @@ mod tests {
 
     fn manifest() -> ReleaseManifest {
         ReleaseManifest {
+            database_version: None,
             version: "0.1.0".into(),
             images: Images {
                 database: PinnedImage {

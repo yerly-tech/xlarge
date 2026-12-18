@@ -177,6 +177,9 @@ impl Db {
             }
             Err(err) => return Err(err),
         };
+        if role == As::Server {
+            self.ensure_database(&conn, name).await?;
+        }
         use_database(&conn, &self.namespace, name).await?;
         let conn = Arc::new(conn);
         // The turn is the database's, not the user's: two handles on the same
@@ -234,6 +237,7 @@ impl Db {
             self.signing_in(name, As::Server),
         )
         .await?;
+        self.ensure_database(&conn, name).await?;
         use_database(&conn, &self.namespace, name).await?;
         let conn = Arc::new(conn);
         let turn = shared_turn(pool, name);

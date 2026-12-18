@@ -15,3 +15,9 @@ path = "junit.xml"
 filter = 'test(/_inside_a_deadline_at_scale$/)'
 test-group = "scale-deadlines"
 threads-required = "num-test-threads"
+
+# Start long 4.1 schema replays early so a partition can use its other
+# threads for short tests while the last replay finishes.
+[[profile.ci.overrides]]
+filter = 'package(xlarge-server) & (binary(eval_148) | test(workspace_walks::) | test(main_walks::) | test(takeout) | test(an_old_one_lending_connector_still_reads))'
+priority = 50

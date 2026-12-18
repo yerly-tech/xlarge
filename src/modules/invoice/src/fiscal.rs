@@ -559,7 +559,7 @@ async fn live_for_country(handle: &Handle, country: &str) -> Result<Option<Posit
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM fiscal_position
-                 WHERE country = $country AND archived = false LIMIT 1",
+                 WHERE country = $country AND archived = false ORDER BY id LIMIT 1",
         )
         .bind(("country", country.to_string()))
         .await
@@ -577,7 +577,7 @@ async fn alone(handle: &Handle, id: &str, abroad: bool, country: Option<&str>) -
             .conn()
             .query(
                 "SELECT VALUE record::id(id) FROM fiscal_position
-                     WHERE abroad = true AND archived = false AND record::id(id) != $id LIMIT 1",
+                     WHERE abroad = true AND archived = false AND record::id(id) != $id ORDER BY id LIMIT 1",
             )
             .bind(("id", id.to_string()))
             .await
@@ -593,7 +593,7 @@ async fn alone(handle: &Handle, id: &str, abroad: bool, country: Option<&str>) -
             .query(
                 "SELECT VALUE record::id(id) FROM fiscal_position
                      WHERE country = $country AND archived = false AND record::id(id) != $id
-                     LIMIT 1",
+                     ORDER BY id LIMIT 1",
             )
             .bind(("id", id.to_string()))
             .bind(("country", country.to_string()))

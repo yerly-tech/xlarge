@@ -59,7 +59,7 @@ async fn an_invoice_from_before_the_field_still_reads() -> Result<()> {
     handle
         .conn()
         .query(
-            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE partner:a SET code = 'C1', name = 'Deniz Su', kind = 'customer';
              CREATE invoice:kept SET number = 'EAR2026000000001', profile = 'earsiv',
                  state = 'issued', kind = 'sale', partner = partner:a,
@@ -79,7 +79,7 @@ async fn an_invoice_from_before_the_field_still_reads() -> Result<()> {
     handle
         .conn()
         .query(
-            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE invoice:old SET number = 'EAR2026000000002', profile = 'earsiv',
                  state = 'issued', kind = 'sale', partner = partner:a,
                  currency = 'TRY', base_currency = 'TRY', places = 2,

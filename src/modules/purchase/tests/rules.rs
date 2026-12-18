@@ -969,7 +969,7 @@ async fn a_supplier_is_scored_once_a_period_and_averaged_from_the_rows() -> Resu
         .query(
             "CREATE supplier_evaluation SET partner = type::record('partner', $partner),
                  period = '2026-Q2', quality = 1, delivery = 1, price = 1,
-                 by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
         )
         .bind(("partner", world.supplier.clone()))
         .await
@@ -3660,7 +3660,6 @@ async fn a_supplier_debit_note_is_dated_and_raises_what_is_open() -> Result<()> 
         "a posting retry adds nothing to what can be paid"
     );
 
-    use surrealdb::types::SurrealValue;
     #[derive(Debug, serde::Deserialize, surrealdb::types::SurrealValue)]
     struct Posted {
         id: String,

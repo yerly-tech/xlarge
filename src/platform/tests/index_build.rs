@@ -277,3 +277,86 @@ async fn a_file_whose_index_builds_behind_is_offered_again_until_it_is_built() -
     }
     panic!("the file was never recorded once its index was built");
 }
+
+#[tokio::test]
+async fn unchanged_legacy_schema_rebuilds_affected_indexes_once() -> Result<()> {
+    const SCHEMA: &str = "DEFINE TABLE OVERWRITE item SCHEMAFULL;
+        DEFINE FIELD OVERWRITE name ON item TYPE string;
+        DEFINE FIELD OVERWRITE price ON item TYPE decimal;
+        DEFINE FIELD OVERWRITE at ON item TYPE datetime DEFAULT time::now();
+        DEFINE INDEX OVERWRITE item_name ON item FIELDS name FULLTEXT ANALYZER xlarge_search BM25;
+        DEFINE INDEX OVERWRITE item_price ON item FIELDS price;
+        DEFINE INDEX OVERWRITE item_at ON item FIELDS at;";
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "items", 1, SCHEMA).await?;
+    rows(
+        &handle,
+        "CREATE item:a SET name = 'Apricot', price = 0.10dec;
+        UPDATE _schema_version:items SET index_format = NONE;",
+    )
+    .await?;
+    assert!(schema::apply(&handle, "items", 1, SCHEMA).await?);
+    rows(
+        &handle,
+        "CREATE item:b SET name = 'Berry', price = 0.20dec;",
+    )
+    .await?;
+    assert!(!schema::apply(&handle, "items", 1, SCHEMA).await?);
+    for index in ["item_name", "item_price", "item_at"] {
+        assert_eq!(ready(&handle, index, "item").await?, Some(1), "{index}");
+    }
+    Ok(())
+}
+
+/// The rebuild reads what the database holds, not the file's text: a module's
+/// index over a field another module types is rebuilt, whether the index is
+/// written `IF NOT EXISTS` or plain, and so is one over a field nobody typed.
+#[tokio::test]
+async fn a_datetime_index_over_another_module_s_field_is_rebuilt() -> Result<()> {
+    const BASE: &str = "DEFINE TABLE OVERWRITE visit SCHEMAFULL;
+        DEFINE FIELD OVERWRITE at ON visit TYPE datetime;
+        DEFINE FIELD OVERWRITE who ON visit TYPE string;
+        DEFINE TABLE OVERWRITE tally SCHEMALESS;";
+    const PLANS: &str = "DEFINE INDEX IF NOT EXISTS visit_at ON visit FIELDS at;
+        DEFINE INDEX visit_who ON TABLE visit FIELDS who;
+        DEFINE INDEX IF NOT EXISTS tally_amount ON tally FIELDS amount;";
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "base", 1, BASE).await?;
+    schema::apply(&handle, "plans", 1, PLANS).await?;
+    for index in ["visit_at", "tally_amount"] {
+        let table = index.split('_').next().unwrap_or_default();
+        assert_eq!(ready(&handle, index, table).await?, Some(0), "{index}");
+    }
+    rows(
+        &handle,
+        "CREATE visit:a SET at = d'2026-01-01T00:00:00.001Z', who = 'Ada';
+        CREATE tally:a SET amount = 1.10dec;
+        UPDATE _schema_version SET index_format = NONE;",
+    )
+    .await?;
+    assert!(schema::apply(&handle, "plans", 1, PLANS).await?);
+    assert_eq!(ready(&handle, "visit_at", "visit").await?, Some(1));
+    assert_eq!(ready(&handle, "tally_amount", "tally").await?, Some(1));
+    // A string index keeps its order across the versions: nothing to rebuild.
+    assert_eq!(ready(&handle, "visit_who", "visit").await?, Some(0));
+    assert!(!schema::apply(&handle, "plans", 1, PLANS).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn positive_search_scores_exclude_unrelated_rows() -> Result<()> {
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "notes", 1,
+        "DEFINE TABLE OVERWRITE note SCHEMALESS;
+         DEFINE INDEX OVERWRITE note_body ON note FIELDS body FULLTEXT ANALYZER xlarge_search BM25;").await?;
+    rows(
+        &handle,
+        "CREATE note:a SET body = 'Apricot'; CREATE note:b SET body = 'Berry';",
+    )
+    .await?;
+    let hits: Vec<String> = handle.conn().query(
+        "SELECT VALUE body FROM (SELECT body, search::score(1) AS score FROM note WHERE body @1@ 'apricot') WHERE score > 0"
+    ).await?.take(0)?;
+    assert_eq!(hits, ["Apricot"]);
+    Ok(())
+}

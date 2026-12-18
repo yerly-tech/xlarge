@@ -34,7 +34,7 @@ async fn shelf_named(handle: &Handle, company: Option<&str>) -> Result<Option<St
             "SELECT VALUE code FROM stock_location
              WHERE code = 'STOCK' AND kind = 'internal' AND archived = false
                AND ($open = true OR record::id(warehouse.company ?? type::record('company', 'the')) = $company)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("open", open))
         .bind(("company", company.clone()))

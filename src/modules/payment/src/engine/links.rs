@@ -59,7 +59,7 @@ pub async fn for_document(ctx: &Ctx, input: &serde_json::Value) -> Result<Vec<Li
         .conn()
         .query(
             "SELECT link, state FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id LIMIT 1",
+             WHERE document_kind = $kind AND document_id = $id ORDER BY id LIMIT 1",
         )
         .bind(("kind", kind))
         .bind(("id", id))

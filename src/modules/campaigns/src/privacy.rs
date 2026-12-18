@@ -88,10 +88,10 @@ pub async fn sweep(ctx: &Ctx) -> Result<Swept> {
                AND (phone != NONE OR name != NONE OR iys_consent = true) {READ_AND};
              SELECT VALUE record::id(id) FROM contact_consent
              WHERE address = NONE AND address_hash != NONE AND withdrawn_on != NONE
-               AND withdrawn_on < $cutoff {READ_AND} LIMIT 500;
+               AND withdrawn_on < $cutoff {READ_AND} ORDER BY id LIMIT 500;
              SELECT VALUE record::id(id) FROM iys_evidence
              WHERE phone = NONE AND status = 'withdrawn' AND withdrawn_at != NONE
-               AND withdrawn_at < type::datetime($cutoff_instant) {READ_AND} LIMIT 500;"
+               AND withdrawn_at < type::datetime($cutoff_instant) {READ_AND} ORDER BY id LIMIT 500;"
         ))
         .bind(("now", ctx.now().to_rfc3339()))
         .bind(("cutoff", cutoff))

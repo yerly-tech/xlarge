@@ -663,7 +663,7 @@ pub async fn confirm(ctx: &Ctx, input: Matching) -> Result<Line> {
     // same moment writes the same row; the one run again is told the line
     // moved, and leaves no payment behind (465; spec 071).
     let (open, companies) = company::bound(handle);
-    handle
+    if let Err(error) = handle
         .guarded(format!(
             "LET $taken = (UPDATE type::record('bank_line', $id) SET state = 'matched',
                  invoice = $invoice, payment = $payment, decided_by = $by,
@@ -682,7 +682,17 @@ pub async fn confirm(ctx: &Ctx, input: Matching) -> Result<Line> {
         .bind("version", input.version)
         .bind(recorded.bind, recorded.values)
         .run()
-        .await?;
+        .await
+    {
+        // On 4.1 a single contested payment can use the retry budget.
+        // Report a stale line only if the winning writer actually moved it.
+        if error.code == "db.busy"
+            && let Ok(current) = line(handle, &found.id).await
+        {
+            stale(&current, input.version)?;
+        }
+        return Err(error);
+    }
     line(handle, &found.id).await
 }
 

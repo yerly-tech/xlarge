@@ -516,7 +516,7 @@ pub async fn record_training(
         .guarded(
             "LET $there = (SELECT VALUE id FROM employee_resume
                  WHERE employee = type::record('employees', $employee)
-                   AND source = $source LIMIT 1);
+                   AND source = $source ORDER BY id LIMIT 1);
              IF array::len($there) = 0 {
                  CREATE type::record('employee_resume', $id) SET
                      employee = type::record('employees', $employee), kind = 'training',

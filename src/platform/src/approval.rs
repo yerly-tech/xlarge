@@ -311,6 +311,10 @@ pub async fn decide(
         LET $s = (SELECT * FROM $step)[0];
         LET $request = $s.request;
         LET $r = (SELECT * FROM $request)[0];
+        -- Bind the effect's input at transaction scope. It is protected
+        -- inside a 4.1 block. Keep each decision in one RETURN statement.
+        LET $input = $r.input;
+        RETURN {{
         IF $r.state != 'pending' {{
             THROW '{{\"code\":\"approvals.already_resolved\"}}'
         }};
@@ -355,7 +359,6 @@ pub async fn decide(
         -- The names above this line are this function's working, and an effect
         -- that reached for them would break the day they were renamed — with a
         -- 500 inside the approving transaction and no check to say why.
-        LET $input = $r.input;
         LET $about = $r.about;
         LET $asker = $r.requested_by;
         LET $request_id = record::id($request);
@@ -379,6 +382,7 @@ pub async fn decide(
             {books};
         }};
         RETURN {{ outcome: 'approved', left: 0 }};
+        }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
         books = crate::books::statement()

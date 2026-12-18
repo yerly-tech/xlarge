@@ -222,7 +222,7 @@ async fn find(
                AND currency = $currency
                AND min_qty = type::decimal($min_qty)
                AND (($from = NONE AND valid_from = NONE) OR valid_from = $from)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("product", product.to_string()))
         .bind(("partner", partner.to_string()))

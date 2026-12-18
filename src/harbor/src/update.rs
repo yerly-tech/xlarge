@@ -207,6 +207,10 @@ pub struct UpdatePlan {
     pub compose_after: String,
     /// The backup taken before the first image is pulled.
     pub backup: BackupPlan,
+    /// The release runs another major version of SurrealDB, so the database
+    /// moves to a store of its own through that backup
+    /// ([`crate::manifest::store_moves`]).
+    pub moves_store: bool,
 }
 
 impl UpdatePlan {
@@ -236,7 +240,11 @@ impl UpdatePlan {
             )));
         }
 
-        let compose_after = retarget(&compose_before, &from, &to)?;
+        let moves_store = crate::manifest::store_moves(from.database(), to.database());
+        let mut compose_after = retarget(&compose_before, &from, &to)?;
+        if moves_store {
+            compose_after = move_store(&compose_after, &from, &to)?;
+        }
         let backup = BackupPlan::new(
             &BackupRequest::new(request.install_dir.clone(), request.backup_dir.clone()),
             system,
@@ -248,11 +256,15 @@ impl UpdatePlan {
             compose_before,
             compose_after,
             backup,
+            moves_store,
         })
     }
 
     /// The steps a person is shown before the release is taken.
     pub fn steps(&self) -> Vec<String> {
+        if self.moves_store {
+            return self.moving_steps();
+        }
         vec![
             "turn maintenance on, so nothing is written during the backup".to_string(),
             format!("back the stack up first, as {}", self.backup.id()),
@@ -266,6 +278,38 @@ impl UpdatePlan {
             format!(
                 "if it does not come up healthy, restore {} and start {} again",
                 self.backup.id(),
+                self.from.version
+            ),
+            "turn maintenance off".to_string(),
+        ]
+    }
+
+    /// The steps of an update that moves the database to another major
+    /// version of SurrealDB: the old store is never opened by the new one.
+    fn moving_steps(&self) -> Vec<String> {
+        let from = self.from.database();
+        let to = self.to.database();
+        vec![
+            "turn maintenance on, so nothing is written during the backup".to_string(),
+            format!(
+                "back the stack up first, as {}, on SurrealDB {from}",
+                self.backup.id()
+            ),
+            "check that backup's checksum and its file count".to_string(),
+            format!(
+                "write the three digests of {} into compose.yml, and open the new store {} in place of {}, which is kept as it is",
+                self.to.version,
+                crate::manifest::compose_store(to),
+                crate::manifest::compose_store(from)
+            ),
+            "pull those images by digest".to_string(),
+            format!(
+                "bring the stack up on SurrealDB {to} and import {} into the new store",
+                self.backup.id()
+            ),
+            "check every service".to_string(),
+            format!(
+                "if any of that fails, start {} again on the SurrealDB {from} store it left, untouched",
                 self.from.version
             ),
             "turn maintenance off".to_string(),
@@ -289,7 +333,7 @@ const MAINTENANCE: &str = "/srv/xlarge/files/maintenance";
 
 /// Image steps. Once one of these has been started, a resume rolls back
 /// unless the health check was marked done.
-const IMAGE_STEPS: &[&str] = &["swap", "pull", "start", "health"];
+const IMAGE_STEPS: &[&str] = &["swap", "pull", "start", "carry", "health"];
 
 /// What an update did.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -476,6 +520,15 @@ fn run(
             .map_err(Error::Docker)?;
         done(journal, "start")?;
     }
+    if journal.moves_store && step(journal, "carry")? {
+        if let Err(failure) = carry(journal, docker, system, check) {
+            journal.failure = Some(failure);
+            journal.phase = "rollback".to_string();
+            journal.save()?;
+            return roll_back(journal, docker, system, check);
+        }
+        done(journal, "carry")?;
+    }
     if step(journal, "health")? {
         let health = wait_for_health(docker, system, &journal.install_dir, check);
         if !health.all_healthy() {
@@ -535,7 +588,10 @@ fn roll_back(
             .map_err(Error::Docker)?;
         done(journal, "start_old")?;
     }
-    if step(journal, "restore")? {
+    // After a failed move the old store was never opened by the new SurrealDB:
+    // the old release starts on it as it was. Putting the backup over it
+    // would be the only write it saw.
+    if !journal.moves_store && step(journal, "restore")? {
         backup::put_back(
             &journal.install_dir,
             &journal.backup_folder,
@@ -659,6 +715,33 @@ fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
     Ok(())
 }
 
+/// Put the pre-update backup into the new, empty store, once the new release
+/// answers. What went wrong is the journal's failure.
+fn carry(
+    journal: &Journal,
+    docker: &dyn Docker,
+    system: &dyn System,
+    check: HealthCheck,
+) -> Result<(), String> {
+    let health = wait_for_health(docker, system, &journal.install_dir, check);
+    if !health.all_healthy() {
+        return Err(said(&health));
+    }
+    backup::put_back(
+        &journal.install_dir,
+        &journal.backup_folder,
+        &journal.tenant,
+        docker,
+        system,
+    )
+    .map_err(|error| {
+        format!(
+            "the backup did not go into SurrealDB {}'s store: {error}",
+            journal.manifest_after.database()
+        )
+    })
+}
+
 fn said(report: &StatusReport) -> String {
     format!("{}. logs: xlarge logs server", names(report))
 }
@@ -714,6 +797,10 @@ struct Journal {
     manifest_after: ReleaseManifest,
     steps: Vec<JournalStep>,
     failure: Option<String>,
+    /// The update moves the database to a new store, and the old store is
+    /// kept untouched for a rollback to start on.
+    #[serde(default)]
+    moves_store: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -740,6 +827,7 @@ impl Journal {
             manifest_after: plan.to.clone(),
             steps: Vec::new(),
             failure: None,
+            moves_store: plan.moves_store,
         }
     }
 
@@ -760,6 +848,9 @@ impl Journal {
             manifest_after: record.manifest.clone(),
             steps: Vec::new(),
             failure: Some(format!("restored {}", record.backup)),
+            // A rollback by hand restores the backup over whatever store the
+            // old release opens: that is what it promises.
+            moves_store: false,
         }
     }
 
@@ -963,6 +1054,24 @@ pub fn retarget(
     Ok(text)
 }
 
+/// The compose file with the store of the new release's SurrealDB in place of
+/// the old one's. The old store is left in the volume as it is.
+fn move_store(
+    compose: &str,
+    from: &ReleaseManifest,
+    to: &ReleaseManifest,
+) -> Result<String, Error> {
+    let old = crate::manifest::compose_store(from.database());
+    let new = crate::manifest::compose_store(to.database());
+    if !compose.contains(&old) {
+        return Err(Error::Plan(format!(
+            "compose.yml does not open {old}, the store of SurrealDB {}; it is not moved by guess",
+            from.database()
+        )));
+    }
+    Ok(compose.replace(&old, &new))
+}
+
 fn write(path: &Path, text: &str) -> Result<(), Error> {
     std::fs::write(path, text).map_err(|source| Error::Io {
         path: path.to_path_buf(),
@@ -1003,6 +1112,7 @@ mod tests {
             digest: format!("sha256:{}", digest.to_string().repeat(64)),
         };
         ReleaseManifest {
+            database_version: None,
             version: version.to_string(),
             images: Images {
                 database: image("surrealdb/surrealdb", digests[0]),
@@ -1026,10 +1136,20 @@ mod tests {
     /// An install folder with the old release in it, and the new release
     /// written beside it: `(request, public keys, folder)`.
     fn prepared(name: &str, tamper: bool) -> (UpdateRequest, ReleaseKeys, PathBuf) {
+        prepared_with(name, tamper, None)
+    }
+
+    /// `prepared`, with the new release naming the SurrealDB it runs.
+    fn prepared_with(
+        name: &str,
+        tamper: bool,
+        database: Option<&str>,
+    ) -> (UpdateRequest, ReleaseKeys, PathBuf) {
         let folder = temp_folder(name);
         let install = folder.join("install");
         let old = manifest("0.1.0", ['a', 'b', 'c']);
-        let new = manifest("0.2.0", ['d', 'e', 'f']);
+        let mut new = manifest("0.2.0", ['d', 'e', 'f']);
+        new.database_version = database.map(str::to_string);
         std::fs::write(
             install.join("release.json"),
             serde_json::to_string_pretty(&old).expect("json"),
@@ -1342,6 +1462,195 @@ mod tests {
             .position(|exec| exec.command.iter().any(|word| word == "export"))
             .expect("export");
         assert!(touch < export, "maintenance is on before the backup");
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A stack on SurrealDB 3.x, its workspace in the store compose.yml opens.
+    fn on_3x(rows: &[u8]) -> FakeDocker {
+        use std::cell::RefCell;
+        use std::collections::BTreeMap;
+        FakeDocker {
+            workspace: RefCell::new(Some(crate::fake::WorkspaceBytes::new(
+                rows.to_vec(),
+                BTreeMap::from([("note.txt".into(), b"file-before\n".to_vec())]),
+            ))),
+            store: RefCell::new(Some(crate::manifest::compose_store("3.3.5"))),
+            ..FakeDocker::default()
+        }
+    }
+
+    fn position(execs: &[crate::fake::Exec], word: &str) -> Vec<usize> {
+        execs
+            .iter()
+            .enumerate()
+            .filter(|(_, exec)| exec.command.iter().any(|got| got == word))
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// Spec: an existing 3.x store reaches SurrealDB 4.1 one way. The backup is
+    /// the old server's export on the old SurrealDB, the new release opens a
+    /// new store, and the backup is imported into it. The 3.x store is never
+    /// opened by 4.1.
+    #[test]
+    fn a_move_to_surrealdb_4_backs_up_on_3x_and_imports_into_a_new_store() {
+        let (request, _key, folder) = prepared_with("move", false, Some("4.1.1"));
+        let system = FakeSystem::default();
+        let docker = on_3x(b"rows-before\n");
+        let plan = UpdatePlan::new(&request, &system).expect("plan");
+        assert!(plan.moves_store);
+        assert!(
+            plan.steps()
+                .iter()
+                .any(|step| step.contains("on SurrealDB 3.3.5")),
+            "{:?}",
+            plan.steps()
+        );
+        let updated = update(&plan, &docker, &system, HealthCheck::at_once()).expect("update");
+        assert!(updated.healthy(), "{updated:?}");
+
+        let compose =
+            std::fs::read_to_string(folder.join("install").join("compose.yml")).expect("compose");
+        assert!(
+            compose.contains("surrealkv:///home/nonroot/xlarge-v4.db"),
+            "{compose}"
+        );
+        assert!(
+            !compose.contains("surrealkv:///home/nonroot/xlarge.db"),
+            "{compose}"
+        );
+        let workspace = docker.workspace.borrow();
+        assert_eq!(
+            workspace.as_ref().expect("workspace").database.as_slice(),
+            b"rows-before\n",
+            "the 4.1 store holds what the 3.x store held"
+        );
+        assert_eq!(
+            docker
+                .stores
+                .borrow()
+                .get(&crate::manifest::compose_store("3.3.5")),
+            Some(&(b"rows-before\n".to_vec(), false)),
+            "the 3.x store is kept as it was"
+        );
+        let execs = docker.execs.borrow();
+        let exports = position(&execs, "export");
+        let imports = position(&execs, "import");
+        assert_eq!(exports.len(), 1, "{execs:?}");
+        assert_eq!(imports.len(), 1, "{execs:?}");
+        assert!(exports[0] < imports[0], "the backup comes first");
+        assert_eq!(docker.ups.get(), 1, "one start, on the new store");
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A move that fails, here in the import, starts the old release again on
+    /// the 3.x store as it was: nothing is restored over it, so the only
+    /// writes it ever saw are its own.
+    #[test]
+    fn a_failed_move_starts_the_old_release_on_the_untouched_3x_store() {
+        let (request, _key, folder) = prepared_with("move-fails", false, Some("4.1.1"));
+        let system = FakeSystem::default();
+        let docker = on_3x(b"rows-before\n");
+        docker
+            .workspace
+            .borrow_mut()
+            .as_mut()
+            .expect("workspace")
+            .failing_imports = 1;
+        let plan = UpdatePlan::new(&request, &system).expect("plan");
+        let updated = update(&plan, &docker, &system, HealthCheck::at_once()).expect("update");
+        assert!(updated.rolled_back);
+        assert!(updated.health.all_healthy(), "the old version came back");
+        let detail = updated.detail.as_deref().unwrap_or("");
+        assert!(detail.contains("SurrealDB 4.1.1"), "{detail}");
+
+        let compose =
+            std::fs::read_to_string(folder.join("install").join("compose.yml")).expect("compose");
+        assert!(
+            compose.contains("surrealkv:///home/nonroot/xlarge.db"),
+            "{compose}"
+        );
+        assert!(
+            compose.contains(&"b".repeat(64)),
+            "the old server is named again"
+        );
+        let workspace = docker.workspace.borrow();
+        assert_eq!(
+            workspace.as_ref().expect("workspace").database.as_slice(),
+            b"rows-before\n",
+            "the old release runs on the 3.x store as it was"
+        );
+        assert_eq!(
+            docker
+                .stores
+                .borrow()
+                .get(&crate::manifest::compose_store("4.1.1"))
+                .map(|(rows, _)| rows.as_slice()),
+            Some(b"half".as_slice()),
+            "the half import stayed in the new store"
+        );
+        let execs = docker.execs.borrow();
+        assert_eq!(
+            position(&execs, "import").len(),
+            1,
+            "nothing restored over it: {execs:?}"
+        );
+        assert!(
+            execs
+                .iter()
+                .any(|exec| exec.starts_with("rm", &["-f", "/srv/xlarge/files/maintenance"])),
+            "maintenance goes off once the old version is healthy"
+        );
+        let installed =
+            ReleaseManifest::from_file(&folder.join("install").join("release.json")).expect("read");
+        assert_eq!(installed.version, "0.1.0");
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// A move killed after its import is rolled back by the next run, on the
+    /// 3.x store, without the backup restored over it.
+    #[test]
+    fn a_move_killed_before_it_was_healthy_is_rolled_back_onto_the_3x_store() {
+        let (request, _key, folder) = prepared_with("move-killed", false, Some("4.1.1"));
+        let system = FakeSystem::default();
+        let docker = on_3x(b"rows-before\n");
+        let plan = UpdatePlan::new(&request, &system).expect("plan");
+        set_halt(None, Some("carry"));
+        let stopped = update(&plan, &docker, &system, HealthCheck::at_once());
+        set_halt(None, None);
+        assert!(stopped.is_err(), "the update was killed");
+        let updated = resume(
+            &request.install_dir,
+            &docker,
+            &system,
+            HealthCheck::at_once(),
+        )
+        .expect("resume")
+        .expect("an open journal");
+        assert!(updated.rolled_back);
+        let compose =
+            std::fs::read_to_string(folder.join("install").join("compose.yml")).expect("compose");
+        assert!(
+            compose.contains("surrealkv:///home/nonroot/xlarge.db"),
+            "{compose}"
+        );
+        let workspace = docker.workspace.borrow();
+        assert_eq!(
+            workspace.as_ref().expect("workspace").database.as_slice(),
+            b"rows-before\n"
+        );
+        assert_eq!(position(&docker.execs.borrow(), "import").len(), 1);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn a_compose_file_that_does_not_open_the_3x_store_is_not_moved_by_guess() {
+        let (request, _key, folder) = prepared_with("move-unknown", false, Some("4.1.1"));
+        let compose = folder.join("install").join("compose.yml");
+        let text = std::fs::read_to_string(&compose).expect("compose");
+        std::fs::write(&compose, text.replace("xlarge.db", "elsewhere.db")).expect("write");
+        let error = UpdatePlan::new(&request, &FakeSystem::default()).expect_err("refused");
+        assert!(error.to_string().contains("not moved by guess"), "{error}");
         std::fs::remove_dir_all(&folder).ok();
     }
 

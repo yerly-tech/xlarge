@@ -57,7 +57,7 @@ async fn adjustment_by_key(
             "SELECT VALUE record::id(id) FROM journal_entry
              WHERE posting = $posting AND (ledger ?? 'VUK') = $ledger
                AND source = 'adjustment' {READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("posting", posting.to_string()))
         .bind(("ledger", ledger.as_str().to_string()))

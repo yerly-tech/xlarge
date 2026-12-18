@@ -127,7 +127,7 @@ pub async fn clicked(handle: &Handle, token: &str, link: &str) -> Result<Option<
         .query(format!(
             "SELECT record::id(campaign) AS campaign,
                     record::id(company ?? type::record('company', 'the')) AS company
-             FROM campaign_recipient WHERE token_hash = $digest {READ_AND} LIMIT 1"
+             FROM campaign_recipient WHERE token_hash = $digest {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("digest", digest.clone()))
         .bind(("xl_open", open))

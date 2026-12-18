@@ -1,9 +1,13 @@
+-- stock, schema version 51: 4.1 events cannot see transaction LET variables.
+-- Each rebuild creates and deletes its own marker in the same transaction.
+--
 -- stock, schema version 50: reservations hold the ordered size, including
 -- existing reservations with a named size on their sales order line.
 --
 -- stock, schema version 49: an old customer or production place is brought to
 -- the expiry floor before the warehouse pass (in the recompute part, below), and a
 -- place of another kind written without the flag is given false.
+--
 -- stock, schema version 48: an on-hand row an older build kept under an id
 -- its keys do not name is folded, once, into the row they do name, at the
 -- ledger's sum (the recompute section, below).
@@ -490,12 +494,14 @@ DEFINE INDEX OVERWRITE stock_on_hand_key ON stock_on_hand FIELDS key;
 -- not at all. A caller who sends any other figure is refused, and a caller who
 -- writes the ledger's figure has changed no quantity the ledger does not
 -- already hold. A move is what changes the sum.
+-- A record session cannot grant itself permission to replace derived rows.
+DEFINE TABLE OVERWRITE stock_rebuild SCHEMAFULL PERMISSIONS FOR select FULL;
 -- A row is never deleted, with one exception: while the upgrade below folds a
--- row an older build kept under an id its keys do not name (`$fold_on_hand`),
+-- row an older build kept under an id its keys do not name (`stock_rebuild:on_hand`),
 -- that row, and only such a row, may go. The row its keys name never does.
 DEFINE EVENT OVERWRITE stock_on_hand_is_the_guards_to_write ON TABLE stock_on_hand
     WHEN ($event = "DELETE"
-          AND (($fold_on_hand ?? false) != true
+          AND (!record::exists(stock_rebuild:on_hand)
                OR $before.id = type::record('stock_on_hand',
                    IF $before.owner = NONE THEN
                        [$before.product, $before.variant, $before.lot, $before.location]
@@ -612,8 +618,7 @@ DEFINE INDEX OVERWRITE stock_move_cost_move ON stock_move_cost FIELDS move UNIQU
 DEFINE INDEX OVERWRITE stock_move_cost_product ON stock_move_cost FIELDS product, at;
 DEFINE INDEX OVERWRITE stock_move_cost_reference ON stock_move_cost FIELDS reference;
 DEFINE EVENT OVERWRITE stock_move_cost_is_written_once ON TABLE stock_move_cost
-    WHEN ($event = "UPDATE" OR $event = "DELETE")
-         AND ($rebuild_company_cost ?? false) != true
+    WHEN $event = "UPDATE" OR ($event = "DELETE" AND !record::exists(stock_rebuild:cost))
     THEN { THROW '{"code":"stock.cost_is_derived"}' };
 
 -- One line at a shelf, costed: the running row moved and the line's cost
@@ -1606,7 +1611,7 @@ UPDATE stock_on_hand SET qty = qty WHERE key = NONE;
 -- every total counted the shelf twice. Once, and only while such a row exists:
 -- each is deleted and the row its keys name written with the ledger's own sum
 -- for them, so a figure on either row is never added to the other. The
--- variable lets the DELETE through `stock_on_hand_is_the_guards_to_write`
+-- marker lets the DELETE through `stock_on_hand_is_the_guards_to_write`
 -- for a row whose id its keys do not name, and for nothing else.
 LET $fold_on_hand = array::len(
     SELECT VALUE id FROM stock_on_hand
@@ -1616,6 +1621,7 @@ LET $fold_on_hand = array::len(
     LIMIT 1
 ) > 0;
 IF $fold_on_hand {
+    CREATE stock_rebuild:on_hand;
     LET $strays = SELECT id, product, variant, lot, location, owner FROM stock_on_hand
         WHERE id != type::record('stock_on_hand',
             IF owner = NONE THEN [product, variant, lot, location]
@@ -1638,19 +1644,20 @@ IF $fold_on_hand {
             SET product = $r.product, variant = $r.variant, lot = $r.lot,
                 location = $r.location, owner = $r.owner, qty = $sum, at = time::now();
     };
+    DELETE stock_rebuild:on_hand;
 };
-LET $fold_on_hand = false;
 -- The running rows written before spec 199 mixed every company. Rebuild both
 -- derived tables once from the append-only moves, whose warehouse carries the
 -- company. One transaction (opened above) does the zeroing and the rebuild, so
 -- a stop leaves the old totals for the next boot instead of a zero. The
--- tables' guards admit the replacement only while this migration's variable
--- is true. Later migrations only catch up a move that has no valuation line
--- yet.
+-- event cannot see a transaction's LET in 4.1. The marker is created and
+-- deleted in this transaction, invisible to any other writer. Later
+-- migrations only catch up a move that has no valuation line yet.
 LET $rebuild_company_cost = array::len(
     SELECT VALUE id FROM stock_cost WHERE company = NONE LIMIT 1
 ) > 0;
 IF $rebuild_company_cost {
+    CREATE stock_rebuild:cost;
     UPDATE stock_cost SET company = type::record('company', 'the'),
         qty = 0dec, value = 0dec, unvalued = 0dec
     WHERE company = NONE;
@@ -1697,6 +1704,10 @@ FOR $m IN (SELECT * FROM stock_move
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
             at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
+};
+
+IF $rebuild_company_cost {
+    DELETE stock_rebuild:cost;
 };
 
 -- warehouse (spec 181)

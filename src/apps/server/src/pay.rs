@@ -152,7 +152,7 @@ async fn tenant_paying(
     let mut response = if by_token {
         platform
             .conn()
-            .query("SELECT tenant FROM hosted_payment WHERE checkout_token = $value LIMIT 1")
+            .query("SELECT tenant FROM hosted_payment WHERE checkout_token = $value ORDER BY id LIMIT 1")
             .bind(("value", value.to_string()))
             .await
     } else {
