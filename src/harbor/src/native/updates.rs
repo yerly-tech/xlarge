@@ -170,7 +170,7 @@ impl Native<'_> {
         // The put-back is journaled before anything else can fail, so a
         // rollback run again does not move the store it put back.
         if moved && !journal.steps.iter().any(|step| step == "put_back") {
-            if self.put_store_back(&journal)? == PutBack::Empty {
+            if self.put_store_back(&mut journal)? == PutBack::Empty {
                 journal.steps.push("put_back_empty".to_string());
             }
             journal.steps.push("put_back".to_string());
@@ -292,24 +292,45 @@ impl Native<'_> {
     /// have written is never taken for the old one. With the store set aside
     /// gone, that store is kept as `left` and the backup is restored into an
     /// empty one.
-    fn put_store_back(&self, journal: &Journal) -> Result<PutBack, Error> {
+    ///
+    /// `left` existing proves the store is back only when this rollback's
+    /// journal holds `putting_back`, saved before its first rename: an
+    /// earlier rollback of the same update leaves a folder of that name too.
+    fn put_store_back(&self, journal: &mut Journal) -> Result<PutBack, Error> {
         let store = self.store();
         let kept = self.kept_store(&journal.from_version);
         let left = self.places.data.join(format!(
             "database-{}-{}",
             journal.to_version, journal.backup
         ));
+        let putting_back = journal.steps.iter().any(|step| step == "putting_back");
         if !kept.exists() {
             let renamed = journal.steps.iter().any(|step| step == "set_aside");
             // An empty store is never taken for the old one: a rollback
             // killed after it made one restores into it on the next run.
             let holds = holds_anything(&store);
-            if holds && (left.exists() || !renamed) {
-                // Already back (the new store is kept as `left`), or never
-                // set aside (the run stopped before the rename): the store in
-                // place is the one the old release ran on.
+            if holds && ((putting_back && left.exists()) || !renamed) {
+                // Already back by this rollback (the new store is kept as
+                // `left`), or never set aside (the run stopped before the
+                // rename): the store in place is the one the old release ran on.
                 return Ok(PutBack::InPlace);
             }
+            if holds && left.exists() {
+                // `left` was not made by this rollback, so `store` may be the
+                // one the new SurrealDB wrote: never taken for the old one.
+                return Err(Error::Plan(format!(
+                    "{kept} is missing, so {store} may be the store {to} wrote, not the one \
+                     {from} ran on; {left} is already there from an earlier rollback, so it \
+                     says nothing about this one. Move {left} away, leave {store} where it \
+                     is, and run the rollback again",
+                    kept = kept.display(),
+                    store = store.display(),
+                    left = left.display(),
+                    from = journal.from_version,
+                    to = journal.to_version,
+                )));
+            }
+            self.journal_putting_back(journal)?;
             if holds {
                 // The store set aside is gone, and the one in place is the
                 // one the new SurrealDB was given: kept, never reopened by
@@ -340,10 +361,21 @@ impl Native<'_> {
                     to = journal.to_version,
                 )));
             }
+            self.journal_putting_back(journal)?;
             rename(&store, &left)?;
         }
+        self.journal_putting_back(journal)?;
         rename(&kept, &store)?;
         Ok(PutBack::Moved)
+    }
+
+    /// Saves `putting_back` once, before the first rename of a put-back.
+    fn journal_putting_back(&self, journal: &mut Journal) -> Result<(), Error> {
+        if journal.steps.iter().any(|step| step == "putting_back") {
+            return Ok(());
+        }
+        journal.steps.push("putting_back".to_string());
+        journal.save()
     }
 
     fn publish_version(&self, version: &str) -> Result<(), Error> {

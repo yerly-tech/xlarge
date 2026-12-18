@@ -372,7 +372,9 @@ backup on the 3.3.5 binary instead, onto an empty store:
 before-surrealdb-4.xlarge` with the old server. Harbor's `xlarge rollback` does
 that: it puts the store it set aside back and restores the pre-move backup on
 3.3.5. If that store is gone, it keeps the one 4.1 wrote beside it, as
-`database-<release>-<backup>`, and restores onto an empty store. Rows written
+`database-<release>-<backup>`, and restores onto an empty store. When that name
+is already taken by an earlier rollback of the same update, it refuses and
+names the folders: move that folder away and run it again. Rows written
 on 4.1 after the flag came off are not in either; a takeout of 4.1 is not
 promised to restore on 3.3.5.
 
