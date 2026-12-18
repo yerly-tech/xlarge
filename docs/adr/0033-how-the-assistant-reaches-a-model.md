@@ -19,11 +19,11 @@ it should not.
 ## Decision
 
 - **The model is behind a trait of our own** (`agents::provider::Provider`).
-  rig 0.45.0 is behind it, with no default features: its Chat Completions
-  client for an OpenAI-compatible endpoint (a local Ollama or vLLM, and most
-  cloud providers) and its Anthropic client. Every test talks to a scripted
-  provider; a workspace with no model runs no model code.
-- **rig opens no connection of its own.** Its client trait is answered by
+  rig handles Chat Completions for OpenAI-compatible endpoints. The Anthropic
+  shape trials the official `anthropic` 0.2.0 Messages client with only rustls.
+  Tests use scripted providers or a stand-in network.
+- **Both clients use our transport.** The SDK's retries and redirects are
+  disabled. Both clients send through
   `agents::rig::Wire`: a cloud provider's calls go through the egress rule
   (`https` only, the address checked at every call, 120 seconds for a model),
   a local model's only to the address the server's operator named and under
@@ -54,11 +54,11 @@ it should not.
 ## Consequences
 
 **A self-hoster's model in the building is reached exactly as a cloud model
-is**, through rig and our wire, so the walks prove the whole path with a
+is**, through our wire, so the walks prove the whole path with a
 stand-in OpenAI-compatible server at the operator's address.
 
 **rig's minors will break us**, four in four months: the pin is exact, and
-the adapter is one file (`agents/rig.rs`) with its own tests against a
+the rig adapter is one file (`agents/rig.rs`) with its own tests against a
 stand-in network. Moving the pin is reading rig's source again and running
 those tests.
 
