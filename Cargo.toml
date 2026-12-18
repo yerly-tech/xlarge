@@ -195,11 +195,9 @@ object_store = { version = "0.14", features = ["aws", "azure"] }
 # the database client and the bucket, with rustls, so no new crate; pinned to
 # the address the egress guard checked.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
-# The agent's model, behind a trait of our own (spec 033, ADR 0015): rig talks
-# to an OpenAI-compatible endpoint and to Anthropic's API. Pinned exactly: four
-# breaking minors in four months. No default features: the provider calls go
-# through this server's own client (`agents::wire`), never rig's reqwest
-# client, so the egress rule holds for them too (measured on rig 0.47.2).
+# The agent's model (spec 033, ADR 0033). Both clients use agents::rig::Wire
+# for egress. Pin rig for Chat Completions and the beta SDK for Messages.
+anthropic = { version = "=0.2.0", default-features = false, features = ["rustls"] }
 rig-core = { version = "=0.47.2", default-features = false }
 # The request and body types rig's client trait speaks; already in the tree
 # under axum and reqwest.

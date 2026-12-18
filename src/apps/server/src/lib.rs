@@ -760,9 +760,10 @@ async fn enter() -> std::process::ExitCode {
     // agent speaks. A log line in the middle of that is not a cosmetic problem,
     // it is a corrupted answer, and it was found by driving the agent for real
     // rather than by reading this file.
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
+    use tracing_subscriber::prelude::*;
+    tracing_subscriber::registry()
+        .with(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .init();
 
     match run().await {
