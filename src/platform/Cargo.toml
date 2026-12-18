@@ -13,7 +13,8 @@ autotests = false
 test-support = []
 
 [dependencies]
-# The agent's model (spec 033): rig behind `agents::provider::Provider`.
+# The agent's model (spec 033): clients behind `agents::provider::Provider`.
+anthropic = { workspace = true }
 rig-core = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }

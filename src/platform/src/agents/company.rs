@@ -595,7 +595,7 @@ fn estimated_input_tokens(asked: &Asked) -> u64 {
             .said
             .iter()
             .filter_map(|said| match said {
-                Said::Looking { base64, .. } => Some(base64.len()),
+                Said::Looking { picture, .. } => Some(picture.base64.len()),
                 _ => None,
             })
             .sum::<usize>();
