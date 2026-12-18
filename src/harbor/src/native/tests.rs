@@ -152,15 +152,15 @@ fn the_linux_folders_and_the_surreal_version_are_the_ones_spec_182_names() {
     assert_eq!(places.data, Path::new("/var/lib/yerly-xl"));
     assert_eq!(places.units, Path::new("/etc/systemd/system"));
     assert_eq!(SERVICE_USER, "xlarge");
-    assert_eq!(SURREAL_VERSION, "4.1.1");
+    assert_eq!(SURREAL_VERSION, "4.1.2");
     let upstream = include_str!("../../../../docs/upstream.toml");
     assert!(
         upstream.contains("name = \"surrealdb\""),
         "the pin is the surrealdb row"
     );
     assert!(
-        upstream.contains("pin = \"4.1.1\""),
-        "4.1.1 is the pinned server"
+        upstream.contains("pin = \"4.1.2\""),
+        "4.1.2 is the pinned server"
     );
     let units = unit_texts(&places, "xl.example.com").expect("units");
     let database = &units[0].1;
@@ -518,7 +518,7 @@ fn a_failed_move_starts_3x_again_on_its_untouched_store() {
     assert!(
         updated["detail"]
             .as_str()
-            .is_some_and(|detail| detail.contains("SurrealDB 4.1.1")),
+            .is_some_and(|detail| detail.contains("SurrealDB 4.1.2")),
         "{updated}"
     );
     let data = &world.places.data;

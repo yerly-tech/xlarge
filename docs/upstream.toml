@@ -37,7 +37,7 @@ name = "surrealdb"
 # no GitHub tag, release or notes, so a GitHub row said 3.3.0 was current
 # (2026-10-14). The server is released with the crate.
 source = "crates:surrealdb"
-pin = "4.1.1"
+pin = "4.1.2"
 pinned_in = "deploy/docker-compose.yml"
 why = "one database per workspace; the isolation, the live queries and the audit chain all sit on it"
 check = """
@@ -103,6 +103,9 @@ patch release; its surrealdb-core changes are in the index builder, the index
 replay, DEFINE INDEX and the access and offer plans). No other crate in the
 locks moved, and `Datastore::refuse_upgrade_from_3x` is unchanged, so a 3.x
 store still moves by a takeout imported into a new store.
+Moved both to 4.1.2 on 2026-12-18. The published client and core src trees
+match 4.1.1. Core raises the optional Surrealism dependencies to 0.8.2.
+Neither is in the workspace lock. The store migration stays the same.
 Open: the memory guard answers 503 with Retry-After. This product's client
 turns surrealdb::Error into the contract from the error's text
 (error::from_database_text) and does not read Retry-After. Not built.
@@ -111,7 +114,7 @@ turns surrealdb::Error into the contract from the error's text
 [[watch]]
 name = "surrealdb-rs"
 source = "crates:surrealdb"
-pin = "4.1.1"
+pin = "4.1.2"
 pinned_in = "Cargo.lock"
 why = "the driver; a session is per connection and that is where two defects have already come from"
 check = """
@@ -120,7 +123,7 @@ still hides inside the response. Also: whether Surreal::begin() has learned to
 abort on a failed statement (issue 6743) — while it has not, the platform's
 Handle::guarded() is the only transaction this product uses, and a contributor
 reaching for the driver's own is reaching for a partial commit.
-The 4.1.1 driver shares object_store 0.14 with this workspace. It uses
+The 4.1.2 driver shares object_store 0.14 with this workspace. It uses
 jsonwebtoken 11.1.0 alongside the platform’s 12.0.0. Track the WebAssembly-only JWT dependencies in
 docs/advisories.toml.
 """

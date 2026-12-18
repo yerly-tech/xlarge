@@ -1494,7 +1494,7 @@ mod tests {
     /// opened by 4.1.
     #[test]
     fn a_move_to_surrealdb_4_backs_up_on_3x_and_imports_into_a_new_store() {
-        let (request, _key, folder) = prepared_with("move", false, Some("4.1.1"));
+        let (request, _key, folder) = prepared_with("move", false, Some("4.1.2"));
         let system = FakeSystem::default();
         let docker = on_3x(b"rows-before\n");
         let plan = UpdatePlan::new(&request, &system).expect("plan");
@@ -1548,7 +1548,7 @@ mod tests {
     /// writes it ever saw are its own.
     #[test]
     fn a_failed_move_starts_the_old_release_on_the_untouched_3x_store() {
-        let (request, _key, folder) = prepared_with("move-fails", false, Some("4.1.1"));
+        let (request, _key, folder) = prepared_with("move-fails", false, Some("4.1.2"));
         let system = FakeSystem::default();
         let docker = on_3x(b"rows-before\n");
         docker
@@ -1562,7 +1562,7 @@ mod tests {
         assert!(updated.rolled_back);
         assert!(updated.health.all_healthy(), "the old version came back");
         let detail = updated.detail.as_deref().unwrap_or("");
-        assert!(detail.contains("SurrealDB 4.1.1"), "{detail}");
+        assert!(detail.contains("SurrealDB 4.1.2"), "{detail}");
 
         let compose =
             std::fs::read_to_string(folder.join("install").join("compose.yml")).expect("compose");
@@ -1584,7 +1584,7 @@ mod tests {
             docker
                 .stores
                 .borrow()
-                .get(&crate::manifest::compose_store("4.1.1"))
+                .get(&crate::manifest::compose_store("4.1.2"))
                 .map(|(rows, _)| rows.as_slice()),
             Some(b"half".as_slice()),
             "the half import stayed in the new store"
@@ -1611,7 +1611,7 @@ mod tests {
     /// 3.x store, without the backup restored over it.
     #[test]
     fn a_move_killed_before_it_was_healthy_is_rolled_back_onto_the_3x_store() {
-        let (request, _key, folder) = prepared_with("move-killed", false, Some("4.1.1"));
+        let (request, _key, folder) = prepared_with("move-killed", false, Some("4.1.2"));
         let system = FakeSystem::default();
         let docker = on_3x(b"rows-before\n");
         let plan = UpdatePlan::new(&request, &system).expect("plan");
@@ -1645,7 +1645,7 @@ mod tests {
 
     #[test]
     fn a_compose_file_that_does_not_open_the_3x_store_is_not_moved_by_guess() {
-        let (request, _key, folder) = prepared_with("move-unknown", false, Some("4.1.1"));
+        let (request, _key, folder) = prepared_with("move-unknown", false, Some("4.1.2"));
         let compose = folder.join("install").join("compose.yml");
         let text = std::fs::read_to_string(&compose).expect("compose");
         std::fs::write(&compose, text.replace("xlarge.db", "elsewhere.db")).expect("write");

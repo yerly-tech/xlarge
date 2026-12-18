@@ -579,7 +579,7 @@ enum PutBack {
 /// The file in the store naming the SurrealDB version that last opened it.
 const STORE_MARKER: &str = ".xlarge-surrealdb";
 
-/// The major of a version such as `4.1.1`.
+/// The major of a version such as `4.1.2`.
 fn major(version: &str) -> Option<u64> {
     version.split('.').next()?.trim().parse().ok()
 }

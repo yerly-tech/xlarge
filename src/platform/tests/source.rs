@@ -586,7 +586,7 @@ fn the_database_the_guide_names_is_the_one_the_stack_starts() {
         "the guide installs {named} by hand and the stack starts {tag}"
     );
     assert_eq!(
-        digest, "sha256:8b4a09863f9c50b04bfc4fba87a18a2ac513eda6714b7dbf36aa4023a504c7e5",
+        digest, "sha256:434464f9ec632a1ee250638f5b32e191b83f2636801918092aeaf33e5bc09e42",
         "the stack starts the image Docker Hub published for {tag}"
     );
 }
