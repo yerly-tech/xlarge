@@ -379,7 +379,9 @@ SurrealDB version into the store (`database/.xlarge-surrealdb`) before it
 starts one on it, and never starts 3.3.5 on a store 4.x wrote: such a rollback
 is refused before anything stops, naming the folders. A move killed before its
 store was fully set aside is put back by the next run, and its backup is not
-offered to `xlarge rollback --backup` later. Rows written
+offered to `xlarge rollback --backup` later. A rollback journals its restore
+before maintenance ends, so a rollback stopped after that and run again never
+restores a second time over what was written since. Rows written
 on 4.1 after the flag came off are not in either; a takeout of 4.1 is not
 promised to restore on 3.3.5.
 

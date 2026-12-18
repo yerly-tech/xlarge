@@ -39,6 +39,7 @@ impl Native<'_> {
             steps: Vec::new(),
             failure: None,
             by_hand: false,
+            restored: None,
         };
         self.step(&mut journal, "maintenance_on", env, |this| {
             this.maintenance(true)
@@ -159,6 +160,7 @@ impl Native<'_> {
             steps,
             failure: Some(format!("restored {}", record.backup)),
             by_hand: true,
+            restored: None,
         };
         journal.save()?;
         self.rollback_journal(journal, env)
@@ -198,14 +200,26 @@ impl Native<'_> {
         // backup is not written over it. A rollback by hand restores, as it
         // always has, and so does a store that had to start empty: an empty
         // store never comes up unrestored.
+        //
+        // A restore is done once. It is journaled, with the backup it put
+        // back, before maintenance ends and writes reopen: a run stopped
+        // after that never deletes the workspace or imports again.
         let empty = journal.steps.iter().any(|step| step == "put_back_empty");
-        if !moved || journal.by_hand || empty {
+        if (!moved || journal.by_hand || empty) && journal.restored.is_none() {
             let folder = journal.backup_dir.join(&journal.backup);
             self.restore_folder(&folder)?;
+            journal.restored = Some(journal.backup.clone());
+            journal.save()?;
+            if halt_after("restored") {
+                return Err(Error::Plan("stopped after restored".into()));
+            }
         }
         let health = self.status_report()?;
         if health.all_healthy() {
             self.maintenance(false)?;
+            if halt_after("rollback_maintenance_off") {
+                return Err(Error::Plan("stopped after rollback_maintenance_off".into()));
+            }
         }
         let detail = journal
             .failure
@@ -559,6 +573,10 @@ struct Journal {
     /// over a store a move set aside.
     #[serde(default)]
     by_hand: bool,
+    /// The backup this rollback restored, saved once the import is done and
+    /// before maintenance ends: a run resumed after it restores nothing.
+    #[serde(default)]
+    restored: Option<String>,
 }
 
 impl Journal {

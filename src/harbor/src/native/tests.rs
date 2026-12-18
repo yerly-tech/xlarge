@@ -1092,6 +1092,124 @@ fn a_rollback_never_starts_3x_on_a_store_4x_wrote() {
     nothing_changed_on_41(&world, before);
 }
 
+/// A write made once the restore is done, which a second restore would erase.
+const WRITTEN_AFTER: &[u8] = b"written after the restore\n";
+
+/// Review of e8284b4, finding 2: a rollback whose restore is done is stopped
+/// before its journal closes (`halt`, or a history that cannot be written),
+/// a write follows, and `resume` runs it again. The backup was imported
+/// exactly once and the write is still there.
+fn a_finished_restore_is_not_run_again(
+    world: &Held,
+    first: &str,
+    halt: Option<&'static str>,
+    resume: &str,
+    imports_before: usize,
+) {
+    set_halt(halt);
+    let error = native(world)
+        .perform(first, &world.env)
+        .expect_err("stopped");
+    set_halt(None);
+    assert_eq!(journal_of(world)["open"], true, "{error}");
+    assert_eq!(
+        imports(world),
+        imports_before + 1,
+        "the backup was restored: {error}"
+    );
+    assert_eq!(world.host.database.borrow().as_slice(), b"kept\n");
+    let _ = std::fs::remove_dir(world.places.install.join(HISTORY_FILE));
+    *world.host.database.borrow_mut() = WRITTEN_AFTER.to_vec();
+    let rolled = native(world)
+        .perform(resume, &world.env)
+        .expect("the rollback is finished");
+    assert_eq!(rolled["rolled_back"], true, "{rolled}");
+    assert_eq!(
+        imports(world),
+        imports_before + 1,
+        "the backup is imported once"
+    );
+    assert_eq!(
+        world.host.database.borrow().as_slice(),
+        WRITTEN_AFTER,
+        "the write made after the restore is kept"
+    );
+    assert_eq!(journal_of(world)["open"], false);
+    assert!(!world.places.data.join("files").join("maintenance").exists());
+    assert_eq!(
+        std::fs::read(world.places.install.join("bin").join("surreal")).expect("surreal"),
+        b"surreal-3-bytes"
+    );
+}
+
+/// A completed move to 4.1, then data written on it; `xlarge rollback` next.
+fn moved_and_written(name: &str) -> (Held, usize) {
+    let mut world = on_3x(name);
+    native(&world)
+        .perform("update", &world.env)
+        .expect("update");
+    *world.host.database.borrow_mut() = b"written on 4.1\n".to_vec();
+    world.system.clock += Duration::from_secs(60);
+    let before = imports(&world);
+    (world, before)
+}
+
+/// A move stopped after 4.1 started, with `database-0.1.0` gone: the next run
+/// rolls back onto an empty store and restores the backup.
+fn failed_with_the_3x_store_gone(name: &str) -> (Held, usize) {
+    let world = on_3x(name);
+    set_halt(Some("start"));
+    let error = native(&world)
+        .perform("update", &world.env)
+        .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    set_halt(None);
+    write_on_41(&world);
+    *world.host.database.borrow_mut() = b"written on 4.1\n".to_vec();
+    std::fs::remove_dir_all(world.places.data.join("database-0.1.0")).expect("3.x store");
+    let before = imports(&world);
+    (world, before)
+}
+
+#[test]
+fn a_rollback_by_hand_stopped_right_after_the_import_does_not_import_again() {
+    let (world, before) = moved_and_written("restored-by-hand");
+    a_finished_restore_is_not_run_again(&world, "rollback", Some("restored"), "rollback", before);
+}
+
+#[test]
+fn a_rollback_by_hand_stopped_after_maintenance_ended_does_not_import_again() {
+    let (world, before) = moved_and_written("maintenance-off-by-hand");
+    a_finished_restore_is_not_run_again(
+        &world,
+        "rollback",
+        Some("rollback_maintenance_off"),
+        "update",
+        before,
+    );
+}
+
+#[test]
+fn a_rollback_onto_an_empty_store_stopped_after_maintenance_ended_does_not_import_again() {
+    let (world, before) = failed_with_the_3x_store_gone("maintenance-off-empty");
+    a_finished_restore_is_not_run_again(
+        &world,
+        "update",
+        Some("rollback_maintenance_off"),
+        "rollback",
+        before,
+    );
+}
+
+/// The history cannot be written (a folder stands where the file goes), so
+/// `remember` fails after the restore; the next run does not restore again.
+#[test]
+fn a_rollback_whose_history_cannot_be_written_does_not_import_again() {
+    let (world, before) = failed_with_the_3x_store_gone("remember-fails");
+    std::fs::create_dir_all(world.places.install.join(HISTORY_FILE)).expect("a folder");
+    a_finished_restore_is_not_run_again(&world, "update", None, "update", before);
+}
+
 /// `xlarge rollback` after a move puts the 3.x store back and restores the
 /// pre-move backup on 3.3.5, the rollback the deployment guide gives.
 #[test]
