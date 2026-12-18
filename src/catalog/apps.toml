@@ -311,10 +311,10 @@ edition = "community"
 needs = ["invoice"]
 
 [[app]]
-key = "odoo"
+key = "erp_import"
 category = "finans"
 icon = "upload"
-modules = ["odoo"]
+modules = ["erp_import"]
 edition = "community"
 needs = ["accounting", "invoice"]
 

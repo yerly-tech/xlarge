@@ -2433,8 +2433,8 @@ async fn walk_every_field_of_every_form() {
             }
             // The import answers the dry-run report, not the attachment
             // ids. The screen's fields are that same dry run:
-            // `odoo/tests/preview.rs` (spec 164).
-            if submit == "odoo.preview" {
+            // `erp_import/tests/preview.rs` (spec 164).
+            if submit == "erp_import.preview" {
                 continue;
             }
             // A request in words saves no record of its own: each of its

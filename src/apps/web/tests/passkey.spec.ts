@@ -32,7 +32,7 @@ async function useLanguage(page: Page, language: string): Promise<Words> {
 }
 
 async function signInAs(page: Page, email: string, password: string, language = "tr"): Promise<void> {
-  await page.goto("/");
+  // Each caller has reached the sign-in form through a reload, sign-out or reset.
   const text = await dictionary(page, language);
   await page.getByLabel(text("auth.field.email")).fill(email);
   await page.getByLabel(text("auth.field.password")).fill(password);
@@ -88,7 +88,7 @@ async function openAdminPasskeys(page: Page, text: Words, email: string): Promis
       response.request().method() === "POST" &&
       (response.request().postData() ?? "").includes("identity.person-passkeys"),
   );
-  await page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }).click();
+  await press(page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }));
   const response = await opened;
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy();
 }

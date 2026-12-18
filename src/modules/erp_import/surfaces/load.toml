@@ -1,0 +1,135 @@
+# The owner's Import from another ERP screen (spec 164). The form calls the same dry
+# run the API does, one attachment id per role. The commit button sends
+# nothing of its own: the server loads the files that dry run kept.
+
+surface = "erp_import.load"
+title = "erp_import.title.load"
+profile = "full"
+
+[query]
+action = "erp_import.report"
+key = "report"
+
+[[components]]
+id = "root"
+type = "Card"
+title = "erp_import.title.load"
+
+[[components]]
+id = "about"
+type = "Text"
+parent = "root"
+code = "erp_import.text.load"
+
+[[components]]
+id = "files"
+type = "Form"
+parent = "root"
+submit = "erp_import.preview"
+submit_label = "erp_import.action.preview"
+after = "screen:erp_import.load"
+
+[[components]]
+id = "partners"
+type = "Field"
+parent = "files"
+field = "partners"
+label = "erp_import.field.partners"
+input = "file"
+accept = ".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+retention = "scratch"
+
+[[components]]
+id = "products"
+type = "Field"
+parent = "files"
+field = "products"
+label = "erp_import.field.products"
+input = "file"
+accept = ".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+retention = "scratch"
+
+[[components]]
+id = "accounts"
+type = "Field"
+parent = "files"
+field = "accounts"
+label = "erp_import.field.accounts"
+input = "file"
+accept = ".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+retention = "scratch"
+
+[[components]]
+id = "invoices"
+type = "Field"
+parent = "files"
+field = "invoices"
+label = "erp_import.field.invoices"
+input = "file"
+accept = ".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+retention = "scratch"
+
+[[components]]
+id = "pdfs"
+type = "Field"
+parent = "files"
+field = "pdfs"
+label = "erp_import.field.pdfs"
+input = "file"
+accept = ".zip,application/zip"
+retention = "scratch"
+
+[[components]]
+id = "opening"
+type = "Field"
+parent = "files"
+field = "opening"
+label = "erp_import.field.opening"
+input = "file"
+accept = ".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+retention = "scratch"
+
+[[components]]
+id = "day"
+type = "Field"
+parent = "files"
+field = "day"
+label = "erp_import.field.day"
+input = "date"
+example = "2026-01-31"
+
+[[components]]
+id = "report"
+type = "Table"
+parent = "root"
+rows = "/report"
+
+[[components.columns]]
+field = "role"
+label = "erp_import.field.role"
+enum_prefix = "erp_import.role."
+
+[[components.columns]]
+field = "externalId"
+label = "erp_import.field.external_id"
+
+[[components.columns]]
+field = "outcome"
+label = "erp_import.field.outcome"
+enum_prefix = "erp_import.outcome."
+
+[[components.columns]]
+field = "code"
+label = "erp_import.field.code"
+enum_prefix = ""
+grow = true
+
+[[components]]
+id = "commit"
+type = "Button"
+parent = "root"
+label = "erp_import.action.commit"
+action = "erp_import.commit"
+variant = "primary"
+confirm = true
+after = "screen:erp_import.load"

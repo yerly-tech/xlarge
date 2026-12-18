@@ -137,9 +137,9 @@ sentence = "Checks the e-invoice file, keeps an incoming draft, and shows the in
 name = "Accounting"
 sentence = "The books and the bank: the chart, the journal, the statements, and cheques matched to invoices."
 
-[app.odoo]
-name = "Import from Odoo"
-sentence = "Partners, products, the chart and open customer invoices, brought across from an Odoo export."
+[app.erp_import]
+name = "Import from another ERP"
+sentence = "Partners, products, the chart and open customer invoices, brought across from a CSV, XLS or XLSX export, field names or a recorded JSON-RPC reply."
 
 [app.expense]
 name = "Expenses"

@@ -175,7 +175,13 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 104 lets an incoming letter wait until its work is written
 /// (`mail_fetched.done`, `record`, `claim`, `claimed_at`).
 /// A row from before is done.
-pub const SCHEMA_VERSION: u32 = 104;
+/// 105 holds a letter a crash left unlanded before 104 for the owner
+/// (`mail_fetched.review`): nothing says whether its record was written, so
+/// no read lands it until the owner says to (`mail.decide_waiting`). A
+/// waiting letter whose address moved or went away waits for the owner too,
+/// and a letter remembers the channel or opening its address named
+/// (`alias_record`).
+pub const SCHEMA_VERSION: u32 = 105;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

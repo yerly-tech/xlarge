@@ -1469,8 +1469,8 @@ tries to break it.
 
 | Rule | Where | Test |
 |---|---|---|
-| An archive entry unpacks to at most 16 MiB, all entries of one archive to at most 64 MiB, and one archive holds at most 128 entries; the declared size is checked before unpacking and `Read::take` stops a lying header. | `src/platform/src/archive.rs`; used by `import` and by the `odoo` module's `.xlsx` reader and PDF bundle | `a_highly_compressed_workbook_entry_is_refused_before_it_is_unpacked`, `a_highly_compressed_pdf_entry_is_refused_before_it_is_unpacked` |
-| A recorded JSON reply read by the `odoo` module has at most 10,000 rows, 256 columns, 500,000 cells and 64 KiB in one cell, checked before the grid is built. | `src/modules/odoo/src/rpc.rs` | `a_recorded_reply_cannot_amplify_a_small_file_into_a_huge_grid` |
+| An archive entry unpacks to at most 16 MiB, all entries of one archive to at most 64 MiB, and one archive holds at most 128 entries; the declared size is checked before unpacking and `Read::take` stops a lying header. | `src/platform/src/archive.rs`; used by `import` and by the `erp_import` module's `.xlsx` reader and PDF bundle | `a_highly_compressed_workbook_entry_is_refused_before_it_is_unpacked`, `a_highly_compressed_pdf_entry_is_refused_before_it_is_unpacked` |
+| A recorded JSON reply read by the `erp_import` module has at most 10,000 rows, 256 columns, 500,000 cells and 64 KiB in one cell, checked before the grid is built. | `src/modules/erp_import/src/rpc.rs` | `a_recorded_reply_cannot_amplify_a_small_file_into_a_huge_grid` |
 | A video upload is at most 64 MiB unless the operator raises `XLARGE_LARGEST_MEDIA_MB`, because the route holds the body in memory; the request body is handed to the store without a second `Vec` copy. | `src/apps/server/src/uploads.rs`, `src/door/src/http/files.rs` | `a_file_is_what_its_first_bytes_say` |
 | `GET /health` says only `degraded` when an index is in error; the index names go to the log, not to an unauthenticated caller. | `src/door/src/http/pages.rs` | `health_says_degraded_without_naming_an_index_and_stays_ok` |
 

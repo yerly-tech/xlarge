@@ -82,6 +82,7 @@ pub mod mail_server;
 pub mod mail_templates;
 pub mod manifest;
 pub mod menu;
+pub mod module_rename;
 pub mod money;
 pub mod notes;
 pub mod notify;

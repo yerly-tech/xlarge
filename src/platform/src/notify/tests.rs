@@ -1,5 +1,62 @@
 use super::*;
 
+#[tokio::test]
+async fn replacing_a_shipped_rule_preserves_edits_disabled_rules_and_personal_rules() -> Result<()>
+{
+    let db = crate::db::Db::in_memory().await?;
+    let handle = db.tenant(&crate::db::TenantId::parse("acme")?).await?;
+    crate::identity::migrate(&handle).await?;
+    let old = NewRule {
+        key: "samples.overdue".into(),
+        name: "Old name".into(),
+        query: "SELECT id FROM sample".into(),
+        code: "samples.overdue".into(),
+        level: None,
+        role: None,
+        link: None,
+    };
+    let new = NewRule {
+        name: "Overdue samples".into(),
+        query: "SELECT id FROM sample WHERE overdue = true".into(),
+        ..old.clone()
+    };
+    for (name, query, enabled, author) in [
+        ("My name", old.query.as_str(), true, None),
+        (old.name.as_str(), "SELECT code FROM sample", true, None),
+        (&old.name, &old.query, false, None),
+        (&old.name, &old.query, true, Some("keeper")),
+        (&old.name, &old.query, true, None),
+    ] {
+        let input = NewRule {
+            name: name.into(),
+            query: query.into(),
+            ..old.clone()
+        };
+        if let Some(owner) = author {
+            put_owned_rule(&handle, input, owner).await?;
+        } else {
+            put_rule(&handle, input).await?;
+        }
+        set_rule_enabled(&handle, &old.key, enabled).await?;
+        replace_shipped_rule(&handle, &old.name, &old.query, &new).await?;
+        let saved = rules(&handle)
+            .await?
+            .into_iter()
+            .find(|rule| rule.key == old.key)
+            .expect("the rule");
+        assert_eq!(saved.enabled, enabled);
+        assert_eq!(saved.author.as_deref(), author);
+        if name == old.name && query == old.query && enabled && author.is_none() {
+            assert_eq!(saved.name, new.name);
+            assert_eq!(saved.query, new.query);
+        } else {
+            assert_eq!(saved.name, name);
+            assert_eq!(saved.query, query);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn a_rule_ending_in_a_comment_keeps_its_deadline() {
     let asked = bounded("SELECT id FROM sample -- the ones kept too long");

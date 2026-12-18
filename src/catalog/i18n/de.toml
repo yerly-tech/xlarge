@@ -137,9 +137,9 @@ sentence = "Prüft die E-Rechnungsdatei, hält einen eingehenden Entwurf und zei
 name = "Buchhaltung"
 sentence = "Die Bücher und die Bank: Kontenplan, Journal, Auswertungen und Schecks, die zu Rechnungen passen."
 
-[app.odoo]
-name = "Import aus Odoo"
-sentence = "Partner, Produkte, der Kontenplan und offene Ausgangsrechnungen aus einem Odoo-Export."
+[app.erp_import]
+name = "Import aus einem anderen ERP"
+sentence = "Partner, Produkte, der Kontenplan und offene Ausgangsrechnungen aus einem CSV-, XLS- oder XLSX-Export, Feldnamen oder einer aufgezeichneten JSON-RPC-Antwort eines anderen ERP."
 
 [app.expense]
 name = "Spesen"

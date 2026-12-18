@@ -10,6 +10,10 @@ macro_rules! bring_up_in_this_build {
         /// workspace has been given (spec 154). A module's tables wait until
         /// it is turned on; one database per workspace stays.
         pub async fn migrate_all(handle: &Handle) -> Result<usize> {
+            // A module this build carries under a new key: what the workspace
+            // kept under its earlier key moves first. `modules_on` reads the
+            // marks under the key now, and would not find the module on.
+            move_renamed(handle).await?;
             let (on, granted) = modules_on(handle).await?;
             let mut applied = 0;
             // Each module's work is boxed where it is awaited. The macro
@@ -249,6 +253,34 @@ pub(super) async fn modules_on(
         on.insert(module.trim_end_matches("__extends").to_string());
     }
     Ok((on, granted))
+}
+
+/// What a module this build carries under a new key kept under its earlier
+/// one in a workspace's database: its tables, people's grants, jobs and marks.
+/// Before `modules_on`, and outside every schema apply (each move takes the
+/// handle's turn, which an apply holds too).
+pub(super) async fn move_renamed(handle: &Handle) -> Result<()> {
+    xlarge_module_erp_import::move_earlier_key(handle).await?;
+    Ok(())
+}
+
+/// The key a module has now, for a key an earlier build gave it. What was
+/// written under the earlier key and is never rewritten (the audit chain)
+/// still counts for the module it was written by. Any other key is itself.
+pub(crate) fn key_now(key: &str) -> Result<String> {
+    if key == xlarge_module_erp_import::EARLIER_KEY {
+        return Ok(xlarge_module_erp_import::manifest()?.key);
+    }
+    Ok(key.to_string())
+}
+
+/// The platform's half, for one workspace: its grant, its app days, what it
+/// pays for, and the server's free list. `migrate_all` holds only the
+/// workspace's handle, so a boot runs this where it first reads the
+/// workspace's grants (`workspace::arrivals`), before reading them.
+pub(crate) async fn move_renamed_grants(db: &xlarge_platform::db::Db, tenant: &str) -> Result<()> {
+    let platform = db.platform().await?;
+    xlarge_module_erp_import::move_earlier_grants(&platform, tenant).await
 }
 
 /// Leave the mark `modules_on` reads, even when the module sows nothing

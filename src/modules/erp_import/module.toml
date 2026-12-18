@@ -1,0 +1,47 @@
+key = "erp_import"
+name = "Import from another ERP"
+# An owner tool: the load sits with the other system screens.
+group = "system"
+edition = "community"
+schema_version = 4
+# Open customer invoices go through the invoice module, at a sown sale
+# rate, in a currency the workspace offers. The chart is accounting's.
+depends_on = ["partners", "products", "uom", "accounting", "invoice", "tax", "currency"]
+uses = []
+
+# All ten extension points, declared even where empty, so a reader never has
+# to wonder whether this module reaches into something.
+[extends]
+schema = []
+actions = ["erp_import.preview", "erp_import.report", "erp_import.commit"]
+hooks = []
+events = []
+approvals = []
+surfaces = ["erp_import.load"]
+slots = []
+seeds = []
+i18n = ["en", "tr", "de"]
+# `load` is not a verb a role inherits. The handler also refuses anyone
+# who is not the owner, including a delegation.
+permissions = ["erp_import.load"]
+
+[[extends.nav]]
+surface = "erp_import.load"
+label = "erp_import.nav.load"
+group = "system"
+icon = "upload"
+order = 80
+
+[publishes]
+fields = []
+
+[invariants]
+legacy_tables = []
+held = []
+# `version` is the counter the database moves on every write.
+# `line` is the spreadsheet row, a number so the list stays in order.
+quantities = ["erp_import_link.version", "erp_import_preview.version", "erp_import_report.line"]
+
+[invariants.later]
+
+[invariants.refuted]

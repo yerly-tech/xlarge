@@ -627,9 +627,9 @@ pub fn dispatch(
             }
         }
         Command::Import { command } => match command {
-            ImportCommand::Odoo { folder, yes, json } => {
+            ImportCommand::Erp { folder, yes, json } => {
                 let mut door = office::FolderDoor::default();
-                let outcome = office::import_odoo(&folder, yes, &mut door)?;
+                let outcome = office::import_erp(&folder, yes, &mut door)?;
                 if json {
                     println!("{}", xlarge_harbor::action_json_pretty(&outcome)?);
                 } else {

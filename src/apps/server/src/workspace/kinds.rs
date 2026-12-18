@@ -404,6 +404,9 @@ pub async fn grant_kinds(
 /// nothing new, as before: a build that ships a module does not hand it to
 /// every customer who already had a login.
 pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
+    // A renamed module's grant moves to its key now before the grants are
+    // read: otherwise it reads as a module this build is the first to carry.
+    modules::move_renamed_grants(db, tenant).await?;
     // A plan, including one that still keeps what the workspace uses, decides
     // the modules. A server of one's own has no row and is unchanged.
     if xlarge_platform::plan::of(&db.platform().await?, tenant)

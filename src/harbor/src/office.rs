@@ -1,8 +1,8 @@
-//! An internal name, the settings an IT person changes, and an Odoo import
+//! An internal name, the settings an IT person changes, and an import from another ERP
 //! that stays a dry run until the yes (spec 182, task 11b).
 //!
 //! Harbor does not write the product database. An import calls a door, and
-//! the door's commit is `odoo.commit` only when the preview digest matches.
+//! the door's commit is `erp_import.commit` only when the preview digest matches.
 //! The Active Directory record is printed, and written only with a yes.
 //! A password is a file path, never a value in the config file.
 
@@ -321,10 +321,10 @@ pub fn certificate_sentence(certificate: Certificate, language: Language) -> Str
     strings::say(language, certificate.code(), &[])
 }
 
-/// `odoo.preview`. Writes nothing.
-pub const PREVIEW_ACTION: &str = "odoo.preview";
-/// `odoo.commit`. Refuses unless the preview digest matches.
-pub const COMMIT_ACTION: &str = "odoo.commit";
+/// `erp_import.preview`. Writes nothing.
+pub const PREVIEW_ACTION: &str = "erp_import.preview";
+/// `erp_import.commit`. Refuses unless the preview digest matches.
+pub const COMMIT_ACTION: &str = "erp_import.commit";
 
 /// What a dry run counted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -358,7 +358,7 @@ pub trait ImportDoor {
 
 /// A door that counts files and writes no product row. Commit writes a receipt
 /// beside the export only when the digest matches, and refuses otherwise with
-/// `odoo.dry_run_required`.
+/// `erp_import.dry_run_required`.
 #[derive(Debug, Default)]
 pub struct FolderDoor {
     last: Option<String>,
@@ -376,7 +376,7 @@ impl ImportDoor for FolderDoor {
             }
             COMMIT_ACTION => {
                 if self.last.as_deref() != call.digest.as_deref() {
-                    return Err(Error::Usage("odoo.dry_run_required".into()));
+                    return Err(Error::Usage("erp_import.dry_run_required".into()));
                 }
                 let receipt = call.folder.join(".harbor-import");
                 std::fs::write(&receipt, &counts.digest).map_err(|source| Error::Io {
@@ -420,7 +420,7 @@ impl ImportDoor for FakeDoor {
             }
             COMMIT_ACTION => {
                 if self.last.as_deref() != call.digest.as_deref() {
-                    return Err(Error::Usage("odoo.dry_run_required".into()));
+                    return Err(Error::Usage("erp_import.dry_run_required".into()));
                 }
                 self.committed = true;
                 Ok(counts)
@@ -434,7 +434,7 @@ impl ImportDoor for FakeDoor {
 }
 
 /// Dry-run, and commit only when `yes` is set.
-pub fn import_odoo(
+pub fn import_erp(
     folder: &Path,
     yes: bool,
     door: &mut dyn ImportDoor,
@@ -464,7 +464,7 @@ pub fn import_odoo(
 /// What an import did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImportOutcome {
-    /// Whether `odoo.commit` ran.
+    /// Whether `erp_import.commit` ran.
     pub committed: bool,
     /// The dry-run counts, or the committed ones.
     pub counts: Counts,
@@ -623,13 +623,13 @@ mod tests {
     }
 
     #[test]
-    fn an_odoo_import_shows_the_dry_run_and_commits_only_on_yes() {
-        let folder = temp_folder("odoo");
+    fn an_import_from_another_erp_shows_the_dry_run_and_commits_only_on_yes() {
+        let folder = temp_folder("erp_import");
         std::fs::write(folder.join("partners.csv"), b"a").expect("partners");
         std::fs::write(folder.join("products.csv"), b"b").expect("products");
         std::fs::write(folder.join("invoices.csv"), b"c").expect("invoices");
         let mut door = FakeDoor::default();
-        let dry = import_odoo(&folder, false, &mut door).expect("dry run");
+        let dry = import_erp(&folder, false, &mut door).expect("dry run");
         assert!(!dry.committed);
         assert!(!door.committed);
         assert_eq!(door.calls, vec![PREVIEW_ACTION]);
@@ -645,18 +645,18 @@ mod tests {
             refused
                 .expect_err("refused")
                 .to_string()
-                .contains("odoo.dry_run_required")
+                .contains("erp_import.dry_run_required")
         );
         assert!(!door.committed);
 
         let mut door = FolderDoor::default();
-        let dry = import_odoo(&folder, false, &mut door).expect("folder dry run");
+        let dry = import_erp(&folder, false, &mut door).expect("folder dry run");
         assert!(!dry.committed);
         assert_eq!(dry.counts.partners, 1);
         assert_eq!(dry.counts.products, 1);
         assert_eq!(dry.counts.invoices, 1);
         assert!(!folder.join(".harbor-import").exists());
-        let committed = import_odoo(&folder, true, &mut door).expect("commit");
+        let committed = import_erp(&folder, true, &mut door).expect("commit");
         assert!(committed.committed);
         assert!(folder.join(".harbor-import").is_file());
         let partners = std::fs::read(folder.join("partners.csv")).expect("untouched");
