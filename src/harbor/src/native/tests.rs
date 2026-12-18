@@ -913,6 +913,67 @@ fn a_rollback_killed_after_it_emptied_the_store_restores_on_the_next_run() {
     restored_onto_an_empty_store(&world, &rolled, before);
 }
 
+/// Review of ad937e2, finding 1: `database-0.2.0-<B1>` left by an earlier
+/// rollback of the same record is no proof that this rollback put the 3.x
+/// store back. With `database-0.1.0` gone, `xlarge rollback --backup B1` is
+/// refused: 3.3.5 never opens the store 4.1 wrote, and nothing is imported.
+#[test]
+fn a_rollback_naming_an_older_backup_whose_left_folder_exists_is_refused() {
+    let mut world = on_3x("older-backup-left");
+    let first = native(&world)
+        .perform("update", &world.env)
+        .expect("the first move");
+    let b1 = first["backup"].as_str().expect("B1").to_string();
+    write_on_41(&world);
+    world.system.clock += Duration::from_secs(60);
+    native(&world)
+        .perform("rollback", &world.env)
+        .expect("the first rollback");
+    let data = world.places.data.clone();
+    let l1 = data.join(format!("database-0.2.0-{b1}"));
+    assert!(l1.join("41-store").exists(), "the first rollback keeps L1");
+    world.system.clock += Duration::from_secs(60);
+    let second = native(&world)
+        .perform("update", &world.env)
+        .expect("the second move");
+    assert_eq!(second["rolled_back"], false, "{second}");
+    assert_ne!(second["backup"].as_str(), Some(b1.as_str()));
+    std::fs::write(data.join("database").join("41-store"), b"4.1 rows, again\n")
+        .expect("4.1's store");
+    std::fs::remove_dir_all(data.join("database-0.1.0")).expect("the 3.x store");
+    world.system.clock += Duration::from_secs(60);
+    world.env.backup_id = Some(b1.clone());
+    let before = imports(&world);
+    let error = native(&world)
+        .perform("rollback", &world.env)
+        .expect_err("refused")
+        .to_string();
+    assert!(error.contains(&format!("database-0.2.0-{b1}")), "{error}");
+    assert!(error.contains("database-0.1.0"), "{error}");
+    assert_eq!(imports(&world), before, "nothing imported");
+    assert_ne!(
+        std::fs::read(world.places.install.join("bin").join("surreal")).expect("surreal"),
+        b"surreal-3-bytes",
+        "SurrealDB stays at 4.x"
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.places.install.join("current"))
+            .expect("current")
+            .trim(),
+        "0.2.0"
+    );
+    assert_eq!(
+        std::fs::read(data.join("database").join("41-store")).expect("4.1's store"),
+        b"4.1 rows, again\n",
+        "4.1's store untouched"
+    );
+    assert_eq!(
+        std::fs::read(l1.join("41-store")).expect("L1"),
+        b"4.1 rows\n",
+        "L1 untouched"
+    );
+}
+
 /// `xlarge rollback` after a move puts the 3.x store back and restores the
 /// pre-move backup on 3.3.5, the rollback the deployment guide gives.
 #[test]
