@@ -223,9 +223,21 @@ async fn apply_once(
     // Filled once the definitions are in, before the file's own statements on
     // rows and the recompute, whose `UPDATE` an old row lacking a typed field
     // would refuse.
-    let defaults::Plan { pending, loose } = plan;
-    let built =
-        define_with_indexes(handle, module, definitions, pending, &loose, upgrading).await?;
+    let defaults::Plan {
+        pending,
+        loose,
+        shown,
+    } = plan;
+    let built = define_with_indexes(
+        handle,
+        module,
+        definitions,
+        pending,
+        &loose,
+        shown,
+        upgrading,
+    )
+    .await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     recompute(handle, module, row_statements, upgrading).await?;
     // Tight again only now: a field the file backfills below its marker is
@@ -622,6 +634,7 @@ async fn define_with_indexes(
     definitions: &str,
     pending: Vec<defaults::Defaulted>,
     loose: &[defaults::Defaulted],
+    shown: std::collections::HashMap<String, defaults::Before>,
     upgrading: bool,
 ) -> Result<bool> {
     let (rest, indexes) = crate::surql::overwritten_indexes(definitions);
@@ -629,7 +642,7 @@ async fn define_with_indexes(
     // wait until old rows have every new field's default: before, such a
     // statement was refused on an old row for the next new field it did not
     // write. Their order among themselves, and before the indexes, is kept.
-    let (defines, rows) = defaults::rows_apart(&rest);
+    let (defines, rows) = defaults::rows_apart(&rest, shown);
     define_unless_empty(handle, &defines).await?;
     defaults::loosen(handle, loose).await?;
     defaults::fill(handle, module, pending).await?;
@@ -730,10 +743,21 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
     // boot knows that nothing has changed.
     // A field added to somebody else's table is the case `defaults` was
     // written for as much as a module's own: the owner's rows are already there.
-    let defaults::Plan { pending, loose } =
-        defaults::before(handle, definitions, surql, &[]).await?;
-    let built =
-        define_with_indexes(handle, module, definitions, pending, &loose, upgrading).await?;
+    let defaults::Plan {
+        pending,
+        loose,
+        shown,
+    } = defaults::before(handle, definitions, surql, &[]).await?;
+    let built = define_with_indexes(
+        handle,
+        module,
+        definitions,
+        pending,
+        &loose,
+        shown,
+        upgrading,
+    )
+    .await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     // An addition to somebody else's table can be a computed column too, so it
     // gets the same half a file that a module's own schema does.

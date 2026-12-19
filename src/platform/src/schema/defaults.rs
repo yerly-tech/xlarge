@@ -398,7 +398,7 @@ pub(crate) fn set_by_hand(file: &str) -> BTreeSet<(String, String)> {
 
 /// A file's definitions apart from its statements on rows, each in the order
 /// the file gives them.
-pub(crate) fn rows_apart(text: &str) -> (String, String) {
+pub(super) fn rows_apart(text: &str, mut shown: HashMap<String, Before>) -> (String, String) {
     let mut defines = String::new();
     let mut rows = String::new();
     for statement in crate::surql::statements(text) {
@@ -406,6 +406,28 @@ pub(crate) fn rows_apart(text: &str) -> (String, String) {
         let Some((first, ..)) = crate::surql::outer_words(&code).into_iter().next() else {
             continue;
         };
+        // A previous mutation can invalidate the snapshot, including
+        // implicit element fields created by a parent array definition.
+        if matches!(first.as_str(), "ALTER" | "REMOVE" | "USE") {
+            shown.clear();
+        }
+        if !shown.is_empty()
+            && let Some(field) = read_field(&statement)
+            && let Some(table) = shown.get_mut(&field.table)
+        {
+            let name = field.name();
+            if table
+                .defined
+                .get(&name)
+                .is_some_and(|held| unchanged(&statement, held))
+            {
+                continue;
+            }
+            let child = format!("{name}.");
+            table
+                .defined
+                .retain(|key, _| key != &name && !key.starts_with(&child));
+        }
         let into = if ["DEFINE", "REMOVE", "ALTER", "OPTION", "USE"].contains(&first.as_str()) {
             &mut defines
         } else {
@@ -418,11 +440,46 @@ pub(crate) fn rows_apart(text: &str) -> (String, String) {
     (defines, rows)
 }
 
+/// An overwrite in 4.1.2 calls ddl::materialize::filler, which reads
+/// every field of every table to find a possible MATERIALIZE INTO. Compare
+/// the entire parsed definition, including permissions and literal contents.
+/// A migration has work to do even when its resulting field already matches.
+/// Anything we cannot prove equal still goes through normal DDL validation.
+fn unchanged(wanted: &str, held: &str) -> bool {
+    use surrealdb_expr::expr::Expr;
+    use surrealdb_expr::expr::statements::{
+        DefineFieldStatement, DefineStatement, define::DefineKind,
+    };
+    use surrealdb_expr::parser::{self, TopLevelExpr};
+
+    fn parsed(sql: &str) -> Option<Box<DefineFieldStatement>> {
+        let mut query = parser::parse(sql).ok()?;
+        if query.expressions.len() != 1 {
+            return None;
+        }
+        let TopLevelExpr::Expr(Expr::Define(definition)) = query.expressions.pop()? else {
+            return None;
+        };
+        let DefineStatement::Field(field) = *definition else {
+            return None;
+        };
+        Some(field)
+    }
+    let Some(mut field) = parsed(wanted) else {
+        return false;
+    };
+    if field.kind != DefineKind::Overwrite || field.migrate.is_some() {
+        return false;
+    }
+    field.kind = DefineKind::Default;
+    parsed(held).is_some_and(|stored| stored == field)
+}
+
 /// What one table looks like before the file is sent.
 #[derive(Default)]
-struct Before {
+pub(super) struct Before {
     /// The fields SurrealDB shows for it, written `list.*.name` for a nested one.
-    defined: BTreeSet<String>,
+    defined: HashMap<String, String>,
     has_rows: bool,
 }
 
@@ -432,6 +489,7 @@ struct Before {
 pub(crate) struct Plan {
     pub(crate) pending: Vec<Defaulted>,
     pub(crate) loose: Vec<Defaulted>,
+    pub(super) shown: HashMap<String, Before>,
 }
 
 /// Decide, before `definitions` are sent, which of its defaulted fields old
@@ -447,17 +505,20 @@ pub(crate) async fn before(
     let written = set_by_hand(file);
     // A field the file writes itself is the file's to fill (`set_by_hand`),
     // and one the module's code assigns is the code's.
-    let fields: Vec<Defaulted> = defaulted(definitions)
-        .into_iter()
-        .filter(Defaulted::fillable)
+    let all = fields_of(definitions);
+    let fields: Vec<Defaulted> = all
+        .iter()
+        .filter(|field| !field.default.is_empty())
+        .filter(|field| field.fillable())
         .filter(|field| !written.contains(&(field.table.clone(), field.name())))
         .filter(|field| {
             !by_code
                 .iter()
                 .any(|(table, name)| field.table == *table && field.name() == *name)
         })
+        .cloned()
         .collect();
-    if fields.is_empty() && written.is_empty() {
+    if all.is_empty() && written.is_empty() {
         return Ok(Plan::default());
     }
     define_table(handle).await?;
@@ -486,7 +547,7 @@ pub(crate) async fn before(
         .and_then(|tables| tables.as_object())
         .map(|tables| tables.keys().cloned().collect())
         .unwrap_or_default();
-    let tables: BTreeSet<&str> = fields
+    let tables: BTreeSet<&str> = all
         .iter()
         .map(|field| field.table.as_str())
         .chain(written.iter().map(|(table, _)| table.as_str()))
@@ -510,7 +571,8 @@ pub(crate) async fn before(
         }
         let empty = Before::default();
         let table = shown.get(&field.table).unwrap_or(&empty);
-        let fill = table.has_rows && (!table.defined.contains(&field.name()) || !field.optional);
+        let fill =
+            table.has_rows && (!table.defined.contains_key(&field.name()) || !field.optional);
         marks.push(serde_json::json!({
             "table": field.table,
             "field": field.name(),
@@ -533,13 +595,17 @@ pub(crate) async fn before(
         .iter()
         .map(|field| (field.table.clone(), field.name()))
         .collect();
-    let loose = fields_of(definitions)
+    let loose = all
         .into_iter()
         .filter(|field| touched.contains(field.table.as_str()))
         .filter(|field| !filled.contains(&(field.table.clone(), field.name())))
         .filter(|field| field.loosened().is_some())
         .collect();
-    Ok(Plan { pending, loose })
+    Ok(Plan {
+        pending,
+        loose,
+        shown,
+    })
 }
 
 /// Let the typed fields nothing here writes be `NONE` while the others are
@@ -602,7 +668,17 @@ async fn tables_before(
             .first()
             .and_then(|info| info.get("fields"))
             .and_then(|fields| fields.as_object())
-            .map(|fields| fields.keys().map(|key| key.replace("[*]", ".*")).collect())
+            .map(|fields| {
+                fields
+                    .iter()
+                    .map(|(key, sql)| {
+                        (
+                            key.replace("[*]", ".*"),
+                            sql.as_str().unwrap_or_default().to_owned(),
+                        )
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         out.insert(
             (*table).to_string(),
@@ -864,6 +940,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn matching_a_field_preserves_permissions_literals_and_statement_order() {
+        let wanted =
+            "DEFINE FIELD OVERWRITE tag ON item TYPE string DEFAULT 'a  b' PERMISSIONS NONE";
+        let held = "DEFINE FIELD tag ON item TYPE string DEFAULT 'a  b' PERMISSIONS NONE";
+        assert!(unchanged(wanted, held));
+        assert!(!unchanged(wanted, &held.replace("NONE", "FULL")));
+        assert!(!unchanged(wanted, &held.replace("a  b", "a b")));
+        assert!(!unchanged(wanted, "not a definition"));
+        let shown = HashMap::from([(
+            "item".to_owned(),
+            Before {
+                defined: HashMap::from([("tag".to_owned(), held.to_owned())]),
+                has_rows: false,
+            },
+        )]);
+        let changed = wanted.replace("NONE", "FULL");
+        let (sent, _) = rows_apart(&format!("{wanted}; {changed}; {wanted};"), shown);
+        assert_eq!(sent.matches("DEFINE FIELD").count(), 2);
+        assert!(sent.starts_with(&changed));
+        assert!(sent.contains(wanted));
+    }
+
+    #[test]
     fn a_field_a_file_backfills_itself_is_left_to_it() {
         let found = set_by_hand(
             "UPDATE event_registration SET hold_from = registered_at WHERE hold_from = NONE;
@@ -893,6 +992,7 @@ mod tests {
              UPDATE t SET a = 1 WHERE a = NONE; -- the first
              DEFINE FIELD OVERWRITE b ON t TYPE string DEFAULT 'x';
              UPDATE t SET b = 2 WHERE b = NONE;",
+            Default::default(),
         );
         assert_eq!(defines.matches("DEFINE FIELD").count(), 2);
         assert!(!defines.contains("UPDATE"));

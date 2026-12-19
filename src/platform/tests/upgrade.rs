@@ -1195,3 +1195,43 @@ async fn a_restored_workspace_keeps_the_bound_on_its_decimals() -> Result<()> {
     assert!(schema::apply(&handle, "ledgers", 2, &v2).await?);
     ledger_decimals_are_bounded(&handle, "restored").await
 }
+
+/// SurrealDB 4.1 refuses even a byte-for-byte overwrite of a materialized
+/// destination. That makes its catalogue scan observable without a clock.
+#[tokio::test]
+async fn unchanged_fields_do_not_recheck_every_materialized_destination() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    let destination =
+        "DEFINE FIELD OVERWRITE posts ON author TYPE array<record<post>> READONLY DEFAULT [];";
+    schema::apply(
+        &handle,
+        "authors",
+        1,
+        &format!("DEFINE TABLE OVERWRITE author SCHEMALESS; {destination}"),
+    )
+    .await?;
+    schema::apply(&handle, "posts", 1, "DEFINE TABLE OVERWRITE post SCHEMALESS;
+        DEFINE FIELD OVERWRITE author ON post TYPE option<record<author>> REFERENCE MATERIALIZE INTO author.posts;").await?;
+    schema::apply(
+        &handle,
+        "authors",
+        2,
+        &format!(
+            "{destination}
+        DEFINE FIELD OVERWRITE name ON author TYPE string;"
+        ),
+    )
+    .await?;
+    assert!(
+        schema::apply(
+            &handle,
+            "authors",
+            3,
+            "DEFINE FIELD OVERWRITE posts ON author TYPE string;"
+        )
+        .await
+        .is_err()
+    );
+    Ok(())
+}
