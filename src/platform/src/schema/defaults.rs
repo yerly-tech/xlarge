@@ -1024,8 +1024,8 @@ mod tests {
     fn empty_tables_keep_the_decimal_assertion_shown_by_surrealdb() {
         // INFO FOR TABLE drops the parentheses around the original bounds
         // after decimals_bounded adds the platform guard.
-        let wanted = "DEFINE FIELD OVERWRITE hours ON training TYPE decimal DEFAULT 0dec ASSERT ($value = NONE OR ($value < 1000000000000000dec AND $value > -1000000000000000dec)) AND ($value >= 0dec AND $value <= 10000dec)";
-        let held = "DEFINE FIELD hours ON training TYPE decimal DEFAULT 0dec ASSERT ($value = NONE OR $value < 1000000000000000dec AND $value > -1000000000000000dec) AND $value >= 0dec AND $value <= 10000dec PERMISSIONS FULL";
+        let wanted = "DEFINE FIELD OVERWRITE from_amount ON approval_policy TYPE decimal DEFAULT 0dec ASSERT ($value = NONE OR ($value < 1000000000000000dec AND $value > -1000000000000000dec)) AND ($value >= 0dec AND $value <= 10000dec)";
+        let held = "DEFINE FIELD from_amount ON approval_policy TYPE decimal DEFAULT 0dec ASSERT ($value = NONE OR $value < 1000000000000000dec AND $value > -1000000000000000dec) AND $value >= 0dec AND $value <= 10000dec PERMISSIONS FULL";
         assert!(unchanged(wanted, held));
         assert!(!unchanged(wanted, &held.replace("10000dec", "10001dec")));
         assert!(!unchanged(
