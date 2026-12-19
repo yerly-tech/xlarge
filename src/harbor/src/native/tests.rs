@@ -498,6 +498,13 @@ fn a_move_to_surrealdb_4_sets_the_3x_store_aside_and_imports_the_backup() {
         .iter()
         .position(|(_, args)| args.iter().any(|arg| arg == "import"))
         .expect("the import");
+    assert!(
+        commands[..export]
+            .iter()
+            .any(|(program, args)| program == "systemctl"
+                && args == &["stop", "xlarge-server.service"]),
+        "the writer is stopped before export"
+    );
     assert!(export < import, "the backup is taken first");
     assert_eq!(imports(&world), 1);
     let history =

@@ -44,7 +44,20 @@ impl Native<'_> {
         self.step(&mut journal, "maintenance_on", env, |this| {
             this.maintenance(true)
         })?;
-        let backup = self.step(&mut journal, "backup", env, |this| this.backup(env))?;
+        if moves_store {
+            self.step(&mut journal, "drain", env, |this| this.stop_writer())?;
+        }
+        let backup = self.step(&mut journal, "backup", env, |this| {
+            let backup = this.backup(env)?;
+            if moves_store {
+                crate::erasure_move::save(
+                    &backup.folder(&env.backup_dir),
+                    backup.clone(),
+                    |query| this.host.platform_sql(&this.places.install, query),
+                )?;
+            }
+            Ok(backup)
+        })?;
         journal.backup = backup.id.clone();
         journal.save()?;
         self.step(&mut journal, "verify", env, |_this| {
@@ -73,7 +86,12 @@ impl Native<'_> {
             this.restart()
         })?;
         if moves_store {
-            if let Err(error) = self.restore_folder(&backup.folder(&env.backup_dir), || Ok(())) {
+            let folder = backup.folder(&env.backup_dir);
+            if let Err(error) = self.restore_folder(&folder, || {
+                crate::erasure_move::restore(&folder, |query| {
+                    self.host.platform_sql(&self.places.install, query)
+                })
+            }) {
                 journal.failure = Some(format!(
                     "the backup did not go into SurrealDB {to_database}'s store: {error}"
                 ));
@@ -388,7 +406,7 @@ impl Native<'_> {
     /// Stop the services and keep the store as it is under another name; the
     /// new SurrealDB starts on an empty one.
     fn set_store_aside(&self, version: &str) -> Result<(), Error> {
-        self.stop()?;
+        self.stop_except_writer()?;
         let store = self.store();
         if store.exists() {
             rename(&store, &self.kept_store(version))?;

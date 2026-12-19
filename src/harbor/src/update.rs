@@ -240,6 +240,7 @@ impl UpdatePlan {
             )));
         }
 
+        to.require_database_version()?;
         let moves_store = crate::manifest::store_moves(from.database(), to.database());
         let mut compose_after = retarget(&compose_before, &from, &to)?;
         if moves_store {
@@ -396,6 +397,18 @@ pub fn update(
         return Ok(done);
     }
     let mut journal = Journal::begin(plan);
+    #[cfg(target_os = "linux")]
+    if journal.moves_store {
+        // Do this before maintenance, including for projects predating
+        // group_add. The old file remains available for rollback.
+        for compose in [&mut journal.compose_before, &mut journal.compose_after] {
+            *compose = crate::install::grant_container_reads(
+                &journal.install_dir, std::mem::take(compose),
+            ).map_err(|e| Error::Plan(format!(
+                "check the namespace, password and Caddyfile mounts before moving the store: {e}"
+            )))?;
+        }
+    }
     journal.save()?;
     run(&mut journal, docker, system, check)
 }
@@ -490,8 +503,31 @@ fn run(
         maintenance(docker, &journal.install_dir, true)?;
         done(journal, "maintenance_on")?;
     }
+    if journal.moves_store && !journal.done("health") {
+        // A restart between snapshot and swap may have served the old
+        // store again. Never carry a snapshot from a previous process.
+        write(
+            &journal.install_dir.join("compose.yml"),
+            &journal.compose_before,
+        )?;
+        docker
+            .admin_only(&journal.install_dir)
+            .map_err(Error::Docker)?;
+        if journal.done("backup") {
+            backup::verify(&journal.backup_folder)?;
+            journal
+                .steps
+                .retain(|step| !matches!(step.name.as_str(), "backup" | "verify"));
+            journal.save()?;
+        }
+    }
     if step(journal, "backup")? {
-        take_backup(journal, docker)?;
+        if let Err(error) = take_backup(journal, docker) {
+            if journal.moves_store {
+                return Err(abandon(journal, docker, error));
+            }
+            return Err(error);
+        }
         done(journal, "backup")?;
     }
     if step(journal, "verify")? {
@@ -515,9 +551,12 @@ fn run(
         done(journal, "pull")?;
     }
     if step(journal, "start")? {
-        docker
-            .compose_up(&journal.install_dir)
-            .map_err(Error::Docker)?;
+        if journal.moves_store {
+            docker.admin_only(&journal.install_dir)
+        } else {
+            docker.compose_up(&journal.install_dir)
+        }
+        .map_err(Error::Docker)?;
         done(journal, "start")?;
     }
     if journal.moves_store && step(journal, "carry")? {
@@ -689,6 +728,13 @@ fn done(journal: &mut Journal, name: &str) -> Result<(), Error> {
 /// goes off and the journal closes, so the next run does not guess at a
 /// rollback of data that was not changed.
 fn abandon(journal: &mut Journal, docker: &dyn Docker, error: Error) -> Error {
+    if journal.moves_store
+        && let Err(reason) = docker.compose_up(&journal.install_dir)
+    {
+        return Error::Docker(format!(
+            "{error}. Cannot restart the previous release: {reason}"
+        ));
+    }
     let _ = maintenance(docker, &journal.install_dir, false);
     journal.open = false;
     journal.failure = Some(error.to_string());
@@ -731,7 +777,12 @@ fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
         folder: journal.backup_folder.clone(),
         prune: journal.prune.clone(),
     };
-    backup::backup(&plan, docker)?;
+    let taken = backup::backup(&plan, docker)?;
+    if journal.moves_store {
+        crate::erasure_move::save(&plan.folder, taken, |query| {
+            docker.platform_sql(&journal.install_dir, query)
+        })?;
+    }
     Ok(())
 }
 
@@ -750,7 +801,12 @@ fn carry(journal: &Journal, docker: &dyn Docker, system: &dyn System) -> Result<
             "the backup did not go into SurrealDB {}'s store: {error}",
             journal.manifest_after.database()
         )
+    })?;
+    crate::erasure_move::restore(&journal.backup_folder, |query| {
+        docker.platform_sql(&journal.install_dir, query)
     })
+    .map_err(|e| e.to_string())?;
+    docker.compose_up(&journal.install_dir)
 }
 
 fn said(report: &StatusReport) -> String {
@@ -1128,7 +1184,7 @@ mod tests {
             digest: format!("sha256:{}", digest.to_string().repeat(64)),
         };
         ReleaseManifest {
-            database_version: None,
+            database_version: Some(crate::manifest::BEFORE_4.into()),
             version: version.to_string(),
             images: Images {
                 database: image("surrealdb/surrealdb", digests[0]),
@@ -1165,7 +1221,7 @@ mod tests {
         let install = folder.join("install");
         let old = manifest("0.1.0", ['a', 'b', 'c']);
         let mut new = manifest("0.2.0", ['d', 'e', 'f']);
-        new.database_version = database.map(str::to_string);
+        new.database_version = Some(database.unwrap_or(crate::manifest::BEFORE_4).into());
         std::fs::write(
             install.join("release.json"),
             serde_json::to_string_pretty(&old).expect("json"),
@@ -1185,6 +1241,18 @@ mod tests {
         )
         .expect("compose.yml");
 
+        if database.is_some() {
+            // An installed 3.3.5 manifest predates database_version.
+            let mut legacy = plan.manifest.clone();
+            legacy.database_version = None;
+            write_manifest(&install, &legacy).unwrap();
+            let secrets = install.join("secrets");
+            crate::install::private_folder(&secrets).unwrap();
+            for path in ["namespace.surql", "admin_password", "namespace_password"] {
+                crate::install::write(&secrets.join(path), "test", true).unwrap();
+            }
+            std::fs::write(install.join("Caddyfile"), "test").unwrap();
+        }
         let mut text = serde_json::to_string_pretty(&new).expect("json") + "\n";
         if tamper {
             text = text.replace("0.2.0", "0.2.1");
@@ -1536,6 +1604,8 @@ mod tests {
 
         let compose =
             std::fs::read_to_string(folder.join("install").join("compose.yml")).expect("compose");
+        #[cfg(target_os = "linux")]
+        assert_eq!(compose.matches("group_add:").count(), 3);
         assert!(
             compose.contains("surrealkv:///home/nonroot/xlarge-v4.db"),
             "{compose}"
@@ -1677,6 +1747,81 @@ mod tests {
         let error = UpdatePlan::new(&request, &FakeSystem::default()).expect_err("refused");
         assert!(error.to_string().contains("not moved by guess"), "{error}");
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn a_move_checks_the_platform_ledger_before_opening_the_new_store() {
+        let (request, _, folder) = prepared_with("ledger", false, Some("4.1.2"));
+        let system = FakeSystem::default();
+        let mut docker = on_3x(b"before\n");
+        docker.lose_erasures = true;
+        let plan = UpdatePlan::new(&request, &system).unwrap();
+        let result = update(&plan, &docker, &system, HealthCheck::at_once()).unwrap();
+        assert!(result.rolled_back);
+        assert!(
+            result
+                .detail
+                .as_ref()
+                .unwrap()
+                .contains("erasure records differ"),
+            "{result:?}"
+        );
+        assert_eq!(
+            docker.workspace.borrow().as_ref().unwrap().database,
+            b"before\n"
+        );
+        std::fs::remove_dir_all(folder).ok();
+    }
+
+    #[test]
+    fn a_move_cannot_leave_a_late_commit_on_the_old_store() {
+        let (request, _, folder) = prepared_with("late", false, Some("4.1.2"));
+        let system = FakeSystem::default();
+        let docker = on_3x(b"before\n");
+        let plan = UpdatePlan::new(&request, &system).unwrap();
+        set_halt(None, Some("backup"));
+        let stopped = update(&plan, &docker, &system, HealthCheck::at_once());
+        set_halt(None, None);
+        assert!(stopped.is_err());
+        // Even if the old release was started again during the interruption,
+        // a resumed move may never install the stale snapshot.
+        docker
+            .workspace
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .database
+            .extend_from_slice(b"late\n");
+        let result = resume(
+            &request.install_dir,
+            &docker,
+            &system,
+            HealthCheck::at_once(),
+        );
+        assert!(result.unwrap().unwrap().healthy());
+        assert_eq!(
+            docker.workspace.borrow().as_ref().unwrap().database,
+            b"before\nlate\n"
+        );
+        std::fs::remove_dir_all(folder).ok();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_move_checks_legacy_mounts_before_maintenance() {
+        let (request, _, folder) = prepared_with("mounts", false, Some("4.1.2"));
+        let system = FakeSystem::default();
+        let docker = on_3x(b"before\n");
+        let plan = UpdatePlan::new(&request, &system).unwrap();
+        let secrets = request.install_dir.join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        crate::install::write(&secrets.join("namespace.surql"), "private", true).unwrap();
+        std::fs::remove_file(secrets.join("admin_password")).unwrap();
+        let result = update(&plan, &docker, &system, HealthCheck::at_once());
+        assert!(result.is_err(), "missing server mounts must be refused");
+        assert!(docker.execs.borrow().is_empty());
+        assert_eq!(docker.stops.get(), 0);
+        std::fs::remove_dir_all(folder).ok();
     }
 
     #[test]

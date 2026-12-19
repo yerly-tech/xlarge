@@ -100,7 +100,10 @@ it is published.
   moves by a takeout on 3.3.5 imported into a new 4.1 store, never by the
   engine's one-way conversion: harbor's update does it and rolls back onto the
   untouched 3.3.5 store if the import fails, and `deploy/README.md` gives the
-  steps by hand and the rollback. An import no longer replays the events a
+  steps by hand and the rollback. Harbor stops the serving process before
+  export and verifies the platform erasure ledger on the new store. New
+  Compose manifests declare `database_version`. Fresh installs finish owner
+  creation before starting the serving process. An import no longer replays the events a
   takeout carries (none fires during an import, and a restore replaces them
   with this build's), so a 3.3.5 takeout restores on 4.1, which refuses one of
   its events. Schema upgrades rebuild once every index whose order may have

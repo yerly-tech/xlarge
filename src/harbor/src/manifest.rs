@@ -95,6 +95,19 @@ impl ReleaseManifest {
         self.database_version.as_deref().unwrap_or(BEFORE_4)
     }
 
+    /// Only an already installed release may predate the version field.
+    pub(crate) fn require_database_version(&self) -> Result<(), Error> {
+        if !self.database_version.as_deref().is_some_and(|v| {
+            let parts: Vec<_> = v.split('.').collect();
+            parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok())
+        }) {
+            return Err(Error::Manifest(
+                "set database_version to the database image version (for example 4.1.2)".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Read a manifest from text and check its shape.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let manifest: Self = serde_json::from_str(text)?;

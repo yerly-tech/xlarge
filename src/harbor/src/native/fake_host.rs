@@ -59,6 +59,9 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
+    fn platform_sql(&self, _: &Path, _: &str) -> Result<String, String> {
+        Ok("[[]]".into())
+    }
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
         self.commands.borrow_mut().push((
             program.to_string(),

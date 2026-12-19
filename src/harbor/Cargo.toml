@@ -17,6 +17,7 @@ categories = ["command-line-utilities"]
 # What crates.io gets: no tests, no fakes, no test keys.
 include = [
     "/src/**/*.rs",
+    "/src/erasure_*.surql",
     "!/src/fake.rs",
     "!/src/native/fake_host.rs",
     "!/src/update/test_key.rs",

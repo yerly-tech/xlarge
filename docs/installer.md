@@ -89,12 +89,17 @@ only when `~/.config/xlarge/fleet.toml` exists.
 
 ## The release manifest
 
+Set `database_version` to the exact SurrealDB version of the pinned image.
+Harbor requires it for new Docker installs and updates. Only an already
+installed legacy release may omit it, in which case Harbor assumes 3.3.5.
+
 For now the manifest is a file. It names the version and the three images,
 each pinned by digest; `deploy/harbor/release.json.example` is the shape.
 
 ```json
 {
   "version": "0.1.0",
+  "database_version": "4.1.2",
   "images": {
     "database": { "image": "surrealdb/surrealdb", "digest": "sha256:…" },
     "server": { "image": "ghcr.io/example/xlarge-server", "digest": "sha256:…" },
@@ -279,6 +284,17 @@ signature, a signature that does not match, or a build with no key in it
 refuses the release. With no key written into `src/harbor/src/update.rs` yet
 (the maintainer's key day writes all four), every update is refused, which is
 the safe side.
+
+On a fresh install Harbor runs the owner setup in a container with no
+HTTP server. It starts the normal server once provisioning finishes.
+
+Before moving between database majors on Linux, Harbor checks the mounted
+namespace, password files and Caddyfile and grants each service its file
+groups. Keep the secrets directory private (0700) and the files at 0640.
+Harbor stops the serving process before export, keeping the database up
+for the admin commands. It saves the platform erasure records separately
+in the checked backup and verifies them on the new store before reopening.
+An ordinary workspace restore cannot supply those records.
 
 A release that verifies is then taken in this order: maintenance is turned on,
 a backup of the stack is taken and its checksum and file count are checked,

@@ -183,6 +183,8 @@ pub struct FakeDocker {
     pub logs: String,
     /// Whether the stack was brought up.
     pub up: Cell<bool>,
+    /// Simulate a target acknowledging the ledger import but dropping it.
+    pub lose_erasures: bool,
     /// How many times the stack was brought up.
     pub ups: Cell<usize>,
     /// What `ps` answers after each of the first this-many ups: a release that
@@ -292,6 +294,7 @@ impl Default for FakeDocker {
             ]),
             logs: "2026-10-24T00:00:00Z the server is ready\n".into(),
             up: Cell::new(false),
+            lose_erasures: false,
             ups: Cell::new(0),
             unhealthy_ups: 0,
             unhealthy: vec![
@@ -365,6 +368,23 @@ impl FakeDocker {
 }
 
 impl Docker for FakeDocker {
+    fn admin_only(&self, dir: &Path) -> Result<(), String> {
+        self.up.set(false);
+        self.open_store(dir);
+        Ok(())
+    }
+    fn platform_sql(&self, _: &Path, query: &str) -> Result<String, String> {
+        if query.starts_with("RETURN") {
+            return Ok("[true]".into());
+        }
+        if self.lose_erasures
+            && self.store.borrow().as_deref() == Some(&crate::manifest::compose_store("3.3.5"))
+        {
+            return Ok(r#"[[{"entry":"one"}]]"#.into());
+        }
+        Ok("[[]]".into())
+    }
+
     fn version(&self) -> Result<DockerVersion, String> {
         self.version.clone()
     }
@@ -415,6 +435,9 @@ impl Docker for FakeDocker {
         command: &[String],
     ) -> Result<String, String> {
         self.refusing()?;
+        if self.up.get() && command.iter().any(|word| word == "create") {
+            return Err("the serving process raced owner creation".into());
+        }
         self.execs.borrow_mut().push(Exec {
             service: service.to_string(),
             command: command.to_vec(),
@@ -661,15 +684,16 @@ pub const SIGNED_MANIFEST: &str = r#"{
       "image": "caddy",
       "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     }
-  }
+  },
+  "database_version": "3.3.5"
 }
 "#;
 
 /// The detached signature of [`SIGNED_MANIFEST`], as `<manifest>.sig` holds it.
 pub const SIGNED_MANIFEST_SIG: &str = "untrusted comment: signature from minisign secret key\n\
-    RUQBAgMEBQYHCP9RXXMn3n2eUcyV12wj1Lmm9wb0I9tSaz7AM+joEyZCIaaoV0zVj1lMmFZc1407QKLBFFesO0E5yMQT9+kA2wI=\n\
+    RUQBAgMEBQYHCGUUz6b60hakZ+kAQXJKWKvbrEW201cE/a84TEPSru4FBGNpemz+d0/tCq/XS7SWUKIA8yzVrmhUnKW8BCrrMAg=\n\
     trusted comment: timestamp:1700000000\tfile:release.json\n\
-    Nmur/DL1EY7OlAxaVo0z6P8sXyb41zstffPBQtos4E9M8aF/jqvVkBuqky4RnmN+j8VP3sMfV/mJVf0wqQ2YCw==\n";
+    njkqnrx3tgwdRDX85fEo+H9KsZB9ZNbODMlVTgWYFeSDT96w2ggcMP+reWeLuGBm03Q4C8ZQGfiQTrQD05ezCA==\n";
 
 /// The public half of the test key that signed [`SIGNED_MANIFEST`]. No product
 /// key: a release signed with it is accepted only where a test passes it.

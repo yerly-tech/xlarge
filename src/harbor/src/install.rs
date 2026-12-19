@@ -33,6 +33,7 @@ impl InstallPlan {
     /// be used.
     pub fn new(answers: Answers, manifest: ReleaseManifest) -> Result<Self, Error> {
         manifest.validate()?;
+        manifest.require_database_version()?;
         let errors = answers.validate();
         if !errors.is_empty() {
             let said = errors
@@ -152,7 +153,7 @@ pub fn install(
 
     files.push(dir.join("Caddyfile"));
 
-    docker.compose_up(dir).map_err(Error::Docker)?;
+    docker.admin_only(dir).map_err(Error::Docker)?;
     docker
         .compose_exec(
             dir,
@@ -172,6 +173,7 @@ pub fn install(
         )
         .map_err(Error::Docker)?;
 
+    docker.compose_up(dir).map_err(Error::Docker)?;
     let firewall = firewall::plan(firewall, yes)?;
     Ok(Installed {
         files,
@@ -184,9 +186,10 @@ pub fn install(
 /// the installer. Grant each service the file groups of its own mounts,
 /// keeping the parent 0700 and the database root credentials 0600.
 #[cfg(target_os = "linux")]
-fn grant_container_reads(dir: &Path, mut compose: String) -> Result<String, Error> {
+pub(crate) fn grant_container_reads(dir: &Path, mut compose: String) -> Result<String, Error> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
+    private_folder(&dir.join("secrets"))?;
     for (service, names) in [
         ("database", &["secrets/namespace.surql"][..]),
         (
@@ -209,7 +212,25 @@ fn grant_container_reads(dir: &Path, mut compose: String) -> Result<String, Erro
         }
         let groups = groups.into_iter().collect::<Vec<_>>().join(", ");
         let header = format!("\n  {service}:\n");
-        compose = compose.replacen(&header, &format!("{header}    group_add: [{groups}]\n"), 1);
+        let grant = format!("{header}    group_add: [{groups}]\n");
+        if !compose.contains(&grant) {
+            let Some((_, section)) = compose.split_once(&header) else {
+                return Err(Error::Plan(format!(
+                    "check the {service} mounts in compose.yml"
+                )));
+            };
+            if section
+                .split("\n\n")
+                .next()
+                .unwrap_or_default()
+                .contains("group_add:")
+            {
+                return Err(Error::Plan(format!(
+                    "check {service} group_add in compose.yml against the file groups {groups}"
+                )));
+            }
+            compose = compose.replacen(&header, &grant, 1);
+        }
     }
     Ok(compose)
 }
@@ -581,7 +602,7 @@ mod tests {
 
     fn manifest() -> ReleaseManifest {
         ReleaseManifest {
-            database_version: None,
+            database_version: Some(crate::manifest::BEFORE_4.into()),
             version: "0.1.0".into(),
             images: Images {
                 database: PinnedImage {
@@ -719,6 +740,15 @@ mod tests {
         assert_eq!(installed.firewall.rules().len(), 2);
         assert!(firewall.applied.borrow().is_empty(), "no --yes, no rule");
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn new_compose_releases_must_declare_the_database_version() {
+        let folder = temp_folder("unknown-db");
+        let mut release = manifest();
+        release.database_version = None;
+        assert!(InstallPlan::new(answers(&folder), release).is_err());
+        std::fs::remove_dir_all(folder).ok();
     }
 
     #[test]
@@ -947,6 +977,9 @@ mod tests {
     fn docker_refusing_stops_the_install_and_says_so() {
         struct RefusingDocker;
         impl Docker for RefusingDocker {
+            fn admin_only(&self, dir: &Path) -> Result<(), String> {
+                self.compose_up(dir)
+            }
             fn version(&self) -> Result<crate::DockerVersion, String> {
                 Ok(crate::DockerVersion::default())
             }
