@@ -141,8 +141,8 @@ async fn empty(handle: &Handle, table: &str) -> bool {
         .query("SELECT VALUE id FROM type::table($table) LIMIT 1;")
         .bind(("table", table.to_string()))
         .await
-        .and_then(|mut response| response.take::<Vec<serde_json::Value>>(0))
-        .is_ok_and(|ids| ids.is_empty())
+        .and_then(|mut response| response.take(0))
+        .is_ok_and(|ids: Vec<serde_json::Value>| ids.is_empty())
 }
 
 /// Built before the server answers. A refusal (a duplicate under a UNIQUE
