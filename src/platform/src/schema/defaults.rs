@@ -557,33 +557,30 @@ pub(crate) async fn before(
         .iter()
         .map(|field| serde_json::json!([field.table, field.name()]))
         .collect();
+    // A restore runs this for every module. INFO FOR DB serializes the
+    // entire catalog each time, including unrelated functions and tables.
+    let tables: BTreeSet<_> = all
+        .iter()
+        .map(|field| field.table.clone())
+        .chain(written.iter().map(|(table, _)| table.clone()))
+        .collect();
     let mut response = handle
         .conn()
         .query(format!(
-            "INFO FOR DB;
+            "RETURN $tables.filter(|$name| schema::table::exists($name));
              RETURN $keys.map(|$key| [$key, type::record('{FILLED_TABLE}', $key).state]);"
         ))
+        .bind(("tables", tables.into_iter().collect::<Vec<_>>()))
         .bind(("keys", keys))
         .await
         .map_err(AppError::from)?;
-    let database: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    let existing: Vec<String> = response.take(0).map_err(AppError::from)?;
     let kept: Vec<serde_json::Value> = response.take(1).map_err(AppError::from)?;
     let kept: HashMap<String, String> = kept
         .iter()
         .filter_map(|pair| Some((pair.get(0)?.to_string(), pair.get(1)?.as_str()?.to_string())))
         .collect();
-    let existing: BTreeSet<String> = database
-        .first()
-        .and_then(|info| info.get("tables"))
-        .and_then(|tables| tables.as_object())
-        .map(|tables| tables.keys().cloned().collect())
-        .unwrap_or_default();
-    let tables: BTreeSet<&str> = all
-        .iter()
-        .map(|field| field.table.as_str())
-        .chain(written.iter().map(|(table, _)| table.as_str()))
-        .filter(|table| existing.contains(*table))
-        .collect();
+    let tables = existing.iter().map(String::as_str).collect();
     let shown = tables_before(handle, &tables).await?;
 
     let mut marks = Vec::new();
