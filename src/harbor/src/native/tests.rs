@@ -892,6 +892,46 @@ fn a_failed_move_whose_3x_store_is_gone_restores_onto_an_empty_store() {
     restored_onto_an_empty_store(&world, &rolled, before);
 }
 
+#[test]
+fn empty_rollback_recovers_erasures_before_reopening() {
+    for manual in [false, true] {
+        for interrupted in [false, true] {
+            let mut world = on_3x("ledger-rollback");
+            let copies = vec![serde_json::json!({"tenant":"acme","entry":"one","number":1})];
+            world.host.ledger.rows.replace(copies.clone());
+            if manual {
+                native(&world).perform("update", &world.env).expect("move");
+            } else {
+                set_halt(Some("start"));
+                let _stopped = native(&world)
+                    .perform("update", &world.env)
+                    .expect_err("failed move");
+                set_halt(None);
+            }
+            write_on_41(&world);
+            std::fs::remove_dir_all(world.places.data.join("database-0.1.0")).unwrap();
+            world.system.clock += Duration::from_secs(60);
+            world.host.ledger.rows.borrow_mut().clear();
+            let before = imports(&world);
+            let rollback = || native(&world).perform("rollback", &world.env);
+            if interrupted {
+                set_halt(Some("restore_returned"));
+                let _stopped = rollback().expect_err("after tenant receipt");
+                set_halt(None);
+                world.host.ledger.discard.set(true);
+                let failure = rollback().expect_err("verification must fail");
+                assert!(failure.to_string().contains("erasure"), "{failure}");
+                assert!(world.places.data.join("files/maintenance").exists());
+                assert!(journal_of(&world)["restored"].is_null());
+                world.host.ledger.discard.set(false);
+            }
+            let rolled = rollback().expect("rollback");
+            restored_onto_an_empty_store(&world, &rolled, before);
+            assert_eq!(*world.host.ledger.rows.borrow(), copies, "manual={manual}");
+        }
+    }
+}
+
 /// The rollback above killed after it kept 4.1's store aside and made the
 /// empty one, before the journal recorded the put-back. The next run does
 /// not take that empty store for the 3.x one: it restores the backup into it.

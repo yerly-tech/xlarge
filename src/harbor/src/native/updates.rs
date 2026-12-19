@@ -246,8 +246,9 @@ impl Native<'_> {
         // A restore is done once. It is journaled, with the backup it put
         // back, before maintenance ends and writes reopen: a run stopped
         // after that never deletes the workspace or imports again.
-        if (!moved || journal.by_hand || empty) && journal.restored.is_none() {
-            let folder = journal.backup_dir.join(&journal.backup);
+        let folder = journal.backup_dir.join(&journal.backup);
+        let restoring = (!moved || journal.by_hand || empty) && journal.restored.is_none();
+        if restoring {
             if journal.steps.iter().any(|s| s == "restoring") {
                 // A healthy old workspace alone does not prove the import ran.
                 // Without a receipt, keep maintenance on for inspection.
@@ -269,6 +270,16 @@ impl Native<'_> {
                     return Err(Error::Plan("stopped after restore_returned".into()));
                 }
             }
+        }
+        // restore_applied is only the tenant receipt. A fresh 3.x store
+        // has no platform ledger. Recheck even a journal left at restored
+        // by an earlier Harbor, without replaying the tenant import.
+        if empty {
+            crate::erasure_move::recover(&folder, |query| {
+                self.host.platform_sql(&self.places.install, query)
+            })?;
+        }
+        if restoring {
             journal.restored = Some(journal.backup.clone());
             journal.save()?;
             if halt_after("restored") {

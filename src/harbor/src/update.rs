@@ -660,6 +660,23 @@ fn roll_back(
         }
         done(journal, "restore")?;
     }
+    // The tenant receipt prevents a second destructive import. It says
+    // nothing about the platform. Recheck before health on every resume,
+    // including a manual rollback whose old store was removed.
+    if !journal.done("maintenance_off") {
+        if journal.moves_store
+            || journal.move_backup
+            || crate::erasure_move::has_ledger(&journal.backup_folder)
+        {
+            crate::erasure_move::recover(&journal.backup_folder, |query| {
+                docker.platform_sql(&journal.install_dir, query)
+            })?;
+        } else {
+            // Older history may lack the flag. A removed ledger must
+            // still fail the sealed file count on resume.
+            backup::verify(&journal.backup_folder)?;
+        }
+    }
     let health = if step(journal, "health_old")? {
         let health = wait_for_health(docker, system, &journal.install_dir, check);
         done(journal, "health_old")?;
@@ -868,6 +885,9 @@ struct Journal {
     /// kept untouched for a rollback to start on.
     #[serde(default)]
     moves_store: bool,
+    /// A manual rollback imports the tenant even after a store move.
+    #[serde(default)]
+    move_backup: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -895,6 +915,7 @@ impl Journal {
             steps: Vec::new(),
             failure: None,
             moves_store: plan.moves_store,
+            move_backup: plan.moves_store,
         }
     }
 
@@ -918,6 +939,7 @@ impl Journal {
             // A rollback by hand restores the backup over whatever store the
             // old release opens: that is what it promises.
             moves_store: false,
+            move_backup: record.move_backup,
         }
     }
 
@@ -985,6 +1007,8 @@ struct History {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Record {
+    #[serde(default)]
+    move_backup: bool,
     backup: String,
     from_version: String,
     to_version: String,
@@ -1022,6 +1046,7 @@ fn remember(journal: &Journal) -> Result<(), Error> {
     history.entries.insert(
         0,
         Record {
+            move_backup: journal.move_backup || journal.moves_store,
             backup,
             from_version: journal.from_version.clone(),
             to_version: journal.to_version.clone(),
@@ -1944,6 +1969,36 @@ mod tests {
             ReleaseManifest::from_file(&folder.join("install").join("release.json")).expect("read");
         assert_eq!(installed.version, "0.2.0");
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn compose_rollback_recovers_erasures_before_reopening() {
+        let (request, _, folder) = prepared_with("rollback-ledger", false, Some("4.1.2"));
+        let system = FakeSystem::default();
+        let docker = on_3x(b"before\n");
+        let copies = vec![serde_json::json!({"tenant":"acme","entry":"one","number":1})];
+        docker.ledger.rows.replace(copies.clone());
+        let plan = UpdatePlan::new(&request, &system).unwrap();
+        let check = HealthCheck::at_once();
+        update(&plan, &docker, &system, check).expect("move");
+        docker.stores.borrow_mut().clear();
+        docker.ledger.rows.borrow_mut().clear();
+        docker.ledger.discard.set(true);
+        let hand = RollbackRequest {
+            install_dir: request.install_dir.clone(),
+            backup_dir: request.backup_dir.clone(),
+            id: None,
+        };
+        let failure = rollback(&hand, &docker, &system, check).expect_err("missing ledger");
+        assert!(failure.to_string().contains("erasure"), "{failure}");
+        assert!(docker.workspace.borrow().as_ref().unwrap().maintenance());
+        let count = docker.execs.borrow().len();
+        docker.ledger.discard.set(false);
+        rollback(&hand, &docker, &system, check).expect("resume");
+        assert!(position(&docker.execs.borrow()[count..], "import").is_empty());
+        assert_eq!(*docker.ledger.rows.borrow(), copies);
+        assert!(!docker.workspace.borrow().as_ref().unwrap().maintenance());
+        std::fs::remove_dir_all(folder).ok();
     }
 
     #[test]

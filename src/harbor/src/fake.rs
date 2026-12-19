@@ -11,6 +11,41 @@ use crate::backup::{DATA_DIR, EXPORT_IN_CONTAINER};
 use crate::docker::{ContainerHealth, Docker, DockerVersion};
 use crate::system::{DiskInfo, MemoryInfo, OsInfo, System};
 
+/// A platform ledger independent of the tenant bytes in a takeout.
+#[derive(Debug, Default)]
+pub struct FakeLedger {
+    pub rows: RefCell<Vec<serde_json::Value>>,
+    pub discard: Cell<bool>,
+}
+
+impl FakeLedger {
+    pub(crate) fn query(&self, query: &str) -> Result<String, String> {
+        use base64::Engine;
+        if query.starts_with("SELECT") {
+            return Ok(serde_json::json!([*self.rows.borrow()]).to_string());
+        }
+        let data = query
+            .split_once("base64::decode('")
+            .and_then(|(_, tail)| tail.split_once("'"))
+            .map(|(data, _)| data)
+            .ok_or("missing copies")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| e.to_string())?;
+        let copies: Vec<serde_json::Value> =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if !self.discard.get() {
+            let mut rows = self.rows.borrow_mut();
+            for copy in copies {
+                if !rows.contains(&copy) {
+                    rows.push(copy);
+                }
+            }
+        }
+        Ok("[true]".into())
+    }
+}
+
 /// A Debian 13 machine with room to spare, and a byte that is always the same
 /// so a secret written by an install is a value a golden file can hold.
 pub struct FakeSystem {
@@ -185,6 +220,7 @@ pub struct FakeDocker {
     pub up: Cell<bool>,
     /// Simulate a target acknowledging the ledger import but dropping it.
     pub lose_erasures: bool,
+    pub ledger: FakeLedger,
     /// How many times the stack was brought up.
     pub ups: Cell<usize>,
     /// What `ps` answers after each of the first this-many ups: a release that
@@ -295,6 +331,7 @@ impl Default for FakeDocker {
             logs: "2026-10-24T00:00:00Z the server is ready\n".into(),
             up: Cell::new(false),
             lose_erasures: false,
+            ledger: FakeLedger::default(),
             ups: Cell::new(0),
             unhealthy_ups: 0,
             unhealthy: vec![
@@ -374,6 +411,9 @@ impl Docker for FakeDocker {
         Ok(())
     }
     fn platform_sql(&self, _: &Path, query: &str) -> Result<String, String> {
+        if !self.lose_erasures {
+            return self.ledger.query(query);
+        }
         if query.starts_with("RETURN") {
             return Ok("[true]".into());
         }

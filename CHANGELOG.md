@@ -101,7 +101,8 @@ it is published.
   engine's one-way conversion: harbor's update does it and rolls back onto the
   untouched 3.3.5 store if the import fails, and `deploy/README.md` gives the
   steps by hand and the rollback. Harbor stops the serving process before
-  export and verifies the platform erasure ledger on the new store. New
+  export and verifies the platform erasure ledger on the new store. Rollback
+  also recovers and verifies that ledger when the old store is gone. New
   Compose manifests declare `database_version`. Fresh installs finish owner
   creation before starting the serving process. An import no longer replays the events a
   takeout carries (none fires during an import, and a restore replaces them

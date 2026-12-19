@@ -66,15 +66,50 @@ pub(crate) fn save(
     Ok(())
 }
 
+/// Old Compose history records predate the store-move flag. Only a
+/// verified update backup can supply this separate file.
+pub(crate) fn has_ledger(folder: &Path) -> bool {
+    folder.join(FILE).is_file()
+}
+
+/// A rollback can find the original store intact or a previous import
+/// partly applied. Keep any additional erasures made since the backup.
+pub(crate) fn recover(
+    folder: &Path,
+    run: impl Fn(&str) -> Result<String, String>,
+) -> Result<(), Error> {
+    replay(folder, run, true)
+}
+
 pub(crate) fn restore(
     folder: &Path,
     run: impl Fn(&str) -> Result<String, String>,
+) -> Result<(), Error> {
+    replay(folder, run, false)
+}
+
+fn replay(
+    folder: &Path,
+    run: impl Fn(&str) -> Result<String, String>,
+    rollback: bool,
 ) -> Result<(), Error> {
     backup::verify(folder)?;
     let path = folder.join(FILE);
     let rows: Vec<Value> = serde_json::from_slice(
         &std::fs::read(&path).map_err(|source| Error::Io { path, source })?,
     )?;
+    // Compare complete records, including the timestamp and controller.
+    // Both reads are ordered by (tenant, entry), the immutable record key.
+    let matches = |actual: &[Value]| {
+        if !rollback {
+            return actual == rows;
+        }
+        let mut live = actual.iter();
+        rows.iter().all(|expected| live.any(|row| row == expected))
+    };
+    if rollback && matches(&read(&run)?) {
+        return Ok(());
+    }
     // The CLI has no bind API. Encode data separately from the fixed query.
     for batch in rows.chunks(100) {
         let data = STANDARD.encode(serde_json::to_vec(batch)?);
@@ -87,7 +122,7 @@ pub(crate) fn restore(
             return Err(Error::Restore("platform erasure import failed".into()));
         }
     }
-    if read(&run)? != rows {
+    if !matches(&read(&run)?) {
         return Err(Error::Restore(
             "platform erasure records differ after import".into(),
         ));

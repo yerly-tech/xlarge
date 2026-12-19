@@ -294,7 +294,10 @@ groups. Keep the secrets directory private (0700) and the files at 0640.
 Harbor stops the serving process before export, keeping the database up
 for the admin commands. It saves the platform erasure records separately
 in the checked backup and verifies them on the new store before reopening.
-An ordinary workspace restore cannot supply those records.
+An ordinary workspace restore cannot supply those records. If rollback
+recreates the old store, Harbor recovers the ledger from the sealed move
+backup before it ends maintenance. A failed comparison leaves maintenance
+on. A retry checks the ledger again without deleting a restored tenant.
 
 A release that verifies is then taken in this order: maintenance is turned on,
 a backup of the stack is taken and its checksum and file count are checked,
