@@ -1470,3 +1470,28 @@ fn recovery_rejects_a_broken_live_export_without_replaying_the_backup() {
     assert_eq!(journal_of(&world)["open"], true);
     assert!(!world.env.backup_dir.join(".rollback-check.xlarge").exists());
 }
+
+#[test]
+fn healthy_update_finishes_history_once_through_either_command() {
+    for command in ["update", "rollback"] {
+        let world = on_3x(&format!("healthy-tail-{command}"));
+        set_halt(Some("health"));
+        let _ = native(&world)
+            .perform("update", &world.env)
+            .expect_err("stop");
+        set_halt(None);
+        let backup = journal_of(&world)["backup"].clone();
+        let before = imports(&world);
+        assert!(world.places.data.join("files/maintenance").exists());
+        native(&world).perform(command, &world.env).expect("resume");
+        assert!(!world.places.data.join("files/maintenance").exists());
+        assert_eq!(imports(&world), before);
+        assert_eq!(journal_of(&world)["open"], false);
+        let history: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(world.places.install.join(HISTORY_FILE)).expect("history"),
+        )
+        .expect("json");
+        assert_eq!(history["entries"][0]["backup"], backup);
+        assert_eq!(history["entries"].as_array().unwrap().len(), 1);
+    }
+}

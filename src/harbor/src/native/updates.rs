@@ -89,15 +89,31 @@ impl Native<'_> {
             return self.rollback_journal(journal, env);
         }
         self.step(&mut journal, "health", env, |_| Ok(()))?;
-        self.step(&mut journal, "maintenance_off", env, |this| {
-            this.maintenance(false)
-        })?;
+        self.finish_healthy(journal, env, health)
+    }
+
+    fn finish_healthy(
+        &self,
+        mut journal: Journal,
+        env: &Env,
+        health: StatusReport,
+    ) -> Result<serde_json::Value, Error> {
+        if !journal.steps.iter().any(|step| step == "maintenance_off") {
+            if !health.all_healthy() {
+                return Err(Error::Plan(
+                    "the updated stack is no longer healthy. Maintenance is still on".into(),
+                ));
+            }
+            self.step(&mut journal, "maintenance_off", env, |this| {
+                this.maintenance(false)
+            })?;
+        }
         remember(&journal)?;
         journal.open = false;
         journal.save()?;
         stamped(&Updated {
-            from,
-            to: manifest.version,
+            from: journal.from_version,
+            to: journal.to_version,
             backup: journal.backup,
             rolled_back: false,
             detail: None,
@@ -106,15 +122,17 @@ impl Native<'_> {
     }
 
     fn resume(&self, journal: Journal, env: &Env) -> Result<serde_json::Value, Error> {
+        if journal.steps.iter().any(|step| step == "health") {
+            return self.finish_healthy(journal, env, self.status_report()?);
+        }
         // A swap that never reached a healthy start is rolled back. Stopping
         // earlier than that did not change the binaries; the journal says so
         // and the next attempt starts clean only after it is removed.
-        if (journal
+        if journal
             .steps
             .iter()
             .any(|step| step == "swap" || step == "set_aside" || step == "setting_aside")
-            || self.store_is_set_aside(&journal.from_version))
-            && !journal.steps.iter().any(|step| step == "health")
+            || self.store_is_set_aside(&journal.from_version)
         {
             return self.rollback_journal(journal, env);
         }

@@ -381,6 +381,8 @@ is refused before anything stops, naming the folders. A move killed before its
 store was fully set aside is put back by the next run, and its backup is not
 offered to `xlarge rollback --backup` later. On Linux, Harbor gives a fresh
 database directory to `xlarge` with mode 0700 before starting the service.
+If a native update stops after recording a healthy start, either update or
+rollback finishes that update and saves its history without importing again.
 For manual rollback, Harbor enables maintenance before stopping the current
 release. Compose and native rollback both record intent before deleting the
 workspace. If interrupted
