@@ -246,6 +246,7 @@ async fn a_server_waits_for_a_workspace_that_has_not_been_made_yet() -> Result<(
                 }
             }
         },
+        || false,
         Duration::ZERO,
     )
     .await?;
@@ -264,13 +265,32 @@ async fn a_server_does_not_wait_for_a_workspace_somebody_closed() -> Result<()> 
     // can undo. A closed workspace is a decision, and a server that sat
     // waiting on it would say nothing about why it never came up.
     let err = wait_for_the_workspace(
-        || async { Err(AppError::forbidden("tenant.not_served").with("tenant", "acme")) },
+        || async {
+            Err(AppError::forbidden("tenant.not_served")
+                .with("tenant", "acme")
+                .with("state", "suspended"))
+        },
+        || false,
         Duration::ZERO,
     )
     .await
     .expect_err("a closed workspace stops the server");
     assert_eq!(err.code, "tenant.not_served");
     Ok(())
+}
+
+#[tokio::test]
+async fn maintenance_is_rechecked_while_a_restore_is_suspended() {
+    let waiting = std::cell::Cell::new(true);
+    let err = wait_for_the_workspace(
+        || async { Err(AppError::forbidden("tenant.not_served").with("state", "suspended")) },
+        || waiting.replace(false),
+        Duration::ZERO,
+    )
+    .await
+    .expect_err("the suspension outlasted maintenance");
+    assert!(!waiting.get());
+    assert_eq!(err.code, "tenant.not_served");
 }
 
 #[tokio::test]

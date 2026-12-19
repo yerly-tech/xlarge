@@ -350,6 +350,11 @@ $c exec server xlarge-server admin audit --tenant acme
 $c exec server rm -f /srv/xlarge/files/maintenance
 ```
 
+During maintenance the serving process waits for the import to activate
+the suspended workspace. This keeps the command running inside the container.
+If the import fails, keep maintenance on and inspect the workspace with
+`$c exec server xlarge-server admin tenant list` before recovering.
+
 Keep `before-surrealdb-4.xlarge` off this machine. The maintenance flag stays on
 from the export until the check: nothing is written to the old store after its
 export, and nothing to the new one before it is checked. The first start on 4.1
