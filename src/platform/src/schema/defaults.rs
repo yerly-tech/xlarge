@@ -472,7 +472,38 @@ fn unchanged(wanted: &str, held: &str) -> bool {
         return false;
     }
     field.kind = DefineKind::Default;
-    parsed(held).is_some_and(|stored| stored == field)
+    let Some(mut stored) = parsed(held) else {
+        return false;
+    };
+    // INFO FOR TABLE renders A AND (B AND C) as A AND B AND C.
+    // Compare the top-level checks of ASSERT in short-circuit order.
+    // Never flatten through OR or across another expression.
+    fn checks<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
+        if let Expr::Binary {
+            left,
+            op: surrealdb_expr::expr::BinaryOperator::And,
+            right,
+        } = expr
+        {
+            checks(left, out);
+            checks(right, out);
+        } else {
+            out.push(expr);
+        }
+    }
+    if field.assert != stored.assert {
+        let (Some(want), Some(have)) = (field.assert.take(), stored.assert.take()) else {
+            return false;
+        };
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        checks(&want, &mut expected);
+        checks(&have, &mut actual);
+        if expected != actual {
+            return false;
+        }
+    }
+    stored == field
 }
 
 /// What one table looks like before the file is sent.
@@ -988,6 +1019,20 @@ pub(crate) async fn forget(handle: &Handle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_tables_keep_the_decimal_assertion_shown_by_surrealdb() {
+        // INFO FOR TABLE drops the parentheses around the original bounds
+        // after decimals_bounded adds the platform guard.
+        let wanted = "DEFINE FIELD OVERWRITE hours ON training TYPE decimal DEFAULT 0dec ASSERT ($value = NONE OR ($value < 1000000000000000dec AND $value > -1000000000000000dec)) AND ($value >= 0dec AND $value <= 10000dec)";
+        let held = "DEFINE FIELD hours ON training TYPE decimal DEFAULT 0dec ASSERT ($value = NONE OR $value < 1000000000000000dec AND $value > -1000000000000000dec) AND $value >= 0dec AND $value <= 10000dec PERMISSIONS FULL";
+        assert!(unchanged(wanted, held));
+        assert!(!unchanged(wanted, &held.replace("10000dec", "10001dec")));
+        assert!(!unchanged(
+            wanted,
+            &held.replace("AND $value <=", "OR $value <=")
+        ));
+    }
 
     #[test]
     fn matching_a_field_preserves_permissions_literals_and_statement_order() {
