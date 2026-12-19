@@ -523,7 +523,7 @@ async fn write(handle: &Handle, input: NewVariant, existing_is_an_answer: bool) 
         .query(format!(
             "SELECT {VARIANT_FIELDS} FROM product_variant
              WHERE product = type::record('product', $product)
-               AND combination_key = $key LIMIT 1"
+               AND combination_key = $key ORDER BY id LIMIT 1"
         ))
         .bind(("product", product.clone()))
         .bind(("key", key))

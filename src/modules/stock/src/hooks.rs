@@ -136,7 +136,7 @@ pub async fn refuse_if_it_moved(handle: &xlarge_platform::db::Handle, product: &
         .conn()
         .query(
             "SELECT VALUE count() FROM stock_move
-             WHERE product = type::record('product', $product) LIMIT 1",
+             WHERE product = type::record('product', $product) ORDER BY id LIMIT 1",
         )
         .bind(("product", product.to_string()))
         .await

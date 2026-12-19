@@ -1,0 +1,137 @@
+{
+  "surrealdb": "3.3.5",
+  "commit": "749e961",
+  "from": "2026-12-16T23:07:47.654090643Z",
+  "reads": {
+    "unique": [
+      {
+        "code": "C-000001",
+        "name": "Acme Kimya"
+      },
+      {
+        "code": "C-000002",
+        "name": "Globex Lab"
+      },
+      {
+        "code": "C-000003",
+        "name": "Initech"
+      }
+    ],
+    "dated": [
+      {
+        "at": "2026-12-16T23:07:47.654090643Z",
+        "company": "company:the",
+        "id": "stock_move:01MA0HS91YEMNE9W81KKNQ9FZF",
+        "qty": "12"
+      },
+      {
+        "at": "2026-12-16T23:07:47.687514225Z",
+        "company": "company:the",
+        "id": "stock_move:01MA0HS91YEMNE9W81KKNQ9FZE",
+        "qty": "-12"
+      }
+    ],
+    "money": [
+      {
+        "company": "company:the",
+        "credit": [
+          "0",
+          "1234.56"
+        ],
+        "day": "2026-03-01",
+        "debit": [
+          "1234.56",
+          "0"
+        ],
+        "description": "cash in the first company",
+        "ledger": "TFRS_IFRS"
+      },
+      {
+        "company": "company:the",
+        "credit": [
+          "0",
+          "1234.56"
+        ],
+        "day": "2026-03-01",
+        "debit": [
+          "1234.56",
+          "0"
+        ],
+        "description": "cash in the first company",
+        "ledger": "VUK"
+      },
+      {
+        "company": "company:south",
+        "credit": [
+          "0",
+          "500.05"
+        ],
+        "day": "2026-03-10",
+        "debit": [
+          "500.05",
+          "0"
+        ],
+        "description": "cash in the south",
+        "ledger": "TFRS_IFRS"
+      },
+      {
+        "company": "company:south",
+        "credit": [
+          "0",
+          "500.05"
+        ],
+        "day": "2026-03-10",
+        "debit": [
+          "500.05",
+          "0"
+        ],
+        "description": "cash in the south",
+        "ledger": "VUK"
+      },
+      {
+        "company": "company:the",
+        "credit": [
+          "0",
+          "0.1"
+        ],
+        "day": "2026-03-15",
+        "debit": [
+          "0.1",
+          "0"
+        ],
+        "description": "a dime in the first company",
+        "ledger": "TFRS_IFRS"
+      },
+      {
+        "company": "company:the",
+        "credit": [
+          "0",
+          "0.1"
+        ],
+        "day": "2026-03-15",
+        "debit": [
+          "0.1",
+          "0"
+        ],
+        "description": "a dime in the first company",
+        "ledger": "VUK"
+      }
+    ]
+  },
+  "wall": {
+    "owner in the": [
+      "a dime in the first company",
+      "cash in the first company",
+      "cash in the south"
+    ],
+    "owner in south": [
+      "a dime in the first company",
+      "cash in the first company",
+      "cash in the south"
+    ],
+    "member in the": [
+      "a dime in the first company",
+      "cash in the first company"
+    ]
+  }
+}

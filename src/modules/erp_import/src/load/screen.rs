@@ -77,66 +77,45 @@ fn screen_outcome(outcome: &str) -> &'static str {
 /// so an earlier dry run of a file this call did not offer is still a dry run.
 pub(super) async fn keep_screen(ctx: &Ctx, loaded: &[Held], kept: &[String]) -> Result<()> {
     let company = company::write_company(ctx.handle(), None)?;
-    ctx.handle()
-        .conn()
-        .query("DELETE erp_import_screen WHERE company = type::record('company', $company)")
-        .bind(("company", company.clone()))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
-    ctx.handle()
-        .conn()
-        .query("DELETE erp_import_report WHERE company = type::record('company', $company)")
-        .bind(("company", company))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+    let mut files = Vec::with_capacity(kept.len());
     for role in kept {
         let held = loaded
             .iter()
             .find(|one| one.role == *role)
             .ok_or_else(|| AppError::internal("action.bad_output"))?;
-        store_file(ctx, held).await?;
+        files.push(serde_json::json!({
+            "role": role,
+            "file": held.id,
+            "day": filled(held.day.as_deref()),
+        }));
     }
-    Ok(())
-}
-
-async fn store_file(ctx: &Ctx, held: &Held) -> Result<()> {
-    let company = company::write_company(ctx.handle(), None)?;
-    let role = held.role.clone();
-    let file = held.id.clone();
-    if let Some(day) = filled(held.day.as_deref()) {
-        ctx.handle()
-            .conn()
-            .query(
-                "CREATE erp_import_screen SET company = type::record('company', $company),
-                 role = $role, file = $file, day = $day",
-            )
-            .bind(("company", company))
-            .bind(("role", role))
-            .bind(("file", file))
-            .bind(("day", day))
-            .await
-            .map_err(AppError::from)?
-            .check()
-            .map_err(AppError::from)?;
-    } else {
-        ctx.handle()
-            .conn()
-            .query(
-                "CREATE erp_import_screen SET company = type::record('company', $company),
-                 role = $role, file = $file",
-            )
-            .bind(("company", company))
-            .bind(("role", role))
-            .bind(("file", file))
-            .await
-            .map_err(AppError::from)?
-            .check()
-            .map_err(AppError::from)?;
-    }
+    // Two commits can reach this point together. Clear and replace the
+    // screen in one transaction so a losing writer leaves no partial list.
+    ctx.handle()
+        .guarded(
+            "DELETE erp_import_screen WHERE company = type::record('company', $company);
+             DELETE erp_import_report WHERE company = type::record('company', $company);
+             FOR $item IN $files {
+                 CREATE erp_import_screen SET company = type::record('company', $company),
+                     role = $item.role, file = $item.file, day = $item.day ?? NONE;
+             };",
+        )
+        .bind("company", company)
+        .bind("files", files)
+        .attempts(1)
+        .run()
+        .await
+        .map_err(|err| {
+            // asked() rejects duplicate roles within a request. Only a
+            // competing screen writer can own this company and role here.
+            if err.code == "db.duplicate"
+                && err.params.get("index").map(String::as_str) == Some("erp_import_screen_role")
+            {
+                AppError::busy("db.busy")
+            } else {
+                err
+            }
+        })?;
     Ok(())
 }
 

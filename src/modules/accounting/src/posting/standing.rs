@@ -34,7 +34,7 @@ pub(crate) async fn standing(handle: &Handle, document: &str) -> Result<Option<P
                AND {{ LET $entry = $this.id;
                    (SELECT VALUE id FROM journal_entry WHERE reverses = $entry
                      AND (ledger ?? 'VUK') = 'VUK'{READ_AND})[0] = NONE }}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("document", document.to_string()))
         .bind(("xl_open", open))

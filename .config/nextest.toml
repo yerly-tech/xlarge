@@ -15,3 +15,10 @@ path = "junit.xml"
 filter = 'test(/_inside_a_deadline_at_scale$/)'
 test-group = "scale-deadlines"
 threads-required = "num-test-threads"
+
+# Run 50434129552 reached the final eval_148 test with 150 seconds
+# left. Start the long assistant workloads while short tests can still
+# occupy the other threads on the runner.
+[[profile.ci.overrides]]
+filter = 'package(xlarge-server) & (binary(eval_148) | test(measure_227::))'
+priority = 50

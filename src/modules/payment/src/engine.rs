@@ -513,7 +513,7 @@ pub(super) async fn existing_document(
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id LIMIT 1",
+             WHERE document_kind = $kind AND document_id = $id ORDER BY id LIMIT 1",
         )
         .bind(("kind", kind.to_string()))
         .bind(("id", id.to_string()))

@@ -17,6 +17,49 @@ pub struct ReleaseManifest {
     pub version: String,
     /// The images this release runs.
     pub images: Images,
+    /// The SurrealDB version the database image is, such as `4.1.0`. A
+    /// manifest written before SurrealDB 4 does not say: those releases ran
+    /// 3.x. An update that crosses a major version moves the database to a
+    /// new store through the backup (see [`store_moves`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_version: Option<String>,
+}
+
+/// The major version of a SurrealDB version text: `4` for `4.1.0`.
+pub fn surreal_major(version: &str) -> Option<u32> {
+    version.trim().split('.').next()?.parse().ok()
+}
+
+/// Whether moving from one SurrealDB version to another needs a new store.
+///
+/// SurrealDB 4.1.2 refuses a store a 3.x release last wrote unless the
+/// experimental in-place upgrade is switched on, and that upgrade rewrites the
+/// store so no 3.x release opens it again (surrealdb-core 4.1.2,
+/// `Datastore::refuse_upgrade_from_3x`; surrealdb-datastore 4.1.2,
+/// `UpgradeFrom3xNotEnabled`). This product does not switch it on. A store
+/// moves the other way: the old release takes the backup (the server's own
+/// export) on the old SurrealDB, the new release starts on an empty store, and
+/// the backup is imported into it. The old store is set aside, never opened by
+/// the new SurrealDB, and is what a failed move goes back to. An unknown
+/// version is taken for a move: every doubt goes through the backup.
+pub fn store_moves(from: &str, to: &str) -> bool {
+    match (surreal_major(from), surreal_major(to)) {
+        (Some(from), Some(to)) => from != to,
+        _ => true,
+    }
+}
+
+/// The SurrealDB version a release with no `database_version` ran.
+pub const BEFORE_4: &str = "3.3.5";
+
+/// Where the database container keeps its store for a SurrealDB version. A
+/// 3.x store keeps the name it always had, so an install from before this
+/// rule is read where it is; a later major has a store of its own beside it.
+pub fn compose_store(database_version: &str) -> String {
+    match surreal_major(database_version) {
+        Some(major) if major >= 4 => format!("surrealkv:///home/nonroot/xlarge-v{major}.db"),
+        _ => "surrealkv:///home/nonroot/xlarge.db".to_string(),
+    }
 }
 
 /// The three images a stack is made of.
@@ -47,6 +90,24 @@ impl PinnedImage {
 }
 
 impl ReleaseManifest {
+    /// The SurrealDB version this release's database image runs.
+    pub fn database(&self) -> &str {
+        self.database_version.as_deref().unwrap_or(BEFORE_4)
+    }
+
+    /// Only an already installed release may predate the version field.
+    pub(crate) fn require_database_version(&self) -> Result<(), Error> {
+        if !self.database_version.as_deref().is_some_and(|v| {
+            let parts: Vec<_> = v.split('.').collect();
+            parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok())
+        }) {
+            return Err(Error::Manifest(
+                "set database_version to the database image version (for example 4.1.2)".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Read a manifest from text and check its shape.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let manifest: Self = serde_json::from_str(text)?;
@@ -129,6 +190,36 @@ mod tests {
         assert_eq!(
             manifest.images.server.reference(),
             format!("ghcr.io/example/xlarge-server@sha256:{}", "b".repeat(64))
+        );
+    }
+
+    #[test]
+    fn a_manifest_from_before_surrealdb_4_ran_3x_and_a_major_change_moves_the_store() {
+        let old = ReleaseManifest::parse(GOOD).expect("valid");
+        assert_eq!(old.database(), "3.3.5");
+        let new = ReleaseManifest::parse(&GOOD.replacen(
+            "\"images\"",
+            "\"database_version\": \"4.1.0\", \"images\"",
+            1,
+        ))
+        .expect("valid");
+        assert_eq!(new.database(), "4.1.0");
+        assert!(store_moves(old.database(), new.database()));
+        assert!(store_moves(new.database(), old.database()));
+        assert!(!store_moves("4.1.0", "4.2.3"));
+        assert!(store_moves("4.1.0", "not a version"));
+        assert_eq!(
+            compose_store("3.3.5"),
+            "surrealkv:///home/nonroot/xlarge.db"
+        );
+        assert_eq!(
+            compose_store("4.1.0"),
+            "surrealkv:///home/nonroot/xlarge-v4.db"
+        );
+        let written = serde_json::to_string(&old).expect("json");
+        assert!(
+            !written.contains("database_version"),
+            "an old manifest is written as it was read: {written}"
         );
     }
 

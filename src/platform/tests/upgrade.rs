@@ -91,7 +91,7 @@ async fn a_database_with_data_in_it_survives_the_next_schema() -> Result<()> {
     // The new field is there, empty, on the row that existed before it did.
     let mut response = handle
         .conn()
-        .query("SELECT nickname FROM app_user LIMIT 1")
+        .query("SELECT nickname FROM app_user ORDER BY id LIMIT 1")
         .await?;
     let rows: Vec<serde_json::Value> = response.take(0)?;
     assert_eq!(rows.len(), 1);
@@ -512,7 +512,7 @@ async fn an_edited_addition_reaches_a_workspace_that_already_exists() -> Result<
         .check()?;
     let mut response = handle
         .conn()
-        .query("SELECT stock_note FROM app_user LIMIT 1")
+        .query("SELECT stock_note FROM app_user ORDER BY id LIMIT 1")
         .await?;
     let rows: Vec<serde_json::Value> = response.take(0)?;
     assert_eq!(rows[0]["stock_note"], "bay 4");
@@ -1194,4 +1194,45 @@ async fn a_restored_workspace_keeps_the_bound_on_its_decimals() -> Result<()> {
     schema::carried_before(&handle, &["ledgers".to_string()]).await?;
     assert!(schema::apply(&handle, "ledgers", 2, &v2).await?);
     ledger_decimals_are_bounded(&handle, "restored").await
+}
+
+/// SurrealDB 4.1 refuses even a byte-for-byte overwrite of a materialized
+/// destination. That makes its catalogue scan observable without a clock.
+#[tokio::test]
+async fn unchanged_fields_do_not_recheck_every_materialized_destination() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    let destination =
+        "DEFINE FIELD OVERWRITE posts ON author TYPE array<record<post>> READONLY DEFAULT [];";
+    schema::apply(
+        &handle,
+        "authors",
+        1,
+        &format!("DEFINE TABLE OVERWRITE author SCHEMALESS; {destination}"),
+    )
+    .await?;
+    schema::apply(&handle, "posts", 1, "DEFINE TABLE OVERWRITE post SCHEMALESS;
+        DEFINE FIELD OVERWRITE author ON post TYPE option<record<author>> REFERENCE MATERIALIZE INTO author.posts;").await?;
+    let v2 = format!("{destination} DEFINE FIELD OVERWRITE name ON author TYPE string;");
+    schema::apply(&handle, "authors", 2, &v2).await?;
+    // A takeout forgets the fill markers. A complete row must not
+    // cause the fill to drop READONLY or relax the other fields.
+    handle
+        .conn()
+        .query("CREATE author:one SET name = 'One'")
+        .await?
+        .check()?;
+    schema::carried_before(&handle, &["authors".into()]).await?;
+    schema::apply(&handle, "authors", 2, &v2).await?;
+    assert!(
+        schema::apply(
+            &handle,
+            "authors",
+            3,
+            "DEFINE FIELD OVERWRITE posts ON author TYPE string;"
+        )
+        .await
+        .is_err()
+    );
+    Ok(())
 }

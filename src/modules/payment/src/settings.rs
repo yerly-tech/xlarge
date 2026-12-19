@@ -327,7 +327,7 @@ async fn naming_of(handle: &Handle, named: Named) -> Result<Naming> {
             "SELECT VALUE iban FROM payment_iban
              WHERE record::id(company ?? type::record('company', 'the')) = $company
                    AND currency = $currency
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("company", company))
         .bind(("currency", named.currency.clone()))
@@ -407,7 +407,7 @@ pub async fn iban_for(handle: &Handle, company: &str, currency: &str) -> Result<
             "SELECT VALUE iban FROM payment_iban
              WHERE record::id(company ?? type::record('company', 'the')) = $company
                    AND currency = $currency
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("company", company.to_string()))
         .bind(("currency", currency.to_string()))

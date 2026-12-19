@@ -33,7 +33,7 @@ pub async fn sales_id(handle: &Handle) -> Result<String> {
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM crm_pipeline
-             WHERE name = $name AND company_ref = type::record('company', $company) LIMIT 1",
+             WHERE name = $name AND company_ref = type::record('company', $company) ORDER BY id LIMIT 1",
         )
         .bind(("name", SALES.to_string()))
         .bind(("company", company))

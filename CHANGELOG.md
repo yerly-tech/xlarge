@@ -96,6 +96,21 @@ it is published.
 
 ### Changed
 
+- The server and Rust client use SurrealDB 4.1.2. A store written by 3.3.5
+  moves by a takeout on 3.3.5 imported into a new 4.1 store, never by the
+  engine's one-way conversion: harbor's update does it and rolls back onto the
+  untouched 3.3.5 store if the import fails, and `deploy/README.md` gives the
+  steps by hand and the rollback. Harbor stops the serving process before
+  export and verifies the platform erasure ledger on the new store. Rollback
+  also recovers and verifies that ledger when the old store is gone. New
+  Compose manifests declare `database_version`. Fresh installs finish owner
+  creation before starting the serving process. An import no longer replays the events a
+  takeout carries (none fires during an import, and a restore replaces them
+  with this build's), so a 3.3.5 takeout restores on 4.1, which refuses one of
+  its events. Schema upgrades rebuild once every index whose order may have
+  changed (full-text and vector indexes, and any over a field that is not a
+  string, bool, record or uuid), wherever its fields are defined and however
+  the index is written.
 - The import module is renamed erp_import: its folder, crate, module key, tables, actions, permission, i18n keys, help, fixtures and docs use that name. A workspace upgraded from an earlier build keeps what it held: at boot, before the server reads which modules the workspace has, the module's tables move to the new names with their record ids (one transaction per table, the earlier table then removed), and so do its schema version and seed note, its jobs, each person's grant of the module and its report rows' codes; the platform's grant, app day, billing entry, the app a free plan keeps and the free list follow before the boot reads the workspace's grants (a free workspace that kept the import app used to be refused its modules screen, since the catalog knows only the new key). On a hosted server, every version of the price list, retired versions a paid workspace still pins included, moves its import app line and that line's record id to the new key on every boot, before the opening list is considered, so the app is quoted at its list price rather than at 0 and the current lines can be resubmitted as they are. An opening entry an earlier build posted under the earlier key and did not link is found there on the retry and linked, not posted a second time: the ledger never rewrites an entry's posting key, so the import looks under both (`accounting::published::posted_under`). A trial still open on the upgrade counts the import app's records written under the earlier key when it picks the app the free plan keeps; the audit chain keeps each action under the key it had then. Only tables named with the earlier key are touched, and the module names that key itself rather than having it guessed from the tables.
 
 - The English and Turkish READMEs open with a global headline, link straight to `https://xl.yerly.app`, carry the Ratatui badge and add an Acknowledgements section; the self-host drill's default previous build is now `7bf65e6`, the first published commit.
@@ -116,7 +131,7 @@ it is published.
   drawer. It is used from the keyboard with the arrow keys and Escape (spec
   213, phase 1 lane B).
 
-- The server image builds at Rust 1.100.0, and the stack pins SurrealDB 3.3.5
+- The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.2
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
 ### Removed
@@ -182,7 +197,7 @@ it is published.
 - CI compiles with the Rust that `docs/upstream.toml` pins. `.github/actions/rust` installed 1.100.1 and made it rustup's default, but `rust-toolchain.toml` says `stable` and rustup obeys it over the default, so every later `cargo` ran on whatever `stable` meant that day. The action now exports `RUSTUP_TOOLCHAIN=1.100.1`, which rustup obeys over the file, writes it to `GITHUB_ENV` for the rest of the job, and stops unless `rustc --version` names 1.100.1. `rust-toolchain.toml` stays `stable`. `src/platform/tests/source.rs` runs the action's script with stand-ins for rustup, rustc and cargo.
 - `deny.toml` and `just licences` (`cargo deny check licenses`, also a CI job on every pull request) hold every crate to the allow list of the licence scan, with the surrealdb crates' BUSL-1.1, four public-domain or zero-clause crates and the explicit choices for self_cell, r-efi and ryu named. `just third-party-licences` and `just release-licences <tag>` write `THIRD-PARTY-LICENSES.txt` (every shipped crate, the compiled-in fonts, hayagriva's CC-BY-SA CSL notice, the production npm packages) and the full SurrealDB BUSL-1.1 text; the image carries both, with `LICENSE` and `NOTICE`, under `/licenses`.
 - PDFs are set in the product's own explicit font set (`xlarge_platform::fonts`): typst's defaults Libertinus Serif, DejaVu Sans Mono and New Computer Modern Math, copied from typst-assets 0.15.1 into `src/platform/fonts` beside their licences. typst-as-lib's `typst-kit-embed-fonts` is off, so NewCM10-Regular (GPL-3.0 with font exceptions) is no longer in the binary. The invoice (Factur-X), report, label and qualified-signature tests check that every font a PDF embeds is from that set.
-- `NOTICE` carries the Apache Arrow Object Store NOTICE (the `object_store` crate), names `surrealdb-protocol`'s own Business Source License 1.1 terms (SurrealDB 2.0, Change Date 2029-09-17) beside SurrealDB 3.0's, and names the Inter typeface the web client bundles (OFL-1.1).
+- `NOTICE` carries the Apache Arrow Object Store NOTICE (the `object_store` crate) and names the Inter typeface the web client bundles (OFL-1.1).
 - Every workspace package and the module template say `license.workspace = true`, so `xlarge-platform`, `xlarge-catalog`, the server and the modules carry the workspace's licence instead of none; `xlarge-platform`'s `licences` test refuses a package without it.
 - A shelf with no warehouse is the first company's at every stock wall: a move by hand (`stock.transfer`) and a transfer document (`stock.new_transfer`) between it and another company's shelf are refused `stock.other_company` either way, and a draft written before this is refused when it is sent or received, inside the step's transaction. Both checks used to pass whenever one shelf had no warehouse, so South's goods and their cost reached a shelf of the first company (stock schema 42).
 - A new stock place belongs to a company. Added under another place it joins that place's warehouse, and the person must be in its company; an internal shelf added with no parent joins a warehouse of the company the person works in (Ana depo for the first company, else the first by code). A shelf added under SOUTH-STOCK used to have no warehouse, so it read as the first company's: its stock was off the south's list and a person only in the first company could issue from it. A company with no warehouse is refused with `stock.company_has_no_warehouse`; the first company before Ana depo exists still seeds. `stock.update_location` refuses a parent of another company (`stock.parent_other_company`). On upgrade a shelf with no warehouse takes its parent's before Ana depo.

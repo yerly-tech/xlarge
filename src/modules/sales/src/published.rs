@@ -449,7 +449,7 @@ pub async fn named_on_item(handle: &Handle, user: &str, item: &str) -> Result<bo
                    )
                  )
                )
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("user", user.to_string()))
         .bind(("item", item.to_string()))

@@ -288,11 +288,19 @@ server auth tests cover the public-action list, per-caller refusal limit and
 passkey sign-in audit redaction. The browser walks named above cover the native
 adapter, all three languages, both widths and the unsupported-browser fallback.
 
-## SurrealDB 3.3.5
+## SurrealDB 4.1.2
 
-This product stays on SurrealDB 3.3.5 until 4.1. These advisories of 2026-11-03
-are fixed only in 4.0.0. "Reachable" means that somebody who uses a workspace
-could reach it (read on 2026-12-04).
+The server creates new databases with `COMPATIBILITY 3`, the schema rules
+used by upgraded stores. This lets a module define a required field before
+its own migration fills old rows, including rows protected by events.
+Level 4 would require a database-managed migration at definition time.
+Existing database settings are left alone. Takeouts omit the database
+definition because the destination controls those settings. Storage
+conversion remains disabled.
+
+The 4.1.2 release includes the fixes introduced in 4.0.0. We retain the
+application safeguards below. The reachability assessment describes the
+previous 3.3.5 deployment as of 2026-12-04.
 
 | Advisory | Here | Why | Shown by |
 |---|---|---|---|

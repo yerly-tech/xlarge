@@ -422,6 +422,15 @@ async fn nothing_changes_without_a_second_person_and_the_asker_never_decides() {
 /// before anybody can sign in: the fields, the files and the log entry.
 #[tokio::test]
 async fn a_takeout_from_before_an_erasure_comes_back_with_it_reapplied() {
+    restore_after_erasure(false).await;
+}
+
+#[tokio::test]
+async fn erasure_survives_a_store_move() {
+    restore_after_erasure(true).await;
+}
+
+async fn restore_after_erasure(moving: bool) {
     let fixture = ready().await;
     let owner = fixture.owner().await;
     let manager = fixture.joins(Role::Manager).await;
@@ -465,19 +474,58 @@ async fn a_takeout_from_before_an_erasure_comes_back_with_it_reapplied() {
     .await;
     call(&fixture, &owner, "events.drain", serde_json::json!({})).await;
 
-    let (restored, _) = crate::restore(
-        &fixture.db,
-        &fixture.files,
-        "acme_back",
-        "Acme (back)",
-        &takeout,
-        "a test",
-    )
-    .await
-    .expect("a restore");
+    let new_db;
+    let new_files;
+    let (db, files) = if moving {
+        new_db = xlarge_platform::db::Db::in_memory()
+            .await
+            .expect("empty store");
+        new_files = xlarge_platform::files::Store::in_memory();
+        let current = xlarge_platform::tenant::export(&fixture.db, &fixture.files, "acme")
+            .await
+            .expect("current");
+        crate::restore(&new_db, &new_files, "acme", "Acme", &current, "move")
+            .await
+            .expect("move");
+        // The move carries the platform ledger independently of the
+        // untrusted takeout. Use the same statements as both Harbor paths.
+        const READ_ERASURES: &str = include_str!("../../../../harbor/src/erasure_read.surql");
+        const WRITE_ERASURES: &str = include_str!("../../../../harbor/src/erasure_write.surql");
+        let source = fixture.db.platform().await.unwrap();
+        let copies: Vec<serde_json::Value> = source
+            .conn()
+            .query(READ_ERASURES)
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(copies.len(), 1);
+        let target = new_db.platform().await.unwrap();
+        target
+            .conn()
+            .query(WRITE_ERASURES)
+            .bind(("copies", copies.clone()))
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        let verified: Vec<serde_json::Value> = target
+            .conn()
+            .query(READ_ERASURES)
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(verified, copies);
+        (&new_db, &new_files)
+    } else {
+        (&fixture.db, &fixture.files)
+    };
+    let (restored, _) = crate::restore(db, files, "acme_back", "Acme (back)", &takeout, "a test")
+        .await
+        .expect("a restore");
     assert_eq!(restored.state, "active");
-    let back = fixture
-        .db
+    let back = db
         .tenant(&xlarge_platform::db::TenantId::parse("acme_back").expect("a key"))
         .await
         .expect("a handle");

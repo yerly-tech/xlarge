@@ -33,13 +33,22 @@ use crate::Product;
 /// schemas and never the platform's, so a platform change reached new
 /// workspaces and no existing one.
 pub async fn bring_up_to_date(product: &dyn Product, handle: &Handle) -> Result<usize> {
+    apply_and_reconcile(product, handle, Moment::Boot).await
+}
+
+// Restores need all the removals a boot makes and the extra checks for
+// untrusted fields and indexes. Choose the stricter pass directly so the
+// database only has to describe every table once after the upgrade.
+async fn apply_and_reconcile(
+    product: &dyn Product,
+    handle: &Handle,
+    moment: Moment,
+) -> Result<usize> {
     let platform = usize::from(identity::migrate(handle).await?);
     let modules = product.bring_up(handle).await?;
-    // `OVERWRITE` replaces what a file names and leaves the rest, so an event
-    // this build renamed or removed would go on running on every write in
-    // every workspace that ever had it. Cleared on every boot, not only on a
-    // restore.
-    remove_what_this_build_does_not_define(product, handle, Moment::Boot).await?;
+    // OVERWRITE leaves definitions the file no longer names. These must
+    // be checked even on a boot where no schema version changed.
+    remove_what_this_build_does_not_define(product, handle, moment).await?;
     Ok(platform + modules)
 }
 
@@ -538,10 +547,7 @@ where
         // workspace's schema for good.
         let carried = strip_the_code_a_takeout_carried(&handle).await?;
         schema::carried_before(&handle, &carried).await?;
-        bring_up_to_date(product, &handle).await?;
-        // Then whatever the build does not define on its own tables: fields
-        // and indexes the takeout added, which hold code as well as rows.
-        remove_what_this_build_does_not_define(product, &handle, Moment::Restore).await?;
+        apply_and_reconcile(product, &handle, Moment::Restore).await?;
         // Every erasure made in the workspace this was taken from after it
         // was taken, put back while nobody can sign in (spec 030): a takeout
         // is not a way to bring back somebody who asked to be forgotten.

@@ -1,8 +1,11 @@
-//! A datetime index stores RFC 3339 and drops trailing zeros, so a range over
-//! it is not time order (ADR 0043). One table shows the miss. Every range this
-//! product scans is then two rows in that same millisecond, one of them on a
-//! whole millisecond, and the row the field comparison says is inside the
-//! range is the row the scan returns.
+//! A datetime index built on SurrealDB 4.x and the integer keys used for 3.x
+//! must agree on ranges crossing a whole millisecond.
+//!
+//! The index here is a fresh one, defined and filled on 4.x. A 3.3.5 store
+//! does not carry its indexes over: it reaches 4.1 by export and import, which
+//! builds every index anew (the server's `main_walks::surrealdb_3_3_5`), and an
+//! index whose order may have changed is rebuilt once by the schema step
+//! (`index_build.rs`).
 
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -71,13 +74,9 @@ async fn labels(handle: &Handle, sql: &str, bound: DateTime<Utc>) -> Result<Vec<
     response.take(0).map_err(Into::into)
 }
 
-/// The miss, on a table that is not one of ours. Once the index is `ready`,
-/// `at <= bound` is an index scan and returns nothing: the whole-millisecond
-/// key sorts after the bound, and the later instant is after the bound as
-/// well. The same two rows on an integer index return the earlier one, which
-/// is what the comparison means.
+/// 3.x sorted the whole millisecond after the later instant.
 #[tokio::test]
-async fn a_datetime_index_misses_a_whole_millisecond_and_nanoseconds_do_not() -> Result<()> {
+async fn datetime_and_nanosecond_indexes_agree_at_a_whole_millisecond() -> Result<()> {
     let db = Db::in_memory().await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     let (whole, bound, later) = triple();
@@ -142,8 +141,8 @@ async fn a_datetime_index_misses_a_whole_millisecond_and_nanoseconds_do_not() ->
     .await?;
     assert_eq!(
         scanned,
-        Vec::<String>::new(),
-        "the whole-millisecond key sorts after the bound, so the scan returns nothing"
+        vec!["whole"],
+        "the datetime index must include the earlier instant"
     );
 
     let kept = labels(

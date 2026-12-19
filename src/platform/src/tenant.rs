@@ -1130,9 +1130,12 @@ where
     // The server's own hand: a takeout is a whole database being written back,
     // and what it defines is not a workspace's to define.
     let handle = db.tenant_as_server(&id).await?;
+    // Without the events it carried: none fires under `OPTION IMPORT`, the
+    // restore removes them all next, and one an older SurrealDB wrote can be
+    // refused by this one (`surql::without_events`).
     handle
         .conn()
-        .query(carried.rows.clone())
+        .query(crate::surql::without_events(&carried.rows))
         .await
         .map_err(AppError::from)?
         .check()

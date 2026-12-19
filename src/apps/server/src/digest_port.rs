@@ -188,7 +188,7 @@ mod tests {
         handle
             .conn()
             .query(
-                "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+                "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
                  CREATE partner:a SET code = 'C1', name = 'Customer One', kind = 'customer';
                  CREATE sales_order:in SET code = 'SO-IN', partner = partner:a,
                      currency = 'TRY', state = 'confirmed', confirmed_on = '2026-10-10',
@@ -416,7 +416,7 @@ mod tests {
         handle
             .conn()
             .query(
-                "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+                "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
                  CREATE partner:c SET code = 'C1', name = 'Customer One', kind = 'customer';
                  CREATE partner:s SET code = 'S1', name = 'Supplier One', kind = 'supplier';
                  CREATE invoice:sale SET number = 'INV2026000000001', profile = 'efatura',

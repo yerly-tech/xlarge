@@ -130,6 +130,16 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          is bound and no caller reaches the name the mail reads (spec 178)",
     ),
     (
+        "apps/server/src/erasure_walks/partners.rs",
+        "READ_ERASURES",
+        "Harbor's fixed erasure_read.surql compiled into the two-store test by include_str!",
+    ),
+    (
+        "apps/server/src/erasure_walks/partners.rs",
+        "WRITE_ERASURES",
+        "Harbor's fixed erasure_write.surql compiled by include_str! with the copies bound as data",
+    ),
+    (
         "apps/server/src/samples.rs",
         "assignments",
         "the column names of an `[[age]]` entry in `samples/*.toml`, kept to \
@@ -1505,6 +1515,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "platform/src/schema/defaults.rs",
         "page",
         "the ids a fill reads a page at a time, with the same condition `whole` carries from a schema file compiled into the program; the table and the last id are bound",
+    ),
+    (
+        "platform/src/schema/defaults.rs",
+        "probe",
+        "missing-field conditions from the compiled schema, with the table bound as for the fill",
     ),
     (
         "platform/src/schema/defaults.rs",

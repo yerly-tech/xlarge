@@ -268,7 +268,7 @@ async fn an_analytic_line_watches_only_its_cost_centre() -> Result<()> {
         let mut response = world
             .handle
             .conn()
-            .query("SELECT VALUE record::id(id) FROM analytic_account WHERE code = 'GEN' LIMIT 1")
+            .query("SELECT VALUE record::id(id) FROM analytic_account WHERE code = 'GEN' ORDER BY id LIMIT 1")
             .await?;
         let found: Option<String> = response.take(0)?;
         found.expect("the seeded cost centre")

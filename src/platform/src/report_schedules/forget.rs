@@ -19,7 +19,7 @@ pub async fn forget(ctx: &Ctx) -> Result<usize> {
                    LET $about = 'report_run:' + record::id($run);
                    count(SELECT id FROM mail WHERE about = $about
                        AND state IN ['waiting', 'sending', 'draft']) = 0 }}
-             LIMIT 200"
+             ORDER BY id LIMIT 200"
         ))
         .await
         .map_err(AppError::from)?;
@@ -54,7 +54,9 @@ pub async fn forget(ctx: &Ctx) -> Result<usize> {
 pub async fn is_a_run_s_file(handle: &Handle, file: &str) -> Result<bool> {
     let mut found = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM report_run WHERE $file IN files LIMIT 1")
+        .query(
+            "SELECT VALUE record::id(id) FROM report_run WHERE $file IN files ORDER BY id LIMIT 1",
+        )
         .bind(("file", file.to_string()))
         .await
         .map_err(AppError::from)?;

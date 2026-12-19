@@ -110,6 +110,26 @@ async fn task(
     .await
 }
 
+#[tokio::test]
+async fn the_task_picker_searches_the_whole_label_in_a_company_session() -> Result<()> {
+    let (_, owner) = ready().await?;
+    // turkish-on-purpose: the picker folds both Turkish forms of I across the label.
+    let project = project(&owner, "İzmir").await?;
+    let wanted = task(&owner, &project.id, "Yazı", None).await?;
+    task(&owner, &project.id, "Review", None).await?;
+    let found = work::open_tasks(
+        owner.handle(),
+        Page {
+            query: Some("IZMIR: YAZI".into()),
+            ..page()
+        },
+    )
+    .await?;
+    assert_eq!(found.rows.len(), 1);
+    assert_eq!(found.rows[0].id, wanted.id);
+    Ok(())
+}
+
 async fn finish(
     owner: &Ctx,
     id: &str,

@@ -1397,9 +1397,12 @@ async fn run() -> Result<()> {
             install_walk_payments()?;
             match &served {
                 workspaces::Served::One(id) => {
-                    let record =
-                        wait_for_the_workspace(|| resolve_served_tenant(&db, id), LOOK_AGAIN_AFTER)
-                            .await?;
+                    let record = wait_for_the_workspace(
+                        || resolve_served_tenant(&db, id),
+                        || store.maintenance(),
+                        LOOK_AGAIN_AFTER,
+                    )
+                    .await?;
                     tracing::info!(tenant = record.key, state = record.state, "serving");
                     // Schema is applied as the server; every request afterwards
                     // is answered as the workspace's own user (`Db::tenant`).

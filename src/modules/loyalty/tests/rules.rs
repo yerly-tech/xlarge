@@ -561,7 +561,7 @@ async fn history_id(world: &World) -> Result<String> {
     let mut response = world
         .handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM loyalty_history LIMIT 1")
+        .query("SELECT VALUE record::id(id) FROM loyalty_history ORDER BY id LIMIT 1")
         .await
         .map_err(xlarge_platform::AppError::from)?;
     let rows: Vec<String> = response.take(0).map_err(xlarge_platform::AppError::from)?;

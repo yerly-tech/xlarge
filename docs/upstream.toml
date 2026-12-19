@@ -37,7 +37,7 @@ name = "surrealdb"
 # no GitHub tag, release or notes, so a GitHub row said 3.3.0 was current
 # (2026-10-14). The server is released with the crate.
 source = "crates:surrealdb"
-pin = "3.3.5"
+pin = "4.1.2"
 pinned_in = "deploy/docker-compose.yml"
 why = "one database per workspace; the isolation, the live queries and the audit chain all sit on it"
 check = """
@@ -94,27 +94,23 @@ neither, and the measurement above agrees. Back again: 3.3.0 starts on the
 advanced store with a warning that mixed versions are not supported, and
 reads it; it refuses only a store a newer build ran an unknown migration on.
 Possible, not planned on: the way back is a takeout made before the move.
-Moved from 3.3.4 to 3.3.5 on 2026-10-29 (the company's library line of that
-day). v3.3.4...v3.3.5 is 19 commits, and v3.3.5 is on GitHub. The image is
-surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9.
-surrealkv stays 0.21.4 (surrealdb-kvs-surrealkv 3.3.5 asks for ^0.21.4;
-issue 428 is not fixed), so nothing about a kill changes.
-src/enterprise is its own lock and still asks for 3.3.4. Left untouched.
-Of that diff, the statements this product sends:
-  top-k plans. A plan that runs once per outer row keeps that run's own
-  threshold. A per-row subquery with ORDER BY ... LIMIT is that shape
-  (support threads' last message, and the same shape elsewhere). A shared
-  threshold dropped later rows.
-  nested field TYPE. ALTER FIELD and DEFINE FIELD OVERWRITE on a nested
-  field judge the new TYPE against the fields holding it, as DEFINE FIELD
-  already did. This product sends those (delegation.owner,
-  tool_steps.*.action, choices.*, and the same shape).
-  a CONCURRENTLY index build closes once its replay catches up. Ordinary
-  indexes on a workspace in use are built that way (index_build).
-What this product does not send, so those commits do not meet its code:
-live-query notifications from a caller-owned transaction (the SDK's
-begin(); this product sends BEGIN..COMMIT as one string and never calls
-Surreal::begin()), REBUILD INDEX (not issued), and HNSW (no such index).
+Moved the driver and server together to 4.1.0. A verified backup and a test
+on a copy must precede any datastore conversion. The experimental, one-way
+3.x conversion is disabled by default. Schema application rebuilds full-text,
+datetime and decimal indexes once. There are no vector indexes.
+Moved the driver and server together from 4.1.0 to 4.1.1 on 2026-12-17 (a
+patch release; its surrealdb-core changes are in the index builder, the index
+replay, DEFINE INDEX and the access and offer plans). No other crate in the
+locks moved, and `Datastore::refuse_upgrade_from_3x` is unchanged, so a 3.x
+store still moves by a takeout imported into a new store.
+Moved both to 4.1.2 on 2026-12-18. The published client and core src trees
+match 4.1.1. Core raises the optional Surrealism dependencies to 0.8.2.
+Neither is in the workspace lock. The store migration stays the same.
+On 4.1.2, overwriting an existing field checks every table for MATERIALIZE
+INTO destinations. We compare the requested and live field definitions
+with the exact matching surrealdb-expr parser. Its API is internal. Update
+the exact version in src/platform/Cargo.toml with the driver and rerun
+the upgrade and old-workspace tests. Changed fields still go through DDL.
 Open: the memory guard answers 503 with Retry-After. This product's client
 turns surrealdb::Error into the contract from the error's text
 (error::from_database_text) and does not read Retry-After. Not built.
@@ -123,7 +119,7 @@ turns surrealdb::Error into the contract from the error's text
 [[watch]]
 name = "surrealdb-rs"
 source = "crates:surrealdb"
-pin = "3.3.5"
+pin = "4.1.2"
 pinned_in = "Cargo.lock"
 why = "the driver; a session is per connection and that is where two defects have already come from"
 check = """
@@ -132,25 +128,9 @@ still hides inside the response. Also: whether Surreal::begin() has learned to
 abort on a failed statement (issue 6743) — while it has not, the platform's
 Handle::guarded() is the only transaction this product uses, and a contributor
 reaching for the driver's own is reaching for a partial commit.
-And quick-xml: surrealdb-core 3.3.5 holds 0.39.4, below RustSec's 0.41.0,
-through object_store 0.13.2, its buckets on S3 or Azure, by their range
-(cargo tree -i quick-xml@0.39.4, 2026-10-15). This product defines no bucket;
-its own files go through object_store 0.14.3 on quick-xml 0.42.0, and its
-spreadsheet and document readers use quick-xml 0.42.0 directly.
-And surrealkv: 0.21.4, under 3.3.0, 3.3.4 and 3.3.5, can lose a commit it confirmed
-when the process is killed with SIGKILL (surrealkv issue 428, the company's
-SurrealDB rule 16); 1.0.0 fixes it and no SurrealDB release carries it yet.
-Until one does, every stack's database has a minute to close
-(stop_grace_period) before Docker kills it.
-And rsa: RustSec's RUSTSEC-2023-0071 (Marvin, a timing side channel, no fixed
-version) flags rsa 0.9.10, which surrealdb-core 3.3.5 holds through
-jsonwebtoken 10.4.0 on wasm alone: its Cargo.toml asks for jsonwebtoken's
-rust_crypto there and aws_lc_rs everywhere else. cargo tree -i rsa@0.9.10
---target <t> finds it for wasm32-unknown-unknown and for none of
-aarch64-apple-darwin, x86_64-unknown-linux-gnu or aarch64-unknown-linux-gnu
-(2026-10-15), so it is in Cargo.lock and in no binary this product builds. Even
-there, only a DEFINE ACCESS with an RS* key would make it sign. Move when a
-SurrealDB release drops it or rsa ships a fix.
+The 4.1.2 driver shares object_store 0.14 with this workspace. It uses
+jsonwebtoken 11.1.0 alongside the platform’s 12.0.0. Track the WebAssembly-only JWT dependencies in
+docs/advisories.toml.
 """
 
 [[watch]]

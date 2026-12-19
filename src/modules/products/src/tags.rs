@@ -138,10 +138,12 @@ pub async fn set(handle: &Handle, product: &str, version: i64, tags: Vec<String>
     handle
         .guarded(
             "DELETE product_tag_link WHERE product = type::record('product', $id);
-             FOR $tag IN $tags {
-                 CREATE product_tag_link SET
+             -- The link key keeps the input order even when the index
+             -- returns links in tag order.
+             FOR $i IN array::range(0, array::len($tags)) {
+                 CREATE type::record('product_tag_link', [$id, $i]) SET
                      product = type::record('product', $id),
-                     tag = type::record('product_tag', $tag);
+                     tag = type::record('product_tag', $tags[$i]);
              };",
         )
         .bind("id", product.to_string())

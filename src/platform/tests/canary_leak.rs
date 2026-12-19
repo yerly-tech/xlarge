@@ -284,7 +284,7 @@ async fn make(db: &Db, key: &str, index: usize) -> Result<Seeded> {
     // name, which is one of the canaries, and force it into the history below.
     let mut found = handle
         .conn()
-        .query("SELECT VALUE name FROM canary_partner LIMIT 1;")
+        .query("SELECT VALUE name FROM canary_partner ORDER BY id LIMIT 1;")
         .await
         .map_err(AppError::from)?;
     let names: Vec<String> = found.take(0).map_err(AppError::from)?;

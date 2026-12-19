@@ -80,9 +80,9 @@ done
 # Every move on **one** product, because that is the question: what an
 # availability check costs when one thing has a long history. A ledger spread
 # thinly over twenty thousand products would measure the index instead.
-HOT=$(id_of "SELECT VALUE record::id(id) FROM product WHERE sku = 'SKU-0' LIMIT 1;")
+HOT=$(id_of "SELECT VALUE record::id(id) FROM product WHERE sku = 'SKU-0' ORDER BY id LIMIT 1;")
 [ -n "$HOT" ] || fail "the seeded products are not there"
-WHO=$(id_of "SELECT VALUE record::id(id) FROM app_user LIMIT 1;")
+WHO=$(id_of "SELECT VALUE record::id(id) FROM app_user ORDER BY id LIMIT 1;")
 [ -n "$WHO" ] || fail "the workspace has nobody in it"
 
 # **The guard is taken off for the seed, and put back before anything is

@@ -63,7 +63,7 @@ port on another interface.
 
 Four pieces, installed the usual way for the machine.
 
-1. **SurrealDB.** Install 3.3.5 and run it against a file store, listening on
+1. **SurrealDB.** Install 4.1.2 and run it against a file store, listening on
    localhost only. The pinned SurrealDB reads its root login from the
    environment, so the password is not in the command line or its process list:
 
@@ -78,13 +78,12 @@ Four pieces, installed the usual way for the machine.
    sql` command below. Do not use `--pass`: every local user can read a command
    line while that command runs.
 
-   **Do not turn the syncing off.** SurrealDB 3.3 writes every commit to disk
-   before it answers (`SyncMode::Every`, its default; checked in surrealdb-kvs
-   3.3.0, and the same in 3.3.4 and 3.3.5), and a `sync=never` or `sync=<interval>` in the connection string
-   trades that for speed: a commit the product has already confirmed, and an
-   entry already in the audit chain, can be gone after a power cut. Older versions defaulted the other way and had
-   to be told `SURREAL_SYNC_DATA=true`; this one does not, and the only way back
-   to the unsafe setting is to ask for it.
+   **Keep durable sync enabled.** A power cut must not lose a confirmed
+   commit or an entry in the audit chain.
+
+   An existing store written by SurrealDB 3.3.5 is not opened by 4.1: it moves
+   by export and import, and the old store is kept for the rollback ("Upgrading
+   from SurrealDB 3.3.5" below).
 
    Then give the server a user of its own that can reach only the product's
    namespace, and keep the root password for yourself:
@@ -307,6 +306,96 @@ but it proves it about this repository rather than about your machine.
 This page cannot verify a signed release yet: the source install tracks the
 commit you fetched, and the release key is empty until the release tooling
 writes it (`docs/self-host.md`, "What this install cannot verify yet").
+
+## Upgrading from SurrealDB 3.3.5
+
+SurrealDB 4.1.2 refuses a store a 3.x release last wrote. Its only way to open
+one is an in-place upgrade that is off unless `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X`
+is set, that the engine itself calls experimental, and that rewrites the store
+so no 3.x release opens it again (surrealdb-core 4.1.2,
+`Datastore::refuse_upgrade_from_3x`, and its error `UpgradeFrom3xNotEnabled`).
+This deployment never sets it. A 3.3.5 store moves the one way this product
+already tests on every commit instead: the old server exports each workspace on
+3.3.5, SurrealDB 4.1 starts on an empty store, and the new server imports the
+export. The 3.3.5 store is set aside untouched, and it is the rollback.
+
+`cargo test -p xlarge-server --lib main_walks::surrealdb_3_3_5` rehearses it
+with a takeout the last 3.3.5 build wrote: money, a datetime index, a unique
+index and a second company's rows come back the same on 4.1.
+
+Harbor does all of this itself: `xlarge update` to a release on SurrealDB 4
+backs up on the old one, starts the new one on a store of its own, imports the
+backup, and on any failure starts the old release again on its untouched store.
+By hand, with Docker, one workspace `acme`:
+
+```sh
+c="docker compose -f deploy/docker-compose.yml"
+# Still on the 3.3.5 build you run now, before you fetch the new one.
+$c exec server touch /srv/xlarge/files/maintenance
+$c exec server xlarge-server admin tenant export --tenant acme \
+  --out /srv/xlarge/files/before-surrealdb-4.xlarge
+$c exec server xlarge-server admin tenant restore-check \
+  --file /srv/xlarge/files/before-surrealdb-4.xlarge
+$c cp server:/srv/xlarge/files/before-surrealdb-4.xlarge ./before-surrealdb-4.xlarge
+$c stop
+# The build on SurrealDB 4.1. It opens xlarge-v4.db, a new store in the same
+# volume; xlarge.db, the 3.3.5 one, is left as it is.
+git pull --ff-only
+$c up -d --build
+$c exec server xlarge-server admin tenant import --tenant acme --name "Acme" \
+  --file /srv/xlarge/files/before-surrealdb-4.xlarge
+$c restart server
+$c exec server xlarge-server admin user list --tenant acme
+$c exec server xlarge-server admin audit --tenant acme
+$c exec server rm -f /srv/xlarge/files/maintenance
+```
+
+During maintenance the serving process waits for the import to activate
+the suspended workspace. This keeps the command running inside the container.
+If the import fails, keep maintenance on and inspect the workspace with
+`$c exec server xlarge-server admin tenant list` before recovering.
+
+Keep `before-surrealdb-4.xlarge` off this machine. The maintenance flag stays on
+from the export until the check: nothing is written to the old store after its
+export, and nothing to the new one before it is checked. The first start on 4.1
+rebuilds the indexes 3.x ordered differently once more, so it takes longer than
+the starts after it.
+
+Without Docker, the same order: the export with the 3.3.5 programs running,
+then stop both, `mv /var/lib/xlarge/db /var/lib/xlarge/db-3.3.5`, start
+SurrealDB 4.1.2 on the empty `/var/lib/xlarge/db`, define the namespace user
+again (step 1 of "Without Docker"), start the new server and import.
+
+**Rolling back.** Before the maintenance flag is off, nothing was written on
+4.1, so the old build on its old store is the whole rollback. With Docker:
+`$c stop`, check out the commit you ran before, `$c up -d --build` (3.3.5 opens
+`xlarge.db` as the export left it), and remove the maintenance flag. Without
+Docker, stop both, `mv /var/lib/xlarge/db-3.3.5 /var/lib/xlarge/db`, and start
+the 3.3.5 programs. If the old store is gone or doubted, restore the pre-move
+backup on the 3.3.5 binary instead, onto an empty store:
+`xlarge-server admin tenant import --tenant acme --name "Acme" --file
+before-surrealdb-4.xlarge` with the old server. Harbor's `xlarge rollback` does
+that: it puts the store it set aside back and restores the pre-move backup on
+3.3.5. If that store is gone, it keeps the one 4.1 wrote beside it, as
+`database-<release>-<backup>`, and restores onto an empty store. When that name
+is already taken by an earlier rollback of the same update, it refuses and
+names the folders: move that folder away and run it again. Harbor writes the
+SurrealDB version into the store (`database/.xlarge-surrealdb`) before it
+starts one on it, and never starts 3.3.5 on a store 4.x wrote: such a rollback
+is refused before anything stops, naming the folders. A move killed before its
+store was fully set aside is put back by the next run, and its backup is not
+offered to `xlarge rollback --backup` later. On Linux, Harbor gives a fresh
+database directory to `xlarge` with mode 0700 before starting the service.
+If a native update stops after recording a healthy start, either update or
+rollback finishes that update and saves its history without importing again.
+For manual rollback, Harbor enables maintenance before stopping the current
+release. Compose and native rollback both record intent before deleting the
+workspace. If interrupted
+after the import and file copy, it checks a fresh export of the live workspace
+on resume. If it cannot confirm completion, maintenance stays on for manual
+recovery. It never repeats the deletion over later writes. Rows written
+on 4.1 after the flag came off are not in either; a takeout of 4.1 is not
+promised to restore on 3.3.5.
 
 ## Rehearsals
 

@@ -185,6 +185,14 @@ impl Guarded<'_> {
         self
     }
 
+    /// Run the body as a single statement with one answer. On 4.1 a RETURN
+    /// inside an IF exits its statement, so a plain batch would also execute
+    /// all writes following the early return.
+    pub async fn run_block(mut self) -> Result<Committed> {
+        self.body = format!("RETURN {{\n{}\n}}", self.body);
+        self.run().await
+    }
+
     /// How many times to run the body again when two writers collide. A
     /// conflicted transaction committed nothing, so running it again is safe —
     /// unless the body draws from a `DEFINE SEQUENCE`, which is not rolled

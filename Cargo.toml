@@ -282,18 +282,14 @@ kamadak-exif = "=0.6.2"
 # A single sign-on provider's ID token checked against its published keys
 # (spec 074): RS256 or ES256, the algorithm taken from the key. Pinned at
 # 12.0.0 with the pem and aws-lc-rs features; surrealdb-core keeps its own
-# 10.4.0, so this is a second copy. The openidconnect crate would bring a
+# 11.1.0, so this is a second copy. The openidconnect crate would bring a
 # second HTTP stack, and discovery, the token exchange and the keys are
 # three plain HTTPS calls through the egress check.
 jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["use_pem", "aws_lc_rs"] }
-# SurrealDB 3.3 pinned on purpose: 3.0 -> 3.2 carried breaking changes and an
-# upgrade is a deliberate act, never a side effect. kv-mem is what lets every
-# test open its own database in memory. 3.3.5 is the floor (spec 137, moved
-# from 3.3.4 on 2026-10-29): a product that pins this workspace moves to it
-# with its pin, and cannot keep an older 3.3 against a platform tested here.
+# Enable parse for SurrealQL validation and kv-mem for isolated tests.
 # protocol-http is not a second way to talk to the database: it is the only
 # protocol the driver can take a backup over, and a tenant export is a promise.
-surrealdb = { version = "3.3.5", features = ["kv-mem", "protocol-ws", "protocol-http", "rustls"] }
+surrealdb = { version = "4.1.2", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 toml = "1.2.3"

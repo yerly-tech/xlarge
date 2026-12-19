@@ -191,7 +191,7 @@ pub async fn withdraw_by_token(handle: &Handle, token: &str, today: &str) -> Res
         .conn()
         .query(format!(
             "SELECT address, record::id(company ?? type::record('company', 'the')) AS company
-             FROM campaign_recipient WHERE token_hash = $digest {READ_AND} LIMIT 1"
+             FROM campaign_recipient WHERE token_hash = $digest {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("digest", digest))
         .bind(("xl_open", open))
@@ -227,7 +227,7 @@ pub(super) async fn consent_on(
             "SELECT given_on, withdrawn_on FROM contact_consent
              WHERE company = type::record('company', $company)
                AND (address = $address OR address_hash = $address_hash)
-               {READ_AND} LIMIT 1"
+               {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("company", company_id.to_string()))
         .bind(("address", address.to_string()))

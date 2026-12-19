@@ -457,7 +457,9 @@ fn one_secret(ctx: &Ctx, field: &'static str) -> xlarge_platform::registry::Acti
         let mut found = ctx
             .handle()
             .conn()
-            .query(format!("SELECT VALUE {field} FROM red_secret LIMIT 1;"))
+            .query(format!(
+                "SELECT VALUE {field} FROM red_secret ORDER BY id LIMIT 1;"
+            ))
             .await
             .map_err(AppError::from)?;
         let values: Vec<String> = found.take(0).map_err(AppError::from)?;
@@ -538,7 +540,7 @@ fn actions() -> Vec<ActionDef> {
                     let mut found = ctx
                         .handle()
                         .conn()
-                        .query("SELECT VALUE split FROM red_secret LIMIT 1;")
+                        .query("SELECT VALUE split FROM red_secret ORDER BY id LIMIT 1;")
                         .await
                         .map_err(AppError::from)?;
                     let values: Vec<String> = found.take(0).map_err(AppError::from)?;
@@ -562,7 +564,7 @@ fn actions() -> Vec<ActionDef> {
                     let mut found = ctx
                         .handle()
                         .conn()
-                        .query("SELECT VALUE split FROM red_secret LIMIT 1;")
+                        .query("SELECT VALUE split FROM red_secret ORDER BY id LIMIT 1;")
                         .await
                         .map_err(AppError::from)?;
                     let values: Vec<String> = found.take(0).map_err(AppError::from)?;
@@ -590,7 +592,7 @@ fn actions() -> Vec<ActionDef> {
                     let mut found = ctx
                         .handle()
                         .conn()
-                        .query("SELECT VALUE secret FROM red_secret LIMIT 1;")
+                        .query("SELECT VALUE secret FROM red_secret ORDER BY id LIMIT 1;")
                         .await
                         .map_err(AppError::from)?;
                     let values: Vec<String> = found.take(0).map_err(AppError::from)?;

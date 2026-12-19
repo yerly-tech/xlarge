@@ -53,6 +53,12 @@ impl Native<'_> {
         let installed = self.lay_down(&manifest, &pins, &bytes, env)?;
         // An update lays the files down and restarts in its own step. Install
         // is the one that enables the units.
+        let database = pins
+            .iter()
+            .find(|pin| pin.role == "database")
+            .map(|pin| pin.version.clone())
+            .unwrap_or_default();
+        self.stamp_store(&database)?;
         self.enable_now()?;
         let password = owned_path(&self.places.install.join("secrets").join("admin_password"))?;
         self.admin_tenant(&[

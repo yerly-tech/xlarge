@@ -237,7 +237,7 @@ pub(crate) async fn stands_against(handle: &Handle, invoice: &str) -> Result<boo
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM invoice_note
-             WHERE invoice = type::record('invoice', $id) LIMIT 1",
+             WHERE invoice = type::record('invoice', $id) ORDER BY id LIMIT 1",
         )
         .bind(("id", invoice.to_string()))
         .await
