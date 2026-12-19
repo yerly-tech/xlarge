@@ -608,6 +608,56 @@ pub(crate) async fn before(
     })
 }
 
+/// Restores forget fill markers even for complete tables. Before changing
+/// field rules twice (two database-wide materialization checks per field),
+/// look for a row that actually needs a fill or a relaxed type. Check after
+/// DDL so a migration cannot invalidate the result. Keep the original plan
+/// for any table with gaps, including fields backfilled by the file itself.
+pub(super) async fn prepare_fill(handle: &Handle, plan: &mut Plan) -> Result<()> {
+    let tables: BTreeSet<_> = plan
+        .pending
+        .iter()
+        .filter(|field| field.readonly || plan.loose.iter().any(|other| other.table == field.table))
+        .map(|field| field.table.clone())
+        .collect();
+    let mut complete = BTreeSet::new();
+    for table in tables {
+        let missing = plan
+            .pending
+            .iter()
+            .chain(&plan.loose)
+            .filter(|field| field.table == table)
+            .map(Defaulted::missing)
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let probe = format!("SELECT VALUE id FROM type::table($table) WHERE {missing} LIMIT 1;");
+        let ids: Vec<serde_json::Value> = handle
+            .conn()
+            .query(probe)
+            .bind(("table", table.clone()))
+            .await?
+            .take(0)?;
+        if ids.is_empty() {
+            complete.insert(table);
+        }
+    }
+    let marks = plan
+        .pending
+        .iter()
+        .filter(|field| complete.contains(&field.table))
+        .map(|field| {
+            serde_json::json!({
+                "table": field.table, "field": field.name(), "state": "filled", "kept": 0,
+            })
+        })
+        .collect();
+    mark(handle, marks).await?;
+    plan.pending
+        .retain(|field| !complete.contains(&field.table));
+    plan.loose.retain(|field| !complete.contains(&field.table));
+    Ok(())
+}
+
 /// Let the typed fields nothing here writes be `NONE` while the others are
 /// filled, the file's statements on rows run and its recompute after them: a
 /// field it backfills below its `-- recompute` line is `NONE` on old rows

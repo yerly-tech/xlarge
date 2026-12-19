@@ -219,32 +219,18 @@ async fn apply_once(
     let definitions = &crate::surql::decimals_bounded(definitions);
     // Before the definitions: which new fields with a default old rows lack,
     // written down so a fill stopped half way is picked up (`defaults`).
-    let plan = defaults::before(handle, definitions, surql, by_code).await?;
+    let mut plan = defaults::before(handle, definitions, surql, by_code).await?;
     // Filled once the definitions are in, before the file's own statements on
     // rows and the recompute, whose `UPDATE` an old row lacking a typed field
     // would refuse.
-    let defaults::Plan {
-        pending,
-        loose,
-        shown,
-    } = plan;
-    let built = define_with_indexes(
-        handle,
-        module,
-        definitions,
-        pending,
-        &loose,
-        shown,
-        upgrading,
-    )
-    .await?;
+    let built = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     recompute(handle, module, row_statements, upgrading).await?;
     // Tight again only now: a field the file backfills below its marker is
     // still `NONE` on old rows until the recompute writes it, and the
     // recompute's first `UPDATE` was refused for the next one it does not name
     // (`mail_group`'s two backfills, schema 84).
-    defaults::tighten(handle, &loose).await?;
+    defaults::tighten(handle, &plan.loose).await?;
     if !built {
         return Ok(true);
     }
@@ -632,9 +618,7 @@ async fn define_with_indexes(
     handle: &Handle,
     module: &str,
     definitions: &str,
-    pending: Vec<defaults::Defaulted>,
-    loose: &[defaults::Defaulted],
-    shown: std::collections::HashMap<String, defaults::Before>,
+    plan: &mut defaults::Plan,
     upgrading: bool,
 ) -> Result<bool> {
     let (rest, indexes) = crate::surql::overwritten_indexes(definitions);
@@ -642,10 +626,11 @@ async fn define_with_indexes(
     // wait until old rows have every new field's default: before, such a
     // statement was refused on an old row for the next new field it did not
     // write. Their order among themselves, and before the indexes, is kept.
-    let (defines, rows) = defaults::rows_apart(&rest, shown);
+    let (defines, rows) = defaults::rows_apart(&rest, std::mem::take(&mut plan.shown));
     define_unless_empty(handle, &defines).await?;
-    defaults::loosen(handle, loose).await?;
-    defaults::fill(handle, module, pending).await?;
+    defaults::prepare_fill(handle, plan).await?;
+    defaults::loosen(handle, &plan.loose).await?;
+    defaults::fill(handle, module, std::mem::take(&mut plan.pending)).await?;
     define_unless_empty(handle, &rows).await?;
     crate::index_build::send(handle, &indexes, upgrading).await
 }
@@ -743,26 +728,13 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
     // boot knows that nothing has changed.
     // A field added to somebody else's table is the case `defaults` was
     // written for as much as a module's own: the owner's rows are already there.
-    let defaults::Plan {
-        pending,
-        loose,
-        shown,
-    } = defaults::before(handle, definitions, surql, &[]).await?;
-    let built = define_with_indexes(
-        handle,
-        module,
-        definitions,
-        pending,
-        &loose,
-        shown,
-        upgrading,
-    )
-    .await?;
+    let mut plan = defaults::before(handle, definitions, surql, &[]).await?;
+    let built = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     // An addition to somebody else's table can be a computed column too, so it
     // gets the same half a file that a module's own schema does.
     recompute(handle, module, row_statements, upgrading).await?;
-    defaults::tighten(handle, &loose).await?;
+    defaults::tighten(handle, &plan.loose).await?;
     if !built {
         return Ok(true);
     }

@@ -1508,6 +1508,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/schema/defaults.rs",
+        "probe",
+        "missing-field conditions from the compiled schema, with the table bound as for the fill",
+    ),
+    (
+        "platform/src/schema/defaults.rs",
         "questions",
         "`INFO FOR TABLE` per table the schema step fills, whose names come from the `DEFINE FIELD` statements of a schema file compiled into the program and pass `plain`; the rest of the batch is bound",
     ),

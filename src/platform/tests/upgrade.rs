@@ -1213,16 +1213,17 @@ async fn unchanged_fields_do_not_recheck_every_materialized_destination() -> Res
     .await?;
     schema::apply(&handle, "posts", 1, "DEFINE TABLE OVERWRITE post SCHEMALESS;
         DEFINE FIELD OVERWRITE author ON post TYPE option<record<author>> REFERENCE MATERIALIZE INTO author.posts;").await?;
-    schema::apply(
-        &handle,
-        "authors",
-        2,
-        &format!(
-            "{destination}
-        DEFINE FIELD OVERWRITE name ON author TYPE string;"
-        ),
-    )
-    .await?;
+    let v2 = format!("{destination} DEFINE FIELD OVERWRITE name ON author TYPE string;");
+    schema::apply(&handle, "authors", 2, &v2).await?;
+    // A takeout forgets the fill markers. A complete row must not
+    // cause the fill to drop READONLY or relax the other fields.
+    handle
+        .conn()
+        .query("CREATE author:one SET name = 'One'")
+        .await?
+        .check()?;
+    schema::carried_before(&handle, &["authors".into()]).await?;
+    schema::apply(&handle, "authors", 2, &v2).await?;
     assert!(
         schema::apply(
             &handle,
