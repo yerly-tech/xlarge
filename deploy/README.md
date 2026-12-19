@@ -381,7 +381,9 @@ is refused before anything stops, naming the folders. A move killed before its
 store was fully set aside is put back by the next run, and its backup is not
 offered to `xlarge rollback --backup` later. On Linux, Harbor gives a fresh
 database directory to `xlarge` with mode 0700 before starting the service.
-Rollback records its intent before deleting the workspace. If interrupted
+For manual rollback, Harbor enables maintenance before stopping the current
+release. Compose and native rollback both record intent before deleting the
+workspace. If interrupted
 after the import and file copy, it checks a fresh export of the live workspace
 on resume. If it cannot confirm completion, maintenance stays on for manual
 recovery. It never repeats the deletion over later writes. Rows written

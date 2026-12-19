@@ -564,6 +564,12 @@ fn roll_back(
 ) -> Result<Updated, Error> {
     journal.phase = "rollback".to_string();
     journal.save()?;
+    // A manual rollback starts a new journal. The old and new servers
+    // share this flag on the files volume, including across compose up.
+    if step(journal, "maintenance_on")? {
+        maintenance(docker, &journal.install_dir, true)?;
+        done(journal, "maintenance_on")?;
+    }
     // Stop first, so the new version cannot write again. The database import
     // needs a running server, so the old version is started and then the
     // pre-update backup is put back over it. The health check is of that
@@ -592,13 +598,27 @@ fn roll_back(
     // the old release starts on it as it was. Putting the backup over it
     // would be the only write it saw.
     if !journal.moves_store && step(journal, "restore")? {
-        backup::put_back(
-            &journal.install_dir,
-            &journal.backup_folder,
-            &journal.tenant,
-            docker,
-            system,
-        )?;
+        if journal.started("restore_applied") {
+            if !journal.done("restore_applied") {
+                return Err(Error::Restore(format!(
+                    "restore of {} was interrupted. Check the workspace and files before recovering manually. Maintenance is still on",
+                    journal.backup_id()
+                )));
+            }
+            backup::verify_live(&journal.install_dir, &journal.tenant, docker, system)?;
+        } else {
+            // Persist intent before deletion. A power cut after import but
+            // before the receipt must never cause another destructive replay.
+            step(journal, "restore_applied")?;
+            backup::put_back(
+                &journal.install_dir,
+                &journal.backup_folder,
+                &journal.tenant,
+                docker,
+                system,
+            )?;
+            done(journal, "restore_applied")?;
+        }
         done(journal, "restore")?;
     }
     let health = if step(journal, "health_old")? {
@@ -1774,6 +1794,75 @@ mod tests {
             ReleaseManifest::from_file(&folder.join("install").join("release.json")).expect("read");
         assert_eq!(installed.version, "0.2.0");
         std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn compose_rollback_guards_the_old_stack_and_never_replays_a_returned_import() {
+        for command in ["update", "rollback"] {
+            let (request, _key, _folder) =
+                prepared_with(&format!("guard-{command}"), false, Some("4.1.2"));
+            let system = FakeSystem::default();
+            let docker = on_3x(b"before\n");
+            let plan = UpdatePlan::new(&request, &system).expect("plan");
+            let check = HealthCheck::at_once();
+            update(&plan, &docker, &system, check).expect("move");
+            let hand = RollbackRequest {
+                install_dir: request.install_dir.clone(),
+                backup_dir: request.backup_dir.clone(),
+                id: None,
+            };
+            set_halt(Some("restore"), None);
+            let _ = rollback(&hand, &docker, &system, check).expect_err("before restore");
+            set_halt(None, None);
+            assert!(docker.workspace.borrow().as_ref().unwrap().maintenance());
+            set_halt(None, Some("restore_applied"));
+            let _ = rollback(&hand, &docker, &system, check).expect_err("after import");
+            set_halt(None, None);
+            let count = docker.execs.borrow().len();
+            docker.workspace.borrow_mut().as_mut().unwrap().database = b"later\n".to_vec();
+            if command == "update" {
+                update(&plan, &docker, &system, check).expect("resume");
+            } else {
+                rollback(&hand, &docker, &system, check).expect("resume");
+            }
+            let calls = docker.execs.borrow();
+            for word in ["delete", "import"] {
+                assert!(position(&calls[count..], word).is_empty());
+            }
+            for word in ["export", "restore-check"] {
+                assert_eq!(position(&calls[count..], word).len(), 1);
+            }
+            let workspace = docker.workspace.borrow();
+            let live = workspace.as_ref().unwrap();
+            assert_eq!(live.database, b"later\n");
+            assert!(!live.maintenance());
+        }
+    }
+
+    #[test]
+    fn compose_rollback_keeps_an_uncertain_import_in_maintenance() {
+        let (request, _key, _folder) = prepared("uncertain", false);
+        let system = FakeSystem::default();
+        let docker = on_3x(b"before\n");
+        let plan = UpdatePlan::new(&request, &system).expect("plan");
+        let check = HealthCheck::at_once();
+        update(&plan, &docker, &system, check).expect("update");
+        docker
+            .workspace
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .failing_imports = 1;
+        let hand = RollbackRequest {
+            install_dir: request.install_dir.clone(),
+            backup_dir: request.backup_dir.clone(),
+            id: None,
+        };
+        assert!(rollback(&hand, &docker, &system, check).is_err());
+        assert!(update(&plan, &docker, &system, check).is_err());
+        assert!(rollback(&hand, &docker, &system, check).is_err());
+        assert_eq!(position(&docker.execs.borrow(), "import").len(), 1);
+        assert!(docker.workspace.borrow().as_ref().unwrap().maintenance());
     }
 
     #[test]
