@@ -489,23 +489,33 @@ async fn restore_after_erasure(moving: bool) {
             .expect("move");
         // The move carries the platform ledger independently of the
         // untrusted takeout. Use the same statements as both Harbor paths.
-        let read = include_str!("../../../../harbor/src/erasure_read.surql");
-        let write = include_str!("../../../../harbor/src/erasure_write.surql");
+        const READ_ERASURES: &str = include_str!("../../../../harbor/src/erasure_read.surql");
+        const WRITE_ERASURES: &str = include_str!("../../../../harbor/src/erasure_write.surql");
         let source = fixture.db.platform().await.unwrap();
-        let copies: Vec<serde_json::Value> =
-            source.conn().query(read).await.unwrap().take(0).unwrap();
+        let copies: Vec<serde_json::Value> = source
+            .conn()
+            .query(READ_ERASURES)
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
         assert_eq!(copies.len(), 1);
         let target = new_db.platform().await.unwrap();
         target
             .conn()
-            .query(write)
+            .query(WRITE_ERASURES)
             .bind(("copies", copies.clone()))
             .await
             .unwrap()
             .check()
             .unwrap();
-        let verified: Vec<serde_json::Value> =
-            target.conn().query(read).await.unwrap().take(0).unwrap();
+        let verified: Vec<serde_json::Value> = target
+            .conn()
+            .query(READ_ERASURES)
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
         assert_eq!(verified, copies);
         (&new_db, &new_files)
     } else {
