@@ -12,6 +12,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::clock::LocalDay;
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::page::{Listing, Page};
@@ -116,8 +117,8 @@ pub async fn store(ctx: &Ctx, input: Store) -> Result<Certificate> {
         .bind("key_id", key.id().to_string())
         .run()
         .await?;
-    let expiry = utc_day(parsed.not_after);
-    let due = reminder_day(parsed.not_after)?;
+    let expiry = expiry_day(parsed.not_after, ctx.timezone());
+    let due = reminder_day(parsed.not_after, ctx.timezone())?;
     let summary = crate::i18n::say(
         ctx.language(),
         "certificate.activity.remind",
@@ -200,12 +201,19 @@ fn common_name(subject: &str) -> Option<String> {
     })
 }
 
-fn utc_day(at: DateTime<Utc>) -> String {
-    at.date_naive().format("%Y-%m-%d").to_string()
+/// The day the certificate expires where the workspace is, the way
+/// `Ctx::today` counts days. Not UTC: a certificate ending at 00:30 UTC on
+/// 1 January ends on 31 December in New York.
+fn expiry_day(at: DateTime<Utc>, timezone: &str) -> String {
+    LocalDay::of(at, timezone)
+        .date
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
-fn reminder_day(at: DateTime<Utc>) -> Result<String> {
-    at.date_naive()
+fn reminder_day(at: DateTime<Utc>, timezone: &str) -> Result<String> {
+    LocalDay::of(at, timezone)
+        .date
         .checked_sub_signed(TimeDelta::days(REMIND_DAYS))
         .map(|day| day.format("%Y-%m-%d").to_string())
         .ok_or_else(unreadable)
@@ -609,4 +617,25 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        text.parse().expect("a written instant")
+    }
+
+    #[test]
+    fn expiry_and_reminder_follow_the_workspace_zone() {
+        let not_after = at("2027-01-01T00:30:00Z");
+        assert_eq!(expiry_day(not_after, "America/New_York"), "2026-12-31");
+        assert_eq!(
+            reminder_day(not_after, "America/New_York").unwrap(),
+            "2026-12-01"
+        );
+        assert_eq!(expiry_day(not_after, "UTC"), "2027-01-01");
+        assert_eq!(reminder_day(not_after, "UTC").unwrap(), "2026-12-02");
+    }
 }
