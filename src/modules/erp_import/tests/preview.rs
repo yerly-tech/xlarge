@@ -361,6 +361,37 @@ async fn books(handle: &Handle) -> Result<(i64, i64, i64, i64, i64, i64)> {
 }
 
 #[tokio::test]
+async fn a_failed_screen_replacement_keeps_the_previous_files_and_report() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.as_("owner").await?;
+    let partners = world.attach(&owner, "partners.csv").await?;
+    let preview = json!({ "partners": partners });
+    world
+        .registry
+        .call(&owner, "erp_import.preview", preview.clone())
+        .await?;
+    let rows = count(&world.handle, "erp_import_report").await?;
+    assert!(rows > 0);
+    world
+        .handle
+        .conn()
+        .query(
+            "DEFINE EVENT refuse_screen ON TABLE erp_import_screen WHEN $event = 'CREATE'
+         THEN { THROW 'refused' };",
+        )
+        .await?
+        .check()?;
+    let _refusal = world
+        .registry
+        .call(&owner, "erp_import.preview", preview)
+        .await
+        .expect_err("screen refused");
+    assert_eq!(count(&world.handle, "erp_import_screen").await?, 1);
+    assert_eq!(count(&world.handle, "erp_import_report").await?, rows);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_screen_uses_the_same_dry_run_and_commit() -> Result<()> {
     let world = World::new().await?;
     let owner = world.as_("owner").await?;
