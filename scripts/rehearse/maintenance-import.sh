@@ -16,11 +16,12 @@ cleanup() {
   rmdir "$dir"
 }
 trap cleanup EXIT
+umask 077
 openssl rand -hex 24 > "$dir/password"
 printf "USE NS yerly; DEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" "$(cat "$dir/password")" > "$dir/namespace.surql"
-chmod 644 "$dir/namespace.surql"
+chmod 640 "$dir/namespace.surql" "$dir/password"
 docker network create --internal "$net" >/dev/null
-docker run -d --name "$db" --network "$net" --memory 1g \
+docker run -d --name "$db" --network "$net" --group-add "$(id -g)" --memory 1g \
   -v "$dir/namespace.surql:/namespace.surql:ro" -v /home \
   -e SURREAL_USER=root -e SURREAL_PASS="$(openssl rand -hex 24)" \
   "$image" start --bind 0.0.0.0:8000 --import-file /namespace.surql \
@@ -29,7 +30,7 @@ for attempt in {1..30}; do
   if docker exec "$db" /surreal is-ready --endpoint http://localhost:8000 2>/dev/null; then break; fi
   sleep 1
 done
-docker run -d --name "$server" --network "$net" \
+docker run -d --name "$server" --network "$net" --group-add "$(id -g)" \
   -v "$binary:/server:ro" -v "$fixture:/backup:ro" -v "$dir/password:/password:ro" \
   -e XLARGE_DB="ws://$db:8000" -e XLARGE_NS=yerly -e XLARGE_DB_LEVEL=namespace \
   -e XLARGE_DB_USER=xlarge -e XLARGE_DB_PASS_FILE=/password -e XLARGE_FILES=/files \

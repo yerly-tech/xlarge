@@ -41,8 +41,13 @@ xlarge install --manifest release.json \
 
 `install` writes the stack under `/opt/yerly-xl` (change it with
 `--install-dir`), creates the database and admin secrets in
-`/opt/yerly-xl/secrets` with mode 0600 inside a mode-0700 folder, and starts the
-compose project. It creates the `acme` workspace and makes the install's e-mail
+the mode-0700 folder `/opt/yerly-xl/secrets`, and starts the Compose project.
+The server waits for a healthy database. Caddy starts when the server process
+starts, so Compose returns while the server is still waiting for its workspace.
+Harbor can then run the admin command inside the server container. The same
+ordering lets a store move import its backup before Harbor checks HTTP health.
+
+The admin command creates the `acme` workspace and makes the install's e-mail
 address its owner, then prints that owner's password once. Open the `https://`
 address and sign in with the e-mail address and password. Backup folders are
 mode 0700 and their files mode 0600, including folders an earlier install left
@@ -450,9 +455,15 @@ list to be exactly the actions.
   healthchecks as `deploy/` has them.
 - `Caddyfile` — the one name, the certificate's e-mail, `reverse_proxy
   server:3001`.
-- `secrets/db_password`, `secrets/database.env`, `secrets/admin_password` —
-  mode 0600; a second install keeps them, so the database the volume was made
-  with keeps its password.
+- `secrets/db_password` and `secrets/database.env` stay mode 0600. The server
+  never receives the database root credentials. A second install keeps the
+  existing passwords.
+- Linux Compose bind-mounts `secrets/namespace.surql` into the database and
+  `secrets/namespace_password` and `secrets/admin_password` into the server.
+  Harbor sets these files and the mounted Caddyfile to 0640 and gives each
+  service the numeric groups of its mounts. The secrets folder stays 0700.
+  Run `scripts/rehearse/harbor-fresh.sh` with the built installer and server
+  paths to check a fresh Linux project with isolated volumes and no exposed ports.
 - `release.json` — the manifest this install came from.
 
 `status` and `logs` read the same folder. Nothing outside it is written except

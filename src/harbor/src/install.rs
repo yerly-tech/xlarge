@@ -143,10 +143,13 @@ pub fn install(
     write(&dir.join("release.json"), &manifest, false)?;
     files.push(dir.join("release.json"));
 
-    write(&dir.join("compose.yml"), &compose_yaml(plan), false)?;
+    write(&dir.join("Caddyfile"), &caddyfile(plan), false)?;
+    let compose = compose_yaml(plan);
+    #[cfg(target_os = "linux")]
+    let compose = grant_container_reads(dir, compose)?;
+    write(&dir.join("compose.yml"), &compose, false)?;
     files.push(dir.join("compose.yml"));
 
-    write(&dir.join("Caddyfile"), &caddyfile(plan), false)?;
     files.push(dir.join("Caddyfile"));
 
     docker.compose_up(dir).map_err(Error::Docker)?;
@@ -175,6 +178,40 @@ pub fn install(
         admin_password,
         firewall,
     })
+}
+
+/// Local Compose secrets are bind mounts. The image users differ from
+/// the installer. Grant each service the file groups of its own mounts,
+/// keeping the parent 0700 and the database root credentials 0600.
+#[cfg(target_os = "linux")]
+fn grant_container_reads(dir: &Path, mut compose: String) -> Result<String, Error> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    for (service, names) in [
+        ("database", &["secrets/namespace.surql"][..]),
+        (
+            "server",
+            &["secrets/namespace_password", "secrets/admin_password"][..],
+        ),
+        ("caddy", &["Caddyfile"][..]),
+    ] {
+        let mut groups = std::collections::BTreeSet::new();
+        for name in names {
+            let path = dir.join(name);
+            let io = |source| Error::Io {
+                path: path.clone(),
+                source,
+            };
+            let file = std::fs::File::open(&path).map_err(io)?;
+            groups.insert(format!("\"{}\"", file.metadata().map_err(io)?.gid()));
+            file.set_permissions(std::fs::Permissions::from_mode(0o640))
+                .map_err(io)?;
+        }
+        let groups = groups.into_iter().collect::<Vec<_>>().join(", ");
+        let header = format!("\n  {service}:\n");
+        compose = compose.replacen(&header, &format!("{header}    group_add: [{groups}]\n"), 1);
+    }
+    Ok(compose)
 }
 
 /// Make a folder private, including one an earlier install left readable.
@@ -384,7 +421,7 @@ pub fn compose_yaml(plan: &InstallPlan) -> String {
     format!(
         r#"# Written by xlarge for Yerly XL {version}. `docker compose up -d` in
 # this folder starts the database, the server and Caddy; the secrets are in
-# secrets/ beside this file and are readable only by their owner.
+# the private secrets/ folder beside this file.
 
 name: yerly-xl
 
@@ -464,7 +501,7 @@ services:
     image: {caddy}
     depends_on:
       server:
-        condition: service_healthy
+        condition: service_started
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     ports:
       - "80:80"
@@ -685,6 +722,56 @@ mod tests {
     }
 
     #[test]
+    fn fresh_compose_can_start_before_the_owner_exists() {
+        let folder = temp_folder("first-start");
+        let plan = InstallPlan::new(answers(&folder), manifest()).expect("plan");
+        let compose = compose_yaml(&plan);
+        assert!(compose.contains("database:\n        condition: service_healthy"));
+        assert!(compose.contains("server:\n        condition: service_started"));
+        std::fs::remove_dir_all(folder).ok();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fresh_compose_grants_secret_access_to_the_container_groups() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = temp_folder("secret-access");
+        let plan = InstallPlan::new(answers(&folder), manifest()).expect("plan");
+        let firewall = FakeFirewall::new(FirewallKind::None);
+        install(
+            &plan,
+            &FakeDocker::default(),
+            &FakeSystem::default(),
+            &firewall,
+            false,
+        )
+        .expect("install");
+        let dir = &plan.answers.install_dir;
+        let compose = std::fs::read_to_string(dir.join("compose.yml")).expect("compose");
+        for (service, name) in [
+            ("database", "secrets/namespace.surql"),
+            ("server", "secrets/namespace_password"),
+            ("server", "secrets/admin_password"),
+            ("caddy", "Caddyfile"),
+        ] {
+            let file = dir.join(name).metadata().expect("secret");
+            assert_eq!(file.mode() & 0o777, 0o640, "{name}");
+            let section = compose
+                .split_once(&format!("\n  {service}:\n"))
+                .unwrap()
+                .1
+                .split("\n\n")
+                .next()
+                .unwrap();
+            assert!(
+                section.contains(&format!("group_add: [\"{}\"]", file.gid())),
+                "{section}"
+            );
+        }
+        std::fs::remove_dir_all(folder).ok();
+    }
+
+    #[test]
     fn install_creates_the_workspace_owner_with_the_printed_password() {
         let folder = temp_folder("first-owner");
         let plan = InstallPlan::new(answers(&folder), manifest()).expect("plan");
@@ -766,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn the_secrets_are_readable_only_by_their_owner() {
+    fn only_mounted_secrets_allow_group_reads_on_linux() {
         let folder = temp_folder("secrets");
         let plan = InstallPlan::new(answers(&folder), manifest()).expect("plan");
         let docker = FakeDocker::default();
@@ -789,7 +876,16 @@ mod tests {
                     .expect("metadata")
                     .permissions()
                     .mode();
-                assert_eq!(mode & 0o777, 0o600, "{} is private", path.display());
+                let expected = if cfg!(target_os = "linux")
+                    && matches!(
+                        name,
+                        "namespace.surql" | "namespace_password" | "admin_password"
+                    ) {
+                    0o640
+                } else {
+                    0o600
+                };
+                assert_eq!(mode & 0o777, expected, "{} is private", path.display());
             }
             let compose = plan.answers.install_dir.join("compose.yml");
             let mode = std::fs::metadata(&compose)

@@ -1,6 +1,6 @@
 # Written by xlarge for Yerly XL 0.1.0. `docker compose up -d` in
 # this folder starts the database, the server and Caddy; the secrets are in
-# secrets/ beside this file and are readable only by their owner.
+# the private secrets/ folder beside this file.
 
 name: yerly-xl
 
@@ -80,7 +80,7 @@ services:
     image: caddy@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     depends_on:
       server:
-        condition: service_healthy
+        condition: service_started
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     ports:
       - "80:80"

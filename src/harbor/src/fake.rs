@@ -370,6 +370,12 @@ impl Docker for FakeDocker {
     }
 
     fn containers(&self, _dir: &Path) -> Result<Vec<ContainerHealth>, String> {
+        // The listener stays closed until a fresh store has its tenant.
+        if self.store.borrow().is_some()
+            && self.workspace.borrow().as_ref().is_some_and(|w| w.deleted)
+        {
+            return Ok(self.unhealthy.clone());
+        }
         if self.ups.get() >= 1 && self.ups.get() <= self.unhealthy_ups {
             return Ok(self.unhealthy.clone());
         }

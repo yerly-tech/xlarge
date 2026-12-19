@@ -521,7 +521,7 @@ fn run(
         done(journal, "start")?;
     }
     if journal.moves_store && step(journal, "carry")? {
-        if let Err(failure) = carry(journal, docker, system, check) {
+        if let Err(failure) = carry(journal, docker, system) {
             journal.failure = Some(failure);
             journal.phase = "rollback".to_string();
             journal.save()?;
@@ -735,18 +735,9 @@ fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
     Ok(())
 }
 
-/// Put the pre-update backup into the new, empty store, once the new release
-/// answers. What went wrong is the journal's failure.
-fn carry(
-    journal: &Journal,
-    docker: &dyn Docker,
-    system: &dyn System,
-    check: HealthCheck,
-) -> Result<(), String> {
-    let health = wait_for_health(docker, system, &journal.install_dir, check);
-    if !health.all_healthy() {
-        return Err(said(&health));
-    }
+/// Compose has waited for the database and started the server. Its HTTP
+/// listener needs the tenant that this exec imports. Check health afterwards.
+fn carry(journal: &Journal, docker: &dyn Docker, system: &dyn System) -> Result<(), String> {
     backup::put_back(
         &journal.install_dir,
         &journal.backup_folder,
@@ -1089,7 +1080,12 @@ fn move_store(
             from.database()
         )));
     }
-    Ok(compose.replace(&old, &new))
+    // Older Harbor files made Caddy wait for HTTP. Compose up would
+    // never return control to the importer on an empty store.
+    Ok(compose.replace(&old, &new).replace(
+        "      server:\n        condition: service_healthy",
+        "      server:\n        condition: service_started",
+    ))
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Error> {
@@ -1517,7 +1513,16 @@ mod tests {
         let (request, _key, folder) = prepared_with("move", false, Some("4.1.2"));
         let system = FakeSystem::default();
         let docker = on_3x(b"rows-before\n");
+        let path = request.install_dir.join("compose.yml");
+        let legacy = std::fs::read_to_string(&path)
+            .expect("compose")
+            .replace("service_started", "service_healthy");
+        std::fs::write(path, legacy).expect("legacy compose");
         let plan = UpdatePlan::new(&request, &system).expect("plan");
+        assert!(
+            plan.compose_after
+                .contains("server:\n        condition: service_started")
+        );
         assert!(plan.moves_store);
         assert!(
             plan.steps()
