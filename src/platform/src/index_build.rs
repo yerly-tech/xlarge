@@ -120,7 +120,10 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
                 "an index is in error, and is built again"
             );
         }
-        if index.unique {
+        // An upgrade or restore can add a whole empty table. Deferring
+        // its index leaves the file unrecorded, so the grant step runs
+        // the same definitions and recompute again.
+        if index.unique || empty(handle, &index.table).await {
             build_now(handle, index, &fingerprint, &found).await?;
         } else {
             build_behind(handle, index, fingerprint);
@@ -128,6 +131,18 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
         }
     }
     Ok(all_built)
+}
+
+/// One row is enough to keep a normal index off the startup path.
+/// If we cannot tell, retain the background build.
+async fn empty(handle: &Handle, table: &str) -> bool {
+    handle
+        .conn()
+        .query("SELECT VALUE id FROM type::table($table) LIMIT 1;")
+        .bind(("table", table.to_string()))
+        .await
+        .and_then(|mut response| response.take::<Vec<serde_json::Value>>(0))
+        .is_ok_and(|ids| ids.is_empty())
 }
 
 /// Built before the server answers. A refusal (a duplicate under a UNIQUE

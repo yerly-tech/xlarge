@@ -238,6 +238,23 @@ async fn an_index_in_error_is_built_again_though_its_fingerprint_matches() -> Re
 }
 
 #[tokio::test]
+async fn an_empty_table_finishes_its_new_index_in_the_first_schema_pass() -> Result<()> {
+    let handle = a_workspace().await?;
+    let file = "DEFINE TABLE OVERWRITE ib_empty SCHEMAFULL;
+                DEFINE FIELD OVERWRITE text ON ib_empty TYPE string;";
+    assert!(schema::apply(&handle, "ib_empty", 1, file).await?);
+    let changed = format!("{file}\nDEFINE INDEX OVERWRITE ib_empty_text ON ib_empty FIELDS text;");
+    assert!(schema::apply(&handle, "ib_empty", 2, &changed).await?);
+    assert_eq!(schema::current_version(&handle, "ib_empty").await?, Some(2));
+    assert_eq!(
+        building(&handle, "ib_empty_text", "ib_empty").await?.0,
+        "ready"
+    );
+    assert!(!schema::apply(&handle, "ib_empty", 2, &changed).await?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_file_whose_index_builds_behind_is_offered_again_until_it_is_built() -> Result<()> {
     let handle = a_workspace().await?;
     let file = "DEFINE TABLE OVERWRITE ib_late SCHEMAFULL;
