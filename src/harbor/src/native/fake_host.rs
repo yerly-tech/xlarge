@@ -62,7 +62,7 @@ impl FakeHost {
 
 impl Host for FakeHost {
     fn platform_sql(&self, _: &Path, query: &str) -> Result<String, String> {
-        self.ledger.query(query)
+        self.ledger.simulate_sql(query)
     }
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
         self.commands.borrow_mut().push((

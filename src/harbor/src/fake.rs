@@ -19,7 +19,7 @@ pub struct FakeLedger {
 }
 
 impl FakeLedger {
-    pub(crate) fn query(&self, query: &str) -> Result<String, String> {
+    pub(crate) fn simulate_sql(&self, query: &str) -> Result<String, String> {
         use base64::Engine;
         if query.starts_with("SELECT") {
             return Ok(serde_json::json!([*self.rows.borrow()]).to_string());
@@ -412,7 +412,7 @@ impl Docker for FakeDocker {
     }
     fn platform_sql(&self, _: &Path, query: &str) -> Result<String, String> {
         if !self.lose_erasures {
-            return self.ledger.query(query);
+            return self.ledger.simulate_sql(query);
         }
         if query.starts_with("RETURN") {
             return Ok("[true]".into());
