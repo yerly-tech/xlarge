@@ -181,7 +181,7 @@ extends_sha256 = "91e0b46503eff99a790bed631ee6a61a55ccf3fbbed14c3e7d1e3c2d9aac4a
 [[module]]
 key = "invoice"
 schema_version = 33
-schema_sha256 = "6f6c4b869595fdd96c0fe4dff203dc60d616701115e0f95fdbd71edfdb180fb2"
+schema_sha256 = "d533370e69d9c5ce44f695ea36f6121432f2673d8db28f216c2e6f707304f5d6"
 extends_sha256 = "4c83e7343596ba5547c1e14f2b505504592c991a05c3d89b1d3d1e3aa83c0322"
 
 [[module]]
@@ -234,8 +234,8 @@ extends_sha256 = "024ff1d31e83de45db421dde4f5dce053156836f553cbc0ed9b6aa5bb0df99
 
 [[module]]
 key = "payment"
-schema_version = 10
-schema_sha256 = "c4424871cec497816a5d9a1f1c3373c638658f8c2c642622940ab8dbdaaf7ba2"
+schema_version = 11
+schema_sha256 = "e64384799d5d0480d94ca8483f503597b3b245a148a73e9a08cb1efdee2eaebc"
 extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb8238f"
 
 [[module]]

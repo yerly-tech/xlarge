@@ -144,7 +144,11 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         let gross = crate::allocation::converted(found.net + found.vat, rate, at)?;
         let vat = crate::allocation::converted(found.vat, rate, at)?;
         let withheld = crate::allocation::converted(found.withheld, rate, at)?;
-        Some((gross - vat, vat, gross - withheld))
+        Some((
+            crate::allocation::minus(gross, vat)?,
+            vat,
+            crate::allocation::minus(gross, withheld)?,
+        ))
     };
     let (open, companies) = company::bound(handle);
     handle

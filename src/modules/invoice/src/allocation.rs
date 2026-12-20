@@ -53,15 +53,31 @@ pub(crate) fn converted(value: Decimal, rate: Option<Decimal>, places: u32) -> R
     minor(product, places)
 }
 
+/// Two sums of whole minor units, or the named refusal when they pass what
+/// an integer holds: never wrapped, never held at the edge.
+pub(crate) fn plus(left: i64, right: i64) -> Result<i64> {
+    left.checked_add(right).ok_or_else(too_large)
+}
+
+pub(crate) fn minus(left: i64, right: i64) -> Result<i64> {
+    left.checked_sub(right).ok_or_else(too_large)
+}
+
 /// R½(B·C/F): B's share of what is owed that C settles, half up, in integers:
-/// floor((2·B·C + F) / (2·F)). Nothing owed hands B back whole.
-pub(crate) fn share(base: i64, settled: i64, owed: i64) -> i64 {
+/// floor((2·B·C + F) / (2·F)). Nothing owed hands B back whole. A share past
+/// what an integer holds is refused by name.
+pub(crate) fn share(base: i64, settled: i64, owed: i64) -> Result<i64> {
     if owed <= 0 {
-        return base;
+        return Ok(base);
     }
     let (base, settled, owed) = (i128::from(base), i128::from(settled), i128::from(owed));
-    let half_up = (2 * base * settled + owed).div_euclid(2 * owed);
-    i64::try_from(half_up).unwrap_or(if half_up > 0 { i64::MAX } else { i64::MIN })
+    let half_up = base
+        .checked_mul(settled)
+        .and_then(|product| product.checked_mul(2))
+        .and_then(|twice| twice.checked_add(owed))
+        .ok_or_else(too_large)?
+        .div_euclid(2 * owed);
+    i64::try_from(half_up).map_err(|_| too_large())
 }
 
 /// One invoice as its settling documents stand, read for a document about
@@ -85,9 +101,22 @@ pub(crate) struct Standing {
 
 impl Standing {
     /// What a document that settles `more` (in the invoice's minor units)
-    /// takes off 120.
-    pub(crate) fn takes(&self, more: i64) -> i64 {
-        share(self.base, self.settled + more, self.owed) - self.taken
+    /// takes off 120. Signed: below nought when what the others took already
+    /// passed this one's share.
+    pub(crate) fn takes(&self, more: i64) -> Result<i64> {
+        minus(
+            share(self.base, plus(self.settled, more)?, self.owed)?,
+            self.taken,
+        )
+    }
+
+    /// Whether a debit note of `gross` (in the invoice's minor units) that
+    /// puts `base` on 120 still leaves what is owed and what 120 holds in
+    /// whole numbers: refused by name before it is written, when not.
+    pub(crate) fn debited(&self, gross: i64, base: i64) -> Result<()> {
+        plus(self.owed, gross)?;
+        plus(self.base, base)?;
+        Ok(())
     }
 
     /// An amount of the invoice's currency at its rate, on its own.
@@ -167,9 +196,12 @@ async fn returned(handle: &Handle, invoice: &Invoice) -> Result<BTreeMap<String,
 /// What a return an older build recorded took off 120: its net, VAT and
 /// withholding each converted, the owed part the gross less the withholding.
 pub(crate) fn legacy_return(back: &Returned, rate: Option<Decimal>, places: u32) -> Result<i64> {
-    Ok(
-        converted(back.net, rate, places)? + converted(back.vat, rate, places)?
-            - converted(back.withheld, rate, places)?,
+    minus(
+        plus(
+            converted(back.net, rate, places)?,
+            converted(back.vat, rate, places)?,
+        )?,
+        converted(back.withheld, rate, places)?,
     )
 }
 
@@ -207,49 +239,55 @@ pub(crate) async fn standing(
     // B and F: the invoice, its cash-rounding plug, its debit notes.
     let mut base = match stored.and_then(|found| found.base_owed) {
         Some(owed) => owed,
-        None => {
-            converted(invoice.net, rate, base_places)? + converted(invoice.vat, rate, base_places)?
-                - converted(invoice.withheld, rate, base_places)?
-        }
+        None => minus(
+            plus(
+                converted(invoice.net, rate, base_places)?,
+                converted(invoice.vat, rate, base_places)?,
+            )?,
+            converted(invoice.withheld, rate, base_places)?,
+        )?,
     };
     if row.kind == "sale" && !row.rounding.is_zero() {
         let plug = converted(row.rounding.abs(), rate, base_places)?;
-        base += if row.rounding.is_sign_positive() {
-            plug
+        base = if row.rounding.is_sign_positive() {
+            plus(base, plug)?
         } else {
-            -plug
+            minus(base, plug)?
         };
     }
     let mut owed = minor(invoice.gross - invoice.withheld, places)?;
     let (mut settled, mut taken) = (0i64, 0i64);
     for note in crate::notes::of_invoice(handle, &row.id, places, &invoice.lines).await? {
         let gross = note.net + note.vat;
-        if note.direction == "debit" {
-            owed += minor(gross, places)?;
-            base += match note.base_gross {
-                Some(stored) => stored,
-                None => {
-                    converted(note.net, rate, base_places)?
-                        + converted(note.vat, rate, base_places)?
-                }
-            };
+        let stored = if note.direction == "debit" {
+            note.base_gross
         } else {
-            settled += minor(gross, places)?;
-            taken += match note.base_settled {
-                Some(stored) => stored,
-                None => {
-                    converted(note.net, rate, base_places)?
-                        + converted(note.vat, rate, base_places)?
-                }
-            };
+            note.base_settled
+        };
+        let lira = match stored {
+            Some(stored) => stored,
+            None => plus(
+                converted(note.net, rate, base_places)?,
+                converted(note.vat, rate, base_places)?,
+            )?,
+        };
+        if note.direction == "debit" {
+            owed = plus(owed, minor(gross, places)?)?;
+            base = plus(base, lira)?;
+        } else {
+            settled = plus(settled, minor(gross, places)?)?;
+            taken = plus(taken, lira)?;
         }
     }
     for payment in payments {
-        settled += minor(payment.amount, places)?;
-        taken += match payment.base_settled {
-            Some(stored) => stored,
-            None => converted(payment.amount, rate, base_places)?,
-        };
+        settled = plus(settled, minor(payment.amount, places)?)?;
+        taken = plus(
+            taken,
+            match payment.base_settled {
+                Some(stored) => stored,
+                None => converted(payment.amount, rate, base_places)?,
+            },
+        )?;
     }
     let backs = returned(handle, invoice).await?;
     for back in returns {
@@ -260,11 +298,14 @@ pub(crate) async fn standing(
             // A return with no line yet settles nothing.
             continue;
         };
-        settled += minor(sum.net + sum.vat - sum.withheld, places)?;
-        taken += match back.base_settled {
-            Some(stored) => stored,
-            None => legacy_return(sum, rate, base_places)?,
-        };
+        settled = plus(settled, minor(sum.net + sum.vat - sum.withheld, places)?)?;
+        taken = plus(
+            taken,
+            match back.base_settled {
+                Some(stored) => stored,
+                None => legacy_return(sum, rate, base_places)?,
+            },
+        )?;
     }
     Ok(Standing {
         version: row.version,
@@ -282,16 +323,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn half_a_kurus_rounds_up_and_the_last_part_takes_the_rest() {
+    fn half_a_kurus_rounds_up_and_the_last_part_takes_the_rest() -> Result<()> {
         // 10.00 dollars at 41.50: B = 41500 kurus, F = 1000 cents.
-        assert_eq!(share(41500, 333, 1000), 13820);
-        assert_eq!(share(41500, 1000, 1000) - 13820, 27680);
+        assert_eq!(share(41500, 333, 1000)?, 13820);
+        assert_eq!(share(41500, 1000, 1000)? - 13820, 27680);
         // 0.04 dollars at 0.5: B = 2, paid a cent at a time.
-        let taken: Vec<i64> = (1..=4)
-            .map(|c| share(2, c, 4) - share(2, c - 1, 4))
-            .collect();
+        let mut taken = Vec::new();
+        for c in 1..=4 {
+            taken.push(share(2, c, 4)? - share(2, c - 1, 4)?);
+        }
         assert_eq!(taken, vec![1, 0, 1, 0]);
-        assert_eq!(share(7, 0, 0), 7);
+        assert_eq!(share(7, 0, 0)?, 7);
+        Ok(())
+    }
+
+    #[test]
+    fn a_share_or_a_sum_past_an_integer_is_refused_by_name() {
+        let refused = |found: Result<i64>| found.map_err(|err| err.code);
+        assert_eq!(
+            refused(share(i64::MAX, i64::MAX, 1)),
+            Err("invoice.amount_too_large".to_string())
+        );
+        assert_eq!(
+            refused(plus(i64::MAX, 1)),
+            Err("invoice.amount_too_large".to_string())
+        );
+        assert_eq!(
+            refused(minus(i64::MIN, 1)),
+            Err("invoice.amount_too_large".to_string())
+        );
     }
 
     #[test]

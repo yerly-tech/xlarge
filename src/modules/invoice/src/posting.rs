@@ -147,7 +147,7 @@ async fn invoice_stored(
         (Some(net), Some(vat), Some(owed)) => Some((
             amount(net, places),
             amount(vat, places),
-            amount(net + vat - owed, places),
+            amount(net, places) + amount(vat, places) - amount(owed, places),
         )),
         _ => None,
     })
@@ -165,10 +165,10 @@ async fn return_stored(
     Ok(
         match (found.base_settled, found.base_vat, found.base_withheld) {
             (Some(settled), Some(vat), Some(withheld)) => Some((
-                amount(settled + withheld - vat, places),
+                amount(settled, places) + amount(withheld, places) - amount(vat, places),
                 amount(vat, places),
                 amount(withheld, places),
-                amount(settled + withheld, places),
+                amount(settled, places) + amount(withheld, places),
             )),
             _ => None,
         },
@@ -192,7 +192,7 @@ async fn note_stored(
     };
     Ok(match (gross, found.base_vat) {
         (Some(gross), Some(vat)) => Some((
-            amount(gross - vat, places),
+            amount(gross, places) - amount(vat, places),
             amount(vat, places),
             amount(gross, places),
         )),
@@ -464,7 +464,14 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             }
         };
         let difference = cash - invoice_base;
-        if difference.is_zero() {
+        // In another currency the difference is reported even at nought: a
+        // part refund can leave it there, and the run then reverses the one
+        // it posted before instead of leaving a kurus of gain standing alone.
+        if difference.is_zero()
+            && payment
+                .currency
+                .eq_ignore_ascii_case(&payment.base_currency)
+        {
             continue;
         }
         let gain = difference > Decimal::ZERO;

@@ -1,3 +1,8 @@
+-- invoice, schema version 33: an issued invoice, a payment, a customer return
+-- and a price note store what they come to in the workspace's own currency,
+-- in whole minor units, when each is recorded; the posting run reads them.
+-- Versions 1 to 32 stay.
+--
 -- invoice, schema version 32: an invoice created already issued or already
 -- cancelled carries what issuing a draft asks for. Versions 1 to 31 stay.
 --

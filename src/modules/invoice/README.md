@@ -128,7 +128,16 @@ name it (spec 020).
   works it out again. The posting run only reads these, so a later document
   or a rate typed later moves nothing posted. Rows an older build recorded
   have none and are posted as before; a part refund clears a payment's, and
-  it is posted as before too.
+  it is posted as before too. The version is moved, and the stale refusal
+  thrown, ahead of the row it guards, and an invoice's version is read before
+  a return's lines, so two lines added to one return at once cannot share a
+  reading. A share can come out below nought (payments an older build
+  recorded took a kuruş each that the invoice put there as less); it is
+  stored signed, and the ledger posts it as a correction on the other sides.
+  A payment in another currency always reports its exchange difference, at
+  nought too, so a part refund that leaves none reverses the one posted. Sums
+  of minor units are checked: one past what an integer holds, a debit note
+  included, is refused with `invoice.amount_too_large` before it is written.
 - **Price credit notes** (`invoice_note`, `invoice_note_line`, spec 178): a
   discount or a price difference against an issued sale, linked to that
   invoice. Each line is a net amount plus VAT at the original line's rate.

@@ -24,6 +24,8 @@ use xlarge_platform::money::Rounding;
 use xlarge_platform::page::{Listing, Page};
 use xlarge_platform::{ids, series};
 
+pub use crate::meet::meet_for_test;
+
 use crate::invoices::tidy;
 use crate::model::{
     AgingRow, Credit, Invoiced, InvoicedMonth, Line, NewPayment, NewReturn, NewReturnLine, Payment,
@@ -285,9 +287,15 @@ pub(crate) struct PaymentWrite {
 /// left open: the database's `invoice_payment_within_what_is_open` refuses it
 /// then. The version moves only from the one the payment's share of the
 /// receivable was worked out at (`seen`): a document recorded in between
-/// refuses this one as stale, so two never take the same kurus.
+/// refuses this one as stale, so two never take the same kurus. The version
+/// is moved ahead of the row, so a payment worked out against an invoice
+/// that moved is refused as stale, and worked out again, before the cap is
+/// asked of what it read.
 pub(crate) const PAYMENT_RECORDED: &str =
-    "CREATE type::record('invoice_payment', $invoice_payment.id) SET
+    "LET $moved = (UPDATE type::record('invoice', $invoice_payment.invoice) SET version = version + 1
+         WHERE version = $invoice_payment.seen RETURN VALUE id);
+     IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };
+     CREATE type::record('invoice_payment', $invoice_payment.id) SET
          invoice = type::record('invoice', $invoice_payment.invoice),
          paid_on = $invoice_payment.paid_on,
          amount = type::decimal($invoice_payment.amount), method = $invoice_payment.method,
@@ -296,10 +304,7 @@ pub(crate) const PAYMENT_RECORDED: &str =
          base_cash = $invoice_payment.base_cash,
          cash_rate = IF ($invoice_payment.cash_rate ?? NONE) = NONE THEN NONE
              ELSE type::decimal($invoice_payment.cash_rate) END,
-         created_by = type::record('app_user', $invoice_payment.by);
-     LET $moved = (UPDATE type::record('invoice', $invoice_payment.invoice) SET version = version + 1
-         WHERE version = $invoice_payment.seen RETURN VALUE id);
-     IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };";
+         created_by = type::record('app_user', $invoice_payment.by);";
 
 pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<PaymentWrite> {
     let handle = ctx.handle();
@@ -341,7 +346,7 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
     // at all is refused by name: the invoice's rate in its place would hide
     // the difference.
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
-    let settled = standing.takes(crate::allocation::minor(input.amount, places)?);
+    let settled = standing.takes(crate::allocation::minor(input.amount, places)?)?;
     let cash_rate = if invoice
         .row
         .currency
@@ -368,7 +373,7 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
         )?,
         _ => 0,
     };
-    let cash = settled + difference;
+    let cash = crate::allocation::plus(settled, difference)?;
     let id = ids::new_id();
     Ok(PaymentWrite {
         values: serde_json::json!({
@@ -653,7 +658,14 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
 /// was invoiced, less what came back already.
 pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLine> {
     let handle = ctx.handle();
+    // The invoice, and so its version, is read before the return's lines: a
+    // line another caller adds to this return meanwhile moves that version,
+    // and this one is refused as stale, never working out what the return
+    // takes off 120 from lines that leave that one out.
+    let head = return_row(handle, &input.id).await?;
+    let invoice = crate::invoices::get(handle, &head.invoice).await?;
     let found = get_return(handle, &input.id).await?;
+    let turn = crate::meet::read(&found.row.id).await;
     if !found.row.live {
         return Err(AppError::new("invoice.already_voided").on_field("id"));
     }
@@ -681,7 +693,6 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
     // currency, worked out again with the line: its share of what the invoice
     // put on 120, its VAT and withholding converted on its own (the
     // receivables spec, section 3).
-    let invoice = crate::invoices::get(handle, &found.row.invoice).await?;
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     let source = invoice
         .lines
@@ -698,11 +709,14 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .sum::<Decimal>()
         + line_withheld;
     let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
-    let base_settled = standing.takes(crate::allocation::minor(net + vat - withheld, places)?);
+    let base_settled = standing.takes(crate::allocation::minor(net + vat - withheld, places)?)?;
     let (open, companies) = company::bound(handle);
-    handle
+    let written = handle
         .guarded(format!(
-            "LET $line = (SELECT VALUE id FROM invoice_line
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+             LET $line = (SELECT VALUE id FROM invoice_line
                           WHERE invoice = type::record('invoice', $invoice)
                             AND position = $position)[0];
              CREATE invoice_return_line SET document = type::record('invoice_return', $id),
@@ -710,10 +724,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
                  qty = type::decimal($qty);
              UPDATE type::record('invoice_return', $id) SET base_settled = $base_settled,
                  base_vat = $base_vat, base_withheld = $base_withheld
-                 WHERE {THROUGH_INVOICE};
-             LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
+                 WHERE {THROUGH_INVOICE};",
         ))
         .bind("seen", standing.version)
         .bind("base_settled", base_settled)
@@ -726,7 +737,9 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .bind("position", input.position)
         .bind("qty", input.qty.normalize().to_string())
         .run()
-        .await?;
+        .await;
+    crate::meet::wrote(turn);
+    written?;
     get_return(handle, &found.row.id)
         .await?
         .lines

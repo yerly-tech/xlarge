@@ -573,10 +573,14 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let base_vat = standing.convert(adding_vat)?;
     let (base_settled, base_gross) = if debit {
-        (None, Some(standing.convert(adding)?))
+        // What is owed and what 120 holds stay whole numbers with the note,
+        // or it is refused by name before it is written.
+        let gross = standing.convert(adding)?;
+        standing.debited(crate::allocation::minor(adding, places)?, gross)?;
+        (None, Some(gross))
     } else {
         let settles = crate::allocation::minor(adding, places)?;
-        (Some(standing.takes(settles)), None)
+        (Some(standing.takes(settles)?), None)
     };
     // The cap is the rounded total: the lines' gross plus the cash-rounding
     // plug. A goods return does not shrink it, what was already paid does
@@ -667,28 +671,19 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         .collect();
     // The invoice's version moves only from the one what the note settles was
     // worked out at ($seen): a payment or a note recorded in between refuses
-    // this one as stale.
+    // this one as stale. It moves first, so that refusal comes before the
+    // number is taken and before any cap is asked of what was read.
+    let moved = format!(
+        "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};"
+    );
     let written = if debit && origin.is_some() {
-        handle.guarded(format!(
-            "{take} {DEBIT_WITH_ORIGIN} {NOTE_LINES}
-             LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};"
-        ))
+        handle.guarded(format!("{moved} {take} {DEBIT_WITH_ORIGIN} {NOTE_LINES}"))
     } else if debit {
-        handle.guarded(format!(
-            "{take} {DEBIT_HEAD} {NOTE_LINES}
-             LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};"
-        ))
+        handle.guarded(format!("{moved} {take} {DEBIT_HEAD} {NOTE_LINES}"))
     } else {
-        handle.guarded(format!(
-            "{take} {CREDIT_HEAD} {NOTE_LINES}
-             LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};"
-        ))
+        handle.guarded(format!("{moved} {take} {CREDIT_HEAD} {NOTE_LINES}"))
     };
     let (open, companies) = company::bound(handle);
     written
