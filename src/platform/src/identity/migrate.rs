@@ -218,6 +218,30 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     Ok(applied)
 }
 
+/// A takeout's rows go back under `OPTION IMPORT`, which skips the field
+/// checks. Every account is written again here, as this build's rules see it,
+/// before the workspace opens: one they refuse stops the restore. The write is
+/// cancelled even when it passes, so each account keeps its own `updated_at`.
+pub async fn check_restored_users(handle: &Handle) -> Result<()> {
+    let mut response = handle
+        .conn()
+        .query("BEGIN; UPDATE app_user RETURN NONE; CANCEL;")
+        .await
+        .map_err(AppError::from)?;
+    // A statement that passed is reported as cancelled by the CANCEL; only
+    // another error is a refusal.
+    let refused: std::collections::HashMap<usize, surrealdb::Error> = response
+        .take_errors()
+        .into_iter()
+        .filter(|(_, err)| err.query_details() != Some(&surrealdb::types::QueryError::Cancelled))
+        .collect();
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::db::first_real_error(refused))
+    }
+}
+
 /// Invite someone. Safe to run twice: an e-mail already here is returned as it
 /// is, so seeding a tenant's first owner is not a one-shot command.
 pub async fn create_user(handle: &Handle, input: NewUser) -> Result<User> {
