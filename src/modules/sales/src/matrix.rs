@@ -43,18 +43,24 @@ pub struct ApplyMatrix {
 /// The two axes of a product. One attribute, or three, is not a grid.
 pub async fn order_matrix(ctx: &Ctx, ask: MatrixAsk) -> Result<MatrixGrid> {
     let handle = ctx.handle();
-    let product = products::by_sku(handle, ask.product.trim())
-        .await?
-        .ok_or_else(|| AppError::not_found("sales.no_such_product").on_field("product"))?;
+    let code = ask.product.trim();
+    let product = products::by_sku(handle, code).await?.ok_or_else(|| {
+        AppError::not_found("sales.no_such_product")
+            .with("product", code)
+            .on_field("product")
+    })?;
     products::matrix_of(handle, &product).await
 }
 
 /// Each filled cell becomes a line. An empty grid adds nothing.
 pub async fn apply_matrix(ctx: &Ctx, input: ApplyMatrix) -> Result<Order> {
     let handle = ctx.handle();
-    let product = products::by_sku(handle, input.product.trim())
-        .await?
-        .ok_or_else(|| AppError::not_found("sales.no_such_product").on_field("product"))?;
+    let code = input.product.trim();
+    let product = products::by_sku(handle, code).await?.ok_or_else(|| {
+        AppError::not_found("sales.no_such_product")
+            .with("product", code)
+            .on_field("product")
+    })?;
     // The grid is checked before any line is written, so a product with one
     // attribute adds nothing.
     products::matrix_of(handle, &product).await?;

@@ -1,3 +1,4 @@
+-- trainings, schema version 11: discard codes marked as spent before version 9.
 -- trainings, schema version 10 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 9 stay.
 --
@@ -614,3 +615,6 @@ DEFINE FIELD OVERWRITE issued_at ON course_certificate TYPE datetime DEFAULT tim
 DEFINE EVENT OVERWRITE course_certificate_is_kept ON TABLE course_certificate
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"trainings.kept"}' };
+
+-- recompute
+DELETE course_learner_code WHERE used_at != NONE;

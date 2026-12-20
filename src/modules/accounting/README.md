@@ -126,7 +126,8 @@ the ledger's card on the management overview.
   one budget line at the same moment collide on the line's key row, so the
   one run again reads the other's write. Only the VUK row of a pair is
   checked; the TFRS/IFRS mirror is the same money. Budgets and their lines
-  are kept, never deleted; a budget put away stops watching.
+  are kept, never deleted; a budget put away stops watching. The budgets
+  screen lists the lines by budget name, then account code and cost centre.
 
 ## The rules the database keeps
 

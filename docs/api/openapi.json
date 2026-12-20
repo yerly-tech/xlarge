@@ -8117,7 +8117,7 @@
     {
       "name": "mail.decide_waiting",
       "module": "mail",
-      "summary": "Say of an incoming letter that waits for the owner's word: land it at the next read, or leave it unlanded",
+      "summary": "Approve a waiting letter for the next read or leave it, even after approval, while it is still waiting.",
       "permission": "tenant.admin",
       "kind": "write",
       "confirm": true
@@ -8317,7 +8317,7 @@
     {
       "name": "mail.waiting",
       "module": "mail",
-      "summary": "The incoming letters not landed yet, oldest first, and the ones that wait for the owner's word",
+      "summary": "List waiting letters oldest first. An approved letter waits for the next read that reaches it.",
       "permission": "tenant.admin",
       "kind": "read",
       "confirm": false

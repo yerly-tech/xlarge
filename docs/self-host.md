@@ -217,8 +217,10 @@ docker compose -f deploy/docker-compose.yml exec server xlarge-server admin user
 docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audit --tenant acme_restored
 ```
 
-The people are there and the chain is whole: that is the check. A takeout made
-by an older build is brought up to this one as it is restored.
+A takeout made by an older build is brought up to this one as it is restored.
+
+Both `admin audit` and `restore-check` print the entry count and the chain's
+head (the newest entry's number and hash), or `no head` for an empty chain.
 
 The same check in one command, which takes the newest takeout of a workspace
 from a folder (named `<key>-<YYYY-MM-DD>.xlarge`, as the export above names
@@ -234,6 +236,28 @@ Without `--tenant` it takes one of the newest night's takeouts, whoever's, a
 different workspace's each day in the order of their keys: for a server with
 many workspaces and none of them the one to check. `--file <path>` tries one
 takeout, whatever it is called.
+
+### Comparing a saved audit head
+
+If someone disables the append-only protection and cuts entries off the end,
+the remaining chain can still pass verification. Save the workspace name,
+head number and hash from `admin audit` outside the database.
+
+On the next check, compare the hash at the saved number, even if the chain
+has grown. The audit screen omits hashes. In the workspace's SurrealDB
+database (`t_acme` for `acme`), run this read-only query, replacing `2` with
+the saved number.
+
+```sql
+SELECT VALUE hash FROM audit WHERE seq = 2;
+```
+
+Expect one value equal to the saved hash. Investigate an empty result or a
+different hash, even if the current head has a higher number.
+
+To check a backup, use the retained import above (`t_acme_restored`) and a
+head saved from the original workspace before the backup. Import adds a new
+entry. `restore-check` deletes its temporary copy before you can query it.
 
 ## 6. Upgrading
 
