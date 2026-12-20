@@ -145,7 +145,18 @@ pub async fn profitability_in(
 
     let mut by_product: BTreeMap<String, Sum> = BTreeMap::new();
     let mut by_customer: BTreeMap<String, Sum> = BTreeMap::new();
-    for line in xlarge_module_invoice::published::sold(handle, &from, &to).await? {
+    let sold = xlarge_module_invoice::published::sold_with_bookings(
+        handle,
+        &from,
+        &to,
+        |document| async move {
+            Ok(crate::posting::standing(handle, &document)
+                .await?
+                .map(|entry| entry.gross))
+        },
+    )
+    .await?;
+    for line in sold {
         let key = line.product.clone().unwrap_or_default();
         let product = by_product.entry(key).or_default();
         if product.name.is_empty() {

@@ -13,10 +13,23 @@ pub(super) fn loss(document: &ToPost) -> Decimal {
 }
 
 impl Posted {
+    /// A payment can debit the partner if previous rounded payments already
+    /// credited more than the invoice. The journal stores positive amounts.
+    pub(crate) fn booked_amount(&self, document: &str) -> Decimal {
+        if document.starts_with("payment:") && self.debits_partner {
+            -self.gross
+        } else {
+            self.gross
+        }
+    }
+
     /// Whether the entry still says what the document comes to. A loss is a
     /// debit of its own beside the gross. An entry written before the profile
     /// had a line for it stands as it was written, so it is right without.
     pub(crate) fn says(&self, document: &ToPost) -> bool {
+        if document.document.starts_with("payment:") {
+            return self.booked_amount(&document.document) == document.net;
+        }
         self.gross == document.gross || self.gross == document.gross + loss(document)
     }
 }
@@ -28,7 +41,9 @@ pub(crate) async fn standing(handle: &Handle, document: &str) -> Result<Option<P
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, math::sum(lines.debit) AS gross FROM journal_entry
+            "SELECT record::id(id) AS id, math::sum(lines.debit) AS gross,
+                    count(lines[WHERE partner != NONE AND debit > 0dec]) > 0 AS debits_partner
+             FROM journal_entry
              WHERE document = $document AND source = 'posting'
                AND (ledger ?? 'VUK') = 'VUK'{READ_AND}
                AND {{ LET $entry = $this.id;

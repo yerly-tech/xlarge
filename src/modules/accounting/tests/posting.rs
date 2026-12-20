@@ -453,20 +453,8 @@ async fn paid_usd_receivable(price: &str, vat: &str, payments: &[&str]) -> Resul
     .await?;
     let mut documents = vec![format!("invoice:{}", invoice.row.id)];
     for amount in payments {
-        let paid = collections::record_payment(
-            &world.ctx,
-            NewPayment {
-                id: invoice.row.id.clone(),
-                paid_on: "2026-09-30".into(),
-                amount: d(amount),
-                method: "transfer".into(),
-                reference: None,
-            },
-        )
-        .await?;
-        documents.push(format!("payment:{}", paid.id));
-        let ran = posting::run(&world.ctx).await?;
-        assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+        let id = pay_and_post(&world, &invoice, amount).await?;
+        documents.push(format!("payment:{id}"));
     }
     let again = posting::run(&world.ctx).await?;
     assert_eq!((again.posted, again.reversed), (0, 0));
@@ -505,6 +493,220 @@ async fn paid_usd_invoice_in_two_parts_clears_the_base_receivable() -> Result<()
         d("0.00")
     );
     Ok(())
+}
+
+async fn pay_and_post(world: &World, invoice: &Invoice, amount: &str) -> Result<String> {
+    let paid = collections::record_payment(
+        &world.ctx,
+        NewPayment {
+            id: invoice.row.id.clone(),
+            paid_on: "2026-09-30".into(),
+            amount: d(amount),
+            method: "transfer".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    let ran = posting::run(&world.ctx).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    Ok(paid.id)
+}
+
+async fn assert_profit(world: &World, expected: Decimal) -> Result<()> {
+    let period =
+        xlarge_platform::clock::Period::asked("this_month", None, None, world.ctx.today().date)?;
+    let earned = xlarge_module_accounting::profit::profitability(&world.ctx, period).await?;
+    assert_eq!(earned.revenue, expected);
+    for rows in [&earned.by_product, &earned.by_customer] {
+        assert_eq!(
+            rows.iter().map(|row| row.revenue).sum::<Decimal>(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+async fn closing_adjustment(credit: bool) -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(
+        &world,
+        &world.customer,
+        Some("USD"),
+        ("10", "1", "KDV0"),
+        Some("41.5"),
+    )
+    .await?;
+    let paid = pay_and_post(&world, &invoice, "3.33").await?;
+    let document = if credit {
+        let note = notes::credit_note(
+            &world.ctx,
+            notes::NewNote {
+                invoice: invoice.row.id.clone(),
+                lines: vec![notes::NewNoteLine {
+                    position: 1,
+                    net: d("6.67"),
+                }],
+                note: None,
+                day: None,
+                credit_note: None,
+                id: None,
+            },
+        )
+        .await?;
+        format!("note:{}", note.id)
+    } else {
+        let back = collections::start_return(
+            &world.ctx,
+            NewReturn {
+                id: invoice.row.id.clone(),
+                document_kind: "return_form".into(),
+                document_number: None,
+                document_on: "2026-09-30".into(),
+                note: None,
+            },
+        )
+        .await?;
+        collections::add_return_line(
+            &world.ctx,
+            NewReturnLine {
+                id: back.row.id.clone(),
+                position: 1,
+                qty: d("6.67"),
+            },
+        )
+        .await?;
+        format!("return:{}", back.row.id)
+    };
+    assert_eq!(
+        invoices::get(&world.handle, &invoice.row.id).await?.open,
+        d("0")
+    );
+    let ran = posting::run(&world.ctx).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0));
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{paid}")).await?[1].2,
+        d("138.20")
+    );
+    assert!(posted(&world.handle, &document).await?.contains(&(
+        "120".into(),
+        d("0"),
+        d("276.80"),
+        Some(world.customer.clone())
+    )));
+    assert_profit(&world, d("138.20")).await?;
+    let again = posting::run(&world.ctx).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn settlement_return_after_payment() -> Result<()> {
+    closing_adjustment(false).await
+}
+
+#[tokio::test]
+async fn settlement_credit_after_payment() -> Result<()> {
+    closing_adjustment(true).await
+}
+
+#[tokio::test]
+async fn settlement_negative_remainder_debits_the_customer() -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(
+        &world,
+        &world.customer,
+        Some("USD"),
+        ("1", "0.04", "KDV0"),
+        Some("0.5"),
+    )
+    .await?;
+    for _ in 0..3 {
+        pay_and_post(&world, &invoice, "0.01").await?;
+    }
+    let last = pay_and_post(&world, &invoice, "0.01").await?;
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{last}")).await?,
+        vec![
+            ("102".into(), d("0"), d("0.01"), None),
+            (
+                "120".into(),
+                d("0.01"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+        ]
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{last}")).await?[0].1,
+        d("0.02")
+    );
+    let again = posting::run(&world.ctx).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn settlement_void_reverses_the_rounding_gain() -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(
+        &world,
+        &world.customer,
+        Some("USD"),
+        ("1", "10", "KDV0"),
+        Some("41.5"),
+    )
+    .await?;
+    pay_and_post(&world, &invoice, "3.33").await?;
+    let last = pay_and_post(&world, &invoice, "6.67").await?;
+    let fx = format!("fx:{last}");
+    assert_eq!(posted(&world.handle, &fx).await?[1].2, d("0.01"));
+    let payment = collections::payment(&world.handle, &last).await?;
+    collections::void_payment(
+        &world.ctx,
+        Voiding {
+            id: last.clone(),
+            version: payment.version,
+            void_reason: Some("bounced".into()),
+        },
+    )
+    .await?;
+    let ran = posting::run(&world.ctx).await?;
+    assert_eq!((ran.posted, ran.reversed), (0, 2));
+    assert!(posted(&world.handle, &fx).await?.is_empty());
+    assert!(
+        posted(&world.handle, &format!("payment:{last}"))
+            .await?
+            .is_empty()
+    );
+    let again = posting::run(&world.ctx).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn settlement_profit_keeps_the_legacy_sale_net() -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(
+        &world,
+        &world.customer,
+        Some("USD"),
+        ("1", "8.33", "KDV20"),
+        Some("41.5"),
+    )
+    .await?;
+    let document = format!("invoice:{}", invoice.row.id);
+    world.handle.conn().query(
+        "CREATE journal_entry SET number = 'LEGACY', day = '2026-09-30', period = '2026-09',
+         description = 'Before gross conversion', source = 'posting', document = $document,
+         lines = [
+            {account: (SELECT VALUE id FROM account WHERE code = '120')[0], partner: type::record('partner', $partner), debit: 415.01dec, credit: 0dec},
+            {account: (SELECT VALUE id FROM account WHERE code = '600')[0], debit: 0dec, credit: 345.70dec},
+            {account: (SELECT VALUE id FROM account WHERE code = '391')[0], debit: 0dec, credit: 69.31dec}
+         ], created_by = 'owner@example.com'"
+    ).bind(("document", document)).bind(("partner", world.customer.clone())).await?.check()?;
+    let ran = posting::run(&world.ctx).await?;
+    assert_eq!((ran.posted, ran.reversed), (0, 0));
+    assert_profit(&world, d("345.70")).await
 }
 
 /// A dollar invoice paid on a day whose rate is not the invoice's posts the

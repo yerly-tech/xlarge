@@ -45,7 +45,7 @@ pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<ToPost>> {
         |document| async move {
             Ok(standing(ctx.handle(), &document)
                 .await?
-                .map(|entry| entry.gross))
+                .map(|entry| entry.booked_amount(&document)))
         },
     )
     .await?;
@@ -138,6 +138,10 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
                 .await?
                 .into_iter()
                 .collect::<HashMap<_, _>>();
+        // A negative settlement returns the excess credit to the partner.
+        // Keep the configured accounts and reverse both sides of the payment.
+        let reverse_payment =
+            document.document.starts_with("payment:") && document.net < Decimal::ZERO;
         for line in &profile.lines {
             let amount = match line.amount.as_str() {
                 "net" => document.net,
@@ -178,12 +182,12 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
                 Some(account) if !account.archived => lines.push(DraftLine {
                     account: account.id.clone(),
                     partner: line.partner.then(|| document.partner.clone()),
-                    debit: if line.side == "debit" {
+                    debit: if (line.side == "debit") != reverse_payment {
                         amount
                     } else {
                         Decimal::ZERO
                     },
-                    credit: if line.side == "credit" {
+                    credit: if (line.side == "credit") != reverse_payment {
                         amount
                     } else {
                         Decimal::ZERO

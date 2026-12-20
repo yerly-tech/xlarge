@@ -43,6 +43,7 @@ pub struct ToPost {
     pub undone_on: Option<String>,
     /// In the workspace's currency, rounded to its places; gross is net and
     /// VAT added, so an entry built from them balances.
+    /// For payments, net is signed and gross is its magnitude.
     pub net: Decimal,
     pub vat: Decimal,
     /// A part inside the net, where a document has one (spec 130: a
@@ -123,9 +124,21 @@ struct Of {
     company: String,
 }
 
-/// Keep the VAT at its own rate and put the rounding on revenue. A standing
-/// entry can still carry the old sum of separately converted net and VAT.
-/// Only accept that exact sum so a changed return still gets reposted.
+/// Only converted documents need a lookup for historical rounding.
+async fn foreign_booking<F: Future<Output = Result<Option<Decimal>>>>(
+    document: &str,
+    rate: Option<Decimal>,
+    booked: &impl Fn(String) -> F,
+) -> Result<Option<Decimal>> {
+    if rate.is_some() {
+        booked(document.to_owned()).await
+    } else {
+        Ok(None)
+    }
+}
+
+/// A standing invoice can still carry the old sum of separately converted
+/// net and VAT. A supplier return can also have a separate loss in its debit.
 async fn base_totals<F: Future<Output = Result<Option<Decimal>>>>(
     document: &str,
     net: Decimal,
@@ -136,8 +149,7 @@ async fn base_totals<F: Future<Output = Result<Option<Decimal>>>>(
 ) -> Result<(Decimal, Decimal)> {
     let gross = in_base(net + vat, rate, places);
     let vat = in_base(vat, rate, places);
-    if rate.is_some()
-        && let Some(previous) = booked(document.to_owned()).await?
+    if let Some(previous) = foreign_booking(document, rate, booked).await?
         && previous == in_base(net, rate, places) + vat
     {
         return Ok((previous, vat));
@@ -148,6 +160,7 @@ async fn base_totals<F: Future<Output = Result<Option<Decimal>>>>(
 struct Receivable {
     remaining: Decimal,
     base: Decimal,
+    closing_adjustment: Option<usize>,
 }
 
 /// Every document the ledger posts, in the workspace's currency; days that
@@ -260,12 +273,13 @@ pub async fn to_post_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
         // lines' own amounts (spec 178). A counter sale was skipped above:
         // the till already posted the money.
         let rounding = in_base(row.rounding, row.rate, places);
-        if row.rate.is_some() && !invoice.paid.is_zero() {
+        if row.rate.is_some() && row.kind != "return" {
             receivables.insert(
                 id.clone(),
                 Receivable {
                     remaining: invoice.open + invoice.paid - invoice.credit,
                     base: gross - withheld + rounding,
+                    closing_adjustment: None,
                 },
             );
         }
@@ -322,20 +336,28 @@ pub async fn to_post_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
         let back = crate::collections::get_return(handle, &of.id).await?;
         let places = places_of(&of.base_currency).await?;
         let document = format!("return:{}", of.id);
-        let (gross, vat) =
-            base_totals(&document, back.net, back.vat, of.rate, places, &booked).await?;
+        let previous = foreign_booking(&document, of.rate, &booked).await?;
+        let vat = in_base(back.vat, of.rate, places);
+        let mut gross = in_base(back.gross, of.rate, places);
+        // A return can grow by another line. Keep an unchanged entry,
+        // including one that took a closing cent or used the old net rule.
+        if let Some(amount) = previous
+            && (back.lines.len() == 1 || amount == in_base(back.net, of.rate, places) + vat)
+        {
+            gross = amount;
+        }
         let net = gross - vat;
         // What came back withholds its part of the returned line's
         // withholding, as the book counts it.
-        let mut held = Decimal::ZERO;
-        for line in &back.lines {
-            held += line.withheld;
-        }
+        let held = back.lines.iter().map(|line| line.withheld).sum();
         let withheld = in_base(held, of.rate, places);
         if back.row.live
             && let Some(owed) = receivables.get_mut(&back.row.invoice)
         {
             owed.base -= gross - withheld;
+            if previous != Some(gross) && gross > withheld {
+                owed.closing_adjustment = Some(adjustments.len());
+            }
         }
         adjustments.push(ToPost {
             document,
@@ -378,15 +400,19 @@ pub async fn to_post_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
         };
         let places = places_of(&note.base_currency).await?;
         let document = format!("note:{id}");
-        let (gross, vat) =
-            base_totals(&document, note.net, note.vat, note.rate, places, &booked).await?;
+        let previous = foreign_booking(&document, note.rate, &booked).await?;
+        let gross = previous.unwrap_or_else(|| in_base(note.gross, note.rate, places));
+        let vat = in_base(note.vat, note.rate, places);
         let net = gross - vat;
         if let Some(owed) = receivables.get_mut(&note.invoice) {
-            owed.base += if note.direction == "debit" {
-                gross
+            if note.direction == "debit" {
+                owed.base += gross;
             } else {
-                -gross
-            };
+                owed.base -= gross;
+                if previous.is_none() {
+                    owed.closing_adjustment = Some(adjustments.len());
+                }
+            }
         }
         let abroad = note.profile == "export";
         let profile = match (note.direction.as_str(), abroad) {
@@ -459,6 +485,16 @@ pub async fn to_post_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
         }
         payments.push((payment, document, invoice_base, places));
     }
+    // If the payments were already booked, a new return or credit can
+    // close the invoice instead. Only its net and receivable absorb the gap.
+    for owed in receivables.values() {
+        if owed.remaining.is_zero()
+            && let Some(index) = owed.closing_adjustment
+        {
+            adjustments[index].gross += owed.base;
+            adjustments[index].net += owed.base;
+        }
+    }
     payments.sort_by(|(a, ..), (b, ..)| (&a.paid_on, &a.id).cmp(&(&b.paid_on, &b.id)));
     for (payment, document, invoice_base, places) in payments {
         let reference = payment
@@ -481,7 +517,7 @@ pub async fn to_post_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
             net: invoice_base,
             vat: Decimal::ZERO,
             other: Decimal::ZERO,
-            gross: invoice_base,
+            gross: invoice_base.abs(),
             withheld: Decimal::ZERO,
             account: None,
             contra: None,
@@ -509,7 +545,9 @@ pub async fn to_post_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
         };
         let cash = in_base(payment.amount, paid_rate, places);
         let difference = cash - invoice_base;
-        if difference.is_zero() {
+        // A void must also retire an earlier rounding gain or loss, even
+        // when converting the voided amount on its own gives no difference.
+        if difference.is_zero() && payment.voided_at.is_none() {
             continue;
         }
         let gain = difference > Decimal::ZERO;
@@ -563,9 +601,11 @@ fn in_base_lines(
     vat: Decimal,
     rate: Option<Decimal>,
     places: u32,
+    booked: Option<Decimal>,
 ) -> Vec<Decimal> {
-    let whole = in_base(nets.iter().copied().sum::<Decimal>() + vat, rate, places)
-        - in_base(vat, rate, places);
+    let gross = booked
+        .unwrap_or_else(|| in_base(nets.iter().copied().sum::<Decimal>() + vat, rate, places));
+    let whole = gross - in_base(vat, rate, places);
     let mut out: Vec<Decimal> = nets.iter().map(|net| in_base(*net, rate, places)).collect();
     let gap = whole - out.iter().copied().sum::<Decimal>();
     if let Some(largest) = (0..out.len()).max_by_key(|at| out[*at].abs()) {
@@ -579,6 +619,17 @@ fn in_base_lines(
 /// customer's return standing — each document's lines adding up to what the
 /// ledger posts for it, so a profit by product or customer meets the books.
 pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
+    sold_with_bookings(handle, from, to, |_| async { Ok(None) }).await
+}
+
+/// Allocate the standing gross less converted VAT, including legacy amounts
+/// and closing adjustments, across the same lines as the original sale.
+pub async fn sold_with_bookings<F: Future<Output = Result<Option<Decimal>>>>(
+    handle: &Handle,
+    from: &str,
+    to: &str,
+    booked: impl Fn(String) -> F,
+) -> Result<Vec<Sold>> {
     let mut out = Vec::new();
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -606,12 +657,13 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         let invoice = crate::invoices::get(handle, &id).await?;
         let row = &invoice.row;
         let places = crate::invoices::places_of(handle, &row.base_currency).await?;
+        let gross = foreign_booking(&format!("invoice:{id}"), row.rate, &booked).await?;
         let nets: Vec<Decimal> = invoice.lines.iter().map(|line| line.net).collect();
         for (line, net) in
             invoice
                 .lines
                 .iter()
-                .zip(in_base_lines(&nets, invoice.vat, row.rate, places))
+                .zip(in_base_lines(&nets, invoice.vat, row.rate, places, gross))
         {
             out.push(Sold {
                 product: line.row.product.clone(),
@@ -631,11 +683,12 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         let invoice = crate::invoices::get(handle, &back.row.invoice).await?;
         let row = &invoice.row;
         let places = crate::invoices::places_of(handle, &row.base_currency).await?;
+        let gross = foreign_booking(&format!("return:{id}"), row.rate, &booked).await?;
         let nets: Vec<Decimal> = back.lines.iter().map(|line| line.net).collect();
         for (line, net) in back
             .lines
             .iter()
-            .zip(in_base_lines(&nets, back.vat, row.rate, places))
+            .zip(in_base_lines(&nets, back.vat, row.rate, places, gross))
         {
             let of = invoice
                 .lines
@@ -662,6 +715,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
             continue;
         }
         let places = crate::invoices::places_of(handle, &note.base_currency).await?;
+        let gross = foreign_booking(&format!("note:{id}"), note.rate, &booked).await?;
         let nets: Vec<Decimal> = note.lines.iter().map(|line| line.net).collect();
         let sign = if note.direction == "debit" {
             Decimal::ONE
@@ -671,7 +725,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         for (line, net) in note
             .lines
             .iter()
-            .zip(in_base_lines(&nets, note.vat, note.rate, places))
+            .zip(in_base_lines(&nets, note.vat, note.rate, places, gross))
         {
             out.push(Sold {
                 product: line.product.clone(),

@@ -36,4 +36,5 @@ pub(crate) use standing::standing;
 pub(crate) struct Posted {
     pub id: String,
     pub gross: Decimal,
+    pub debits_partner: bool,
 }
