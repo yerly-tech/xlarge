@@ -832,6 +832,29 @@ async fn lock_exception_ends_at_berlin_midnight_after_the_spring_clock_change() 
     .await
 }
 
+#[tokio::test]
+async fn lock_exception_ends_at_berlin_midnight_after_the_autumn_clock_change() -> Result<()> {
+    // This 25-hour day starts in CEST and ends in CET.
+    check_exception_end(
+        "Europe/Berlin",
+        "2026-10-25",
+        "2026-10-25T22:59:59Z",
+        "2026-10-25T23:00:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_berlin_midnight_before_the_autumn_clock_change() -> Result<()> {
+    // The day before the change still ends in CEST, at 00:00 CEST.
+    check_exception_end(
+        "Europe/Berlin",
+        "2026-10-24",
+        "2026-10-24T21:59:59Z",
+        "2026-10-24T22:00:00Z",
+    )
+    .await
+}
 
 /// Writes one entry into the closed 2026-02 straight to the table, stamped
 /// with `created_at`, the way a writer that copies the instant would.
