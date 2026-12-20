@@ -85,11 +85,20 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         .collect();
     let places = crate::intake::places(ctx).await?;
     let mut ran = Ran::default();
+    // The invoice module emits each payment before its FX difference. Keep
+    // the day of a successful correction, including one from an earlier run
+    // if posting the difference failed after the payment was corrected.
+    let mut payment_corrections = HashMap::new();
     for document in documents {
         let standing = standing(handle, &document.document).await?;
         let wanted = document.live && document.gross > Decimal::ZERO;
         if let Some(posted) = &standing {
             if wanted && posted.says(&document) {
+                if posted.day != document.day
+                    && let Some(id) = document.document.strip_prefix("payment:")
+                {
+                    payment_corrections.insert(id.to_string(), posted.day.clone());
+                }
                 continue;
             }
             let day = if wanted {
@@ -109,15 +118,20 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         } else if !wanted {
             continue;
         }
-        // Only a correction can move to today, already checked above.
-        let day = if ledger::closed(handle, &document.day[..7]).await? {
-            if standing.is_none() {
-                ran.waiting += 1;
-                continue;
-            }
-            today.clone()
+        let day = if !ledger::closed(handle, &document.day[..7]).await? {
+            &document.day
+        } else if standing.is_some() {
+            &today
+        } else if let Some(day) = document
+            .document
+            .strip_prefix("fx:")
+            .and_then(|id| payment_corrections.get(id))
+            && !ledger::closed(handle, &day[..7]).await?
+        {
+            day
         } else {
-            document.day.clone()
+            ran.waiting += 1;
+            continue;
         };
         let Some(profile) = profiles.get(&document.profile) else {
             ran.refused.push(Refused {
@@ -212,7 +226,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         crate::analytic::carry(handle, &document.document, places, &sides, &mut lines).await?;
         let n = times_posted(handle, &document.document).await? + 1;
         let draft = Draft {
-            day,
+            day: day.clone(),
             // The document's own reference. The profile id (`sale.home`) is
             // a code the profile screen names; writing the code here put
             // it on the journal as text.
@@ -234,6 +248,11 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             Ok(_) => {
                 ran.posted += 1;
                 ran.reversed += usize::from(standing.is_some());
+                if day != &document.day
+                    && let Some(id) = document.document.strip_prefix("payment:")
+                {
+                    payment_corrections.insert(id.to_string(), day.clone());
+                }
             }
             Err(err)
                 if err.code == "db.duplicate"

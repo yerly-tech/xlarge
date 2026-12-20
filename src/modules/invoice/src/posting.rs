@@ -297,28 +297,21 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         // The money arrived at the rate of the payment day. The payment
         // above clears the receivable at the invoice's rate. What is left
         // is the realised difference, posted once as its own document.
-        let paid_rate = if payment
+        if payment
             .currency
             .eq_ignore_ascii_case(&payment.base_currency)
         {
-            payment.rate
-        } else {
-            match xlarge_module_currency::published::rate_on(
-                handle,
-                &payment.currency,
-                &payment.paid_on,
-            )
-            .await?
-            {
-                Some(found) => Some(found.rate),
-                None => payment.rate,
-            }
-        };
-        let cash = in_base(payment.amount, paid_rate, places);
-        let difference = cash - invoice_base;
-        if difference.is_zero() {
             continue;
         }
+        let paid_rate =
+            xlarge_module_currency::published::rate_on(handle, &payment.currency, &payment.paid_on)
+                .await?
+                .map(|found| found.rate)
+                .or(payment.rate);
+        let cash = in_base(payment.amount, paid_rate, places);
+        // Keep a zero difference visible so a refund can reverse a previous
+        // gain or loss that no longer survives rounding.
+        let difference = cash - invoice_base;
         let gain = difference > Decimal::ZERO;
         let mut gross = difference.abs();
         gross.rescale(places);

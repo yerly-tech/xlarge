@@ -28,7 +28,7 @@ pub(crate) async fn standing(handle: &Handle, document: &str) -> Result<Option<P
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, math::sum(lines.debit) AS gross FROM journal_entry
+            "SELECT record::id(id) AS id, day, math::sum(lines.debit) AS gross FROM journal_entry
              WHERE document = $document AND source = 'posting'
                AND (ledger ?? 'VUK') = 'VUK'{READ_AND}
                AND {{ LET $entry = $this.id;

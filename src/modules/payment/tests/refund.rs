@@ -35,6 +35,11 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn world(db: &Db) -> Result<World> {
+    world_at_rate(db, None).await
+}
+
+async fn world_at_rate(db: &Db, usd_rate: Option<Decimal>) -> Result<World> {
+    let currency = if usd_rate.is_some() { "USD" } else { "TRY" };
     let key = "acme";
     tenant::create(
         db,
@@ -59,9 +64,10 @@ async fn world(db: &Db) -> Result<World> {
         .conn()
         .query(
             "CREATE bank_account SET name = 'Lira', bank = 'Demo Bank', iban = $iban,
-                 currency = 'TRY', ledger_account = '102';",
+                 currency = $currency, ledger_account = '102';",
         )
         .bind(("iban", IBAN))
+        .bind(("currency", currency))
         .await?
         .check()?;
     identity::create_user(
@@ -86,12 +92,19 @@ async fn world(db: &Db) -> Result<World> {
             secret: None,
             fee_profile: None,
             iban: Some(IBAN.into()),
-            currency: Some("TRY".into()),
+            currency: Some(currency.into()),
             version: 0,
         },
     )
     .await?;
-    let invoice = books::one_invoice(db, key, &owner, &handle).await?;
+    let invoice = books::invoice_at_rate(
+        db,
+        key,
+        &owner,
+        &handle,
+        usd_rate.map(|rate| (currency, rate)),
+    )
+    .await?;
     xlarge_module_accounting::migrate(&handle).await?;
     xlarge_module_accounting::extend(&handle).await?;
     xlarge_module_accounting::seed(&handle).await?;
@@ -104,6 +117,13 @@ async fn world(db: &Db) -> Result<World> {
 
 /// Pay the invoice by transfer, confirm it, and post what the books hold.
 async fn settled(world: &World) -> Result<String> {
+    let tx = confirmed(world).await?;
+    let ran = posting::run(&world.owner).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    Ok(tx)
+}
+
+async fn confirmed(world: &World) -> Result<String> {
     let invoice = invoices::get(&world.handle, &world.invoice).await?;
     let kurus = engine::minor_of(invoice.open, invoice.row.places)?;
     let opened = engine::begin(
@@ -112,13 +132,11 @@ async fn settled(world: &World) -> Result<String> {
         "invoice",
         &world.invoice,
         kurus,
-        "TRY",
+        &invoice.row.currency,
     )
     .await?;
     let done = engine::confirm(&world.owner, &opened.id).await?;
     assert_eq!(done.state, "done");
-    let ran = xlarge_module_accounting::posting::run(&world.owner).await?;
-    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
     Ok(opened.id)
 }
 
@@ -241,10 +259,11 @@ async fn journal_days(handle: &Handle) -> Result<Vec<String>> {
 }
 
 async fn november_payment() -> Result<(World, String, String)> {
-    let db = Db::in_memory()
-        .await?
-        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
-    let world = world(&db).await?;
+    november_payment_at_rates(None).await
+}
+
+async fn november_payment_at_rates(rates: Option<(&str, &str)>) -> Result<(World, String, String)> {
+    let world = november_invoice(rates).await?;
     let tx = settled(&world).await?;
     let document = format!("payment:{}", invoice_payment(&world.handle, &tx).await?);
     ledger::close(
@@ -254,8 +273,32 @@ async fn november_payment() -> Result<(World, String, String)> {
         },
     )
     .await?;
-    db.set_clock(Clock::fixed("2026-12-10T09:00:00Z").expect("December"));
+    world
+        .owner
+        .db()
+        .set_clock(Clock::fixed("2026-12-10T09:00:00Z").expect("December"));
     Ok((world, tx, document))
+}
+
+async fn november_invoice(rates: Option<(&str, &str)>) -> Result<World> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
+    let world = world_at_rate(&db, rates.map(|(invoice, _)| d(invoice))).await?;
+    if let Some((_, rate)) = rates {
+        xlarge_module_currency::actions::set_rate(
+            &world.handle,
+            serde_json::from_value(
+                serde_json::json!({"currency":"USD","day":"2026-11-20","rate":rate}),
+            )
+            .expect("a rate"),
+            "TRY",
+            "2026-11-20",
+            world.owner.actor(),
+        )
+        .await?;
+    }
+    Ok(world)
 }
 
 #[tokio::test]
@@ -340,5 +383,121 @@ async fn a_failed_replacement_rolls_back_the_reversal() -> Result<()> {
         of(&net(&world.handle, &document).await?, "102"),
         d("1200.00")
     );
+    Ok(())
+}
+
+async fn check_fx_refund(
+    invoice_rate: &str,
+    paid_rate: &str,
+    before: Decimal,
+    after: Decimal,
+) -> Result<()> {
+    let (world, tx, payment) = november_payment_at_rates(Some((invoice_rate, paid_rate))).await?;
+    let fx = format!("fx:{}", invoice_payment(&world.handle, &tx).await?);
+    let original = net(&world.handle, &fx).await?;
+    assert_eq!(of(&original, "102"), before);
+    assert_eq!(of(&original, "646"), -before);
+    let mut days = journal_days(&world.handle).await?;
+
+    engine::refund(&world.owner, &tx, 40_000).await?;
+    let ran = posting::run(&world.owner).await?;
+    let difference = net(&world.handle, &fx).await?;
+    assert_eq!(of(&difference, "102"), after, "{ran:?}");
+    assert_eq!(of(&difference, "646"), -after);
+    let remaining = net(&world.handle, &payment).await?;
+    assert_eq!(of(&remaining, "102"), d("24000.00"));
+    assert_eq!(of(&remaining, "120"), d("-24000.00"));
+    assert_eq!(
+        invoices::get(&world.handle, &world.invoice).await?.open,
+        d("400.00")
+    );
+    assert_eq!(ran.waiting, 0);
+    assert!(ran.refused.is_empty());
+    // Both ledgers get a payment correction and a single FX entry or reversal.
+    days.extend(vec!["2026-12-10".to_string(); 6]);
+    assert_eq!(journal_days(&world.handle).await?, days);
+    let again = posting::run(&world.owner).await?;
+    assert_eq!(
+        (again.posted, again.reversed, again.waiting),
+        (0, 0, 0),
+        "{again:?}"
+    );
+    assert!(again.refused.is_empty());
+    assert_eq!(journal_days(&world.handle).await?, days);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refund_reverses_an_fx_gain_that_rounds_to_zero() -> Result<()> {
+    check_fx_refund("30", "30.000005", d("0.01"), Decimal::ZERO).await
+}
+
+#[tokio::test]
+async fn a_refund_books_a_new_fx_gain_on_the_payment_correction_day() -> Result<()> {
+    check_fx_refund("30.000006", "30.000007", Decimal::ZERO, d("0.01")).await
+}
+
+#[tokio::test]
+async fn an_unposted_foreign_payment_and_its_gain_stay_in_the_closed_month_queue() -> Result<()> {
+    let world = november_invoice(Some(("30", "32"))).await?;
+    posting::run(&world.owner).await?;
+    let days = journal_days(&world.handle).await?;
+    confirmed(&world).await?;
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-11".into(),
+        },
+    )
+    .await?;
+    world
+        .owner
+        .db()
+        .set_clock(Clock::fixed("2026-12-10T09:00:00Z").expect("December"));
+    let ran = posting::run(&world.owner).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (0, 0, 2),
+        "{ran:?}"
+    );
+    assert_eq!(journal_days(&world.handle).await?, days);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refund_fx_retry_uses_the_saved_payment_correction_day() -> Result<()> {
+    let (world, tx, _) = november_payment_at_rates(Some(("30.000006", "30.000007"))).await?;
+    engine::refund(&world.owner, &tx, 40_000).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            r#"DEFINE EVENT reject_fx ON TABLE journal_entry
+           WHEN string::starts_with($after.document, 'fx:')
+           THEN { THROW '{"code":"accounting.fx_failed"}' };"#,
+        )
+        .await?
+        .check()?;
+    let err = posting::run(&world.owner).await.expect_err("FX refused");
+    assert_eq!(err.code, "accounting.fx_failed");
+    world
+        .handle
+        .conn()
+        .query("REMOVE EVENT reject_fx ON TABLE journal_entry")
+        .await?
+        .check()?;
+    let mut days = journal_days(&world.handle).await?;
+    world
+        .owner
+        .db()
+        .set_clock(Clock::fixed("2026-12-11T09:00:00Z").expect("next day"));
+    let ran = posting::run(&world.owner).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (1, 0, 0),
+        "{ran:?}"
+    );
+    days.extend(vec!["2026-12-10".to_string(); 2]);
+    assert_eq!(journal_days(&world.handle).await?, days);
     Ok(())
 }

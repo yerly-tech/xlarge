@@ -36,6 +36,16 @@ pub async fn tables(handle: &Handle) -> Result<()> {
 
 /// Migrate the books this invoice needs and issue one for 1 × 1000 at KDV20.
 pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Result<Issued> {
+    invoice_at_rate(db, key, ctx, handle, None).await
+}
+
+pub async fn invoice_at_rate(
+    db: &Db,
+    key: &str,
+    ctx: &Ctx,
+    handle: &Handle,
+    foreign: Option<(&str, Decimal)>,
+) -> Result<Issued> {
     xlarge_module_partners::migrate(handle).await?;
     xlarge_module_uom::migrate(handle).await?;
     xlarge_module_uom::actions::seed(handle).await?;
@@ -74,7 +84,7 @@ pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Resu
         ctx,
         NewInvoice {
             partner: customer,
-            currency: None,
+            currency: foreign.map(|(currency, _)| currency.to_string()),
             payment_days: Some(30),
             note: None,
         },
@@ -101,7 +111,7 @@ pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Resu
         Issuing {
             id: draft.row.id,
             version: draft.row.version,
-            rate: None,
+            rate: foreign.map(|(_, rate)| rate),
         },
     )
     .await?;
