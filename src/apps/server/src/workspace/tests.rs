@@ -1,5 +1,24 @@
 use super::*;
 
+#[test]
+fn a_takeout_cannot_grant_an_enterprise_module() {
+    let mut manifests = modules::manifests().expect("manifests");
+    let campaigns = manifests.iter_mut().find(|m| m.key == "campaigns").unwrap();
+    campaigns.edition = Edition::Enterprise;
+    let switched_on = vec!["campaigns".to_string(), "partners".into(), "absent".into()];
+    let (granted, skipped) = grants(&manifests, &Free(None), vec![], &switched_on);
+    assert_eq!(granted, ["partners"]);
+    assert_eq!(skipped, ["absent", "campaigns"]);
+    let (granted, skipped) = grants(
+        &manifests,
+        &Free(Some(BTreeSet::new())),
+        vec![],
+        &switched_on,
+    );
+    assert!(granted.is_empty());
+    assert_eq!(skipped, ["absent", "campaigns", "partners"]);
+}
+
 /// The free list is read at boot and refused there when it names
 /// something this build lacks, or a module without one it needs (spec
 /// 084); empty is none, and a name twice is once.

@@ -2987,6 +2987,9 @@ DEFINE FIELD OVERWRITE claimed_at ON mail_fetched TYPE option<datetime>;
 DEFINE FIELD OVERWRITE review ON mail_fetched TYPE option<string>
     ASSERT $value = NONE OR $value IN ["unsure", "moved", "gone", "approved", "left"];
 DEFINE FIELD OVERWRITE alias_record ON mail_fetched TYPE option<string>;
+-- Version 107: compare moves against the last claimed route. Once a record
+-- exists, target keeps naming its table even if the owner approves a move.
+DEFINE FIELD OVERWRITE alias_target ON mail_fetched TYPE option<string>;
 
 -- One row per person per emoji on a channel message (spec 195, schema 93).
 -- The same emoji again clears that one. Another emoji stays beside it.

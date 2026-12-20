@@ -742,7 +742,7 @@ async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
         Claim::Review => return Ok(One::Held),
     };
     letter.record = claimed.record.clone();
-    match land_claimed(ctx, alias, &letter, &message, claimed.landed).await {
+    match land_claimed(ctx, alias, &letter, &message, claimed).await {
         Ok(()) => {
             finish(ctx.handle(), &letter.message_id).await?;
             Ok(One::Landed)
@@ -769,12 +769,12 @@ async fn land_claimed(
     alias: &Alias,
     letter: &Arrived,
     message: &mail_parser::Message<'_>,
-    landed_before: Option<String>,
+    claimed: Claimed,
 ) -> Result<()> {
     // `kept` is true when the lander stored the files itself. An opening's
     // CV is one of those files, so they are not stored a second time here.
-    let landed = match landed_before {
-        Some(id) => landed_as(&alias.target, id)?,
+    let landed = match claimed.landed {
+        Some(id) => landed_as(&claimed.target, id)?,
         None => {
             let landed = land_on(ctx, alias, letter, message).await?;
             stamp(ctx.handle(), &letter.message_id, &landed.id).await?;
@@ -793,7 +793,7 @@ struct LandedOn {
     kept: bool,
 }
 
-/// Where a record an earlier read landed on is, by the alias's target.
+/// Where a record an earlier read landed on is, by the target it used.
 fn landed_as(target: &str, id: String) -> Result<LandedOn> {
     let table = table_of(target).ok_or_else(|| AppError::new("mail.alias_bad_target"))?;
     Ok(LandedOn {
@@ -1208,10 +1208,8 @@ pub async fn waiting(handle: &Handle) -> Result<Vec<WaitingLetter>> {
     found.take(0).map_err(AppError::from)
 }
 
-/// What `mail.decide_waiting` is given: a letter that waits for the owner's
-/// word, and the word: `land` lands it at the next read, where its address
-/// lands now; `leave` makes it done, unlanded (its record is already there,
-/// or it is not wanted).
+/// `land` lets the next read finish the letter. `leave` marks it done,
+/// even if the owner approved it but no read has reached it since.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Decision {
@@ -1232,7 +1230,8 @@ pub async fn decide_waiting(handle: &Handle, asked: Decision) -> Result<WaitingL
         .guarded(
             "UPDATE mail_fetched SET done = $done, review = $review, claim = NONE,
                  claimed_at = NONE
-                 WHERE message_id = $message_id AND done = false AND review IN $held
+                 WHERE message_id = $message_id AND done = false
+                     AND (review IN $held OR ($done AND review = 'approved'))
                  RETURN message_id, alias, target, review, at;",
         )
         .bind("message_id", asked.message_id.trim().to_string())
@@ -1257,6 +1256,7 @@ const CLAIM_FOR: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 #[derive(Debug, Clone)]
 pub(crate) struct Claimed {
     pub(crate) record: String,
+    pub(crate) target: String,
     pub(crate) landed: Option<String>,
 }
 
@@ -1275,6 +1275,7 @@ pub(crate) enum Claim {
 #[derive(Debug, Deserialize, SurrealValue)]
 struct ClaimRow {
     record: Option<String>,
+    target: String,
     landed: Option<String>,
     done: bool,
     mine: bool,
@@ -1289,9 +1290,11 @@ struct ClaimRow {
 /// now lands somewhere else than when it was claimed (another alias, target
 /// or channel or opening) is not taken: it waits for the owner (`moved`),
 /// because a read must not land old mail where an address happens to point
-/// now. A row claimed before version 105 has no `alias_record`, and is
-/// checked by its alias and its target. The unique index on
-/// `message_id` and the write's retry on a conflict let one reader through.
+/// now. Compare the route with the last claim's `alias_target` (before
+/// version 107, `target`) and, since version 105, its `alias_record`.
+/// Once a record exists, `target` still names its table even if the owner
+/// approves a move. The unique index on `message_id` and the write's retry
+/// on a conflict let one reader through.
 pub(crate) async fn claim(
     handle: &Handle,
     now: DateTime<Utc>,
@@ -1305,28 +1308,29 @@ pub(crate) async fn claim(
         .guarded(
             "LET $alias_now = $alias ?? NONE;
              LET $record_now = $alias_record ?? NONE;
-             LET $row = (SELECT done, claimed_at, review, alias, target, alias_record
+             LET $row = (SELECT done, claimed_at, review, alias, target, alias_target, alias_record
                          FROM mail_fetched WHERE message_id = $message_id LIMIT 1)[0];
              LET $free = $row != NONE AND ($row.done ?? true) = false
                  AND $row.review NOT IN $held
                  AND ($row.claimed_at = NONE OR $row.claimed_at < <datetime> $stale);
              LET $moved = $row.review != 'approved'
-                 AND ($row.alias != $alias_now OR $row.target != $target
+                 AND ($row.alias != $alias_now OR ($row.alias_target ?? $row.target) != $target
                      OR ($row.alias_record != NONE AND $row.alias_record != $record_now));
              IF $row = NONE {
                  CREATE mail_fetched SET message_id = $message_id, alias = $alias_now,
-                     target = $target, alias_record = $record_now, done = false,
-                     record = $record, claim = $claim, claimed_at = <datetime> $now;
+                     target = $target, alias_target = $target, alias_record = $record_now,
+                     done = false, record = $record, claim = $claim, claimed_at = <datetime> $now;
              } ELSE IF $free AND $moved {
                  UPDATE mail_fetched SET review = 'moved'
                      WHERE message_id = $message_id AND done = false;
              } ELSE IF $free {
                  UPDATE mail_fetched SET claim = $claim, claimed_at = <datetime> $now,
-                     record = record ?? $record, alias = $alias_now, target = $target,
-                     alias_record = $record_now, review = NONE
+                     record = record ?? $record, alias = $alias_now,
+                     target = IF landed = NONE THEN $target ELSE target END,
+                     alias_target = $target, alias_record = $record_now, review = NONE
                      WHERE message_id = $message_id AND done = false;
              };
-             RETURN (SELECT record, landed, done ?? true AS done, (claim ?? '') = $claim AS mine,
+             RETURN (SELECT record, target, landed, done ?? true AS done, (claim ?? '') = $claim AS mine,
                          review IN $held AS held
                      FROM mail_fetched WHERE message_id = $message_id);",
         )
@@ -1357,6 +1361,7 @@ pub(crate) async fn claim(
     } else if row.mine {
         Claim::Mine(Claimed {
             record: row.record.unwrap_or_default(),
+            target: row.target,
             landed: row.landed,
         })
     } else {
@@ -1961,7 +1966,7 @@ pub fn definitions() -> Vec<crate::registry::ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: false,
-            summary: "The incoming letters not landed yet, oldest first, and the ones that wait for the owner's word",
+            summary: "List waiting letters oldest first. An approved letter waits for the next read that reaches it.",
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(
@@ -1975,7 +1980,7 @@ pub fn definitions() -> Vec<crate::registry::ActionDef> {
             kind: ActionKind::Write,
             confirm: true,
             script_safe: false,
-            summary: "Say of an incoming letter that waits for the owner's word: land it at the next read, or leave it unlanded",
+            summary: "Approve a waiting letter for the next read or leave it, even after approval, while it is still waiting.",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {

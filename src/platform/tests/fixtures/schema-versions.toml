@@ -169,8 +169,8 @@ extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab
 
 [[module]]
 key = "identity"
-schema_version = 106
-schema_sha256 = "f2e268c8750d9dbf3da50d7c72b32c71ad2f005fc1fcc4126d0fb7ff56b5d749"
+schema_version = 107
+schema_sha256 = "7c394d8a58e33398116cac2cd35e84764126a05bcb549197109cce8674063ca3"
 
 [[module]]
 key = "inspection"
@@ -365,8 +365,8 @@ extends_sha256 = "9dc250ade884cd487759fc56fa8248dcd632aa3b8f72437eb0b5929ac0a51b
 
 [[module]]
 key = "trainings"
-schema_version = 10
-schema_sha256 = "fa4914c0361d509327b7646e5dd3ec77cdedf79a64d69df8ad6e7b83670ed2eb"
+schema_version = 11
+schema_sha256 = "d05ae45f0077b283f40016dc897e56c16917f6076f060d2fb4ffcb114e669036"
 extends_sha256 = "421faad77f44541f0021e159e83c2b5395fe2b8df678f58cad8f2d813084fc31"
 
 [[module]]

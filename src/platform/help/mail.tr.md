@@ -22,5 +22,6 @@ asks = ["müşteri raporu aldı mı", "e-posta neden gitmedi", "e-postayı yenid
 - Bir adres, e-postası gittikten 90 gün sonra bu listeden silinir; ait olduğu kişi silinirse adres ve metin hemen silinir.
 - Giriş kodları ve davetler burada listelenmez: hemen giderler.
 - Uygulaması kapalı ya da yalnızca okunur olan bir takma ada gelen e-posta kaydedilmez: posta kutusunda bekler, uygulama yeniden açılınca kaydedilir.
+- Bir e-posta beklerken takma adın hedefi değişirse sahip e-postayı bir sonraki okuma için onaylayabilir. E-posta daha önce bir kayıt oluşturduysa ekleri o kayda eklenir. Sahip, e-posta hâlâ bekliyorsa onaydan sonra da işlemekten vazgeçebilir.
 - Her e-posta bir şirketindir: hakkında olduğu kaydın şirketinin, yoksa gönderenin o an çalıştığı şirketin. Yalnızca bazı şirketlerin yöneticisi, sadece o şirketlerin e-postalarını görür, düzeltir ve gönderir; sahip her şirketinkini görür.
 - Çalışma alanındaki her şirketin kendi cevap adresi vardır. Bir yönetici bu adresi yalnız üyesi olduğu şirket için ayarlar, başka bir şirket için asla; her e-posta, ait olduğu şirketin adresiyle gider.
