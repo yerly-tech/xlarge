@@ -832,6 +832,125 @@ async fn lock_exception_ends_at_berlin_midnight_after_the_spring_clock_change() 
     .await
 }
 
+
+/// Writes one entry into the closed 2026-02 straight to the table, stamped
+/// with `created_at`, the way a writer that copies the instant would.
+async fn write_backdated(conn: &Handle, by: &str, created_at: &str) -> Result<()> {
+    conn.conn()
+        .query(
+            "LET $cash = (SELECT VALUE id FROM account WHERE code = '100')[0];
+             LET $equity = (SELECT VALUE id FROM account WHERE code = '500')[0];
+             CREATE journal_entry SET number = 'BACKDATED-1', day = '2026-02-15',
+                 period = '2026-02', description = 'Copied entry', source = 'manual',
+                 journal = 'general', company = type::record('company', 'the'),
+                 lines = [
+                     { account: $cash, debit: 5dec, credit: 0dec },
+                     { account: $equity, debit: 0dec, credit: 5dec }
+                 ],
+                 created_by = $by, created_at = <datetime> $created_at;",
+        )
+        .bind(("by", by.to_owned()))
+        .bind(("created_at", created_at.to_owned()))
+        .await
+        .and_then(|response| response.check())
+        .map(|_| ())
+        .map_err(AppError::from)
+}
+
+/// A month closed, a grant for one person that ended at Istanbul midnight
+/// (2026-12-10T21:00Z), and the clock moved past it. Returns who the
+/// accountant's entries are written by.
+async fn an_expired_grant(world: &World) -> Result<String> {
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-10T10:00:00Z").expect("a morning"));
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-02".into(),
+        },
+    )
+    .await?;
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        ledger::grant_exception(
+            &world.owner,
+            ExceptionGrant {
+                period: "2026-02".into(),
+                ledger,
+                person: "books@example.com".into(),
+                until: "2026-12-10".into(),
+                reason: "The books were late".into(),
+            },
+        )
+        .await?;
+    }
+    let posted = ledger::add_entry(
+        &world.accountant,
+        an_entry(
+            "2026-02-15",
+            vec![line("100", Some("5"), None), line("500", None, Some("5"))],
+        ),
+    )
+    .await?;
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-11T09:00:00Z").expect("the next morning"));
+    // The general journal moves on in an open month after the grant ran out.
+    ledger::add_entry(
+        &world.accountant,
+        an_entry(
+            "2026-12-11",
+            vec![line("100", Some("7"), None), line("500", None, Some("7"))],
+        ),
+    )
+    .await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE created_by FROM type::record('journal_entry', $id)")
+        .bind(("id", posted.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let by: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(by.into_iter().next().expect("the entry's writer"))
+}
+
+/// Only the server's clock stamps `journal_entry.created_at`. A write on the
+/// editor connection that copies an instant from before the newest entry of
+/// its journal is refused in a closed month, so a copied stamp cannot reopen
+/// a grant that has run out (#219).
+#[tokio::test]
+async fn a_closed_month_refuses_a_backdated_editor_write() -> Result<()> {
+    let world = ready().await?;
+    let by = an_expired_grant(&world).await?;
+    let err = write_backdated(&world.handle, &by, "2026-12-10T12:00:00Z")
+        .await
+        .expect_err("backdated before the journal's newest entry");
+    assert_eq!(err.code, "accounting.period_closed");
+    Ok(())
+}
+
+/// A company record session that writes its own backdated `created_at` is
+/// judged at the database's own time, and refused.
+#[tokio::test]
+async fn a_closed_month_refuses_a_backdated_record_session_write() -> Result<()> {
+    let world = ready().await?;
+    let by = an_expired_grant(&world).await?;
+    let session = world.accountant.handle().company_read();
+    let mut response = session
+        .conn()
+        .query("RETURN $auth != NONE")
+        .await
+        .map_err(AppError::from)?;
+    let signed_in: Option<bool> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(signed_in, Some(true), "the write runs on a record session");
+    let err = write_backdated(&session, &by, "2026-12-10T12:00:00Z")
+        .await
+        .expect_err("a record session cannot backdate");
+    assert_eq!(err.code, "accounting.period_closed");
+    Ok(())
+}
+
 /// A closed month takes an entry only for the person the owner named, until
 /// the date, and the grant itself is kept.
 #[tokio::test]

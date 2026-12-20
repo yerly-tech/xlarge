@@ -166,8 +166,28 @@ DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entr
         -- (spec 196). The person is the user id stored on the entry.
         IF (SELECT VALUE state FROM type::record('fiscal_period', $after.period))[0] = 'closed'
             AND !record::exists(type::record('ledger_backfill_active', 'write')) {
-            -- The server stamps the entry with its clock. A record session
-            -- cannot backdate an entry to use an expired grant.
+            -- Only `handle.now()` stamps `journal_entry.created_at`: every
+            -- server writer binds the server's clock, which a test can move and
+            -- the database's own `time::now()` cannot follow. So the editor
+            -- connection (`$auth = NONE`) is judged at the instant it stamped,
+            -- and a record session at the database's own time, so that one
+            -- cannot backdate an entry to use an expired grant. A writer that
+            -- copies a `created_at` (an import, a duplicate) breaks the rule,
+            -- so the editor's stamp may not be earlier than the newest entry
+            -- already in the same journal, company and ledger (#219): an
+            -- expired grant stays expired once the journal has moved on.
+            IF $auth = NONE {
+                LET $newest = (SELECT VALUE created_at FROM journal_entry
+                    WHERE id != $after.id
+                      AND (journal ?? 'general') = ($after.journal ?? 'general')
+                      AND (company ?? type::record('company', 'the'))
+                        = ($after.company ?? type::record('company', 'the'))
+                      AND (ledger ?? 'VUK') = ($after.ledger ?? 'VUK')
+                    ORDER BY created_at DESC LIMIT 1)[0];
+                IF $newest != NONE AND $after.created_at < $newest {
+                    THROW '{"code":"accounting.period_closed","field":"day","params":{"period":"' + $after.period + '"}}'
+                };
+            };
             LET $check_at = IF $auth = NONE { $after.created_at } ELSE { time::now() };
             LET $excuse = (SELECT VALUE id FROM period_exception
                 WHERE period = $after.period AND person = $after.created_by AND until > $check_at
