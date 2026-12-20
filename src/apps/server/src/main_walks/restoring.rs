@@ -4,6 +4,41 @@
 use super::*;
 
 #[tokio::test]
+async fn a_move_keeps_campaigns_switched_on_beyond_the_kind() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(!entitlement::live(&db, "acme").await?.contains("campaigns"));
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_on",
+            serde_json::json!({"id": "campaigns"}),
+        )
+        .await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("campaigns"));
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let new_db = Db::in_memory().await?;
+    let (_, not_granted) = restore(
+        &new_db,
+        &Store::in_memory(),
+        "acme",
+        "Acme",
+        &takeout,
+        "move",
+    )
+    .await?;
+    let granted = entitlement::live(&new_db, "acme").await?;
+    assert!(granted.contains("campaigns"));
+    assert!(granted.contains("pos"));
+    assert!(!granted.contains("manufacturing"));
+    assert!(not_granted.is_empty(), "{not_granted:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restored_workspace_can_use_what_the_original_could() -> Result<()> {
     // The README's rehearsal ends with signing in to the restored workspace
     // and opening a screen. Every module screen was refused there, because

@@ -53,6 +53,15 @@ module but the laboratory's was granted to every workspace, so there was no
   boot to the workspaces that wanted it and have no row for it — one its owner
   switched off has a row and stays off.
 
+## Restoring module choices
+
+A takeout records the names of the live modules in its header. Rows alone
+cannot tell whether the owner later switched a module off. A restore adds
+those names to the modules the remembered kinds and bundles request. Older
+takeouts without the list keep the previous behaviour. The destination checks
+its own manifests and free list, and the command names any modules it cannot
+grant. Enterprise modules still require the operator's grant.
+
 ## Consequences
 
 - A module switched off keeps its rows; its screens leave the menu and its
