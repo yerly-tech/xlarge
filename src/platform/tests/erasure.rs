@@ -348,3 +348,21 @@ fn a_declaration_the_schema_does_not_bear_out_is_refused() {
         assert!(said.contains(expected), "missing {expected:?} in:\n{said}");
     }
 }
+
+#[test]
+fn a_personal_table_must_have_been_introduced_by_the_current_schema() {
+    for version in [0, 2] {
+        let people = declaring(
+            "people",
+            &format!(
+                "[[personal]]\ntable = \"person\"\nfields = [\"name\"]\nsince_schema = {version}\n"
+            ),
+        );
+        let wrong = Catalog::read(&[Source {
+            manifest: &people,
+            schema: vec![PEOPLE],
+        }])
+        .expect_err("outside the module's schema history");
+        assert!(wrong[0].contains("since_schema"), "{wrong:?}");
+    }
+}

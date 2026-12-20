@@ -78,6 +78,7 @@ order = 4
 # Erasure of the partner clears it. The table stays PERMISSIONS NONE.
 [[personal]]
 table = "portal_code"
+since_schema = 2
 fields = ["email"]
 of = "partner"
 

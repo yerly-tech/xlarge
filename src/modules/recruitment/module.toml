@@ -88,6 +88,7 @@ fields = ["name", "email", "phone", "notes", "reason", "cv", "expected_kurus", "
 
 [[personal]]
 table = "applicant_survey"
+since_schema = 6
 of = "applicant"
 fields = ["sent_to", "link_hash", "answered_at", "score", "passed"]
 

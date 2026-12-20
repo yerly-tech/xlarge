@@ -1430,6 +1430,7 @@
 "erasure.from.left_at" = "Austrittstag"
 "erasure.from.updated_at" = "Letzte Bewegung"
 "erasure.erased_another_way" = "Ein Konto wird nicht so gelöscht; seine Person löscht es selbst."
+"erasure.missing_table" = "Die Löschung wurde angehalten, weil eine erforderliche Tabelle fehlt. Wenden Sie sich an die Administration."
 "erasure.no_such_record" = "Kein Datensatz mit Personendaten hat diese Kennung."
 "erasure.say_which" = "Diese Kennung gibt es bei mehreren Arten; bitte angeben, welche."
 "erasure.already_erased" = "Die Personendaten dieses Datensatzes sind bereits gelöscht."

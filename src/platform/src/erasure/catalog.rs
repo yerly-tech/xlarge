@@ -36,6 +36,8 @@ pub struct Personal {
     /// The module that declared it.
     pub module: String,
     pub table: String,
+    /// Earliest applied schema that must contain this table.
+    pub since_schema: u32,
     /// Each personal field, and what it becomes.
     pub fields: Vec<(String, Becomes)>,
     /// Whether the row carries an optimistic `version`, which an erasure moves
@@ -141,6 +143,13 @@ impl Catalog {
             let module = &source.manifest.key;
             for decl in &source.manifest.personal {
                 let at = format!("{module}: [[personal]] {}", decl.table);
+                let since_schema = decl.since_schema.unwrap_or(1);
+                if !(1..=source.manifest.schema_version).contains(&since_schema) {
+                    wrong.push(format!(
+                        "{at} has since_schema {since_schema} outside 1..={}",
+                        source.manifest.schema_version
+                    ));
+                }
                 if !seen.insert(decl.table.clone()) {
                     wrong.push(format!(
                         "{at} is declared twice; one table, one declaration"
@@ -207,6 +216,7 @@ impl Catalog {
                 catalog.personal.push(Personal {
                     module: module.clone(),
                     table: decl.table.clone(),
+                    since_schema,
                     fields,
                     versioned: type_of(&decl.table, "version").is_some(),
                     of,

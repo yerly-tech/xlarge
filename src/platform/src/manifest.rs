@@ -288,6 +288,8 @@ pub struct ChangedByDecl {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PersonalDecl {
     pub table: String,
+    /// First module schema version defining this table. Defaults to the first.
+    pub since_schema: Option<u32>,
     pub fields: Vec<String>,
     /// The field of this table that links it to another table's person, when
     /// these fields go with that person: a sample request's contact goes when

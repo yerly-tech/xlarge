@@ -1427,6 +1427,7 @@
 "erasure.from.left_at" = "Ayrılış günü"
 "erasure.from.updated_at" = "Son hareket"
 "erasure.erased_another_way" = "Bir hesap bu yolla silinmez; sahibi kendi hesabını siler."
+"erasure.missing_table" = "Gerekli bir tablo eksik olduğu için silme durduruldu. Yöneticinize başvurun."
 "erasure.no_such_record" = "Kişisel veri tutan böyle bir kayıt yok."
 "erasure.say_which" = "Bu kimlik birden çok türde var; hangisi olduğunu belirtin."
 "erasure.already_erased" = "Bu kaydın kişisel verileri zaten silindi."
