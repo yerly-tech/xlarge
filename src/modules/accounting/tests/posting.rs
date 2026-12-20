@@ -441,6 +441,72 @@ async fn a_failed_mirror_rolls_back_vuk_and_the_retry_writes_the_pair_once() -> 
     Ok(())
 }
 
+async fn paid_usd_receivable(price: &str, vat: &str, payments: &[&str]) -> Result<Decimal> {
+    let world = ready().await?;
+    let invoice = an_invoice(
+        &world,
+        &world.customer,
+        Some("USD"),
+        ("1", price, vat),
+        Some("41.5"),
+    )
+    .await?;
+    let mut documents = vec![format!("invoice:{}", invoice.row.id)];
+    for amount in payments {
+        let paid = collections::record_payment(
+            &world.ctx,
+            NewPayment {
+                id: invoice.row.id.clone(),
+                paid_on: "2026-09-30".into(),
+                amount: d(amount),
+                method: "transfer".into(),
+                reference: None,
+            },
+        )
+        .await?;
+        documents.push(format!("payment:{}", paid.id));
+        let ran = posting::run(&world.ctx).await?;
+        assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    }
+    let again = posting::run(&world.ctx).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0));
+    assert!(again.refused.is_empty(), "{:?}", again.refused);
+    let mut balance = Decimal::ZERO;
+    for document in documents {
+        let lines = posted(&world.handle, &document).await?;
+        if document.starts_with("invoice:") && vat == "KDV20" {
+            assert!(lines.contains(&("391".into(), d("0"), d("69.31"), None)));
+            assert!(lines.contains(&("600".into(), d("0"), d("345.69"), None)));
+        }
+        let (_, debit, credit, _) = lines
+            .into_iter()
+            .find(|(account, _, _, partner)| {
+                account == "120" && partner.as_ref() == Some(&world.customer)
+            })
+            .unwrap_or_else(|| panic!("missing receivable for {document}"));
+        balance += debit - credit;
+    }
+    Ok(balance)
+}
+
+#[tokio::test]
+async fn paid_usd_invoice_with_vat_clears_the_base_receivable() -> Result<()> {
+    assert_eq!(
+        paid_usd_receivable("8.33", "KDV20", &["10.00"]).await?,
+        d("0.00")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn paid_usd_invoice_in_two_parts_clears_the_base_receivable() -> Result<()> {
+    assert_eq!(
+        paid_usd_receivable("10.00", "KDV0", &["3.33", "6.67"]).await?,
+        d("0.00")
+    );
+    Ok(())
+}
+
 /// A dollar invoice paid on a day whose rate is not the invoice's posts the
 /// gap once: more lira is a gain on 646, less is a loss on 656, against the
 /// cash account. The receivable still clears at the invoice's rate. A second

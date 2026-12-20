@@ -39,8 +39,16 @@ pub struct Refused {
 /// Every document the ledger posts: what invoice issued, was paid and came
 /// back, and what goods cost and were worth as they moved (spec 079).
 pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<ToPost>> {
-    let mut documents =
-        xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
+    let mut documents = xlarge_module_invoice::published::to_post_with_bookings(
+        ctx.handle(),
+        ctx.timezone(),
+        |document| async move {
+            Ok(standing(ctx.handle(), &document)
+                .await?
+                .map(|entry| entry.gross))
+        },
+    )
+    .await?;
     documents.extend(crate::intake::to_post(ctx).await?);
     Ok(documents)
 }
