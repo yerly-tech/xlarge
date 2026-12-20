@@ -352,16 +352,16 @@ pub async fn grant_kinds(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<Vec<String>> {
-    grant_modules(db, handle, tenant, kind, &[]).await
+    grant_modules(db, handle, tenant, kind, None).await
 }
 
-/// A move also asks for modules the owner switched on outside the presets.
+/// A takeout with a module list records the owner's whole selection.
 pub(crate) async fn grant_modules(
     db: &Db,
     handle: &Handle,
     tenant: &str,
     kind: Option<&str>,
-    switched_on: &[String],
+    switched_on: Option<&[String]>,
 ) -> Result<Vec<String>> {
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
@@ -375,12 +375,22 @@ pub(crate) async fn grant_modules(
             chosen.push(asked);
         }
     }
-    let wants = if chosen.is_empty() {
+    let has_preset = !chosen.is_empty();
+    let wants = if !has_preset {
         given_to_no_kind(&manifests)
     } else {
         chosen.into_iter().flat_map(|p| p.modules).collect()
     };
-    let (wanted, not_granted) = grants(&manifests, &free, wants, switched_on);
+    let (wanted, not_granted) = grants(&manifests, &free, &wants, switched_on);
+    // A missing row means a new arrival at startup. Remember the owner's
+    // omissions even when the destination currently limits its free list.
+    if has_preset && let Some(live) = switched_on {
+        for key in given(&manifests, &wants) {
+            if !live.contains(&key) {
+                entitlement::restore_disabled(db, tenant, &key).await?;
+            }
+        }
+    }
     for key in &wanted {
         entitlement::grant(db, tenant, key, Some("community edition".into()), None).await?;
         // Tables and starting data, once ever. On a restore this writes
@@ -406,11 +416,17 @@ pub(crate) async fn grant_modules(
 pub(super) fn grants(
     manifests: &[ModuleManifest],
     free: &Free,
-    mut wants: Vec<String>,
-    switched_on: &[String],
+    wants: &[String],
+    switched_on: Option<&[String]>,
 ) -> (Vec<String>, Vec<String>) {
-    wants.extend_from_slice(switched_on);
-    let wanted = free.keep(manifests, given(manifests, &wants));
+    let wanted = match switched_on {
+        Some(live) => manifests
+            .iter()
+            .filter(|m| free.gives(m) && live.contains(&m.key))
+            .map(|m| m.key.clone())
+            .collect(),
+        None => free.keep(manifests, given(manifests, wants)),
+    };
     let mut not_granted: BTreeSet<_> = manifests
         .iter()
         .filter(|m| m.edition == Edition::Enterprise)
@@ -418,6 +434,7 @@ pub(super) fn grants(
         .collect();
     not_granted.extend(
         switched_on
+            .unwrap_or_default()
             .iter()
             .filter(|key| !wanted.contains(key))
             .cloned(),

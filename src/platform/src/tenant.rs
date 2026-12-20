@@ -678,8 +678,8 @@ pub struct TakeoutHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
     /// Live module names only. The destination decides what it can grant.
-    #[serde(default)]
-    pub switched_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_on: Option<Vec<String>>,
     /// Every row, as SurrealQL.
     pub rows: String,
     /// How many file lines follow this one.
@@ -763,10 +763,12 @@ pub async fn export_to<W: std::io::Write>(
         timezone: Some(tenant.timezone.clone()),
         base_currency: Some(tenant.base_currency.clone()),
         country: tenant.country.clone(),
-        switched_on: crate::entitlement::live(db, key)
-            .await?
-            .into_iter()
-            .collect(),
+        switched_on: Some(
+            crate::entitlement::live(db, key)
+                .await?
+                .into_iter()
+                .collect(),
+        ),
         rows: String::new(),
         files: 0,
     };
@@ -834,7 +836,7 @@ fn not_readable(why: &str) -> AppError {
 pub struct Origin {
     pub tenant: String,
     pub taken_at: chrono::DateTime<chrono::Utc>,
-    pub switched_on: Vec<String>,
+    pub switched_on: Option<Vec<String>>,
 }
 
 pub fn origin<R: std::io::BufRead>(reader: R) -> Result<Origin> {
@@ -853,7 +855,7 @@ struct Carried {
     timezone: Option<String>,
     base_currency: Option<String>,
     country: Option<String>,
-    switched_on: Vec<String>,
+    switched_on: Option<Vec<String>>,
     rows: String,
     /// The whole of it, for a takeout written before spec 012; `None` for one
     /// whose files are lines, read again from the source when they are wanted.
@@ -898,7 +900,7 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
         timezone: takeout.timezone,
         base_currency: takeout.base_currency,
         country: takeout.country,
-        switched_on: Vec::new(),
+        switched_on: None,
         rows: takeout.rows,
         count: takeout.files.len(),
         files: Some(takeout.files),
@@ -1334,7 +1336,7 @@ mod takeout_header {
                 timezone,
                 base_currency,
                 country: None,
-                switched_on: vec!["campaigns".into()],
+                switched_on: Some(vec!["campaigns".into()]),
                 rows: "DEFINE TABLE note;\nINSERT [{ text: \"a\\\\b\" }];\n".into(),
                 files,
             };

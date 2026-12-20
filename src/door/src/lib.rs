@@ -152,13 +152,13 @@ pub trait Product: Send + Sync + 'static {
     }
     /// Decide what to grant again and return the modules to name for the
     /// operator. The takeout's module names are untrusted and older takeouts
-    /// supply an empty list.
+    /// supply no list.
     fn grant_restored<'a>(
         &'a self,
         db: &'a xlarge_platform::db::Db,
         handle: &'a Handle,
         tenant: &'a str,
-        switched_on: &'a [String],
+        switched_on: Option<&'a [String]>,
     ) -> BoxFuture<'a, Result<Vec<String>>> {
         let _ = (db, handle, tenant, switched_on);
         Box::pin(async { Ok(Vec::new()) })

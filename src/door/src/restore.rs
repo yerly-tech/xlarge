@@ -569,7 +569,7 @@ where
             identity::end_every_session(&handle).await?;
         }
         let not_granted = product
-            .grant_restored(db, &handle, &record.key, &origin.switched_on)
+            .grant_restored(db, &handle, &record.key, origin.switched_on.as_deref())
             .await?;
         noted(
             &handle,

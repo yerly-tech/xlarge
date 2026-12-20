@@ -668,3 +668,59 @@ async fn a_restore_does_not_lay_fresh_defaults_over_what_was_asked_back() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_move_keeps_pos_off_even_after_startup() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("pos"));
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_off",
+            serde_json::json!({"id": "pos"}),
+        )
+        .await?;
+    let live = entitlement::live(&db, "acme").await?;
+    assert!(!live.contains("pos"));
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let dest = Db::in_memory().await?;
+    let files = Store::in_memory();
+    restore(&dest, &files, "acme", "Acme", &takeout, "move").await?;
+    assert_eq!(entitlement::live(&dest, "acme").await?, live);
+    assert!(
+        entitlement::list(&dest, "acme")
+            .await?
+            .iter()
+            .any(|row| row.module == "pos" && !row.enabled)
+    );
+    // Run the schema and module pass that runs on restart.
+    schema_command(&dest, Some("acme".into()), false).await?;
+    assert_eq!(entitlement::live(&dest, "acme").await?, live);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_missing_module_list_restores_the_preset() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let (first, rest) = takeout.split_once('\n').unwrap();
+    let mut header: serde_json::Value = serde_json::from_str(first).unwrap();
+    header["switchedOn"] = serde_json::json!([]);
+    let empty = format!("{header}\n{rest}");
+    restore(&db, &store, "empty", "Empty", &empty, "move").await?;
+    schema_command(&db, Some("empty".into()), false).await?;
+    assert!(entitlement::live(&db, "empty").await?.is_empty());
+
+    header.as_object_mut().unwrap().remove("switchedOn");
+    let older = format!("{header}\n{rest}");
+    restore(&db, &store, "older", "Older", &older, "move").await?;
+    assert!(entitlement::live(&db, "older").await?.contains("pos"));
+    Ok(())
+}
