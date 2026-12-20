@@ -665,18 +665,8 @@ pub(crate) async fn check_restore(
             files += 1;
         }
         let people = identity::list_users(&handle).await?.len();
-        let entries = match audit::verify(&handle).await? {
-            audit::Verdict::Whole { entries } => entries,
-            audit::Verdict::Changed { seq } => {
-                return Err(AppError::new("audit.changed").with("seq", seq));
-            }
-            audit::Verdict::Broken { seq, expected } => {
-                return Err(AppError::new("audit.broken")
-                    .with("seq", seq)
-                    .with("expected", expected));
-            }
-        };
-        Result::Ok((people, files, entries))
+        let chain = audit_line(&handle).await?;
+        Result::Ok((people, files, chain))
     }
     .await;
     // Removed whatever the reading found, a restore that stopped half way
@@ -688,10 +678,10 @@ pub(crate) async fn check_restore(
     } else {
         Ok(())
     };
-    let (people, files, entries) = read?;
+    let (people, files, chain) = read?;
     removed?;
     println!(
-        "{} restored as {check}: {people} people, {files} files, the chain whole with {entries} entries; {check} removed",
+        "{} restored as {check}: {people} people, {files} files, {chain}; {check} removed",
         file.display()
     );
     Ok(())
@@ -699,7 +689,66 @@ pub(crate) async fn check_restore(
 
 #[cfg(test)]
 mod checks {
-    use super::check_name;
+    use super::*;
+    use xlarge_platform::db::Handle;
+
+    async fn empty_chain() -> Result<Handle> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        identity::migrate(&handle).await?;
+        Ok(handle)
+    }
+
+    async fn append(handle: &Handle) -> Result<audit::Entry> {
+        note_in_the_chain_by_the_machine(handle, "acme", "test.write", serde_json::json!({}))
+            .await?;
+        Ok(audit::head(handle).await?.expect("just appended"))
+    }
+
+    #[tokio::test]
+    async fn audit_line_names_the_newest_entry() -> Result<()> {
+        let handle = empty_chain().await?;
+        append(&handle).await?;
+        let last = append(&handle).await?;
+        assert_eq!(
+            audit_line(&handle).await?,
+            format!(
+                "the chain is whole: 2 entries, head #{} {}",
+                last.seq, last.hash
+            )
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audit_line_changes_when_the_end_is_cut_off() -> Result<()> {
+        let handle = empty_chain().await?;
+        let first = append(&handle).await?;
+        let last = append(&handle).await?;
+        let before = audit_line(&handle).await?;
+        handle
+            .conn()
+            .query(
+                "REMOVE EVENT audit_is_append_only ON TABLE audit; DELETE audit WHERE seq = $seq",
+            )
+            .bind(("seq", last.seq))
+            .await?
+            .check()?;
+        let after = audit_line(&handle).await?;
+        assert!(before.ends_with(&format!("head #{} {}", last.seq, last.hash)));
+        assert!(after.ends_with(&format!("head #{} {}", first.seq, first.hash)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audit_line_for_an_empty_chain() -> Result<()> {
+        let handle = empty_chain().await?;
+        assert_eq!(
+            audit_line(&handle).await?,
+            "the chain is whole: 0 entries, no head"
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_check_name_has_the_second_and_a_random_tail() {
@@ -1381,10 +1430,19 @@ pub(crate) async fn audit_command(db: &Db, tenant: &str) -> Result<()> {
         return Err(AppError::new("tenant.deleted").on_field("tenant"));
     }
     let handle = db.tenant(&TenantId::parse(tenant)?).await?;
-    match audit::verify(&handle).await? {
+    println!("{}", audit_line(&handle).await?);
+    Ok(())
+}
+
+async fn audit_line(handle: &xlarge_platform::db::Handle) -> Result<String> {
+    match audit::verify(handle).await? {
         audit::Verdict::Whole { entries } => {
-            println!("the chain is whole: {entries} entries");
-            Ok(())
+            let unit = if entries == 1 { "entry" } else { "entries" };
+            let head = match audit::head(handle).await? {
+                Some(entry) => format!("head #{} {}", entry.seq, entry.hash),
+                None => "no head".to_owned(),
+            };
+            Ok(format!("the chain is whole: {entries} {unit}, {head}"))
         }
         audit::Verdict::Changed { seq } => Err(AppError::new("audit.changed").with("seq", seq)),
         audit::Verdict::Broken { seq, expected } => Err(AppError::new("audit.broken")

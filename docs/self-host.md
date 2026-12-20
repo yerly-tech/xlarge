@@ -217,8 +217,16 @@ docker compose -f deploy/docker-compose.yml exec server xlarge-server admin user
 docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audit --tenant acme_restored
 ```
 
-The people are there and the chain is whole: that is the check. A takeout made
-by an older build is brought up to this one as it is restored.
+A takeout made by an older build is brought up to this one as it is restored.
+
+Both `admin audit` and `restore-check` print the entry count and the chain's
+head (the newest entry's number and hash), or `no head` for an empty chain.
+If someone disables the append-only protection and cuts entries off the end,
+the remaining chain can still pass. Save the head with the workspace name
+outside the database. On the next check, look for the same hash at the saved
+number. Investigate a missing entry or a different hash. If the chain has
+grown, compare the saved entry in the audit trail with your record. A restore
+itself adds an entry, so expect a new head.
 
 The same check in one command, which takes the newest takeout of a workspace
 from a folder (named `<key>-<YYYY-MM-DD>.xlarge`, as the export above names
