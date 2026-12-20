@@ -145,6 +145,7 @@ it is published.
 
 ### Fixed
 
+- Lock exceptions granted from now on end at midnight in the workspace's time zone, not 00:00 UTC; grants already stored keep their end (#219). In a closed month, the database also refuses an entry whose stamped instant is earlier than the newest entry already in its journal, so a copied instant cannot reopen an ended grant (accounting schema 37).
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
 - An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).
 - The expiring-batch bell now follows each product's Alert days, just like the On hand list. It uses thirty days when no value is set.
