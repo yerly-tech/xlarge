@@ -1197,6 +1197,7 @@ async fn an_upgrade_from_before_version_104_holds_a_letter_left_unlanded() -> Re
              REMOVE FIELD IF EXISTS claimed_at ON mail_fetched;
              REMOVE FIELD IF EXISTS review ON mail_fetched;
              REMOVE FIELD IF EXISTS alias_record ON mail_fetched;
+             REMOVE FIELD IF EXISTS alias_target ON mail_fetched;
              CREATE mail_fetched SET message_id = 'crashed-2@example.com', alias = 'help',
                  target = 'ticket', landed = NONE;
              CREATE mail_fetched SET message_id = 'whole-2@example.com', alias = 'help',
@@ -1388,7 +1389,6 @@ async fn an_approved_letter_keeps_its_files_on_the_ticket_after_a_move() -> Resu
         )
         .await?;
         assert!(read_box(&ready).await.is_err(), "the file should fail");
-        run(&ready, "REMOVE EVENT fail_file ON attachment").await?;
         assert_eq!(count(&ready, "attachment").await?, 0);
         let mut tickets = ready
             .handle
@@ -1410,6 +1410,10 @@ async fn an_approved_letter_keeps_its_files_on_the_ticket_after_a_move() -> Resu
             .await?;
         assert_eq!(read_box(&ready).await?, (0, 0, 1));
         decide(&ready, id, "land").await?;
+        assert!(read_box(&ready).await.is_err(), "the file still fails");
+        assert_eq!(count(&ready, "attachment").await?, 0);
+        // The route has not changed since approval. Only storage recovered.
+        run(&ready, "REMOVE EVENT fail_file ON attachment").await?;
         assert_eq!(read_box(&ready).await?, (1, 0, 0));
         let mut files = ready
             .handle

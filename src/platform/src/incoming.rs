@@ -1290,10 +1290,11 @@ struct ClaimRow {
 /// now lands somewhere else than when it was claimed (another alias, target
 /// or channel or opening) is not taken: it waits for the owner (`moved`),
 /// because a read must not land old mail where an address happens to point
-/// now. A row claimed before version 105 has no `alias_record`, and is
-/// checked by its alias and its target. Once a record exists, its target
-/// still names its table even if the owner approves a move. The unique index on
-/// `message_id` and the write's retry on a conflict let one reader through.
+/// now. Compare the route with the last claim's `alias_target` (before
+/// version 107, `target`) and, since version 105, its `alias_record`.
+/// Once a record exists, `target` still names its table even if the owner
+/// approves a move. The unique index on `message_id` and the write's retry
+/// on a conflict let one reader through.
 pub(crate) async fn claim(
     handle: &Handle,
     now: DateTime<Utc>,
@@ -1307,18 +1308,18 @@ pub(crate) async fn claim(
         .guarded(
             "LET $alias_now = $alias ?? NONE;
              LET $record_now = $alias_record ?? NONE;
-             LET $row = (SELECT done, claimed_at, review, alias, target, alias_record
+             LET $row = (SELECT done, claimed_at, review, alias, target, alias_target, alias_record
                          FROM mail_fetched WHERE message_id = $message_id LIMIT 1)[0];
              LET $free = $row != NONE AND ($row.done ?? true) = false
                  AND $row.review NOT IN $held
                  AND ($row.claimed_at = NONE OR $row.claimed_at < <datetime> $stale);
              LET $moved = $row.review != 'approved'
-                 AND ($row.alias != $alias_now OR $row.target != $target
+                 AND ($row.alias != $alias_now OR ($row.alias_target ?? $row.target) != $target
                      OR ($row.alias_record != NONE AND $row.alias_record != $record_now));
              IF $row = NONE {
                  CREATE mail_fetched SET message_id = $message_id, alias = $alias_now,
-                     target = $target, alias_record = $record_now, done = false,
-                     record = $record, claim = $claim, claimed_at = <datetime> $now;
+                     target = $target, alias_target = $target, alias_record = $record_now,
+                     done = false, record = $record, claim = $claim, claimed_at = <datetime> $now;
              } ELSE IF $free AND $moved {
                  UPDATE mail_fetched SET review = 'moved'
                      WHERE message_id = $message_id AND done = false;
@@ -1326,7 +1327,7 @@ pub(crate) async fn claim(
                  UPDATE mail_fetched SET claim = $claim, claimed_at = <datetime> $now,
                      record = record ?? $record, alias = $alias_now,
                      target = IF landed = NONE THEN $target ELSE target END,
-                     alias_record = $record_now, review = NONE
+                     alias_target = $target, alias_record = $record_now, review = NONE
                      WHERE message_id = $message_id AND done = false;
              };
              RETURN (SELECT record, target, landed, done ?? true AS done, (claim ?? '') = $claim AS mine,

@@ -182,7 +182,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// and a letter remembers the channel or opening its address named
 /// (`alias_record`).
 /// 106 fills the nanosecond timestamp on channel messages written without it.
-pub const SCHEMA_VERSION: u32 = 106;
+/// 107 remembers the last claimed mail route separately from the target
+/// of a record already written (`mail_fetched.alias_target`).
+pub const SCHEMA_VERSION: u32 = 107;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;
