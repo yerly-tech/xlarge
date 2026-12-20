@@ -145,6 +145,8 @@ it is published.
 
 ### Fixed
 
+- A tax-tag rewrite now records each changed line and its invoice in the audit chain. A matching tag pair and date no longer allow changes to other issued lines (invoice schema 33).
+
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
 - The fiscal position form now marks the source or destination VAT box when its selling rate is refused.
 - An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).

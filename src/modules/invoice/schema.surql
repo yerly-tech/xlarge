@@ -1,3 +1,6 @@
+-- invoice, schema version 33: only lines named by a tax-tag rewrite can
+-- use it. Earlier rows keep their count and authorize no changes.
+--
 -- invoice, schema version 32: an invoice created already issued or already
 -- cancelled carries what issuing a draft asks for. Versions 1 to 31 stay.
 --
@@ -749,6 +752,7 @@ DEFINE EVENT OVERWRITE invoice_line_of_a_return_is_the_purchase_s ON TABLE invoi
                             WHERE old_tag = $before.declaration_tag
                               AND new_tag = $after.declaration_tag
                               AND from_on <= ($after.invoice.issued_on ?? '')
+                              AND record::id($after.id) IN (moved.line ?? [])
                         )) > 0
                     )
                 )
@@ -761,7 +765,7 @@ DEFINE EVENT OVERWRITE invoice_line_only_on_a_draft ON TABLE invoice_line
     THEN {
         -- Filling an empty declaration tag, and nothing else, is one change
         -- an issued line accepts. The backfill does it once. Replacing a tag
-        -- already stored is the other, and only when a log names that pair
+        -- already stored is the other, and only when a log names the line and pair
         -- and starts on or before this invoice's day (spec 196). Clearing
         -- the tag, or moving any other field, stays frozen.
         LET $untouched = $event = "UPDATE"
@@ -802,6 +806,7 @@ DEFINE EVENT OVERWRITE invoice_line_only_on_a_draft ON TABLE invoice_line
             WHERE old_tag = $before.declaration_tag
               AND new_tag = $after.declaration_tag
               AND from_on <= ($after.invoice.issued_on ?? '')
+              AND record::id($after.id) IN (moved.line ?? [])
         ));
         LET $rewritten = $untouched AND $figures_same
             AND ($before.declaration_tag ?? NONE) != NONE
@@ -1395,7 +1400,6 @@ DEFINE FIELD OVERWRITE done ON invoice_figures_backfill TYPE bool DEFAULT false;
 -- A logged rewrite of a declaration tag already stored (spec 196). The
 -- person chooses the first day. Lines issued on or after that day, and
 -- carrying `old_tag`, take `new_tag`. The row is written once and kept.
--- Schema version stays 22: this round already moved it for the debit note.
 DEFINE TABLE OVERWRITE tax_tag_rewrite SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE from_on ON tax_tag_rewrite TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
@@ -1405,6 +1409,9 @@ DEFINE FIELD OVERWRITE new_tag ON tax_tag_rewrite TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0 AND string::len($value) <= 40
         AND $value != old_tag;
 DEFINE FIELD OVERWRITE lines ON tax_tag_rewrite TYPE int READONLY ASSERT $value >= 0;
+DEFINE FIELD OVERWRITE moved ON tax_tag_rewrite TYPE option<array<object>> READONLY;
+DEFINE FIELD OVERWRITE moved.*.line ON tax_tag_rewrite TYPE string READONLY;
+DEFINE FIELD OVERWRITE moved.*.invoice ON tax_tag_rewrite TYPE string READONLY;
 DEFINE FIELD OVERWRITE company ON tax_tag_rewrite TYPE record<company>
     DEFAULT type::record('company', 'the');
 DEFINE FIELD OVERWRITE created_by ON tax_tag_rewrite TYPE record<app_user> READONLY;

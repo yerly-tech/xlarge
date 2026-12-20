@@ -2,6 +2,7 @@
 //! tags onto issued lines that were written before the rate had one.
 
 use rust_decimal::Decimal;
+use serde_json::{Value, json};
 use xlarge_module_invoice::identity as fiscal;
 use xlarge_module_invoice::model::{IdentityChange, Issuing, NewInvoice, NewLine};
 use xlarge_module_invoice::tags::NewRewrite;
@@ -14,7 +15,8 @@ use xlarge_platform::db::{Db, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
-use xlarge_platform::tenant;
+use xlarge_platform::registry::Registry;
+use xlarge_platform::{audit, entitlement, tenant};
 
 fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
@@ -65,6 +67,7 @@ async fn ready() -> Result<World> {
         },
     )
     .await?;
+    entitlement::grant(&db, "acme", "invoice", None, None).await?;
     let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     let customer = xlarge_module_partners::actions::create(
@@ -315,5 +318,116 @@ async fn a_stored_tag_is_rewritten_from_a_chosen_day() -> Result<()> {
         later_stayed.lines[0].row.declaration_tag.as_deref(),
         Some("satis-yeni")
     );
+    Ok(())
+}
+
+async fn rewrite_tags(ctx: &Ctx) -> Result<Value> {
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_invoice::actions::definitions())?;
+    registry.about(xlarge_module_invoice::actions::SUBJECTS)?;
+    registry
+        .call(
+            ctx,
+            "invoice.rewrite_tax_tags",
+            json!({
+                "fromOn": "2026-09-30", "oldTag": "old", "newTag": "new"
+            }),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn the_rewrite_and_chain_name_only_the_lines_that_moved() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let first = issue(&world).await?;
+    let second = issue(&world).await?;
+    set_tag(&world, Some("new")).await?;
+    let already = issue(&world).await?;
+    assert_eq!(already.lines[0].row.declaration_tag.as_deref(), Some("new"));
+
+    let result = rewrite_tags(&world.ctx).await?;
+    let handle = world.ctx.handle();
+    let entries = audit::all(handle).await?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.action == "invoice.rewrite_tax_tags")
+        .expect("rewrite in the chain");
+    let after = entry.after.as_ref().expect("rewrite details");
+    assert_eq!(after["lines"], 2);
+    let moved = after["moved"].as_array().expect("moved lines");
+    assert_eq!(moved.len(), 2);
+    for invoice in [&first, &second] {
+        assert!(
+            moved.contains(&json!({"line": invoice.lines[0].row.id, "invoice": invoice.row.id}))
+        );
+    }
+    let mut stored = handle
+        .conn()
+        .query("SELECT VALUE moved FROM ONLY type::record('tax_tag_rewrite', $id)")
+        .bind(("id", result["id"].as_str().expect("rewrite id").to_owned()))
+        .await?
+        .check()?;
+    let rows: Vec<Value> = stored.take(0)?;
+    assert_eq!(json!(rows), after["moved"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rewrite_cannot_authorize_a_later_line_with_the_same_tag() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    issue(&world).await?;
+    issue(&world).await?;
+    assert_eq!(rewrite_tags(&world.ctx).await?["lines"], 2);
+    let third = issue(&world).await?;
+    match world
+        .ctx
+        .handle()
+        .guarded("UPDATE type::record('invoice_line', $id) SET declaration_tag = 'new';")
+        .bind("id", third.lines[0].row.id.clone())
+        .run()
+        .await
+    {
+        Ok(_) => panic!("the rewrite did not name this line"),
+        Err(err) => assert_eq!(err.code, "invoice.frozen"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rewrite_only_lists_and_moves_lines_in_the_callers_company() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let local = issue(&world).await?;
+    let ctx = &world.ctx;
+    let user = identity::create_user(
+        ctx.handle(),
+        NewUser {
+            email: "other@example.com".into(),
+            name: "Other".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(ctx.handle(), "the", &ctx.principal().user).await?;
+    identity::add_company(ctx.handle(), None, &user.id, &[], None, "other", "Other").await?;
+    let grant =
+        identity::sign_in(ctx.handle(), "other@example.com", "a long enough password").await?;
+    let other = World {
+        ctx: Ctx::open(ctx.db(), ctx.files(), "acme", &grant.token).await?,
+        customer: world.customer.clone(),
+    };
+    assert_eq!(other.ctx.current_company().as_deref(), Some("other"));
+    let outside = issue(&other).await?;
+    assert_eq!(ctx.companies(), ["the"]);
+    let result = rewrite_tags(ctx).await?;
+    assert_eq!(
+        result["moved"],
+        json!([{"line": local.lines[0].row.id, "invoice": local.row.id}])
+    );
+    let kept = invoices::get(other.ctx.handle(), &outside.row.id).await?;
+    assert_eq!(kept.lines[0].row.declaration_tag.as_deref(), Some("old"));
     Ok(())
 }
