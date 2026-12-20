@@ -23,8 +23,9 @@ serious kind of report this project can receive.
 
 If someone disables the append-only protection and deletes the newest entries,
 the remaining chain can still pass verification. Record the head number and
-hash from `admin audit` outside the database. At the next check, compare the
-hash at that number with the saved hash. A missing entry or a different hash
+hash from `admin audit` outside the database. At the next check, use the
+[read-only lookup](docs/self-host.md#comparing-a-saved-audit-head) to compare
+the hash at that number with the saved hash. A missing entry or a different hash
 means the chain no longer matches your record.
 
 ## Supported versions

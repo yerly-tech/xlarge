@@ -721,6 +721,18 @@ mod checks {
     }
 
     #[tokio::test]
+    async fn audit_line_rejects_a_head_that_moved_after_verification() -> Result<()> {
+        let handle = empty_chain().await?;
+        let first = append(&handle).await?;
+        let second = append(&handle).await?;
+        for (entries, head) in [(0, Some(first)), (1, Some(second)), (1, None)] {
+            let error = audit_head(entries, head).expect_err("the two reads disagree");
+            assert_eq!(error.code, "db.conflict");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn audit_line_changes_when_the_end_is_cut_off() -> Result<()> {
         let handle = empty_chain().await?;
         let first = append(&handle).await?;
@@ -737,6 +749,24 @@ mod checks {
         let after = audit_line(&handle).await?;
         assert!(before.ends_with(&format!("head #{} {}", last.seq, last.hash)));
         assert!(after.ends_with(&format!("head #{} {}", first.seq, first.hash)));
+
+        // The saved head can be replaced even when the chain grows past it.
+        let lookup = "SELECT VALUE hash FROM audit WHERE seq = 2;";
+        let missing: Vec<String> = handle.conn().query(lookup).await?.take(0)?;
+        assert!(missing.is_empty());
+        note_in_the_chain_by_the_machine(
+            &handle,
+            "acme",
+            "test.replacement",
+            serde_json::json!({}),
+        )
+        .await?;
+        let newest = append(&handle).await?;
+        assert_eq!(newest.seq, 3);
+        assert!(audit_line(&handle).await?.ends_with(&newest.hash));
+        let hashes: Vec<String> = handle.conn().query(lookup).await?.take(0)?;
+        assert_eq!(hashes.len(), 1);
+        assert_ne!(hashes[0], last.hash);
         Ok(())
     }
 
@@ -1438,16 +1468,25 @@ async fn audit_line(handle: &xlarge_platform::db::Handle) -> Result<String> {
     match audit::verify(handle).await? {
         audit::Verdict::Whole { entries } => {
             let unit = if entries == 1 { "entry" } else { "entries" };
-            let head = match audit::head(handle).await? {
-                Some(entry) => format!("head #{} {}", entry.seq, entry.hash),
-                None => "no head".to_owned(),
-            };
+            let head = audit_head(entries, audit::head(handle).await?)?;
             Ok(format!("the chain is whole: {entries} {unit}, {head}"))
         }
         audit::Verdict::Changed { seq } => Err(AppError::new("audit.changed").with("seq", seq)),
         audit::Verdict::Broken { seq, expected } => Err(AppError::new("audit.broken")
             .with("seq", seq)
             .with("expected", expected)),
+    }
+}
+
+fn audit_head(entries: usize, head: Option<audit::Entry>) -> Result<String> {
+    // Verification numbers entries from one. A different end means the
+    // chain moved between verification and the head read.
+    match (entries, head) {
+        (0, None) => Ok("no head".to_owned()),
+        (1.., Some(entry)) if usize::try_from(entry.seq) == Ok(entries) => {
+            Ok(format!("head #{} {}", entry.seq, entry.hash))
+        }
+        _ => Err(AppError::new("db.conflict")),
     }
 }
 
