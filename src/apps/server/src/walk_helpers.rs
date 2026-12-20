@@ -119,15 +119,26 @@ pub(crate) async fn ready() -> Fixture {
 /// The same server as `ready`, with the operator's legal pages set, so a
 /// public form can link the privacy notice.
 pub(crate) async fn ready_noting(legal: Option<String>) -> Fixture {
+    ready_with_modules(legal, None).await
+}
+
+pub(crate) async fn ready_with_modules(legal: Option<String>, free: Option<&[String]>) -> Fixture {
     xlarge_scripts::set_offered(true);
     no_network();
     let db = Db::in_memory().await.expect("a database");
     let files = xlarge_platform::files::Store::in_memory();
     let tenant = TenantId::parse("acme").expect("a key");
+    if free.is_some() {
+        xlarge_platform::tenant::migrate(&db)
+            .await
+            .expect("platform schema");
+        xlarge_platform::entitlement::keep_free(&db, free)
+            .await
+            .expect("free modules");
+    }
     // The same path an operator's command takes, so the fixture cannot be
-    // set up in a way production never is: schemas applied, and every
-    // community module granted. No kind: a walk of this crate is a walk of
-    // the core, and none calls a vertical's module (spec 207 step 2.4).
+    // set up in a way production never is. Grant the community modules
+    // the operator offers, with no workspace kind (spec 207 step 2.4).
     crate::provision_as(
         &db,
         NewTenant {
@@ -149,7 +160,8 @@ pub(crate) async fn ready_noting(legal: Option<String>) -> Fixture {
     // walks of the core's menu take them out (`without_verticals`).
     let manifests = modules::manifests().expect("the manifests");
     let server_handle = db.tenant_as_server(&tenant).await.expect("a handle");
-    for key in crate::workspace::given(&manifests, &verticals()) {
+    let extra = if free.is_none() { verticals() } else { vec![] };
+    for key in crate::workspace::given(&manifests, &extra) {
         xlarge_platform::entitlement::grant(
             &db,
             "acme",

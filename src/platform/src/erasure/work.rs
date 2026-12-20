@@ -61,11 +61,13 @@ impl Catalog {
             }
             sets.join(", ")
         };
+        // One effect serves every workspace. Check the schema at decision
+        // time, including tables left behind by a module since switched off.
         let mut out = String::new();
         for personal in self.erasable() {
             let table = &personal.table;
             out.push_str(&format!(
-                "IF $t.table = '{table}' {{\n    UPDATE type::record('{table}', $t.id) SET {};\n",
+                "IF $t.table = '{table}' AND schema::table::exists('{table}') {{\n    UPDATE type::record('{table}', $t.id) SET {};\n",
                 sets(personal)
             ));
             // A row the law keeps stays as it is when its person goes.
@@ -75,10 +77,13 @@ impl Catalog {
             {
                 let link = &with.of.as_ref().expect("going with a link").field;
                 out.push_str(&format!(
-                    "    FOR $with IN (SELECT VALUE id FROM {} WHERE {link} = \
-                     type::record('{table}', $t.id)) {{\n        UPDATE $with SET {};\n    }};\n",
-                    with.table,
-                    sets(with)
+                    "    IF schema::table::exists('{related}') {{
+        FOR $with IN (SELECT VALUE id FROM {related} WHERE {link} = type::record('{table}', $t.id)) {{
+            UPDATE $with SET {};
+        }};
+    }};\n",
+                    sets(with),
+                    related = with.table,
                 ));
             }
             out.push_str("};\n");
@@ -202,8 +207,10 @@ pub(super) async fn which<'c>(
             let mut response = handle
                 .conn()
                 .query(format!(
-                    "SELECT VALUE record::id(id) FROM type::table($table)
-                     WHERE id = type::record($table, $id) {READ_AND}"
+                    "IF schema::table::exists($table) {{
+                         SELECT VALUE record::id(id) FROM type::table($table)
+                         WHERE id = type::record($table, $id) {READ_AND}
+                     }} ELSE {{ [] }}"
                 ))
                 .bind(("table", personal.table.clone()))
                 .bind(("id", id.to_string()))
@@ -216,7 +223,9 @@ pub(super) async fn which<'c>(
         } else {
             let mut response = handle
                 .conn()
-                .query("RETURN record::exists(type::record($table, $id))")
+                .query(
+                    "RETURN schema::table::exists($table) AND record::exists(type::record($table, $id))",
+                )
                 .bind(("table", personal.table.clone()))
                 .bind(("id", id.to_string()))
                 .await

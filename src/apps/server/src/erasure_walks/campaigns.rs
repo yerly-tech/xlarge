@@ -2,6 +2,65 @@
 //! kept of them while their rows stay for the counts.
 
 use super::*;
+use crate::walk_helpers::ready_with_modules;
+
+#[tokio::test]
+async fn asking_without_a_kind_finds_a_partner_without_campaigns() {
+    let fixture = ready_with_modules(None, Some(&["partners".into()])).await;
+    let owner = fixture.owner().await;
+    fixture.joins(Role::Manager).await;
+    let partner = a_person_as_a_customer(&fixture, &owner).await;
+    let asking = call(
+        &fixture,
+        &owner,
+        "erasure.ask",
+        serde_json::json!({ "id": partner["id"], "reason": "asked" }),
+    )
+    .await;
+    assert_eq!(asking["kind"], "partner");
+}
+
+#[tokio::test]
+async fn approving_erases_a_partner_and_logs_it_without_campaigns() {
+    let fixture = ready_with_modules(None, Some(&["partners".into()])).await;
+    let owner = fixture.owner().await;
+    let manager = fixture.joins(Role::Manager).await;
+    let partner = a_person_as_a_customer(&fixture, &owner).await;
+    let id = &partner["id"];
+    call(
+        &fixture,
+        &owner,
+        "erasure.ask",
+        serde_json::json!({ "id": id, "kind": "partner", "reason": "asked" }),
+    )
+    .await;
+    let step = waiting_step(&fixture, &manager).await;
+    call(
+        &fixture,
+        &manager,
+        "approvals.decide",
+        serde_json::json!({ "step": step, "decision": "approved" }),
+    )
+    .await;
+
+    let erased = call(
+        &fixture,
+        &owner,
+        "partners.get",
+        serde_json::json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(erased["name"], "Erased #1");
+    for field in ["email", "phone", "address", "city", "taxNumber"] {
+        assert!(erased[field].is_null(), "{field}: {erased}");
+    }
+    let log = call(&fixture, &owner, "erasure.log", serde_json::json!({})).await;
+    let rows = log["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["number"], 1);
+    assert_eq!(rows[0]["kind"], "partner");
+    assert_eq!(&rows[0]["record"], id);
+}
 
 /// Erasing a customer clears the copy a campaign and a mailing list kept of
 /// them: the address, the name and the partner go, while their rows stay for
