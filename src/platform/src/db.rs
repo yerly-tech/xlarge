@@ -26,13 +26,13 @@ mod sign_in;
 mod tests;
 
 pub(crate) use guarded::first_real_error;
-use guarded::refuse_own_transaction;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
 pub(crate) use guarded::{
     RETRY_FOR, SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for,
     define_again_on_conflict, pause_before,
 };
+use guarded::{refuse_early_return, refuse_own_transaction};
 use sign_in::{SigningIn, http_twin, open};
 
 /// A tenant's identity. Also the suffix of its database name.
@@ -583,6 +583,7 @@ impl Guarded<'_> {
         // string is data rather than a statement.
         let code = crate::surql::code_only(&self.body);
         refuse_own_transaction(&code)?;
+        refuse_early_return(&code)?;
 
         let body = self.body.trim().trim_end_matches(';');
         let statement = format!("BEGIN;\n{body};\nCOMMIT;");

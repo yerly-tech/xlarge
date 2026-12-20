@@ -765,6 +765,27 @@ async fn an_early_return_ends_the_body() -> Result<()> {
     let rows: Vec<serde_json::Value> = handle.conn().query("SELECT at FROM paid").await?.take(0)?;
     assert_eq!(rows.len(), 1, "the statements after the RETURN did not run");
 
+    // The same body as a plain batch would answer "applied" again and write a
+    // second row, so `run` refuses it before it reaches the database.
+    let Err(refused) = handle.guarded(body).run().await else {
+        panic!("an early RETURN in a plain batch is refused");
+    };
+    assert_eq!(refused.code, "db.early_return_needs_a_block");
+    let rows: Vec<serde_json::Value> = handle.conn().query("SELECT at FROM paid").await?.take(0)?;
+    assert_eq!(rows.len(), 1, "the refused body wrote nothing");
+    // A RETURN in an IF that is the body's last statement ends nothing that
+    // follows it, and an UPDATE's own RETURN clause is no early answer.
+    let last: Option<i64> = handle
+        .guarded("CREATE paid SET at = time::now(); IF true { RETURN 1 };")
+        .run()
+        .await?
+        .answer()?;
+    assert_eq!(last, Some(1));
+    handle
+        .guarded("IF true { UPDATE paid SET seen = true RETURN AFTER }; RETURN 9;")
+        .run()
+        .await?;
+
     // The same from inside a FOR, and a RETURN that only says what an UPDATE
     // answers ends nothing.
     let looped: Option<i64> = handle
