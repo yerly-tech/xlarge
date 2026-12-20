@@ -548,6 +548,9 @@ where
         let carried = strip_the_code_a_takeout_carried(&handle).await?;
         schema::carried_before(&handle, &carried).await?;
         apply_and_reconcile(product, &handle, Moment::Restore).await?;
+        // The rows came back unchecked; an account this build refuses keeps
+        // the workspace suspended.
+        identity::check_restored_users(&handle).await?;
         // Every erasure made in the workspace this was taken from after it
         // was taken, put back while nobody can sign in (spec 030): a takeout
         // is not a way to bring back somebody who asked to be forgotten.
