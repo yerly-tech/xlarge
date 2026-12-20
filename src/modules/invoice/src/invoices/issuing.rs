@@ -132,6 +132,20 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     let places = u32::try_from(found.row.places).unwrap_or(2);
     let (plug, plug_account) =
         crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
+    // What the sale puts on the books in the workspace's currency, stored now
+    // in its whole minor units so a later run reads the same: the gross at
+    // the rate, the VAT converted on its own, the net the rest, and what is
+    // owed, the gross less the withheld VAT (the receivables spec, section 2).
+    // Our return to a supplier is the purchase's and keeps its own formula.
+    let base = if found.row.kind == "return" {
+        None
+    } else {
+        let at = places_of(handle, &found.row.base_currency).await?;
+        let gross = crate::allocation::converted(found.net + found.vat, rate, at)?;
+        let vat = crate::allocation::converted(found.vat, rate, at)?;
+        let withheld = crate::allocation::converted(found.withheld, rate, at)?;
+        Some((gross - vat, vat, gross - withheld))
+    };
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
@@ -150,6 +164,8 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                  rate_day = $rate_day ?? NONE,
                  rounding = type::decimal($rounding),
                  rounding_account = $rounding_account ?? NONE,
+                 base_net = $base_net ?? NONE, base_vat = $base_vat ?? NONE,
+                 base_owed = $base_owed ?? NONE,
                  seller_account = {{ iban: $seller_iban ?? NONE }},
                  version = version + 1
              WHERE {READ_IN};
@@ -182,6 +198,9 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("gross", (found.gross + plug).to_string())
         .bind("rounding", plug.to_string())
         .bind("rounding_account", plug_account)
+        .bind("base_net", base.map(|(net, _, _)| net))
+        .bind("base_vat", base.map(|(_, vat, _)| vat))
+        .bind("base_owed", base.map(|(_, _, owed)| owed))
         .bind("seller_iban", seller_iban)
         .bind("due_on", found.row.due_on.clone())
         .run()

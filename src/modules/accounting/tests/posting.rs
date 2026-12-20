@@ -24,19 +24,19 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
-struct World {
-    handle: Handle,
-    ctx: Ctx,
-    customer: String,
-    abroad: String,
-    supplier: String,
+pub(crate) struct World {
+    pub(crate) handle: Handle,
+    pub(crate) ctx: Ctx,
+    pub(crate) customer: String,
+    pub(crate) abroad: String,
+    pub(crate) supplier: String,
 }
 
-fn d(text: &str) -> Decimal {
+pub(crate) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-async fn ready() -> Result<World> {
+pub(crate) async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -132,7 +132,7 @@ async fn ready() -> Result<World> {
 }
 
 /// An issued invoice for `partner`: `qty` at `price` under `vat`.
-async fn an_invoice(
+pub(crate) async fn an_invoice(
     world: &World,
     partner: &str,
     currency: Option<&str>,
@@ -178,7 +178,7 @@ async fn an_invoice(
 
 /// The lines of the entry standing for a document, as (account, debit,
 /// credit, partner).
-async fn posted(
+pub(crate) async fn posted(
     handle: &Handle,
     document: &str,
 ) -> Result<Vec<(String, Decimal, Decimal, Option<String>)>> {

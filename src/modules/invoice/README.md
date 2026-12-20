@@ -108,6 +108,27 @@ name it (spec 020).
   row stays; a refund from the payment module lowers what the row still holds,
   and a full one voids it. An invoice something was paid or returned against
   is not cancelled until that is voided.
+- **In the workspace's own currency** (schema 33): an issued invoice stores
+  what it comes to in whole minor units (`base_net`, `base_vat`,
+  `base_owed`): its gross at its rate, its VAT converted on its own, the net
+  the gross less that VAT, and what is owed, the gross less the withheld VAT.
+  A payment, a price credit note and a customer return store, when they are
+  recorded, what they take off the receivable (`base_settled`): their share
+  of what the invoice put there, worked out in integers from all the invoice
+  has settled so far (B·C1/F half up, less what the others took), so the
+  document that settles the last cent takes the last kuruş and 120 ends at
+  exactly nought. A debit note stores its gross and VAT, each converted. A
+  payment also stores the rate of its day (`cash_rate`, the latest typed on
+  or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
+  naming the currency and the day) and the cash that arrived (`base_cash`):
+  its share plus what that rate makes on its amount against the invoice's,
+  so equal rates leave no exchange difference. Each is worked out in the
+  transaction that moves the invoice's version from the one it was read at:
+  a document recorded in between refuses it as stale, and `record_payment`
+  works it out again. The posting run only reads these, so a later document
+  or a rate typed later moves nothing posted. Rows an older build recorded
+  have none and are posted as before; a part refund clears a payment's, and
+  it is posted as before too.
 - **Price credit notes** (`invoice_note`, `invoice_note_line`, spec 178): a
   discount or a price difference against an issued sale, linked to that
   invoice. Each line is a net amount plus VAT at the original line's rate.

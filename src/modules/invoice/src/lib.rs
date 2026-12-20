@@ -2,6 +2,7 @@
 //! and the workspace's fiscal identity.
 
 pub mod actions;
+pub(crate) mod allocation;
 pub mod approvals;
 pub mod collections;
 pub mod company_partner;
@@ -300,6 +301,6 @@ mod tests {
             header.contains("schema version 32"),
             "schema header is {header}; module.toml says 32"
         );
-        assert_eq!(manifest().expect("module.toml").schema_version, 32);
+        assert_eq!(manifest().expect("module.toml").schema_version, 33);
     }
 }

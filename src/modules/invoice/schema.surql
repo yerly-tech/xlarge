@@ -500,6 +500,16 @@ DEFINE FIELD OVERWRITE note ON invoice TYPE option<string>;
 -- setting at issue, so a later change to the setting does not move it.
 DEFINE FIELD OVERWRITE rounding ON invoice TYPE decimal DEFAULT 0;
 DEFINE FIELD OVERWRITE rounding_account ON invoice TYPE option<string>;
+-- What an issued sale comes to in the workspace's own currency, stored at
+-- issue in its whole minor units (kurus for the lira) so every later run reads
+-- the same (schema version 33): the gross converted at the invoice's rate,
+-- the VAT converted on its own, the net the gross less that VAT, and what is
+-- owed, the gross less the withheld VAT. The posting run reads them. An
+-- invoice an older build issued has none and is posted as it always was: its
+-- net and its VAT each converted.
+DEFINE FIELD OVERWRITE base_net ON invoice TYPE option<int>;
+DEFINE FIELD OVERWRITE base_vat ON invoice TYPE option<int>;
+DEFINE FIELD OVERWRITE base_owed ON invoice TYPE option<int>;
 -- One of the eleven Incoterms 2020 codes, or none. Written to UBL DeliveryTerms.
 DEFINE FIELD OVERWRITE incoterm ON invoice TYPE option<string>
     ASSERT $value = NONE OR $value IN [
@@ -582,6 +592,8 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR $after.registered_export != ($before.registered_export ?? false)
               OR $after.rounding != ($before.rounding ?? 0dec)
               OR $after.rounding_account != $before.rounding_account
+              OR $after.base_net != $before.base_net OR $after.base_vat != $before.base_vat
+              OR $after.base_owed != $before.base_owed
               OR $after.incoterm != $before.incoterm
               OR ($before.seller_account != NONE
                   AND $after.seller_account != $before.seller_account)
@@ -869,6 +881,17 @@ DEFINE FIELD OVERWRITE voided_at ON invoice_payment TYPE option<datetime>;
 DEFINE FIELD OVERWRITE voided_by ON invoice_payment TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE void_reason ON invoice_payment TYPE option<string>;
 DEFINE FIELD OVERWRITE version ON invoice_payment TYPE int DEFAULT 1;
+-- In the workspace's own currency, in whole minor units, worked out when the
+-- payment was recorded (schema version 33): what it took off the receivable,
+-- its share of what the invoice put there, so the payment that settles the
+-- last cent takes the last kurus; what arrived, that share and what the rate
+-- of the payment day makes on the amount against the invoice's rate; and that
+-- rate. The posting run reads them; what arrived less what was taken is the
+-- exchange difference, none when the two rates are equal. A payment an older build
+-- recorded, or one a part refund lowered, has none and is posted as before.
+DEFINE FIELD OVERWRITE base_settled ON invoice_payment TYPE option<int>;
+DEFINE FIELD OVERWRITE base_cash ON invoice_payment TYPE option<int>;
+DEFINE FIELD OVERWRITE cash_rate ON invoice_payment TYPE option<decimal>;
 DEFINE INDEX OVERWRITE invoice_payment_of ON invoice_payment FIELDS invoice;
 DEFINE EVENT OVERWRITE invoice_payment_within_what_is_open ON TABLE invoice_payment
     WHEN $event = "CREATE"
@@ -910,6 +933,12 @@ DEFINE EVENT OVERWRITE invoice_payment_is_only_voided ON TABLE invoice_payment
             IF $after.amount > $before.amount {
                 THROW '{"code":"invoice.payment_kept","field":"amount"}'
             };
+            -- A void keeps what the payment took and brought.
+            IF $after.base_settled != $before.base_settled
+               OR $after.base_cash != $before.base_cash
+               OR $after.cash_rate != $before.cash_rate {
+                THROW '{"code":"invoice.payment_kept","field":"amount"}'
+            };
             IF $after.voided_at = NONE OR $after.voided_by = NONE
                OR string::len(string::trim($after.void_reason ?? '')) = 0 {
                 THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
@@ -943,6 +972,14 @@ DEFINE FIELD OVERWRITE voided_at ON invoice_return TYPE option<datetime>;
 DEFINE FIELD OVERWRITE voided_by ON invoice_return TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE void_reason ON invoice_return TYPE option<string>;
 DEFINE FIELD OVERWRITE version ON invoice_return TYPE int DEFAULT 1;
+-- In the workspace's own currency, in whole minor units, worked out again as
+-- each line is added (schema version 33): what the return takes off the
+-- receivable, its share of what the invoice put there, and its VAT and
+-- withholding, each converted on its own. A return an older build recorded
+-- has none and is posted as before.
+DEFINE FIELD OVERWRITE base_settled ON invoice_return TYPE option<int>;
+DEFINE FIELD OVERWRITE base_vat ON invoice_return TYPE option<int>;
+DEFINE FIELD OVERWRITE base_withheld ON invoice_return TYPE option<int>;
 DEFINE INDEX OVERWRITE invoice_return_of ON invoice_return FIELDS invoice;
 DEFINE INDEX OVERWRITE invoice_return_number ON invoice_return FIELDS partner, kind, number;
 DEFINE EVENT OVERWRITE invoice_return_is_recorded_once ON TABLE invoice_return
@@ -963,18 +1000,32 @@ DEFINE EVENT OVERWRITE invoice_return_is_recorded_once ON TABLE invoice_return
 DEFINE EVENT OVERWRITE invoice_return_is_kept ON TABLE invoice_return
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"invoice.return_kept"}' };
+-- A return is voided, or, standing, has what it comes to in the workspace's
+-- currency worked out again as a line is added: nothing else moves, and that
+-- leaves its version where it was.
 DEFINE EVENT OVERWRITE invoice_return_is_only_voided ON TABLE invoice_return
     WHEN $event = "UPDATE"
     THEN {
-        IF $after.version != $before.version + 1 {
-            THROW '{"code":"invoice.stale","field":"version"}'
-        };
-        IF $before.voided_at != NONE {
-            THROW '{"code":"invoice.already_voided","field":"voidReason"}'
-        };
-        IF $after.voided_at = NONE OR $after.voided_by = NONE
-           OR string::len(string::trim($after.void_reason ?? '')) = 0 {
-            THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
+        IF $after.voided_at = NONE AND $before.voided_at = NONE {
+            IF $after.version != $before.version OR $after.voided_by != NONE
+               OR $after.void_reason != NONE {
+                THROW '{"code":"invoice.return_kept"}'
+            };
+        } ELSE {
+            IF $after.version != $before.version + 1 {
+                THROW '{"code":"invoice.stale","field":"version"}'
+            };
+            IF $before.voided_at != NONE {
+                THROW '{"code":"invoice.already_voided","field":"voidReason"}'
+            };
+            IF $after.voided_by = NONE
+               OR string::len(string::trim($after.void_reason ?? '')) = 0 {
+                THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
+            };
+            IF $after.base_settled != $before.base_settled OR $after.base_vat != $before.base_vat
+               OR $after.base_withheld != $before.base_withheld {
+                THROW '{"code":"invoice.return_kept"}'
+            };
         };
     };
 
@@ -1065,6 +1116,15 @@ DEFINE FIELD OVERWRITE note ON invoice_note TYPE option<string>;
 DEFINE FIELD OVERWRITE origin_note ON invoice_note TYPE option<record<invoice_note>>;
 DEFINE FIELD OVERWRITE created_by ON invoice_note TYPE record<app_user>;
 DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::now();
+-- In the workspace's own currency, in whole minor units, at the invoice's
+-- rate, worked out when the note was issued (schema version 33): a credit
+-- note's share of what the invoice put on the receivable, so the note that
+-- settles the last cent takes the last kurus; a debit note's gross; and the
+-- VAT of either, converted on its own. A note an older build issued has none
+-- and is posted as before.
+DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
+DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
+DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;

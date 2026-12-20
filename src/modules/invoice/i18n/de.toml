@@ -226,6 +226,7 @@
 "invoice.show.all" = "Alle ausgestellten"
 "invoice.has_payments" = "Auf diese Rechnung wurde gezahlt oder zurückgegeben. Stornieren Sie zuerst die Zahlung oder die Rückgabe."
 "invoice.pays_more_than_open" = "Das ist mehr, als auf dieser Rechnung noch offen ist."
+"invoice.no_rate_for_the_day" = "Für {currency} gibt es am {day} und an keinem Tag davor einen Kurs. Tragen Sie in der Währungsübersicht einen ein, um diese Zahlung zu erfassen."
 "invoice.payment_kept" = "Eine Zahlung wird nie gelöscht. Stornieren Sie sie mit einem Grund."
 "invoice.refund_more_than_payment" = "Eine Rückerstattung kann nicht mehr zurückgeben, als die Zahlung noch enthält."
 "invoice.return_kept" = "Eine Rückgabe wird nie geändert oder gelöscht. Stornieren Sie sie mit einem Grund."
