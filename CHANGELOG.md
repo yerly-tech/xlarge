@@ -145,6 +145,8 @@ it is published.
 
 ### Fixed
 
+- Anthropic requests keep the previous API version and omit the SDK's server diagnostics. The embedding and timestamp clients ignore system proxies and no longer request gzip when built with the model SDK.
+
 - A course sign-in code used before trainings schema 9 can no longer sign a learner in again after an upgrade. Trainings schema 11 removes those spent codes and keeps unused codes valid until they expire (#222).
 
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).

@@ -180,6 +180,8 @@ impl Provider for HttpStamp {
             return None;
         }
         let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .no_gzip()
             .timeout(Duration::from_secs(2))
             .build()
             .ok()?;
@@ -190,6 +192,10 @@ impl Provider for HttpStamp {
         response.bytes().ok().map(|body| body.to_vec())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../http_settings.rs"]
+mod http_settings;
 
 #[cfg(test)]
 mod tests {
@@ -271,5 +277,17 @@ mod tests {
             ask(&url).expect_err("silence"),
             "neither timestamp provider returned a stamp"
         );
+    }
+
+    #[tokio::test]
+    async fn http_settings_are_explicit() {
+        super::http_settings::check(async |url| {
+            tokio::task::spawn_blocking(move || {
+                let _ = HttpStamp::new(url).ask(LAB_USER, LAB_PASSWORD, b"request");
+            })
+            .await
+            .unwrap();
+        })
+        .await;
     }
 }
