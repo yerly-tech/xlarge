@@ -138,6 +138,42 @@ pub(super) async fn ensure_postable_in(
 /// Its checks are the database's; the ones here only say them sooner and on the
 /// right field. The answer remains the VUK id for existing callers.
 pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<String> {
+    write_with_replacement(handle, by, draft, None).await
+}
+
+/// Prepare both entries before taking numbers. If either ledger refuses the
+/// replacement, the reversal and its numbers roll back with it.
+pub(super) async fn write_with_replacement(
+    handle: &Handle,
+    by: &str,
+    draft: Draft,
+    replacement: Option<Draft>,
+) -> Result<String> {
+    let first = prepare(handle, by, draft).await?;
+    let mut transaction = handle
+        .guarded("LET $entry = $first")
+        .bind("first", first.fields)
+        .bind("by", by)
+        .and(first.sql);
+    if let Some(draft) = replacement {
+        let next = prepare(handle, by, draft).await?;
+        transaction = transaction
+            .and("LET $entry = $next")
+            .bind("next", next.fields)
+            .and(next.sql);
+    }
+    let _one_at_a_time = series::hold(handle).await;
+    transaction.run().await?;
+    Ok(first.id)
+}
+
+struct Prepared {
+    id: String,
+    sql: String,
+    fields: serde_json::Value,
+}
+
+async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
     // Every entry in the books is written here: a post to the ledger.
     xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
     let debit: Decimal = draft.lines.iter().map(|line| line.debit).sum();
@@ -164,22 +200,20 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
     let mirror_key = the_series(handle, &journal, &company, LedgerKind::TfrsIfrs, year).await?;
     let take = series::taking(&key, &draft.day[..4], "number")?;
     let mirror_take = series::taking(&mirror_key, &draft.day[..4], "mirror_number")?;
-    let _one_at_a_time = series::hold(handle).await;
     let id = ids::new_id();
     let mirror_id = ids::new_id();
     let seal_amount = debit.normalize().to_string();
-    handle
-        .guarded(format!(
+    let sql = format!(
             "{take}
              LET $seal_previous = (SELECT VALUE seal FROM journal_entry
-                 WHERE journal = $journal
-                   AND company = type::record('company', $company)
+                 WHERE journal = $entry.journal
+                   AND company = type::record('company', $entry.company)
                    AND (ledger ?? 'VUK') = 'VUK'
                    AND seal != NONE
                  ORDER BY number DESC LIMIT 1)[0] ?? '';
-             LET $seal = crypto::sha256($seal_previous + '|' + $number + '|' + $day + '|'
-                 + $journal + '|' + $seal_amount + '|' + $description);
-             LET $written = array::map($lines, |$line| {{
+             LET $seal = crypto::sha256($seal_previous + '|' + $number + '|' + $entry.day + '|'
+                 + $entry.journal + '|' + $entry.seal_amount + '|' + $entry.description);
+             LET $written = array::map($entry.lines, |$line| {{
                  account: type::record('account', $line.account),
                  partner: IF $line.partner = NONE OR $line.partner = NULL THEN NONE
                           ELSE type::record('partner', $line.partner) END,
@@ -190,73 +224,53 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                  }}) END
              }});
              LET $created_at = time::now();
-             CREATE type::record('journal_entry', $id) SET ledger = 'VUK',
-                 number = $number, day = $day,
-                 period = $period, description = $description, source = $source,
-                 journal = $journal,
-                 company = type::record('company', $company),
-                 posting = $posting ?? NONE,
-                 reverses = IF ($reverses ?? NONE) = NONE THEN NONE
-                            ELSE type::record('journal_entry', $reverses) END,
-                 document = $document ?? NONE, lines = $written, created_by = $by,
+             CREATE type::record('journal_entry', $entry.id) SET ledger = 'VUK',
+                 number = $number, day = $entry.day,
+                 period = $entry.period, description = $entry.description, source = $entry.source,
+                 journal = $entry.journal,
+                 company = type::record('company', $entry.company),
+                 posting = $entry.posting ?? NONE,
+                 reverses = IF ($entry.reverses ?? NONE) = NONE THEN NONE
+                            ELSE type::record('journal_entry', $entry.reverses) END,
+                 document = $entry.document ?? NONE, lines = $written, created_by = $by,
                  created_at = $created_at, seal = $seal, seal_previous = $seal_previous;
              {mirror_take}
              LET $mirror_seal_previous = (SELECT VALUE seal FROM journal_entry
-                 WHERE journal = $journal
-                   AND company = type::record('company', $company)
+                 WHERE journal = $entry.journal
+                   AND company = type::record('company', $entry.company)
                    AND ledger = 'TFRS_IFRS' AND seal != NONE
                  ORDER BY number DESC LIMIT 1)[0] ?? '';
              LET $mirror_seal = crypto::sha256($mirror_seal_previous + '|' + $mirror_number + '|'
-                 + $day + '|' + $journal + '|' + $seal_amount + '|' + $description);
-             LET $mirror_reverses = IF ($reverses ?? NONE) = NONE THEN NONE
+                 + $entry.day + '|' + $entry.journal + '|' + $entry.seal_amount + '|' + $entry.description);
+             LET $mirror_reverses = IF ($entry.reverses ?? NONE) = NONE THEN NONE
                  ELSE (SELECT VALUE id FROM journal_entry
                      WHERE ledger = 'TFRS_IFRS'
-                       AND base = type::record('journal_entry', $reverses)
+                       AND base = type::record('journal_entry', $entry.reverses)
                      LIMIT 1)[0] END;
-             CREATE type::record('journal_entry', $mirror_id) SET ledger = 'TFRS_IFRS',
-                 base = type::record('journal_entry', $id), number = $mirror_number, day = $day,
-                 period = $period, description = $description, source = $source,
-                 journal = $journal,
-                 company = type::record('company', $company),
-                 posting = $posting ?? NONE, reverses = $mirror_reverses,
-                 document = $document ?? NONE, lines = $written, created_by = $by,
+             CREATE type::record('journal_entry', $entry.mirror_id) SET ledger = 'TFRS_IFRS',
+                 base = type::record('journal_entry', $entry.id), number = $mirror_number, day = $entry.day,
+                 period = $entry.period, description = $entry.description, source = $entry.source,
+                 journal = $entry.journal,
+                 company = type::record('company', $entry.company),
+                 posting = $entry.posting ?? NONE, reverses = $mirror_reverses,
+                 document = $entry.document ?? NONE, lines = $written, created_by = $by,
                  created_at = $created_at, seal = $mirror_seal,
-                 seal_previous = $mirror_seal_previous;"
-        ))
-        .bind("company", company)
-        .bind("seal_amount", seal_amount)
-        .bind("id", id.clone())
-        .bind("mirror_id", mirror_id)
-        .bind("day", draft.day)
-        .bind("period", period)
-        .bind("description", draft.description)
-        .bind("source", draft.source)
-        .bind("journal", journal)
-        .bind("posting", draft.posting)
-        .bind("reverses", draft.reverses)
-        .bind("document", draft.document)
-        .bind(
-            "lines",
-            draft
-                .lines
-                .iter()
-                .map(|line| {
-                    serde_json::json!({
-                        "account": line.account,
-                        "partner": line.partner,
-                        "debit": line.debit.to_string(),
-                        "credit": line.credit.to_string(),
-                        "note": line.note,
-                        "analytic": line.analytic.iter().map(|part| serde_json::json!({
-                            "account": part.account,
-                            "kurus": part.kurus,
-                        })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect::<Vec<_>>(),
-        )
-        .bind("by", by.to_string())
-        .run()
-        .await?;
-    Ok(id)
+                 seal_previous = $mirror_seal_previous"
+        );
+    let fields = serde_json::json!({
+        "company": company,
+        "seal_amount": seal_amount,
+        "id": id,
+        "mirror_id": mirror_id,
+        "day": draft.day,
+        "period": period,
+        "description": draft.description,
+        "source": draft.source,
+        "journal": journal,
+        "posting": draft.posting,
+        "reverses": draft.reverses,
+        "document": draft.document,
+        "lines": draft.lines,
+    });
+    Ok(Prepared { id, sql, fields })
 }

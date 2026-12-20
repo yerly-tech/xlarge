@@ -13,7 +13,7 @@ use super::entries::entry_for_reversal;
 use super::entries::entry_in_ledger;
 use super::journal::ensure_postable_in;
 use super::journal::the_series;
-use super::{AnalyticBit, Draft, DraftLine, JOURNALS, a_day, by_code, scope, tidy, write};
+use super::{AnalyticBit, Draft, DraftLine, JOURNALS, a_day, by_code, scope, tidy};
 
 #[derive(Deserialize, SurrealValue)]
 struct AdjustmentBase {
@@ -331,6 +331,27 @@ pub(crate) async fn reverse_entry(
     day: &str,
     why: Option<String>,
 ) -> Result<String> {
+    correct_entry(handle, by, id, day, why, None).await
+}
+
+pub(crate) async fn replace_entry(
+    handle: &Handle,
+    by: &str,
+    id: &str,
+    day: &str,
+    replacement: Draft,
+) -> Result<String> {
+    correct_entry(handle, by, id, day, None, Some(replacement)).await
+}
+
+async fn correct_entry(
+    handle: &Handle,
+    by: &str,
+    id: &str,
+    day: &str,
+    why: Option<String>,
+    replacement: Option<Draft>,
+) -> Result<String> {
     let found = entry_for_reversal(handle, id).await?;
     let adjustment = found.source == "adjustment";
     if found.ledger != LedgerKind::VUK && !adjustment {
@@ -445,7 +466,7 @@ pub(crate) async fn reverse_entry(
         )
         .await
     } else {
-        write(
+        super::journal::write_with_replacement(
             handle,
             by,
             Draft {
@@ -459,6 +480,7 @@ pub(crate) async fn reverse_entry(
                 company,
                 lines,
             },
+            replacement,
         )
         .await
     }

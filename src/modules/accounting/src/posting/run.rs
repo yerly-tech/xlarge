@@ -20,7 +20,7 @@ use super::standing::{loss, standing, times_posted};
 pub struct Ran {
     pub posted: usize,
     pub reversed: usize,
-    /// Documents whose day falls into a closed month.
+    /// Documents waiting for an open posting or reversal day.
     pub waiting: usize,
     pub refused: Vec<Refused>,
 }
@@ -92,26 +92,33 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             if wanted && posted.says(&document) {
                 continue;
             }
-            // Undone, or its amount moved: what stands is reversed — on the
-            // day it was undone, or today when it moved.
-            let day = match (&document.undone_on, wanted) {
-                (Some(day), false) => day.clone(),
-                _ => today.clone(),
+            let day = if wanted {
+                &today
+            } else {
+                document.undone_on.as_ref().unwrap_or(&today)
             };
             if ledger::closed(handle, &day[..7]).await? {
                 ran.waiting += 1;
                 continue;
             }
-            ledger::reverse_entry(handle, by, &posted.id, &day, None).await?;
-            ran.reversed += 1;
-        }
-        if !wanted {
+            if !wanted {
+                ledger::reverse_entry(handle, by, &posted.id, day, None).await?;
+                ran.reversed += 1;
+                continue;
+            }
+        } else if !wanted {
             continue;
         }
-        if ledger::closed(handle, &document.day[..7]).await? {
-            ran.waiting += 1;
-            continue;
-        }
+        // Only a correction can move to today, already checked above.
+        let day = if ledger::closed(handle, &document.day[..7]).await? {
+            if standing.is_none() {
+                ran.waiting += 1;
+                continue;
+            }
+            today.clone()
+        } else {
+            document.day.clone()
+        };
         let Some(profile) = profiles.get(&document.profile) else {
             ran.refused.push(Refused {
                 document: document.document.clone(),
@@ -204,32 +211,35 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         }
         crate::analytic::carry(handle, &document.document, places, &sides, &mut lines).await?;
         let n = times_posted(handle, &document.document).await? + 1;
-        let written = ledger::write(
-            handle,
-            by,
-            Draft {
-                day: document.day.clone(),
-                // The document's own reference. The profile id (`sale.home`) is
-                // a code the profile screen names; writing the code here put
-                // it on the journal as text.
-                description: document.reference.clone(),
-                source: "posting",
-                posting: Some(format!("{}#{n}", document.document)),
-                reverses: None,
-                document: Some(document.document.clone()),
-                journal: journal_of(&document.profile).into(),
-                company: document.company.clone(),
-                lines,
-            },
-        )
-        .await;
+        let draft = Draft {
+            day,
+            // The document's own reference. The profile id (`sale.home`) is
+            // a code the profile screen names; writing the code here put
+            // it on the journal as text.
+            description: document.reference.clone(),
+            source: "posting",
+            posting: Some(format!("{}#{n}", document.document)),
+            reverses: None,
+            document: Some(document.document.clone()),
+            journal: journal_of(&document.profile).into(),
+            company: document.company.clone(),
+            lines,
+        };
+        let written = if let Some(posted) = &standing {
+            ledger::replace_entry(handle, by, &posted.id, &today, draft).await
+        } else {
+            ledger::write(handle, by, draft).await
+        };
         match written {
-            Ok(_) => ran.posted += 1,
+            Ok(_) => {
+                ran.posted += 1;
+                ran.reversed += usize::from(standing.is_some());
+            }
             Err(err)
                 if err.code == "db.duplicate"
                     && crate::posting::standing(handle, &document.document)
                         .await?
-                        .is_some() => {}
+                        .is_some_and(|posted| posted.says(&document)) => {}
             Err(err) => return Err(err),
         }
     }

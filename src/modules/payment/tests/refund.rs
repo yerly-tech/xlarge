@@ -6,10 +6,12 @@
 use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
+use xlarge_module_accounting::{ledger, model::Closing, posting};
 use xlarge_module_invoice::invoices;
 use xlarge_module_payment::engine;
 use xlarge_module_payment::model::Save;
 use xlarge_module_payment::settings;
+use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
@@ -225,5 +227,118 @@ async fn a_part_refund_leaves_the_invoice_partly_paid_and_reduces_the_posting() 
     let after = net(&world.handle, &document).await?;
     assert_eq!(of(&after, "102"), d("800.00"));
     assert_eq!(of(&after, "120"), d("-800.00"));
+    Ok(())
+}
+
+async fn journal_days(handle: &Handle) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE day FROM journal_entry")
+        .await?;
+    let mut days: Vec<String> = response.take(0)?;
+    days.sort();
+    Ok(days)
+}
+
+async fn november_payment() -> Result<(World, String, String)> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
+    let world = world(&db).await?;
+    let tx = settled(&world).await?;
+    let document = format!("payment:{}", invoice_payment(&world.handle, &tx).await?);
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-11".into(),
+        },
+    )
+    .await?;
+    db.set_clock(Clock::fixed("2026-12-10T09:00:00Z").expect("December"));
+    Ok((world, tx, document))
+}
+
+#[tokio::test]
+async fn a_part_refund_after_close_books_the_change_on_the_refund_day() -> Result<()> {
+    let (world, tx, document) = november_payment().await?;
+    let mut days = journal_days(&world.handle).await?;
+    engine::refund(&world.owner, &tx, 40_000).await?;
+    let ran = posting::run(&world.owner).await?;
+    let after = net(&world.handle, &document).await?;
+    assert_eq!(of(&after, "102"), d("800.00"));
+    assert_eq!(of(&after, "120"), d("-800.00"));
+    assert_eq!(
+        invoices::get(&world.handle, &world.invoice).await?.open,
+        d("400.00")
+    );
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (1, 1, 0),
+        "{ran:?}"
+    );
+    // Each ledger gets the reversal and the replacement.
+    days.extend(vec!["2026-12-10".to_string(); 4]);
+    assert_eq!(journal_days(&world.handle).await?, days);
+
+    let again = posting::run(&world.owner).await?;
+    assert_eq!(
+        (again.posted, again.reversed, again.waiting),
+        (0, 0, 0),
+        "{again:?}"
+    );
+    assert_eq!(journal_days(&world.handle).await?, days);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_part_refund_waits_without_reversing_when_today_is_closed_too() -> Result<()> {
+    let (world, tx, document) = november_payment().await?;
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-12".into(),
+        },
+    )
+    .await?;
+    let days = journal_days(&world.handle).await?;
+    engine::refund(&world.owner, &tx, 40_000).await?;
+    let ran = posting::run(&world.owner).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (0, 0, 1),
+        "{ran:?}"
+    );
+    assert_eq!(journal_days(&world.handle).await?, days);
+    assert_eq!(
+        of(&net(&world.handle, &document).await?, "102"),
+        d("1200.00")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_replacement_rolls_back_the_reversal() -> Result<()> {
+    let (world, tx, document) = november_payment().await?;
+    let days = journal_days(&world.handle).await?;
+    engine::refund(&world.owner, &tx, 40_000).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            r#"DEFINE EVENT reject_replacement ON TABLE journal_entry
+               WHEN $after.source = 'posting' AND $after.ledger = 'TFRS_IFRS'
+               THEN { THROW '{"code":"accounting.replacement_failed"}' };"#,
+        )
+        .await?
+        .check()?;
+    let err = posting::run(&world.owner)
+        .await
+        .expect_err("replacement refused");
+    assert_eq!(err.code, "accounting.replacement_failed");
+    assert_eq!(journal_days(&world.handle).await?, days);
+    assert_eq!(
+        of(&net(&world.handle, &document).await?, "102"),
+        d("1200.00")
+    );
     Ok(())
 }

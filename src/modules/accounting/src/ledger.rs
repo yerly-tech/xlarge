@@ -27,8 +27,8 @@ mod seal;
 
 pub(crate) use accounts::MOVED;
 pub use accounts::{account, accounts, add_account, by_code, seed, update_account};
-pub(crate) use corrections::reverse_entry;
 pub use corrections::{adjust, reverse};
+pub(crate) use corrections::{replace_entry, reverse_entry};
 pub use entries::{EntryAsk, add_entry, add_simple_entry, entries, entries_page_in_ledger, entry};
 pub(crate) use entries::{add_entry_posted, posted_under};
 pub(crate) use entries::{
