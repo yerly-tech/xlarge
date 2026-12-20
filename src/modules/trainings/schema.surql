@@ -618,4 +618,3 @@ DEFINE EVENT OVERWRITE course_certificate_is_kept ON TABLE course_certificate
 
 -- recompute
 DELETE course_learner_code WHERE used_at != NONE;
-REMOVE FIELD IF EXISTS used_at ON course_learner_code;
