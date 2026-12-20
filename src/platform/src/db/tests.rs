@@ -496,3 +496,26 @@ async fn read_kept(db: &Db, tenant: &TenantId) -> String {
         .unwrap_or("")
         .to_string()
 }
+
+/// A definition sent in a transaction that fails says why. Every other
+/// statement of it answers "was not executed" too, and the first error the
+/// response holds is one of those, which told a schema step only
+/// `db.unexpected`.
+#[tokio::test]
+async fn a_definition_that_fails_reports_its_own_error() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant(&TenantId::parse("defines")?).await?;
+    let refused = define_again_on_conflict_for(
+        handle.conn(),
+        "BEGIN;
+         DEFINE TABLE IF NOT EXISTS defined_then_refused SCHEMALESS;
+         THROW '{\"code\":\"schema.the_cause\",\"field\":\"line\"}';
+         COMMIT;",
+        std::time::Duration::from_millis(50),
+    )
+    .await
+    .expect_err("the THROW refuses the definition");
+    assert_eq!(refused.code, "schema.the_cause", "{refused:?}");
+    assert_eq!(refused.field.as_deref(), Some("line"), "{refused:?}");
+    Ok(())
+}

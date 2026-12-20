@@ -145,6 +145,7 @@ it is published.
 
 ### Fixed
 
+- A schema definition sent in a transaction that fails reports the error that stopped it, not the database's generic "was not executed" (`db.unexpected`), so an upgrade that stops says why, and a collision with another process defining at the same moment is tried again as one.
 - A workspace restored from a takeout whose account breaks this build's rules (an e-mail that is not one, say) stays suspended and names the field, instead of opening with an account nobody could save again. The takeout's rows come back without the field checks; every account is checked before the workspace opens.
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
 - An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).
