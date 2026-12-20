@@ -209,25 +209,34 @@ impl Guarded<'_> {
 /// Every statement of an aborted transaction carries a placeholder; exactly one
 /// carries the cause. Picking the lowest-numbered error picks a placeholder, so
 /// the cause is looked for by what it is not.
+///
+/// A placeholder is the whole message and nothing else. A cause may quote one:
+/// a THROW that names an earlier failure in its params is still the cause, and
+/// looking for the phrase inside the message dropped it as filler.
 pub(crate) fn first_real_error(
     errors: std::collections::HashMap<usize, surrealdb::Error>,
 ) -> AppError {
-    const PLACEHOLDERS: [&str; 2] = [
-        "was not executed due to a failed transaction",
-        "the transaction was aborted due to a prior error",
-    ];
     let mut ordered: Vec<(usize, surrealdb::Error)> = errors.into_iter().collect();
     ordered.sort_by_key(|(at, _)| *at);
-    let cause = ordered.iter().find(|(_, err)| {
-        let text = err.to_string();
-        !PLACEHOLDERS.iter().any(|filler| text.contains(filler))
-    });
+    let cause = ordered.iter().find(|(_, err)| !is_placeholder(err));
     match cause {
         Some((at, err)) => crate::error::from_database_error_at(err, Some(*at)),
         // Every error was a placeholder, which should not happen; say so rather
         // than inventing a code.
         None => AppError::internal("db.transaction_failed_without_a_cause"),
     }
+}
+
+/// The two messages SurrealDB 4.1.2 puts on the statements of a transaction
+/// that failed elsewhere (`finalise_slots` in its `dbs/executor.rs`): every
+/// statement before the failure, and the `COMMIT`.
+const PLACEHOLDERS: [&str; 2] = [
+    "The query was not executed due to a failed transaction",
+    "Cannot COMMIT: the transaction was aborted due to a prior error",
+];
+
+fn is_placeholder(err: &surrealdb::Error) -> bool {
+    PLACEHOLDERS.contains(&err.message())
 }
 
 /// A body may not open or close a transaction of its own: the platform's
