@@ -189,7 +189,6 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                      account: <string> $part.account, kurus: <int> $part.kurus
                  }}) END
              }});
-             LET $created_at = time::now();
              CREATE type::record('journal_entry', $id) SET ledger = 'VUK',
                  number = $number, day = $day,
                  period = $period, description = $description, source = $source,
@@ -199,7 +198,7 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                  reverses = IF ($reverses ?? NONE) = NONE THEN NONE
                             ELSE type::record('journal_entry', $reverses) END,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = $created_at, seal = $seal, seal_previous = $seal_previous;
+                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;
              {mirror_take}
              LET $mirror_seal_previous = (SELECT VALUE seal FROM journal_entry
                  WHERE journal = $journal
@@ -220,10 +219,11 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                  company = type::record('company', $company),
                  posting = $posting ?? NONE, reverses = $mirror_reverses,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = $created_at, seal = $mirror_seal,
+                 created_at = <datetime> $created_at, seal = $mirror_seal,
                  seal_previous = $mirror_seal_previous;"
         ))
         .bind("company", company)
+        .bind("created_at", handle.now())
         .bind("seal_amount", seal_amount)
         .bind("id", id.clone())
         .bind("mirror_id", mirror_id)

@@ -18,7 +18,7 @@ Ausgestellte Rechnungen, Zahlungen und Rückgaben werden jede Nacht gebucht. Ist
 
 ## Gut zu wissen
 - Nur der Inhaber schließt einen Monat ab und öffnet ihn wieder; der Grund bleibt erhalten.
-- Eine Sperrausnahme öffnet bis zum gewählten Tag nur das genannte Ledger für diese Person. Eine Anpassung in einem Ledger braucht nur dessen Erteilung; ein gewöhnliches Basispaar braucht in einem abgeschlossenen Monat eine Erteilung für VUK und TFRS/IFRS.
+- Eine Sperrausnahme öffnet nur das genannte Ledger für diese Person. Sie gilt bis Mitternacht am Ende des gewählten Tages in der Zeitzone des Arbeitsbereichs. Eine Anpassung in einem Ledger braucht nur dessen Erteilung; ein gewöhnliches Basispaar braucht in einem abgeschlossenen Monat eine Erteilung für VUK und TFRS/IFRS.
 - Erneutes Buchen bucht keinen Beleg doppelt. Eine gebuchte Rechnung, die storniert wird, wird gegengebucht.
 - Ein Beleg, dessen Datum in einen abgeschlossenen Monat fällt, wird nicht gebucht; er wartet als Befund. Öffnen Sie den Monat wieder oder fragen Sie den Steuerberater.
 - Eine Profiländerung gilt für Buchungen ab dann; erfasste Buchungssätze bleiben. Profile ändern Inhaber oder Manager.

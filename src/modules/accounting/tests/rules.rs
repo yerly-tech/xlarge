@@ -8,6 +8,7 @@ use xlarge_module_accounting::ledger;
 use xlarge_module_accounting::model::{
     Closing, ExceptionGrant, LedgerKind, NewEntry, NewLine, Reopening, Reversing, SealAsk,
 };
+use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
@@ -28,13 +29,17 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("Europe/Istanbul").await
+}
+
+async fn ready_in(timezone: &str) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
         tenant::NewTenant {
             key: "acme".into(),
             name: "Acme".into(),
-            timezone: Some("Europe/Istanbul".into()),
+            timezone: Some(timezone.into()),
             base_currency: None,
             state: None,
         },
@@ -757,6 +762,74 @@ async fn a_posted_entry_is_sealed_to_the_one_before_it() -> Result<()> {
         .expect_err("a posted entry stays");
     assert_eq!(err.code, "accounting.entry_is_kept");
     Ok(())
+}
+
+async fn check_exception_end(zone: &str, day: &str, before: &str, after: &str) -> Result<()> {
+    let world = ready_in(zone).await?;
+    world
+        .db
+        .set_clock(Clock::fixed(before).expect("before midnight"));
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-02".into(),
+        },
+    )
+    .await?;
+    let grant = |ledger| ExceptionGrant {
+        period: "2026-02".into(),
+        ledger,
+        person: "books@example.com".into(),
+        until: day.into(),
+        reason: "The books were late".into(),
+    };
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        let granted = ledger::grant_exception(&world.owner, grant(ledger)).await?;
+        assert_eq!(granted.until_on, day);
+    }
+    let entry = || {
+        an_entry(
+            "2026-02-15",
+            vec![line("100", Some("5"), None), line("500", None, Some("5"))],
+        )
+    };
+    ledger::add_entry(&world.accountant, entry()).await?;
+
+    world
+        .db
+        .set_clock(Clock::fixed(after).expect("exception expired"));
+    let err = ledger::add_entry(&world.accountant, entry())
+        .await
+        .expect_err("closed again");
+    assert_eq!(err.code, "accounting.period_closed");
+    let err = ledger::grant_exception(&world.owner, grant(LedgerKind::VUK))
+        .await
+        .expect_err("the chosen day has ended");
+    assert_eq!(err.code, "accounting.exception_until_passed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_istanbul_midnight() -> Result<()> {
+    check_exception_end(
+        "Europe/Istanbul",
+        "2026-12-10",
+        "2026-12-10T20:30:00Z",
+        "2026-12-10T21:30:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_berlin_midnight_after_the_spring_clock_change() -> Result<()> {
+    // This 23-hour day starts in CET and ends in CEST.
+    check_exception_end(
+        "Europe/Berlin",
+        "2026-03-29",
+        "2026-03-29T21:59:59Z",
+        "2026-03-29T22:00:00Z",
+    )
+    .await
 }
 
 /// A closed month takes an entry only for the person the owner named, until

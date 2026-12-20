@@ -151,9 +151,10 @@ async fn write_ledger_adjustment(
                  reverses = IF ($reverses ?? NONE) = NONE THEN NONE
                             ELSE type::record('journal_entry', $reverses) END,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = time::now(), seal = $seal, seal_previous = $seal_previous;"
+                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;"
         ))
         .bind("company", company)
+        .bind("created_at", handle.now())
         .bind("seal_amount", seal_amount)
         .bind("id", id.clone())
         .bind("day", draft.day)

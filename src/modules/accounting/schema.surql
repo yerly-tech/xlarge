@@ -166,8 +166,11 @@ DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entr
         -- (spec 196). The person is the user id stored on the entry.
         IF (SELECT VALUE state FROM type::record('fiscal_period', $after.period))[0] = 'closed'
             AND !record::exists(type::record('ledger_backfill_active', 'write')) {
+            -- The server stamps the entry with its clock. A record session
+            -- cannot backdate an entry to use an expired grant.
+            LET $check_at = IF $auth = NONE { $after.created_at } ELSE { time::now() };
             LET $excuse = (SELECT VALUE id FROM period_exception
-                WHERE period = $after.period AND person = $after.created_by AND until > time::now()
+                WHERE period = $after.period AND person = $after.created_by AND until > $check_at
                   AND (ledger ?? 'VUK') = ($after.ledger ?? 'VUK')
                 LIMIT 1)[0];
             IF $excuse = NONE {
