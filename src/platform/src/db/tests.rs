@@ -517,5 +517,39 @@ async fn a_definition_that_fails_reports_its_own_error() -> Result<()> {
     .expect_err("the THROW refuses the definition");
     assert_eq!(refused.code, "schema.the_cause", "{refused:?}");
     assert_eq!(refused.field.as_deref(), Some("line"), "{refused:?}");
+
+    // A cause that quotes the placeholder's words is still the cause. Looking
+    // for the phrase inside each message dropped this THROW as filler, and the
+    // step was told only that the transaction failed without one.
+    let quoting = r#"{"code":"schema.cause","params":{"detail":"was not executed due to a failed transaction"}}"#;
+    let refused = define_again_on_conflict_for(
+        handle.conn(),
+        &format!(
+            "BEGIN;
+             DEFINE TABLE IF NOT EXISTS defined_then_quoted SCHEMALESS;
+             THROW '{quoting}';
+             COMMIT;"
+        ),
+        std::time::Duration::from_millis(50),
+    )
+    .await
+    .expect_err("the THROW refuses the definition");
+    assert_eq!(refused.code, "schema.cause", "{refused:?}");
+    assert_eq!(
+        refused.params.get("detail").map(String::as_str),
+        Some("was not executed due to a failed transaction"),
+        "{refused:?}"
+    );
+
+    // The same THROW from a guarded body, which picks its cause the same way.
+    let refused = handle
+        .guarded(format!(
+            "DEFINE TABLE IF NOT EXISTS guarded_then_quoted SCHEMALESS; THROW '{quoting}'"
+        ))
+        .run()
+        .await
+        .err()
+        .expect("the THROW refuses the body");
+    assert_eq!(refused.code, "schema.cause", "{refused:?}");
     Ok(())
 }
