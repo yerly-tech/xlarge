@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::company;
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
@@ -202,6 +203,25 @@ pub(super) const PROBLEM_FIELDS: &str = "record::id(job) + ':' + <string>n AS id
      record::id(job) AS job, n, state, code, field, \
      field_label ?? field AS field_label";
 
+/// A statement line belongs to the company of its account. The current
+/// company alone cannot tell us where a person in several may write rows.
+async fn claim_companies(handle: &Handle, action: &str) -> Result<Vec<String>> {
+    if !registry()?
+        .subject_of(action)
+        .is_some_and(|subject| company::places(subject.kind))
+    {
+        return Ok(Vec::new());
+    }
+    let (open, companies) = company::bound(handle);
+    if open {
+        return crate::identity::companies(handle).await;
+    }
+    if companies.is_empty() {
+        company::write_company(handle, None)?;
+    }
+    Ok(companies)
+}
+
 /// The check: read the file, match its columns, and write the job with every
 /// row waiting or failed. Nothing is written for the target.
 pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
@@ -210,6 +230,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
     // who may not make a partner may not load a file of them.
     registry()?.authorize(ctx, &target.action)?;
     let handle = ctx.handle();
+    let companies = claim_companies(handle, &target.action).await?;
     let chosen = input
         .file
         .as_deref()
@@ -261,13 +282,26 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
     if file.retention == crate::files::Retention::Regulated.as_str() {
         return Err(AppError::new("imports.file_kept_by_law").on_field("file"));
     }
-    // What the database is about to refuse on its own, said in words and with
-    // the job that holds the file, which an index cannot say.
-    let claim = format!("{}:{}", target.action, file.checksum);
+    // Shared records, multi-company loads and legacy jobs hold the file
+    // everywhere. A single company also checks that unsuffixed claim.
+    let everywhere = format!("{}:{}", target.action, file.checksum);
+    let mut held = vec![everywhere.clone()];
+    held.extend(
+        companies
+            .iter()
+            .map(|company| format!("{everywhere}:{company}")),
+    );
+    let claim = match companies.as_slice() {
+        [only] => format!("{everywhere}:{only}"),
+        _ => everywhere,
+    };
+    // Avoid parsing an entire file again for an ordinary duplicate.
     let already: Vec<String> = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM import_job WHERE claim = $claim LIMIT 1")
-        .bind(("claim", claim.clone()))
+        .query(
+            "SELECT VALUE record::id(id) FROM import_job WHERE claim IN $held ORDER BY id LIMIT 1",
+        )
+        .bind(("held", held.clone()))
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -315,9 +349,15 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         });
     }
     let id = crate::ids::new_id();
-    handle
+    // Recheck on every transaction retry. The shared write forces a retry
+    // even when one start names a company and the other names none.
+    let mut committed = handle
         .guarded(
-            "LET $job = type::record('import_job', $id);
+            "LET $already = SELECT VALUE record::id(id) FROM import_job
+                            WHERE claim IN $held ORDER BY id LIMIT 1;
+             IF array::len($already) > 0 { RETURN $already[0] };
+             UPSERT type::record('import_claim', [$action, $checksum]) SET at = time::now();
+             LET $job = type::record('import_job', $id);
              CREATE $job SET action = $action, file = type::record('attachment', $file),
                  file_name = $file_name, checksum = $checksum, mapping = $mapping,
                  encoding = $encoding, sheet = $sheet ?? NONE,
@@ -328,7 +368,8 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
                  CREATE type::record('import_row', [$id, $row.n]) SET
                      job = $job, n = $row.n, state = $row.state,
                      code = $row.code ?? NONE, field = $row.field ?? NONE;
-             };",
+             };
+             RETURN $id;",
         )
         .bind("id", &id)
         .bind("action", &target.action)
@@ -341,10 +382,11 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .bind("sheet", chosen_sheet.clone())
         .bind("by", &ctx.principal().user)
         .bind("claim", &claim)
+        .bind("held", &held)
         .bind("rows", &rows)
         .bind("partial", input.partial.unwrap_or(false))
         .bind("language", &language)
-        .run()
+        .run_block()
         .await
         .map_err(|err| {
             // Two people pressed the button on the same file at the same
@@ -356,6 +398,12 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
                 err
             }
         })?;
+    let jobs: Vec<String> = committed.answer()?;
+    if let Some(holder) = jobs.first().filter(|holder| **holder != id) {
+        return Err(AppError::conflict("imports.already_loaded")
+            .on_field("file")
+            .with("job", holder));
+    }
     let job = job(handle, &id).await?;
     // Every row refused by the check: the job is over before it began, and its
     // file goes now rather than staying for ever.

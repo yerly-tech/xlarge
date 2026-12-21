@@ -256,3 +256,172 @@ async fn the_three_loads_of_phase_two_go_in_by_file_with_a_status_per_row() {
     );
     assert!(offered.contains(&"partners.create"), "{offered:?}");
 }
+
+mod claims {
+    use super::*;
+    use crate::company_reads_walks::only_in;
+    use serde_json::{Value, json};
+    use xlarge_platform::identity::{self, NewUser, Role};
+
+    const STATEMENT: &str = "account,day,amount,description\nMain,2026-09-30,100,EFT\n";
+
+    async fn call(who: &Ctx, action: &str, input: Value) -> Result<Value, AppError> {
+        static REGISTRY: std::sync::LazyLock<Registry> =
+            std::sync::LazyLock::new(|| modules::registry().unwrap());
+        REGISTRY.call(who, action, input).await
+    }
+
+    async fn companies(server: &Fixture) -> (Ctx, Ctx, Ctx) {
+        let owner = server.owner().await;
+        let (status, added) = server
+            .post(
+                json!({"surfaceId": "", "action": "identity.add_company",
+                "context": {"id": "north", "name": "Northern Holding"}}),
+                Some(&owner),
+            )
+            .await;
+        assert_eq!(status, 200, "{added}");
+        let both = Ctx::open(&server.db, &server.files, "acme", &owner)
+            .await
+            .unwrap();
+        assert_eq!(both.companies().len(), 2);
+        let the = only_in(server, "the").await;
+        let north = only_in(server, "north").await;
+        for (who, iban) in [
+            (&the, "TR330006100519786457841326"),
+            (&north, "DE89370400440532013000"),
+        ] {
+            call(
+                who,
+                "bank.add_account",
+                json!({"name":"Main","bank":"Ziraat","iban":iban,"ledgerAccount":"102"}),
+            )
+            .await
+            .unwrap();
+        }
+        (the, north, both)
+    }
+
+    async fn start(who: &Ctx, rows: &str) -> Result<Value, AppError> {
+        call(
+            who,
+            "imports.start",
+            json!({"action":"bank.add_line","rows":rows}),
+        )
+        .await
+    }
+
+    async fn commit(who: &Ctx, job: &Value) {
+        let done = call(who, "imports.commit", json!({"id":job["id"]}))
+            .await
+            .unwrap();
+        assert_eq!(done["done"], 1, "{done}");
+    }
+
+    fn duplicate(result: Result<Value, AppError>) {
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "imports.already_loaded");
+        assert_eq!(error.status, 409);
+    }
+
+    #[tokio::test]
+    async fn disjoint_companies_can_start_together_and_keep_separate_lines() {
+        let server = ready().await;
+        let (the, north, both) = companies(&server).await;
+        let (a, b) = tokio::join!(start(&the, STATEMENT), start(&north, STATEMENT));
+        for (who, job) in [(&the, a.unwrap()), (&north, b.unwrap())] {
+            commit(who, &job).await;
+            duplicate(start(who, STATEMENT).await);
+            let summary = call(who, "bank.summary", json!({})).await.unwrap();
+            assert_eq!(summary["open"], 1);
+        }
+        duplicate(start(&both, STATEMENT).await);
+        let handle = server.db.tenant_as_server(&server.tenant).await.unwrap();
+        let keys: Vec<Value> = handle
+            .conn()
+            .query("SELECT * FROM import_claim")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert!(keys.is_empty());
+    }
+
+    #[tokio::test]
+    async fn shared_rows_and_legacy_claims_still_hold_the_file_everywhere() {
+        let server = ready().await;
+        let (the, north, _) = companies(&server).await;
+        let input = json!({"action":"partners.create","rows":"code,name\nC-1,Deniz Su\n"});
+        let job = call(&the, "imports.start", input.clone()).await.unwrap();
+        commit(&the, &job).await;
+        duplicate(call(&north, "imports.start", input).await);
+
+        commit(&the, &start(&the, STATEMENT).await.unwrap()).await;
+        server.db.tenant_as_server(&server.tenant).await.unwrap().conn()
+            .query("UPDATE import_job SET claim = action + ':' + checksum WHERE action = 'bank.add_line'")
+            .await.unwrap().check().unwrap();
+        duplicate(start(&north, STATEMENT).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn overlapping_starts_make_one_job() {
+        let server = ready().await;
+        let (the, north, both) = companies(&server).await;
+        let rows = STATEMENT.replace("Main", "DE89370400440532013000");
+        commit(&both, &start(&both, &rows).await.unwrap()).await;
+        duplicate(start(&north, &rows).await);
+        duplicate(start(&the, &rows).await);
+        // Only north holds this file, while the owner works in the other company.
+        start(&north, STATEMENT).await.unwrap();
+        duplicate(start(&both, STATEMENT).await);
+
+        let rounds = 20;
+        for round in 0..rounds {
+            let rows = rows.replace("EFT", &format!("EFT-{round}"));
+            let (a, b) = tokio::join!(start(&north, &rows), start(&both, &rows));
+            assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
+            duplicate(if a.is_err() { a } else { b });
+        }
+        let handle = server.db.tenant_as_server(&server.tenant).await.unwrap();
+        let jobs: Vec<String> = handle.conn()
+            .query("SELECT VALUE record::id(id) FROM import_job WHERE action = 'bank.add_line' ORDER BY id")
+            .await.unwrap().take(0).unwrap();
+        assert_eq!(jobs.len(), rounds + 2);
+    }
+
+    #[tokio::test]
+    async fn no_membership_is_refused_before_claiming_a_statement() {
+        let server = ready().await;
+        let (_, north, _) = companies(&server).await;
+        let handle = server.db.tenant(&server.tenant).await.unwrap();
+        let email = "loner@example.com";
+        let password = "a long enough password";
+        identity::create_user(
+            &handle,
+            NewUser {
+                email: email.into(),
+                name: "Loner".into(),
+                role: Role::Owner,
+                password: Some(password.into()),
+            },
+        )
+        .await
+        .unwrap();
+        let token = server.sign_in(email, password).await;
+        let nobody = Ctx::open(&server.db, &server.files, "acme", &token)
+            .await
+            .unwrap();
+        assert!(nobody.companies().is_empty());
+        // Check membership before looking up even a missing attachment.
+        let error = call(
+            &nobody,
+            "imports.start",
+            json!({"action":"bank.add_line","file":"missing"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, "identity.not_in_company");
+        assert_eq!(error.status, 403);
+        commit(&north, &start(&north, STATEMENT).await.unwrap()).await;
+    }
+}
