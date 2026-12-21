@@ -369,25 +369,25 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          `SERIES` constant and the period `series::period_now`'s (spec 158)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/payments.rs",
         "PAYMENT_RECORDED",
         "a `const &str` of this file: a payment's CREATE and its invoice's \
          version, every value read from the bound `$invoice_payment` (spec 071)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/payments.rs",
         "PAYMENT_VOIDED",
         "a `const &str` of this file: a payment voided and its invoice's version, \
          every value read from the bound `$voided_payment` (spec 071)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/returns.rs",
         "body",
         "a return's CREATE, a string literal three lines above it in the same \
          function, put after the number is taken or bound (spec 026)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/returns.rs",
         "take",
         "`series::taking(...)` for an expense voucher's or a return form's number: \
          the key is one of two constants `series_of` picks by kind, and the period \

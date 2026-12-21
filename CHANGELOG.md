@@ -745,4 +745,6 @@ first told the customer the wrong thing (invariant 859).
   update verification is inert.
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 
+- `invoice`'s `collections.rs` is split into submodules under `collections/` for payments, returns, the receivables book and a salesperson's month, each under 800 lines, moving code only.
+
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
