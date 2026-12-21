@@ -145,6 +145,7 @@ it is published.
 
 ### Fixed
 
+- Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
 - A course sign-in code used before trainings schema 9 can no longer sign a learner in again after an upgrade. Trainings schema 11 removes those spent codes and keeps unused codes valid until they expire (#222).
 
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
