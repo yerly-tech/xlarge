@@ -3,7 +3,8 @@
 use super::*;
 
 /// The batches on one company's shelves for one product, the soonest to expire
-/// first, none that has expired by `today`.
+/// first. A pick list supplies `today` to exclude expired and removed batches.
+/// A manual shipment looks up the named batch first and checks it separately.
 ///
 /// `company` is the sales order's. A restricted person working in another
 /// company is offered nothing: shipping refuses that shelf the way a move
@@ -11,7 +12,7 @@ use super::*;
 pub(super) async fn on_shelves(
     handle: &Handle,
     product: &str,
-    today: &str,
+    today: Option<&str>,
     variant: Option<&str>,
     company: &str,
     withheld: &mut Option<AppError>,
@@ -71,19 +72,21 @@ pub(super) async fn on_shelves(
         .await
         .map_err(AppError::from)?;
     let mut rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
-    rows.retain(|row| {
-        if row.expires_on.as_deref().is_some_and(|on| on < today) {
-            return false;
-        }
-        if let Some(lot) = row.lot.as_deref()
-            && let Some(day) =
-                crate::removal::past_removal(row.expires_on.as_deref(), row.removal_days, today)
-        {
-            withheld.get_or_insert_with(|| crate::removal::removed(lot, day));
-            return false;
-        }
-        true
-    });
+    if let Some(today) = today {
+        rows.retain(|row| {
+            if row.expires_on.as_deref().is_some_and(|on| on < today) {
+                return false;
+            }
+            if let Some(lot) = row.lot.as_deref()
+                && let Some(day) =
+                    crate::removal::past_removal(row.expires_on.as_deref(), row.removal_days, today)
+            {
+                withheld.get_or_insert_with(|| crate::removal::removed(lot, day));
+                return false;
+            }
+            true
+        });
+    }
     // A category's strategy is already folded into each line. Where the lines
     // do not agree, the list keeps the order it had: soonest expiry, then shelf.
     let way = crate::removal::agreed(rows.iter().map(|row| row.removal.as_deref()));
@@ -152,7 +155,7 @@ pub(super) async fn pick_list(
                 for found in on_shelves(
                     handle,
                     &part.component,
-                    today,
+                    Some(today),
                     None,
                     &order.company,
                     withheld,
@@ -176,7 +179,7 @@ pub(super) async fn pick_list(
                 for found in on_shelves(
                     handle,
                     &part.component,
-                    today,
+                    Some(today),
                     None,
                     &order.company,
                     withheld,
@@ -214,7 +217,7 @@ pub(super) async fn pick_list(
         for found in on_shelves(
             handle,
             product,
-            today,
+            Some(today),
             shelf_variant.as_deref(),
             &order.company,
             withheld,

@@ -191,11 +191,15 @@ async fn an_order(world: &World, acid: &str) -> Result<Order> {
     .await
 }
 
+async fn reserve(world: &World, id: &str) -> Result<delivery::OrderDelivery> {
+    delivery::reserve_order(&world.handle, id, &world.ctx.today().to_string()).await
+}
+
 #[tokio::test]
 async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() -> Result<()> {
     let world = ready().await?;
     let order = an_order(&world, "6").await?;
-    let view = delivery::reserve_order(&world.handle, &order.row.id).await?;
+    let view = reserve(&world, &order.row.id).await?;
     let acid = &view.lines[0];
     assert_eq!(acid.reserved, d("6"));
     assert_eq!(acid.to_ship, d("6"));
@@ -205,12 +209,12 @@ async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() 
     assert_eq!(view.lines[1].reserved, Decimal::ZERO);
 
     // Running it again holds nothing more.
-    let again = delivery::reserve_order(&world.handle, &order.row.id).await?;
+    let again = reserve(&world, &order.row.id).await?;
     assert_eq!(again.lines[0].reserved, d("6"));
 
     // A second order wants twenty: it gets what is left of the eighteen.
     let second = an_order(&world, "20").await?;
-    let held = delivery::reserve_order(&world.handle, &second.row.id).await?;
+    let held = reserve(&world, &second.row.id).await?;
     assert_eq!(held.lines[0].reserved, d("12"));
     assert!(held.reservable, "eight still wait");
 
@@ -270,6 +274,26 @@ async fn removal_days(world: &World, days: i64) -> Result<()> {
         .expect("a setting"),
     )
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reserve_order_omits_removed_and_expired_batches() -> Result<()> {
+    let world = ready().await?;
+    // On 2 October A and B are past removal but unexpired, and C has expired.
+    removal_days(&world, 100).await?;
+    let order = an_order(&world, "18").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let view = registry
+        .call(
+            &world.ctx,
+            "stock.reserve_order",
+            serde_json::json!({ "order": order.row.id }),
+        )
+        .await?;
+    assert_eq!(view["picks"], serde_json::json!([]));
+    assert_eq!(view["shippable"], false);
     Ok(())
 }
 
@@ -468,7 +492,7 @@ async fn a_category_strategy_beats_the_shelf_and_closest_follows_the_path() -> R
 async fn shipping_writes_one_note_moves_the_batches_and_ships_nothing_twice() -> Result<()> {
     let world = ready().await?;
     let order = an_order(&world, "6").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
 
     let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
     assert_eq!(note.code, "IRS-2026-0001");
@@ -581,7 +605,7 @@ async fn a_delivery_note_and_its_lines_cannot_be_deleted() -> Result<()> {
 async fn an_order_shipped_twice_at_once_ships_once() -> Result<()> {
     let world = ready().await?;
     let order = an_order(&world, "1").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     let (one, two) = tokio::join!(
         delivery::ship_order(&world.ctx, &order.row.id),
         delivery::ship_order(&world.ctx, &order.row.id)
@@ -684,7 +708,7 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
     use xlarge_module_stock::levels;
     let world = ready().await?;
     let order = an_order(&world, "6").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
 
     let all = levels::levels(&world.handle, None).await?;
     let acid = all.iter().find(|level| level.sku == "ACID").expect("acid");
@@ -1166,7 +1190,7 @@ async fn what_goods_cost_as_they_go_to_a_customer_and_back_is_told_to_the_books(
         },
     )
     .await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
 
     let due = entries_due(&world.handle).await?;
@@ -1264,7 +1288,7 @@ async fn invoiced(world: &World) -> Result<Ctx> {
 
 async fn a_note(world: &World) -> Result<delivery::Delivery> {
     let order = an_order(world, "6").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     delivery::ship_order(&world.ctx, &order.row.id).await
 }
 
@@ -1295,7 +1319,7 @@ async fn writing_the_file_twice_gives_the_same_bytes() -> Result<()> {
     assert_eq!(delivery::sheet(&world.handle, &note.id).await?, before);
 
     let order = an_order(&world, "2").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     let other = delivery::ship_order(&world.ctx, &order.row.id).await?;
     let other_file = despatch::download(&ctx, &other.id).await?;
     let other_xml = file_xml(&other_file);
@@ -1975,7 +1999,7 @@ async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
         },
     )
     .await?;
-    let view = delivery::reserve_order(&world.handle, &confirmed.row.id).await?;
+    let view = reserve(&world, &confirmed.row.id).await?;
     assert_eq!(
         view.lines[0].reserved,
         Decimal::ZERO,
@@ -2031,7 +2055,7 @@ async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
         },
     )
     .await?;
-    let held = delivery::reserve_order(&world.handle, &named.row.id).await?;
+    let held = reserve(&world, &named.row.id).await?;
     assert_eq!(held.lines[0].reserved, d("5"));
     Ok(())
 }

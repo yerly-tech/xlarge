@@ -43,15 +43,15 @@ pub fn definitions() -> Vec<HookDef> {
                     // the point, and a reservation that refuses must not take
                     // it with it.
                     crate::routes::after_confirm(ctx.handle(), &id).await?;
-                    crate::delivery::reserve_order(ctx.handle(), &id).await?;
+                    let today = ctx.today().to_string();
+                    crate::delivery::reserve_order(ctx.handle(), &id, &today).await?;
                     // One step, from stock, adds nothing: the delivery note is
                     // that step. Two or three steps, or a make-to-order line,
                     // are the route (spec 181). Confirming still does not fail
                     // for want of stock.
                     // The supplier-to-customer trace. No value, so 153 is not
                     // touched (spec 178, C18).
-                    crate::routes::trace_dropship(ctx.handle(), &ctx.today().to_string(), &id)
-                        .await?;
+                    crate::routes::trace_dropship(ctx.handle(), &today, &id).await?;
                     // The request stays in stock. Purchase or manufacturing
                     // takes it only through the port the host wired (spec 178,
                     // ADR 0050). Unwired, or not taken, it stays open.
@@ -77,7 +77,8 @@ pub fn definitions() -> Vec<HookDef> {
                     if order.state != "confirmed" {
                         return Ok(());
                     }
-                    crate::delivery::reserve_order(ctx.handle(), &id).await?;
+                    crate::delivery::reserve_order(ctx.handle(), &id, &ctx.today().to_string())
+                        .await?;
                     Ok(())
                 })
             },

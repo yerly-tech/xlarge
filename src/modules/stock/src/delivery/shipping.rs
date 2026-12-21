@@ -294,7 +294,7 @@ pub async fn ship_line(ctx: &Ctx, input: ShipLine) -> Result<Delivery> {
     let found = on_shelves(
         handle,
         product,
-        "0000-01-01",
+        None,
         shelf_variant.as_deref(),
         &order.company,
         &mut None,
@@ -479,7 +479,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let of: OfOrder = xlarge_platform::wire::read(input)?;
-                    out(&reserve_order(ctx.handle(), &of.order).await?)
+                    out(&reserve_order(ctx.handle(), &of.order, &ctx.today().to_string()).await?)
                 })
             },
         },
