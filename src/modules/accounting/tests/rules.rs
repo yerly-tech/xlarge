@@ -764,7 +764,17 @@ async fn a_posted_entry_is_sealed_to_the_one_before_it() -> Result<()> {
     Ok(())
 }
 
-async fn check_exception_end(zone: &str, day: &str, before: &str, after: &str) -> Result<()> {
+fn late_grant(day: &str, ledger: LedgerKind) -> ExceptionGrant {
+    ExceptionGrant {
+        period: "2026-02".into(),
+        ledger,
+        person: "books@example.com".into(),
+        until: day.into(),
+        reason: "The books were late".into(),
+    }
+}
+
+async fn with_both_grants(zone: &str, day: &str, before: &str) -> Result<World> {
     let world = ready_in(zone).await?;
     world
         .db
@@ -776,33 +786,58 @@ async fn check_exception_end(zone: &str, day: &str, before: &str, after: &str) -
         },
     )
     .await?;
-    let grant = |ledger| ExceptionGrant {
-        period: "2026-02".into(),
-        ledger,
-        person: "books@example.com".into(),
-        until: day.into(),
-        reason: "The books were late".into(),
-    };
     for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
-        let granted = ledger::grant_exception(&world.owner, grant(ledger)).await?;
+        let granted = ledger::grant_exception(&world.owner, late_grant(day, ledger)).await?;
         assert_eq!(granted.until_on, day);
     }
-    let entry = || {
-        an_entry(
-            "2026-02-15",
-            vec![line("100", Some("5"), None), line("500", None, Some("5"))],
-        )
-    };
-    ledger::add_entry(&world.accountant, entry()).await?;
+    Ok(world)
+}
+
+fn late_entry() -> NewEntry {
+    an_entry(
+        "2026-02-15",
+        vec![line("100", Some("5"), None), line("500", None, Some("5"))],
+    )
+}
+
+#[tokio::test]
+async fn a_journal_retry_after_midnight_cannot_use_yesterdays_grants() -> Result<()> {
+    let world = with_both_grants("Europe/Istanbul", "2026-12-10", "2026-12-10T20:59:59Z").await?;
+    let after = Clock::fixed("2026-12-10T21:00:01Z").expect("after midnight");
+    let err = xlarge_platform::db::conflict_once(
+        &world.db,
+        "CREATE type::record('journal_entry'",
+        after.clone(),
+        ledger::add_entry(&world.accountant, late_entry()),
+    )
+    .await
+    .expect_err("the retry must see the expired grants");
+    assert_eq!(world.handle.now(), after.now());
+    assert_eq!(err.code, "accounting.period_closed");
+    let ledgers: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE ledger FROM journal_entry")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert!(ledgers.is_empty(), "unexpected journal rows in {ledgers:?}");
+    Ok(())
+}
+
+async fn check_exception_end(zone: &str, day: &str, before: &str, after: &str) -> Result<()> {
+    let world = with_both_grants(zone, day, before).await?;
+    ledger::add_entry(&world.accountant, late_entry()).await?;
 
     world
         .db
         .set_clock(Clock::fixed(after).expect("exception expired"));
-    let err = ledger::add_entry(&world.accountant, entry())
+    let err = ledger::add_entry(&world.accountant, late_entry())
         .await
         .expect_err("closed again");
     assert_eq!(err.code, "accounting.period_closed");
-    let err = ledger::grant_exception(&world.owner, grant(LedgerKind::VUK))
+    let err = ledger::grant_exception(&world.owner, late_grant(day, LedgerKind::VUK))
         .await
         .expect_err("the chosen day has ended");
     assert_eq!(err.code, "accounting.exception_until_passed");

@@ -154,7 +154,6 @@ async fn write_ledger_adjustment(
                  created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;"
         ))
         .bind("company", company)
-        .bind("created_at", handle.now())
         .bind("seal_amount", seal_amount)
         .bind("id", id.clone())
         .bind("day", draft.day)
@@ -189,7 +188,7 @@ async fn write_ledger_adjustment(
                 .collect::<Vec<_>>(),
         )
         .bind("by", by.to_string())
-        .run()
+        .run_with_now("created_at")
         .await?;
     Ok(id)
 }

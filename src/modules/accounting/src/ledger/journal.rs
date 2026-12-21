@@ -223,7 +223,6 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                  seal_previous = $mirror_seal_previous;"
         ))
         .bind("company", company)
-        .bind("created_at", handle.now())
         .bind("seal_amount", seal_amount)
         .bind("id", id.clone())
         .bind("mirror_id", mirror_id)
@@ -256,7 +255,7 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                 .collect::<Vec<_>>(),
         )
         .bind("by", by.to_string())
-        .run()
+        .run_with_now("created_at")
         .await?;
     Ok(id)
 }

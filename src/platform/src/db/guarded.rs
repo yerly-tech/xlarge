@@ -380,3 +380,35 @@ impl Committed {
         self.results.take::<T>(last).map_err(AppError::from)
     }
 }
+
+#[cfg(feature = "test-support")]
+tokio::task_local! {
+    static CONFLICT: (&'static str, std::cell::Cell<Option<(Db, crate::clock::Clock)>>);
+}
+
+/// Fail the first matching guarded attempt in this task and move the shared clock.
+#[cfg(feature = "test-support")]
+pub async fn conflict_once<T>(
+    db: &Db,
+    body_contains: &'static str,
+    at: crate::clock::Clock,
+    write: impl Future<Output = T>,
+) -> T {
+    let change = std::cell::Cell::new(Some((db.clone(), at)));
+    CONFLICT.scope((body_contains, change), write).await
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn inject_conflict(body: &str) -> Result<()> {
+    CONFLICT
+        .try_with(|(needle, change)| {
+            if body.contains(needle)
+                && let Some((db, at)) = change.take()
+            {
+                db.set_clock(at);
+                return Err(AppError::new("db.conflict"));
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
+}
