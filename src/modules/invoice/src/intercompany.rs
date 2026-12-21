@@ -116,7 +116,7 @@ pub async fn mirror_if_company(handle: &Handle, invoice_id: &str, today: &str) -
                 company: buyer,
                 currency: found.currency,
                 issued_on: today.to_string(),
-                due_on: found.due_on,
+                due_on: crate::invoices::day_after(today, found.payment_days)?,
                 lines,
             },
         )

@@ -709,6 +709,88 @@ async fn a_line_counted_again_during_the_close_asks_for_what_it_says() -> Result
     Ok(())
 }
 
+// Vary the start of the first BASE count across the close transaction.
+// invariant 257
+// invariant 258
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn concurrent_first_count_and_close_request_the_difference_or_refuse_the_count() -> Result<()>
+{
+    let (_db, handle, keeper, _) = ready().await?;
+    for delay in (0..=5000).step_by(100) {
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: "STOCK".into(),
+            },
+        )
+        .await?;
+        counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")).await?;
+        let (closed, counted) = tokio::join!(counts::close_count(&keeper, &count.id), async {
+            tokio::time::sleep(std::time::Duration::from_micros(delay)).await;
+            counts::count_line(&keeper, counting(&count.id, "BASE", "STOCK", "7")).await
+        });
+        if let Err(err) = closed {
+            assert_eq!(code_of(err), "stock.stale");
+            counts::close_count(&keeper, &count.id).await?;
+        }
+        let now = counts::count(&handle, &count.id).await?;
+        assert_eq!(now.state, "closed");
+        let base = now
+            .lines
+            .iter()
+            .find(|line| line.sku == "BASE" && line.place == "STOCK")
+            .unwrap();
+        match counted {
+            Ok(_) => {
+                assert_eq!(base.counted, Some(d("7")));
+                assert_eq!(base.book, Some(d("10")));
+                assert!(
+                    base.request.is_some(),
+                    "closed with an unrequested BASE difference at {delay}us"
+                );
+            }
+            Err(err) => {
+                assert_eq!(code_of(err), "stock.count_is_closed");
+                assert_eq!(base.counted, None);
+                assert_eq!(base.request, None);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn concurrent_counts_of_different_lines_both_land() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    for _ in 0..24 {
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: "STOCK".into(),
+            },
+        )
+        .await?;
+        let (acid, base) = tokio::join!(
+            counts::count_line(&keeper, counting(&count.id, "ACID", "STOCK", "12")),
+            counts::count_line(&keeper, counting(&count.id, "BASE", "STOCK", "7"))
+        );
+        acid?;
+        base?;
+        let now = counts::count(&handle, &count.id).await?;
+        assert!(now.open);
+        for (sku, qty) in [("ACID", "12"), ("BASE", "7")] {
+            let line = now
+                .lines
+                .iter()
+                .find(|line| line.sku == sku && line.place == "STOCK")
+                .unwrap();
+            assert_eq!(line.counted, Some(d(qty)));
+            assert_eq!(line.book, Some(d("10")));
+        }
+    }
+    Ok(())
+}
+
 fn line(id: &str, sku: &str, qty: &str) -> transfers::NewTransferLine {
     transfers::NewTransferLine {
         id: id.into(),

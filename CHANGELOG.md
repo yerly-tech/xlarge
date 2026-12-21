@@ -145,6 +145,10 @@ it is published.
 
 ### Fixed
 
+- Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
+- Two receipts on one purchase order line at the same moment no longer end as "busy" when the first takes what is left. The second is refused as receiving more than was ordered, as it is when the receipts come one after the other.
+- A tax-tag rewrite now records each changed line and its invoice in the audit chain. Each rewrite can change only the tag of its listed lines, once (invoice schema 33, #220).
+- Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind and leaves switched-off preset modules off after restart. The restore command names any the destination cannot grant.
 - A newly stored certificate takes its expiry day, shown in the reminder, and the reminder's due day from the workspace time zone instead of UTC, so a certificate ending at 00:30 UTC on 1 January expires on 31 December in New York, and the reminder still falls 30 calendar days before it (#29).
 - A course sign-in code used before trainings schema 9 can no longer sign a learner in again after an upgrade. Trainings schema 11 removes those spent codes and keeps unused codes valid until they expire (#222).
 - A guarded body sent as a plain batch with an early `RETURN` inside an `IF` or `FOR`, and statements after it, is refused (`db.early_return_needs_a_block`) instead of running those statements and committing: on SurrealDB 4 that `RETURN` ends only its own statement. The point-of-sale offline queue's key check, the one body that did this, is now sent as one block.
@@ -523,6 +527,7 @@ first told the customer the wrong thing (invariant 859).
   gives SurrealDB a minute to close before Docker's SIGKILL.
 - Restores, takeouts and mounted upgrades wait for the partner schema instead
   of racing it.
+- Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
 
 ### Security
 
@@ -737,5 +742,6 @@ first told the customer the wrong thing (invariant 859).
   keys and hold the same key. An empty or malformed key, a missing `.pub` or a
   different one is refused, so `v0.1.0` cannot go public while install and
   update verification is inert.
+- A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

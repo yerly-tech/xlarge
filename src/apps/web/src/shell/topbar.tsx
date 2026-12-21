@@ -96,7 +96,6 @@ export function TopBar(props: {
       <Account
         email={props.here.person.email}
         role={t(`identity.role.${props.here.person.role}`)}
-        languages={props.here.languages}
         onLanguage={props.onLanguage}
         onSignOut={props.onSignOut}
       />
@@ -168,7 +167,6 @@ function Trail(props: { crumbs: Crumb[]; onOpen: (screen: string) => void }): JS
 function Account(props: {
   email: string;
   role: string;
-  languages: readonly string[];
   onLanguage: (chosen: string) => void;
   onSignOut: () => void;
 }): JSX.Element {
@@ -284,7 +282,6 @@ function Account(props: {
       </Show>
       <Show when={settings()}>
         <SettingsPanel
-          languages={props.languages}
           onLanguage={props.onLanguage}
           onClose={() => {
             setSettings(false);

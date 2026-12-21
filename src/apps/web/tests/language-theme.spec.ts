@@ -1,3 +1,4 @@
+import type { Language } from "../src/languages";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   chooseTheme,
@@ -174,11 +175,50 @@ test("the front page follows the same first visit", async ({ browser }) => {
   }
 });
 
+async function registry(page: Page): Promise<Language[]> {
+  const response = await page.request.get("/api/v1/languages");
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()).languages;
+}
+
 async function listedCodes(page: Page, settings: string, language: string): Promise<string[]> {
   const panel = await openSettings(page, settings);
   await expect(panel.getByRole("list", { name: language })).toBeVisible();
   return listedLanguages(panel);
 }
+
+test("an unavailable registry leaves the shipped languages in Settings", async ({ page }) => {
+  await page.route("**/api/v1/languages", (route) => route.fulfill({ status: 503 }));
+  await page.goto("/");
+  const text = await labels(page);
+  expect(await listedCodes(page, text("shell.settings"), text("shell.language"))).toEqual(["tr", "en", "de"]);
+});
+
+test("a registry that never answers leaves the shipped languages in Settings", async ({ page }) => {
+  // The route is left hanging: the client's own limit must end the wait.
+  await page.route("**/api/v1/languages", () => {});
+  await page.goto("/");
+  const text = await labels(page);
+  expect(await listedCodes(page, text("shell.settings"), text("shell.language"))).toEqual(["tr", "en", "de"]);
+});
+
+test("the full device tag survives a reload with another device language", async ({ page }) => {
+  const languages = await registry(page);
+  languages.push({ tag: "de-CH", endonym: "Schweizer Hochdeutsch", direction: "ltr" });
+  await page.route("**/api/v1/languages", (route) => route.fulfill({ json: { languages } }));
+  const german = await page.request.get("/api/v1/i18n/de");
+  const dictionary = await german.json();
+  await page.route("**/api/v1/i18n/de-CH**", (route) => route.fulfill({ json: dictionary }));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "languages", { value: sessionStorage.changed ? ["en"] : ["de-ch"] });
+    sessionStorage.changed = "yes";
+  });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("lang", "de-CH");
+  expect(await page.evaluate(() => localStorage.getItem("xlarge.language"))).toBe("de-CH");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "de-CH");
+});
 
 test("one tap swaps the pair on the door, and Settings lists the languages and the themes", { tag: "@path" }, async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
@@ -194,8 +234,12 @@ test("one tap swaps the pair on the door, and Settings lists the languages and t
     await fits(page, button);
     await onlyCode(page);
     const codes = await listedCodes(page, turkish("shell.settings"), turkish("shell.language"));
-    expect(codes).toEqual(["tr", "en", "de"]);
+    const languages = await registry(page);
+    expect(codes).toEqual(languages.map(({ tag }) => tag));
     const panel = page.getByRole("dialog", { name: turkish("shell.settings") });
+    for (const { tag, endonym } of languages) {
+      await expect(panel.locator(`button[data-language="${tag}"] span`).first()).toHaveText(endonym);
+    }
     for (const name of ["shell.theme.system", "shell.theme.light", "shell.theme.dark"]) {
       await expect(panel.getByRole("button", { name: turkish(name), exact: true })).toBeVisible();
     }
@@ -219,6 +263,7 @@ test("one tap swaps the pair on the door, and Settings lists the languages and t
   await pickLanguage(page, "de", english("shell.settings"));
   const german = await words(page, "de");
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
   await expect(page.getByRole("button", { name: switchTo(german, "en"), exact: true })).toHaveText("en");
   await at(page, 390);
   await fits(page, page.getByRole("button", { name: switchTo(german, "en"), exact: true }));
@@ -311,34 +356,21 @@ test("the front page has the same corner", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(true);
   await page.getByRole("button", { name: german("shell.settings"), exact: true }).click();
   const panel = page.getByRole("dialog", { name: german("shell.settings") });
-  expect(await listedLanguages(panel)).toEqual(["tr", "en", "de"]);
+  expect(await listedLanguages(panel)).toEqual((await registry(page)).map(({ tag }) => tag));
   await expect(panel.getByRole("button", { name: german("shell.theme.dark"), exact: true })).toBeVisible();
 });
 
 test("the signed-in bar has no language or theme button, and Settings lists however many the server has", async ({
   page,
 }) => {
-  let fromTheServer: string[] = [];
-  await page.route("**/api/v1/action", async (route) => {
-    const sent = route.request().postDataJSON() as { action?: string } | null;
-    if (sent?.action !== "shell.describe") return route.continue();
-    const answer = await route.fetch();
-    const body = (await answer.json()) as { languages?: unknown };
-    // Before anybody is signed in the door refuses this, and that body has no
-    // list. Only a described workspace is lengthened, and only by copying the
-    // list the server actually sent, then five more, so the list is long
-    // enough to be searched.
-    if (!Array.isArray(body.languages)) {
-      await route.fulfill({ response: answer, json: body });
-      return;
-    }
-    fromTheServer = body.languages.map(String);
-    body.languages = [...fromTheServer, "fr", "es", "it", "nl", "pl"];
-    await route.fulfill({ response: answer, json: body });
-  });
+  const languages = await registry(page);
+  // Lengthen the registry until Settings offers a search box.
+  for (const tag of ["fr", "es", "it", "nl", "pl"]) {
+    languages.push({ tag, endonym: tag, direction: "ltr" });
+  }
+  await page.route("**/api/v1/languages", (route) => route.fulfill({ json: { languages } }));
   await page.emulateMedia({ colorScheme: "light" });
   await signIn(page);
-  expect(fromTheServer).toEqual(["en", "tr", "de"]);
   const turkish = await labels(page);
   const header = page.locator("header");
 
@@ -351,7 +383,7 @@ test("the signed-in bar has no language or theme button, and Settings lists howe
     for (const heading of ["shell.language", "shell.theme", "shell.density"]) {
       await expect(panel.getByRole("heading", { name: turkish(heading), exact: true })).toBeVisible();
     }
-    expect(await listedLanguages(panel)).toEqual(["en", "tr", "de", "fr", "es", "it", "nl", "pl"]);
+    expect(await listedLanguages(panel)).toEqual(languages.map(({ tag }) => tag));
     // Each by its own name, so a person finds theirs in any language.
     await expect(panel.locator('button[data-language="de"]')).toContainText("Deutsch");
     await expect(panel.locator('button[data-language="tr"]')).toHaveAttribute("aria-current", "true");

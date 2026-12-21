@@ -573,7 +573,18 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                 record.key,
                 file.display()
             );
+            let manifests = modules::manifests()?;
             for module in to_grant {
+                let Some(manifest) = manifests.iter().find(|m| m.key == module) else {
+                    eprintln!("{module:?} was not granted because this build does not carry it");
+                    continue;
+                };
+                if manifest.edition == xlarge_platform::manifest::Edition::Community {
+                    eprintln!(
+                        "{module} was not granted because it is outside this server's free list"
+                    );
+                    continue;
+                }
                 eprintln!(
                     "{module} is an enterprise module and is not granted again by itself: \
                      xlarge-server admin entitlement grant --tenant {} --module {module}",
@@ -1109,8 +1120,8 @@ pub(crate) async fn grant_community(
 }
 
 /// Put a workspace back from its takeout, ready to use: the door's restore
-/// (spec 080), with this build's modules — the community ones granted as a
-/// new workspace's are, the enterprise ones named for the operator.
+/// (spec 080) grants the kind's modules and community modules switched on
+/// before the move. It returns the names that need the operator's attention.
 pub(crate) async fn restore_onto<R, F>(
     db: &Db,
     store: &Store,

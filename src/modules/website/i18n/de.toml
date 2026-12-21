@@ -277,6 +277,7 @@
 "website.cart.email" = "Das ist keine E-Mail-Adresse."
 "website.cart.closed" = "Dieser Warenkorb hat schon eine Bestellung."
 "website.cart.no_payment" = "Dieser Arbeitsbereich hat keine Zahlung."
+"website.cart.payment_unavailable" = "Die Zahlung ist gerade nicht möglich. Bitte wenden Sie sich an den Shop."
 "website.cart.provider" = "Wählen Sie eine Überweisung, eine Karte oder die Vorführung."
 "website.cart.too_much" = "Die Summe passt nicht."
 "website.cart.short" = "Davon ist nicht genug auf Lager."

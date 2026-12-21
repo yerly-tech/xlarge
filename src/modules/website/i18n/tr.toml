@@ -277,6 +277,7 @@
 "website.cart.email" = "Bu bir e-posta adresi değil."
 "website.cart.closed" = "Bu sepetin siparişi var."
 "website.cart.no_payment" = "Bu çalışma alanında tahsilat yok."
+"website.cart.payment_unavailable" = "Ödeme şu anda kullanılamıyor. Lütfen mağazayla iletişime geçin."
 "website.cart.provider" = "Havale, kart ya da denemeyi seçin."
 "website.cart.too_much" = "Toplam sığmıyor."
 "website.cart.short" = "Bu miktar için elde yeterli yok."
