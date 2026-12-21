@@ -30,7 +30,7 @@ pub async fn by_code(handle: &Handle, code: &str) -> Result<Option<PartnerRef>> 
         .conn()
         .query(
             "SELECT record::id(id) AS id, code, name FROM partner
-             WHERE fn::fold_key(code) = fn::fold_key($code) LIMIT 1",
+             WHERE fn::fold_key(code) = fn::fold_key($code) ORDER BY id LIMIT 1",
         )
         .bind(("code", code.trim().to_string()))
         .await
@@ -576,7 +576,7 @@ pub async fn id_for_email(handle: &Handle, email: &str) -> Result<Option<String>
             "SELECT VALUE record::id(id) FROM partner
              WHERE archived = false AND email != NONE
                AND string::lowercase(email) = string::lowercase($email)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("email", email))
         .await

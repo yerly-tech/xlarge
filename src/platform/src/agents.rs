@@ -289,7 +289,7 @@ pub async fn provider_key(handle: &Handle) -> Result<Option<String>> {
         .map_err(|_| AppError::internal("agents.key_unreadable"))
 }
 
-/// The workspace's model, ready to be asked (spec 033): through rig, on the
+/// The workspace's model, ready to be asked (spec 033): on the
 /// wire its place allows — a local model only at the address the operator
 /// named, a cloud provider only through the egress rule, at the address the
 /// owner chose, with the workspace's key. A server with cloud providers closed
@@ -400,8 +400,8 @@ pub const MOST_WORDS: usize = 2000;
 /// Where rig writes what was sent to a model and what came back, pretty-printed,
 /// at TRACE (measured on rig 0.45.0, `providers::internal::trace_json`). A
 /// server turns these off whatever its log level, so no log line ever holds
-/// the words of either side.
-pub const NEVER_LOGGED: [&str; 2] = ["rig::completions", "rig::streaming"];
+/// the words of either side. The SDK traces bodies even before Wire checks them.
+pub const NEVER_LOGGED: [&str; 3] = ["rig::completions", "rig::streaming", "anthropic"];
 
 /// The door's name for a request in words. Not an action of the registry: it
 /// is answered where the registry is, because every step of it is a call to
@@ -472,6 +472,16 @@ pub const PICTURES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image
 /// takes of one image.
 pub const MOST_PICTURE_BYTES: usize = 5 * 1024 * 1024;
 
+/// Only `look_at` constructs a picture, after checking its type and decoded
+/// size. A direct `Provider::reply` caller cannot supply unchecked base64.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Picture {
+    media_type: String,
+    bytes: usize,
+    #[serde(skip)]
+    base64: String,
+}
+
 /// What a picture says, read by the workspace's model (spec 113: a receipt):
 /// the words it answers `ask` with, after `instructions`. Its bytes go to the
 /// model and nowhere else; the log line has the call's shape, never what was
@@ -506,9 +516,11 @@ pub async fn look_at(
         tools: Vec::new(),
         said: vec![provider::Said::Looking {
             words: ask.to_string(),
-            media_type: media_type.to_string(),
-            bytes: bytes.len(),
-            base64: encoded,
+            picture: Picture {
+                media_type: media_type.to_string(),
+                bytes: bytes.len(),
+                base64: encoded,
+            },
         }],
         guard: Some(run),
     };

@@ -39,7 +39,7 @@ pub async fn chosen(handle: &Handle) -> Result<Option<String>> {
     }
     let mut response = handle
         .conn()
-        .query("SELECT VALUE package FROM workspace_country LIMIT 1")
+        .query("SELECT VALUE package FROM workspace_country ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let found: Vec<String> = response.take(0).map_err(AppError::from)?;

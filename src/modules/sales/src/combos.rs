@@ -50,7 +50,11 @@ async fn parts(
         Some(found) => found,
         None => xlarge_module_products::published::by_id(handle, named)
             .await?
-            .ok_or_else(|| AppError::not_found("sales.no_such_product").on_field("combo"))?,
+            .ok_or_else(|| {
+                AppError::not_found("sales.no_such_product")
+                    .with("product", named)
+                    .on_field("combo")
+            })?,
     };
     let ids = xlarge_module_products::published::chosen(handle, &product.id, choices).await?;
     let (listed, combo_vat) = actions::listed_price(handle, &product.id).await?;
@@ -64,7 +68,11 @@ async fn parts(
     for (id, share) in ids.into_iter().zip(shares) {
         let found = xlarge_module_products::published::by_id(handle, &id)
             .await?
-            .ok_or_else(|| AppError::not_found("sales.no_such_product").on_field("choices"))?;
+            .ok_or_else(|| {
+                AppError::not_found("sales.no_such_product")
+                    .with("product", &id)
+                    .on_field("choices")
+            })?;
         let (_, vat) = actions::listed_price(handle, &id).await?;
         parts.push(Part {
             sku: found.sku,

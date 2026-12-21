@@ -267,7 +267,7 @@ async fn entry_for_posting(handle: &Handle, posting: &str) -> Result<Option<Stri
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM journal_entry
-             WHERE posting = $posting AND (ledger ?? 'VUK') = 'VUK' AND {READ_IN} LIMIT 1"
+             WHERE posting = $posting AND (ledger ?? 'VUK') = 'VUK' AND {READ_IN} ORDER BY id LIMIT 1"
         ))
         .bind(("posting", posting.to_string()))
         .bind(("xl_open", open))

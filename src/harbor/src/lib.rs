@@ -11,6 +11,7 @@ pub mod backup;
 pub mod check;
 pub mod docker;
 pub mod doctor;
+mod erasure_move;
 // Tests only: the published package leaves the file out.
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;

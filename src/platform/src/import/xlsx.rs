@@ -35,7 +35,7 @@ fn entry_text(
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-fn attribute(element: &BytesStart<'_>, name: &[u8]) -> Option<String> {
+fn attribute(element: &BytesStart<'_>, name: &str) -> Option<String> {
     element
         .attributes()
         .flatten()
@@ -49,11 +49,11 @@ fn attribute(element: &BytesStart<'_>, name: &[u8]) -> Option<String> {
 }
 
 fn xml_text(text: &quick_xml::events::BytesText<'_>) -> Option<String> {
-    text.decode().ok().map(|text| text.into_owned())
+    Some((**text).to_owned())
 }
 
 fn xml_reference(reference: &quick_xml::events::BytesRef<'_>) -> Option<String> {
-    let name = reference.decode().ok()?;
+    let name = &**reference;
     if let Some(hex) = name
         .strip_prefix("#x")
         .or_else(|| name.strip_prefix("#X"))
@@ -67,7 +67,7 @@ fn xml_reference(reference: &quick_xml::events::BytesRef<'_>) -> Option<String> 
     {
         return char::from_u32(code).map(String::from);
     }
-    quick_xml::escape::resolve_predefined_entity(&name).map(String::from)
+    quick_xml::escape::resolve_predefined_entity(name).map(String::from)
 }
 
 /// The sheets a workbook names, in their order, with the relationship each is
@@ -79,10 +79,10 @@ fn sheets_of(workbook: &str) -> Vec<(String, Option<String>)> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) | Ok(Event::Empty(element))
-                if element.local_name().as_ref() == b"sheet" =>
+                if element.local_name().as_ref() == "sheet" =>
             {
-                let name = attribute(&element, b"name").unwrap_or_default();
-                sheets.push((name, attribute(&element, b"id")));
+                let name = attribute(&element, "name").unwrap_or_default();
+                sheets.push((name, attribute(&element, "id")));
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
@@ -100,12 +100,12 @@ fn relationships_of(rels: &str) -> BTreeMap<String, String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) | Ok(Event::Empty(element))
-                if element.local_name().as_ref() == b"Relationship" =>
+                if element.local_name().as_ref() == "Relationship" =>
             {
-                let Some(id) = attribute(&element, b"Id") else {
+                let Some(id) = attribute(&element, "Id") else {
                     continue;
                 };
-                let Some(target) = attribute(&element, b"Target") else {
+                let Some(target) = attribute(&element, "Target") else {
                     continue;
                 };
                 let target = target.trim_start_matches('/');
@@ -135,15 +135,15 @@ fn shared_strings_of(xml: &str) -> Vec<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) => match element.local_name().as_ref() {
-                b"si" => {
+                "si" => {
                     inside = true;
                     current.clear();
                 }
-                b"t" => {}
+                "t" => {}
                 _ => {}
             },
             Ok(Event::End(element)) => {
-                if element.local_name().as_ref() == b"si" {
+                if element.local_name().as_ref() == "si" {
                     inside = false;
                     out.push(current.trim().to_string());
                 }
@@ -183,17 +183,17 @@ pub(super) fn date_styles_of(styles: &str) -> Vec<bool> {
         match reader.read_event() {
             Ok(Event::Start(element)) | Ok(Event::Empty(element)) => {
                 match element.local_name().as_ref() {
-                    b"numFmt" => {
+                    "numFmt" => {
                         if let (Some(id), Some(code)) = (
-                            attribute(&element, b"numFmtId").and_then(|id| id.parse().ok()),
-                            attribute(&element, b"formatCode"),
+                            attribute(&element, "numFmtId").and_then(|id| id.parse().ok()),
+                            attribute(&element, "formatCode"),
                         ) {
                             custom.insert(id, looks_like_a_date(&code));
                         }
                     }
-                    b"cellXfs" => inside = true,
-                    b"xf" if inside => {
-                        let id = attribute(&element, b"numFmtId")
+                    "cellXfs" => inside = true,
+                    "xf" if inside => {
+                        let id = attribute(&element, "numFmtId")
                             .and_then(|id| id.parse::<u32>().ok())
                             .unwrap_or(0);
                         formats.push(
@@ -207,7 +207,7 @@ pub(super) fn date_styles_of(styles: &str) -> Vec<bool> {
                 }
             }
             Ok(Event::End(element)) => {
-                if element.local_name().as_ref() == b"cellXfs" {
+                if element.local_name().as_ref() == "cellXfs" {
                     inside = false;
                 }
             }
@@ -302,20 +302,20 @@ pub(super) fn worksheet_rows(xml: &str, shared: &[String], dates: &[bool]) -> Re
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) => match element.local_name().as_ref() {
-                b"row" => {
-                    row_number = attribute(&element, b"r")
+                "row" => {
+                    row_number = attribute(&element, "r")
                         .and_then(|number| number.parse().ok())
                         .unwrap_or(row_number + 1);
                     next_column = 0;
                     cells.clear();
                 }
-                b"c" => {
-                    kind = attribute(&element, b"t").unwrap_or_default();
-                    date_style = attribute(&element, b"s")
+                "c" => {
+                    kind = attribute(&element, "t").unwrap_or_default();
+                    date_style = attribute(&element, "s")
                         .and_then(|style| style.parse::<usize>().ok())
                         .and_then(|style| dates.get(style).copied())
                         .unwrap_or(false);
-                    cell_column = match attribute(&element, b"r") {
+                    cell_column = match attribute(&element, "r") {
                         Some(reference) => column_of(&reference).ok_or_else(too_many_columns)?,
                         None if next_column < MOST_COLUMNS => next_column,
                         None => return Err(too_many_columns()),
@@ -327,16 +327,16 @@ pub(super) fn worksheet_rows(xml: &str, shared: &[String], dates: &[bool]) -> Re
                     in_text = false;
                     in_inline = false;
                 }
-                b"v" => in_value = true,
-                b"is" => in_inline = true,
-                b"t" => in_text = true,
+                "v" => in_value = true,
+                "is" => in_inline = true,
+                "t" => in_text = true,
                 _ => {}
             },
             Ok(Event::End(element)) => match element.local_name().as_ref() {
-                b"v" => in_value = false,
-                b"t" => in_text = false,
-                b"is" => in_inline = false,
-                b"c" => {
+                "v" => in_value = false,
+                "t" => in_text = false,
+                "is" => in_inline = false,
+                "c" => {
                     let value = match kind.as_str() {
                         "s" => raw
                             .trim()
@@ -364,7 +364,7 @@ pub(super) fn worksheet_rows(xml: &str, shared: &[String], dates: &[bool]) -> Re
                     }
                     cells[cell_column] = value;
                 }
-                b"row" => {
+                "row" => {
                     if cells.iter().any(|cell| !cell.trim().is_empty()) {
                         if headers.is_none() {
                             headers = Some(cells.clone());
@@ -381,8 +381,8 @@ pub(super) fn worksheet_rows(xml: &str, shared: &[String], dates: &[bool]) -> Re
                 }
                 _ => {}
             },
-            Ok(Event::Empty(element)) if element.local_name().as_ref() == b"c" => {
-                let at = match attribute(&element, b"r") {
+            Ok(Event::Empty(element)) if element.local_name().as_ref() == "c" => {
+                let at = match attribute(&element, "r") {
                     Some(reference) => column_of(&reference).ok_or_else(too_many_columns)?,
                     None if next_column < MOST_COLUMNS => next_column,
                     None => return Err(too_many_columns()),

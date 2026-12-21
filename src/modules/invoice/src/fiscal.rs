@@ -413,8 +413,8 @@ pub async fn save(handle: &Handle, input: PositionInput) -> Result<Position> {
 pub async fn map_tax(handle: &Handle, input: TaxMapInput) -> Result<Position> {
     ensure(handle).await?;
     let position = get(handle, input.position.trim()).await?;
-    let from = sale_rate(handle, &input.from_code).await?;
-    let to = sale_rate(handle, &input.to_code).await?;
+    let from = sale_rate_for_field(handle, &input.from_code, "fromCode").await?;
+    let to = sale_rate_for_field(handle, &input.to_code, "toCode").await?;
     let exemption = match &input.exemption_code {
         None => position
             .taxes
@@ -559,7 +559,7 @@ async fn live_for_country(handle: &Handle, country: &str) -> Result<Option<Posit
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM fiscal_position
-                 WHERE country = $country AND archived = false LIMIT 1",
+                 WHERE country = $country AND archived = false ORDER BY id LIMIT 1",
         )
         .bind(("country", country.to_string()))
         .await
@@ -577,7 +577,7 @@ async fn alone(handle: &Handle, id: &str, abroad: bool, country: Option<&str>) -
             .conn()
             .query(
                 "SELECT VALUE record::id(id) FROM fiscal_position
-                     WHERE abroad = true AND archived = false AND record::id(id) != $id LIMIT 1",
+                     WHERE abroad = true AND archived = false AND record::id(id) != $id ORDER BY id LIMIT 1",
             )
             .bind(("id", id.to_string()))
             .await
@@ -593,7 +593,7 @@ async fn alone(handle: &Handle, id: &str, abroad: bool, country: Option<&str>) -
             .query(
                 "SELECT VALUE record::id(id) FROM fiscal_position
                      WHERE country = $country AND archived = false AND record::id(id) != $id
-                     LIMIT 1",
+                     ORDER BY id LIMIT 1",
             )
             .bind(("id", id.to_string()))
             .bind(("country", country.to_string()))
@@ -659,17 +659,25 @@ fn account_code(value: &str, field: &'static str) -> Result<String> {
 }
 
 async fn sale_rate(handle: &Handle, code: &str) -> Result<xlarge_module_tax::published::RateRef> {
+    sale_rate_for_field(handle, code, "vatCode").await
+}
+
+async fn sale_rate_for_field(
+    handle: &Handle,
+    code: &str,
+    field: &str,
+) -> Result<xlarge_module_tax::published::RateRef> {
     let rate = xlarge_module_tax::published::by_code(handle, code.trim())
         .await?
         .ok_or_else(|| {
             AppError::not_found("invoice.no_such_vat")
                 .with("vat", code.trim())
-                .on_field("vatCode")
+                .on_field(field)
         })?;
     if rate.side != "sale" || rate.archived {
         return Err(AppError::new("invoice.vat_not_for_selling")
             .with("vat", &rate.code)
-            .on_field("vatCode"));
+            .on_field(field));
     }
     Ok(rate)
 }

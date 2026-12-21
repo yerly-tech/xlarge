@@ -2171,7 +2171,7 @@ async fn an_older_status_never_replaces_a_newer_one() -> Result<()> {
     let version_before: Vec<i64> = ready
         .handle
         .conn()
-        .query("SELECT VALUE version FROM crm_whatsapp_thread LIMIT 1")
+        .query("SELECT VALUE version FROM crm_whatsapp_thread ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -2207,7 +2207,7 @@ async fn an_older_status_never_replaces_a_newer_one() -> Result<()> {
     let version_after: Vec<i64> = ready
         .handle
         .conn()
-        .query("SELECT VALUE version FROM crm_whatsapp_thread LIMIT 1")
+        .query("SELECT VALUE version FROM crm_whatsapp_thread ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?
         .take(0)

@@ -15,7 +15,7 @@
 #     production npm package of the web client (package-lock.json entries
 #     without "dev": true), read from <web-dir>/node_modules.
 #   SurrealDB-BUSL-1.1.txt    the full Business Source License 1.1 text of
-#     SurrealDB and of surrealdb-protocol, which has terms of its own. BUSL-1.1
+#     SurrealDB. BUSL-1.1
 #     asks that the licence be displayed conspicuously on each copy.
 #
 # Identical texts are printed once and referred to after that, so the file
@@ -103,7 +103,7 @@ while (my $id = shift @queue) {
 my @crates = sort { $a->{name} cmp $b->{name} || $a->{version} cmp $b->{version} }
     map { $package{$_} } grep { !$workspace{$_} } keys %reached;
 
-my ($surrealdb, $protocol);
+my $surrealdb;
 $body .= ('=' x 80) . "\nRUST CRATES (" . scalar(@crates) . ")\n" . ('=' x 80) . "\n\n";
 my @bare;
 for my $crate (@crates) {
@@ -124,7 +124,6 @@ for my $crate (@crates) {
     }
     $body .= "\n";
     $surrealdb = "$dir/LICENSE" if $crate->{name} eq 'surrealdb';
-    $protocol = "$dir/LICENSE" if $crate->{name} eq 'surrealdb-protocol';
 }
 
 # The licence texts of the crates above that carry no licence file, by name.
@@ -209,7 +208,6 @@ for my $item (@npm) {
 }
 
 die "the surrealdb crate is not in the build\n" unless $surrealdb && -f $surrealdb;
-die "the surrealdb-protocol crate is not in the build\n" unless $protocol && -f $protocol;
 
 make_path($out);
 my $head = "Third-party licences of Yerly XL\n\n"
@@ -225,9 +223,7 @@ open(my $busl, '>:raw', "$out/SurrealDB-BUSL-1.1.txt") or die "$out: $!\n";
 print $busl "SurrealDB is used under the Business Source License 1.1. You may not use\n"
     . "SurrealDB as a Database Service as defined below.\n\n"
     . ('=' x 80) . "\nSurrealDB (the surrealdb crates)\n" . ('=' x 80) . "\n\n"
-    . slurp($surrealdb)
-    . "\n" . ('=' x 80) . "\nsurrealdb-protocol (its own Licensed Work and Change Date)\n" . ('=' x 80) . "\n\n"
-    . slurp($protocol);
+    . slurp($surrealdb);
 close $busl;
 
 printf "%d crates, %d npm packages, %d distinct texts, %d crates without a licence file\n",

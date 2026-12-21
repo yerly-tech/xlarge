@@ -72,8 +72,8 @@ while IFS= read -r hit; do
 done < <(git -C "$dir" grep -n -I -E '(^|[^a-zA-Z0-9_-])going-public[.]md' -- . || true)
 
 # 3. No competitor named. The one exception is the code that imports another
-# system's export: it has to say whose export it reads. That is the module, its
-# fixtures and tests, its wiring into the server, harbor and the catalog, the
+# system's export: it has to say whose export it reads. That is the module (the
+# renamed module's earlier key, one constant in its lib.rs), its fixtures and tests, its wiring into the server, harbor and the catalog, the
 # pages generated from the catalog, the lock files, the schema fixtures, the
 # rule list's row for it and the changelog's lines about it. The word is
 # written with its second letter in brackets, here and in each pathspec, so
@@ -81,6 +81,7 @@ done < <(git -C "$dir" grep -n -I -E '(^|[^a-zA-Z0-9_-])going-public[.]md' -- . 
 # name such as the import's own preview table is an identifier, not a hit.
 IMPORT_CODE=(
   'src/modules/[o]doo/*'
+  src/modules/erp_import/src/lib.rs
   'src/apps/server/tests/fixtures/[o]doo/*'
   'src/apps/web/tests/[o]doo.spec.ts'
   src/harbor/src/office.rs
@@ -99,6 +100,7 @@ IMPORT_CODE=(
   src/apps/server/src/screen_walks/every_field.rs
   src/apps/server/tests/fixtures/kind-grants.toml
   'src/apps/server/tests/fixtures/bce99de/*'
+  'src/apps/server/tests/fixtures/surrealdb-3.3.5/*'
   src/platform/tests/fixtures/schema-versions.toml
   '*Cargo.lock'
   CHANGELOG.md

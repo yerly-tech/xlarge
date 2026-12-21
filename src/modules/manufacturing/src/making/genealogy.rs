@@ -23,7 +23,7 @@ async fn made_by(
     let mut response = handle
         .company_read()
         .conn()
-        .query(format!("SELECT VALUE code FROM mfg_order WHERE sku = $sku AND lot = $lot AND state = 'done' {READ_AND} LIMIT 1"))
+        .query(format!("SELECT VALUE code FROM mfg_order WHERE sku = $sku AND lot = $lot AND state = 'done' {READ_AND} ORDER BY id LIMIT 1"))
         .bind(("sku", lot.sku.clone()))
         .bind(("lot", lot.code.clone()))
         .bind(("xl_open", open))
@@ -43,7 +43,7 @@ async fn made_under(
     let mut response = handle
         .company_read()
         .conn()
-        .query(format!("SELECT sku, lot FROM mfg_order WHERE code = $code AND state = 'done' AND lot != NONE {READ_AND} LIMIT 1"))
+        .query(format!("SELECT sku, lot FROM mfg_order WHERE code = $code AND state = 'done' AND lot != NONE {READ_AND} ORDER BY id LIMIT 1"))
         .bind(("code", order.to_string()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))

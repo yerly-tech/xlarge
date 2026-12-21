@@ -33,13 +33,22 @@ use crate::Product;
 /// schemas and never the platform's, so a platform change reached new
 /// workspaces and no existing one.
 pub async fn bring_up_to_date(product: &dyn Product, handle: &Handle) -> Result<usize> {
+    apply_and_reconcile(product, handle, Moment::Boot).await
+}
+
+// Restores need all the removals a boot makes and the extra checks for
+// untrusted fields and indexes. Choose the stricter pass directly so the
+// database only has to describe every table once after the upgrade.
+async fn apply_and_reconcile(
+    product: &dyn Product,
+    handle: &Handle,
+    moment: Moment,
+) -> Result<usize> {
     let platform = usize::from(identity::migrate(handle).await?);
     let modules = product.bring_up(handle).await?;
-    // `OVERWRITE` replaces what a file names and leaves the rest, so an event
-    // this build renamed or removed would go on running on every write in
-    // every workspace that ever had it. Cleared on every boot, not only on a
-    // restore.
-    remove_what_this_build_does_not_define(product, handle, Moment::Boot).await?;
+    // OVERWRITE leaves definitions the file no longer names. These must
+    // be checked even on a boot where no schema version changed.
+    remove_what_this_build_does_not_define(product, handle, moment).await?;
     Ok(platform + modules)
 }
 
@@ -475,9 +484,9 @@ pub async fn remove_what_this_build_does_not_define(
 /// What it may use lives in the platform's database rather than in the
 /// workspace's, so a takeout does not carry it, and a restore that stopped at
 /// the rows left a workspace that could open no module at all: every screen
-/// refused, on the day somebody needed their data back. The community modules
-/// are granted as a new workspace's are, the enterprise ones are named for the
-/// operator, and the tables are brought up to this build, because a takeout can
+/// refused, on the day somebody needed their data back. The product decides
+/// which modules to grant again and which to name for the operator. The
+/// tables are brought up to this build, because a takeout can
 /// be older than the server it is restored on.
 ///
 /// The takeout is opened as often as the restore needs rather than read whole,
@@ -521,8 +530,7 @@ where
 {
     // Which workspace this was taken from, and when: the erasures made there
     // since are put back below (spec 030).
-    let (taken_from, taken_at) =
-        tenant::origin(open().map_err(|_| AppError::new("tenant.export_not_readable"))?)?;
+    let origin = tenant::origin(open().map_err(|_| AppError::new("tenant.export_not_readable"))?)?;
     // Created suspended: nobody signs in to it until every step below is done.
     let record = tenant::import_onto(db, store, to, open).await?;
     // A restore rewrites what the workspace is made of — events, functions,
@@ -538,10 +546,7 @@ where
         // workspace's schema for good.
         let carried = strip_the_code_a_takeout_carried(&handle).await?;
         schema::carried_before(&handle, &carried).await?;
-        bring_up_to_date(product, &handle).await?;
-        // Then whatever the build does not define on its own tables: fields
-        // and indexes the takeout added, which hold code as well as rows.
-        remove_what_this_build_does_not_define(product, &handle, Moment::Restore).await?;
+        apply_and_reconcile(product, &handle, Moment::Restore).await?;
         // Every erasure made in the workspace this was taken from after it
         // was taken, put back while nobody can sign in (spec 030): a takeout
         // is not a way to bring back somebody who asked to be forgotten.
@@ -550,8 +555,8 @@ where
             &handle,
             store,
             product.personal()?,
-            &taken_from,
-            taken_at,
+            &origin.tenant,
+            origin.taken_at,
         )
         .await?;
         // An app sealed under another server's key is one nobody can open
@@ -563,7 +568,9 @@ where
         if to.over_deleted {
             identity::end_every_session(&handle).await?;
         }
-        let not_granted = product.grant_restored(db, &handle, &record.key).await?;
+        let not_granted = product
+            .grant_restored(db, &handle, &record.key, &origin.switched_on)
+            .await?;
         noted(
             &handle,
             &record.key,

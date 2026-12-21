@@ -603,6 +603,7 @@ mod tests {
         let install = root.join("install");
         std::fs::create_dir_all(&install).expect("install");
         let manifest = ReleaseManifest {
+            database_version: Some(crate::manifest::BEFORE_4.into()),
             version: "0.1.0".into(),
             images: Images {
                 database: PinnedImage {

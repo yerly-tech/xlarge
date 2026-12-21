@@ -43,6 +43,7 @@ jobs:
   paths:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       suite: ${{ github.event_name != 'pull_request' || steps.paths.outputs.suite != 'false' }}
     steps:
@@ -259,7 +260,9 @@ jobs:
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-nextest@0.9.152
-      - run: cargo nextest archive --workspace --archive-file suite.tar.zst
+      # Optimize dependencies including SurrealDB for the walks. Building
+      # all workspace tests at level 2 exhausted the 90-minute build job.
+      - run: cargo nextest archive --workspace --config 'profile.test.package."*".opt-level=2' --archive-file suite.tar.zst
       - name: upload test binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -367,6 +370,7 @@ jobs:
     if: always() && github.event_name != 'schedule'
     needs: [paths, changed, build, part, doctests, browser-path]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: fetch this commit
         shell: bash
@@ -448,6 +452,9 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/room
       - uses: ./.github/actions/rust
+      - name: check the release keys in the tagged commit
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cargo run -p xlarge-release --bin release-key-check -- --rev "$GITHUB_SHA"
       - name: build it, and keep a record of what went into it
         run: |
           cargo build --release --bin xlarge-server \

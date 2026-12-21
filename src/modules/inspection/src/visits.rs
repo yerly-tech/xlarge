@@ -229,7 +229,7 @@ async fn inspector_for(
                AND scheme = type::record('inspection_scheme', $scheme)
                AND withdrawn = false
                AND type::record('inspection_region', $region) IN regions
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("employee", card.id.clone()))
         .bind(("scheme", scheme.to_string()))
@@ -247,7 +247,7 @@ async fn inspector_for(
                  WHERE employee = type::record('employees', $employee)
                    AND scheme = type::record('inspection_scheme', $scheme)
                    AND withdrawn = false
-                 LIMIT 1",
+                 ORDER BY id LIMIT 1",
             )
             .bind(("employee", card.id.clone()))
             .bind(("scheme", scheme.to_string()))

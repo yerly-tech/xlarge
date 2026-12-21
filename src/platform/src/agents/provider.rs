@@ -1,7 +1,7 @@
 //! The model, behind a trait of our own (spec 033).
 //!
 //! A provider is whatever answers a conversation with words or with tools to
-//! call. rig does the talking to real providers behind this trait, so its
+//! call. The clients for real providers stay behind this trait, so their
 //! breaking minors stop here; every test talks to `Scripted`, which answers
 //! from a script and keeps everything it was sent, so a test can look for a
 //! row's value in it and no test calls a provider.
@@ -59,10 +59,8 @@ pub enum Said {
     /// read). What a script keeps of it is its type and size, never its bytes.
     Looking {
         words: String,
-        media_type: String,
-        bytes: usize,
-        #[serde(skip)]
-        base64: String,
+        #[serde(flatten)]
+        picture: super::Picture,
     },
 }
 
@@ -118,7 +116,7 @@ impl Reply {
     }
 }
 
-/// Whatever answers a conversation: a provider through rig, or the script.
+/// Whatever answers a conversation: a real provider or the script.
 pub trait Provider: Send + Sync {
     fn reply<'a>(&'a self, asked: &'a Asked) -> BoxFuture<'a, Result<Reply>>;
 }

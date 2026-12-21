@@ -123,6 +123,13 @@ pub async fn add_entry_once(
     }
 }
 
+/// The entry already posted under `posting`, if any. A caller whose key
+/// changed looks under its earlier key before [`add_entry_once`] posts under
+/// the new one: the ledger never changes an entry, its key included.
+pub async fn posted_under(handle: &Handle, posting: &str) -> Result<Option<String>> {
+    crate::ledger::posted_under(handle, posting).await
+}
+
 /// A line as the ledger keeps it: account code, partner, debit, credit, note.
 type LineMark = (String, Option<String>, Decimal, Decimal, Option<String>);
 

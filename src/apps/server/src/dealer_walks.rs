@@ -15,7 +15,7 @@ use xlarge_platform::entitlement;
 
 use crate::walk_helpers::{Fixture, ready};
 
-/// The dealer door's open flag is process-wide, so these two walks take turns.
+/// The dealer door's open flag is process-wide, so these walks take turns.
 static ONE_WALK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn ask(fixture: &Fixture, token: &str, action: &str, context: Value) -> (u16, Value) {
@@ -345,12 +345,7 @@ async fn a_dealer_s_yerly_business_claims_its_link_and_orders_at_the_business_s_
     crate::dealer_door::set_open(false);
 }
 
-/// A line that fails and both ways of undoing it: the dealer is answered with
-/// the sales refusal, and the order that could not be marked failed is named
-/// in the log (design rule 7).
-#[tokio::test]
-async fn an_order_that_cannot_be_undone_still_names_the_sales_refusal() {
-    let _walk = ONE_WALK.lock().await;
+async fn linked_dealer() -> (Fixture, String, String) {
     let server = ready().await;
     entitlement::grant(&server.db, server.tenant.as_str(), "dealers", None, None)
         .await
@@ -413,6 +408,88 @@ async fn an_order_that_cannot_be_undone_still_names_the_sales_refusal() {
     assert_eq!(status, 200, "{claimed}");
     let key = claimed["key"].as_str().expect("a key").to_string();
 
+    (server, owner, key)
+}
+
+#[tokio::test]
+async fn the_closed_door_serves_no_route_and_spends_no_invitation() {
+    let _walk = ONE_WALK.lock().await;
+    let (server, owner, key) = linked_dealer().await;
+    crate::dealer_door::set_open(false);
+
+    // A second dealer has a live invitation while the first has a working key.
+    let partner = call(
+        &server,
+        &owner,
+        "partners.create",
+        json!({ "name": "Island Supply", "kind": "customer" }),
+    )
+    .await;
+    call(
+        &server,
+        &owner,
+        "dealers.mark",
+        json!({ "partner": partner["id"], "tier": "gold", "creditLimit": "1000" }),
+    )
+    .await;
+    let invitation = call(
+        &server,
+        &owner,
+        "dealers.invite",
+        json!({ "id": partner["id"] }),
+    )
+    .await;
+    let claim = json!({
+        "code": invitation["secret"],
+        "business": { "id": "01J9Z3K5Q8R2T4V6W8X0Y2Z4A6", "name": "Island Cafe" },
+    });
+    let order = json!({ "lines": [{ "sku": "PAPER", "qty": "1" }] });
+    for auth in [None, Some(key.as_str())] {
+        for (method, path, retry, body) in [
+            ("POST", "/dealer/v1/claim", None, Some(claim.clone())),
+            ("GET", "/dealer/v1/brand", None, None),
+            ("GET", "/dealer/v1/catalog", None, None),
+            ("GET", "/dealer/v1/orders", None, None),
+            (
+                "POST",
+                "/dealer/v1/orders",
+                Some("r-closed"),
+                Some(order.clone()),
+            ),
+            ("GET", "/dealer/v1/orders/one", None, None),
+        ] {
+            let (status, answer) = door(&server, method, path, auth, retry, body).await;
+            assert_eq!(
+                (status, answer["code"].as_str()),
+                (404, Some("dealers.door_closed")),
+                "{method} {path}, key present: {}",
+                auth.is_some()
+            );
+        }
+    }
+
+    let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+    let mut response = handle
+        .conn()
+        .query("SELECT state FROM dealer_order")
+        .await
+        .expect("orders");
+    let orders: Vec<Value> = response.take(0).expect("order states");
+    assert!(orders.is_empty(), "{orders:?}");
+
+    crate::dealer_door::set_open(true);
+    let (status, _) = door(&server, "POST", "/dealer/v1/claim", None, None, Some(claim)).await;
+    crate::dealer_door::set_open(false);
+    assert_eq!(status, 200, "the invitation must still work");
+}
+
+/// A line that fails and both ways of undoing it: the dealer is answered with
+/// the sales refusal, and the order that could not be marked failed is named
+/// in the log (design rule 7).
+#[tokio::test]
+async fn an_order_that_cannot_be_undone_still_names_the_sales_refusal() {
+    let _walk = ONE_WALK.lock().await;
+    let (server, _, key) = linked_dealer().await;
     let handle = server.db.tenant(&server.tenant).await.expect("a handle");
     handle
         .conn()

@@ -46,15 +46,20 @@ impl xlarge_door::Product for XlargeProduct {
         Box::pin(migrate_all(handle))
     }
 
-    // Every community module, as a new workspace is given them, and a
-    // laboratory restored is still a laboratory (`grant_community`).
     fn grant_restored<'a>(
         &'a self,
         db: &'a xlarge_platform::db::Db,
         handle: &'a xlarge_platform::db::Handle,
         tenant: &'a str,
+        switched_on: &'a [String],
     ) -> xlarge_door::BoxFuture<'a, Result<Vec<String>>> {
-        Box::pin(crate::grant_community(db, handle, tenant, None))
+        Box::pin(crate::workspace::grant_modules(
+            db,
+            handle,
+            tenant,
+            None,
+            switched_on,
+        ))
     }
 
     fn personal(&self) -> Result<&'static xlarge_platform::erasure::Catalog> {

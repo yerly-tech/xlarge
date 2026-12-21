@@ -577,7 +577,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<OrderLineView> {
     a_discount(discount)?;
     let vat_code = tidy(input.vat_code)
         .or_else(|| item.as_ref().and_then(|item| item.vat.clone()))
-        .ok_or_else(|| AppError::new("sales.vat_required").on_field("vat"))?;
+        .ok_or_else(|| AppError::new("sales.vat_required").on_field("vatCode"))?;
     let vat = vat_named(handle, &vat_code).await?;
     let unit = tidy(input.unit).or_else(|| item.as_ref().and_then(|item| item.unit.clone()));
     let (panel, product, variant) = match &item {

@@ -34,6 +34,16 @@ pub struct ContainerHealth {
 /// What Harbor asks Docker. A fake answers these, so install, status, backup
 /// and update are tested with no daemon (ADR 0044).
 pub trait Docker {
+    /// Run the database and a server container for admin execs only.
+    /// Replacing the serving process is a barrier even for older releases
+    /// whose requests checked maintenance only at admission.
+    fn admin_only(&self, _dir: &Path) -> Result<(), String> {
+        Err("admin-only startup is unavailable".into())
+    }
+    /// Query the platform ledger through the database's own installed CLI.
+    fn platform_sql(&self, _dir: &Path, _query: &str) -> Result<String, String> {
+        Err("the platform ledger cannot be read".into())
+    }
     /// The daemon's and Compose's versions.
     fn version(&self) -> Result<DockerVersion, String>;
     /// Every container of the project in `dir`.
@@ -93,6 +103,13 @@ impl ComposeEngine {
 }
 
 impl Docker for CliDocker {
+    fn admin_only(&self, dir: &Path) -> Result<(), String> {
+        admin_only("docker", dir)
+    }
+    fn platform_sql(&self, dir: &Path, query: &str) -> Result<String, String> {
+        platform_sql("docker", dir, query)
+    }
+
     fn version(&self) -> Result<DockerVersion, String> {
         engine_version("docker")
     }
@@ -136,6 +153,13 @@ impl Docker for CliDocker {
 }
 
 impl Docker for CliPodman {
+    fn admin_only(&self, dir: &Path) -> Result<(), String> {
+        admin_only("podman", dir)
+    }
+    fn platform_sql(&self, dir: &Path, query: &str) -> Result<String, String> {
+        platform_sql("podman", dir, query)
+    }
+
     fn version(&self) -> Result<DockerVersion, String> {
         engine_version("podman")
     }
@@ -179,6 +203,13 @@ impl Docker for CliPodman {
 }
 
 impl Docker for ComposeEngine {
+    fn admin_only(&self, dir: &Path) -> Result<(), String> {
+        admin_only(self.program(), dir)
+    }
+    fn platform_sql(&self, dir: &Path, query: &str) -> Result<String, String> {
+        platform_sql(self.program(), dir, query)
+    }
+
     fn version(&self) -> Result<DockerVersion, String> {
         engine_version(self.program())
     }
@@ -377,6 +408,35 @@ fn engine_version(program: &str) -> Result<DockerVersion, String> {
 fn containers_of(program: &str, dir: &Path) -> Result<Vec<ContainerHealth>, String> {
     let text = compose_run(program, dir, &["ps", "--format", "json"])?;
     parse_containers(&text)
+}
+
+fn platform_sql(program: &str, dir: &Path, query: &str) -> Result<String, String> {
+    let mut cmd = Command::new(program);
+    cmd.args([
+        "compose",
+        "-f",
+        &compose_file(dir),
+        "exec",
+        "-T",
+        "database",
+        "/surreal",
+    ]);
+    crate::erasure_move::sql(cmd, query)
+}
+
+// The normal compose file stays intact. Compose recreates the container
+// with the normal entrypoint on the next up, after the admin exec returns.
+fn admin_only(program: &str, dir: &Path) -> Result<(), String> {
+    let file = dir.join("compose.admin.yml");
+    crate::install::write(&file, "services:\n  server:\n    entrypoint: [sleep, infinity]\n    command: []\n    healthcheck:\n      disable: true\n", false)
+        .map_err(|e|e.to_string())?;
+    let result = compose_run(
+        program,
+        dir,
+        &["-f", &file.to_string_lossy(), "up", "-d", "server"],
+    );
+    let _ = std::fs::remove_file(file);
+    result.map(|_| ())
 }
 
 fn compose_up(program: &str, dir: &Path) -> Result<(), String> {

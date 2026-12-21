@@ -20,13 +20,12 @@ all-features = false
 [advisories]
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 is only in surrealdb's WebAssembly JWT backend, which no build here compiles" },
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 and 0.39 read only typst's bibliography styles and S3 replies, neither from outside" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 and 0.39 read only typst's bibliography styles and S3 replies, neither from outside" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 reads only typst bibliography styles, which this product does not accept from users" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 reads only typst bibliography styles, which this product does not accept from users" },
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 is only in surrealdb's WebAssembly JWT backend, which no build here compiles" },
-    { id = "RUSTSEC-2026-0454", reason = "needs Rust code that calls reblessive itself, and none here does; fixed in surrealdb 4.0.0" },
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 is only in surrealdb's WebAssembly JWT backend, and its AVX-512 code needs a nightly compiler" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained, not vulnerable; surrealdb, object_store and async-imap need it too, so leaving it is a planned move, not a removal" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is marked unmaintained, not vulnerable; it goes with chrono in the same planned move" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is marked unmaintained, not vulnerable; xlarge-platform, attendance and campaigns use it directly and it goes with chrono in the same planned move" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4 is only in surrealdb WebAssembly JWT backend, and its AVX-512 code needs a nightly compiler" },
 ]
 
 [licenses]
@@ -53,17 +52,21 @@ allow = [
 confidence-threshold = 0.8
 # SurrealDB is under the Business Source License 1.1, not an open-source
 # licence: no use as a Database Service, Apache-2.0 from its Change Date
-# (2030-01-01 for SurrealDB 3.0, 2029-09-17 for surrealdb-protocol's SurrealDB
-# 2.0). NOTICE says so, and the release and the image carry the full text
+# (2030-11-03 for SurrealDB 4.0). NOTICE and the image carry the terms
 # (SurrealDB-BUSL-1.1.txt). Each crate is named, so a new BUSL crate fails
 # here until somebody decides about it.
 exceptions = [
+    # SurrealMX uses xxhash-rust in the in-memory test engine.
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
     # Public-domain dedications and a zero-clause BSD: no condition to carry,
     # named one by one rather than allowed for every crate.
     { allow = ["Unlicense"], crate = "ext-sort" },
     { allow = ["0BSD"], crate = "quoted_printable" },
     { allow = ["0BSD", "CC0-1.0"], crate = "roman-numerals-rs" },
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # Separately released under their own licences.
+    { allow = ["MIT"], crate = "surrealdb-diskann" },
+    { allow = ["Apache-2.0"], crate = "surrealdb-protocol" },
     { allow = ["BUSL-1.1"], crate = "surrealdb" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-catalog" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-cnf" },
@@ -82,17 +85,17 @@ exceptions = [
     { allow = ["BUSL-1.1"], crate = "surrealdb-kvs-mem" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-observe" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-parse-common" },
-    { allow = ["BUSL-1.1"], crate = "surrealdb-protocol" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-rpc" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-runtime" },
-    { allow = ["BUSL-1.1"], crate = "surrealdb-sql" },
+    { allow = ["BUSL-1.1"], crate = "surrealdb-cbor" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-strand" },
-    { allow = ["BUSL-1.1"], crate = "surrealdb-syn" },
+    { allow = ["BUSL-1.1"], crate = "surrealdb-stored-derive" },
+    { allow = ["BUSL-1.1"], crate = "surrealdb-parser-next" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-types" },
     { allow = ["BUSL-1.1"], crate = "surrealdb-types-derive" },
 ]
 
-# The surrealdb crates give `license-file = "LICENSE"` and no SPDX expression.
+# The BUSL surrealdb crates give `license-file = "LICENSE"` and no SPDX expression.
 # Named here as BUSL-1.1, the licence their LICENSE file states.
 [[licenses.clarify]]
 crate = "surrealdb"
@@ -185,11 +188,6 @@ expression = "BUSL-1.1"
 license-files = []
 
 [[licenses.clarify]]
-crate = "surrealdb-protocol"
-expression = "BUSL-1.1"
-license-files = []
-
-[[licenses.clarify]]
 crate = "surrealdb-rpc"
 expression = "BUSL-1.1"
 license-files = []
@@ -200,7 +198,7 @@ expression = "BUSL-1.1"
 license-files = []
 
 [[licenses.clarify]]
-crate = "surrealdb-sql"
+crate = "surrealdb-cbor"
 expression = "BUSL-1.1"
 license-files = []
 
@@ -210,7 +208,12 @@ expression = "BUSL-1.1"
 license-files = []
 
 [[licenses.clarify]]
-crate = "surrealdb-syn"
+crate = "surrealdb-stored-derive"
+expression = "BUSL-1.1"
+license-files = []
+
+[[licenses.clarify]]
+crate = "surrealdb-parser-next"
 expression = "BUSL-1.1"
 license-files = []
 

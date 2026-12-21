@@ -117,7 +117,7 @@ async fn live_link(ctx: &Ctx, partner: &str) -> Result<String> {
         .query(format!(
             "SELECT VALUE record::id(id) FROM portal_link
              WHERE partner = type::record('partner', $partner) AND withdrawn_at = NONE
-               AND expires_at > time::now() AND {READ_IN} LIMIT 1"
+               AND expires_at > time::now() AND {READ_IN} ORDER BY id LIMIT 1"
         ))
         .bind(("partner", partner.to_string()))
         .bind(("xl_open", open))

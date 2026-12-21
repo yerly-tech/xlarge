@@ -711,7 +711,7 @@ mod tests {
         app.door = DoorReading {
             reachable: true,
             database: "SurrealDB".into(),
-            version: "3.3.5".into(),
+            version: "4.1.2".into(),
             response_ms: 3,
             uptime_secs: 6 * 86_400 + 4 * 3_600,
             https_host: "xl.ornek-lab.com.tr".into(),
@@ -746,7 +746,7 @@ mod tests {
         let mut app = draft();
         let home = drawn(&app);
         for line in [
-            " ✓ iyi     Veritabanı           SurrealDB 3.3.5 · yanıt 3 ms",
+            " ✓ iyi     Veritabanı           SurrealDB 4.1.2 · yanıt 3 ms",
             " ✓ iyi     Sunucu               çalışıyor · 6 gün 4 saat",
             " ✓ iyi     HTTPS                xl.ornek-lab.com.tr · Caddy",
             " ! dikkat  Sertifika            11 gün sonra bitiyor · yenileme denenecek 03:00",

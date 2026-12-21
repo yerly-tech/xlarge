@@ -1,4 +1,4 @@
-//! The real providers, through rig, against a stand-in for the network (spec
+//! The real providers, against a stand-in for the network (spec
 //! 033): an OpenAI-compatible model in the building and Anthropic's API in a
 //! cloud, each answered as the provider would, so the adapter's requests and
 //! its reading of the answers are tested without a call leaving this machine.
@@ -327,4 +327,131 @@ impl std::io::Write for Lines {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn local_anthropic_sends_a_picture_without_credentials() -> Result<()> {
+    use agents::rig::{RigProvider, Wire};
+
+    let base = "http://model.internal:8001/gateway";
+    let resolve: egress::Resolve =
+        Arc::new(|_| Box::pin(async { Ok(vec![std::net::Ipv4Addr::LOCALHOST.into()]) }));
+    let send: egress::Deliver = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request.time_limit, egress::MODEL_TIME_LIMIT);
+            assert_eq!(
+                request.url,
+                "http://model.internal:8001/gateway/v1/messages"
+            );
+            assert!(
+                !request
+                    .headers
+                    .iter()
+                    .any(|(name, _)| matches!(name.as_str(), "authorization" | "x-api-key"))
+            );
+            let body: serde_json::Value = serde_json::from_slice(&request.body).expect("JSON");
+            assert_eq!(body["max_tokens"], 2048);
+            assert_ne!(body["stream"], true);
+            assert_eq!(
+                body["messages"][0]["content"][1],
+                serde_json::json!({
+                    "type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "YWJj"}
+                })
+            );
+            Ok(Answer {
+                status: 200,
+                body: serde_json::json!({
+                    "id": "msg_pic", "type": "message", "role": "assistant", "model": "claude",
+                    "content": [{"type": "text", "text": "read"}],
+                    "stop_reason": "end_turn", "stop_sequence": null,
+                    "usage": { "input_tokens": 10, "output_tokens": 1 }
+                })
+                .to_string()
+                .into_bytes(),
+            })
+        })
+    });
+    let wire = Wire::inside(Egress::stand_in(resolve, send), base);
+    let provider = RigProvider::new(Shape::Anthropic, wire, base, None, "claude");
+    let answer = agents::look_at(&provider, "Read receipts", "Read", "image/png", b"abc").await?;
+    assert_eq!(answer, "read");
+    let oversized = vec![0; agents::MOST_PICTURE_BYTES + 1];
+    let err = agents::look_at(&provider, "Read receipts", "Read", "image/png", &oversized)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "agents.picture_too_large");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_picture_limit_counts_decoded_bytes_before_any_provider_call() {
+    use agents::provider::{Reply, Scripted};
+
+    let provider = Scripted::new(vec![Reply {
+        words: Some("read".into()),
+        ..Reply::default()
+    }]);
+    let bytes = vec![0; agents::MOST_PICTURE_BYTES + 1];
+    // Both lengths have the same padded base64 length.
+    let read = |bytes| agents::look_at(&provider, "Read receipts", "Read", "image/png", bytes);
+    assert_eq!(
+        read(&bytes).await.unwrap_err().code,
+        "agents.picture_too_large"
+    );
+    assert!(provider.sent().is_empty());
+    assert_eq!(
+        read(&bytes[..agents::MOST_PICTURE_BYTES]).await.unwrap(),
+        "read"
+    );
+    let sent: serde_json::Value = serde_json::from_str(&provider.sent()[0]).unwrap();
+    assert_eq!(
+        sent["said"][0],
+        serde_json::json!({
+            "from": "looking", "words": "Read", "media_type": "image/png", "bytes": agents::MOST_PICTURE_BYTES
+        })
+    );
+}
+
+#[tokio::test]
+async fn openai_on_the_pinned_client_does_not_negotiate_compression() {
+    use agents::provider::{Asked, Said};
+    use agents::rig::{RigProvider, Wire};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = RigProvider::new(
+        Shape::Openai,
+        Wire::inside(Egress::real(), &base),
+        &base,
+        None,
+        "qwen",
+    );
+    let asked = Asked {
+        instructions: "Answer briefly",
+        workspace: None,
+        tools: vec![],
+        said: vec![Said::Person {
+            words: "Hello".into(),
+        }],
+        guard: None,
+    };
+    // A stand-in sees the request before reqwest adds its default headers.
+    let receive = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+        }
+        headers.to_ascii_lowercase()
+    };
+    let headers = tokio::select! {
+        headers = receive => headers,
+        _ = provider.reply(&asked) => panic!("provider finished before sending the request"),
+    };
+    assert!(headers.starts_with("post /v1/chat/completions http/1.1\r\n"));
+    assert!(headers.contains("\r\ncontent-type: application/json\r\n"));
+    assert!(headers.contains("\r\nauthorization: bearer local\r\n"));
+    assert!(!headers.contains("\r\naccept-encoding:"));
 }

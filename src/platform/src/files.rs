@@ -869,7 +869,7 @@ pub async fn attach_once(
                 "SELECT {FIELDS} FROM attachment
                  WHERE about = $about AND name = $name AND checksum = $checksum
                    AND removed_at = NONE
-                 LIMIT 1"
+                 ORDER BY id LIMIT 1"
             ))
             .bind(("about", about.to_string()))
             .bind(("name", file.name.to_string()))

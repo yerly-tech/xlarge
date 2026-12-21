@@ -111,7 +111,7 @@ async fn results(handle: &Handle, row: &SurveyRow) -> Result<Vec<QuestionResult>
         .conn()
         .query(
             "SELECT answers FROM survey_answer WHERE survey = type::record('survey', $id)
-                 LIMIT $most",
+                 ORDER BY id LIMIT $most",
         )
         .bind(("id", row.id.clone()))
         .bind(("most", answer_cap() as i64))

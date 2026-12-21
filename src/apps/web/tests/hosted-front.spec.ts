@@ -85,9 +85,14 @@ test("the front page links stay on the page and a closed sign-up names the compa
       for (const [label, href] of NAV) {
         await expect(nav.getByRole("link", { name: words(label) })).toHaveAttribute("href", href);
       }
+      const selfHosted = language === "tr" ? "/kendi-sunucunda" : "/self-hosted";
+      await expect(nav.getByRole("link", { name: words("site.nav.self_hosted") })).toHaveAttribute(
+        "href",
+        selfHosted,
+      );
 
       const paths = await sameOriginPaths(page);
-      expect(paths).toEqual(["/"]);
+      expect(paths).toEqual(["/", selfHosted]);
       expect((await page.request.get("/")).ok()).toBeTruthy();
 
       const closed = page.getByRole("region", { name: words("sign_up.page.title") });
@@ -109,7 +114,7 @@ test("the front page links stay on the page and a closed sign-up names the compa
   for (const [label] of NAV) {
     await nav.getByRole("link", { name: english(label) }).click();
     await expect(page.getByRole("heading", { level: 1, name: english(label) })).toBeVisible();
-    expect(await sameOriginPaths(page)).toEqual(["/"]);
+    expect(await sameOriginPaths(page)).toEqual(["/", "/self-hosted"]);
   }
 
   expect(failed).toEqual([]);

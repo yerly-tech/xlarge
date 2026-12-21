@@ -247,12 +247,12 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                     WHERE day >= $hit.first_day AND day <= $hit.last_day
                       AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
-                LET $before = IF $hit.analytic = NONE
+                LET $prior_balance = IF $hit.analytic = NONE
                     THEN (math::sum(array::map($mine, |$l| $l.debit)) ?? 0dec)
                          - (math::sum(array::map($mine, |$l| $l.credit)) ?? 0dec)
                     ELSE (math::sum(array::map(array::flatten(array::map($mine, |$l| $l.analytic ?? [])),
                         |$p| IF <string> $hit.analytic = $p.account THEN $p.kurus ELSE 0 END)) ?? 0) / 100dec END;
-                LET $usage = $sign * ($before + $own);
+                LET $usage = $sign * ($prior_balance + $own);
                 IF $usage > $hit.amount {
                     THROW '{"code":"accounting.budget_exceeded","field":"lines","params":{"budget":"'
                         + $hit.budget + '","amount":"' + <string> $hit.amount

@@ -271,13 +271,13 @@ pub async fn sweep(ctx: &Ctx) -> Result<Swept> {
                     OR (retention_until <= type::datetime($now)
                         AND (legal_hold_until = NONE
                              OR legal_hold_until <= type::datetime($now))))
-             LIMIT {BATCH};
+             ORDER BY id LIMIT {BATCH};
              SELECT {REPORT_FIELDS} FROM inspection_report
              WHERE retention_state = 'active'
                AND legal_hold_until != NONE
                AND legal_hold_until <= type::datetime($now)
                AND retention_until > type::datetime($now)
-             LIMIT {BATCH};"
+             ORDER BY id LIMIT {BATCH};"
         ))
         .bind(("now", now))
         .await

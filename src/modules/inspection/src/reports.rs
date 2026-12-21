@@ -158,7 +158,7 @@ async fn current(ctx: &Ctx, inspection_id: &str) -> Result<Option<ReportRow>> {
         .query(format!(
             "SELECT {REPORT_FIELDS} FROM inspection_report
              WHERE inspection = type::record('inspection', $id) AND replaced_by = NONE
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("id", inspection_id.to_string()))
         .await

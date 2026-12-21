@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, revealEntry, signIn, unique } from "./session";
+import { labels, press, revealEntry, signIn, unique } from "./session";
 
 // Announcements (spec 128), walked at a phone's width and a laptop's and
 // photographed: an announcement for everybody written pinned, on the first
@@ -43,7 +43,7 @@ for (const [width, height, name] of [
     await page.screenshot({ path: test.info().outputPath(`announcement-${name}.png`), fullPage: true });
 
     // Its receipts: the writer's own view.
-    await page.getByRole("button", { name: text("communication.action.receipts"), exact: true }).click();
+    await press(page.getByRole("button", { name: text("communication.action.receipts"), exact: true }));
     await expect(page.getByRole("heading", { name: text("communication.title.receipts") })).toBeVisible();
     await fits();
 

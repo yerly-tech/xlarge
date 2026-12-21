@@ -544,7 +544,7 @@ async fn journal_entry(handle: &Handle, posting: &str, company: &str) -> Result<
             "SELECT VALUE record::id(id) FROM journal_entry
              WHERE posting = $posting AND (ledger ?? 'VUK') = 'VUK'
                AND company = type::record('company', $company){READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("posting", posting.to_string()))
         .bind(("company", company.to_string()))

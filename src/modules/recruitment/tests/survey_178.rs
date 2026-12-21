@@ -501,7 +501,7 @@ async fn entering_the_interview_stage_sends_its_survey_and_the_card_names_the_st
         .conn()
         .query(
             "SELECT record::id(stage) AS stage FROM applicant_survey
-             WHERE applicant = type::record('applicant', $id) LIMIT 1",
+             WHERE applicant = type::record('applicant', $id) ORDER BY id LIMIT 1",
         )
         .bind(("id", applicant.row.id.clone()))
         .await?;

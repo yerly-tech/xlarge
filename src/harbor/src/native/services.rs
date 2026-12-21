@@ -30,10 +30,52 @@ impl Native<'_> {
         }
     }
 
+    /// Stop only the writer. The old database must remain up for the
+    /// two exports, and the admin CLI runs independently of the service.
+    pub(super) fn stop_writer(&self) -> Result<(), Error> {
+        match self.places.kind {
+            OsKind::Linux => {
+                self.host
+                    .run("systemctl", &["stop", "xlarge-server.service"])
+                    .map_err(Error::System)?;
+            }
+            OsKind::Macos => {
+                let target = crate::macos_native::target(crate::macos_native::SERVICES[1].1);
+                self.host
+                    .run("launchctl", &["bootout", &target])
+                    .map_err(Error::System)?;
+            }
+            OsKind::Windows => {
+                self.host
+                    .run("sc.exe", &["stop", "xlarge-server"])
+                    .map_err(Error::System)?;
+                let state = self
+                    .host
+                    .run("sc.exe", &["query", "xlarge-server"])
+                    .map_err(Error::System)?;
+                if !state.contains("STOPPED") {
+                    return Err(Error::Plan(
+                        "xlarge-server is still stopping. No snapshot was taken".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn stop(&self) -> Result<(), Error> {
+        self.stop_units(false)
+    }
+    pub(super) fn stop_except_writer(&self) -> Result<(), Error> {
+        self.stop_units(true)
+    }
+    fn stop_units(&self, writer_stopped: bool) -> Result<(), Error> {
         match self.places.kind {
             OsKind::Linux => {
                 for (unit, _, _) in UNITS {
+                    if writer_stopped && *unit == "xlarge-server" {
+                        continue;
+                    }
                     let name = format!("{unit}.service");
                     self.host
                         .run("systemctl", &["stop", &name])
@@ -42,7 +84,10 @@ impl Native<'_> {
                 Ok(())
             }
             OsKind::Macos => {
-                for (_, label, _) in crate::macos_native::SERVICES.iter().rev() {
+                for (unit, label, _) in crate::macos_native::SERVICES.iter().rev() {
+                    if writer_stopped && *unit == "xlarge-server" {
+                        continue;
+                    }
                     let target = crate::macos_native::target(label);
                     self.host
                         .run("launchctl", &["bootout", &target])
@@ -52,6 +97,9 @@ impl Native<'_> {
             }
             OsKind::Windows => {
                 for step in crate::windows_native::stop_steps() {
+                    if writer_stopped && step.args.iter().any(|arg| arg == "xlarge-server") {
+                        continue;
+                    }
                     self.run_step(&step)?;
                 }
                 Ok(())

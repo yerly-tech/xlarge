@@ -218,23 +218,23 @@ fn shared_strings(xml: &str) -> Vec<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"si" => {
+                "si" => {
                     in_si = true;
                     current.clear();
                 }
-                b"t" if in_si => in_t = true,
+                "t" if in_si => in_t = true,
                 _ => {}
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"t" => in_t = false,
-                b"si" => {
+                "t" => in_t = false,
+                "si" => {
                     in_si = false;
                     out.push(current.trim().to_string());
                 }
                 _ => {}
             },
             Ok(Event::Empty(e)) => {
-                if e.local_name().as_ref() == b"t" && in_si {
+                if e.local_name().as_ref() == "t" && in_si {
                     out.push(String::new());
                 }
             }
@@ -250,7 +250,7 @@ fn shared_strings(xml: &str) -> Vec<String> {
             }
             Ok(Event::CData(text)) => {
                 if in_t {
-                    current.push_str(&String::from_utf8_lossy(&text));
+                    current.push_str(&text);
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -272,19 +272,19 @@ fn sheet_words(xml: &str, shared: &[String]) -> Vec<String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"c" => {
-                    cell = attr(&e, b"t");
+                "c" => {
+                    cell = attr(&e, "t");
                     raw.clear();
                     text.clear();
                 }
-                b"v" => in_v = true,
-                b"t" => in_t = true,
+                "v" => in_v = true,
+                "t" => in_t = true,
                 _ => {}
             },
             Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"v" => in_v = false,
-                b"t" => in_t = false,
-                b"c" => {
+                "v" => in_v = false,
+                "t" => in_t = false,
+                "c" => {
                     let piece = match cell.as_deref() {
                         Some("s") => raw
                             .trim()
@@ -331,9 +331,9 @@ fn sheet_words(xml: &str, shared: &[String]) -> Vec<String> {
             }
             Ok(Event::CData(t)) => {
                 if in_t {
-                    text_append(&mut text, &String::from_utf8_lossy(&t));
+                    text_append(&mut text, &t);
                 } else if in_v {
-                    raw.push_str(&String::from_utf8_lossy(&t));
+                    raw.push_str(&t);
                 }
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -350,7 +350,7 @@ fn text_append(target: &mut String, text: &str) {
     target.push_str(text);
 }
 
-fn attr(e: &quick_xml::events::BytesStart<'_>, name: &[u8]) -> Option<String> {
+fn attr(e: &quick_xml::events::BytesStart<'_>, name: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| a.key.local_name().as_ref() == name)
@@ -420,7 +420,7 @@ fn text_nodes(xml: &str) -> String {
                 }
             }
             Ok(Event::CData(text)) => {
-                out.push_str(&String::from_utf8_lossy(&text));
+                out.push_str(&text);
                 out.push(' ');
             }
             Ok(Event::Eof) | Err(_) => break,
@@ -431,12 +431,12 @@ fn text_nodes(xml: &str) -> String {
 }
 
 fn text_of(text: &quick_xml::events::BytesText<'_>) -> Option<String> {
-    text.decode().ok().map(|text| text.into_owned())
+    Some((**text).to_owned())
 }
 
 /// An entity reference as its character: `&amp;`, `&#65;`, `&#x41;`.
 fn general_ref(reference: &quick_xml::events::BytesRef<'_>) -> Option<String> {
-    let name = reference.decode().ok()?;
+    let name = &**reference;
     if let Some(hex) = name
         .strip_prefix("#x")
         .or_else(|| name.strip_prefix("#X"))
@@ -450,7 +450,7 @@ fn general_ref(reference: &quick_xml::events::BytesRef<'_>) -> Option<String> {
     {
         return char::from_u32(code).map(String::from);
     }
-    quick_xml::escape::resolve_predefined_entity(&name).map(String::from)
+    quick_xml::escape::resolve_predefined_entity(name).map(String::from)
 }
 
 fn squash(text: &str) -> String {

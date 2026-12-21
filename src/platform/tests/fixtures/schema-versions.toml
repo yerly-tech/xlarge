@@ -7,8 +7,8 @@
 
 [[module]]
 key = "accounting"
-schema_version = 34
-schema_sha256 = "bd54c1766974776da0187e0360b0f0acfd151bdef1880040e7db6de8444b47f6"
+schema_version = 35
+schema_sha256 = "722b350201612f03ad6d33b7b83823d208acf155dc41f9ae8c859458e0d71a96"
 extends_sha256 = "d33969d828d373e43846a5e447071a6ab3b1859bd5026c08cabfc0aaae3b6682"
 
 [[module]]
@@ -73,8 +73,8 @@ extends_sha256 = "d1e86899b5a1059ea580563bd0e784e8276d29d45a2776415349f96cb42689
 
 [[module]]
 key = "crm"
-schema_version = 12
-schema_sha256 = "6584521c9255cb2e5bfa3697ba778796c3f5753e737b7a415221f92d127caf9e"
+schema_version = 13
+schema_sha256 = "e56b7a60c2201ecfe24608ccf300102f2e10cda2458ecd62911df689b066ef32"
 extends_sha256 = "f617063292e62fe5f71860a3e378a3c534dc333bec4a82971ff30182a76567ce"
 
 [[module]]
@@ -132,6 +132,12 @@ schema_sha256 = "0f9152ea591aeac3d7b3846299e5aa09631675542b791a7019d516b5f1a8232
 extends_sha256 = "fbba2300f94ad0bdbdb1c10087c7755b6ce752ca6bf2e19362886fe61683511b"
 
 [[module]]
+key = "erp_import"
+schema_version = 4
+schema_sha256 = "ad111d8b4b9811721b596bc89292d67fb3a1726eba30555c33f12d515828ccd4"
+extends_sha256 = "8bdbabf9e1c66e4863dae5686f8d5782be4f2eb164396d3e8b6233abecfddd60"
+
+[[module]]
 key = "esign"
 schema_version = 3
 schema_sha256 = "8f07c0124e17c216210d73e7504c1ae97a76abdb8ce5f49e9566c40710fb3693"
@@ -162,6 +168,11 @@ schema_sha256 = "f40e14f826ed78b0744bf5ef4cf6488fbabdbc6f49fa9723fa79930d7d46f5b
 extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab4c"
 
 [[module]]
+key = "identity"
+schema_version = 107
+schema_sha256 = "7c394d8a58e33398116cac2cd35e84764126a05bcb549197109cce8674063ca3"
+
+[[module]]
 key = "inspection"
 schema_version = 3
 schema_sha256 = "9f84046cc4b5aa78b26336715b40b19d35a3c76ad1baba2f6cf770e71af68a3b"
@@ -169,8 +180,8 @@ extends_sha256 = "91e0b46503eff99a790bed631ee6a61a55ccf3fbbed14c3e7d1e3c2d9aac4a
 
 [[module]]
 key = "invoice"
-schema_version = 32
-schema_sha256 = "418e7f8d82bb556dabf1b88c46e9ee5f32025fb7dc8b60da3a58d2fe4c81258d"
+schema_version = 33
+schema_sha256 = "a38630003cb6b37402d706f917c566c3a3ceaa42a6a41c0303e5c497fa397527"
 extends_sha256 = "4c83e7343596ba5547c1e14f2b505504592c991a05c3d89b1d3d1e3aa83c0322"
 
 [[module]]
@@ -202,12 +213,6 @@ key = "meetings"
 schema_version = 4
 schema_sha256 = "e5478db8b61545210d4854b9ccacc8bc53ca644f75801b467fb98ebf904a18bc"
 extends_sha256 = "b96252604500c1a148fd9d8ef85165a929236d886b9a8eadaf8ce1fba25ba473"
-
-[[module]]
-key = "odoo"
-schema_version = 3
-schema_sha256 = "6f4b6c75a801b657444a147a8cdbcd4c851864040317f0b93a31928ceb21d164"
-extends_sha256 = "8bdbabf9e1c66e4863dae5686f8d5782be4f2eb164396d3e8b6233abecfddd60"
 
 [[module]]
 key = "ohs"
@@ -246,6 +251,11 @@ schema_sha256 = "ff33604a9fb7e352b894eeb9bd95d60e34499ba79e461bec5caa69246c594b4
 extends_sha256 = "8497b08512c973998c2888b2fd0635e84d0de2d5fd7e2f96cc092fc04cd0dab6"
 
 [[module]]
+key = "platform"
+schema_version = 22
+schema_sha256 = "47a99b0df1975c8b29a44905b01ebd17177bc121c9320c12d50b174f32f4685a"
+
+[[module]]
 key = "pos"
 schema_version = 15
 schema_sha256 = "f7b4e47a8db5cd35d9fc433e1e5069f74ff74597ca5d6ae64c6e9dc781e90bca"
@@ -271,8 +281,8 @@ extends_sha256 = "2f9e84fa8f2c3932a300196bc437678cd10b1de8915458e61832bb059a0a5a
 
 [[module]]
 key = "purchase"
-schema_version = 27
-schema_sha256 = "6a6b1b854016c9a64f9687a620162fa818d477d321cc81fd76af79c97a3349e3"
+schema_version = 28
+schema_sha256 = "7abebd66ababe34d9661b61f168c3bab495a6edb6cc92bb239197a2712eb576e"
 extends_sha256 = "a27db16a1371e4834680efdf80b813c66132fb1afbe0fef652dcb0dea7c6f236"
 
 [[module]]
@@ -280,6 +290,12 @@ key = "qms"
 schema_version = 8
 schema_sha256 = "5b5ba1fda47ddcccbfe88c54204bef19037992b0919e856f937802247c9637e4"
 extends_sha256 = "1b2e8b4fe57216a204f648f5ba15d54a8275692e35d66369dd9e99b28aa46c23"
+
+[[module]]
+key = "qualified"
+schema_version = 1
+schema_sha256 = "1613643af5c6d4c93245080f9d5ddf2290ee83676604bd20d8b7073a097229e1"
+extends_sha256 = "155f38b52c4b51a21ca2d27042f833d2ab4241f670ca71f1aa1fadbc6b60537c"
 
 [[module]]
 key = "quality"
@@ -325,8 +341,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 47
-schema_sha256 = "63da5e286fe0864fdc2448ecca629626e9e1e922120789b254a044b31b9787c8"
+schema_version = 51
+schema_sha256 = "4d20b4a103f3795f8de2d971032a7dd799c260b92babde73f8aa9c6d868de458"
 extends_sha256 = "6cc0d9248b0043f118f767c78c6d7d2cbda81e21f6a5b0bc573470342d789465"
 
 [[module]]
@@ -349,8 +365,8 @@ extends_sha256 = "9dc250ade884cd487759fc56fa8248dcd632aa3b8f72437eb0b5929ac0a51b
 
 [[module]]
 key = "trainings"
-schema_version = 10
-schema_sha256 = "fa4914c0361d509327b7646e5dd3ec77cdedf79a64d69df8ad6e7b83670ed2eb"
+schema_version = 11
+schema_sha256 = "d05ae45f0077b283f40016dc897e56c16917f6076f060d2fb4ffcb114e669036"
 extends_sha256 = "421faad77f44541f0021e159e83c2b5395fe2b8df678f58cad8f2d813084fc31"
 
 [[module]]

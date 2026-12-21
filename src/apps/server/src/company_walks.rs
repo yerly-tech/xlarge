@@ -430,7 +430,7 @@ async fn the_console_lists_the_sign_ups_with_no_address_in_them() {
     handle
         .conn()
         .query(
-            "CREATE support_thread SET author = (SELECT VALUE id FROM app_user LIMIT 1)[0],
+            "CREATE support_thread SET author = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0],
                  screen = 'workspace.module:accounting';",
         )
         .await

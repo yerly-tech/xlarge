@@ -45,7 +45,7 @@ impl PartnerBook for Partners {
                              AND string::lowercase(email) = $email)
                             OR ($phone != '' AND phone != NONE AND phone = $phone)
                             OR ($company != '' AND fn::fold_key(name) = $company))
-                     LIMIT 50",
+                     ORDER BY id LIMIT 50",
                 )
                 .bind(("email", email.clone()))
                 .bind(("phone", phone.clone()))

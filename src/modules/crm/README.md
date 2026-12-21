@@ -9,7 +9,7 @@ pipeline's figures, and the website's inquiry form.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners; uses sales for a won lead's quote |
-| Schema version | 12 |
+| Schema version | 13 |
 
 ## The rules the database keeps
 

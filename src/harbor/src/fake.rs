@@ -11,6 +11,41 @@ use crate::backup::{DATA_DIR, EXPORT_IN_CONTAINER};
 use crate::docker::{ContainerHealth, Docker, DockerVersion};
 use crate::system::{DiskInfo, MemoryInfo, OsInfo, System};
 
+/// A platform ledger independent of the tenant bytes in a takeout.
+#[derive(Debug, Default)]
+pub struct FakeLedger {
+    pub rows: RefCell<Vec<serde_json::Value>>,
+    pub discard: Cell<bool>,
+}
+
+impl FakeLedger {
+    pub(crate) fn simulate_sql(&self, query: &str) -> Result<String, String> {
+        use base64::Engine;
+        if query.starts_with("SELECT") {
+            return Ok(serde_json::json!([*self.rows.borrow()]).to_string());
+        }
+        let data = query
+            .split_once("base64::decode('")
+            .and_then(|(_, tail)| tail.split_once("'"))
+            .map(|(data, _)| data)
+            .ok_or("missing copies")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| e.to_string())?;
+        let copies: Vec<serde_json::Value> =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if !self.discard.get() {
+            let mut rows = self.rows.borrow_mut();
+            for copy in copies {
+                if !rows.contains(&copy) {
+                    rows.push(copy);
+                }
+            }
+        }
+        Ok("[true]".into())
+    }
+}
+
 /// A Debian 13 machine with room to spare, and a byte that is always the same
 /// so a secret written by an install is a value a golden file can hold.
 pub struct FakeSystem {
@@ -183,6 +218,9 @@ pub struct FakeDocker {
     pub logs: String,
     /// Whether the stack was brought up.
     pub up: Cell<bool>,
+    /// Simulate a target acknowledging the ledger import but dropping it.
+    pub lose_erasures: bool,
+    pub ledger: FakeLedger,
     /// How many times the stack was brought up.
     pub ups: Cell<usize>,
     /// What `ps` answers after each of the first this-many ups: a release that
@@ -205,6 +243,14 @@ pub struct FakeDocker {
     /// The server's database and files, when a test cares what a rollback puts
     /// back. `None` keeps the placeholder copies the other tests read.
     pub workspace: RefCell<Option<WorkspaceBytes>>,
+    /// The store the database opened at the last start, as compose.yml names
+    /// it. `None` until a test says which store the stack runs on; then a
+    /// start on another store sets `workspace`'s database aside under this
+    /// name and opens the other one, empty the first time.
+    pub store: RefCell<Option<String>>,
+    /// The databases of the stores the stack is not running on, by name, and
+    /// whether their workspace is deleted.
+    pub stores: RefCell<BTreeMap<String, (Vec<u8>, bool)>>,
 }
 
 /// The bytes a fake server is holding: the export, and the data folder.
@@ -284,6 +330,8 @@ impl Default for FakeDocker {
             ]),
             logs: "2026-10-24T00:00:00Z the server is ready\n".into(),
             up: Cell::new(false),
+            lose_erasures: false,
+            ledger: FakeLedger::default(),
             ups: Cell::new(0),
             unhealthy_ups: 0,
             unhealthy: vec![
@@ -307,11 +355,46 @@ impl Default for FakeDocker {
             stops: Cell::new(0),
             refuse: None,
             workspace: RefCell::new(None),
+            store: RefCell::new(None),
+            stores: RefCell::new(BTreeMap::new()),
         }
     }
 }
 
 impl FakeDocker {
+    /// Open the store compose.yml names, setting the one open before aside.
+    fn open_store(&self, dir: &Path) {
+        let Ok(compose) = std::fs::read_to_string(dir.join("compose.yml")) else {
+            return;
+        };
+        let Some(named) = compose
+            .split_whitespace()
+            .find(|word| word.starts_with("surrealkv://"))
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let mut store = self.store.borrow_mut();
+        let Some(open) = store.clone() else {
+            return;
+        };
+        if open == named {
+            return;
+        }
+        if let Some(workspace) = self.workspace.borrow_mut().as_mut() {
+            let mut stores = self.stores.borrow_mut();
+            stores.insert(
+                open,
+                (std::mem::take(&mut workspace.database), workspace.deleted),
+            );
+            // A store never opened has no workspace in it at all.
+            let (database, deleted) = stores.remove(&named).unwrap_or((Vec::new(), true));
+            workspace.database = database;
+            workspace.deleted = deleted;
+        }
+        *store = Some(named);
+    }
+
     /// A Docker that refuses whatever `refuse` says, for one step.
     fn refusing(&self) -> Result<(), String> {
         match &self.refuse {
@@ -322,20 +405,47 @@ impl FakeDocker {
 }
 
 impl Docker for FakeDocker {
+    fn admin_only(&self, dir: &Path) -> Result<(), String> {
+        self.up.set(false);
+        self.open_store(dir);
+        Ok(())
+    }
+    fn platform_sql(&self, _: &Path, query: &str) -> Result<String, String> {
+        if !self.lose_erasures {
+            return self.ledger.simulate_sql(query);
+        }
+        if query.starts_with("RETURN") {
+            return Ok("[true]".into());
+        }
+        if self.lose_erasures
+            && self.store.borrow().as_deref() == Some(&crate::manifest::compose_store("3.3.5"))
+        {
+            return Ok(r#"[[{"entry":"one"}]]"#.into());
+        }
+        Ok("[[]]".into())
+    }
+
     fn version(&self) -> Result<DockerVersion, String> {
         self.version.clone()
     }
 
     fn containers(&self, _dir: &Path) -> Result<Vec<ContainerHealth>, String> {
+        // The listener stays closed until a fresh store has its tenant.
+        if self.store.borrow().is_some()
+            && self.workspace.borrow().as_ref().is_some_and(|w| w.deleted)
+        {
+            return Ok(self.unhealthy.clone());
+        }
         if self.ups.get() >= 1 && self.ups.get() <= self.unhealthy_ups {
             return Ok(self.unhealthy.clone());
         }
         self.containers.clone()
     }
 
-    fn compose_up(&self, _dir: &Path) -> Result<(), String> {
+    fn compose_up(&self, dir: &Path) -> Result<(), String> {
         self.up.set(true);
         self.ups.set(self.ups.get() + 1);
+        self.open_store(dir);
         // A release that does not come up healthy is one that rewrote the
         // data before it failed. The rollback has to put the old bytes back.
         if self.ups.get() <= self.unhealthy_ups
@@ -365,6 +475,9 @@ impl Docker for FakeDocker {
         command: &[String],
     ) -> Result<String, String> {
         self.refusing()?;
+        if self.up.get() && command.iter().any(|word| word == "create") {
+            return Err("the serving process raced owner creation".into());
+        }
         self.execs.borrow_mut().push(Exec {
             service: service.to_string(),
             command: command.to_vec(),
@@ -611,15 +724,16 @@ pub const SIGNED_MANIFEST: &str = r#"{
       "image": "caddy",
       "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     }
-  }
+  },
+  "database_version": "3.3.5"
 }
 "#;
 
 /// The detached signature of [`SIGNED_MANIFEST`], as `<manifest>.sig` holds it.
 pub const SIGNED_MANIFEST_SIG: &str = "untrusted comment: signature from minisign secret key\n\
-    RUQBAgMEBQYHCP9RXXMn3n2eUcyV12wj1Lmm9wb0I9tSaz7AM+joEyZCIaaoV0zVj1lMmFZc1407QKLBFFesO0E5yMQT9+kA2wI=\n\
+    RUQBAgMEBQYHCGUUz6b60hakZ+kAQXJKWKvbrEW201cE/a84TEPSru4FBGNpemz+d0/tCq/XS7SWUKIA8yzVrmhUnKW8BCrrMAg=\n\
     trusted comment: timestamp:1700000000\tfile:release.json\n\
-    Nmur/DL1EY7OlAxaVo0z6P8sXyb41zstffPBQtos4E9M8aF/jqvVkBuqky4RnmN+j8VP3sMfV/mJVf0wqQ2YCw==\n";
+    njkqnrx3tgwdRDX85fEo+H9KsZB9ZNbODMlVTgWYFeSDT96w2ggcMP+reWeLuGBm03Q4C8ZQGfiQTrQD05ezCA==\n";
 
 /// The public half of the test key that signed [`SIGNED_MANIFEST`]. No product
 /// key: a release signed with it is accepted only where a test passes it.

@@ -569,3 +569,220 @@ async fn the_opening_price_list_is_seeded_only_when_hosted() {
         1
     );
 }
+
+/// **A free workspace that kept the import app before its rename still opens
+/// its modules screen.** An earlier build stored the app the free plan keeps
+/// under the import module's earlier key, chosen by the owner or by the end of
+/// the trial. The catalog knows only the key now, so the boot moves the kept
+/// app with the module's other platform rows.
+#[tokio::test]
+async fn a_free_workspace_that_kept_the_import_app_under_its_earlier_key_opens_its_modules() {
+    let server = ready().await;
+    let owner = server.owner().await;
+    let earlier = xlarge_module_erp_import::EARLIER_KEY;
+    let now = xlarge_module_erp_import::manifest()
+        .expect("the manifest")
+        .key;
+    let platform = server.db.platform().await.expect("platform");
+    plan::keep_on(
+        &platform,
+        "acme",
+        plan::Draft::of("ucretsiz", None, Some(earlier.to_string()), false),
+    )
+    .await
+    .expect("what the earlier build wrote");
+
+    let handle = server
+        .db
+        .tenant_as_server(&server.tenant)
+        .await
+        .expect("the workspace");
+    crate::workspace::arrivals(&server.db, &handle, "acme")
+        .await
+        .expect("the boot");
+
+    let kept = plan::of(&platform, "acme")
+        .await
+        .expect("read")
+        .expect("a plan");
+    assert_eq!(kept.kept_app.as_deref(), Some(now.as_str()));
+    let (status, listed) = ask(&server, &owner, "workspace.modules", json!({})).await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["plan"]["key"], "ucretsiz", "{listed}");
+    assert_eq!(listed["plan"]["keptApp"], now.as_str(), "{listed}");
+}
+
+/// **A hosted list that priced the import app under its earlier key still
+/// bills it after the rename.** An earlier build seeded and published the
+/// opening list from the catalog it had, so a line names the import app by its
+/// earlier key, in the published version and in a retired one a paid
+/// workspace still pins. The boot moves every version's line, and its record
+/// id, to the key now: the app is quoted at its list price and not at 0, and
+/// the operator can resubmit the current lines. A second boot changes nothing.
+#[tokio::test]
+async fn a_hosted_list_that_priced_the_import_app_under_its_earlier_key_still_bills_it() {
+    let server = ready().await;
+    let earlier = xlarge_module_erp_import::EARLIER_KEY;
+    let now = xlarge_module_erp_import::manifest()
+        .expect("the manifest")
+        .key;
+    let platform = server.db.platform().await.expect("platform");
+    let catalog = xlarge_catalog::apps::catalog();
+    let then = |key: &str| {
+        if key == now {
+            earlier.to_string()
+        } else {
+            key.to_string()
+        }
+    };
+    let apps = catalog
+        .apps
+        .iter()
+        .map(|app| xlarge_platform::prices::AppFact {
+            key: then(&app.key),
+            edition: app.edition.clone(),
+        })
+        .collect::<Vec<_>>();
+    let known_then = xlarge_platform::prices::Known {
+        apps: apps.iter().map(|app| app.key.clone()).collect(),
+        bundles: xlarge_catalog::apps::declared_bundles()
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect(),
+    };
+    // What the earlier build wrote: version 1, then version 2 at another
+    // price, which retires version 1.
+    for (version, usd) in [(1, 700), (2, 800)] {
+        let mut draft = xlarge_platform::prices::opening_list(&apps);
+        for line in &mut draft.lines {
+            if line.app.as_deref() == Some(earlier) {
+                line.usd = usd;
+            }
+        }
+        let saved = xlarge_platform::prices::save_draft(&platform, draft, &known_then, "seed")
+            .await
+            .expect("the earlier list");
+        assert_eq!(saved.version, version);
+        xlarge_platform::prices::publish(&platform, version, "seed")
+            .await
+            .expect("published");
+    }
+    let pinned = xlarge_platform::prices::Billing {
+        apps: vec!["partners".into(), earlier.to_string()],
+        bundles: vec![],
+        free_app: None,
+        period: "month".into(),
+        paid_until: Some("2999-12-31".into()),
+        price_version: Some(1),
+        country: Some("US".into()),
+        currency: Some("USD".into()),
+        grandfathered: false,
+    };
+    xlarge_platform::prices::keep_billing(&platform, "acme", pinned, "seed")
+        .await
+        .expect("paid for");
+
+    let handle = server
+        .db
+        .tenant_as_server(&server.tenant)
+        .await
+        .expect("the workspace");
+    for _boot in 0..2 {
+        assert!(
+            !crate::workspace::seed_prices(&server.db, true)
+                .await
+                .expect("the boot's list")
+        );
+        crate::workspace::arrivals(&server.db, &handle, "acme")
+            .await
+            .expect("the boot");
+    }
+
+    let billing = xlarge_platform::prices::billing_of(&platform, "acme")
+        .await
+        .expect("read")
+        .expect("billing");
+    assert!(billing.apps.contains(&now), "{:?}", billing.apps);
+    let lists = xlarge_platform::prices::load_all(&platform)
+        .await
+        .expect("lists");
+    let price_of = |billing: &xlarge_platform::prices::Billing| {
+        let quoted = xlarge_platform::prices::quote(
+            &lists,
+            billing,
+            &[],
+            "2030-01-15",
+            i64::from(plan::trial_days()),
+            &std::collections::BTreeMap::new(),
+        )
+        .expect("the quote");
+        quoted
+            .lines
+            .iter()
+            .find(|line| line.app.as_deref() == Some(now.as_str()))
+            .map(|line| (line.kind.clone(), line.amount))
+    };
+    // The retired version the workspace still pins.
+    assert_eq!(price_of(&billing), Some(("priced".into(), 700)));
+    // The published version, once what was paid for has run out.
+    let lapsed = xlarge_platform::prices::Billing {
+        paid_until: Some("2000-01-01".into()),
+        ..billing.clone()
+    };
+    assert_eq!(price_of(&lapsed), Some(("priced".into(), 800)));
+
+    for list in &lists {
+        let named = |key: &str| {
+            list.lines
+                .iter()
+                .filter(|line| line.app.as_deref() == Some(key))
+                .count()
+        };
+        assert_eq!(named(earlier), 0, "version {}", list.version);
+        assert_eq!(named(&now), 1, "version {}", list.version);
+        for (key, kept) in [(earlier, false), (now.as_str(), true)] {
+            let there: Option<bool> = platform
+                .conn()
+                .query("RETURN record::exists(type::record('price_line', $id))")
+                .bind(("id", format!("{}-app-{key}", list.version)))
+                .await
+                .expect("ask")
+                .take(0)
+                .expect("read");
+            assert_eq!(there, Some(kept), "version {} line {key}", list.version);
+        }
+    }
+    // The operator resubmits the current lines as they stand.
+    let current = xlarge_platform::prices::published(&platform)
+        .await
+        .expect("read")
+        .expect("the list");
+    let known_now = xlarge_platform::prices::Known {
+        apps: catalog.apps.iter().map(|app| app.key.clone()).collect(),
+        bundles: known_then.bundles.clone(),
+    };
+    let again = xlarge_platform::prices::ListDraft {
+        currency_source: current.currency_source.clone(),
+        cap_usd: current.cap_usd,
+        cap_lira: current.cap_lira,
+        cap_eur: current.cap_eur,
+        proposed_by: "operator".into(),
+        sources: current.sources.clone(),
+        note: None,
+        lines: current
+            .lines
+            .iter()
+            .map(|line| xlarge_platform::prices::LineDraft {
+                app: line.app.clone(),
+                bundle: line.bundle.clone(),
+                usd: line.usd,
+                lira: line.lira,
+                eur: line.eur,
+                outside_cap: line.outside_cap,
+            })
+            .collect(),
+    };
+    xlarge_platform::prices::save_draft(&platform, again, &known_now, "operator")
+        .await
+        .expect("the current lines resubmitted");
+}
