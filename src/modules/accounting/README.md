@@ -95,7 +95,9 @@ the ledger's card on the management overview.
   that payments an older build recorded had already passed) is posted as a
   correction: each line that comes out below nought goes, above nought, to
   the other side, so the VAT and the withholding keep theirs and the entry
-  balances. An entry stands for its document while its amount is the same
+  balances. A document whose gross is nought while another part is not (a
+  customer return whose withholding cancels such a share) is posted the same
+  way and judged by its drafted lines. An entry stands for its document while its amount is the same
   and no account both name has moved to the other side: a gain that becomes
   a loss of the same amount is reversed and posted again.
 - **What the books are owed for goods** (`posting_intake`, spec 079): stock and

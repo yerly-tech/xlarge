@@ -12,7 +12,7 @@ use crate::ledger::{self, Draft, DraftLine};
 use super::defaults::{OWN_ACCOUNT, OWN_CONTRA};
 use super::journal_of;
 use super::profiles::{Profile, profiles};
-use super::standing::{loss, standing, times_posted};
+use super::standing::{loss, standing, times_posted, wanted};
 
 /// What one run did.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -71,9 +71,10 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
     let mut ran = Ran::default();
     for document in documents {
         let standing = standing(handle, &document.document).await?;
-        // A share below nought is posted too, as a correction: nought is the
-        // only amount that posts nothing.
-        let wanted = document.live && !document.gross.is_zero();
+        // A share below nought is posted too, as a correction, and so is a
+        // gross of nought whose other parts are not: only a document that is
+        // nought in every part posts nothing.
+        let wanted = wanted(&document);
         if let Some(posted) = &standing {
             if wanted
                 && drafter

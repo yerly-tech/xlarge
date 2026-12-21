@@ -1078,3 +1078,166 @@ async fn a_payment_worked_out_before_another_filled_the_invoice_is_refused_as_st
     assert_eq!(found.open, d("3.33"));
     Ok(())
 }
+
+/// Names an account on the withheld line of each profile given.
+async fn withheld_to(world: &World, account: &str, profiles: &[&str]) -> Result<()> {
+    xlarge_module_accounting::ledger::add_account(
+        &world.ctx,
+        xlarge_module_accounting::model::NewAccount {
+            code: account.into(),
+            name: "Withheld for a test".into(),
+            kind: "asset".into(),
+        },
+    )
+    .await?;
+    for id in profiles {
+        let profile = posting::profile(&world.handle, id).await?;
+        let position = profile
+            .lines
+            .iter()
+            .find(|line| line.amount == "withheld")
+            .expect("the withheld line")
+            .position;
+        posting::update_profile(
+            &world.ctx,
+            posting::ProfileChange {
+                id: (*id).into(),
+                version: Some(profile.version),
+                position,
+                account: account.into(),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+// A dollar invoice at 0.5 of two 0.10 lines under 20 % VAT, the second half
+// withheld, paid twelve cents a kurus each while an older build ran. Its
+// second line returned takes the signed rest off 120, one kurus back, and its
+// withholding of one kurus makes its gross nought. The return still posts:
+// 120 is debited the kurus, the VAT and the withholding stand on their own
+// lines, and the check finds nothing.
+#[tokio::test]
+async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "0.5").await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE invoice_withholding SET code = 'HALF-FOR-A-TEST', name = 'half for a test', fraction = 0.5dec",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    withheld_to(
+        &world,
+        "136.01",
+        &["sale.home", "return.invoice", "return.slip"],
+    )
+    .await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: Some("USD".into()),
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    for withholding in [None, Some("HALF-FOR-A-TEST")] {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d("0.10"),
+                discount: None,
+                vat_code: "KDV20".into(),
+                withholding_code: withholding.map(str::to_string),
+            },
+        )
+        .await?;
+    }
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let invoice = invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            rate: Some(d("0.5")),
+        },
+    )
+    .await?;
+    for _ in 0..12 {
+        pay(&world, &invoice.row.id, "0.01").await?;
+    }
+    as_an_older_build_wrote_them(&world).await?;
+    twice(&world).await?;
+    let back = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: invoice.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await?;
+    collections::add_return_line(
+        &world.ctx,
+        NewReturnLine {
+            id: back.row.id.clone(),
+            position: 2,
+            qty: d("1"),
+        },
+    )
+    .await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE [base_settled, base_vat, base_withheld]
+             FROM type::record('invoice_return', $id)",
+        )
+        .bind(("id", back.row.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let stored: Vec<Vec<Option<i64>>> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(
+        stored,
+        vec![vec![Some(-1), Some(1), Some(1)]],
+        "settled, VAT and withheld"
+    );
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    let document = format!("return:{}", back.row.id);
+    assert_eq!(
+        posted(&world.handle, &document).await?,
+        vec![
+            ("610".into(), d("0"), d("0.01"), None),
+            ("391".into(), d("0.01"), d("0"), None),
+            (
+                "120".into(),
+                d("0.01"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+            ("136.01".into(), d("0"), d("0.01"), None),
+        ]
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
+    let findings = xlarge_module_accounting::check::findings(&world.ctx).await?;
+    assert!(
+        findings.iter().all(|found| found.document != document),
+        "{findings:?}"
+    );
+    Ok(())
+}

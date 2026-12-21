@@ -19,12 +19,12 @@ impl Posted {
     /// Whether the entry still says what the document comes to. A loss is a
     /// debit of its own beside the gross. An entry written before the profile
     /// had a line for it stands as it was written, so it is right without.
-    /// A document below nought posts a correction: it is right when the
+    /// A document at or below nought posts a correction: it is right when the
     /// entry's debits are what the `drafted` correction debits. With the lines
     /// drafted, every account the entry and the document both name has to
     /// sit on the same side: the same amount the other way round is wrong.
     pub(crate) fn says(&self, document: &ToPost, drafted: Option<&[DraftLine]>) -> bool {
-        let amount = if document.gross.is_sign_negative() {
+        let amount = if document.gross <= Decimal::ZERO {
             drafted.is_some_and(|lines| {
                 self.gross == lines.iter().map(|line| line.debit).sum::<Decimal>()
             })
@@ -51,6 +51,23 @@ impl Posted {
             })
         })
     }
+}
+
+/// Whether a document is to be posted: it still stands and some part of it is
+/// not nought. A customer return whose withholding cancels a share below
+/// nought has a gross of nought and still moves 120, its VAT and the
+/// withholding, so the gross alone does not decide.
+pub(crate) fn wanted(document: &ToPost) -> bool {
+    document.live
+        && [
+            document.gross,
+            document.net,
+            document.vat,
+            document.other,
+            document.withheld,
+        ]
+        .iter()
+        .any(|part| !part.is_zero())
 }
 
 /// The entry that stands for a document now: posted from it and not reversed.

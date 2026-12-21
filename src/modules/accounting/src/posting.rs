@@ -30,7 +30,7 @@ pub(crate) use journal::journal_of;
 pub use profiles::{Profile, ProfileChange, ProfileLine, profile, profiles, seed, update_profile};
 pub(crate) use run::{Drafter, documents};
 pub use run::{Ran, Refused, run};
-pub(crate) use standing::standing;
+pub(crate) use standing::{standing, wanted};
 
 #[derive(Deserialize, SurrealValue)]
 pub(crate) struct Posted {

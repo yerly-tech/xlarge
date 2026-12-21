@@ -46,7 +46,7 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for document in documents {
         let standing = posting::standing(handle, &document.document).await?;
-        let wanted = document.live && !document.gross.is_zero();
+        let wanted = posting::wanted(&document);
         let differs = match (&standing, wanted) {
             (Some(posted), true) => {
                 !drafter
