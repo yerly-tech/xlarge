@@ -19,6 +19,10 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<Ctx> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ctx> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-01T09:00:00Z").expect("an instant"));
@@ -28,13 +32,15 @@ async fn ready() -> Result<Ctx> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     xlarge_module_partners::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::actions::seed(&handle).await?;
@@ -58,6 +64,8 @@ async fn ready() -> Result<Ctx> {
 #[derive(Debug, Deserialize, SurrealValue)]
 struct PostedEntry {
     number: String,
+    debit: Decimal,
+    credit: Decimal,
     day: String,
 }
 
@@ -65,27 +73,61 @@ async fn entries(ctx: &Ctx) -> Result<Vec<PostedEntry>> {
     let mut response = ctx
         .handle()
         .conn()
-        .query("SELECT number, day FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'")
+        .query(
+            "SELECT number, day, lines[0].debit AS debit, lines[1].credit AS credit
+                FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'",
+        )
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
+fn rent(amount: &str) -> SimpleEntry {
+    SimpleEntry {
+        day: Some("2026-12-01".into()),
+        description: "Rent for December".into(),
+        debit_account: "100".into(),
+        credit_account: "102".into(),
+        amount: d(amount),
+        partner: None,
+    }
+}
+
+#[tokio::test]
+async fn a_held_entry_keeps_the_currency_places_on_its_day() -> Result<()> {
+    for (currency, amount) in [("TRY", "1.23"), ("KWD", "1.234")] {
+        let ctx = ready_in(currency).await?;
+        autopost::hold_simple(&ctx, rent(amount)).await?;
+        assert_eq!(autopost::post_drafts(&ctx).await?, 0);
+        ctx.db()
+            .set_clock(Clock::fixed("2026-12-01T09:00:00Z").expect("due day"));
+        assert_eq!(autopost::post_drafts(&ctx).await?, 1);
+        let posted = entries(&ctx).await?;
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0].day, "2026-12-01");
+        assert_eq!(posted[0].debit, d(amount));
+        assert_eq!(posted[0].credit, d(amount));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_entry_refuses_fractional_yen() -> Result<()> {
+    let ctx = ready_in("JPY").await?;
+    let err = autopost::hold_simple(&ctx, rent("1000.5"))
+        .await
+        .expect_err("fractional yen");
+    assert_eq!(err.code, "accounting.amount_places");
+    assert_eq!(err.params["places"], "0");
+    assert_eq!(err.field.as_deref(), Some("amount"));
+    autopost::hold_simple(&ctx, rent("1000.00")).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_future_draft_is_numbered_only_on_its_day() -> Result<()> {
     let ctx = ready().await?;
-    let held = autopost::hold_simple(
-        &ctx,
-        SimpleEntry {
-            day: Some("2026-12-01".into()),
-            description: "Rent for December".into(),
-            debit_account: "100".into(),
-            credit_account: "102".into(),
-            amount: d("10"),
-            partner: None,
-        },
-    )
-    .await?;
+    let held = autopost::hold_simple(&ctx, rent("10")).await?;
     assert_eq!(held.state, "draft");
     assert!(entries(&ctx).await?.is_empty());
     assert_eq!(autopost::post_drafts(&ctx).await?, 0);

@@ -752,5 +752,6 @@ first told the customer the wrong thing (invariant 859).
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
+- Held journal entries reject excess decimal places, and new deferral shares use the books' currency precision.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

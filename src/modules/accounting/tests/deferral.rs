@@ -18,6 +18,10 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<Ctx> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ctx> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -25,13 +29,15 @@ async fn ready() -> Result<Ctx> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     xlarge_module_partners::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::actions::seed(&handle).await?;
@@ -448,4 +454,57 @@ async fn another_companys_deferral_stays_behind_the_company_session() -> Result<
     assert_eq!(recognized.posted, 0);
     assert!(entry_companies(&ctx).await?.is_empty());
     Ok(())
+}
+
+async fn check_shares(currency: &str, amount: &str, expected: [&str; 3]) -> Result<()> {
+    let ctx = ready_in(currency).await?;
+    deferral::add(&ctx, spread("revenue", "600", amount, "2026-01", 3)).await?;
+    let first = deferral::recognize(
+        &ctx,
+        RecognizeAsk {
+            day: "2026-01-31".into(),
+        },
+    )
+    .await?;
+    assert_eq!(first.posted, 1);
+    // Even a change of base must leave the running schedule's shares intact.
+    ctx.db().platform().await?.conn()
+        .query("UPDATE type::record('tenant', 'acme') SET base_currency = $base, version = version + 1")
+        .bind(("base", if currency == "TRY" { "JPY" } else { "TRY" }))
+        .await?.check()?;
+    let rest = deferral::recognize(
+        &ctx,
+        RecognizeAsk {
+            day: "2026-03-31".into(),
+        },
+    )
+    .await?;
+    assert_eq!(rest.posted, 2);
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT period, amount, record::id(entry) AS entry FROM deferral_slice ORDER BY period",
+        )
+        .await?;
+    let slices: Vec<Slice> = response.take(0)?;
+    let amounts: Vec<_> = slices.iter().map(|slice| slice.amount).collect();
+    assert_eq!(amounts, expected.map(d));
+    assert_eq!(amounts.iter().sum::<Decimal>(), d(amount));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deferral_keeps_thousandths_of_a_dinar() -> Result<()> {
+    check_shares("KWD", "1.000", ["0.333", "0.333", "0.334"]).await
+}
+
+#[tokio::test]
+async fn a_deferral_posts_whole_yen() -> Result<()> {
+    check_shares("JPY", "1000", ["333", "333", "334"]).await
+}
+
+#[tokio::test]
+async fn a_deferral_keeps_two_places_in_lira() -> Result<()> {
+    check_shares("TRY", "1.00", ["0.33", "0.33", "0.34"]).await
 }
