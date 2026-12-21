@@ -179,6 +179,12 @@ pub async fn for_document(
     {
         return Ok(Some(found));
     }
+    for_country(handle, country).await
+}
+
+/// The position of a partner that names none: its country's, else the export
+/// position abroad.
+async fn for_country(handle: &Handle, country: &str) -> Result<Option<Position>> {
     if let Some(found) = live_for_country(handle, country).await? {
         return Ok(Some(found));
     }
@@ -222,6 +228,29 @@ pub async fn map_rate(
         return Ok((vat, None));
     };
     apply_position(handle, &position, vat).await
+}
+
+/// The rate [`map_rate`] gives each code, in order, the position read once.
+/// `buyer` is a partner and its country. None is a partner not written yet: it
+/// names no position, and it starts in TR.
+pub(crate) async fn map_rates(
+    handle: &Handle,
+    buyer: Option<(&str, &str)>,
+    codes: &[&str],
+) -> Result<Vec<xlarge_module_tax::published::RateRef>> {
+    let position = match buyer {
+        Some((partner, country)) => for_document(handle, partner, country).await?,
+        None => for_country(handle, "TR").await?,
+    };
+    let mut rates = Vec::with_capacity(codes.len());
+    for code in codes {
+        let vat = sale_rate(handle, code).await?;
+        rates.push(match &position {
+            Some(position) => apply_position(handle, position, vat).await?.0,
+            None => vat,
+        });
+    }
+    Ok(rates)
 }
 
 /// Rewrite a sale draft's lines to the position. A return is left as it was

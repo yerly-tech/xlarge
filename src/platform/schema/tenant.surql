@@ -1281,6 +1281,12 @@ DEFINE EVENT OVERWRITE approval_delegations_are_kept ON TABLE approval_delegatio
 -- from the rows when read. A row keeps its number and its state and the
 -- reason it did not go in, and never a cell of the file.
 
+-- Starts with overlapping company scopes can write different claims. Write
+-- one key per action and checksum so concurrent transactions conflict and
+-- retry against the winning job. Finishing the job removes this temporary key.
+DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE at ON import_claim TYPE datetime DEFAULT time::now();
+
 DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE action ON import_job TYPE string READONLY
     ASSERT string::len($value) > 0;
@@ -1303,12 +1309,9 @@ DEFINE FIELD OVERWRITE started_by ON import_job TYPE record<app_user> READONLY
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE cancelled ON import_job TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE created_at ON import_job TYPE datetime DEFAULT time::now() READONLY;
--- The action and the file's checksum as one word, so that the database itself
--- refuses the same file through the same form twice: two people who press the
--- button at the same moment would both pass a read of the table, and every row
--- would go in twice. NONE once the job is given up with nothing made, which is
--- the one case where loading the file again is the person's honest intent; a
--- unique index skips NONE (ADR 0014).
+-- Action and checksum, followed by the company for a single company's
+-- records. Older claims without a company still hold the file everywhere.
+-- A job that made nothing releases its claim (the index skips NONE, ADR 0014).
 DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
 -- The file's headers that fed no field, kept with the job and shown where it
 -- is listed, so a column that was not read is not a value silently lost.

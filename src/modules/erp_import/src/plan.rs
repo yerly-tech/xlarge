@@ -16,9 +16,8 @@ pub use accounts::accounts;
 pub use partners::partners;
 pub use products::products;
 pub use types::{
-    AccountDraft, CREATE, InvoiceDraft, InvoiceLineDraft, InvoiceName, LEAVE, OpeningDraft,
-    OpeningLineDraft, Part, PartnerDraft, PartnerMoney, PdfDraft, ProductDraft, REFUSE, Row, SKIP,
-    Unmapped,
+    AccountDraft, CREATE, InvoiceDraft, InvoiceName, LEAVE, OpeningDraft, OpeningLineDraft, Part,
+    PartnerDraft, PartnerMoney, PdfDraft, ProductDraft, REFUSE, Row, SKIP, Unmapped,
 };
 
 pub(crate) use accounts::code_shape;

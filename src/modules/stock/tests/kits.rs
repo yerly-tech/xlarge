@@ -217,7 +217,9 @@ async fn a_kit_reserves_ships_and_counts_components_as_kits() -> Result<()> {
     onto_shelf(&world, "BOLT", "10").await?;
     onto_shelf(&world, "NUT", "10").await?;
     let order = sell(&world, "3").await?;
-    let view = delivery::reserve_order(&world.handle, &order.row.id).await?;
+    let view =
+        delivery::reserve_order(&world.handle, &order.row.id, &world.ctx.today().to_string())
+            .await?;
     let line = &view.lines[0];
     assert_eq!(line.sku.as_deref(), Some("KIT"));
     assert_eq!(line.reserved, d("3"));
@@ -289,7 +291,9 @@ async fn a_kit_is_available_only_for_as_many_as_its_components_cover() -> Result
     onto_shelf(&world, "BOLT", "3").await?;
     onto_shelf(&world, "NUT", "10").await?;
     let order = sell(&world, "3").await?;
-    let view = delivery::reserve_order(&world.handle, &order.row.id).await?;
+    let view =
+        delivery::reserve_order(&world.handle, &order.row.id, &world.ctx.today().to_string())
+            .await?;
     assert_eq!(view.lines[0].reserved, d("1"));
     let bolts: Decimal = view
         .picks

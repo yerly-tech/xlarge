@@ -17,6 +17,7 @@ An invoice tells a customer what you bill them for. It starts as a draft; issued
 6. Take the issued invoice with **Download as PDF** or **Download the UBL-TR file**.
 
 ## Good to know
+- Use **Rewrite a tax tag** to replace a declaration tag on invoices issued on or after a day you choose, and the log records which lines changed.
 - The kind is chosen by itself: **e-Fatura** for a customer marked as receiving e-invoices (basic, commercial or public-sector, set on the partner), **Export** for one abroad, **e-Arşiv** for anyone else. Set this on the partner's screen, with **Receives e-invoices**, **e-Fatura profile** and **Country**. A draft marked **Registered export** is type IHRACKAYITLI.
 - On one line, **Quantity** times **Unit price**, before any discount, must stay below 1,000,000,000,000,000 (1,000 trillion). A larger line is not added: lower the quantity or the price, or split it into several lines.
 - An export invoice carries no VAT. The export fiscal position sets the zero rate and fills in exemption 301; a partner or a country can name another position.

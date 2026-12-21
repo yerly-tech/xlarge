@@ -627,6 +627,8 @@ mod tests {
     }
 
     #[test]
+    // unsafe_code: SoftHSM reads SOFTHSM2_CONF; env::set_var is unsafe in Rust 2024.
+    #[allow(unsafe_code)]
     fn softhsm_signs_a_digest_or_skips() {
         let Some(module) = softhsm_module() else {
             eprintln!(

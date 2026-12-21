@@ -327,6 +327,8 @@ fn restrict_secret(path: &Path) -> Result<(), Error> {
 }
 
 #[cfg(windows)]
+// unsafe_code: a file's ACL is set through Win32 (advapi32) calls; std has no ACL API.
+#[allow(unsafe_code)]
 fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -511,6 +513,9 @@ services:
       retries: 3
       start_period: 2m
     restart: unless-stopped
+    # Time for the server's own stop, XLARGE_SHUTDOWN_SECONDS (20 when unset),
+    # before Docker's SIGKILL: its default 10 seconds would cut it short (#32).
+    stop_grace_period: 60s
     mem_limit: 1280m
     cpu_shares: 1024
     pids_limit: 512

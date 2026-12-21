@@ -46,6 +46,8 @@ async fn a_mail_server() -> (u16, Arc<Mutex<String>>) {
 }
 
 #[tokio::test]
+// unsafe_code: the mailer reads the environment; env::set_var is unsafe in Rust 2024.
+#[allow(unsafe_code)]
 async fn a_code_is_mailed_to_its_address_in_both_languages() {
     let (port, seen) = a_mail_server().await;
     // SAFETY: the only test in this binary, set before anything reads it.

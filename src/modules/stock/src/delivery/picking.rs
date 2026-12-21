@@ -3,7 +3,8 @@
 use super::*;
 
 /// The batches on one company's shelves for one product, the soonest to expire
-/// first, none that has expired by `today`.
+/// first. A pick list supplies `today` to exclude expired and removed batches.
+/// A manual shipment looks up the named batch first and checks it separately.
 ///
 /// `company` is the sales order's. A restricted person working in another
 /// company is offered nothing: shipping refuses that shelf the way a move
@@ -11,9 +12,10 @@ use super::*;
 pub(super) async fn on_shelves(
     handle: &Handle,
     product: &str,
-    today: &str,
+    today: Option<&str>,
     variant: Option<&str>,
     company: &str,
+    withheld: &mut Option<AppError>,
 ) -> Result<Vec<Pick>> {
     let scope = handle.company_scope();
     if scope.restricted && scope.current.as_deref() != Some(company) {
@@ -30,6 +32,7 @@ pub(super) async fn on_shelves(
         arrived: Option<String>,
         path: String,
         removal: Option<String>,
+        removal_days: Option<i64>,
     }
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -45,6 +48,7 @@ pub(super) async fn on_shelves(
                         location.parent.parent.parent.code,
                         location.parent.parent.code, location.parent.code, location.code
                     ], |$v| $v != NONE), ' / ') AS path,
+                    type::record('stock_item', record::id(product)).removal_days AS removal_days,
                     IF product.category = NONE THEN location.removal
                     ELSE IF product.category.stock_removal = NONE THEN location.removal
                     ELSE product.category.stock_removal END AS removal
@@ -68,7 +72,21 @@ pub(super) async fn on_shelves(
         .await
         .map_err(AppError::from)?;
     let mut rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
-    rows.retain(|row| row.expires_on.as_deref().is_none_or(|on| on >= today));
+    if let Some(today) = today {
+        rows.retain(|row| {
+            if row.expires_on.as_deref().is_some_and(|on| on < today) {
+                return false;
+            }
+            if let Some(lot) = row.lot.as_deref()
+                && let Some(day) =
+                    crate::removal::past_removal(row.expires_on.as_deref(), row.removal_days, today)
+            {
+                withheld.get_or_insert_with(|| crate::removal::removed(lot, day));
+                return false;
+            }
+            true
+        });
+    }
     // A category's strategy is already folded into each line. Where the lines
     // do not agree, the list keeps the order it had: soonest expiry, then shelf.
     let way = crate::removal::agreed(rows.iter().map(|row| row.removal.as_deref()));
@@ -117,6 +135,7 @@ pub(super) async fn pick_list(
     order: &OrderToDeliver,
     states: &[LineState],
     today: &str,
+    withheld: &mut Option<AppError>,
 ) -> Result<Vec<Pick>> {
     let mut picks = Vec::new();
     // What earlier lines of the same product already took from a batch.
@@ -133,8 +152,15 @@ pub(super) async fn pick_list(
             let mut possible = state.to_ship;
             for part in &parts {
                 let mut free = Decimal::ZERO;
-                for found in
-                    on_shelves(handle, &part.component, today, None, &order.company).await?
+                for found in on_shelves(
+                    handle,
+                    &part.component,
+                    Some(today),
+                    None,
+                    &order.company,
+                    withheld,
+                )
+                .await?
                 {
                     let key = (found.lot_id.clone(), found.location.clone());
                     let left = found.qty - taken.get(&key).copied().unwrap_or_default();
@@ -150,8 +176,15 @@ pub(super) async fn pick_list(
             let mut first = true;
             for part in &parts {
                 let mut need = possible * part.qty;
-                for found in
-                    on_shelves(handle, &part.component, today, None, &order.company).await?
+                for found in on_shelves(
+                    handle,
+                    &part.component,
+                    Some(today),
+                    None,
+                    &order.company,
+                    withheld,
+                )
+                .await?
                 {
                     if need <= Decimal::ZERO {
                         break;
@@ -184,9 +217,10 @@ pub(super) async fn pick_list(
         for found in on_shelves(
             handle,
             product,
-            today,
+            Some(today),
             shelf_variant.as_deref(),
             &order.company,
+            withheld,
         )
         .await?
         {
@@ -232,7 +266,7 @@ pub async fn view(handle: &Handle, id: &str, today: &str) -> Result<OrderDeliver
     let lines = line_states(handle, &order).await?;
     let confirmed = order.state == "confirmed";
     let picks = if confirmed {
-        pick_list(handle, &order, &lines, today).await?
+        pick_list(handle, &order, &lines, today, &mut None).await?
     } else {
         Vec::new()
     };

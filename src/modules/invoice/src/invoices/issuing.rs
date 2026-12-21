@@ -61,6 +61,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         }
         None => ctx.today().to_string(),
     };
+    let due_on = day_after(&today, found.row.payment_days)?;
     let (rate, rate_day) = if found.row.currency == found.row.base_currency {
         (None, None)
     } else if let Some(typed) = input.rate {
@@ -132,6 +133,24 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     let places = u32::try_from(found.row.places).unwrap_or(2);
     let (plug, plug_account) =
         crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
+    // What the sale puts on the books in the workspace's currency, stored now
+    // in its whole minor units so a later run reads the same: the gross at
+    // the rate, the VAT converted on its own, the net the rest, and what is
+    // owed, the gross less the withheld VAT (the receivables spec, section 2).
+    // Our return to a supplier is the purchase's and keeps its own formula.
+    let base = if found.row.kind == "return" {
+        None
+    } else {
+        let at = places_of(handle, &found.row.base_currency).await?;
+        let gross = crate::allocation::converted(found.net + found.vat, rate, at)?;
+        let vat = crate::allocation::converted(found.vat, rate, at)?;
+        let withheld = crate::allocation::converted(found.withheld, rate, at)?;
+        Some((
+            crate::allocation::minus(gross, vat)?,
+            vat,
+            crate::allocation::minus(gross, withheld)?,
+        ))
+    };
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
@@ -144,12 +163,14 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
              }};
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
-                 profile = $profile, issued_on = $today,
+                 profile = $profile, issued_on = $today, due_on = $due_on,
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  rate_kind = IF ($rate ?? NONE) = NONE THEN NONE ELSE 'tcmb_forex_buying' END,
                  rate_day = $rate_day ?? NONE,
                  rounding = type::decimal($rounding),
                  rounding_account = $rounding_account ?? NONE,
+                 base_net = $base_net ?? NONE, base_vat = $base_vat ?? NONE,
+                 base_owed = $base_owed ?? NONE,
                  seller_account = {{ iban: $seller_iban ?? NONE }},
                  version = version + 1
              WHERE {READ_IN};
@@ -182,8 +203,11 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("gross", (found.gross + plug).to_string())
         .bind("rounding", plug.to_string())
         .bind("rounding_account", plug_account)
+        .bind("base_net", base.map(|(net, _, _)| net))
+        .bind("base_vat", base.map(|(_, vat, _)| vat))
+        .bind("base_owed", base.map(|(_, _, owed)| owed))
         .bind("seller_iban", seller_iban)
-        .bind("due_on", found.row.due_on.clone())
+        .bind("due_on", due_on)
         .run()
         .await?;
     let issued = get(handle, &found.row.id).await?;

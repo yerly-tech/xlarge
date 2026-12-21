@@ -188,3 +188,34 @@ async fn the_owner_alone_asks_downloads_and_restores_a_takeout_once_a_day() {
     let (status, gone) = download(&fixture, &owner, &id).await;
     assert_eq!(status, 404, "{gone}");
 }
+
+/// Once the server is stopping, the takeouts' loop starts no new round and
+/// a round under way claims no next takeout; the loop ends, and what was
+/// asked for is made after the next start (#32).
+#[tokio::test]
+async fn the_takeout_loop_starts_no_new_round_once_the_server_is_stopping() {
+    let fixture = ready().await;
+    let owner = fixture.owner().await;
+    let (status, asked) = ask(&fixture, &owner, "workspace.takeout_ask").await;
+    assert_eq!(status, 200, "{asked}");
+
+    // Asked before the loop starts: no round, and the loop ends.
+    let (stop, stopping) = crate::serve::stopping();
+    stop.send(true).expect("the loop listens");
+    let takeouts = crate::takeout::start(fixture.db.clone(), fixture.files.clone(), stopping);
+    tokio::time::timeout(std::time::Duration::from_secs(10), takeouts)
+        .await
+        .expect("a stopping loop ends at once")
+        .expect("the loop's task");
+
+    // A round told to stop claims nothing more.
+    crate::takeout::round_while(&fixture.db, &fixture.files, || false)
+        .await
+        .expect("a round");
+    let (status, listed) = ask(&fixture, &owner, "workspace.takeouts").await;
+    assert_eq!(status, 200, "{listed}");
+    assert_ne!(
+        listed["list"][0]["state"], "ready",
+        "a takeout was made after the stop: {listed}"
+    );
+}

@@ -223,6 +223,15 @@ rule is kept in the database; the float and rounding measurements are in
 `src/platform/tests/numbers.rs`, which is where they run. (This line used to
 point at 0014 for all five. 0014 does not mention floats.)
 
+## Unsafe code
+
+Unsafe code is denied across the workspace (`unsafe_code` in the root
+`Cargo.toml`). A deliberate use puts `#[allow(unsafe_code)]` on the smallest
+item that needs it, a function or an `extern` block, with a one-line
+`// unsafe_code: <why this needs unsafe>` beside it; every unsafe block inside
+still carries its `// SAFETY:` comment. A new allow is a question in review,
+not a formality.
+
 ## AI-assisted contributions
 
 Code written with an AI agent is welcome, on the same terms as any other code:

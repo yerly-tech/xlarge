@@ -22,3 +22,4 @@ Schickt ein Kunde einen Teil des Berechneten zurück, erfassen Sie die Rückgabe
 - Eine Rückgabe wird nie in der Zukunft datiert.
 - Eine Rückgabe wird nie geändert oder gelöscht. Ist sie falsch, storniert der Inhaber oder ein Manager sie mit **Rückgabe stornieren** und einem Grund.
 - Übersteigt eine Rückgabe die Schuld des Kunden, steht die Differenz getrennt unter **Was wir Kunden schulden** auf der Seite **Offene Posten**.
+- Bei einer Rechnung in Fremdwährung nimmt eine Rückgabe ihren Anteil an dem, was die Rechnung in Lira auf das Kundenkonto gebucht hat. Die Rückgabe, die den letzten Cent begleicht, nimmt den Rest, sodass das Konto genau auf null endet; ein Kuruş Unterschied geht auf die Rücksendungen, und die Umsatzsteuer bleibt ihre eigene Umrechnung.

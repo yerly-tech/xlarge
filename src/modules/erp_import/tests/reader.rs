@@ -664,6 +664,8 @@ fn open_sockets() -> usize {
 /// keeps. The same question `/dev/fd` answers on Unix for this test: did the
 /// reader open a connection it did not have before.
 #[cfg(windows)]
+// unsafe_code: GetExtendedTcpTable is a Win32 call; std cannot list this process's TCP connections.
+#[allow(unsafe_code)]
 fn windows_tcp_owned_by_this_process() -> usize {
     #[repr(C)]
     struct Row {

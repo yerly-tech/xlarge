@@ -50,8 +50,14 @@ pub(super) async fn plan_loaded(ctx: &Ctx, loaded: &[Held], strict: bool) -> Res
         let base = xlarge_platform::tenant::get_by_handle(ctx)
             .await?
             .base_currency;
-        match crate::invoices::plan(ctx.handle(), table, &held.name, &partners, &skus, &base).await
-        {
+        // Only new partners need a proposed kind. Existing links use the stored partner.
+        let new_partners = masters
+            .get("partners")
+            .into_iter()
+            .flat_map(|part| &part.partners)
+            .map(|partner| (partner.external_id.as_str(), partner.kind.as_str()))
+            .collect();
+        match crate::invoices::plan(ctx, table, &held.name, &new_partners, &skus, &base).await {
             Ok(part) => {
                 masters.insert("invoices".to_string(), part);
             }

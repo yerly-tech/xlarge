@@ -28,12 +28,21 @@ use defaults::defaults;
 pub use defaults::{OWN_ACCOUNT, OWN_CONTRA};
 pub(crate) use journal::journal_of;
 pub use profiles::{Profile, ProfileChange, ProfileLine, profile, profiles, seed, update_profile};
-pub(crate) use run::documents;
+pub(crate) use run::{Drafter, documents};
 pub use run::{Ran, Refused, run};
-pub(crate) use standing::standing;
+pub(crate) use standing::{standing, wanted};
 
 #[derive(Deserialize, SurrealValue)]
 pub(crate) struct Posted {
     pub id: String,
     pub gross: Decimal,
+    /// Its lines: the account's id, the debit and the credit.
+    pub lines: Vec<PostedLine>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+pub(crate) struct PostedLine {
+    pub account: String,
+    pub debit: Decimal,
+    pub credit: Decimal,
 }

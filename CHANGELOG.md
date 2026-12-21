@@ -134,6 +134,8 @@ it is published.
 - The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.2
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
+- Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
+- Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
 ### Removed
 
 - The hosted service's stacks (`deploy/app`, `deploy/demo`, `deploy/hosted`,
@@ -145,11 +147,21 @@ it is published.
 
 ### Fixed
 
+- A foreign-currency invoice settled in parts now leaves the customer's receivable at exactly nought in the workspace's currency. Each payment, price credit note and customer return stores, when it is recorded, its share of what the invoice put on 120, so the one that settles the last cent takes the last kuruş (3.33 and 6.67 dollars of a 10.00 invoice at 41.50 take 138.20 and 276.80). A new invoice converts its VAT on its own and puts the rest on revenue (8.33 dollars with 20 percent VAT at 41.50 posts 345.69 and 69.31), and stores what it posts. A payment stores the rate of its day and the cash that arrived; a payment day with no rate at all for the currency is refused, naming the currency and the day, where the invoice's rate was silently used. The posting run reads what was stored, so a rate typed later or a later document moves nothing already posted. Rows recorded before keep the formula they were posted with (invoice schema 35).
+- That foreign-currency settlement also holds when documents race, shares come out below nought, a rate is missing, money is part refunded and amounts are huge. A payment, credit note or return line worked out against an invoice that another document moved meanwhile (two lines added to one return at once, say) is refused as stale before anything is written or any cap is asked, and a payment is worked out again, three times at most. A share below nought, which payments an older build recorded can leave, is posted as a correction: the same amounts on the other sides, the VAT and the withholding kept on theirs; the run compares sides as well as amounts, so a one-kuruş gain that turns into a one-kuruş loss is posted again. A part refund that leaves a payment no exchange difference reverses the one it had, so no kuruş of gain stays on 646. A debit note that would carry the receivable past what the books hold is refused with `invoice.amount_too_large`, and no sum wraps or saturates. A bank transfer confirmed on a day with no rate for its currency is refused with `invoice.no_rate_for_the_day` and stays pending; money a provider took whose invoice payment cannot be recorded names why on its transaction (`unrecorded`) until a later delivery records it, on the day the money was taken and at that day's rate. A customer return whose withholding cancels a share below nought, so that its gross is nought, is posted too (payment schema 12).
+- Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
+- Two receipts on one purchase order line at the same moment no longer end as "busy" when the first takes what is left. The second is refused as receiving more than was ordered, as it is when the receipts come one after the other.
+- A tax-tag rewrite now records each changed line and its invoice in the audit chain. Each rewrite can change only the tag of its listed lines, once (invoice schema 33, #220).
+- Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind and leaves switched-off preset modules off after restart. The restore command names any the destination cannot grant.
+- A newly stored certificate takes its expiry day, shown in the reminder, and the reminder's due day from the workspace time zone instead of UTC, so a certificate ending at 00:30 UTC on 1 January expires on 31 December in New York, and the reminder still falls 30 calendar days before it (#29).
 - Anthropic requests keep the previous API version and omit the SDK's server diagnostics. The embedding and timestamp clients ignore system proxies and no longer request gzip when built with the model SDK.
-
 - A course sign-in code used before trainings schema 9 can no longer sign a learner in again after an upgrade. Trainings schema 11 removes those spent codes and keeps unused codes valid until they expire (#222).
-
+- A guarded body sent as a plain batch with an early `RETURN` inside an `IF` or `FOR`, and statements after it, is refused (`db.early_return_needs_a_block`) instead of running those statements and committing: on SurrealDB 4 that `RETURN` ends only its own statement. The point-of-sale offline queue's key check, the one body that did this, is now sent as one block.
+- A transaction that fails because of a THROW whose text quotes the database's "was not executed" message reports that THROW, not "failed without a cause". Only the database's two complete placeholder messages are set aside when the cause is looked for, not every message that contains their words.
+- A schema definition sent in a transaction that fails reports the error that stopped it, not the database's generic "was not executed" (`db.unexpected`), so an upgrade that stops says why, and a collision with another process defining at the same moment is tried again as one.
+- A workspace restored from a takeout whose account breaks this build's rules (an e-mail that is not one, say) stays suspended and names the field, instead of opening with an account nobody could save again. The takeout's rows come back without the field checks; every account is checked before the workspace opens.
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
+- The sales "no such product" refusal from the order grid and from a combo on a quote or order names the product code it could not find, instead of leaving the sentence's product blank (#43).
 - The accounting budgets list reads in the order of the budget names, then account code and cost centre. It ordered by a path the query did not select, which SurrealDB ignores, so budgets written as D, C, B were listed as D, C, B instead of B, C, D (#41).
 - The fiscal position form now marks the source or destination VAT box when its selling rate is refused.
 - An old customer or production place is brought to the expiry floor on upgrade. A place an older build wrote as not issuing to work is marked as issuing to work before the warehouse pass, so an expired batch is refused there, and the upgrade no longer stops at that place. A place of another kind that an older build wrote without the flag is given "not issuing to work"; one written as issuing to work keeps it (stock schema 49).
@@ -520,6 +532,9 @@ first told the customer the wrong thing (invariant 859).
   gives SurrealDB a minute to close before Docker's SIGKILL.
 - Restores, takeouts and mounted upgrades wait for the partner schema instead
   of racing it.
+- Each company can load the same bank statement once. Simultaneous starts with overlapping company access create one job, and people without a company cannot claim a statement. Shared records and earlier imports still count across the workspace.
+- Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
+- From a batch's removal day (expiry minus the product's removal days), deliveries, manufacturing and subcontracting stop offering it. It stays in stock and can still be scrapped.
 
 ### Security
 
@@ -734,5 +749,8 @@ first told the customer the wrong thing (invariant 859).
   keys and hold the same key. An empty or malformed key, a missing `.pub` or a
   different one is refused, so `v0.1.0` cannot go public while install and
   update verification is inert.
+- A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
+- The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
+- The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

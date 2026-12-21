@@ -2,7 +2,8 @@
 //!
 //! A draft, written by hand or once from a confirmed sales order, with the
 //! customer as they are on that day (docs/invariants.md 385) and a due day from
-//! its payment terms (394). Issued, it takes its profile — e-Fatura for a
+//! its payment terms (394). Issuing counts those days again from the issue
+//! day (411). The invoice takes its profile — e-Fatura for a
 //! customer marked as an e-invoice user, export for one abroad, e-Archive for
 //! anybody else — and its number from that profile's gapless yearly series:
 //! three letters, the year and nine digits (386–389). An invoice in another
@@ -102,7 +103,7 @@ pub(crate) async fn places_of(handle: &Handle, currency: &str) -> Result<u32> {
         .unwrap_or(2))
 }
 
-fn day_after(day: &str, days: i64) -> Result<String> {
+pub(crate) fn day_after(day: &str, days: i64) -> Result<String> {
     let start = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
         .map_err(|_| AppError::internal("invoice.bad_day"))?;
     Ok((start + chrono::Duration::days(days))
@@ -137,15 +138,18 @@ pub(crate) struct Customer {
     e_invoice: bool,
 }
 
-pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer> {
-    match xlarge_module_partners::published::kind_of(handle, id)
-        .await?
-        .as_deref()
-    {
-        Some("customer") | Some("both") => {}
-        Some(_) => return Err(AppError::new("invoice.not_a_customer").on_field("partner")),
-        None => return Err(AppError::not_found("invoice.no_such_partner").on_field("partner")),
+/// Whether this partner kind may be invoiced: `customer` or `both`.
+pub(crate) fn customer_kind(kind: Option<&str>) -> Result<()> {
+    match kind {
+        Some("customer") | Some("both") => Ok(()),
+        Some(_) => Err(AppError::new("invoice.not_a_customer").on_field("partner")),
+        None => Err(AppError::not_found("invoice.no_such_partner").on_field("partner")),
     }
+}
+
+pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer> {
+    let kind = xlarge_module_partners::published::kind_of(handle, id).await?;
+    customer_kind(kind.as_deref())?;
     let fiscal = xlarge_module_partners::published::fiscal_of(handle, id)
         .await?
         .ok_or_else(|| AppError::not_found("invoice.no_such_partner").on_field("partner"))?;

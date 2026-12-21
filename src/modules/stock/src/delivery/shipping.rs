@@ -256,7 +256,14 @@ pub async fn ship_weighed(
     let order = order_named(handle, id).await?;
     let today = ctx.today().to_string();
     let states = line_states(handle, &order).await?;
-    let picks = pick_list(handle, &order, &states, &today).await?;
+    let mut withheld = None;
+    let picks = pick_list(handle, &order, &states, &today, &mut withheld).await?;
+    if order.state == "confirmed"
+        && picks.is_empty()
+        && let Some(reason) = withheld
+    {
+        return Err(reason.on_field("order"));
+    }
     ship(ctx, &order, picks, weight_kg, parcels).await
 }
 
@@ -287,14 +294,18 @@ pub async fn ship_line(ctx: &Ctx, input: ShipLine) -> Result<Delivery> {
     let found = on_shelves(
         handle,
         product,
-        "0000-01-01",
+        None,
         shelf_variant.as_deref(),
         &order.company,
+        &mut None,
     )
     .await?
     .into_iter()
     .find(|shelf| shelf.place.eq_ignore_ascii_case(&from) && shelf.lot.as_deref() == lot)
     .ok_or_else(|| AppError::not_found("stock.not_on_that_shelf").on_field("from"))?;
+    if let Some(lot) = lot {
+        crate::published::check_batch_removal(handle, sku, lot, &ctx.today().to_string()).await?;
+    }
     let pick = Pick {
         line: line.id.clone(),
         description: line.description.clone(),
@@ -468,7 +479,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let of: OfOrder = xlarge_platform::wire::read(input)?;
-                    out(&reserve_order(ctx.handle(), &of.order).await?)
+                    out(&reserve_order(ctx.handle(), &of.order, &ctx.today().to_string()).await?)
                 })
             },
         },

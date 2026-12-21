@@ -530,11 +530,57 @@ pub struct BatchOnShelf {
     pub qty: Decimal,
 }
 
-pub async fn batches_on(handle: &Handle, sku: &str, shelf: &str) -> Result<Vec<BatchOnShelf>> {
+/// Check a batch picked earlier against the product's current removal days.
+/// The move still owns expiry, missing lots and insufficient stock.
+pub async fn check_batch_removal(handle: &Handle, sku: &str, lot: &str, today: &str) -> Result<()> {
+    #[derive(SurrealValue)]
+    struct Row {
+        code: String,
+        expires_on: Option<String>,
+        removal_days: Option<i64>,
+    }
     let mut response = handle
         .conn()
         .query(
-            "SELECT lot.code AS code, lot.expires_on AS expires_on, qty FROM stock_on_hand
+            "SELECT code, expires_on,
+                    type::record('stock_item', record::id(product)).removal_days AS removal_days
+             FROM stock_lot WHERE product.sku = $sku AND code_key = fn::fold_key($lot) LIMIT 1",
+        )
+        .bind(("sku", sku.to_string()))
+        .bind(("lot", lot.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    if let Some(row) = rows.first()
+        && let Some(expiry) = row.expires_on.as_deref()
+        && expiry >= today
+        && let Some(day) = crate::removal::past_removal(Some(expiry), row.removal_days, today)
+    {
+        return Err(crate::removal::removed(&row.code, day).on_field("lot"));
+    }
+    Ok(())
+}
+
+/// Only batches still offered on the workspace's day count towards availability.
+pub async fn batches_on(
+    handle: &Handle,
+    sku: &str,
+    shelf: &str,
+    today: &str,
+) -> Result<Vec<BatchOnShelf>> {
+    #[derive(SurrealValue)]
+    struct Row {
+        code: String,
+        expires_on: Option<String>,
+        qty: Decimal,
+        removal_days: Option<i64>,
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT lot.code AS code, lot.expires_on AS expires_on, qty,
+                    type::record('stock_item', record::id(product)).removal_days AS removal_days
+             FROM stock_on_hand
              WHERE product.sku = $sku AND location.code = $shelf AND lot != NONE AND qty > 0dec
                AND owner = NONE",
         )
@@ -542,7 +588,20 @@ pub async fn batches_on(handle: &Handle, sku: &str, shelf: &str) -> Result<Vec<B
         .bind(("shelf", shelf.to_string()))
         .await
         .map_err(AppError::from)?;
-    let mut batches: Vec<BatchOnShelf> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    let mut batches: Vec<BatchOnShelf> = rows
+        .into_iter()
+        .filter(|row| {
+            row.expires_on.as_deref().is_none_or(|on| on >= today)
+                && crate::removal::past_removal(row.expires_on.as_deref(), row.removal_days, today)
+                    .is_none()
+        })
+        .map(|row| BatchOnShelf {
+            code: row.code,
+            expires_on: row.expires_on,
+            qty: row.qty,
+        })
+        .collect();
     // The earliest to expire first, one with no day last.
     batches.sort_by(|a, b| match (&a.expires_on, &b.expires_on) {
         (Some(x), Some(y)) => x.cmp(y).then_with(|| a.code.cmp(&b.code)),

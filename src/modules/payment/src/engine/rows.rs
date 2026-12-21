@@ -53,6 +53,8 @@ pub(super) struct Settled {
     pub(super) invoice_payment: Option<String>,
     pub(super) fee_profile: Option<String>,
     pub(super) fee_posted: bool,
+    /// The workspace's day it went done; none on a row an older build wrote.
+    pub(super) done_on: Option<String>,
 }
 
 pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
@@ -60,7 +62,8 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
         .conn()
         .query(
             "SELECT record::id(id) AS id, state, amount_kurus, fee_kurus, provider,
-                    document_kind, document_id, invoice_payment, fee_profile, fee_posted
+                    document_kind, document_id, invoice_payment, fee_profile, fee_posted,
+                    done_on
              FROM ONLY type::record('payment_transaction', $id)",
         )
         .bind(("id", id.trim().to_string()))

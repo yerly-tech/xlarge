@@ -184,7 +184,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 106 fills the nanosecond timestamp on channel messages written without it.
 /// 107 remembers the last claimed mail route separately from the target
 /// of a record already written (`mail_fetched.alias_target`).
-pub const SCHEMA_VERSION: u32 = 107;
+/// 108 serialises starts of the same import file through `import_claim`.
+pub const SCHEMA_VERSION: u32 = 108;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;
