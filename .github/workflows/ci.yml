@@ -1,4 +1,4 @@
-# The clean checkout runs once across four parts. The contributor job
+# The clean checkout runs once across five parts. The contributor job
 # checks only the temporary module and its integration with the server.
 
 name: checks
@@ -279,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     env:
       XLARGE_DEADLINE_FACTOR: "4"
     steps:
@@ -324,7 +324,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: suite.tar.zst
-      - run: cargo nextest run --archive-file suite.tar.zst --extract-to . --profile ci --partition hash:${{ matrix.part }}/4
+      - run: cargo nextest run --archive-file suite.tar.zst --extract-to . --profile ci --partition hash:${{ matrix.part }}/5
       - name: upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
