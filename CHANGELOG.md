@@ -521,6 +521,7 @@ first told the customer the wrong thing (invariant 859).
   gives SurrealDB a minute to close before Docker's SIGKILL.
 - Restores, takeouts and mounted upgrades wait for the partner schema instead
   of racing it.
+- Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
 
 ### Security
 
