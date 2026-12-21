@@ -97,7 +97,8 @@ pub(crate) async fn standing(handle: &Handle, document: &str) -> Result<Option<P
     Ok(found.into_iter().next())
 }
 
-pub(super) async fn times_posted(handle: &Handle, document: &str) -> Result<usize> {
+/// How many entries were ever posted for a document, reversed or not.
+pub(crate) async fn times_posted(handle: &Handle, document: &str) -> Result<usize> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()

@@ -20,7 +20,8 @@ use super::standing::{loss, standing, times_posted, wanted};
 pub struct Ran {
     pub posted: usize,
     pub reversed: usize,
-    /// Documents whose day falls into a closed month.
+    /// Documents never posted whose day falls into a closed month, and
+    /// changes to posted ones while the run's own month is closed.
     pub waiting: usize,
     pub refused: Vec<Refused>,
 }
@@ -75,7 +76,8 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         // gross of nought whose other parts are not: only a document that is
         // nought in every part posts nothing.
         let wanted = wanted(&document);
-        if let Some(posted) = &standing {
+        let n = times_posted(handle, &document.document).await? + 1;
+        let day = if let Some(posted) = &standing {
             if wanted
                 && drafter
                     .still_says(handle, posted, &document, &profiles)
@@ -83,23 +85,32 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             {
                 continue;
             }
-            // Undone, or its amount moved: what stands is reversed — on the
-            // day it was undone, or today when it moved.
-            let day = match (&document.undone_on, wanted) {
-                (Some(day), false) => day.clone(),
-                _ => today.clone(),
-            };
-            if ledger::closed(handle, &day[..7]).await? {
+            // Undone, or its amount moved: what stands is changed on the
+            // run's day, whatever day the document has or was undone on, and
+            // only when the reversal and its replacement can both be written.
+            if ledger::closed(handle, &today[..7]).await? {
                 ran.waiting += 1;
                 continue;
             }
-            ledger::reverse_entry(handle, by, &posted.id, &day, None).await?;
-            ran.reversed += 1;
-        }
-        if !wanted {
+            if !wanted {
+                ledger::reverse_entry(handle, by, &posted.id, &today, None).await?;
+                ran.reversed += 1;
+                continue;
+            }
+            today.clone()
+        } else if !wanted {
             continue;
-        }
-        if ledger::closed(handle, &document.day[..7]).await? {
+        } else if n > 1 {
+            // Posted before and reversed, never replaced: what an earlier
+            // build left when the document's own month was closed. The
+            // replacement is a change too, on the run's day.
+            today.clone()
+        } else {
+            // Never posted: on its own day, which waits while its month is
+            // closed (2026-10-03).
+            document.day.clone()
+        };
+        if ledger::closed(handle, &day[..7]).await? {
             ran.waiting += 1;
             continue;
         }
@@ -120,28 +131,29 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             }
         };
         crate::analytic::carry(handle, &document.document, places, &sides, &mut lines).await?;
-        let n = times_posted(handle, &document.document).await? + 1;
-        let written = ledger::write(
-            handle,
-            by,
-            Draft {
-                day: document.day.clone(),
-                // The document's own reference. The profile id (`sale.home`) is
-                // a code the profile screen names; writing the code here put
-                // it on the journal as text.
-                description: document.reference.clone(),
-                source: "posting",
-                posting: Some(format!("{}#{n}", document.document)),
-                reverses: None,
-                document: Some(document.document.clone()),
-                journal: journal_of(&document.profile).into(),
-                company: document.company.clone(),
-                lines,
-            },
-        )
-        .await;
+        let draft = Draft {
+            day,
+            // The document's own reference. The profile id (`sale.home`) is
+            // a code the profile screen names; writing the code here put
+            // it on the journal as text.
+            description: document.reference.clone(),
+            source: "posting",
+            posting: Some(format!("{}#{n}", document.document)),
+            reverses: None,
+            document: Some(document.document.clone()),
+            journal: journal_of(&document.profile).into(),
+            company: document.company.clone(),
+            lines,
+        };
+        let written = match &standing {
+            Some(posted) => ledger::replace_entry(handle, by, &posted.id, &today, draft).await,
+            None => ledger::write(handle, by, draft).await,
+        };
         match written {
-            Ok(_) => ran.posted += 1,
+            Ok(_) => {
+                ran.posted += 1;
+                ran.reversed += usize::from(standing.is_some());
+            }
             Err(err)
                 if err.code == "db.duplicate"
                     && crate::posting::standing(handle, &document.document)

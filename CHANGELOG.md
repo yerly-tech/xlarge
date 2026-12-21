@@ -535,6 +535,7 @@ first told the customer the wrong thing (invariant 859).
 - Each company can load the same bank statement once. Simultaneous starts with overlapping company access create one job, and people without a company cannot claim a statement. Shared records and earlier imports still count across the workspace.
 - Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
 - From a batch's removal day (expiry minus the product's removal days), deliveries, manufacturing and subcontracting stop offering it. It stays in stock and can still be scrapped.
+- A posted document that changes or is undone after its month closed, such as a partly refunded or voided payment, is no longer left reversed with nothing in its place: the posting run writes the reversal and the new amount together on its own day in both ledgers, or writes nothing and waits while its own month is closed. A payment an earlier run left reversed only is posted again on the run's day.
 
 ### Security
 
