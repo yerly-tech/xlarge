@@ -1288,7 +1288,7 @@ async fn invoiced(world: &World) -> Result<Ctx> {
 
 async fn a_note(world: &World) -> Result<delivery::Delivery> {
     let order = an_order(world, "6").await?;
-    reserve(&world, &order.row.id).await?;
+    reserve(world, &order.row.id).await?;
     delivery::ship_order(&world.ctx, &order.row.id).await
 }
 
