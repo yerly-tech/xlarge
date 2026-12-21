@@ -735,5 +735,6 @@ first told the customer the wrong thing (invariant 859).
   keys and hold the same key. An empty or malformed key, a missing `.pub` or a
   different one is refused, so `v0.1.0` cannot go public while install and
   update verification is inert.
+- A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

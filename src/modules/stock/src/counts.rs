@@ -290,6 +290,9 @@ pub async fn count_line(ctx: &Ctx, input: Counting) -> Result<CountLine> {
              IF $count = NONE {{
                  THROW '{{\"code\":\"stock.no_such_count\",\"field\":\"id\"}}'
              }};
+             -- A first difference can escape the closing scan unless both
+             -- transactions write the same row and one retries (ADR 0014).
+             UPDATE type::record('stock_count', $id) SET version = (version ?? 1) + 1;
              LET $product = type::record('product', $product_id);
              LET $lot = IF ($lot_id ?? NONE) = NONE THEN NONE
                         ELSE type::record('stock_lot', $lot_id) END;
@@ -468,7 +471,8 @@ fn stepping<'a>(handle: &'a Handle, id: &str, state: &str, on: Option<String>) -
     handle
         .guarded(format!(
             "LET $set = (UPDATE type::record('stock_count', $id)
-                 SET state = $state, closed_on = $on ?? NONE
+                 SET state = $state, closed_on = $on ?? NONE,
+                     version = (version ?? 1) + 1
                  WHERE state = 'open'{READ_AND} RETURN VALUE id);
              IF array::len($set) = 0 {{
                  IF (SELECT VALUE id FROM type::record('stock_count', $id) WHERE {READ_IN})[0] = NONE {{
