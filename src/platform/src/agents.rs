@@ -264,20 +264,28 @@ struct KeptKey {
     set_at: DateTime<Utc>,
 }
 
-async fn kept_key(handle: &Handle) -> Result<Option<KeptKey>> {
+/// The key stays in its private table, but both records must come from
+/// the same transaction so a concurrent save cannot mix providers.
+async fn model_and_key(handle: &Handle) -> Result<(Option<Model>, Option<KeptKey>)> {
     let mut found = handle
-        .conn()
-        .query("SELECT sealed, key_id, set_at FROM type::record('agent_key', 'the')")
-        .await
-        .map_err(AppError::from)?;
-    found.take(0).map_err(AppError::from)
+        .guarded(format!(
+            "SELECT {MODEL_FIELDS} FROM type::record('agent_model', 'the');
+             SELECT sealed, key_id, set_at FROM type::record('agent_key', 'the');"
+        ))
+        .run()
+        .await?;
+    Ok((found.take(0)?, found.take(1)?))
 }
 
 /// The provider key, opened, for the one call that needs it. `None` when there
 /// is none, or when it was sealed by another server's key (a restore): the
 /// owner enters it again.
 pub async fn provider_key(handle: &Handle) -> Result<Option<String>> {
-    let (Some(kept), Some(sealing)) = (kept_key(handle).await?, settings().sealing.as_ref()) else {
+    open_key(model_and_key(handle).await?.1)
+}
+
+fn open_key(kept: Option<KeptKey>) -> Result<Option<String>> {
+    let (Some(kept), Some(sealing)) = (kept, settings().sealing.as_ref()) else {
         return Ok(None);
     };
     if kept.key_id != sealing.id() {
@@ -304,7 +312,7 @@ pub async fn provider_for_person(
     handle: &Handle,
     person: Option<&str>,
 ) -> Result<Box<dyn provider::Provider>> {
-    let model = model(handle).await?;
+    let (model, kept) = model_and_key(handle).await?;
     let Some(model) = model else {
         let Some(company) = company::enabled() else {
             return Err(AppError::new("agents.no_model"));
@@ -340,9 +348,7 @@ pub async fn provider_for_person(
                 return Err(AppError::forbidden("agents.cloud_closed"));
             }
             let shape = Shape::parse(&model.shape)?;
-            let key = provider_key(handle)
-                .await?
-                .ok_or_else(|| AppError::new("agents.needs_a_key"))?;
+            let key = open_key(kept)?.ok_or_else(|| AppError::new("agents.needs_a_key"))?;
             Ok(Box::new(rig::RigProvider::new(
                 shape,
                 rig::Wire::cloud(egress),
@@ -548,8 +554,7 @@ pub async fn look_at(
 }
 
 pub async fn shown(handle: &Handle) -> Result<Shown> {
-    let model = model(handle).await?;
-    let kept = kept_key(handle).await?;
+    let (model, kept) = model_and_key(handle).await?;
     let settings = settings();
     let opens = |kept: &KeptKey| {
         settings
@@ -633,9 +638,7 @@ async fn register(handle: &Handle, asked: Registering) -> Result<Shown> {
         }
     };
 
-    // The key first, so a model is never registered as cloud with a key this
-    // server could not keep.
-    let previous = model(handle).await?;
+    // Seal a replacement before changing either record.
     let sealed = match (place, asked.api_key.as_deref().map(str::trim)) {
         ("cloud", Some(key)) if !key.is_empty() => {
             if key.len() < 8 || key.len() > 500 || key.chars().any(char::is_whitespace) {
@@ -645,24 +648,13 @@ async fn register(handle: &Handle, asked: Registering) -> Result<Shown> {
                 .sealing
                 .as_ref()
                 .ok_or_else(|| AppError::new("agents.no_sealing_key"))?;
-            Some((sealing.seal(key.as_bytes())?, sealing.id().to_string()))
-        }
-        ("cloud", _) => {
-            // No key sent: the one kept stays, if this server can open it.
-            if provider_key(handle).await?.is_none() {
-                return Err(AppError::new("agents.needs_a_key").on_field("apiKey"));
-            }
-            None
+            Some(sealing.seal(key.as_bytes())?)
         }
         _ => None,
     };
 
-    // A model that moves from a cloud to the building, or to another
-    // provider, does not carry the consent given for the first; and its level
-    // falls back to blind.
-    let same_provider = previous
-        .as_ref()
-        .is_some_and(|p| p.place == place && p.endpoint == endpoint);
+    // Only the same endpoint keeps the key and consent. An owner can move
+    // to another cloud endpoint and enter its key later.
     let version = asked.version;
     handle
         .guarded(
@@ -670,15 +662,23 @@ async fn register(handle: &Handle, asked: Registering) -> Result<Shown> {
              IF $was != NONE AND $version != $was.version {
                  THROW '{\"code\":\"agents.stale\",\"field\":\"version\"}'
              };
+             LET $same = $was.place = $place AND $was.endpoint = $endpoint;
+             IF $place = 'cloud' AND !$sealed AND (
+                 $was.place != 'cloud' OR
+                 ($same AND (!$key_id OR type::record('agent_key', 'the').key_id != $key_id))
+             ) {
+                 THROW '{\"code\":\"agents.needs_a_key\",\"field\":\"apiKey\"}'
+             };
              UPSERT type::record('agent_model', 'the') SET
                  place = $place, shape = $shape, endpoint = $endpoint, model = $model,
                  level = IF $same THEN level ?? 'blind' ELSE 'blind' END,
                  consent = IF $same THEN consent ELSE NONE END,
                  version = ($was.version ?? 0) + 1;
-             IF $place != 'cloud' { DELETE type::record('agent_key', 'the') };
              IF $sealed {
                  UPSERT type::record('agent_key', 'the') SET
                      sealed = $sealed, key_id = $key_id, set_at = time::now()
+             } ELSE IF !$same OR $place != 'cloud' {
+                 DELETE type::record('agent_key', 'the')
              };",
         )
         .bind("version", version)
@@ -686,9 +686,8 @@ async fn register(handle: &Handle, asked: Registering) -> Result<Shown> {
         .bind("shape", shape.as_str())
         .bind("endpoint", &endpoint)
         .bind("model", &model_name)
-        .bind("same", same_provider)
-        .bind("sealed", sealed.as_ref().map(|(sealed, _)| sealed.clone()))
-        .bind("key_id", sealed.as_ref().map(|(_, id)| id.clone()))
+        .bind("sealed", sealed)
+        .bind("key_id", settings.sealing.as_ref().map(|key| key.id()))
         .run()
         .await?;
     shown(handle).await

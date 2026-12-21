@@ -712,8 +712,8 @@ async fn each_profile_counts_on_its_own_without_a_gap() -> Result<()> {
     Ok(())
 }
 
-/// Payment terms give the due day, never below nought, and issuing leaves
-/// both alone; an invoice in dollars is issued only with the Central Bank's
+/// Payment days cannot be negative. Same-day issue keeps the due day.
+/// An invoice in dollars is issued only with the Central Bank's
 /// buying rate typed in, kept at six places with its kind and its day.
 // invariant 394
 // invariant 403
@@ -807,7 +807,7 @@ async fn an_invoice_in_dollars_keeps_the_central_bank_buying_rate_of_its_day() -
     assert_eq!(invoice.row.rate_day.as_deref(), Some("2026-09-30"));
     assert_eq!(
         invoice.row.due_on, "2026-11-14",
-        "issuing leaves the due day (411)"
+        "same-day issue keeps the due day (411)"
     );
     assert_eq!(invoice.row.payment_days, 45);
 

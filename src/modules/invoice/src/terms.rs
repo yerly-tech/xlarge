@@ -2,8 +2,8 @@
 //! discount (2/10 net 30 is 2 percent within 10 days), and installments of a
 //! percentage due after a number of days. Applying it to a draft copies that
 //! onto the invoice. The due day is the latest installment, counted from the
-//! day the invoice was written. Amounts are worked out when the invoice is
-//! read, in whole minor units of its currency (kuruş for the lira). Every
+//! draft day until issue and the issue day thereafter. Reading the invoice
+//! computes amounts in whole minor units (kuruş for the lira). Every
 //! installment but the latest is the percentage, rounded down; the latest
 //! takes whatever is left, so the installments add up to the invoice.
 
@@ -202,8 +202,11 @@ pub async fn schedule_of(
         return Ok(None);
     }
     let places = u32::try_from(row.places).unwrap_or(2);
+    // Recover the start from the stored due day so invoices issued by older
+    // versions keep the installments and discount dates printed on them.
+    let anchor = shift(&row.due_on, -row.payment_days)?;
     let mut schedule = compute(
-        &row.written_on,
+        &anchor,
         total,
         places,
         &lines,

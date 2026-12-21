@@ -317,6 +317,128 @@ async fn a_cloud_provider_is_called_only_where_the_owner_chose_and_logs_no_words
     Ok(())
 }
 
+async fn save_cloud(
+    registry: &Registry,
+    owner: &Ctx,
+    endpoint: &str,
+    key: Option<&str>,
+    version: Option<i64>,
+) -> Result<serde_json::Value> {
+    let mut input = serde_json::json!({
+        "place": "cloud", "shape": "anthropic", "model": "claude",
+        "endpoint": endpoint, "version": version,
+    });
+    if let Some(key) = key {
+        input["apiKey"] = key.into();
+    }
+    registry.call(owner, "agents.set_model", input).await
+}
+
+async fn request(handle: &xlarge_platform::db::Handle) -> Result<()> {
+    use agents::provider::{Asked, Said};
+
+    agents::provider_for(handle)
+        .await?
+        .reply(&Asked {
+            instructions: "Find a person",
+            workspace: None,
+            tools: vec![],
+            said: vec![Said::Person {
+                words: ASKED.into(),
+            }],
+            guard: None,
+        })
+        .await?;
+    Ok(())
+}
+
+fn check_keys(endpoint: &str, key: &str) {
+    let calls = calls_to(endpoint);
+    assert!(!calls.is_empty(), "no request to {endpoint}");
+    for (_, headers, _) in calls {
+        let mut keys = headers.iter().filter(|(name, _)| name == "x-api-key");
+        assert!(
+            keys.next().is_some_and(|(_, value)| value == key),
+            "wrong key at {endpoint}"
+        );
+        assert!(keys.next().is_none());
+    }
+}
+
+#[tokio::test]
+async fn cloud_key_is_cleared_when_only_the_endpoint_changes() -> Result<()> {
+    let (owner, registry) = ready().await?;
+    let new = "https://changed.example.com";
+    save_cloud(
+        &registry,
+        &owner,
+        "https://first.example.com",
+        Some(&KEY),
+        None,
+    )
+    .await?;
+    save_cloud(&registry, &owner, new, None, Some(1)).await?;
+
+    let result = request(owner.handle()).await;
+    assert!(calls_to(new).is_empty());
+    assert_eq!(result.unwrap_err().code, "agents.needs_a_key");
+    let shown = registry
+        .call(&owner, "agents.model", serde_json::json!({}))
+        .await?;
+    assert_eq!(shown["model"]["endpoint"], new);
+    assert_eq!(shown["keySet"], false);
+    assert!(shown["keySetAt"].is_null());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cloud_key_and_endpoint_stay_together_during_concurrent_saves() -> Result<()> {
+    let (owner, registry) = ready().await?;
+    let a = "https://race-a.example.com";
+    let b = "https://race-b.example.com";
+    let other = xlarge_platform::ids::new_id();
+    save_cloud(&registry, &owner, a, Some(&KEY), None).await?;
+    let handle = owner.handle().clone();
+    let start = Arc::new(tokio::sync::Barrier::new(2));
+    let writer_start = start.clone();
+    let replacement = other.clone();
+    let writer = tokio::spawn(async move {
+        writer_start.wait().await;
+        for version in 1..=31 {
+            let (endpoint, key) = if version % 2 == 1 {
+                (b, replacement.as_str())
+            } else {
+                (a, KEY.as_str())
+            };
+            save_cloud(&registry, &owner, endpoint, Some(key), Some(version)).await?;
+        }
+        Ok::<_, xlarge_platform::error::AppError>(())
+    });
+    start.wait().await;
+    while !writer.is_finished() {
+        request(&handle).await?;
+    }
+    writer.await.expect("settings task")?;
+    request(&handle).await?;
+    check_keys(a, &KEY);
+    check_keys(b, &other);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cloud_key_still_works_for_the_stored_endpoint() -> Result<()> {
+    let (owner, registry) = ready().await?;
+    let endpoint = "https://existing.example.com";
+    let saved = save_cloud(&registry, &owner, endpoint, Some(&KEY), None).await?;
+    request(owner.handle()).await?;
+    let shown = save_cloud(&registry, &owner, &format!("{endpoint}/"), None, Some(1)).await?;
+    assert_eq!(shown["keySet"], true);
+    assert_eq!(shown["keySetAt"], saved["keySetAt"]);
+    request(owner.handle()).await?;
+    check_keys(endpoint, &KEY);
+    Ok(())
+}
+
 struct Lines(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Lines {

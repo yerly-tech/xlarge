@@ -21,5 +21,5 @@ Müşteriden para geldiğinde tahsilatı ilgili faturaya kaydedersiniz. Böylece
 - Vadesi geçip hâlâ açık olan fatura için yöneticilere, otuz günü de geçerse sahibe haber verilir.
 - Müşterinin iadesi borcunu aşarsa fark **Müşterilere borcumuz** bölümünde ayrıca görünür.
 - Banka ekstresinden onaylanan bir eşleşme de tahsilatı faturaya aynı şekilde kaydeder.
-- Bir ödeme koşulu taksitleri adlandırır: bir yüzde ve faturanın yazıldığı günden kaç gün sonra. Vade bunların en geç olanıdır. Erken ödeme iskontosu, örneğin 10 gün içinde yüzde 2, bu vadeyle birlikte durur. Her taksit para biriminin en küçük biriminden tam sayıdır; öncekilere düşenden artan, en geç taksite yazılır.
+- Ödeme koşulu her taksit için bir yüzde ve gün sayısı belirler. Taslakta bu süre taslağın yazıldığı gün başlar. Fatura kesildiğinde taksit ve erken ödeme iskontosu süreleri kesim gününden başlar. Vade bunların en geç olanıdır. Erken ödeme iskontosu, örneğin 10 gün içinde yüzde 2, bu vadeyle birlikte durur. Her taksit para biriminin en küçük biriminden tam sayıdır; öncekilere düşenden artan, en geç taksite yazılır.
 - Euro cinsinden bir faturanın şirketinin tek bir euro banka hesabı varsa, PDF o hesabın ve açık tutarın EPC karekodunu taşır. Başka bir şirketin hesabı asla basılmaz: euro hesabı olmayan ya da iki euro hesabı olan bir şirketin faturasında EPC karekodu çıkmaz.

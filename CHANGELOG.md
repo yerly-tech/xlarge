@@ -145,6 +145,7 @@ it is published.
 
 ### Fixed
 
+- Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
 - Two receipts on one purchase order line at the same moment no longer end as "busy" when the first takes what is left. The second is refused as receiving more than was ordered, as it is when the receipts come one after the other.
 - A tax-tag rewrite now records each changed line and its invoice in the audit chain. Each rewrite can change only the tag of its listed lines, once (invoice schema 33, #220).
 - Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind. The restore command names any the destination cannot grant.
@@ -523,6 +524,7 @@ first told the customer the wrong thing (invariant 859).
 - Restores, takeouts and mounted upgrades wait for the partner schema instead
   of racing it.
 - Each company can load the same bank statement once. Simultaneous starts with overlapping company access create one job, and people without a company cannot claim a statement. Shared records and earlier imports still count across the workspace.
+- Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
 
 ### Security
 

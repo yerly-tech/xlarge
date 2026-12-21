@@ -10,8 +10,9 @@ name it (spec 020).
   one e-Arşiv draft from a completed sale (`pos_sale`, spec 088), with its
   currency, note and lines. The customer is copied onto the invoice as they are that day — name,
   tax number, tax office, address, country — so a later change to the partner
-  changes no invoice. Payment terms in days give the due day from the day it
-  was written. A named term — net 30, 2/10 net 30, or installments by
+  changes no invoice. A draft counts payment days from the day it was
+  written. Manual and automatic posting count them from the issue day.
+  Issued invoices keep their dates. A named term — net 30, 2/10 net 30, or installments by
   percentage and days — sets that day to the latest installment and keeps
   the schedule on the invoice. Each installment is a whole number of the
   currency's minor units; the remainder is on the latest one. Each line copies the declaration tag of the rate it was written at. Issued lines that were written before the rate had a tag take it once, on the next start, and a second start leaves them. A dated rewrite can replace a declaration tag on invoices issued from the chosen day onward. The rewrite log and audit chain record each affected line ID with its invoice ID. The rewrite changes only the tag of each listed line, once. The stored list cannot authorize another change. A report sums the VAT of issued invoices by that tag, from the net and VAT each line kept when it was issued, so a later change of the tax policy or a product does not move it. The tag is a label; KDV-1 boxes are enterprise filing. A line drafted from an

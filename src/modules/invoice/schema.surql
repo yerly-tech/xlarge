@@ -1,3 +1,5 @@
+-- invoice, schema version 34 (comments only): clarify when payment terms start.
+--
 -- invoice, schema version 33: each tax-tag rewrite authorizes its listed
 -- lines once. Earlier rows keep their count and authorize no changes.
 --
@@ -481,7 +483,8 @@ DEFINE FIELD OVERWRITE rate_day ON invoice TYPE option<string>
 DEFINE FIELD OVERWRITE issued_on ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 -- Payment terms in days, never below nought (409), and the due day they give
--- from the day it was written (394), which issuing leaves alone (411).
+-- from the draft day (394). Issuing counts the same number of days from
+-- the issue day (411). Both values are then frozen.
 -- A named term (spec 178) copies its discount and its name here and its
 -- installments onto invoice_payment_line. The due day is the latest of them.
 DEFINE FIELD OVERWRITE payment_days ON invoice TYPE int DEFAULT 0 ASSERT $value >= 0;
