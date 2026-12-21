@@ -134,6 +134,7 @@ it is published.
 - The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.2
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
+- Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
 ### Removed
 
 - The hosted service's stacks (`deploy/app`, `deploy/demo`, `deploy/hosted`,
