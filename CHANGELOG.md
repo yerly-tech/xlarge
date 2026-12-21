@@ -136,6 +136,7 @@ it is published.
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
 - Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
 - Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
+- The XML-RPC door code is split into submodules under `src/door/src/xmlrpc/`, each under 800 lines, with no behavior change.
 ### Removed
 
 - The hosted service's stacks (`deploy/app`, `deploy/demo`, `deploy/hosted`,
