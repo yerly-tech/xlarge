@@ -352,6 +352,17 @@ pub async fn grant_kinds(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<Vec<String>> {
+    grant_modules(db, handle, tenant, kind, &[]).await
+}
+
+/// A move also asks for modules the owner switched on outside the presets.
+pub(crate) async fn grant_modules(
+    db: &Db,
+    handle: &Handle,
+    tenant: &str,
+    kind: Option<&str>,
+    switched_on: &[String],
+) -> Result<Vec<String>> {
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
     let mut chosen = remembered(handle).await?;
@@ -364,15 +375,12 @@ pub async fn grant_kinds(
             chosen.push(asked);
         }
     }
-    let wanted = if chosen.is_empty() {
+    let wants = if chosen.is_empty() {
         given_to_no_kind(&manifests)
     } else {
-        let wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
-        given(&manifests, &wants)
+        chosen.into_iter().flat_map(|p| p.modules).collect()
     };
-    // On the hosted service, only what it gives for nothing (spec 084): the
-    // rest of what the kind wants is shown as paid, and asked for.
-    let wanted = free.keep(&manifests, wanted);
+    let (wanted, not_granted) = grants(&manifests, &free, wants, switched_on);
     for key in &wanted {
         entitlement::grant(db, tenant, key, Some("community edition".into()), None).await?;
         // Tables and starting data, once ever. On a restore this writes
@@ -390,11 +398,31 @@ pub async fn grant_kinds(
             .ok_or_else(|| crate::kinds::no_such(key))?;
         remember(handle, "kind", &preset).await?;
     }
-    Ok(manifests
+    Ok(not_granted)
+}
+
+/// Resolve the takeout's names against this build and the destination's free
+/// list. Keep the enterprise notices even for takeouts without module names.
+pub(super) fn grants(
+    manifests: &[ModuleManifest],
+    free: &Free,
+    mut wants: Vec<String>,
+    switched_on: &[String],
+) -> (Vec<String>, Vec<String>) {
+    wants.extend_from_slice(switched_on);
+    let wanted = free.keep(manifests, given(manifests, &wants));
+    let mut not_granted: BTreeSet<_> = manifests
         .iter()
         .filter(|m| m.edition == Edition::Enterprise)
         .map(|m| m.key.clone())
-        .collect())
+        .collect();
+    not_granted.extend(
+        switched_on
+            .iter()
+            .filter(|key| !wanted.contains(key))
+            .cloned(),
+    );
+    (wanted, not_granted.into_iter().collect())
 }
 
 /// A module a workspace's kind or bundles wanted, which this build is the

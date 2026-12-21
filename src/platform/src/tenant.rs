@@ -677,6 +677,9 @@ pub struct TakeoutHeader {
     /// The country package, absent from a takeout written before spec 186.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
+    /// Live module names only. The destination decides what it can grant.
+    #[serde(default)]
+    pub switched_on: Vec<String>,
     /// Every row, as SurrealQL.
     pub rows: String,
     /// How many file lines follow this one.
@@ -703,6 +706,7 @@ fn header_prefix(header: &TakeoutHeader) -> Result<Vec<u8>> {
         timezone: header.timezone.clone(),
         base_currency: header.base_currency.clone(),
         country: header.country.clone(),
+        switched_on: header.switched_on.clone(),
         rows: "\u{0000}".into(),
         files: 0,
     };
@@ -759,6 +763,10 @@ pub async fn export_to<W: std::io::Write>(
         timezone: Some(tenant.timezone.clone()),
         base_currency: Some(tenant.base_currency.clone()),
         country: tenant.country.clone(),
+        switched_on: crate::entitlement::live(db, key)
+            .await?
+            .into_iter()
+            .collect(),
         rows: String::new(),
         files: 0,
     };
@@ -822,11 +830,20 @@ fn not_readable(why: &str) -> AppError {
     AppError::new("tenant.export_not_readable")
 }
 
-/// Which workspace a takeout was taken from, and when (spec 030): what a
-/// restore needs to put back the erasures made there since.
-pub fn origin<R: std::io::BufRead>(reader: R) -> Result<(String, chrono::DateTime<chrono::Utc>)> {
+/// What a restore needs to reapply erasures and recover module choices.
+pub struct Origin {
+    pub tenant: String,
+    pub taken_at: chrono::DateTime<chrono::Utc>,
+    pub switched_on: Vec<String>,
+}
+
+pub fn origin<R: std::io::BufRead>(reader: R) -> Result<Origin> {
     let carried = read_carried(reader)?;
-    Ok((carried.tenant, carried.taken_at))
+    Ok(Origin {
+        tenant: carried.tenant,
+        taken_at: carried.taken_at,
+        switched_on: carried.switched_on,
+    })
 }
 
 /// What a takeout carries, read either way it may have been written.
@@ -836,6 +853,7 @@ struct Carried {
     timezone: Option<String>,
     base_currency: Option<String>,
     country: Option<String>,
+    switched_on: Vec<String>,
     rows: String,
     /// The whole of it, for a takeout written before spec 012; `None` for one
     /// whose files are lines, read again from the source when they are wanted.
@@ -861,6 +879,7 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
             timezone: header.timezone,
             base_currency: header.base_currency,
             country: header.country,
+            switched_on: header.switched_on,
             rows: header.rows,
             files: None,
             count: header.files,
@@ -879,6 +898,7 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
         timezone: takeout.timezone,
         base_currency: takeout.base_currency,
         country: takeout.country,
+        switched_on: Vec::new(),
         rows: takeout.rows,
         count: takeout.files.len(),
         files: Some(takeout.files),
@@ -1314,6 +1334,7 @@ mod takeout_header {
                 timezone,
                 base_currency,
                 country: None,
+                switched_on: vec!["campaigns".into()],
                 rows: "DEFINE TABLE note;\nINSERT [{ text: \"a\\\\b\" }];\n".into(),
                 files,
             };
