@@ -140,10 +140,12 @@ pub async fn webhook(ctx: &Ctx, notice: NoticeIn) -> Result<Attempt> {
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
-                 state = 'done', provider_payment_id = $payment, version = version + 1",
+                 state = 'done', provider_payment_id = $payment, done_on = $day,
+                 version = version + 1",
         )
         .bind("id", row.id.clone())
         .bind("payment", payment_id.to_string())
+        .bind("day", ctx.today().to_string())
         .run()
         .await?;
     finish(ctx, &row.id).await

@@ -364,3 +364,82 @@ async fn a_part_refund_of_800_dollars_reverses_the_one_kurus_gain() -> Result<()
 async fn a_part_refund_of_400_dollars_at_30_reverses_the_one_kurus_gain() -> Result<()> {
     a_part_refund_leaves_no_phantom_kurus("30", "30.000005", 40_000).await
 }
+
+/// The dollar's rate on a day, typed today.
+async fn usd_rate_on(world: &World, day: &str, rate: &str) -> Result<()> {
+    let today = world.owner.today().to_string();
+    xlarge_module_currency::actions::set_rate(
+        &world.handle,
+        serde_json::from_value(json!({ "currency": "USD", "day": day, "rate": rate }))
+            .expect("a rate"),
+        "TRY",
+        &today,
+        world.owner.actor(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Demo took the money on the first of October, when no dollar rate was
+/// typed, so the payment waits to be recorded. The next delivery comes the
+/// day after, once the first's rate of 30 and the second's of 31 are typed.
+/// The payment is recorded on the day the money was taken, at that day's
+/// rate: the invoice issued at 30 is paid at 30, and no exchange difference
+/// is posted.
+async fn a_payment_retried_a_day_later_is_recorded_on_the_day_it_went_done() -> Result<()> {
+    let db = Db::in_memory().await?.with_clock(
+        xlarge_platform::clock::Clock::fixed("2026-10-01T09:00:00Z").expect("an instant"),
+    );
+    let world = world(&db, "30").await?;
+    let opened = engine::begin(
+        &world.owner,
+        "demo",
+        "invoice",
+        &world.invoice,
+        100_000,
+        "USD",
+    )
+    .await?;
+    let done = engine::collect(&world.owner, &opened.id).await?;
+    assert_eq!(done.state, "done");
+    assert_eq!(
+        done.unrecorded.as_deref(),
+        Some("invoice.no_rate_for_the_day")
+    );
+
+    db.set_clock(xlarge_platform::clock::Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
+    usd_rate_on(&world, "2026-10-01", "30").await?;
+    usd_rate_on(&world, "2026-10-02", "31").await?;
+    engine::collect(&world.owner, &opened.id).await?;
+    let kept = row(&world.handle, &opened.id).await?;
+    assert_eq!(kept.unrecorded, None);
+    let payment = kept.invoice_payment.expect("the payment recorded");
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE paid_on FROM type::record('invoice_payment', $id)")
+        .bind(("id", payment.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let paid_on: Vec<String> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(paid_on, vec!["2026-10-01".to_string()]);
+    twice(&world).await?;
+    assert_eq!(
+        net(&world.handle, &format!("fx:{payment}")).await?,
+        BTreeMap::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_provider_payment_retried_on_a_later_day_is_recorded_on_the_day_it_went_done() -> Result<()> {
+    let _hold = crate::pay::hold_demo_script();
+    engine::clear_script();
+    let ran = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(a_payment_retried_a_day_later_is_recorded_on_the_day_it_went_done());
+    engine::clear_script();
+    ran
+}

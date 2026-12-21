@@ -1,3 +1,9 @@
+-- payment, schema version 12: a transaction keeps the day it went done
+-- (`done_on`), and the invoice payment it records is paid on that day, so a
+-- delivery retried on a later day records it at the rate of the first. A row
+-- written before version 12 has none and is recorded on the day it is
+-- delivered, as before. Versions 1 to 11 stay.
+--
 -- payment, schema version 11: a transaction whose money was taken but whose
 -- invoice payment could not be recorded says why (`unrecorded`), so it shows
 -- as waiting to be reconciled. Versions 1 to 10 stay.
@@ -104,6 +110,10 @@ DEFINE FIELD OVERWRITE fee_posted ON payment_transaction TYPE bool DEFAULT false
 -- it (schema version 11). NONE when nothing waits to be reconciled.
 DEFINE FIELD OVERWRITE unrecorded ON payment_transaction TYPE option<string>
     ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
+-- The workspace's day the transaction went done, written by the move to done
+-- (schema version 12). NONE on a row written before it, or not done yet.
+DEFINE FIELD OVERWRITE done_on ON payment_transaction TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 -- The IBAN a transfer was prepared with: the one its
 -- document's company named for its currency then. Its pay page shows this
 -- copy, so an IBAN named later reaches only transfers prepared after it.

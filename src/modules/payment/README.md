@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 11 |
+| Schema version | 12 |
 
 ## The rules the database keeps
 
@@ -23,4 +23,5 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - One link, and one transaction, per document.
 - A transfer confirmed for an invoice that cannot record the payment by name (no rate for the day of its currency, an amount past what the books hold) is refused with that error and stays pending.
 - Money taken for an invoice whose payment cannot be recorded leaves the transaction done and names why in `unrecorded`, so it shows as waiting to be reconciled; the delivery that records it clears that.
+- A transaction keeps the day it went done (`done_on`), and the invoice payment it records is paid on that day, at that day's rate, even when a later delivery records it. A transaction from before schema version 12 has no such day and is recorded on the day it is delivered.
 - The version moves by one on every update.

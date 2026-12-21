@@ -259,11 +259,14 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
-                 state = $state, fee_kurus = $fee, version = version + 1",
+                 state = $state, fee_kurus = $fee,
+                 done_on = IF $state = 'done' THEN $day ELSE done_on END,
+                 version = version + 1",
         )
         .bind("id", attempt.id.clone())
         .bind("state", state)
         .bind("fee", taken.fee_kurus)
+        .bind("day", ctx.today().to_string())
         .run()
         .await?;
     if state == "done" {
@@ -296,9 +299,10 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
-                 state = 'done', version = version + 1",
+                 state = 'done', done_on = $day, version = version + 1",
         )
         .bind("id", attempt.id.clone())
+        .bind("day", ctx.today().to_string())
         .run()
         .await?;
     finish(ctx, &attempt.id).await
@@ -447,7 +451,10 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<()> {
 const PAID_ALREADY: &str = r#"{"code":"payment.cannot_move","field":"invoicePayment"}"#;
 
 /// The invoice payment a settled row records, checked as `record_payment`
-/// checks one and handed back unwritten: its id, and what to run.
+/// checks one and handed back unwritten: its id, and what to run. It is paid
+/// on the day the transaction went done, so a delivery retried on a later
+/// day records it on that first day, at that day's rate. A row an older
+/// build wrote, or one not done yet, has no such day: today is.
 async fn invoice_payment_for(
     ctx: &Ctx,
     row: &Settled,
@@ -464,7 +471,11 @@ async fn invoice_payment_for(
         ctx,
         xlarge_module_invoice::published::NewPayment {
             id: invoice.id,
-            paid_on: ctx.today().to_string(),
+            paid_on: row
+                .done_on
+                .clone()
+                .filter(|day| !day.is_empty())
+                .unwrap_or_else(|| ctx.today().to_string()),
             amount,
             method: method.to_string(),
             reference: Some(row.id.clone()),
