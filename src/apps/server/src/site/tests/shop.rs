@@ -583,3 +583,73 @@ async fn the_product_feed_is_xml_and_csv_on_the_site_host() {
         "id,title,description,link,image_link,availability,price\n"
     );
 }
+
+/// The cart page as the shop draws it around one notice.
+fn cart_page_with(language: &str, notice: &str) -> String {
+    let view = xlarge_module_website::cart::CartView {
+        id: "cart1".to_string(),
+        lines: Vec::new(),
+        goods_kurus: 0,
+        delivery_kurus: None,
+        discount_kurus: 0,
+        total_kurus: 0,
+        currency: "TRY".to_string(),
+        coupon: None,
+        coupon_notice: None,
+        distance_href: None,
+        preliminary_href: None,
+        terms_href: None,
+        methods: Vec::new(),
+        order: None,
+        step: None,
+        extras: Vec::new(),
+    };
+    xlarge_module_website::cart::html("default", language, &view, Some(notice), None)
+}
+
+/// A refused payment reads in the visitor's language, never as its code
+/// (issue #26). A code the payment module owns comes from its dictionary, and
+/// keys the merchant has not set read as payment being unavailable: the
+/// visitor cannot set them, so the merchant's instruction is not shown.
+#[test]
+fn a_refused_payment_reads_in_the_visitor_s_language_not_as_its_code() {
+    for language in ["tr", "en", "de"] {
+        let unavailable =
+            xlarge_module_website::draw::word(language, "website.cart.payment_unavailable");
+        assert_ne!(
+            unavailable, "website.cart.payment_unavailable",
+            "{language}"
+        );
+        let instruction = xlarge_platform::i18n::say_from(
+            xlarge_module_payment::dictionary,
+            language,
+            "payment.keys_missing",
+            &[],
+        );
+        for code in ["payment.keys_missing", "iyzico.keys_missing"] {
+            let page = cart_page_with(language, &shop_notice(language, code.to_string()));
+            assert!(page.contains(&unavailable), "{language} {code}: {page}");
+            assert!(!page.contains(code), "{language} {code}: {page}");
+            assert!(!page.contains(&instruction), "{language} {code}: {page}");
+        }
+        let off = xlarge_platform::i18n::say_from(
+            xlarge_module_payment::dictionary,
+            language,
+            "payment.provider_off",
+            &[],
+        );
+        assert_ne!(off, "payment.provider_off", "{language}");
+        let page = cart_page_with(
+            language,
+            &shop_notice(language, "payment.provider_off".to_string()),
+        );
+        assert!(page.contains(&off), "{language}: {page}");
+        assert!(!page.contains("payment.provider_off"), "{language}: {page}");
+        let short = xlarge_module_website::draw::word(language, "website.cart.short");
+        let page = cart_page_with(
+            language,
+            &shop_notice(language, "website.cart.short".to_string()),
+        );
+        assert!(page.contains(&short), "{language}: {page}");
+    }
+}

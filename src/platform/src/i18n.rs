@@ -156,6 +156,16 @@ fn say_along(
         let table: toml::Table = toml::from_str(text).ok()?;
         table.get(code)?.as_str().map(str::to_string)
     });
+    // An ICU message (issue #23), and only a line the dictionary has: a key
+    // it does not have is the code itself, filled the plain way as before.
+    // A line `format` refuses is filled the plain way too, so a bad
+    // dictionary line still says something.
+    if let Some(said) = found
+        .as_deref()
+        .and_then(|line| crate::message::format(language, line, params).ok())
+    {
+        return said;
+    }
     let mut text = found.unwrap_or_else(|| code.to_string());
     for (name, value) in params {
         text = text.replace(&format!("{{{name}}}"), value);
@@ -619,6 +629,58 @@ status = "beta"
         assert_eq!(say_along(&fixture, portuguese, "pt-BR", "a", &[]), "a en");
         let order = in_every_language_from(dictionary, "a", &[]);
         assert_eq!(order, "a tr\n\n---\n\na en\n\n---\n\na de");
+    }
+
+    /// A dictionary line may be an ICU plural (issue #23), found along the
+    /// chain like any word; a line of `{name}` holes alone reads exactly as it
+    /// did, and a line `message::format` refuses is filled the old way rather
+    /// than shown as nothing.
+    #[test]
+    fn a_plural_line_renders_and_a_plain_one_is_unchanged() {
+        fn dictionary(language: &str) -> &'static str {
+            match language {
+                "pt" => "files = \"{n, plural, one {# arquivo} other {# arquivos}}\"",
+                _ => concat!(
+                    "files = \"{n, plural, one {# file} other {# files}}\"\n",
+                    "hello = \"Hello {name}, {name}! { id: input.id } {missing}\"\n",
+                    "broken = \"{n, plural, one {# file}} for {name}\"\n",
+                ),
+            }
+        }
+        let fixture = fixture();
+        let files = |language, n| say_along(&fixture, dictionary, language, "files", &[("n", n)]);
+        assert_eq!(files("en", "1"), "1 file");
+        assert_eq!(files("en", "3"), "3 files");
+        assert_eq!(files("pt-BR", "2"), "2 arquivos");
+        assert_eq!(
+            say_along(&fixture, dictionary, "en", "hello", &[("name", "Ada")]),
+            "Hello Ada, Ada! { id: input.id } {missing}"
+        );
+        assert_eq!(
+            say_along(&fixture, dictionary, "en", "broken", &[("name", "Ada")]),
+            "{n, plural, one {# file}} for Ada",
+            "a line with no `other` falls back to the plain fill"
+        );
+    }
+
+    /// Only a line the dictionary has is read as an ICU message: a key it
+    /// does not have is the code, filled the plain way as before.
+    #[test]
+    fn a_missing_key_is_its_code_filled_the_plain_way() {
+        fn dictionary(_language: &str) -> &'static str {
+            "files = \"{n, plural, one {# file} other {# files}}\""
+        }
+        let fixture = fixture();
+        let code = "no.such.{n, plural, other {# x}}";
+        assert_eq!(
+            say_along(&fixture, dictionary, "en", code, &[("n", "3")]),
+            code,
+            "the code is not parsed as a pattern"
+        );
+        assert_eq!(
+            say_along(&fixture, dictionary, "en", "no.such.{n}", &[("n", "3")]),
+            "no.such.3"
+        );
     }
 }
 

@@ -1197,6 +1197,7 @@ async fn an_upgrade_from_before_version_104_holds_a_letter_left_unlanded() -> Re
              REMOVE FIELD IF EXISTS claimed_at ON mail_fetched;
              REMOVE FIELD IF EXISTS review ON mail_fetched;
              REMOVE FIELD IF EXISTS alias_record ON mail_fetched;
+             REMOVE FIELD IF EXISTS alias_target ON mail_fetched;
              CREATE mail_fetched SET message_id = 'crashed-2@example.com', alias = 'help',
                  target = 'ticket', landed = NONE;
              CREATE mail_fetched SET message_id = 'whole-2@example.com', alias = 'help',
@@ -1350,6 +1351,102 @@ async fn a_waiting_letter_whose_address_moved_or_went_away_waits_for_the_owner()
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn an_approved_letter_keeps_its_files_on_the_ticket_after_a_move() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let id = "files@example.com";
+        let port = a_mailbox_holding(
+            vec![Held::plain(with_a_file(
+                "Cem <cem@example.com>",
+                "help@acme.test",
+                id,
+                "Broken door",
+            ))],
+            Heard::default(),
+        )
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "help", "target": "ticket" }),
+            )
+            .await?;
+        run(
+            &ready,
+            "DEFINE EVENT fail_file ON attachment WHEN $event = 'CREATE' THEN { THROW 'file failed' };",
+        )
+        .await?;
+        assert!(read_box(&ready).await.is_err(), "the file should fail");
+        assert_eq!(count(&ready, "attachment").await?, 0);
+        let mut tickets = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM ticket")
+            .await
+            .map_err(AppError::from)?;
+        let tickets: Vec<String> = tickets.take(0).map_err(AppError::from)?;
+        assert_eq!(tickets.len(), 1);
+
+        let channel =
+            talk::create_channel(&ready.handle, ready.owner.actor(), "Now", None, "team").await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "help", "target": "channel", "record": channel.id }),
+            )
+            .await?;
+        assert_eq!(read_box(&ready).await?, (0, 0, 1));
+        decide(&ready, id, "land").await?;
+        assert!(read_box(&ready).await.is_err(), "the file still fails");
+        assert_eq!(count(&ready, "attachment").await?, 0);
+        // The route has not changed since approval. Only storage recovered.
+        run(&ready, "REMOVE EVENT fail_file ON attachment").await?;
+        assert_eq!(read_box(&ready).await?, (1, 0, 0));
+        let mut files = ready
+            .handle
+            .conn()
+            .query("SELECT VALUE about FROM attachment")
+            .await
+            .map_err(AppError::from)?;
+        let files: Vec<String> = files.take(0).map_err(AppError::from)?;
+        assert_eq!(files, [format!("ticket:{}", tickets[0])]);
+        assert_eq!(count(&ready, "channel_message").await?, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_approved_letter_can_be_left_before_another_read() -> Result<()> {
+    let ready = ready().await?;
+    let id = "old@example.com";
+    run(
+        &ready,
+        "CREATE mail_fetched SET message_id = 'old@example.com', alias = 'help',
+             target = 'ticket', done = false, review = 'unsure';",
+    )
+    .await?;
+    decide(&ready, id, "land").await?;
+    assert_eq!(
+        waiting_letters(&ready).await?,
+        [(id.into(), "approved".into())]
+    );
+    assert_eq!(decide(&ready, id, "leave").await?["review"], "left");
+    assert!(waiting_letters(&ready).await?.is_empty());
+    Ok(())
 }
 
 /// One read takes so many bytes of messages, and the rest waits.

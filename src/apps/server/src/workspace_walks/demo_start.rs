@@ -35,7 +35,10 @@ async fn demo_start_takes_a_ready_day_and_replenishes_its_kind() {
         .await
         .expect("unfinished build");
     db.set_clock(Clock::fixed("2026-12-14T09:00:00Z").expect("first"));
-    demo.start_pool(&db, &files).await.expect("start producer");
+    let (_stop, stopping) = crate::serve::stopping();
+    demo.start_pool(&db, &files, stopping)
+        .await
+        .expect("start producer");
     let first = demo.wait_ready("general", "tr").await;
     assert_eq!(first.as_str(), "demo_1");
     assert!(

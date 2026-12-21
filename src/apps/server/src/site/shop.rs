@@ -290,6 +290,7 @@ async fn shop_cart_at(
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());
+    let notice = notice.map(|code| shop_notice(language_of(&headers), code));
     let html = xlarge_module_website::cart::html(
         &theme,
         language_of(&headers),
@@ -298,6 +299,29 @@ async fn shop_cart_at(
         page_url.as_deref(),
     );
     shop_cookie(&headers, html, &visitor)
+}
+
+/// Refusals only the merchant can fix: the visitor reads that payment is not
+/// available, not the merchant's instruction.
+const MERCHANT_ONLY: &[&str] = &["payment.keys_missing", "iyzico.keys_missing"];
+
+/// A refusal as the shop's visitor reads it (issue #26). The page draws a
+/// `website.*` code from the website's own dictionary, so that one stays a
+/// code; a code another module owns, such as `payment.*`, becomes its words
+/// from the dictionary this build serves, which holds every module's.
+pub(super) fn shop_notice(language: &str, code: String) -> String {
+    let code = if MERCHANT_ONLY.contains(&code.as_str()) {
+        "website.cart.payment_unavailable".to_string()
+    } else {
+        code
+    };
+    if code.starts_with("website.") {
+        return code;
+    }
+    crate::modules::dictionary(language)
+        .ok()
+        .and_then(|words| words.get(&code)?.as_str().map(str::to_string))
+        .unwrap_or(code)
 }
 
 fn shop_cookie(headers: &HeaderMap, html: String, visitor: &str) -> Response {

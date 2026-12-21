@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use xlarge_module_invoice::invoices;
 use xlarge_module_invoice::model::{Issuing, NewInvoice, NewLine};
+use xlarge_module_invoice::tax_engine::{PolicyChange, set_policy};
 use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
@@ -462,5 +463,494 @@ async fn an_open_invoice_is_kept_and_a_second_load_leaves_it() -> Result<()> {
         Decimal::from(40)
     );
     assert_eq!(count(&world.handle, "invoice").await?, 2);
+    Ok(())
+}
+
+const HEADING: &str = "External ID,Number,Partner,Date,Due Date,Currency,Total,Residual,Status,Type,Product,Internal Reference,Quantity,Unit Price,Tax";
+const OPENING_DAY: &str = "2026-01-31";
+
+/// One invoice of one line: 100 and 20 per cent VAT, 120 with 40 still open.
+fn one_hundred(id: &str, number: &str, date: &str) -> String {
+    format!(
+        "{id},{number},partner_acme,{date},2026-12-31,TRY,120,40,posted,out_invoice,product_bolt,BOLT,1,100,20"
+    )
+}
+
+/// The same partners, products and chart as the sample, these invoices, and an
+/// opening whose receivable is `open`.
+async fn load_of(world: &World, owner: &Ctx, invoices: &[String], open: &str) -> Result<Value> {
+    let partners = world.attach(owner, "partners.csv").await?;
+    let products = world.attach(owner, "products.csv").await?;
+    let accounts = world.attach(owner, "accounts.csv").await?;
+    let invoices = format!("{HEADING}\n{}\n", invoices.join("\n"));
+    let invoices = world
+        .hold(owner, "invoices.csv", invoices.into_bytes(), "text/csv")
+        .await?;
+    let opening = format!("Code,Debit,Credit,Partner\n120,{open},,partner_acme\n500,,{open},\n");
+    let opening = world
+        .hold(owner, "opening.csv", opening.into_bytes(), "text/csv")
+        .await?;
+    Ok(json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "products", "file": products},
+            {"role": "accounts", "file": accounts},
+            {"role": "invoices", "file": invoices},
+            {"role": "opening", "file": opening, "day": OPENING_DAY},
+        ]
+    }))
+}
+
+/// The dry run refuses `id` with this code on this field, and with it the
+/// opening that counts its open amount.
+fn refused(preview: &Value, id: &str, code: &str, field: &str) {
+    let invoice = row(preview, "invoices", id);
+    assert_eq!(invoice["outcome"], "would refuse", "{id}: {preview}");
+    assert_eq!(invoice["code"], code, "{id}: {preview}");
+    assert_eq!(invoice["field"], field, "{id}: {preview}");
+    assert_eq!(
+        row(preview, "opening", OPENING_DAY)["outcome"],
+        "would refuse",
+        "{id}: {preview}"
+    );
+}
+
+async fn policy(owner: &Ctx, price_included: bool, rounding: &str) -> Result<()> {
+    set_policy(
+        owner,
+        PolicyChange {
+            price_included,
+            rounding: rounding.into(),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_dry_run_refuses_a_number_the_write_would_refuse() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let journals = count(&world.handle, "journal_entry").await?;
+    let long = format!("INV-{}", "1".repeat(37));
+    let mut body = Value::Null;
+    for number in [long.as_str(), "INV 2024 0001", "/INV/1", "inv/2024/0001"] {
+        let invoices = [one_hundred("invoice_1", number, "2024-06-01")];
+        body = load_of(&world, &owner, &invoices, "40").await?;
+        let preview = world
+            .registry
+            .call(&owner, "erp_import.preview", body.clone())
+            .await?;
+        refused(&preview, "invoice_1", "invoice.number_shape", "number");
+    }
+    // Loaded all the same, the last of them leaves no receivable in the books
+    // without its invoice.
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    assert_eq!(row(&report, "invoices", "invoice_1")["outcome"], "refused");
+    assert_eq!(
+        row(&report, "opening", OPENING_DAY)["outcome"],
+        "refused",
+        "{report}"
+    );
+    assert_eq!(count(&world.handle, "invoice").await?, 0);
+    assert_eq!(count(&world.handle, "journal_entry").await?, journals);
+
+    // Forty characters are the most a number has.
+    let invoices = [one_hundred("invoice_1", &long[..40], "2024-06-01")];
+    let body = load_of(&world, &owner, &invoices, "40").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_1")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    assert_eq!(row(&report, "invoices", "invoice_1")["outcome"], "created");
+    assert_eq!(row(&report, "opening", OPENING_DAY)["outcome"], "created");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_dry_run_refuses_a_number_that_is_not_free() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    // Twice in one file: the first keeps it.
+    let twice = [
+        one_hundred("invoice_1", "INV/2024/0001", "2024-06-01"),
+        one_hundred("invoice_2", "INV/2024/0001", "2024-06-02"),
+    ];
+    let body = load_of(&world, &owner, &twice, "80").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_1")["outcome"],
+        "would create"
+    );
+    refused(&preview, "invoice_2", "erp_import.number_twice", "number");
+
+    // A refused invoice does not keep its number from the next one.
+    let after_a_refused = [
+        one_hundred("invoice_1", "INV/2024/0001", "2026-11-15"),
+        one_hundred("invoice_2", "INV/2024/0001", "2024-06-02"),
+    ];
+    let body = load_of(&world, &owner, &after_a_refused, "40").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_2")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    assert_eq!(row(&report, "invoices", "invoice_2")["outcome"], "created");
+
+    // In the books already, under another External ID. The one that holds the
+    // number is left.
+    let held = [
+        one_hundred("invoice_2", "INV/2024/0001", "2024-06-02"),
+        one_hundred("invoice_3", "INV/2024/0001", "2024-06-03"),
+    ];
+    let body = load_of(&world, &owner, &held, "80").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_2")["outcome"],
+        "would leave"
+    );
+    refused(&preview, "invoice_3", "invoice.number_taken", "number");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_dry_run_refuses_a_payment_dated_after_today() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let paid = [one_hundred("invoice_1", "INV/2026/0001", "2026-11-01")];
+    let body = load_of(&world, &owner, &paid, "40").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    refused(
+        &preview,
+        "invoice_1",
+        "invoice.paid_in_the_future",
+        "paidOn",
+    );
+
+    // The same day with nothing paid, and today part paid, are both written.
+    let written = [
+        one_hundred("invoice_1", "INV/2026/0001", "2026-11-01").replace(",120,40,", ",120,120,"),
+        one_hundred("invoice_2", "INV/2026/0002", "2026-10-31"),
+    ];
+    let body = load_of(&world, &owner, &written, "160").await?;
+    world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    for id in ["invoice_1", "invoice_2"] {
+        assert_eq!(
+            row(&report, "invoices", id)["outcome"],
+            "created",
+            "{report}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_dry_run_adds_the_lines_up_as_the_write_does() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    // 100 and 20 per cent is 120 when the price leaves the tax out.
+    let left_out = [one_hundred("invoice_1", "INV/2024/0001", "2024-06-01")];
+    // Two lines of 1.05 and 10 per cent: 2.32 rounded line by line, 2.31
+    // rounded once.
+    let by_line = [
+        "invoice_2,INV/2024/0002,partner_acme,2024-06-02,2024-07-02,TRY,2.32,2.32,posted,out_invoice,product_bolt,BOLT,1,1.05,10".to_string(),
+        ",,,,,,,,,,product_bolt,BOLT,1,1.05,10".to_string(),
+    ];
+
+    policy(&owner, true, "line").await?;
+    let body = load_of(&world, &owner, &left_out, "40").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    let code = "invoice.lines_do_not_add_up";
+    refused(&preview, "invoice_1", code, "total");
+    // A total that already is the price is the one this workspace writes.
+    let included = [left_out[0].replace(",120,40,", ",100,40,")];
+    let body = load_of(&world, &owner, &included, "40").await?;
+    world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    assert_eq!(
+        row(&report, "invoices", "invoice_1")["outcome"],
+        "created",
+        "{report}"
+    );
+
+    policy(&owner, false, "total").await?;
+    let body = load_of(&world, &owner, &by_line, "2.32").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    refused(&preview, "invoice_2", code, "total");
+    let once = [by_line[0].replace("2.32", "2.31"), by_line[1].clone()];
+    let body = load_of(&world, &owner, &once, "2.31").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_2")["outcome"],
+        "would create",
+        "{preview}"
+    );
+
+    policy(&owner, false, "line").await?;
+    let body = load_of(&world, &owner, &once, "2.31").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body)
+        .await?;
+    refused(&preview, "invoice_2", code, "total");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_dry_run_refuses_an_invoice_to_a_supplier_the_load_would_create() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let supply = [one_hundred("invoice_1", "INV/2024/0001", "2024-06-01")
+        .replace("partner_acme", "partner_bolt")];
+    let body = load_of(&world, &owner, &supply, "40").await?;
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "partners", "partner_bolt")["outcome"],
+        "would create"
+    );
+    refused(&preview, "invoice_1", "invoice.not_a_customer", "partner");
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    assert_eq!(
+        row(&report, "partners", "partner_bolt")["outcome"],
+        "created"
+    );
+    let invoice = row(&report, "invoices", "invoice_1");
+    assert_eq!(invoice["outcome"], "refused", "{report}");
+    assert_eq!(invoice["code"], "invoice.not_a_customer", "{report}");
+    assert_eq!(invoice["field"], "partner", "{report}");
+    assert_eq!(count(&world.handle, "invoice").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_both_partner_the_load_would_create_stays_accepted() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let partners = "\
+External ID,Name,Tax ID,Email,Phone,Street,City,Customer,Supplier,Related Company/External ID
+partner_both,Both,,,,,,yes,yes,
+";
+    let partners = world
+        .hold(
+            &owner,
+            "partners-both.csv",
+            partners.as_bytes().to_vec(),
+            "text/csv",
+        )
+        .await?;
+    let products = world.attach(&owner, "products.csv").await?;
+    let row_text = one_hundred("invoice_1", "INV/2024/0001", "2024-06-01")
+        .replace("partner_acme", "partner_both");
+    let invoices = format!("{HEADING}\n{row_text}\n");
+    let invoices = world
+        .hold(
+            &owner,
+            "invoices-both.csv",
+            invoices.into_bytes(),
+            "text/csv",
+        )
+        .await?;
+    let body = json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "products", "file": products},
+            {"role": "invoices", "file": invoices},
+        ]
+    });
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_1")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    assert_eq!(
+        row(&report, "partners", "partner_both")["outcome"],
+        "created",
+        "{report}"
+    );
+    assert_eq!(
+        row(&report, "invoices", "invoice_1")["outcome"],
+        "created",
+        "{report}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_existing_partner_keeps_its_stored_kind_when_the_file_changes_it() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let partners = world.attach(&owner, "partners.csv").await?;
+    let products = world.attach(&owner, "products.csv").await?;
+    let first = json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "products", "file": products},
+        ]
+    });
+    world
+        .registry
+        .call(&owner, "erp_import.preview", first.clone())
+        .await?;
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", first)
+        .await?;
+    assert_eq!(
+        row(&report, "partners", "partner_acme")["outcome"],
+        "created"
+    );
+    assert_eq!(
+        row(&report, "partners", "partner_bolt")["outcome"],
+        "created"
+    );
+
+    let changed = std::fs::read_to_string(fixture("partners.csv"))
+        .expect("partners")
+        .replace(
+            "partner_acme,Acme,1234567890,,,,,yes,no,",
+            "partner_acme,Acme,1234567890,,,,,no,yes,",
+        )
+        .replace(
+            "partner_bolt,Bolt,10000000146,,,,,no,yes,",
+            "partner_bolt,Bolt,10000000146,,,,,yes,no,",
+        );
+    let partners = world
+        .hold(
+            &owner,
+            "partners-changed.csv",
+            changed.into_bytes(),
+            "text/csv",
+        )
+        .await?;
+    let invoices = [
+        one_hundred("invoice_1", "INV/2024/0001", "2024-06-01"),
+        one_hundred("invoice_2", "INV/2024/0002", "2024-06-02")
+            .replace("partner_acme", "partner_bolt"),
+    ];
+    let invoices = format!("{HEADING}\n{}\n", invoices.join("\n"));
+    let invoices = world
+        .hold(
+            &owner,
+            "invoices-changed.csv",
+            invoices.into_bytes(),
+            "text/csv",
+        )
+        .await?;
+    let body = json!({
+        "files": [
+            {"role": "partners", "file": partners},
+            {"role": "invoices", "file": invoices},
+        ]
+    });
+    let preview = world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    for id in ["partner_acme", "partner_bolt"] {
+        assert_eq!(
+            row(&preview, "partners", id)["outcome"],
+            "would refuse",
+            "{preview}"
+        );
+        assert_eq!(
+            row(&preview, "partners", id)["code"],
+            "erp_import.disagrees"
+        );
+    }
+    assert_eq!(
+        row(&preview, "invoices", "invoice_1")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let refused_row = row(&preview, "invoices", "invoice_2");
+    assert_eq!(refused_row["outcome"], "would refuse", "{preview}");
+    assert_eq!(refused_row["code"], "invoice.not_a_customer", "{preview}");
+    assert_eq!(refused_row["field"], "partner", "{preview}");
+
+    let report = world
+        .registry
+        .call(&owner, "erp_import.commit", body)
+        .await?;
+    for id in ["partner_acme", "partner_bolt"] {
+        assert_eq!(
+            row(&report, "partners", id)["outcome"],
+            "refused",
+            "{report}"
+        );
+    }
+    assert_eq!(
+        row(&report, "invoices", "invoice_1")["outcome"],
+        "created",
+        "{report}"
+    );
+    let refused_row = row(&report, "invoices", "invoice_2");
+    assert_eq!(refused_row["outcome"], "refused", "{report}");
+    assert_eq!(refused_row["code"], "invoice.not_a_customer", "{report}");
+    assert_eq!(refused_row["field"], "partner", "{report}");
     Ok(())
 }

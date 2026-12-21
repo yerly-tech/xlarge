@@ -61,6 +61,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         }
         None => ctx.today().to_string(),
     };
+    let due_on = day_after(&today, found.row.payment_days)?;
     let (rate, rate_day) = if found.row.currency == found.row.base_currency {
         (None, None)
     } else if let Some(typed) = input.rate {
@@ -162,7 +163,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
              }};
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
-                 profile = $profile, issued_on = $today,
+                 profile = $profile, issued_on = $today, due_on = $due_on,
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  rate_kind = IF ($rate ?? NONE) = NONE THEN NONE ELSE 'tcmb_forex_buying' END,
                  rate_day = $rate_day ?? NONE,
@@ -206,7 +207,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("base_vat", base.map(|(_, vat, _)| vat))
         .bind("base_owed", base.map(|(_, _, owed)| owed))
         .bind("seller_iban", seller_iban)
-        .bind("due_on", found.row.due_on.clone())
+        .bind("due_on", due_on)
         .run()
         .await?;
     let issued = get(handle, &found.row.id).await?;

@@ -12,6 +12,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::clock::LocalDay;
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::page::{Listing, Page};
@@ -116,8 +117,8 @@ pub async fn store(ctx: &Ctx, input: Store) -> Result<Certificate> {
         .bind("key_id", key.id().to_string())
         .run()
         .await?;
-    let expiry = utc_day(parsed.not_after);
-    let due = reminder_day(parsed.not_after)?;
+    let expiry = expiry_day(parsed.not_after, ctx.timezone());
+    let due = reminder_day(parsed.not_after, ctx.timezone())?;
     let summary = crate::i18n::say(
         ctx.language(),
         "certificate.activity.remind",
@@ -200,12 +201,19 @@ fn common_name(subject: &str) -> Option<String> {
     })
 }
 
-fn utc_day(at: DateTime<Utc>) -> String {
-    at.date_naive().format("%Y-%m-%d").to_string()
+/// The day the certificate expires where the workspace is, the way
+/// `Ctx::today` counts days. Not UTC: a certificate ending at 00:30 UTC on
+/// 1 January ends on 31 December in New York.
+fn expiry_day(at: DateTime<Utc>, timezone: &str) -> String {
+    LocalDay::of(at, timezone)
+        .date
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
-fn reminder_day(at: DateTime<Utc>) -> Result<String> {
-    at.date_naive()
+fn reminder_day(at: DateTime<Utc>, timezone: &str) -> Result<String> {
+    LocalDay::of(at, timezone)
+        .date
         .checked_sub_signed(TimeDelta::days(REMIND_DAYS))
         .map(|day| day.format("%Y-%m-%d").to_string())
         .ok_or_else(unreadable)
@@ -609,4 +617,54 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        text.parse().expect("a written instant")
+    }
+
+    #[test]
+    fn expiry_and_reminder_follow_the_workspace_zone() {
+        let not_after = at("2027-01-01T00:30:00Z");
+        assert_eq!(expiry_day(not_after, "America/New_York"), "2026-12-31");
+        assert_eq!(
+            reminder_day(not_after, "America/New_York").unwrap(),
+            "2026-12-01"
+        );
+        assert_eq!(expiry_day(not_after, "UTC"), "2027-01-01");
+        assert_eq!(reminder_day(not_after, "UTC").unwrap(), "2026-12-02");
+    }
+
+    /// East of UTC the local day starts before UTC's: in Berlin the last
+    /// second before midnight and midnight itself, on the night before the
+    /// clocks go forward, land on different days.
+    #[test]
+    fn local_midnight_east_of_utc_moves_both_days() {
+        let before = at("2026-03-28T22:59:59Z");
+        assert_eq!(expiry_day(before, "Europe/Berlin"), "2026-03-28");
+        assert_eq!(reminder_day(before, "Europe/Berlin").unwrap(), "2026-02-26");
+        let midnight = at("2026-03-28T23:00:00Z");
+        assert_eq!(expiry_day(midnight, "Europe/Berlin"), "2026-03-29");
+        assert_eq!(
+            reminder_day(midnight, "Europe/Berlin").unwrap(),
+            "2026-02-27"
+        );
+    }
+
+    /// The reminder counts back calendar days from the local expiry day.
+    /// Counting back 720 hours from the instant first would cross the
+    /// autumn change in New York and land on the wrong day.
+    #[test]
+    fn the_reminder_counts_calendar_days_across_the_autumn_change() {
+        let not_after = at("2026-11-02T04:30:00Z");
+        assert_eq!(expiry_day(not_after, "America/New_York"), "2026-11-01");
+        assert_eq!(
+            reminder_day(not_after, "America/New_York").unwrap(),
+            "2026-10-02"
+        );
+    }
 }

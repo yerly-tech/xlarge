@@ -452,6 +452,9 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/room
       - uses: ./.github/actions/rust
+      - name: check the release keys in the tagged commit
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cargo run -p xlarge-release --bin release-key-check -- --rev "$GITHUB_SHA"
       - name: build it, and keep a record of what went into it
         run: |
           cargo build --release --bin xlarge-server \

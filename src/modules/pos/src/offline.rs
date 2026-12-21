@@ -169,7 +169,7 @@ async fn take_key(ctx: &Ctx, key: &str, till: &str, local: &str) -> Result<Optio
         .bind("key", key.to_string())
         .bind("till", till.to_string())
         .bind("local", local.to_string())
-        .run()
+        .run_block()
         .await
     {
         Ok(mut rows) => Ok(rows.answer()?),

@@ -379,7 +379,12 @@ pub struct BroughtLine {
 /// open amount is the residual, and that payment is not posted.
 #[derive(Debug, Clone)]
 pub struct BroughtInvoice {
-    pub partner: String,
+    /// The customer, by id. None asks [`check_brought`] about one the same load
+    /// would still write; [`bring`] needs it.
+    pub partner: Option<String>,
+    /// The kind a load would give a partner it creates, when `partner` is
+    /// None. Ignored when `partner` is Some: the stored kind is asked instead.
+    pub partner_kind: Option<String>,
     pub number: String,
     pub currency: String,
     pub written_on: String,
@@ -391,8 +396,17 @@ pub struct BroughtInvoice {
     pub lines: Vec<BroughtLine>,
 }
 
-/// Write a brought invoice and answer its id. A line or a total that does not
-/// add up throws the draft away.
+/// Whether [`bring`] would write this invoice, without writing it: the
+/// partner's kind when given, the shape of its number, the number free in
+/// this company, no payment dated after today, and the lines adding up under
+/// the workspace's tax policy. The refusal is the one [`bring`] answers.
+pub async fn check_brought(ctx: &Ctx, brought: &BroughtInvoice) -> Result<()> {
+    crate::invoices::check_brought(ctx, brought).await
+}
+
+/// Write a brought invoice and answer its id. What [`check_brought`] refuses
+/// is refused before anything is written; a line refused later throws the
+/// draft away.
 pub async fn bring(ctx: &Ctx, brought: BroughtInvoice) -> Result<String> {
     crate::invoices::bring(ctx, brought).await
 }

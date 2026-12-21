@@ -535,7 +535,7 @@ async fn a_component_short_sends_nothing_and_the_order_stays_a_draft() -> Result
 
 /// A lot-tracked component, received in the named batches, on a bill that
 /// takes two of it for one kit. Batches are decided before the first move.
-async fn tracked(shop: &Shop, sku: &str, lots: &[(&str, &str)]) -> Result<String> {
+async fn tracked(shop: &Shop, sku: &str, lots: &[(&str, &str, Option<&str>)]) -> Result<String> {
     xlarge_module_products::actions::create(
         &shop.handle,
         serde_json::from_value(
@@ -552,7 +552,7 @@ async fn tracked(shop: &Shop, sku: &str, lots: &[(&str, &str)]) -> Result<String
         },
     )
     .await?;
-    for (code, qty) in lots {
+    for (code, qty, expiry) in lots {
         xlarge_module_stock::published::receive(
             &shop.handle,
             &shop.owner.principal().user,
@@ -560,7 +560,7 @@ async fn tracked(shop: &Shop, sku: &str, lots: &[(&str, &str)]) -> Result<String
                 sku: sku.into(),
                 lot: Some((*code).into()),
                 produced_on: None,
-                expires_on: None,
+                expires_on: expiry.map(str::to_string),
                 to: "STOCK".into(),
                 qty: d(qty),
                 unit: None,
@@ -605,6 +605,49 @@ async fn asked_for(handle: &Handle, sku: &str) -> Result<Vec<Decimal>> {
         .map_err(xlarge_platform::error::AppError::from)
 }
 
+#[tokio::test]
+async fn a_send_skips_a_batch_on_its_removal_day() -> Result<()> {
+    let shop = shop().await?;
+    let painter = orders::register(
+        &shop.owner,
+        NewSubcontractor {
+            partner: shop.painter.clone(),
+            specialty: None,
+            note: None,
+        },
+    )
+    .await?;
+    let bill = tracked(
+        &shop,
+        "B",
+        &[("EARLY", "20", Some("2026-10-21")), ("OPEN", "20", None)],
+    )
+    .await?;
+    let product = xlarge_module_products::published::by_sku(&shop.handle, "B")
+        .await?
+        .expect("B");
+    xlarge_module_stock::levels::set_item(
+        &shop.handle,
+        serde_json::from_value(json!({ "id": product.id, "removalDays": 7 })).expect("a setting"),
+    )
+    .await?;
+    let order = orders::create(
+        &shop.owner,
+        NewOrder {
+            subcontractor: painter.id,
+            bill,
+            qty: d("10"),
+            fee: d("5.00"),
+            shelf: None,
+            note: None,
+        },
+    )
+    .await?;
+    let sent = orders::send(&shop.owner, at(&order)).await?;
+    assert_eq!(sent.components[0].lot.as_deref(), Some("OPEN"));
+    Ok(())
+}
+
 /// Stock split across batches, and short of the component, still raises a
 /// resupply. Two batches that together cover it, and neither alone does,
 /// stay `one_batch_short`.
@@ -620,7 +663,7 @@ async fn a_short_shelf_split_across_batches_still_raises_a_resupply() -> Result<
         },
     )
     .await?;
-    let short_bill = tracked(&shop, "B", &[("L1", "10"), ("L2", "5")]).await?;
+    let short_bill = tracked(&shop, "B", &[("L1", "10", None), ("L2", "5", None)]).await?;
     let short = orders::create(
         &shop.owner,
         NewOrder {
@@ -644,7 +687,7 @@ async fn a_short_shelf_split_across_batches_still_raises_a_resupply() -> Result<
     );
     assert_eq!(asked_for(&shop.handle, "B").await?, vec![d("5")]);
 
-    let covered_bill = tracked(&shop, "C", &[("C1", "12"), ("C2", "12")]).await?;
+    let covered_bill = tracked(&shop, "C", &[("C1", "12", None), ("C2", "12", None)]).await?;
     let covered = orders::create(
         &shop.owner,
         NewOrder {

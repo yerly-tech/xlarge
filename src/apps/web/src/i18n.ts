@@ -6,6 +6,7 @@
 // and merged here.
 
 import { createSignal } from "solid-js";
+import { registered } from "./languages";
 import { toServer } from "./door";
 
 export type Dictionary = Record<string, string>;
@@ -14,26 +15,22 @@ const KEY = "xlarge.language";
 /** The other side of the pair, kept next to the choice (spec 152). */
 const OTHER = "xlarge.language.other";
 
-/** The languages this client reads in, as `i18n::LANGUAGES` lists them. */
-export const READ = ["tr", "en", "de"];
-
-/** A short code, or nothing. What is stored is a language code, never a tag
- *  and never a sentence. */
-function code(value: string | null): string | null {
-  if (!value) return null;
-  const base = value.toLowerCase();
-  return /^[a-z]{2,8}$/.test(base) ? base : null;
-}
-
 /** What the device is set to. `navigator.languages`, then `navigator.language`,
- *  and the first base tag in `READ`. English when this product does not speak
- *  the device (spec 152). A phone set to English opens in English, as a
- *  product's own front page does (Yerly, 2026-10-10). */
+ *  and the first tag the registry has: the full tag first (`de-CH`), then
+ *  shorter ones (`de`) before the next device language. English when this
+ *  product does not speak the device (spec 152). A phone set to English opens
+ *  in English, as a product's own front page does (Yerly, 2026-10-10). */
 function device(): string {
   const asked = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language];
   for (const tag of asked) {
-    const base = String(tag ?? "").toLowerCase().split("-")[0] ?? "";
-    if (READ.includes(base)) return base;
+    let candidate = tag;
+    while (candidate) {
+      const match = registered(candidate);
+      if (match) return match.tag;
+      const dash = candidate.lastIndexOf("-");
+      if (dash < 0) break;
+      candidate = candidate.slice(0, dash);
+    }
   }
   return "en";
 }
@@ -50,8 +47,8 @@ function readPair(): { current: string; other: string } {
   let current: string | null = null;
   let other: string | null = null;
   try {
-    current = code(window.localStorage.getItem(KEY));
-    other = code(window.localStorage.getItem(OTHER));
+    current = registered(window.localStorage.getItem(KEY))?.tag ?? null;
+    other = registered(window.localStorage.getItem(OTHER))?.tag ?? null;
   } catch {
     // No storage: the device decides, and a reload asks the device again.
   }
@@ -87,7 +84,7 @@ function remember(current: string, beside: string): void {
  *  The dictionary is fetched again by whoever calls this: the words and the
  *  formatting have to change together. */
 function setLanguage(next: string): void {
-  const chosen = code(next);
+  const chosen = registered(next)?.tag;
   if (!chosen || chosen === language()) return;
   remember(chosen, language());
 }

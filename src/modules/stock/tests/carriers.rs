@@ -281,7 +281,7 @@ async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number(
     .await
     .expect_err("the order is confirmed");
     assert_eq!(late.code, "stock.shipping_on_draft");
-    delivery::reserve_order(&world.handle, &order).await?;
+    delivery::reserve_order(&world.handle, &order, &world.ctx.today().to_string()).await?;
     let early = delivery::ship_order(&world.ctx, &order)
         .await
         .expect_err("weight and parcels");

@@ -21,5 +21,8 @@ Başka bir ERP'den içe aktarma, sahibinin başka bir sistemden aldığı dışa
 - Değişen bir dosya ya da başka bir açılış günü, yüklenmeden önce yeni bir deneme ister.
 - Bir deneme, yapıldığı şirkette yüklenir. Başka bir şirkete geçtiyseniz dosyaları orada yeniden deneyin.
 - Bir iade faturası reddedilir ve listelenir. Bir satıcı faturası atlanır. Satın alma faturası olarak yüklenmez.
+- Cari, müşteri ya da hem müşteri hem satıcı olmalıdır. Deneme, bu aktarımın oluşturacağı carileri de denetler.
+- Fatura kendi numarasını korur. Numara en çok 40 karakterden oluşur. A–Z arası büyük harfler, rakam, nokta, tire ve eğik çizgi kullanılabilir. İlk karakter harf ya da rakam olmalıdır. Deneme, şirkette ya da dosyada daha önce kullanılan numaraları reddeder.
+- Deneme, tarihi bugünden sonra olan kısmen ödenmiş faturaları reddeder. Çalışma alanının vergi ve yuvarlama ayarlarına göre satırların toplamı fatura tutarıyla uyuşmuyorsa faturayı da reddeder.
 - Üç hane ve noktalardan oluşmayan bir hesap kodu reddedilir. Yeniden yazılmaz.
 - Hesap tablosunda kod, vergi numarası, barkod ve telefon sütunlarını metin olarak tutun. Hesap tablosunun sayı olarak sakladığı bir değer baştaki sıfırlarını çoktan kaybetmiştir.

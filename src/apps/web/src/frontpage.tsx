@@ -55,9 +55,6 @@ export type FrontOffer = {
   apps: FrontApp[];
 };
 
-/** The languages the product speaks; the server's `i18n::LANGUAGES`. */
-const LANGUAGES = ["tr", "en", "de"] as const;
-
 /** What an account of one's own adds to the demo's hour (the company's decision):
  *  only what an account gives today, and nothing "coming". */
 const MEMBER: { icon: string; key: string }[] = [
@@ -153,7 +150,7 @@ export function FrontPage(props: { door: Door; onLanguage: (chosen: string) => v
         <span class="hidden items-center gap-1.5 rounded-full border border-xl-blue/20 bg-xl-blue-tint px-3 py-1 text-xs font-medium text-xl-blue lg:inline-flex">
           <Icon name="star" class="size-3.5" /> {t("demo.page.badge")}
         </span>
-        <Corner languages={LANGUAGES} onLanguage={props.onLanguage} />
+        <Corner onLanguage={props.onLanguage} />
       </header>
       <nav aria-label={t("site.nav.label")} class="border-b border-xl-stroke bg-xl-card px-4 py-2 md:px-8">
         <ul class="flex flex-wrap gap-x-4 gap-y-1 text-sm">

@@ -191,6 +191,45 @@ fn adjustment_json(input: &NewAdjustment) -> serde_json::Value {
     })
 }
 
+/// One raw journal row with balanced lines, so only the link rule under test
+/// can refuse it. `links` is the rest of the SET clause; it may name `$base`.
+async fn raw_entry(world: &World, id: &str, source: &str, links: &str, base: &str) -> Result<()> {
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+    let bank = ledger::by_code(&world.handle, "102")
+        .await?
+        .expect("bank")
+        .id;
+    let sql = format!(
+        "CREATE type::record('journal_entry', $id) SET ledger = 'VUK',
+             number = $number, day = '2026-09-12', period = '2026-09',
+             description = 'Raw write', source = $source, journal = 'general',
+             posting = $posting, {links}
+             lines = [
+                 {{ account: type::record('account', $cash), debit: 0dec, credit: 5.01dec }},
+                 {{ account: type::record('account', $bank), debit: 5.01dec, credit: 0dec }}
+             ], created_by = $by;"
+    );
+    world
+        .handle
+        .conn()
+        .query(sql)
+        .bind(("id", id.to_owned()))
+        .bind(("number", format!("YEV-2026-{id}")))
+        .bind(("source", source.to_owned()))
+        .bind(("base", base.to_owned()))
+        // A manual entry carries no posting key (schema: "A manual entry has none").
+        .bind(("posting", (source != "manual").then(|| format!("raw:{id}"))))
+        .bind(("cash", cash))
+        .bind(("bank", bank))
+        .bind(("by", world.accountant.principal().user.clone()))
+        .await?
+        .check()?;
+    Ok(())
+}
+
 fn registry() -> Result<Registry> {
     let mut registry = Registry::new();
     registry.add(xlarge_module_accounting::actions::definitions())?;
@@ -555,5 +594,45 @@ async fn migration_labels_an_old_lock_exception_vuk_without_opening_a_second_gra
     assert_eq!(duplicate.code, "accounting.exception_already_granted");
     xlarge_module_accounting::migrate(&world.handle).await?;
     assert_eq!(ledger::exceptions(&world.handle).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_raw_reversal_or_adjustment_without_its_links_is_refused() -> Result<()> {
+    let world = ready().await?;
+    let base = base(&world).await?;
+    let before = stored(&world.handle).await?;
+    let base_link = "adjusts = type::record('journal_entry', $base),";
+
+    let err = raw_entry(&world, "no_reverses", "reversal", "reason = 'Undo',", &base)
+        .await
+        .expect_err("a reversal must name the entry it reverses");
+    assert_eq!(err.code, "accounting.reversal_names_its_entry");
+
+    let err = raw_entry(
+        &world,
+        "no_adjusts",
+        "adjustment",
+        "reason = 'Fix the view',",
+        &base,
+    )
+    .await
+    .expect_err("an adjustment must name its base");
+    assert_eq!(err.code, "accounting.adjustment_needs_base_and_reason");
+
+    let err = raw_entry(&world, "no_reason", "adjustment", base_link, &base)
+        .await
+        .expect_err("an adjustment must give its reason");
+    assert_eq!(err.code, "accounting.adjustment_needs_base_and_reason");
+
+    // A manual entry never reaches the event's third rule: the `adjusts`
+    // field's own assertion refuses it first, and holds that rule.
+    let err = raw_entry(&world, "manual_adjusts", "manual", base_link, &base)
+        .await
+        .expect_err("only an adjustment may name a base to adjust");
+    assert_eq!(err.code, "db.invalid_value");
+    assert_eq!(err.field.as_deref(), Some("adjusts"));
+
+    assert_eq!(stored(&world.handle).await?, before);
     Ok(())
 }

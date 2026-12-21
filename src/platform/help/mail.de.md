@@ -22,5 +22,6 @@ Jede E-Mail, die der Arbeitsbereich an jemanden außerhalb sendet, steht hier, d
 - Eine Adresse wird 90 Tage nach dem Versand aus dieser Liste gelöscht; wird die Person gelöscht, für die sie bestimmt ist, verschwinden Adresse und Text sofort.
 - Anmeldecodes und Einladungen stehen nicht hier: Sie gehen sofort.
 - Eine E-Mail an einen Alias, dessen App ausgeschaltet oder nur zum Lesen ist, wird nicht abgelegt: Sie wartet im Postfach und wird abgelegt, sobald die App wieder offen ist.
+- Ändert sich das Ziel eines Alias, während eine E-Mail wartet, kann der Inhaber sie für das nächste Einlesen freigeben. Hat die E-Mail bereits einen Datensatz angelegt, kommen ihre Anhänge zu diesem Datensatz. Solange die E-Mail wartet, kann der Inhaber auch nach der Freigabe auf die weitere Verarbeitung verzichten.
 - Jede E-Mail gehört zu einer Firma: zur Firma des Datensatzes, um den es geht, sonst zur Firma, in der der Absender gerade arbeitete. Ein Manager einiger Firmen sieht, korrigiert und sendet nur die E-Mails dieser Firmen; der Inhaber sieht die aller Firmen.
 - Jede Firma des Arbeitsbereichs hat ihre eigene Antwortadresse. Ein Manager setzt sie nur für eine Firma, der er angehört, nie für eine andere; jede E-Mail geht mit der Adresse der Firma, zu der sie gehört.

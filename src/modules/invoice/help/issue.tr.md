@@ -17,6 +17,7 @@ Fatura, müşteriye neyi faturaladığınızı söyler. Elle ya da onaylanmış 
 6. Kesilen faturayı **PDF olarak indir** ya da **UBL-TR dosyasını indir** ile alın.
 
 ## Bilmeniz gerekenler
+- **Vergi etiketini yeniden yaz** ile seçtiğiniz gün ve sonrasında kesilen faturaların beyan etiketini değiştirebilirsiniz ve değişen satırlar kaydedilir.
 - Faturanın türü kendiliğinden seçilir: e-Fatura kullanıcısı olarak işaretli müşteriye **e-Fatura** (temel, ticari ya da kamu, caride ayarlanır), yurt dışındaki müşteriye **İhracat**, diğerlerine **e-Arşiv**. Bunu carinin ekranında **e-Fatura kullanıcısı**, **e-Fatura senaryosu** ve **Ülke** değerleriyle ayarlarsınız. **İhraç kayıtlı** işaretli taslak tipi IHRACKAYITLI olur.
 - Bir satırda **Miktar** çarpı **Birim fiyat**, indirimden önce, 1.000.000.000.000.000 (1 katrilyon) sayısının altında kalmalıdır. Daha büyük satır eklenmez: miktarı ya da fiyatı düşürün veya satırı birkaç satıra bölün.
 - İhracat faturasında KDV olmaz. İhracat mali konumu sıfır oranını yazar ve 301 istisna kodunu doldurur; bir cari ya da bir ülke başka bir konum adlandırabilir.

@@ -293,6 +293,20 @@ pub async fn grant_in(
     Ok(row)
 }
 
+/// A restored preset needs a row even for a module that was never granted here.
+pub async fn restore_disabled(db: &Db, tenant: &str, module: &str) -> Result<()> {
+    db.platform().await?
+        .conn()
+        .query("UPSERT type::record('entitlement', $id) SET tenant = $tenant, module = $module, enabled = false")
+        .bind(("id", key(tenant, module)))
+        .bind(("tenant", tenant.to_string()))
+        .bind(("module", module.to_string()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 /// Switch a module off for a tenant. The row stays, holding the note and the
 /// date, because "this was taken away on that day" is a question with an answer.
 pub async fn revoke(db: &Db, tenant: &str, module: &str) -> Result<()> {

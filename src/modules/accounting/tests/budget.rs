@@ -587,6 +587,26 @@ async fn the_list_searches_by_the_budget_s_name() -> Result<()> {
 }
 
 #[tokio::test]
+async fn the_list_reads_in_the_order_of_the_budget_names() -> Result<()> {
+    let world = ready().await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    // Written out of order, so neither the write order nor the ids line up
+    // with the names by chance.
+    for name in ["D", "C", "B"] {
+        let made = a_budget(&world, name, "warn").await?;
+        a_line(&world, &made.id, &office, "100").await?;
+    }
+
+    let names: Vec<String> = lines(&world)
+        .await?
+        .into_iter()
+        .map(|line| line.budget_name)
+        .collect();
+    assert_eq!(names, ["B", "C", "D"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_archived_budget_stops_watching_until_it_is_back() -> Result<()> {
     let world = ready().await?;
     let office = an_account(&world, "770.01", "expense").await?;

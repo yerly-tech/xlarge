@@ -74,6 +74,58 @@ fn every_module_in_this_build_ships_help() {
     }
 }
 
+/// Every help page on disk reaches the bot: each `.md` file in the
+/// platform's, the server's and each built module's `help/` folder is one
+/// of the articles this build compiles in. A page written but left out of
+/// its crate's `HELP` is found by nobody, so it fails here instead.
+#[test]
+fn every_help_page_on_disk_is_compiled_in() {
+    let library = super::help();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut folders = vec![root.join("help"), root.join("../../platform/help")];
+    let built: Vec<String> = super::manifests()
+        .expect("the manifests")
+        .into_iter()
+        .map(|manifest| manifest.key)
+        .collect();
+    let modules = root.join("../../modules");
+    for entry in std::fs::read_dir(&modules).expect("the modules folder") {
+        let folder = entry.expect("a module folder").path();
+        let Ok(text) = std::fs::read_to_string(folder.join("module.toml")) else {
+            continue;
+        };
+        let manifest: toml::Value = toml::from_str(&text).expect("a module.toml reads");
+        let key = manifest.get("key").and_then(|key| key.as_str());
+        if key.is_some_and(|key| built.iter().any(|b| b == key)) {
+            folders.push(folder.join("help"));
+        }
+    }
+    let mut checked = 0;
+    let mut missing = Vec::new();
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.expect("a help page").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                continue;
+            }
+            let page = std::fs::read_to_string(&path).expect("a help page reads");
+            checked += 1;
+            if !library.contains(&page.as_str()) {
+                missing.push(path.display().to_string());
+            }
+        }
+    }
+    assert!(checked > 0, "no help page was found on disk");
+    missing.sort();
+    assert!(
+        missing.is_empty(),
+        "help pages on disk that no HELP compiles in: {missing:#?}"
+    );
+}
+
 /// The questions search by meaning is measured on (spec 036, task 9),
 /// frozen before any article had example questions.
 fn meaning_pairs() -> Vec<(String, String)> {

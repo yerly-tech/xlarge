@@ -1870,7 +1870,12 @@ async fn a_person_in_one_company_does_not_count_or_ship_the_other() -> Result<()
         .expect("three on the shelf is under the minimum");
     assert_eq!(wall.on_hand, d("3"));
 
-    let held = delivery::reserve_order(only_the.handle(), &order.row.id).await?;
+    let held = delivery::reserve_order(
+        only_the.handle(),
+        &order.row.id,
+        &only_the.today().to_string(),
+    )
+    .await?;
     assert_eq!(held.lines[0].reserved, d("3"));
     assert_eq!(
         published::first_shelf(only_the.handle()).await?,

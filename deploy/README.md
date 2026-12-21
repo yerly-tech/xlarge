@@ -160,6 +160,7 @@ The environment the server reads:
 | `XLARGE_WEB` | the built web client's folder, served at every address the API does not answer |
 | `XLARGE_BUCKET` | a bucket instead of a folder; then `XLARGE_BUCKET_REGION` and, for anything that is not Amazon, `XLARGE_BUCKET_ENDPOINT` |
 | `XLARGE_PORT` | the port to serve on, 3001 |
+| `XLARGE_SHUTDOWN_SECONDS` | how long a server asked to stop (SIGTERM, as `docker stop` sends, or Ctrl-C) gives the requests it is answering, 20 when unset. It takes no new connection, ends open event streams at once so browsers connect again, starts no new background pass and lets the one running finish, then exits with 0; what is still running at the bound is cut off. A second signal exits at once. Keep the container's stop timeout above it: the Compose file gives 60 seconds |
 | `XLARGE_CLIENT_ADDRESS_HEADER` | only behind a proxy: the header it writes the caller's address into, such as `X-Forwarded-For` |
 | `XLARGE_TRUSTED_PROXY` | with the header, always: the proxy's address or the name its network gives it; the header is read only on a connection from it |
 | `XLARGE_CLIENT_PORT_HEADER` | only with the address header: the header the same proxy writes the caller's source port into, such as `X-Client-Port`, read under the same rule; a product that keeps a traffic record is told it with every act |

@@ -127,11 +127,14 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .collect();
     // Asked before anything is written, where the shelf shows batches of it,
     // so a person who forgot one is told without the order moving.
+    let day = today(ctx);
     for part in &using {
-        if part.lot.is_none()
-            && !xlarge_module_stock::published::batches_on(handle, &part.sku, &order.shelf)
-                .await?
-                .is_empty()
+        if let Some(lot) = &part.lot {
+            xlarge_module_stock::published::check_batch_removal(handle, &part.sku, lot, &day)
+                .await?;
+        } else if !xlarge_module_stock::published::batches_on(handle, &part.sku, &order.shelf, &day)
+            .await?
+            .is_empty()
         {
             return Err(AppError::new("manufacturing.pick_a_batch")
                 .with("sku", &part.sku)
@@ -142,7 +145,6 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     let expires_on = a_day(input.expires_on, "expiresOn")?;
     let conversion = operations_cost(&order.copied_steps);
     let produced = order.qty - scrap;
-    let day = today(ctx);
 
     // Out of progress at the version read: one of two completions goes on.
     handle
@@ -309,5 +311,5 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("books_amount", conversion.to_string())
         .run()
         .await?;
-    self::order(handle, &input.id).await
+    self::order(ctx, &input.id).await
 }

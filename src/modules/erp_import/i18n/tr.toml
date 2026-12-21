@@ -39,7 +39,7 @@
 "erp_import.missing_partner" = "Bu cari bu yüklemede yok."
 "erp_import.missing_product" = "Bu ürün bu yüklemede yok."
 "erp_import.negative" = "Eksi bir tutar reddedilir."
-"erp_import.total_disagrees" = "Satırlar fatura toplamını vermiyor."
+"erp_import.number_twice" = "Bu dosyadaki başka bir fatura bu numarayı zaten taşıyor."
 "erp_import.unknown_tax" = "Bu satış oranı burada yok."
 "erp_import.residual_above_total" = "Açık tutar fatura toplamından büyük."
 "erp_import.line_without_invoice" = "Bu satır bir fatura adlandırmaz."

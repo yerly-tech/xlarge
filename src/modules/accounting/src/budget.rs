@@ -153,6 +153,11 @@ struct StoredLine {
     id: String,
     budget: String,
     budget_name: String,
+    /// The folded name the list orders by: SurrealDB sorts only by what the
+    /// projection holds, so a path such as `budget.name_key` left out of it
+    /// would leave the rows in the order they happen to be read.
+    #[allow(dead_code)]
+    budget_key: String,
     budget_action: String,
     first_day: String,
     last_day: String,
@@ -228,8 +233,9 @@ fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
 
 /// Every budget line with its actuals against the amount, the budgets
 /// screen's rows. Budgets are a handful a workspace keeps by hand, so the
-/// list is read whole and paged in memory. The search box asks by the
-/// budget's name, the way every list answers what was typed into it.
+/// list is read whole and paged in memory, by budget name, then account code
+/// and cost centre. The search box asks by the budget's name, the way every
+/// list answers what was typed into it.
 pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>> {
     let handle = ctx.handle();
     let search = if page.searched().is_some() {
@@ -246,9 +252,10 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
                     account.code AS account_code, account.kind AS account_kind,
                     IF analytic = NONE THEN NONE ELSE record::id(analytic) END AS analytic,
                     analytic.code AS analytic_code,
-                    amount, version             FROM budget_line
+                    budget.name_key AS budget_key, amount, version
+             FROM budget_line
              WHERE ($all OR budget.archived = false){search}
-             ORDER BY budget.name_key, account_code, analytic_code"
+             ORDER BY budget_key, account_code, analytic_code"
         ))
         .bind(("all", tidy(filter.show).as_deref() == Some("all")))
         .bind(("query", page.searched().map(str::to_string)))

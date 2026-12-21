@@ -36,6 +36,8 @@ fn grew(by: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
+// unsafe_code: a counting allocator implements GlobalAlloc, an unsafe trait.
+#[allow(unsafe_code)]
 // SAFETY: every call forwards to the system allocator. `alloc` counts a
 // non-null block of `layout.size()`. `dealloc` and `realloc` run only with
 // a pointer and layout that `alloc` or `realloc` returned.
