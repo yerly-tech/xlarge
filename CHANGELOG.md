@@ -135,6 +135,7 @@ it is published.
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
 - Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
+- Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
 ### Removed
 
 - The hosted service's stacks (`deploy/app`, `deploy/demo`, `deploy/hosted`,
