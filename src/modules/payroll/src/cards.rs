@@ -172,7 +172,7 @@ pub async fn in_force(handle: &Handle, last_day: &str) -> Result<Vec<CardRow>> {
         .conn()
         .query(
             "SELECT <string> employee AS employee,
-                    array::max(array::group(from_on)) AS from_on
+                    array::max(from_on) AS from_on
              FROM payroll_card
              WHERE from_on <= $last
              GROUP BY employee",

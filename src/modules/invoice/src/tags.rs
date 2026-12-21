@@ -1,8 +1,8 @@
 //! A dated rewrite of a declaration tag already stored on issued lines
 //! (spec 196). The person names the first day, the tag those lines carry,
 //! and the tag that replaces it. The log is written in the same transaction
-//! as the lines, and an issued line accepts the change only when that log
-//! names this pair and starts on or before the invoice's day.
+//! as the lines. Creating the log moves each listed line once and clears
+//! the reservation before the transaction can commit.
 //!
 //! xlarge has no tax lock date. A closed month already refuses a journal
 //! entry, and this rewrite does not post one, so there is no lock warning.
@@ -24,7 +24,14 @@ pub struct NewRewrite {
     pub new_tag: String,
 }
 
-/// The log row: how many issued lines moved, and the pair that moved them.
+/// Each line stays paired with the invoice it belonged to at rewrite time.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct MovedLine {
+    pub line: String,
+    pub invoice: String,
+}
+
+/// The tag pair, count and affected lines of a rewrite.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct TagRewrite {
@@ -33,6 +40,7 @@ pub struct TagRewrite {
     pub old_tag: String,
     pub new_tag: String,
     pub lines: i64,
+    pub moved: Vec<MovedLine>,
 }
 
 fn day(text: &str) -> bool {
@@ -77,51 +85,42 @@ pub async fn rewrite(ctx: &Ctx, input: NewRewrite) -> Result<TagRewrite> {
     }
     let company = company::write_company(ctx.handle(), None)?;
     let (open, companies) = company::bound(ctx.handle());
-    let id = ids::new_id();
-    ctx.handle()
+    let mut committed = ctx
+        .handle()
         .guarded(
             "LET $due = (
-                 SELECT VALUE record::id(id) FROM invoice_line
+                 SELECT record::id(id) AS line, record::id(invoice) AS invoice
+                 FROM invoice_line
                  WHERE declaration_tag = $old
                    AND invoice.state = 'issued'
+                   AND (invoice.company ?? company:the) = type::record('company', $company)
                    AND (invoice.issued_on ?? '') >= $from
                    AND ($xl_open = true
                         OR record::id(invoice.company ?? type::record('company', 'the'))
                            IN $xl_companies)
              );
+             CREATE type::record('tax_tag_pending', $id);
              CREATE type::record('tax_tag_rewrite', $id) SET
                  from_on = $from,
                  old_tag = $old,
                  new_tag = $new,
                  lines = array::len($due),
+                 moved = $due,
                  company = type::record('company', $company),
                  created_by = type::record('app_user', $by);
-             FOR $line IN $due {
-                 UPDATE type::record('invoice_line', $line) SET declaration_tag = $new;
-             };",
+             RETURN (SELECT record::id(id) AS id, from_on, old_tag, new_tag, lines, moved
+                     FROM ONLY type::record('tax_tag_rewrite', $id));",
         )
         .bind("from", from_on.to_string())
         .bind("old", old_tag.to_string())
         .bind("new", new_tag.to_string())
-        .bind("id", id.clone())
+        .bind("id", ids::new_id())
         .bind("company", company)
         .bind("by", ctx.principal().user.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .run()
         .await?;
-    let mut response = ctx
-        .handle()
-        .conn()
-        .query(
-            "SELECT record::id(id) AS id, from_on, old_tag, new_tag, lines
-             FROM type::record('tax_tag_rewrite', $id)",
-        )
-        .bind(("id", id))
-        .await
-        .map_err(AppError::from)?;
-    let rows: Vec<TagRewrite> = response.take(0).map_err(AppError::from)?;
-    rows.into_iter()
-        .next()
-        .ok_or_else(|| AppError::internal("db.unexpected"))
+    let row: Option<TagRewrite> = committed.answer()?;
+    row.ok_or_else(|| AppError::internal("db.unexpected"))
 }

@@ -74,16 +74,22 @@ mod a_password_from_a_file {
 /// What is logged: `RUST_LOG` when it is set, `info` otherwise — and never
 /// the targets where a library writes what was sent to a model or what came
 /// back (spec 033, `agents::NEVER_LOGGED`), whatever `RUST_LOG` says.
-pub(crate) fn log_filter(asked: Option<&str>) -> tracing_subscriber::EnvFilter {
-    let mut filter = asked
+pub(crate) fn log_filter(
+    asked: Option<&str>,
+) -> impl tracing_subscriber::Layer<tracing_subscriber::Registry> {
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::filter::{LevelFilter, Targets};
+
+    let env = asked
         .and_then(|asked| tracing_subscriber::EnvFilter::try_new(asked).ok())
         .unwrap_or_else(|| "info".into());
+    // An EnvFilter directive for a child target would override a parent's
+    // `off`. Keep the exclusions independent of every operator directive.
+    let mut allowed = Targets::new().with_default(LevelFilter::TRACE);
     for target in xlarge_platform::agents::NEVER_LOGGED {
-        if let Ok(off) = format!("{target}=off").parse() {
-            filter = filter.add_directive(off);
-        }
+        allowed = allowed.with_target(target, LevelFilter::OFF);
     }
-    filter
+    env.and_then(allowed)
 }
 
 /// Whether the server on this machine answers `/health` with `ok`: a plain

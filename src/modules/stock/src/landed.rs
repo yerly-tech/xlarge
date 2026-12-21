@@ -180,7 +180,7 @@ pub async fn add(handle: &Handle, by: &str, today: &str, input: NewLanded) -> Re
                            WHERE move = $m LIMIT 1)[0] }} AS move_value,
                         {{ LET $p = $this.product;
                           (SELECT VALUE weight_kg FROM stock_item
-                           WHERE product = $p LIMIT 1)[0] }} AS weight_kg
+                           WHERE product = $p ORDER BY id LIMIT 1)[0] }} AS weight_kg
                  FROM type::record('stock_move', $move) WHERE {READ_IN};",
             ))
             .bind(("move", move_id.clone()))

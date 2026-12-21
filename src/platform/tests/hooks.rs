@@ -692,8 +692,8 @@ fn a_read_has_thirty_seconds_unless_a_test_says_otherwise() {
 /// SurrealDB has no server-side timeout (issue #7192): without this, one
 /// expensive question holds a thread for as long as it likes, on a server
 /// every workspace shares. Two thousand rows, each asking about all two
-/// thousand, take about two and a half seconds on 3.2.4, and longer on a busy
-/// machine: never less than the fifth of one it is given.
+/// thousand. Use a difference so 4.1 cannot turn the equality into a join
+/// and finish before the deadline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_statement_that_runs_too_long_is_cut_off_and_says_so() -> Result<()> {
     let db = Db::in_memory().await?;
@@ -708,7 +708,7 @@ async fn a_statement_that_runs_too_long_is_cut_off_and_says_so() -> Result<()> {
         .conn()
         .query(
             "SELECT count() FROM slow WHERE
-                 (SELECT VALUE count() FROM slow WHERE v = $parent.v GROUP ALL) != []
+                 (SELECT VALUE count() FROM slow WHERE math::abs(v - $parent.v) < 1 GROUP ALL) != []
              GROUP ALL TIMEOUT 200ms",
         )
         .await

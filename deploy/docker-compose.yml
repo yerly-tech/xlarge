@@ -14,10 +14,7 @@ name: xlarge
 
 services:
   database:
-    # The published tags carry a `v`; `surrealdb/surrealdb:3.3.5` does not exist
-    # and the first command in the guide fails on it. The digest is the image
-    # Docker Hub published for v3.3.5.
-    image: surrealdb/surrealdb:v3.3.5@sha256:3db515b88e79737aa828c05fbf1515748004ba57495ff89a013851cc3f1ad4b9
+    image: surrealdb/surrealdb:v4.1.2@sha256:434464f9ec632a1ee250638f5b32e191b83f2636801918092aeaf33e5bc09e42
     # Imported every time the database starts, so it is idempotent: it
     # defines (or overwrites) the namespace user the server uses, from a file
     # the operator controls. This is the root user's only long-term job.
@@ -30,7 +27,12 @@ services:
       - 0.0.0.0:8000
       - --import-file
       - /run/secrets/namespace.surql
-      - surrealkv:///home/nonroot/xlarge.db
+      # SurrealDB 4's own store. SurrealDB 3.3.5 kept `xlarge.db` in the same
+      # volume; 4.1 refuses that store, and this file never points 4.1 at it.
+      # An existing 3.x install moves by export and import, and its old store
+      # stays as it was for the rollback (deploy/README.md, "Upgrading from
+      # SurrealDB 3.3.5").
+      - surrealkv:///home/nonroot/xlarge-v4.db
     # The first root user, from the environment rather than the command line:
     # a command line is in the machine process list for every user to read.
     # Read only when the volume is empty, and inert after that (SurrealDB
@@ -49,7 +51,7 @@ services:
       # so a fresh volume is writable by that user.
       - database:/home
     restart: unless-stopped
-    # Time to close before the SIGKILL that can lose a commit in surrealkv 0.21 (its issue 428; rule 16).
+    # Let SurrealKV finish closing before Docker sends SIGKILL.
     stop_grace_period: 60s
     healthcheck:
       test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://localhost:8000"]

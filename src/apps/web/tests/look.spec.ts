@@ -1,3 +1,4 @@
+import { compactControl, compactRow, control, family, listRow, pixels, shared, units, web } from "./safir";
 import { expect, test, type Page } from "@playwright/test";
 import { chooseTheme, labels, openEntry, revealEntry, signIn, unique } from "./session";
 
@@ -5,6 +6,10 @@ import { chooseTheme, labels, openEntry, revealEntry, signIn, unique } from "./s
 // picture: what the page asks for, the switch that turns it dark, a menu that
 // folds and keeps favourites, where a person is, a dialog that goes away, and
 // the workspace's own logo. The pictures themselves are `just screenshots`.
+
+test("the checked-in Safir styles match the design tokens", async () => {
+  await import(new URL("../safir.mjs", import.meta.url).href);
+});
 
 test("the product asks nothing of any other host, and draws in Inter", async ({ page }) => {
   const own = new URL(String(test.info().project.use.baseURL)).host;
@@ -20,12 +25,12 @@ test("the product asks nothing of any other host, and draws in Inter", async ({ 
 
   // A font service would know who opened the product and when.
   expect(elsewhere, "the page asked another host").toEqual([]);
-  const inter = await page.evaluate(async () => {
+  const inter = await page.evaluate(async (family) => {
     await document.fonts.ready;
     return [...document.fonts].some(
-      (face) => face.family.replace(/"/g, "") === "Inter" && face.status === "loaded",
+      (face) => face.family.replace(/"/g, "") === family && face.status === "loaded",
     );
-  });
+  }, family);
   expect(inter, "the page draws in the Inter the client serves").toBe(true);
 });
 
@@ -80,9 +85,12 @@ test("every colour text is written in reads at 4.5:1 on what it is written on", 
       const pairs: [string, string][] = [
         ["on-blue", "blue"],
         ["on-blue", "danger"],
+        ["on-primary", "primary"],
+        ["on-primary", "primary-over"],
+        ["blue-deep", "blue-tint"],
       ];
       // A dialog or a popover is drawn on the overlay surface (spec 213).
-      for (const text of ["navy", "muted", "faint", "blue", "success", "warning", "danger", "info"]) {
+      for (const text of ["navy", "text", "muted", "faint", "blue", "success", "warning", "danger", "info"]) {
         for (const ground of ["bg", "card", "field", "overlay"]) pairs.push([text, ground]);
       }
       // The menu's rail and its active place (spec 213).
@@ -91,6 +99,9 @@ test("every colour text is written in reads at 4.5:1 on what it is written on", 
       }
       for (const tone of ["blue", "success", "warning", "danger", "info", "purple", "teal", "rose", "indigo"]) {
         pairs.push([tone, `${tone}-tint`]);
+      }
+      for (const tone of ["success", "warning", "danger", "info", "neutral"]) {
+        pairs.push([`badge-${tone}`, `badge-${tone}-tint`]);
       }
       return pairs
         .map(([text, ground]) => `${text} on ${ground}: ${ratio(text, ground).toFixed(2)}`)
@@ -176,17 +187,22 @@ test("the focus ring and the chart series read on every surface, light and dark"
     await page.goto("/");
     if (scheme === "dark") await expect(page.locator("html")).toHaveClass(/dark/);
     else await expect(page.locator("html")).not.toHaveClass(/dark/);
-    const colour = await resolved(page, ["focus", ...surfaces, ...series]);
+    const colour = await resolved(page, ["focus", "rail-focus", "edge", ...surfaces, ...series]);
     for (const [name, value] of Object.entries(colour)) {
       expect(value.every(Number.isFinite), `${scheme}: --color-xl-${name} is a colour`).toBe(true);
     }
 
     // A ring sits outside its control, on the surface: 3:1 (WCAG 2.2 1.4.11).
     const ring = surfaces
-      .map((ground) => [ground, contrast(colour.focus!, colour[ground]!)] as const)
+      .map((ground) => {
+        const focus = ground.startsWith("rail") ? "rail-focus" : "focus";
+        return [ground, contrast(colour[focus]!, colour[ground]!)] as const;
+      })
       .filter(([, ratio]) => !(ratio >= 3))
       .map(([ground, ratio]) => `focus on ${ground}: ${ratio.toFixed(2)}`);
     expect(ring, `${scheme}: the focus ring under 3:1`).toEqual([]);
+
+    expect(contrast(colour.edge!, colour.field!), "a field's edge").toBeGreaterThanOrEqual(3);
 
     // A chart's marks, 3:1 on the card it is drawn on and on the page.
     const marks = series
@@ -209,6 +225,30 @@ test("the focus ring and the chart series read on every surface, light and dark"
   }
 });
 
+test("keyboard focus uses the rail and field rings in both themes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  const place = page.locator("#xl-menu-rail button").first();
+  const search = page.locator(".xl-menu-search");
+  await expect(place).toBeVisible();
+  await page.keyboard.press("Tab");
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", scheme);
+    const colours = await resolved(page, ["rail-focus", "focus"]);
+    for (const [target, frame, token] of [
+      [place, place, "rail-focus"],
+      [search.getByRole("searchbox"), search, "focus"],
+    ] as const) {
+      await target.focus();
+      await expect(target).toBeFocused();
+      await expect(frame).toHaveCSS("outline-width", web.density["focus-width"]);
+      const rgb = colours[token]!.map((channel) => Math.round(channel * 255));
+      await expect(frame).toHaveCSS("outline-color", `rgb(${rgb.join(", ")})`);
+    }
+  }
+});
+
 test("the density sets a row, a control and a table's text, and the type scale is whole", async ({ page }) => {
   await page.goto("/");
   const measure = () =>
@@ -221,22 +261,31 @@ test("the density sets a row, a control and a table's text, and the type scale i
       box.remove();
       return sizes;
     });
-  expect(await measure(), "comfortable").toEqual({ row: 40, control: 36, text: "14px", leading: "20px" });
-  await page.evaluate(() => document.documentElement.classList.add("compact"));
-  expect(await measure(), "compact").toEqual({ row: 32, control: 30, text: "13px", leading: "18px" });
-
-  const scale = await page.evaluate(() => {
-    const style = getComputedStyle(document.documentElement);
-    return [12, 13, 14, 16, 20, 24, 30].map((px) => ({
-      px,
-      size: style.getPropertyValue(`--text-xl-${px}`).trim(),
-      leading: style.getPropertyValue(`--text-xl-${px}--line-height`).trim(),
-    }));
+  expect(await measure(), "comfortable").toEqual({
+    row: listRow, control, text: `${pixels(shared.body)}px`, leading: `${pixels(web.leading[14])}px`,
   });
-  for (const { px, size, leading } of scale) {
-    // A release build may write `.75rem` for `0.75rem`.
-    expect(size.endsWith("rem") && Number.parseFloat(size) * 16, `--text-xl-${px}`).toBe(px);
-    expect(Number.parseFloat(leading) * 16, `--text-xl-${px}'s line height`).toBeGreaterThan(px);
+  await page.evaluate(() => document.documentElement.classList.add("compact"));
+  expect(await measure(), "compact").toEqual({
+    row: compactRow, control: compactControl, text: `${pixels(shared.small)}px`, leading: `${pixels(web.leading[13])}px`,
+  });
+
+  const sizes = {
+    12: shared.caption, 13: shared.small, 14: shared.body, 15: web.type[15], 16: shared.label,
+    20: web.type[20], 24: web.type[24], 30: shared.headline,
+  };
+  const scale = await page.evaluate((names) => {
+    const style = getComputedStyle(document.documentElement);
+    return names.map((name) => ({
+      name,
+      size: style.getPropertyValue(`--text-xl-${name}`).trim(),
+      leading: style.getPropertyValue(`--text-xl-${name}--line-height`).trim(),
+    }));
+  }, Object.keys(sizes));
+  for (const { name, size, leading } of scale) {
+    const key = Number(name) as keyof typeof sizes;
+    expect(size.endsWith("rem") && Number.parseFloat(size) * units.rem, name).toBe(pixels(sizes[key]));
+    expect(pixels(leading)).toBe(pixels(web.leading[key]));
+    expect(pixels(leading)).toBeGreaterThan(pixels(size));
   }
 });
 

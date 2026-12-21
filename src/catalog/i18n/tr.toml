@@ -137,9 +137,9 @@ sentence = "E-fatura dosyasını denetler, gelen taslağı tutar ve fatura ile i
 name = "Muhasebe"
 sentence = "Defteri ve bankayı tutar: hesap planı, yevmiye, ekstre ve faturayla eşleşen çekler."
 
-[app.odoo]
-name = "Odoo'dan aktarım"
-sentence = "Bir Odoo dışa aktarımından carileri, ürünleri, hesap planını ve açık satış faturalarını getirir."
+[app.erp_import]
+name = "Başka bir ERP'den içe aktarma"
+sentence = "Bir başka ERP'nin CSV, XLS veya XLSX dışa aktarımından, alan adlarından ya da kaydedilmiş JSON-RPC yanıtından carileri, ürünleri, hesap planını ve açık satış faturalarını getirir."
 
 [app.expense]
 name = "Masraf"

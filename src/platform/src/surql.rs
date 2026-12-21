@@ -119,6 +119,53 @@ pub fn statements(text: &str) -> Vec<String> {
     result
 }
 
+/// A takeout's rows without the events it defines: what an import replays.
+///
+/// An event is code, not data. The replay runs under `OPTION IMPORT`, which
+/// fires none, and a restore removes every event the takeout carried right
+/// after it and defines this build's own. Replayed, an event an older
+/// SurrealDB wrote can be refused by this one, and the whole restore with it:
+/// a takeout of the last build on SurrealDB 3.3.5 sets `$before` in an event,
+/// a protected variable in 4.1. Every other statement, comment and line is
+/// kept as it was.
+pub fn without_events(text: &str) -> String {
+    let code: Vec<char> = code_only(text).chars().collect();
+    let original: Vec<char> = text.chars().collect();
+    let mut kept = String::with_capacity(text.len());
+    let mut take = |from: usize, to: usize| {
+        let head: String = code[from..to].iter().collect();
+        let first_two = words(&head).into_iter().take(2).collect::<Vec<_>>();
+        // The comments and line breaks before the statement stay, an export's
+        // banners among them; the statement itself goes.
+        let to = if first_two == ["DEFINE", "EVENT"] {
+            code[from..to]
+                .iter()
+                .position(|c| !c.is_whitespace())
+                .map_or(to, |at| from + at)
+        } else {
+            to
+        };
+        kept.extend(original[from..to].iter());
+    };
+    let mut depth: i64 = 0;
+    let mut start = 0;
+    for (at, c) in code.iter().enumerate() {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            ';' if depth <= 0 => {
+                take(start, at + 1);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < original.len() {
+        take(start, original.len());
+    }
+    kept
+}
+
 /// The words of a piece of code, upper-cased, with everything that is not a
 /// letter, a digit or an underscore as a separator.
 fn words(code: &str) -> Vec<String> {
@@ -547,6 +594,44 @@ pub(crate) fn outer_words(code: &[char]) -> Vec<(String, usize, usize)> {
             _ => {}
         }
         i += 1;
+    }
+    found
+}
+
+/// Every index a file defines, `(name, table)`, whichever way it is written:
+/// `DEFINE INDEX OVERWRITE`, `DEFINE INDEX IF NOT EXISTS` or plain
+/// `DEFINE INDEX`, with or without `TABLE` before the table's name. Comments
+/// and strings are not read as statements.
+pub fn defined_indexes(text: &str) -> Vec<(String, String)> {
+    use crate::scan::{Token, surql_tokens};
+    let tokens = surql_tokens(text);
+    let word = |at: usize, wanted: &str| matches!(tokens.get(at), Some(Token::Ident(found)) if found.eq_ignore_ascii_case(wanted));
+    let name_at = |at: usize| match tokens.get(at) {
+        Some(Token::Ident(found)) if identifier(found) => Some(found.clone()),
+        _ => None,
+    };
+    let mut found = Vec::new();
+    for at in 0..tokens.len() {
+        if !word(at, "DEFINE") || !word(at + 1, "INDEX") {
+            continue;
+        }
+        let mut name = at + 2;
+        if word(name, "OVERWRITE") {
+            name += 1;
+        } else if word(name, "IF") && word(name + 1, "NOT") && word(name + 2, "EXISTS") {
+            name += 3;
+        }
+        if !word(name + 1, "ON") {
+            continue;
+        }
+        let table = if word(name + 2, "TABLE") {
+            name + 3
+        } else {
+            name + 2
+        };
+        if let (Some(name), Some(table)) = (name_at(name), name_at(table)) {
+            found.push((name, table));
+        }
     }
     found
 }
@@ -1044,7 +1129,8 @@ const REPLAYABLE: [&[&str]; 12] = [
 /// a record access method (spec 177). Both passwords are worked out from the
 /// server's. Neither is the workspace's to carry, and a hash of a password
 /// belongs in nobody's downloads. The workspace it is restored into gets its
-/// own.
+/// own. A 4.1 export can also name the database's compatibility level.
+/// Only the destination server may define that database.
 pub fn without_users(text: &str) -> String {
     let code: Vec<char> = code_only(text).chars().collect();
     let original: Vec<char> = text.chars().collect();
@@ -1060,7 +1146,7 @@ pub fn without_users(text: &str) -> String {
         let drops = first_two.first().map(String::as_str) == Some("DEFINE")
             && matches!(
                 first_two.get(1).map(String::as_str),
-                Some("USER" | "ACCESS")
+                Some("USER" | "ACCESS" | "DATABASE")
             );
         if !drops {
             kept.extend(original[from..to].iter());
@@ -1509,5 +1595,31 @@ mod tests {
         assert_eq!(pieces.len(), 2, "{pieces:?}");
         assert!(pieces[0].starts_with("DEFINE EVENT"));
         assert!(pieces[1].starts_with("INSERT"));
+    }
+
+    #[test]
+    fn a_replay_leaves_out_the_events_and_keeps_everything_else() {
+        let dump = "OPTION IMPORT;\n\
+            DEFINE TABLE entry SCHEMAFULL;\n\
+            DEFINE FIELD day ON entry TYPE string;\n\
+            DEFINE EVENT kept_whole ON entry WHEN $event = 'UPDATE' THEN { \
+                LET $before = 1; THROW 'a; DEFINE EVENT in a string'; };\n\
+            -- TABLE DATA: entry; DEFINE EVENT in a comment\n\
+            define event lower ON entry THEN { RETURN [1, 2]; };\n\
+            INSERT [{ id: entry:a, day: 'DEFINE EVENT; not a statement' }];";
+        let replayed = without_events(dump);
+        assert!(!replayed.contains("kept_whole"), "{replayed}");
+        assert!(!replayed.contains("define event lower"), "{replayed}");
+        assert!(!replayed.contains("LET $before"), "{replayed}");
+        for kept in [
+            "OPTION IMPORT;",
+            "DEFINE TABLE entry SCHEMAFULL;",
+            "DEFINE FIELD day ON entry TYPE string;",
+            "-- TABLE DATA: entry; DEFINE EVENT in a comment",
+            "INSERT [{ id: entry:a, day: 'DEFINE EVENT; not a statement' }];",
+        ] {
+            assert!(replayed.contains(kept), "{kept} is gone: {replayed}");
+        }
+        assert_eq!(statements(&replayed).len(), 4, "{replayed}");
     }
 }

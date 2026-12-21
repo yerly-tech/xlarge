@@ -70,14 +70,16 @@ bellek ister: 8 GB bellek ve 4 GB takas alanı (ayrıntısı
 `docs/self-host.md` içinde). Deponun bir kopyasında:
 
 ```sh
-cp deploy/.env.example deploy/.env      # sonra XLARGE_DB_PASSWORD ve diğerlerini doldurun
-chmod 600 deploy/.env
+[ -e deploy/.env ] || {
+  sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
+  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+}
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
 openssl rand -hex 32 > deploy/secrets/db_password
 printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
   "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
-: > deploy/secrets/smtp_url                # e-posta için smtps:// adresi, yoksa boş
+[ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml exec server \
@@ -89,7 +91,7 @@ yazar. http://localhost:3001 adresini açın, "Kodum var" seçeneğine tıklayı
 (tarayıcınız İngilizceyse "I have a code") ve e-posta adresinizle bu kodu
 girin. Arayüzün dilini sonra menüden değiştirebilirsiniz. Her satırın ne
 yaptığını
-[`deploy/README.md`](deploy/README.md) anlatıyor.
+[`docs/self-host.md`](docs/self-host.md) anlatıyor.
 
 ## Buradan başlayın
 

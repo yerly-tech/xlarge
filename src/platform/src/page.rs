@@ -484,7 +484,7 @@ pub async fn read<T: SurrealValue>(
     binds: Vec<(&'static str, serde_json::Value)>,
     cursor_of: impl Fn(&T) -> Cursor,
 ) -> Result<Listing<T>> {
-    read_with(handle, source, page, binds, cursor_of, false).await
+    read_with(handle, source, page, binds, cursor_of, ReadMode::Default).await
 }
 
 /// A company-filtered page whose projection joins a table a record session may
@@ -496,7 +496,24 @@ pub async fn read_editor<T: SurrealValue>(
     binds: Vec<(&'static str, serde_json::Value)>,
     cursor_of: impl Fn(&T) -> Cursor,
 ) -> Result<Listing<T>> {
-    read_with(handle, source, page, binds, cursor_of, true).await
+    read_with(handle, source, page, binds, cursor_of, ReadMode::Editor).await
+}
+
+/// Keep cursor ordering even on small search pages.
+pub(crate) async fn read_ordered<T: SurrealValue>(
+    handle: &Handle,
+    source: Source<'_>,
+    page: &Page,
+    binds: Vec<(&'static str, serde_json::Value)>,
+    cursor_of: impl Fn(&T) -> Cursor,
+) -> Result<Listing<T>> {
+    read_with(handle, source, page, binds, cursor_of, ReadMode::Ordered).await
+}
+
+enum ReadMode {
+    Default,
+    Editor,
+    Ordered,
 }
 
 async fn read_with<T: SurrealValue>(
@@ -505,7 +522,7 @@ async fn read_with<T: SurrealValue>(
     page: &Page,
     binds: Vec<(&'static str, serde_json::Value)>,
     cursor_of: impl Fn(&T) -> Cursor,
-    editor: bool,
+    mode: ReadMode,
 ) -> Result<Listing<T>> {
     let direction = if source.newest_first { "DESC" } else { "ASC" };
     let beyond = if source.newest_first { "<" } else { ">" };
@@ -586,7 +603,7 @@ async fn read_with<T: SurrealValue>(
     // person's company session, so the database rule applies as well as the
     // predicate (spec 189). A page that joins a table hidden from that session
     // uses read_editor; any other page stays on the editor connection.
-    let reading = if !editor && where_clause.contains("$xl_open") {
+    let reading = if !matches!(mode, ReadMode::Editor) && where_clause.contains("$xl_open") {
         handle.company_read()
     } else {
         handle.clone()
@@ -629,7 +646,10 @@ async fn read_with<T: SurrealValue>(
     // used. A list's own search box is not the palette: a person asking for
     // the next page of what they found has to get it, so a page larger than
     // the palette's keeps the list's order and its cursor (spec 008).
-    let searching = page.searched().is_some() && cursor.is_none() && page.limit() <= PALETTE_LIMIT;
+    let searching = !matches!(mode, ReadMode::Ordered)
+        && page.searched().is_some()
+        && cursor.is_none()
+        && page.limit() <= PALETTE_LIMIT;
     let timeout = crate::db::read_timeout_clause();
     let mut query = if searching {
         reading.conn().query(format!(

@@ -166,7 +166,7 @@ async fn open_session_of(handle: &Handle, till: &str) -> Result<Option<SessionRo
         .conn()
         .query(format!(
             "SELECT {SESSION_FIELDS} FROM pos_session
-             WHERE till = type::record('pos_till', $till) AND state = 'open'{READ_AND} LIMIT 1"
+             WHERE till = type::record('pos_till', $till) AND state = 'open'{READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("till", till.to_string()))
         .bind(("xl_open", open))

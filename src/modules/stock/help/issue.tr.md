@@ -14,7 +14,7 @@ Stok çıkışı, bir ürünü bir yerden başka bir yere verir: raftan üretime
 3. **Nereden** ve **Nereye** alanlarında iki yeri seçin; örneğin STOCK'tan PRODUCTION'a.
 4. **Miktar**'ı ürünün biriminde yazın; isterseniz **Referans** ekleyin.
 5. **Çıkışı yap**'a tıklayın. **Partiler** listesine dönersiniz.
-6. Elde ne kaldığını görmek için **Stok durumu**'nu açın. Her ürünün **Rafta**, **Ayrılan**, **Boşta** ve **Yolda** miktarları, otuz gün içinde süresi dolacak partiler ve parti ile yere göre dağılım burada görünür.
+6. Elde ne kaldığını görmek için **Stok durumu**'nu açın. Her ürünün **Rafta**, **Ayrılan**, **Boşta** ve **Yolda** miktarları ve parti ile yere göre dağılım burada görünür. Son kullanma tarihi yaklaşan partiler, ürün için belirlenen uyarı süresine göre listelenir. Süre belirtilmemişse otuz gün esas alınır.
 
 ## Bilmeniz gerekenler
 - Raftaki miktar sıfırın altına inemez. Fazlası istenirse çıkış reddedilir ve rafta ne kadar olduğu söylenir.

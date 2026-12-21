@@ -480,6 +480,9 @@ fn pinned_client(
             .resolve(host, address)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            // The Anthropic SDK enables reqwest gzip for the whole workspace.
+            // Keep the pinned transport's headers and response bytes unchanged.
+            .no_gzip()
             .https_only(https_only)
             .timeout(timeout)
             .build()?,

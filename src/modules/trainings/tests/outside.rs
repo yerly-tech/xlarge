@@ -328,6 +328,45 @@ async fn a_mailed_code_proves_its_address_once_and_five_wrong_ones_spend_it() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn a_code_spent_before_schema_9_stays_spent_after_migration() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = workspace(&db, "learn").await?;
+    let system = Ctx::system(&db, &Store::in_memory(), "learn").await?;
+    let spent = outside::request_code(&system, "ada@example.com", None)
+        .await?
+        .expect("a code");
+
+    // Before schema 9 a successful first try left the marked row in place.
+    handle
+        .conn()
+        .query(
+            "DEFINE FIELD used_at ON course_learner_code TYPE option<datetime>;
+             UPDATE course_learner_code SET attempts = 1, used_at = time::now();
+             UPDATE _schema_version:trainings SET version = 8, fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let live = outside::request_code(&system, "eve@example.com", None)
+        .await?
+        .expect("a code");
+
+    assert!(xlarge_module_trainings::migrate(&handle).await?);
+    let refused = outside::prove(&system, &spent.email, &spent.code, None)
+        .await
+        .expect_err("a code spent before the upgrade");
+    assert_eq!(refused.code, "trainings.outside.wrong_code");
+
+    let remaining = ids(&handle, "course_learner_code").await?;
+    assert_eq!(remaining.len(), 1);
+    assert!(!xlarge_module_trainings::migrate(&handle).await?);
+    assert_eq!(ids(&handle, "course_learner_code").await?, remaining);
+    outside::prove(&system, &live.email, &live.code, None).await?;
+    Ok(())
+}
+
 /// Two addresses that fold to one key are one learner and may be two
 /// mailboxes. The code goes to the learner's own.
 #[tokio::test]

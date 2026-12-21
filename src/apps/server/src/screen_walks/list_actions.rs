@@ -452,7 +452,7 @@ async fn every_list_action_hands_out_a_page_and_a_way_to_the_next() {
             .query(
                 "CREATE signature SET document_kind = 'report', document_id = $key,
                      digest = $hex, sig = 'c2lnbmVk',
-                     signer = (SELECT VALUE id FROM app_user LIMIT 1)[0],
+                     signer = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0],
                      signer_name = 'Owner', meaning = 'reviewed', at = time::now(),
                      chain = $hex, kind = 'ordinary'",
             )

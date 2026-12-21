@@ -2,6 +2,7 @@
 //! tags onto issued lines that were written before the rate had one.
 
 use rust_decimal::Decimal;
+use serde_json::{Value, json};
 use xlarge_module_invoice::identity as fiscal;
 use xlarge_module_invoice::model::{IdentityChange, Issuing, NewInvoice, NewLine};
 use xlarge_module_invoice::tags::NewRewrite;
@@ -14,7 +15,8 @@ use xlarge_platform::db::{Db, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
-use xlarge_platform::tenant;
+use xlarge_platform::registry::Registry;
+use xlarge_platform::{audit, entitlement, tenant};
 
 fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
@@ -26,6 +28,10 @@ struct World {
 }
 
 async fn ready() -> Result<World> {
+    setup(false).await
+}
+
+async fn setup(legacy: bool) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -53,6 +59,22 @@ async fn ready() -> Result<World> {
     xlarge_module_sales::migrate(&handle).await?;
     xlarge_module_sales::extend(&handle).await?;
     xlarge_module_sales::actions::seed(&handle).await?;
+    if legacy {
+        // The count-only rewrite table as it existed in version 32.
+        xlarge_platform::schema::apply(&handle, "invoice", 32,
+            "DEFINE TABLE OVERWRITE tax_tag_rewrite SCHEMAFULL;
+             DEFINE FIELD OVERWRITE lines ON tax_tag_rewrite TYPE int READONLY;
+             DEFINE FIELD OVERWRITE old_tag ON tax_tag_rewrite TYPE string READONLY;
+             DEFINE FIELD OVERWRITE new_tag ON tax_tag_rewrite TYPE string READONLY;
+             DEFINE FIELD OVERWRITE from_on ON tax_tag_rewrite TYPE string READONLY;
+             DEFINE FIELD OVERWRITE company ON tax_tag_rewrite TYPE record<company>;
+             DEFINE FIELD OVERWRITE created_by ON tax_tag_rewrite TYPE record<app_user> READONLY;
+             DEFINE FIELD OVERWRITE created_at ON tax_tag_rewrite TYPE datetime DEFAULT time::now() READONLY;"
+        ).await?;
+        handle.guarded("CREATE tax_tag_rewrite:legacy SET lines = 7, old_tag = 'old',
+            new_tag = 'new', from_on = '2026-09-30', company = company:the, created_by = app_user:test;")
+            .run().await?;
+    }
     xlarge_module_invoice::migrate(&handle).await?;
     xlarge_module_invoice::extend(&handle).await?;
     identity::create_user(
@@ -65,6 +87,7 @@ async fn ready() -> Result<World> {
         },
     )
     .await?;
+    entitlement::grant(&db, "acme", "invoice", None, None).await?;
     let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     let customer = xlarge_module_partners::actions::create(
@@ -315,5 +338,268 @@ async fn a_stored_tag_is_rewritten_from_a_chosen_day() -> Result<()> {
         later_stayed.lines[0].row.declaration_tag.as_deref(),
         Some("satis-yeni")
     );
+    Ok(())
+}
+
+async fn rewrite_tags(ctx: &Ctx) -> Result<Value> {
+    rewrite_pair(ctx, "old", "new").await
+}
+
+async fn rewrite_pair(ctx: &Ctx, old: &str, new: &str) -> Result<Value> {
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_invoice::actions::definitions())?;
+    registry.about(xlarge_module_invoice::actions::SUBJECTS)?;
+    registry
+        .call(
+            ctx,
+            "invoice.rewrite_tax_tags",
+            json!({
+                "fromOn": "2026-09-30", "oldTag": old, "newTag": new
+            }),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn the_rewrite_and_chain_name_only_the_lines_that_moved() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let first = issue(&world).await?;
+    let second = issue(&world).await?;
+    set_tag(&world, Some("new")).await?;
+    let already = issue(&world).await?;
+    assert_eq!(already.lines[0].row.declaration_tag.as_deref(), Some("new"));
+
+    let result = rewrite_tags(&world.ctx).await?;
+    let handle = world.ctx.handle();
+    let entries = audit::all(handle).await?;
+    let entry = entries
+        .iter()
+        .find(|entry| entry.action == "invoice.rewrite_tax_tags")
+        .expect("rewrite in the chain");
+    let after = entry.after.as_ref().expect("rewrite details");
+    assert_eq!(after["lines"], 2);
+    let moved = after["moved"].as_array().expect("moved lines");
+    assert_eq!(moved.len(), 2);
+    for invoice in [&first, &second] {
+        assert!(
+            moved.contains(&json!({"line": invoice.lines[0].row.id, "invoice": invoice.row.id}))
+        );
+    }
+    let mut stored = handle
+        .conn()
+        .query("SELECT VALUE moved FROM ONLY type::record('tax_tag_rewrite', $id)")
+        .bind(("id", result["id"].as_str().expect("rewrite id").to_owned()))
+        .await?
+        .check()?;
+    let rows: Vec<Value> = stored.take(0)?;
+    assert_eq!(json!(rows), after["moved"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rewrite_cannot_authorize_a_later_line_with_the_same_tag() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    issue(&world).await?;
+    issue(&world).await?;
+    assert_eq!(rewrite_tags(&world.ctx).await?["lines"], 2);
+    let third = issue(&world).await?;
+    match world
+        .ctx
+        .handle()
+        .guarded("UPDATE type::record('invoice_line', $id) SET declaration_tag = 'new';")
+        .bind("id", third.lines[0].row.id.clone())
+        .run()
+        .await
+    {
+        Ok(_) => panic!("the rewrite did not name this line"),
+        Err(err) => assert_eq!(err.code, "invoice.frozen"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rewrite_only_lists_and_moves_lines_in_the_callers_company() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let local = issue(&world).await?;
+    let ctx = &world.ctx;
+    let user = identity::create_user(
+        ctx.handle(),
+        NewUser {
+            email: "other@example.com".into(),
+            name: "Other".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(ctx.handle(), "the", &ctx.principal().user).await?;
+    identity::add_company(ctx.handle(), None, &user.id, &[], None, "other", "Other").await?;
+    let grant =
+        identity::sign_in(ctx.handle(), "other@example.com", "a long enough password").await?;
+    let other = World {
+        ctx: Ctx::open(ctx.db(), ctx.files(), "acme", &grant.token).await?,
+        customer: world.customer.clone(),
+    };
+    assert_eq!(other.ctx.current_company().as_deref(), Some("other"));
+    let outside = issue(&other).await?;
+    assert_eq!(ctx.companies(), ["the"]);
+    let result = rewrite_tags(ctx).await?;
+    assert_eq!(
+        result["moved"],
+        json!([{"line": local.lines[0].row.id, "invoice": local.row.id}])
+    );
+    let kept = invoices::get(other.ctx.handle(), &outside.row.id).await?;
+    assert_eq!(kept.lines[0].row.declaration_tag.as_deref(), Some("old"));
+    Ok(())
+}
+
+async fn refuse_direct_change(world: &World, line: &str) -> Result<()> {
+    match world
+        .ctx
+        .handle()
+        .guarded("UPDATE type::record('invoice_line', $line) SET declaration_tag = 'new';")
+        .bind("line", line.to_owned())
+        .run()
+        .await
+    {
+        Ok(_) => panic!("a committed rewrite cannot be spent again"),
+        Err(err) => assert_eq!(err.code, "invoice.frozen"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_round_trip_cannot_replay_the_first_list() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let invoice = issue(&world).await?;
+    let first = rewrite_tags(&world.ctx).await?;
+    let repeat = rewrite_tags(&world.ctx).await?;
+    assert_eq!(repeat["lines"], 0);
+    assert_eq!(repeat["moved"], json!([]));
+    let reverse = rewrite_pair(&world.ctx, "new", "old").await?;
+    assert_eq!(reverse["moved"], first["moved"]);
+    refuse_direct_change(&world, &invoice.lines[0].row.id).await?;
+    let handle = world.ctx.handle();
+    let mut rows = handle
+        .conn()
+        .query("SELECT * FROM tax_tag_pending")
+        .await?
+        .check()?;
+    let pending: Vec<Value> = rows.take(0)?;
+    assert!(pending.is_empty());
+    assert!(
+        handle
+            .guarded("CREATE type::record('tax_tag_pending', $id);")
+            .bind("id", first["id"].as_str().unwrap().to_owned())
+            .run()
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_valid_rewrite_cannot_change_the_loyalty_discount() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let invoice = issue(&world).await?;
+    let handle = world.ctx.handle();
+    // Make the real action attempt both changes in its authorized UPDATE.
+    handle
+        .conn()
+        .query(
+            "DEFINE FIELD OVERWRITE loyalty_discount ON invoice_line TYPE int DEFAULT 0
+        VALUE IF $this.declaration_tag = 'new' THEN 100 ELSE $value END;",
+        )
+        .await?
+        .check()?;
+    let err = rewrite_tags(&world.ctx)
+        .await
+        .expect_err("only the tag may move");
+    assert_eq!(err.code, "invoice.frozen");
+    let kept = invoices::get(handle, &invoice.row.id).await?;
+    assert_eq!(kept.lines[0].row.declaration_tag.as_deref(), Some("old"));
+    assert_eq!(kept.lines[0].row.loyalty_discount, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_log_rejects_the_wrong_invoice_company_or_count() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let invoice = issue(&world).await?;
+    let id = invoice.row.id.as_str();
+    for (parent, company, count) in [("wrong", "the", 1), (id, "elsewhere", 1), (id, "the", 2)] {
+        let result = world
+            .ctx
+            .handle()
+            .guarded(
+                "CREATE tax_tag_pending:probe;
+             CREATE tax_tag_rewrite:probe SET old_tag = 'old', new_tag = 'new',
+                company = type::record('company', $company), created_by = app_user:test,
+                from_on = '2026-09-30', lines = $count,
+                moved = [{line: $line, invoice: $parent}];",
+            )
+            .bind("company", company)
+            .bind("parent", parent.to_owned())
+            .bind("line", invoice.lines[0].row.id.clone())
+            .bind("count", count)
+            .run()
+            .await;
+        assert!(result.is_err(), "accepted {parent} / {company} / {count}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_version_32_count_survives_but_grants_no_permission() -> Result<()> {
+    use xlarge_platform::schema;
+    let world = setup(true).await?;
+    let handle = world.ctx.handle();
+    assert_eq!(schema::current_version(handle, "invoice").await?, Some(33));
+    let mut rows = handle
+        .conn()
+        .query("SELECT VALUE lines FROM tax_tag_rewrite:legacy WHERE moved = NONE;")
+        .await?
+        .check()?;
+    let counts: Vec<i64> = rows.take(0)?;
+    assert_eq!(counts, [7]);
+    set_tag(&world, Some("old")).await?;
+    let invoice = issue(&world).await?;
+    refuse_direct_change(&world, &invoice.lines[0].row.id).await
+}
+
+#[tokio::test]
+async fn a_sealed_line_also_refuses_replay() -> Result<()> {
+    let world = ready().await?;
+    set_tag(&world, Some("old")).await?;
+    let invoice = issue(&world).await?;
+    let handle = world.ctx.handle();
+    handle
+        .guarded("UPDATE type::record('invoice', $id) SET sealed = true, version += 1;")
+        .bind("id", invoice.row.id)
+        .run()
+        .await?;
+    rewrite_tags(&world.ctx).await?;
+    rewrite_pair(&world.ctx, "new", "old").await?;
+    // Exercise the seal independently of the general freeze on issued lines.
+    handle
+        .conn()
+        .query("REMOVE EVENT invoice_line_only_on_a_draft ON TABLE invoice_line;")
+        .await?
+        .check()?;
+    match handle
+        .guarded("UPDATE type::record('invoice_line', $id) SET declaration_tag = 'new';")
+        .bind("id", invoice.lines[0].row.id.clone())
+        .run()
+        .await
+    {
+        Ok(_) => panic!("the seal allowed a replay"),
+        Err(err) => assert_eq!(err.code, "invoice.return_from_the_purchase"),
+    }
     Ok(())
 }

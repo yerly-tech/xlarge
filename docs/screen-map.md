@@ -2,6 +2,8 @@
 
 A one-page guide for a person or agent opening xlarge for the first time to test the product like a real user. Every name, email address, and company below is invented.
 
+To start at the beginning, read [Your first day in Yerly XL](first-day.md). To check the demo against the same steps, use [The demo checklist](demo-checklist.md).
+
 ## 1. Starting locally and signing in as each role
 
 Run all commands from the repository root (requires Rust, Node.js 22.12+, `just`, and `surreal` — `just contributor-check` verifies the tools).

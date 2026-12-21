@@ -188,13 +188,13 @@ The books and the bank: the chart, the journal, the statements, and cheques matc
 
 Modules: `accounting`, `bank`. Edition: community. Needs: `invoice`.
 
-### Import from Odoo
+### Import from another ERP
 
-Odoo'dan aktarım · Import from Odoo · Import aus Odoo
+Başka bir ERP'den içe aktarma · Import from another ERP · Import aus einem anderen ERP
 
-Partners, products, the chart and open customer invoices, brought across from an Odoo export.
+Partners, products, the chart and open customer invoices, brought across from a CSV, XLS or XLSX export, field names or a recorded JSON-RPC reply.
 
-Modules: `odoo`. Edition: community. Needs: `accounting`, `invoice`.
+Modules: `erp_import`. Edition: community. Needs: `accounting`, `invoice`.
 
 ### Expenses
 

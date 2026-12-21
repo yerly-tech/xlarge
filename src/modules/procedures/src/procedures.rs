@@ -134,7 +134,7 @@ async fn draft_open(handle: &Handle, code: &str) -> Result<bool> {
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM procedure \
-             WHERE code = $code AND state = 'draft' LIMIT 1",
+             WHERE code = $code AND state = 'draft' ORDER BY id LIMIT 1",
         )
         .bind(("code", code.to_string()))
         .await

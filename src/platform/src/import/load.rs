@@ -238,7 +238,7 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
             "LET $job = type::record('import_job', $id);
              LET $made = (SELECT VALUE id FROM import_row
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
-                          LIMIT 1);
+                          ORDER BY id LIMIT 1);
              UPDATE $job SET file = NONE,
                  claim = IF array::len($made) = 0 THEN NONE ELSE claim END;",
         )
@@ -378,7 +378,7 @@ async fn held_by_another(handle: &Handle, file: &str, job: &str) -> Result<bool>
         .query(
             "SELECT VALUE record::id(id) FROM import_job
              WHERE file = type::record('attachment', $file)
-                   AND record::id(id) != $id LIMIT 1",
+                   AND record::id(id) != $id ORDER BY id LIMIT 1",
         )
         .bind(("file", file.to_string()))
         .bind(("id", job.to_string()))
@@ -409,7 +409,7 @@ pub async fn cancel(ctx: &Ctx, input: ById) -> Result<Job> {
             "LET $job = type::record('import_job', $id);
              LET $made = (SELECT VALUE id FROM import_row
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
-                          LIMIT 1);
+                          ORDER BY id LIMIT 1);
              UPDATE $job SET cancelled = true,
                  claim = IF array::len($made) = 0 THEN NONE ELSE claim END;
              UPDATE import_row SET state = 'dropped', code = 'imports.cancelled'

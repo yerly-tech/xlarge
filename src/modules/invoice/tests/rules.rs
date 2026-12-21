@@ -549,6 +549,31 @@ async fn a_confirmed_order_is_drafted_once_and_issued_it_changes_no_more() -> Re
     Ok(())
 }
 
+// invariant 389
+#[tokio::test]
+async fn an_issued_invoice_without_a_number_is_refused() -> Result<()> {
+    let world = ready().await?;
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    let invoice = issued(&world, &draft, None).await?;
+    assert_eq!(invoice.row.number.as_deref(), Some("EAR2026000000001"));
+
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    for statement in [
+        "UPDATE type::record('invoice', $id) SET state = 'issued',
+             profile = 'earsiv', issued_on = '2026-09-30', version = version + 1",
+        "UPDATE type::record('invoice', $id) SET state = 'issued',
+             number = 'EAR2026000000090', issued_on = '2026-09-30', version = version + 1",
+        "UPDATE type::record('invoice', $id) SET state = 'issued',
+             number = 'EAR2026000000090', profile = 'earsiv', version = version + 1",
+    ] {
+        refused_with(
+            direct(&world.handle, statement, &draft.row.id).await,
+            "invoice.not_numbered",
+        );
+    }
+    Ok(())
+}
+
 /// The city, the tax office and whether the buyer is an e-invoice user are
 /// printed on the file. The rate's kind is part of the exchange snapshot.
 /// A direct write after issue meets the same wall as the note (invariant 393).
@@ -1087,6 +1112,61 @@ async fn an_invoice_created_already_issued_is_as_whole_as_an_issued_one() -> Res
         )
         .await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fiscal_tax_mapping_marks_an_invalid_source_vat_code() -> Result<()> {
+    refused_fiscal_tax_codes("fromCode").await
+}
+
+#[tokio::test]
+async fn a_fiscal_tax_mapping_marks_an_invalid_destination_vat_code() -> Result<()> {
+    refused_fiscal_tax_codes("toCode").await
+}
+
+async fn refused_fiscal_tax_codes(field: &str) -> Result<()> {
+    use xlarge_module_invoice::fiscal::{self as positions, PositionInput, TaxMapInput};
+
+    let world = ready().await?;
+    let position = positions::save(
+        &world.handle,
+        PositionInput {
+            id: None,
+            version: None,
+            name: "Germany".into(),
+            country: Some(Some("DE".into())),
+            abroad: Some(false),
+            exemption_code: None,
+            archived: None,
+        },
+    )
+    .await?;
+    let mut fields = Vec::new();
+    for (invalid, code) in [
+        ("NO_SUCH_VAT", "invoice.no_such_vat"),
+        ("KDV20A", "invoice.vat_not_for_selling"),
+    ] {
+        let (from, to) = if field == "fromCode" {
+            (invalid, "KDV0")
+        } else {
+            ("KDV20", invalid)
+        };
+        let err = positions::map_tax(
+            &world.handle,
+            TaxMapInput {
+                position: position.id.clone(),
+                from_code: from.into(),
+                to_code: to.into(),
+                exemption_code: None,
+            },
+        )
+        .await
+        .expect_err("an invalid selling rate must be refused");
+        assert_eq!(err.code, code);
+        fields.push(err.field);
+    }
+    assert_eq!(fields, [Some(field.to_string()), Some(field.to_string())]);
     Ok(())
 }
 

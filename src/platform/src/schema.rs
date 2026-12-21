@@ -71,7 +71,7 @@ pub const SEARCH_ANALYZER: &str = "DEFINE ANALYZER OVERWRITE xlarge_search \
 /// schema as text has to learn a second format.
 pub const RECOMPUTE_MARKER: &str = "-- recompute";
 
-/// SurrealDB 3.x carries its own value model rather than serde, so a type that
+/// SurrealDB carries its own value model rather than serde, so a type that
 /// crosses the driver derives `SurrealValue`. serde stays for the wire.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, SurrealValue)]
 pub struct AppliedVersion {
@@ -82,6 +82,24 @@ pub struct AppliedVersion {
     /// before fingerprints were kept, which is taken as "not known to be
     /// current" — so every workspace older than this takes its files once.
     pub fingerprint: Option<String>,
+}
+
+/// Keep the original shape available to writers of pre-4.1 rows. Even a
+/// NONE field in CONTENT is rejected by an older SCHEMAFULL table.
+#[derive(Clone, SurrealValue)]
+struct StoredVersion {
+    #[surreal(flatten)]
+    applied: AppliedVersion,
+    index_format: Option<i64>,
+}
+
+impl AppliedVersion {
+    fn current(self) -> StoredVersion {
+        StoredVersion {
+            applied: self,
+            index_format: Some(4),
+        }
+    }
 }
 
 /// Apply `surql` for `module` if the file has changed since it was last
@@ -154,7 +172,7 @@ async fn apply_once(
     // the rule it replaced, silently. The file decides now; the number, when
     // somebody does raise it, still forces a run.
     let fingerprint = fingerprint(surql);
-    let found: Option<AppliedVersion> = handle
+    let found: Option<StoredVersion> = handle
         .conn()
         .select((VERSION_TABLE, module))
         .await
@@ -169,17 +187,26 @@ async fn apply_once(
     // nothing it does not mention; raising the number is still how a change
     // says "never go back past this".
     let current = found.as_ref().is_some_and(|row| {
-        row.version > version
-            || (row.version == version && row.fingerprint.as_deref() == Some(fingerprint.as_str()))
+        row.applied.version > version
+            || (row.applied.version == version
+                && row.applied.fingerprint.as_deref() == Some(fingerprint.as_str()))
     });
     if current {
-        return Ok(false);
+        return upgrade_indexes(
+            handle,
+            module,
+            surql,
+            found.filter(|row| row.applied.version == version),
+        )
+        .await;
     }
     // Whether this database carried the module before. A row here is the only
     // thing that tells a workspace being born from one being brought forward,
     // and the recompute below is only ever the second of those.
     let upgrading = found.is_some();
-    let version = found.map_or(version, |row| row.version.max(version));
+    let version = found
+        .as_ref()
+        .map_or(version, |row| row.applied.version.max(version));
     // Both halves are this same file — part of the program, read by
     // `include_str!`, never a request — and both are named in the list a query
     // body's contents have to be justified on
@@ -192,22 +219,23 @@ async fn apply_once(
     let definitions = &crate::surql::decimals_bounded(definitions);
     // Before the definitions: which new fields with a default old rows lack,
     // written down so a fill stopped half way is picked up (`defaults`).
-    let plan = defaults::before(handle, definitions, surql, by_code).await?;
+    let mut plan = defaults::before(handle, definitions, surql, by_code).await?;
     // Filled once the definitions are in, before the file's own statements on
     // rows and the recompute, whose `UPDATE` an old row lacking a typed field
     // would refuse.
-    let defaults::Plan { pending, loose } = plan;
-    let built =
-        define_with_indexes(handle, module, definitions, pending, &loose, upgrading).await?;
+    let built = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     recompute(handle, module, row_statements, upgrading).await?;
     // Tight again only now: a field the file backfills below its marker is
     // still `NONE` on old rows until the recompute writes it, and the
     // recompute's first `UPDATE` was refused for the next one it does not name
     // (`mail_group`'s two backfills, schema 84).
-    defaults::tighten(handle, &loose).await?;
+    defaults::tighten(handle, &plan.loose).await?;
     if !built {
         return Ok(true);
+    }
+    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
+        rebuild_indexes(handle, surql).await?;
     }
     let record = AppliedVersion {
         module: module.to_string(),
@@ -223,6 +251,191 @@ async fn apply_once(
         "schema applied"
     );
     Ok(true)
+}
+
+/// An unchanged file still needs the storage upgrade. Keep its schema version
+/// and application date, and record completion only after every rebuild succeeds.
+async fn upgrade_indexes(
+    handle: &Handle,
+    module: &str,
+    surql: &str,
+    found: Option<StoredVersion>,
+) -> Result<bool> {
+    let Some(row) = found.filter(|row| row.index_format.is_none()) else {
+        return Ok(false);
+    };
+    rebuild_indexes(handle, surql).await?;
+    record_applied(handle, module, row.applied).await?;
+    Ok(true)
+}
+
+/// 3.x term counts, decimal encodings and datetime ordering can be stale.
+///
+/// Every index this file defines, in any form it is written, is read back
+/// from the database (`INFO FOR TABLE`) rather than from the file's text: its
+/// definition, and the type of each field it covers wherever that field was
+/// defined, this module's file or another's. It is rebuilt unless every field
+/// it covers is a string, a bool, a record or a uuid, whose order did not
+/// change. A full-text or vector index is always rebuilt, and so is one over a
+/// field nobody typed, which may hold a decimal or a datetime. Each rebuild
+/// runs outside a transaction.
+async fn rebuild_indexes(handle: &Handle, surql: &str) -> Result<()> {
+    let (definitions, _) = split_recompute(surql);
+    let mut by_table: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (name, table) in crate::surql::defined_indexes(definitions) {
+        by_table.entry(table).or_default().push(name);
+    }
+    for (table, names) in by_table {
+        let held = table_held(handle, &table).await?;
+        for name in names {
+            let Some(index) = held.indexes.get(&name) else {
+                continue;
+            };
+            if order_may_have_changed(index, &held.fields) {
+                define(handle, &format!("REBUILD INDEX {name} ON {table};")).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What `INFO FOR TABLE` says a table holds: its indexes and its fields, each
+/// by name with its definition. A field under an array is named with `.*`.
+struct TableHeld {
+    indexes: std::collections::HashMap<String, String>,
+    fields: std::collections::HashMap<String, String>,
+}
+
+/// `INFO FOR TABLE` takes no parameter for what it is about, so the name is
+/// written into the text: it is an identifier a schema file compiled into the
+/// program defines an index on (`surql::defined_indexes` keeps only those).
+async fn table_held(handle: &Handle, table: &str) -> Result<TableHeld> {
+    let info: Option<serde_json::Value> = handle
+        .conn()
+        .query(format!("INFO FOR TABLE {table}"))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let named = |key: &str| {
+        info.as_ref()
+            .and_then(|info| info.get(key))
+            .and_then(serde_json::Value::as_object)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|(name, text)| {
+                        Some((
+                            name.replace("[*]", ".*"),
+                            text.as_str()?.replace("[*]", ".*"),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok(TableHeld {
+        indexes: named("indexes"),
+        fields: named("fields"),
+    })
+}
+
+/// Whether an index, as the database defines it, may be ordered by a 3.x
+/// encoding that 4.x reads differently. Every doubt rebuilds.
+fn order_may_have_changed(index: &str, fields: &std::collections::HashMap<String, String>) -> bool {
+    let words: Vec<&str> = index.split_whitespace().collect();
+    let upper = |word: &str| word.trim_end_matches(';').to_ascii_uppercase();
+    if words.iter().any(|word| {
+        matches!(
+            upper(word).as_str(),
+            "FULLTEXT" | "SEARCH" | "HNSW" | "DISKANN" | "MTREE"
+        )
+    }) {
+        return true;
+    }
+    let Some(from) = words
+        .iter()
+        .position(|word| matches!(upper(word).as_str(), "FIELDS" | "COLUMNS"))
+    else {
+        return true;
+    };
+    let mut covered = String::new();
+    for word in &words[from + 1..] {
+        if matches!(
+            upper(word).as_str(),
+            "UNIQUE" | "COUNT" | "COMMENT" | "CONCURRENTLY" | "DEFER"
+        ) {
+            break;
+        }
+        covered.push_str(word);
+    }
+    let covered: Vec<&str> = covered
+        .trim_end_matches(';')
+        .split(',')
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .collect();
+    covered.is_empty()
+        || covered.iter().any(|field| {
+            *field != "id"
+                && !fields
+                    .get(*field)
+                    .and_then(|definition| type_of(definition))
+                    .is_some_and(keeps_its_order)
+        })
+}
+
+/// The type of a field definition, `option<record<partner>>` say: what follows
+/// `TYPE` up to the next clause. `None` for a field defined with no type.
+fn type_of(definition: &str) -> Option<String> {
+    let words: Vec<&str> = definition.split_whitespace().collect();
+    let at = words
+        .iter()
+        .position(|word| word.eq_ignore_ascii_case("TYPE"))?;
+    let mut kind = String::new();
+    for word in &words[at + 1..] {
+        if word.chars().all(|c| c.is_ascii_uppercase() || c == '_') && word.len() > 1 {
+            break;
+        }
+        kind.push_str(word);
+    }
+    Some(kind.trim_end_matches(';').to_string())
+}
+
+/// A string, bool, record or uuid, maybe optional: kinds whose index order
+/// 3.x and 4.x agree on. A record's tables are names, not kinds.
+fn keeps_its_order(kind: String) -> bool {
+    let mut outside = String::new();
+    let mut depth_in_record = 0usize;
+    let lower = kind.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(c) = rest.chars().next() {
+        if depth_in_record == 0 && rest.starts_with("record<") {
+            outside.push_str("record ");
+            depth_in_record = 1;
+            rest = &rest["record<".len()..];
+            continue;
+        }
+        if depth_in_record > 0 {
+            match c {
+                '<' => depth_in_record += 1,
+                '>' => depth_in_record -= 1,
+                _ => {}
+            }
+        } else {
+            outside.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    outside
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            matches!(
+                word,
+                "option" | "none" | "string" | "bool" | "record" | "uuid"
+            )
+        })
 }
 
 /// Say which modules a workspace carried, after a restore took its version
@@ -253,7 +466,7 @@ pub async fn carried_before(handle: &Handle, modules: &[String]) -> Result<()> {
         let _: Option<AppliedVersion> = handle
             .conn()
             .upsert((VERSION_TABLE, module.as_str()))
-            .content(record)
+            .content(record.current())
             .await
             .map_err(AppError::from)?;
     }
@@ -350,12 +563,12 @@ fn decimals_at(value: &serde_json::Value, path: &[&str], found: &mut Vec<rust_de
 /// asked (spec 010: a module asks before it applies its own).
 pub async fn current_version(handle: &Handle, module: &str) -> Result<Option<u32>> {
     ensure_version_table(handle).await?;
-    let found: Option<AppliedVersion> = handle
+    let found: Option<StoredVersion> = handle
         .conn()
         .select((VERSION_TABLE, module))
         .await
         .map_err(AppError::from)?;
-    Ok(found.map(|row| row.version))
+    Ok(found.map(|row| row.applied.version))
 }
 
 async fn ensure_version_table(handle: &Handle) -> Result<()> {
@@ -366,6 +579,7 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS module ON {VERSION_TABLE} TYPE string;
              DEFINE FIELD IF NOT EXISTS version ON {VERSION_TABLE} TYPE int;
              DEFINE FIELD IF NOT EXISTS applied_at ON {VERSION_TABLE} TYPE datetime;
+             DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;"
         ),
     )
@@ -404,8 +618,7 @@ async fn define_with_indexes(
     handle: &Handle,
     module: &str,
     definitions: &str,
-    pending: Vec<defaults::Defaulted>,
-    loose: &[defaults::Defaulted],
+    plan: &mut defaults::Plan,
     upgrading: bool,
 ) -> Result<bool> {
     let (rest, indexes) = crate::surql::overwritten_indexes(definitions);
@@ -413,10 +626,11 @@ async fn define_with_indexes(
     // wait until old rows have every new field's default: before, such a
     // statement was refused on an old row for the next new field it did not
     // write. Their order among themselves, and before the indexes, is kept.
-    let (defines, rows) = defaults::rows_apart(&rest);
+    let (defines, rows) = defaults::rows_apart(&rest, std::mem::take(&mut plan.shown));
     define_unless_empty(handle, &defines).await?;
-    defaults::loosen(handle, loose).await?;
-    defaults::fill(handle, module, pending).await?;
+    defaults::prepare_fill(handle, plan).await?;
+    defaults::loosen(handle, &plan.loose).await?;
+    defaults::fill(handle, module, std::mem::take(&mut plan.pending)).await?;
     define_unless_empty(handle, &rows).await?;
     crate::index_build::send(handle, &indexes, upgrading).await
 }
@@ -435,7 +649,7 @@ async fn record_applied(handle: &Handle, module: &str, record: AppliedVersion) -
         let written: std::result::Result<Option<AppliedVersion>, AppError> = handle
             .conn()
             .upsert((VERSION_TABLE, module))
-            .content(record.clone())
+            .content(record.clone().current())
             .await
             .map_err(AppError::from);
         written.map(|_| ())
@@ -493,17 +707,17 @@ pub async fn apply_when_changed(handle: &Handle, module: &str, surql: &str) -> R
 async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> Result<bool> {
     ensure_version_table(handle).await?;
     let fingerprint = fingerprint(surql);
-    let found: Option<AppliedVersion> = handle
+    let found: Option<StoredVersion> = handle
         .conn()
         .select((VERSION_TABLE, module))
         .await
         .map_err(AppError::from)?;
     if found
         .as_ref()
-        .and_then(|row| row.fingerprint.as_deref())
+        .and_then(|row| row.applied.fingerprint.as_deref())
         .is_some_and(|already| already == fingerprint)
     {
-        return Ok(false);
+        return upgrade_indexes(handle, module, surql, found).await;
     }
     let upgrading = found.is_some();
     // The same two halves as `apply`, named the same way.
@@ -514,23 +728,24 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
     // boot knows that nothing has changed.
     // A field added to somebody else's table is the case `defaults` was
     // written for as much as a module's own: the owner's rows are already there.
-    let defaults::Plan { pending, loose } =
-        defaults::before(handle, definitions, surql, &[]).await?;
-    let built =
-        define_with_indexes(handle, module, definitions, pending, &loose, upgrading).await?;
+    let mut plan = defaults::before(handle, definitions, surql, &[]).await?;
+    let built = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     // An addition to somebody else's table can be a computed column too, so it
     // gets the same half a file that a module's own schema does.
     recompute(handle, module, row_statements, upgrading).await?;
-    defaults::tighten(handle, &loose).await?;
+    defaults::tighten(handle, &plan.loose).await?;
     if !built {
         return Ok(true);
+    }
+    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
+        rebuild_indexes(handle, surql).await?;
     }
     let record = AppliedVersion {
         module: module.to_string(),
         // Kept so that a person reading the row can see how many times this
         // file has moved. Nothing compares it.
-        version: found.map(|row| row.version).unwrap_or(0) + 1,
+        version: found.map(|row| row.applied.version).unwrap_or(0) + 1,
         applied_at: chrono::Utc::now(),
         fingerprint: Some(fingerprint.clone()),
     };

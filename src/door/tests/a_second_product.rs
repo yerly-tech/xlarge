@@ -308,7 +308,18 @@ show = "what"
 value = "what"
 "#;
 
+thread_local! {
+    // Each restore reconciliation asks for the build's definitions before
+    // walking every table. Count on the current-thread test runtime.
+    static SCHEMA_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Product for Shop {
+    fn schema_texts(&self) -> Vec<&'static str> {
+        SCHEMA_SCANS.set(SCHEMA_SCANS.get() + 1);
+        Vec::new()
+    }
+
     fn registry(&self) -> Result<Registry> {
         let mut registry = Registry::new();
         registry.add(xlarge_platform::actions::definitions())?;
@@ -2690,6 +2701,7 @@ async fn a_product_puts_a_takeout_back() {
         .await
         .expect("a takeout");
 
+    SCHEMA_SCANS.set(0);
     let (restored, not_granted) = xlarge_door::restore::restore_from(
         &Shop,
         &shop.db,
@@ -2701,6 +2713,7 @@ async fn a_product_puts_a_takeout_back() {
     )
     .await
     .expect("put back");
+    assert_eq!(SCHEMA_SCANS.get(), 1, "restore needs one catalog cleanup");
     assert_eq!(restored.state, tenant::State::Active.to_string());
     assert!(not_granted.is_empty(), "{not_granted:?}");
 

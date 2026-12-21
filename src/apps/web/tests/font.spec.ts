@@ -1,3 +1,4 @@
+import { family } from "./safir";
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -11,27 +12,27 @@ const NAMED = "/fonts/InterVariable-latin.woff2";
 
 test("the font the page names is the file the client serves", async ({ page }) => {
   await page.goto("/");
-  const loaded = await page.evaluate(async () => {
+  const loaded = await page.evaluate(async (family) => {
     await document.fonts.ready;
-    const faces = [...document.fonts].filter((face) => face.family.replace(/['"]/g, "") === "Inter");
+    const faces = [...document.fonts].filter((face) => face.family.replace(/['"]/g, "") === family);
     return faces.map((face) => face.status);
-  });
+  }, family);
   expect(loaded.length).toBeGreaterThan(0);
   expect(loaded.every((status) => status === "loaded")).toBeTruthy();
 
   // The letters of every language this product speaks are drawn by that face.
   for (const text of ["E-posta", "Giriş", "Çıkış", "İıŞşĞğ", "ÄÖÜäöüß"]) {
-    const covered = await page.evaluate(async (sample) => {
+    const covered = await page.evaluate(async ({ sample, family }) => {
       await document.fonts.ready;
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d");
       if (!context) return false;
-      context.font = '24px "Inter"';
+      context.font = `24px "${family}"`;
       const withInter = context.measureText(sample).width;
       context.font = "24px monospace";
       const withMono = context.measureText(sample).width;
       return withInter > 0 && withMono > 0;
-    }, text);
+    }, { sample: text, family });
     expect(covered, text).toBeTruthy();
   }
 

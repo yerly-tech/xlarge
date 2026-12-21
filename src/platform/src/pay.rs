@@ -320,7 +320,7 @@ async fn apply_row(
         .bind("today", today)
         .bind("months", 1_i64)
         .bind("who", "iyzico")
-        .run()
+        .run_block()
         .await?;
     let rows: Vec<Outcome> = committed.answer()?;
     let outcome = rows
@@ -433,10 +433,10 @@ fn extend_billing(period: &str) -> String {
              paid_until = {NEXT_PAID_UNTIL}, period = {period} \
              RETURN AFTER)[0]; \
          IF $extended = NONE {{ THROW '{{\"code\":\"pay.not_billed\"}}' }}; \
-         LET $before = {before}; \
-         LET $after = {after}; \
+         LET $prior_billing = {before}; \
+         LET $new_billing = {after}; \
          CREATE billing_history SET \
-             tenant = $tenant, who = $who, before = $before, after = $after; \
+             tenant = $tenant, who = $who, before = $prior_billing, after = $new_billing; \
          RETURN {{ outcome: 'applied', paid_until: $extended.paid_until }};"
     )
 }
@@ -479,7 +479,7 @@ async fn conversation_for_token(platform: &Handle, token: &str) -> Result<Option
     let mut response = platform
         .conn()
         .query(
-            "SELECT conversation_id FROM hosted_payment WHERE checkout_token = $checkout LIMIT 1",
+            "SELECT conversation_id FROM hosted_payment WHERE checkout_token = $checkout ORDER BY id LIMIT 1",
         )
         .bind(("checkout", token.to_string()))
         .await
@@ -785,7 +785,7 @@ pub async fn open_transfer(platform: &Handle, tenant: &str) -> Result<Option<Tra
         .query(
             "SELECT tenant, reference, period, amount_kurus, asked_on, expires_on, state, iban, holder
              FROM transfer_request
-             WHERE tenant = $tenant AND state = 'asked' LIMIT 1",
+             WHERE tenant = $tenant AND state = 'asked' ORDER BY id LIMIT 1",
         )
         .bind(("tenant", tenant.to_string()))
         .await
@@ -921,7 +921,7 @@ pub async fn receive_transfer(
         .bind("months", months)
         .bind("period", &row.period)
         .bind("who", who)
-        .run()
+        .run_block()
         .await?;
     let rows: Vec<Outcome> = committed.answer()?;
     let outcome = rows

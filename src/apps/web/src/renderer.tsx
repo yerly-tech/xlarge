@@ -621,7 +621,7 @@ export function Page(props: { root: Component; ctx: RenderContext }): JSX.Elemen
         </div>
       }
     >
-      <div class="flex flex-col gap-5">
+      <div class="flex flex-col gap-(--safir-gap)">
         <Show when={betaNotice()}>
           <Toast tone="warning">{props.ctx.t("module.stage.beta_notice")}</Toast>
         </Show>
@@ -872,7 +872,7 @@ function Block(props: Props): JSX.Element {
         );
       case "Detail":
         return (
-          <section class="xl-card px-5 py-1.5">
+          <section class="xl-card px-(--safir-inset) py-1.5">
             <Render component={props.component} ctx={props.ctx} />
           </section>
         );
@@ -880,16 +880,16 @@ function Block(props: Props): JSX.Element {
         // `Render` rings the form a guide names. A dialog form is its button.
         if (p().dialog === true) return <Render component={props.component} ctx={props.ctx} />;
         return (
-          <section class="xl-card p-5">
+          <section class="xl-card p-(--safir-inset)">
             <Show when={p().title}>
-              <h2 class="mb-4 text-[15px] font-semibold">{props.ctx.t(String(p().title))}</h2>
+              <h2 class="mb-4 text-xl-15 font-semibold">{props.ctx.t(String(p().title))}</h2>
             </Show>
             <Render component={props.component} ctx={props.ctx} />
           </section>
         );
       case "Wizard":
         return (
-          <section class="xl-card p-5">
+          <section class="xl-card p-(--safir-inset)">
             <Render component={props.component} ctx={props.ctx} />
           </section>
         );
@@ -1480,7 +1480,7 @@ function Conversation(props: Props): JSX.Element {
               ];
               return (
               <li class={`flex flex-col gap-0.5 ${said.mine ? "items-end" : "items-start"}`}>
-                <span class="px-1 text-[11px] text-xl-faint">
+                <span class="px-1 text-xl-11 text-xl-faint">
                   {said.mine
                     ? props.ctx.t("talk.you")
                     : (said.by?.name ?? props.ctx.t("talk.former"))}
@@ -1537,7 +1537,7 @@ function Conversation(props: Props): JSX.Element {
                     fallback={
                       <button
                         type="button"
-                        class="cursor-pointer px-1 text-[11px] text-xl-muted hover:text-xl-danger"
+                        class="cursor-pointer px-1 text-xl-11 text-xl-muted hover:text-xl-danger"
                         onClick={() => setAsking(said.id)}
                       >
                         {props.ctx.t("talk.take_back")}
@@ -1608,7 +1608,7 @@ function Conversation(props: Props): JSX.Element {
               <Icon name="bell" class="size-4" />
               {props.ctx.t("talk.tell")}
               <Show when={tell().length > 0}>
-                <span class="rounded-full bg-xl-blue px-1.5 text-[11px] text-xl-on-blue">{tell().length}</span>
+                <span class="rounded-full bg-xl-blue px-1.5 text-xl-11 text-xl-on-blue">{tell().length}</span>
               </Show>
             </button>
           </Show>
@@ -1657,7 +1657,7 @@ function Card(props: Props): JSX.Element {
   const open = () => p().plain === true || holdsTiles(props.component.id, props.ctx.childrenOf);
   const title = () => (
     <>
-      <h2 class="text-[15px] font-semibold text-xl-navy">{props.ctx.t(String(p().title))}</h2>
+      <h2 class="text-xl-15 font-semibold text-xl-navy">{props.ctx.t(String(p().title))}</h2>
       <Show when={p().subtitle}>
         <span class="text-sm text-xl-muted">{props.ctx.t(String(p().subtitle))}</span>
       </Show>

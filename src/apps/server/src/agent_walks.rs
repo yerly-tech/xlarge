@@ -229,12 +229,16 @@ async fn a_request_in_words_becomes_a_draft_quote() {
     assert_eq!(refused.code, "agent.not_lent");
 }
 
-/// **What was sent to a model and what came back is never logged**, whatever
-/// `RUST_LOG` asks for: rig writes both, pretty-printed, at TRACE under its
-/// own targets, and the server's filter turns those off.
-#[test]
-fn a_model_s_words_are_never_logged_whatever_rust_log_says() {
+/// The SDK traces the request before Wire can refuse it.
+#[tokio::test]
+async fn a_model_s_words_are_never_logged_whatever_rust_log_says() {
     use std::sync::{Arc, Mutex};
+    use tracing_subscriber::prelude::*;
+    use xlarge_platform::agents::{
+        Shape, guard,
+        provider::{Provider, Said},
+        rig::{RigProvider, Wire},
+    };
 
     #[derive(Clone)]
     struct Lines(Arc<Mutex<Vec<u8>>>);
@@ -249,19 +253,53 @@ fn a_model_s_words_are_never_logged_whatever_rust_log_says() {
     }
     let logged = Lines(Arc::new(Mutex::new(Vec::new())));
     let writer = logged.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .with_env_filter(crate::log_filter(Some(
-            "trace,rig::completions=trace,rig::streaming=trace",
+    let subscriber = tracing_subscriber::registry()
+        .with(crate::log_filter(Some(
+            "trace,rig::completions=trace,rig::streaming=trace,anthropic=trace,\
+             anthropic::http=trace,anthropic::http::body=trace,\
+             anthropic::http::body::response=trace",
         )))
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        tracing::trace!(target: "rig::completions", "request: words-never-logged-1");
-        tracing::trace!(target: "rig::streaming", "chunk: words-never-logged-2");
-        tracing::trace!(target: "xlarge::walk", "a line that is kept");
-    });
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(move || writer.clone()),
+        );
+    let _scope = tracing::subscriber::set_default(subscriber);
+    tracing::trace!(target: "rig::completions", "request: words-never-logged-1");
+    tracing::trace!(target: "rig::streaming", "chunk: words-never-logged-2");
+    tracing::trace!(target: "anthropic", "words-never-logged-3");
+    tracing::trace!(target: "anthropic::http::body", "words-never-logged-4");
+    tracing::trace!(target: "anthropic::http::body::response", "words-never-logged-5");
+    tracing::trace!(target: "xlarge::walk", "a line that is kept");
+
+    let provider = RigProvider::new(
+        Shape::Anthropic,
+        Wire::default(),
+        "https://model.invalid",
+        None,
+        "claude",
+    );
+    let asked = Asked {
+        instructions: "secret-instructions",
+        workspace: None,
+        tools: vec![],
+        said: vec![Said::Person {
+            words: "private-prompt canary@example.com".into(),
+        }],
+        guard: Some(guard::Run::blank()),
+    };
+    assert_eq!(
+        provider.reply(&asked).await.unwrap_err().code,
+        guard::REFUSED
+    );
     let logs = String::from_utf8(logged.0.lock().expect("logs").clone()).expect("text");
     assert!(logs.contains("a line that is kept"), "{logs}");
-    assert!(!logs.contains("words-never-logged"), "{logs}");
+    for words in [
+        "words-never-logged",
+        "secret-instructions",
+        "private-prompt",
+        "canary@example.com",
+    ] {
+        assert!(!logs.contains(words), "{logs}");
+    }
 }

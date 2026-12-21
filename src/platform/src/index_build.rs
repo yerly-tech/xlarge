@@ -120,8 +120,11 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
                 "an index is in error, and is built again"
             );
         }
-        if index.unique {
-            build_now(handle, index, &fingerprint).await?;
+        // An upgrade or restore can add a whole empty table. Deferring
+        // its index leaves the file unrecorded, so the grant step runs
+        // the same definitions and recompute again.
+        if index.unique || empty(handle, &index.table).await {
+            build_now(handle, index, &fingerprint, &found).await?;
         } else {
             build_behind(handle, index, fingerprint);
             all_built = false;
@@ -130,9 +133,26 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
     Ok(all_built)
 }
 
+/// One row is enough to keep a normal index off the startup path.
+/// If we cannot tell, retain the background build.
+async fn empty(handle: &Handle, table: &str) -> bool {
+    handle
+        .conn()
+        .query("SELECT VALUE id FROM type::table($table) LIMIT 1;")
+        .bind(("table", table.to_string()))
+        .await
+        .and_then(|mut response| response.take(0))
+        .is_ok_and(|ids: Vec<serde_json::Value>| ids.is_empty())
+}
+
 /// Built before the server answers. A refusal (a duplicate under a UNIQUE
 /// index) stops the boot and names the index.
-async fn build_now(handle: &Handle, index: &IndexStatement, fingerprint: &str) -> Result<()> {
+async fn build_now(
+    handle: &Handle,
+    index: &IndexStatement,
+    fingerprint: &str,
+    previous: &Found,
+) -> Result<()> {
     let started = std::time::Instant::now();
     if let Err(err) =
         crate::db::define_again_on_conflict(handle.conn(), &format!("{};", index.text)).await
@@ -147,8 +167,20 @@ async fn build_now(handle: &Handle, index: &IndexStatement, fingerprint: &str) -
         );
         return Err(err.with("index", format!("{}.{}", index.table, index.name)));
     }
-    mark(handle, index, false);
     let shown = found(handle, index).await?.shown;
+    // A 4.x OVERWRITE can reuse a healthy index. If we lost the fingerprint
+    // and the definition did not change, verify uniqueness over all rows again
+    // before trusting the index and recording a new fingerprint.
+    if previous.kept_fingerprint.is_none() && previous.shown.is_some() && previous.shown == shown {
+        let rebuild = format!("REBUILD INDEX {} ON {};", index.name, index.table);
+        crate::db::define_again_on_conflict(handle.conn(), &rebuild)
+            .await
+            .map_err(|err| {
+                mark(handle, index, true);
+                err.with("index", format!("{}.{}", index.table, index.name))
+            })?;
+    }
+    mark(handle, index, false);
     keep(handle, index, fingerprint, shown.as_deref()).await?;
     let rows = rows(handle, &index.table).await;
     tracing::info!(

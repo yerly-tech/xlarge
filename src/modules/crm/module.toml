@@ -2,7 +2,7 @@ key = "crm"
 name = "Leads"
 group = "commercial"
 edition = "community"
-schema_version = 12
+schema_version = 13
 # A lead may be a partner's, and a won one becomes a partner.
 depends_on = ["partners"]
 # A won lead's quote where the workspace has sales (spec 081);

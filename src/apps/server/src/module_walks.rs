@@ -282,7 +282,7 @@ async fn the_owner_switches_modules_and_a_manager_only_reads_them() {
     // On brings what it needs: bank needs accounting. Payment needs the
     // bank, so it is off first. The import needs the chart too, so it is
     // off before the chart can be.
-    for module in ["payment", "bank", "odoo", "accounting"] {
+    for module in ["payment", "bank", "erp_import", "accounting"] {
         let (status, off) = send(
             owner.clone(),
             "workspace.switch_off",
@@ -315,11 +315,11 @@ async fn the_owner_switches_modules_and_a_manager_only_reads_them() {
     let (status, on) = send(
         owner.clone(),
         "workspace.switch_on",
-        serde_json::json!({ "id": "odoo" }),
+        serde_json::json!({ "id": "erp_import" }),
     )
     .await;
     assert_eq!(status, 200, "{on}");
-    assert_eq!(on["switched"], serde_json::json!(["odoo"]));
+    assert_eq!(on["switched"], serde_json::json!(["erp_import"]));
     let (status, on) = send(
         owner.clone(),
         "workspace.switch_on",
@@ -377,7 +377,10 @@ async fn the_owner_switches_modules_and_a_manager_only_reads_them() {
                 serde_json::json!(["payment"])
             ),
             ("workspace.switch_off".into(), serde_json::json!(["bank"])),
-            ("workspace.switch_off".into(), serde_json::json!(["odoo"])),
+            (
+                "workspace.switch_off".into(),
+                serde_json::json!(["erp_import"])
+            ),
             (
                 "workspace.switch_off".into(),
                 serde_json::json!(["accounting"])
@@ -386,7 +389,10 @@ async fn the_owner_switches_modules_and_a_manager_only_reads_them() {
                 "workspace.switch_on".into(),
                 serde_json::json!(["accounting", "bank"])
             ),
-            ("workspace.switch_on".into(), serde_json::json!(["odoo"])),
+            (
+                "workspace.switch_on".into(),
+                serde_json::json!(["erp_import"])
+            ),
             ("workspace.switch_on".into(), serde_json::json!(["payment"])),
             (
                 "workspace.switch_off".into(),

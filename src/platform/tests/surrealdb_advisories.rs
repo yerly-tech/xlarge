@@ -1,4 +1,4 @@
-//! What SurrealDB 3.3.5 leaves to us (docs/platform-auth.md, "SurrealDB 3.3.5").
+//! Application safeguards retained after the SurrealDB 4.1.2 upgrade.
 
 use rust_decimal::Decimal;
 use xlarge_platform::db::{Db, TenantId};

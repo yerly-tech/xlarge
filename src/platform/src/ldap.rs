@@ -530,7 +530,7 @@ async fn named_by_an_owner(handle: &Handle, email: &str) -> Result<Option<String
 async fn server(handle: &Handle) -> Result<Option<Server>> {
     let mut response = handle
         .conn()
-        .query("SELECT url, starttls, mode, base, filter, bind_dn, user_dn, version FROM ldap_server LIMIT 1")
+        .query("SELECT url, starttls, mode, base, filter, bind_dn, user_dn, version FROM ldap_server ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let rows: Vec<ServerRow> = response.take(0).map_err(AppError::from)?;
@@ -549,7 +549,7 @@ async fn server(handle: &Handle) -> Result<Option<Server>> {
 async fn service_password(handle: &Handle) -> Result<String> {
     let mut response = handle
         .conn()
-        .query("SELECT sealed, key_id FROM ldap_secret LIMIT 1")
+        .query("SELECT sealed, key_id FROM ldap_secret ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let rows: Vec<Sealed> = response.take(0).map_err(AppError::from)?;
@@ -688,7 +688,7 @@ pub async fn shown(handle: &Handle) -> Result<serde_json::Value> {
 async fn secret_is_kept(handle: &Handle) -> Result<bool> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE id FROM ldap_secret LIMIT 1")
+        .query("SELECT VALUE id FROM ldap_secret ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;

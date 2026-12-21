@@ -133,7 +133,7 @@ pub async fn suggestions(handle: &Handle, lead: &str) -> Result<Vec<Suggestion>>
                     OR ($company != '' AND company != NONE
                         AND fn::fold_key(company) = $company))
                AND {READ_IN_REF}
-             LIMIT 50;",
+             ORDER BY id LIMIT 50;",
         ))
         .bind(("lead", source.id.clone()))
         .bind(("xl_open", open))

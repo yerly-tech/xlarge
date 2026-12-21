@@ -41,8 +41,13 @@ xlarge install --manifest release.json \
 
 `install` writes the stack under `/opt/yerly-xl` (change it with
 `--install-dir`), creates the database and admin secrets in
-`/opt/yerly-xl/secrets` with mode 0600 inside a mode-0700 folder, and starts the
-compose project. It creates the `acme` workspace and makes the install's e-mail
+the mode-0700 folder `/opt/yerly-xl/secrets`, and starts the Compose project.
+The server waits for a healthy database. Caddy starts when the server process
+starts, so Compose returns while the server is still waiting for its workspace.
+Harbor can then run the admin command inside the server container. The same
+ordering lets a store move import its backup before Harbor checks HTTP health.
+
+The admin command creates the `acme` workspace and makes the install's e-mail
 address its owner, then prints that owner's password once. Open the `https://`
 address and sign in with the e-mail address and password. Backup folders are
 mode 0700 and their files mode 0600, including folders an earlier install left
@@ -84,12 +89,17 @@ only when `~/.config/xlarge/fleet.toml` exists.
 
 ## The release manifest
 
+Set `database_version` to the exact SurrealDB version of the pinned image.
+Harbor requires it for new Docker installs and updates. Only an already
+installed legacy release may omit it, in which case Harbor assumes 3.3.5.
+
 For now the manifest is a file. It names the version and the three images,
 each pinned by digest; `deploy/harbor/release.json.example` is the shape.
 
 ```json
 {
   "version": "0.1.0",
+  "database_version": "4.1.2",
   "images": {
     "database": { "image": "surrealdb/surrealdb", "digest": "sha256:…" },
     "server": { "image": "ghcr.io/example/xlarge-server", "digest": "sha256:…" },
@@ -275,6 +285,20 @@ refuses the release. With no key written into `src/harbor/src/update.rs` yet
 (the maintainer's key day writes all four), every update is refused, which is
 the safe side.
 
+On a fresh install Harbor runs the owner setup in a container with no
+HTTP server. It starts the normal server once provisioning finishes.
+
+Before moving between database majors on Linux, Harbor checks the mounted
+namespace, password files and Caddyfile and grants each service its file
+groups. Keep the secrets directory private (0700) and the files at 0640.
+Harbor stops the serving process before export, keeping the database up
+for the admin commands. It saves the platform erasure records separately
+in the checked backup and verifies them on the new store before reopening.
+An ordinary workspace restore cannot supply those records. If rollback
+recreates the old store, Harbor recovers the ledger from the sealed move
+backup before it ends maintenance. A failed comparison leaves maintenance
+on. A retry checks the ledger again without deleting a restored tenant.
+
 A release that verifies is then taken in this order: maintenance is turned on,
 a backup of the stack is taken and its checksum and file count are checked,
 the three `@sha256:` digests are written into `compose.yml`, `docker compose
@@ -450,9 +474,15 @@ list to be exactly the actions.
   healthchecks as `deploy/` has them.
 - `Caddyfile` — the one name, the certificate's e-mail, `reverse_proxy
   server:3001`.
-- `secrets/db_password`, `secrets/database.env`, `secrets/admin_password` —
-  mode 0600; a second install keeps them, so the database the volume was made
-  with keeps its password.
+- `secrets/db_password` and `secrets/database.env` stay mode 0600. The server
+  never receives the database root credentials. A second install keeps the
+  existing passwords.
+- Linux Compose bind-mounts `secrets/namespace.surql` into the database and
+  `secrets/namespace_password` and `secrets/admin_password` into the server.
+  Harbor sets these files and the mounted Caddyfile to 0640 and gives each
+  service the numeric groups of its mounts. The secrets folder stays 0700.
+  Run `scripts/rehearse/harbor-fresh.sh` with the built installer and server
+  paths to check a fresh Linux project with isolated volumes and no exposed ports.
 - `release.json` — the manifest this install came from.
 
 `status` and `logs` read the same folder. Nothing outside it is written except

@@ -156,7 +156,7 @@ pub async fn row_named(handle: &Handle, named: &str) -> Result<ClaimRow> {
                 .company_read()
                 .conn()
                 .query(format!(
-                    "SELECT {FIELDS} FROM expense_claim WHERE code = $code AND {READ_IN} LIMIT 1"
+                    "SELECT {FIELDS} FROM expense_claim WHERE code = $code AND {READ_IN} ORDER BY id LIMIT 1"
                 ))
                 .bind(("xl_open", open))
                 .bind(("xl_companies", companies))

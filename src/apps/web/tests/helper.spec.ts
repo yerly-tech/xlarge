@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { labels, revealEntry, signIn } from "./session";
+import { touch } from "./safir";
 
 // YerlyBot, the bubble in the corner of every screen (spec 036). On the
 // people's screen it offers the article about that screen, finds it by words
@@ -31,6 +32,18 @@ for (const [width, height, name] of [
     await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
     const bubble = page.getByRole("dialog", { name: text("helper.title") });
     await expect(bubble).toBeVisible();
+    if (name === "phone") {
+      const small = await bubble.locator("button").evaluateAll(
+        (buttons, min) =>
+          buttons
+            .filter((button) => button.getClientRects().length > 0)
+            .map((button) => button.getBoundingClientRect())
+            .filter((box) => box.width < min || box.height < min)
+            .map((box) => `${box.width}x${box.height}`),
+        touch,
+      );
+      expect(small, "small buttons in the bubble are finger targets").toEqual([]);
+    }
     await expect(bubble.getByText(text("helper.subtitle"))).toBeVisible();
     await expect(bubble.getByText(text("helper.for_this_screen"))).toBeVisible();
     await expect(bubble.getByRole("button", { name: "Kişileri davet etmek ve roller" })).toBeVisible();

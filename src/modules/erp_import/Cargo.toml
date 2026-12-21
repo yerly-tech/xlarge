@@ -1,0 +1,52 @@
+[package]
+name = "xlarge-module-erp-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+# One test binary, tests/it.rs, not one per file in tests/.
+autotests = false
+
+[dependencies]
+# A number a module stores is a decimal, never a float
+# (docs/module-contract.md rule 13).
+rust_decimal = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+surrealdb = { workspace = true }
+xlarge-platform = { workspace = true }
+xlarge-module-partners = { path = "../partners" }
+xlarge-module-products = { path = "../products" }
+xlarge-module-uom = { path = "../uom" }
+xlarge-module-accounting = { path = "../accounting" }
+xlarge-module-invoice = { path = "../invoice" }
+xlarge-module-tax = { path = "../tax" }
+xlarge-module-currency = { path = "../currency" }
+# The PDF zip's checksum is the same hash a stored file keeps.
+sha2 = { workspace = true }
+hex = { workspace = true }
+# `.xlsx` is a zip of XML. The same pin the platform's spreadsheet reader
+# keeps: zip 9 is what the writer links, and this reader too; only candle-core
+# still pulls zip 8 for the model files it reads.
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true }
+rust_decimal = { workspace = true }
+xlarge-catalog = { workspace = true }
+# The invoice table names a sales order. The test migrates that table
+# and does not sell anything.
+xlarge-module-sales = { path = "../sales" }
+# The test builds the PDF zip the load reads, with the reader's zip 9.
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it.rs"

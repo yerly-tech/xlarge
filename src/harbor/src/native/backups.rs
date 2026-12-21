@@ -131,8 +131,27 @@ impl Native<'_> {
 
     /// Put one backup back, once it is proved good. No safety copy is taken:
     /// a rollback already holds the pre-update backup.
-    pub(super) fn restore_folder(&self, folder: &Path) -> Result<(), Error> {
+    pub(super) fn restore_folder(
+        &self,
+        folder: &Path,
+        applied: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         backup::put_back_on(self, folder, backup::TENANT)?;
+        applied()?;
+        self.give_the_data_to_the_service()
+    }
+
+    /// Prove a fresh export of the live workspace under a throwaway name.
+    /// The original backup cannot prove the running store is readable.
+    pub(super) fn verify_restored_store(&self, backup_dir: &Path) -> Result<(), Error> {
+        let path = backup_dir.join(".rollback-check.xlarge");
+        let file = owned_path(&path)?;
+        let checked = self
+            .admin_tenant(&["export", "--tenant", backup::TENANT, "--out", &file])
+            .and_then(|_| self.admin_tenant(&["restore-check", "--file", &file]));
+        let removed = std::fs::remove_file(&path);
+        checked?;
+        removed.map_err(|source| Error::Io { path, source })?;
         self.give_the_data_to_the_service()
     }
 }

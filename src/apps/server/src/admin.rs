@@ -573,7 +573,18 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                 record.key,
                 file.display()
             );
+            let manifests = modules::manifests()?;
             for module in to_grant {
+                let Some(manifest) = manifests.iter().find(|m| m.key == module) else {
+                    eprintln!("{module:?} was not granted because this build does not carry it");
+                    continue;
+                };
+                if manifest.edition == xlarge_platform::manifest::Edition::Community {
+                    eprintln!(
+                        "{module} was not granted because it is outside this server's free list"
+                    );
+                    continue;
+                }
                 eprintln!(
                     "{module} is an enterprise module and is not granted again by itself: \
                      xlarge-server admin entitlement grant --tenant {} --module {module}",
@@ -665,18 +676,8 @@ pub(crate) async fn check_restore(
             files += 1;
         }
         let people = identity::list_users(&handle).await?.len();
-        let entries = match audit::verify(&handle).await? {
-            audit::Verdict::Whole { entries } => entries,
-            audit::Verdict::Changed { seq } => {
-                return Err(AppError::new("audit.changed").with("seq", seq));
-            }
-            audit::Verdict::Broken { seq, expected } => {
-                return Err(AppError::new("audit.broken")
-                    .with("seq", seq)
-                    .with("expected", expected));
-            }
-        };
-        Result::Ok((people, files, entries))
+        let chain = audit_line(&handle).await?;
+        Result::Ok((people, files, chain))
     }
     .await;
     // Removed whatever the reading found, a restore that stopped half way
@@ -688,10 +689,10 @@ pub(crate) async fn check_restore(
     } else {
         Ok(())
     };
-    let (people, files, entries) = read?;
+    let (people, files, chain) = read?;
     removed?;
     println!(
-        "{} restored as {check}: {people} people, {files} files, the chain whole with {entries} entries; {check} removed",
+        "{} restored as {check}: {people} people, {files} files, {chain}; {check} removed",
         file.display()
     );
     Ok(())
@@ -699,7 +700,96 @@ pub(crate) async fn check_restore(
 
 #[cfg(test)]
 mod checks {
-    use super::check_name;
+    use super::*;
+    use xlarge_platform::db::Handle;
+
+    async fn empty_chain() -> Result<Handle> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        identity::migrate(&handle).await?;
+        Ok(handle)
+    }
+
+    async fn append(handle: &Handle) -> Result<audit::Entry> {
+        note_in_the_chain_by_the_machine(handle, "acme", "test.write", serde_json::json!({}))
+            .await?;
+        Ok(audit::head(handle).await?.expect("just appended"))
+    }
+
+    #[tokio::test]
+    async fn audit_line_names_the_newest_entry() -> Result<()> {
+        let handle = empty_chain().await?;
+        append(&handle).await?;
+        let last = append(&handle).await?;
+        assert_eq!(
+            audit_line(&handle).await?,
+            format!(
+                "the chain is whole: 2 entries, head #{} {}",
+                last.seq, last.hash
+            )
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audit_line_rejects_a_head_that_moved_after_verification() -> Result<()> {
+        let handle = empty_chain().await?;
+        let first = append(&handle).await?;
+        let second = append(&handle).await?;
+        for (entries, head) in [(0, Some(first)), (1, Some(second)), (1, None)] {
+            let error = audit_head(entries, head).expect_err("the two reads disagree");
+            assert_eq!(error.code, "db.conflict");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audit_line_changes_when_the_end_is_cut_off() -> Result<()> {
+        let handle = empty_chain().await?;
+        let first = append(&handle).await?;
+        let last = append(&handle).await?;
+        let before = audit_line(&handle).await?;
+        handle
+            .conn()
+            .query(
+                "REMOVE EVENT audit_is_append_only ON TABLE audit; DELETE audit WHERE seq = $seq",
+            )
+            .bind(("seq", last.seq))
+            .await?
+            .check()?;
+        let after = audit_line(&handle).await?;
+        assert!(before.ends_with(&format!("head #{} {}", last.seq, last.hash)));
+        assert!(after.ends_with(&format!("head #{} {}", first.seq, first.hash)));
+
+        // The saved head can be replaced even when the chain grows past it.
+        let lookup = "SELECT VALUE hash FROM audit WHERE seq = 2;";
+        let missing: Vec<String> = handle.conn().query(lookup).await?.take(0)?;
+        assert!(missing.is_empty());
+        note_in_the_chain_by_the_machine(
+            &handle,
+            "acme",
+            "test.replacement",
+            serde_json::json!({}),
+        )
+        .await?;
+        let newest = append(&handle).await?;
+        assert_eq!(newest.seq, 3);
+        assert!(audit_line(&handle).await?.ends_with(&newest.hash));
+        let hashes: Vec<String> = handle.conn().query(lookup).await?.take(0)?;
+        assert_eq!(hashes.len(), 1);
+        assert_ne!(hashes[0], last.hash);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audit_line_for_an_empty_chain() -> Result<()> {
+        let handle = empty_chain().await?;
+        assert_eq!(
+            audit_line(&handle).await?,
+            "the chain is whole: 0 entries, no head"
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_check_name_has_the_second_and_a_random_tail() {
@@ -1030,8 +1120,8 @@ pub(crate) async fn grant_community(
 }
 
 /// Put a workspace back from its takeout, ready to use: the door's restore
-/// (spec 080), with this build's modules — the community ones granted as a
-/// new workspace's are, the enterprise ones named for the operator.
+/// (spec 080) grants the kind's modules and community modules switched on
+/// before the move. It returns the names that need the operator's attention.
 pub(crate) async fn restore_onto<R, F>(
     db: &Db,
     store: &Store,
@@ -1381,15 +1471,33 @@ pub(crate) async fn audit_command(db: &Db, tenant: &str) -> Result<()> {
         return Err(AppError::new("tenant.deleted").on_field("tenant"));
     }
     let handle = db.tenant(&TenantId::parse(tenant)?).await?;
-    match audit::verify(&handle).await? {
+    println!("{}", audit_line(&handle).await?);
+    Ok(())
+}
+
+async fn audit_line(handle: &xlarge_platform::db::Handle) -> Result<String> {
+    match audit::verify(handle).await? {
         audit::Verdict::Whole { entries } => {
-            println!("the chain is whole: {entries} entries");
-            Ok(())
+            let unit = if entries == 1 { "entry" } else { "entries" };
+            let head = audit_head(entries, audit::head(handle).await?)?;
+            Ok(format!("the chain is whole: {entries} {unit}, {head}"))
         }
         audit::Verdict::Changed { seq } => Err(AppError::new("audit.changed").with("seq", seq)),
         audit::Verdict::Broken { seq, expected } => Err(AppError::new("audit.broken")
             .with("seq", seq)
             .with("expected", expected)),
+    }
+}
+
+fn audit_head(entries: usize, head: Option<audit::Entry>) -> Result<String> {
+    // Verification numbers entries from one. A different end means the
+    // chain moved between verification and the head read.
+    match (entries, head) {
+        (0, None) => Ok("no head".to_owned()),
+        (1.., Some(entry)) if usize::try_from(entry.seq) == Ok(entries) => {
+            Ok(format!("head #{} {}", entry.seq, entry.hash))
+        }
+        _ => Err(AppError::new("db.conflict")),
     }
 }
 

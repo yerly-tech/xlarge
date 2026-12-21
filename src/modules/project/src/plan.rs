@@ -296,7 +296,7 @@ pub async fn check_parent(handle: &Handle, project: &str, parent: &str) -> Resul
         .query(format!(
             "SELECT record::id(project) AS project,
                     IF parent = NONE THEN NONE ELSE record::id(parent) END AS parent
-             FROM type::record('project_task', $id) WHERE {READ_IN}"
+             FROM project_task WHERE id = type::record('project_task', $id) {READ_AND}"
         ))
         .bind(("id", parent.to_string()))
         .bind(("xl_open", open))

@@ -120,6 +120,7 @@ async fn course_page(
         price_kurus: row.price_kurus,
         currency: currency.trim().to_ascii_uppercase(),
         admitted,
+        signed_in: learner.is_some(),
         lessons: lessons
             .into_iter()
             .map(|lesson| {

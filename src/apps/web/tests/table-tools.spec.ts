@@ -1,3 +1,4 @@
+import { compactRow, listRow, touch } from "./safir";
 import { expect, test, type Page } from "@playwright/test";
 import { labels, openEntry, signIn, unique } from "./session";
 
@@ -87,15 +88,15 @@ test("a list has one bar, a header that stays, and twelve rows or sixteen compac
     }
     await expect(page.locator("main .xl-list-bar")).toHaveCount(1);
 
-    // Comfortable: a row is 40 px, and twelve are in view.
+    // Comfortable: twelve single-line rows are in view.
     const height = await table.locator("tbody tr").first().evaluate((row) => row.getBoundingClientRect().height);
-    expect(Math.round(height), `${list.entry}: a comfortable row`).toBe(40);
+    expect(Math.round(height), `${list.entry}: a comfortable row`).toBe(listRow);
     expect(await rowsInView(page), `${list.entry}: rows in view, comfortable`).toBeGreaterThanOrEqual(12);
 
     // Compact: 32 px, and sixteen.
     await page.evaluate(() => document.documentElement.classList.add("compact"));
     const compact = await table.locator("tbody tr").first().evaluate((row) => row.getBoundingClientRect().height);
-    expect(Math.round(compact), `${list.entry}: a compact row`).toBe(32);
+    expect(Math.round(compact), `${list.entry}: a compact row`).toBe(compactRow);
     expect(await rowsInView(page), `${list.entry}: rows in view, compact`).toBeGreaterThanOrEqual(16);
 
     // The header row stays in view while the rows scroll under it.
@@ -214,7 +215,7 @@ for (const width of [390, 360]) {
       expect(header, "the header row is out of sight").toBeLessThanOrEqual(1);
       await noSidewaysScroll(page);
       const card = cards.first().boundingBox();
-      expect((await card)?.height ?? 0, "a card is a finger's target").toBeGreaterThanOrEqual(44);
+      expect((await card)?.height ?? 0, "a card is a finger's target").toBeGreaterThanOrEqual(touch);
     }
 
     // A card opens what its row opens: the partner's own screen.
