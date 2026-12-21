@@ -258,6 +258,112 @@ async fn the_pick_list_takes_the_soonest_to_expire_and_never_an_expired_batch() 
     Ok(())
 }
 
+async fn removal_days(world: &World, days: i64) -> Result<()> {
+    use xlarge_module_stock::{actions, levels};
+    let acid = actions::scan(&world.handle, "ACID").await?;
+    let product = acid.iter().find(|hit| hit.what == "product").expect("acid");
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({
+            "id": product.id, "removalDays": days
+        }))
+        .expect("a setting"),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_pick_list_skips_b_on_its_removal_day_and_ships_a() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 30).await?;
+    let order = an_order(&world, "2").await?;
+    let before = delivery::view(&world.handle, &order.row.id, "2026-10-01").await?;
+    assert_eq!(before.picks[0].lot.as_deref(), Some("B"));
+    let today = delivery::view(&world.handle, &order.row.id, "2026-10-02").await?;
+    assert_eq!(today.picks[0].lot.as_deref(), Some("A"));
+    let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
+    assert_eq!(note.lines[0].lot.as_deref(), Some("A"));
+
+    // With zero removal days, B leaves the list on its expiry day.
+    removal_days(&world, 0).await?;
+    let next = an_order(&world, "1").await?;
+    let before = delivery::view(&world.handle, &next.row.id, "2026-10-31").await?;
+    assert_eq!(before.picks[0].lot.as_deref(), Some("B"));
+    let expiry = delivery::view(&world.handle, &next.row.id, "2026-11-01").await?;
+    assert_eq!(expiry.picks[0].lot.as_deref(), Some("A"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_batch_chosen_by_hand_is_checked_again_on_its_removal_day() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 30).await?;
+    let order = an_order(&world, "2").await?;
+    let before = delivery::view(&world.handle, &order.row.id, "2026-10-01").await?;
+    let refused = delivery::ship_line(
+        &world.ctx,
+        delivery::ShipLine {
+            line: before.picks[0].line.clone(),
+            lot: before.picks[0].lot.clone(),
+            from: before.picks[0].place.clone(),
+            qty: d("2"),
+        },
+    )
+    .await
+    .expect_err("B left the pick list");
+    assert_eq!(refused.code, "stock.batch_past_removal");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shipping_names_the_batch_and_removal_day_when_no_pick_remains() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 45).await?;
+    let order = an_order(&world, "6").await?;
+    delivery::ship_order(&world.ctx, &order.row.id).await?;
+    let refused = delivery::ship_order(&world.ctx, &order.row.id)
+        .await
+        .expect_err("only B and expired C remain");
+    assert_eq!(refused.code, "stock.batch_past_removal");
+    assert_eq!(refused.params["lot"], "B");
+    assert_eq!(refused.params["removalOn"], "2026-09-17");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shelf_offers_skip_batches_from_the_removal_day() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 30).await?;
+    let batches =
+        xlarge_module_stock::published::batches_on(&world.handle, "ACID", "STOCK", "2026-10-02")
+            .await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].code, "A");
+    assert_eq!(
+        xlarge_module_stock::published::qty_of(&world.handle, "ACID", "STOCK", Some("B")).await?,
+        d("3")
+    );
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "scrap",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "SCRAP".into(),
+            qty: d("3"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn fefo_reserves_the_lot_that_expires_first_and_fifo_the_one_opened_first() -> Result<()> {
     let world = ready().await?;

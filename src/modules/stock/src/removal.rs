@@ -14,6 +14,26 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::read;
 
+/// A removal day is inclusive. An expired lot has its own refusal when issued.
+pub(crate) fn past_removal(
+    expires_on: Option<&str>,
+    removal_days: Option<i64>,
+    today: &str,
+) -> Option<String> {
+    let days = u64::try_from(removal_days?).ok()?;
+    let expiry = chrono::NaiveDate::parse_from_str(expires_on?, "%Y-%m-%d").ok()?;
+    let day = expiry
+        .checked_sub_days(chrono::Days::new(days))?
+        .to_string();
+    (today >= day.as_str()).then_some(day)
+}
+
+pub(crate) fn removed(lot: &str, day: String) -> AppError {
+    AppError::new("stock.batch_past_removal")
+        .with("lot", lot)
+        .with("removalOn", day)
+}
+
 /// How a pick list orders the lots of one product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {

@@ -464,6 +464,36 @@ async fn confirming_copies_the_bill_scaled_once_and_keeps_it() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_component_past_its_removal_day_is_unavailable_for_production() -> Result<()> {
+    let world = ready().await?;
+    let component = xlarge_module_products::published::by_sku(&world.handle, "A")
+        .await?
+        .expect("component A");
+    xlarge_module_stock::levels::set_item(
+        &world.handle,
+        serde_json::from_value(json!({ "id": component.id, "removalDays": 90 }))
+            .expect("a setting"),
+    )
+    .await?;
+    let draft = an_order(&world, "100").await?;
+    let stock = making::availability(&world.owner, &draft.id).await?;
+    let part = stock.items.iter().find(|part| part.sku == "A").expect("A");
+    assert_eq!(part.on_hand, d("10"));
+    assert!(part.short);
+
+    let order = started(&world, "20").await?;
+    let shown = making::order(&world.owner, &order.id).await?;
+    assert!(shown.parts[0].batches.starts_with("B-LATE"));
+    assert!(!shown.parts[0].batches.contains("B-SOON"));
+    let refused = making::complete(&world.owner, completing(&order, Some("A=B-SOON"), "0"))
+        .await
+        .expect_err("the batch left the list");
+    assert_eq!(code(&refused), "stock.batch_past_removal");
+    making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn completing_uses_the_components_and_makes_the_goods_at_what_they_cost() -> Result<()> {
     // invariant 277
     // invariant 280
@@ -482,7 +512,7 @@ async fn completing_uses_the_components_and_makes_the_goods_at_what_they_cost() 
         .expect_err("which batch");
     assert_eq!(code(&refused), "manufacturing.pick_a_batch");
     // The batches offered, the earliest to expire first.
-    let shown = making::order(&world.handle, &order.id).await?;
+    let shown = making::order(&world.owner, &order.id).await?;
     assert!(
         shown.parts[0].batches.starts_with("B-SOON"),
         "{}",
@@ -505,7 +535,13 @@ async fn completing_uses_the_components_and_makes_the_goods_at_what_they_cost() 
     // A and B fewer by what was copied; A out of the batch picked.
     assert_eq!(on_the_shelf(&world.handle, "A").await?, d("16"));
     assert_eq!(on_the_shelf(&world.handle, "B").await?, d("3"));
-    let late = xlarge_module_stock::published::batches_on(&world.handle, "A", "STOCK").await?;
+    let late = xlarge_module_stock::published::batches_on(
+        &world.handle,
+        "A",
+        "STOCK",
+        &world.owner.today().to_string(),
+    )
+    .await?;
     assert!(
         late.iter()
             .any(|batch| batch.code == "B-LATE" && batch.qty == d("6")),
@@ -2193,16 +2229,27 @@ async fn a_done_order_comes_apart_and_reverses_the_build_s_books_entry_once() ->
     assert_eq!(on_the_shelf(&world.handle, "KIT").await?, d("0"));
     assert_eq!(on_the_shelf(&world.handle, "A").await?, d("20"));
     assert_eq!(on_the_shelf(&world.handle, "B").await?, d("5"));
-    let late = xlarge_module_stock::published::batches_on(&world.handle, "A", "STOCK").await?;
+    let late = xlarge_module_stock::published::batches_on(
+        &world.handle,
+        "A",
+        "STOCK",
+        &world.owner.today().to_string(),
+    )
+    .await?;
     assert!(
         late.iter()
             .any(|batch| batch.code == "B-LATE" && batch.qty == d("10")),
         "{late:?}"
     );
     assert!(
-        xlarge_module_stock::published::batches_on(&world.handle, "KIT", "STOCK")
-            .await?
-            .is_empty()
+        xlarge_module_stock::published::batches_on(
+            &world.handle,
+            "KIT",
+            "STOCK",
+            &world.owner.today().to_string()
+        )
+        .await?
+        .is_empty()
     );
     let kept = making::order_row(&world.handle, &order.id).await?;
     assert_eq!(kept.state, "done");
@@ -2463,7 +2510,7 @@ async fn a_draft_splits_into_two_and_two_drafts_of_one_bill_merge() -> Result<()
     assert_eq!(gone.qty, d("12"));
 
     let wide = an_order(&world, "100").await?;
-    let found = making::availability(&world.handle, &wide.id).await?;
+    let found = making::availability(&world.owner, &wide.id).await?;
     let line = |sku: &str| {
         found
             .items
@@ -2478,7 +2525,7 @@ async fn a_draft_splits_into_two_and_two_drafts_of_one_bill_merge() -> Result<()
     assert_eq!(line("B").on_hand, d("5"));
     assert!(line("B").short);
     let wide = making::confirm(&world.owner, at(&wide)).await?;
-    let copied = making::availability(&world.handle, &wide.id).await?;
+    let copied = making::availability(&world.owner, &wide.id).await?;
     let line = |sku: &str| {
         copied
             .items

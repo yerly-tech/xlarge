@@ -524,6 +524,7 @@ first told the customer the wrong thing (invariant 859).
 - Restores, takeouts and mounted upgrades wait for the partner schema instead
   of racing it.
 - Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
+- From a batch's removal day (expiry minus the product's removal days), deliveries, manufacturing and subcontracting stop offering it. It stays in stock and can still be scrapped.
 
 ### Security
 

@@ -137,7 +137,7 @@ pub async fn on_step(ctx: &Ctx, input: crate::model::OnStep, to: &str) -> Result
         .bind("me", ctx.principal().user.clone())
         .run()
         .await?;
-    self::order(handle, &input.id).await
+    self::order(ctx, &input.id).await
 }
 
 /// Minutes the centre works on `day`. The calendar bound to the centre
@@ -271,12 +271,14 @@ pub async fn load(ctx: &Ctx) -> Result<Vec<crate::model::Load>> {
 
 /// An order, its copy, and for each component kept by batch the batches on
 /// its shelf, the earliest to expire first.
-pub async fn order(handle: &Handle, id: &str) -> Result<Order> {
+pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
+    let handle = ctx.handle();
+    let day = super::today(ctx);
     let row = order_row(handle, id).await?;
     let mut parts = Vec::new();
     for (at, part) in row.copied_parts.iter().enumerate() {
         let on_shelf =
-            xlarge_module_stock::published::batches_on(handle, &part.sku, &row.shelf).await?;
+            xlarge_module_stock::published::batches_on(handle, &part.sku, &row.shelf, &day).await?;
         let by_batch = !on_shelf.is_empty();
         let batches = on_shelf
             .into_iter()

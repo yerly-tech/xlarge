@@ -36,6 +36,7 @@
 "stock.product_has_stock" = "This product has been on a shelf, so it cannot become a service."
 "stock.lot_of_another_product" = "That batch belongs to a different product."
 "stock.lot_expired" = "Batch {lot} expired on {expiredOn}, so it cannot be issued. It can still be scrapped."
+"stock.batch_past_removal" = "Batch {lot} has been off the pick list since {removalOn}. It is still on the shelf and can be scrapped."
 "stock.move_without_a_day" = "This move carries no day, so whether the batch has expired cannot be judged."
 "stock.counting_place_moves_only_by_approval" = "{place} is the stocktake place, and stock reaches it only through a difference somebody has approved. Ask for the difference instead."
 "stock.place_issues_to_work" = "A customer's place and a production line are places stock is issued to work, so an expired batch may not go to either. That cannot be turned off for them."
