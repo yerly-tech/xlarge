@@ -55,14 +55,17 @@ module but the laboratory's was granted to every workspace, so there was no
 
 ## Restoring module choices
 
-A takeout lists the live modules in its header. Restore requests exactly
-those modules, even when the list is empty. It writes a disabled row for
-each omitted module from a remembered kind or bundle so startup keeps it
-off. Only older takeouts without the list use the preset defaults.
+A takeout lists live modules in `switchedOn` and inactive grants in
+`switchedOff`. Restore grants the live modules with their dependencies on
+the destination. It records disabled rows only for explicitly inactive
+modules that the restored selection does not need. A preset module absent
+from both lists can arrive at startup. Older takeouts without `switchedOn`
+use the preset defaults.
 
-The destination checks
-its own manifests and free list, and the command names any modules it cannot
-grant. Enterprise modules still require the operator's grant.
+Restoring over a deleted workspace clears its previous grants and plan
+before applying the takeout. The destination checks its own manifests and
+free list, and the command names any modules it cannot grant. Enterprise
+modules still require the operator's grant.
 
 ## Consequences
 

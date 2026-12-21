@@ -352,16 +352,17 @@ pub async fn grant_kinds(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<Vec<String>> {
-    grant_modules(db, handle, tenant, kind, None).await
+    grant_modules(db, handle, tenant, kind, None, &[]).await
 }
 
-/// A takeout with a module list records the owner's whole selection.
+/// Restore the owner's choices and let startup handle new preset modules.
 pub(crate) async fn grant_modules(
     db: &Db,
     handle: &Handle,
     tenant: &str,
     kind: Option<&str>,
     switched_on: Option<&[String]>,
+    switched_off: &[String],
 ) -> Result<Vec<String>> {
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
@@ -375,20 +376,21 @@ pub(crate) async fn grant_modules(
             chosen.push(asked);
         }
     }
-    let has_preset = !chosen.is_empty();
-    let wants = if !has_preset {
+    let wants = if chosen.is_empty() {
         given_to_no_kind(&manifests)
     } else {
         chosen.into_iter().flat_map(|p| p.modules).collect()
     };
     let (wanted, not_granted) = grants(&manifests, &free, &wants, switched_on);
-    // A missing row means a new arrival at startup. Remember the owner's
-    // omissions even when the destination currently limits its free list.
-    if has_preset && let Some(live) = switched_on {
-        for key in given(&manifests, &wants) {
-            if !live.contains(&key) {
-                entitlement::restore_disabled(db, tenant, &key).await?;
-            }
+    // Only a recorded switch should block a future arrival. Resolve names
+    // against this build even if its free list currently excludes them.
+    for manifest in &manifests {
+        let key = &manifest.key;
+        if manifest.edition == Edition::Community
+            && switched_off.contains(key)
+            && !wanted.contains(key)
+        {
+            entitlement::restore_disabled(db, tenant, key).await?;
         }
     }
     for key in &wanted {
@@ -419,14 +421,7 @@ pub(super) fn grants(
     wants: &[String],
     switched_on: Option<&[String]>,
 ) -> (Vec<String>, Vec<String>) {
-    let wanted = match switched_on {
-        Some(live) => manifests
-            .iter()
-            .filter(|m| free.gives(m) && live.contains(&m.key))
-            .map(|m| m.key.clone())
-            .collect(),
-        None => free.keep(manifests, given(manifests, wants)),
-    };
+    let wanted = free.keep(manifests, given(manifests, switched_on.unwrap_or(wants)));
     let mut not_granted: BTreeSet<_> = manifests
         .iter()
         .filter(|m| m.edition == Edition::Enterprise)

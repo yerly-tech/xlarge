@@ -700,7 +700,6 @@ async fn a_move_keeps_pos_off_even_after_startup() -> Result<()> {
     // Run the schema and module pass that runs on restart.
     schema_command(&dest, Some("acme".into()), false).await?;
     assert_eq!(entitlement::live(&dest, "acme").await?, live);
-
     Ok(())
 }
 
@@ -709,16 +708,18 @@ async fn only_a_missing_module_list_restores_the_preset() -> Result<()> {
     let db = Db::in_memory().await?;
     let store = Store::in_memory();
     provision_as(&db, acme(), Some("cafe"), None).await?;
-    let takeout = tenant::export(&db, &store, "acme").await?;
-    let (first, rest) = takeout.split_once('\n').unwrap();
-    let mut header: serde_json::Value = serde_json::from_str(first).unwrap();
-    header["switchedOn"] = serde_json::json!([]);
-    let empty = format!("{header}\n{rest}");
+    for key in entitlement::live(&db, "acme").await? {
+        entitlement::revoke(&db, "acme", &key).await?;
+    }
+    let empty = tenant::export(&db, &store, "acme").await?;
     restore(&db, &store, "empty", "Empty", &empty, "move").await?;
     schema_command(&db, Some("empty".into()), false).await?;
     assert!(entitlement::live(&db, "empty").await?.is_empty());
 
+    let (first, rest) = empty.split_once('\n').unwrap();
+    let mut header: serde_json::Value = serde_json::from_str(first).unwrap();
     header.as_object_mut().unwrap().remove("switchedOn");
+    header.as_object_mut().unwrap().remove("switchedOff");
     let older = format!("{header}\n{rest}");
     restore(&db, &store, "older", "Older", &older, "move").await?;
     assert!(entitlement::live(&db, "older").await?.contains("pos"));
@@ -729,7 +730,6 @@ async fn cafe_before_module(module: &str) -> Result<String> {
     let db = Db::in_memory().await?;
     let store = Store::in_memory();
     provision_as(&db, acme(), Some("cafe"), None).await?;
-    // An older build never wrote a row for this module.
     assert!(entitlement::live(&db, "acme").await?.contains(module));
     db.platform()
         .await?

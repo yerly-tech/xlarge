@@ -159,8 +159,9 @@ pub trait Product: Send + Sync + 'static {
         handle: &'a Handle,
         tenant: &'a str,
         switched_on: Option<&'a [String]>,
+        switched_off: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>>> {
-        let _ = (db, handle, tenant, switched_on);
+        let _ = (db, handle, tenant, switched_on, switched_off);
         Box::pin(async { Ok(Vec::new()) })
     }
     /// What is somebody's personal data in this product's workspaces, which
