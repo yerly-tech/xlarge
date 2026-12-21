@@ -146,6 +146,7 @@ it is published.
 ### Fixed
 
 - Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
+- Two receipts on one purchase order line at the same moment no longer end as "busy" when the first takes what is left. The second is refused as receiving more than was ordered, as it is when the receipts come one after the other.
 - A tax-tag rewrite now records each changed line and its invoice in the audit chain. Each rewrite can change only the tag of its listed lines, once (invoice schema 33, #220).
 - Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind. The restore command names any the destination cannot grant.
 - A newly stored certificate takes its expiry day, shown in the reminder, and the reminder's due day from the workspace time zone instead of UTC, so a certificate ending at 00:30 UTC on 1 January expires on 31 December in New York, and the reminder still falls 30 calendar days before it (#29).
