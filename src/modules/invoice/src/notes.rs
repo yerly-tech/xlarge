@@ -673,17 +673,27 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // worked out at ($seen): a payment or a note recorded in between refuses
     // this one as stale. It moves first, so that refusal comes before the
     // number is taken and before any cap is asked of what was read.
-    let moved = format!(
-        "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};"
-    );
     let written = if debit && origin.is_some() {
-        handle.guarded(format!("{moved} {take} {DEBIT_WITH_ORIGIN} {NOTE_LINES}"))
+        handle.guarded(format!(
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+             {take} {DEBIT_WITH_ORIGIN} {NOTE_LINES}"
+        ))
     } else if debit {
-        handle.guarded(format!("{moved} {take} {DEBIT_HEAD} {NOTE_LINES}"))
+        handle.guarded(format!(
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+             {take} {DEBIT_HEAD} {NOTE_LINES}"
+        ))
     } else {
-        handle.guarded(format!("{moved} {take} {CREDIT_HEAD} {NOTE_LINES}"))
+        handle.guarded(format!(
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+             {take} {CREDIT_HEAD} {NOTE_LINES}"
+        ))
     };
     let (open, companies) = company::bound(handle);
     written
