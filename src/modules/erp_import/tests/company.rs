@@ -459,3 +459,170 @@ async fn migration_moves_rows_and_grants_from_the_earlier_names() -> Result<()> 
     assert_eq!(count(&world.handle, "erp_import_preview").await?, 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_number_is_free_in_a_company_that_does_not_hold_it() -> Result<()> {
+    let world = World::new().await?;
+    let the = world.owner_in("the").await?;
+    let sample = std::fs::read_to_string(fixture("invoices.csv")).expect("the sample invoices");
+    let load = async |ctx: &Ctx, invoices: String| -> Result<Value> {
+        let invoices = invoices.into_bytes();
+        Ok(json!({
+            "files": [
+                {"role": "partners", "file": world.attach(ctx, "partners.csv").await?},
+                {"role": "products", "file": world.attach(ctx, "products.csv").await?},
+                {"role": "invoices", "file": world.hold(ctx, "invoices.csv", invoices, "text/csv").await?},
+            ]
+        }))
+    };
+    let body = load(&the, sample.clone()).await?;
+    world
+        .registry
+        .call(&the, "erp_import.preview", body.clone())
+        .await?;
+    let report = world.registry.call(&the, "erp_import.commit", body).await?;
+    assert_eq!(row(&report, "invoices", "invoice_1")["outcome"], "created");
+
+    // INV/2024/0001 again, under another External ID.
+    let other = sample.replace("invoice_1,", "invoice_9,");
+    let body = load(&the, other.clone()).await?;
+    let preview = world
+        .registry
+        .call(&the, "erp_import.preview", body)
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_9")["outcome"],
+        "would refuse",
+        "{preview}"
+    );
+    assert_eq!(
+        row(&preview, "invoices", "invoice_9")["code"],
+        "invoice.number_taken"
+    );
+
+    let south = world.owner_in("south").await?;
+    let body = load(&south, other).await?;
+    let preview = world
+        .registry
+        .call(&south, "erp_import.preview", body.clone())
+        .await?;
+    assert_eq!(
+        row(&preview, "invoices", "invoice_9")["outcome"],
+        "would create",
+        "{preview}"
+    );
+    let report = world
+        .registry
+        .call(&south, "erp_import.commit", body)
+        .await?;
+    assert_eq!(row(&report, "invoices", "invoice_9")["outcome"], "created");
+    assert_eq!(companies(&world.handle, "invoice").await?, ["south", "the"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_number_written_before_the_company_field_is_taken_in_the_first_company() -> Result<()> {
+    let world = World::new().await?;
+    let the = world.owner_in("the").await?;
+    let handle = &world.handle;
+    handle
+        .conn()
+        .query(
+            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+             CREATE partner:legacy SET code = 'LEG-1', name = 'Legacy', kind = 'customer';
+             REMOVE FIELD IF EXISTS company ON invoice;
+             CREATE invoice:old SET brought = true, number = 'INV/2024/0001',
+                 issued_on = '2024-05-01', state = 'issued', kind = 'sale',
+                 partner = partner:legacy, currency = 'TRY', base_currency = 'TRY',
+                 places = 2, written_on = '2024-05-01', due_on = '2024-05-31',
+                 payment_days = 30, customer_name = 'Legacy',
+                 customer_country = 'TR', created_by = $owner, version = 1;
+             DEFINE FIELD OVERWRITE company ON invoice TYPE record<company>
+                 DEFAULT type::record('company', 'the')
+                 VALUE $before.company ?? $value ?? type::record('company', 'the');",
+        )
+        .await?
+        .check()?;
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE IF company = NONE THEN 'none' ELSE record::id(company) END FROM invoice:old",
+        )
+        .await?;
+    let stored: Option<String> = response.take(0)?;
+    assert_eq!(stored.as_deref(), Some("none"));
+
+    let sample = std::fs::read_to_string(fixture("invoices.csv")).expect("the sample invoices");
+    let body = json!({
+        "files": [
+            {"role": "partners", "file": world.attach(&the, "partners.csv").await?},
+            {"role": "products", "file": world.attach(&the, "products.csv").await?},
+            {"role": "invoices", "file": world.hold(&the, "invoices.csv", sample.into_bytes(), "text/csv").await?},
+        ]
+    });
+    let preview = world
+        .registry
+        .call(&the, "erp_import.preview", body.clone())
+        .await?;
+    let invoice = row(&preview, "invoices", "invoice_1");
+    assert_eq!(invoice["outcome"], "would refuse", "{preview}");
+    assert_eq!(invoice["code"], "invoice.number_taken", "{preview}");
+    assert_eq!(invoice["field"], "number", "{preview}");
+
+    let report = world.registry.call(&the, "erp_import.commit", body).await?;
+    let invoice = row(&report, "invoices", "invoice_1");
+    assert_eq!(invoice["outcome"], "refused", "{report}");
+    assert_eq!(invoice["code"], "invoice.number_taken", "{report}");
+    assert_eq!(invoice["field"], "number", "{report}");
+    assert_eq!(count(handle, "invoice").await?, 1);
+
+    use rust_decimal::Decimal;
+    use xlarge_module_invoice::published::{BroughtInvoice, BroughtLine};
+    let refused = xlarge_module_invoice::published::bring(
+        &the,
+        BroughtInvoice {
+            partner: Some("legacy".into()),
+            partner_kind: None,
+            number: "INV/2024/0001".into(),
+            currency: "TRY".into(),
+            written_on: "2024-06-01".into(),
+            due_on: "2024-07-01".into(),
+            total: Decimal::from(120),
+            paid: Decimal::from(40),
+            lines: vec![BroughtLine {
+                sku: None,
+                description: "Line".into(),
+                qty: Decimal::from(1),
+                unit_price: Decimal::from(100),
+                vat_code: "KDV20".into(),
+            }],
+        },
+    )
+    .await
+    .expect_err("a number the first company already holds");
+    assert_eq!(refused.code, "invoice.number_taken");
+    assert_eq!(refused.field.as_deref(), Some("number"));
+    assert_eq!(count(handle, "invoice").await?, 1);
+
+    let (open, allowed) = xlarge_platform::company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM invoice
+             WHERE company IN [type::record('company', $company), NONE]
+               AND number = $number
+               AND ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies)
+             LIMIT 1 EXPLAIN",
+        )
+        .bind(("company", "the".to_string()))
+        .bind(("number", "INV/2024/0001".to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", allowed))
+        .await?;
+    let plan: Vec<serde_json::Value> = response.take(0)?;
+    let text = serde_json::to_string(&plan).expect("plan json");
+    assert!(!text.contains("TableScan"), "{text}");
+    assert!(text.contains("invoice_number"), "{text}");
+    assert!(text.contains("IndexScan"), "{text}");
+    Ok(())
+}

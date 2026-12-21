@@ -146,6 +146,68 @@ async fn issue_to(world: &World, partner: &str) -> Result<xlarge_module_invoice:
     .await
 }
 
+/// The other company's bill is due the day the issued invoice is, not the day
+/// its draft would have been.
+#[tokio::test]
+async fn the_bill_of_an_invoice_issued_later_is_due_from_the_issue_day() -> Result<()> {
+    let world = ready().await?;
+    let theirs = identity::company_of(&world.handle, "south")
+        .await?
+        .partner
+        .expect("company B has a partner");
+    let draft = invoices::create(
+        &world.owner,
+        NewInvoice {
+            partner: theirs,
+            currency: None,
+            payment_days: Some(14),
+            note: None,
+        },
+    )
+    .await?;
+    invoices::add_line(
+        &world.owner,
+        NewLine {
+            id: draft.row.id.clone(),
+            product: None,
+            description: Some("Analysis".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: d("50"),
+            discount: None,
+            vat_code: "KDV20".into(),
+            withholding_code: None,
+        },
+    )
+    .await?;
+    let draft = invoices::get(world.owner.handle(), &draft.row.id).await?;
+    // Half past midnight on the 2nd in Istanbul, still the 1st in UTC.
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-01T21:30:00Z").expect("an instant"));
+    let issued = invoices::issue(
+        &world.owner,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM intercompany_bill WHERE source = $source")
+        .bind(("source", issued.row.id.clone()))
+        .await?;
+    let bill: Option<String> = response.take(0)?;
+    let bill = intercompany::get(world.owner.handle(), &bill.expect("the bill")).await?;
+    assert_eq!(bill.issued_on, "2026-12-02");
+    assert_eq!(bill.due_on, "2026-12-16");
+    assert_eq!(issued.row.due_on, bill.due_on);
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_invoice_to_the_other_company_creates_its_bill_once() -> Result<()> {
     let world = ready().await?;

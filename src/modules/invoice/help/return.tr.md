@@ -22,3 +22,4 @@ Müşteri faturaladığınız malın bir kısmını geri gönderdiğinde iadeyi 
 - İade ileri bir tarihe yazılamaz.
 - İade değiştirilmez ve silinmez. Yanlışsa sahip ya da yönetici gerekçesini yazarak **İadeyi iptal et** ile iptal eder.
 - İade müşterinin borcunu aşarsa fark, **Tahsilat takibi** ekranında **Müşterilere borcumuz** bölümünde ayrıca görünür.
+- Döviz faturasında iade, faturanın müşteri hesabına liraya çevrilerek yazdığı tutardan kendi payını düşer. Son kuruşu kapatan iade kalanı alır, hesap tam sıfırda biter; bir kuruşluk fark satış iadelerine yazılır, KDV ise kendi çevrimiyle kalır.

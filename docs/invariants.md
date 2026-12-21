@@ -642,7 +642,7 @@ written before it carried a company keeps none and reads as `company:the`.
 | 408 | An invoice line's net amount must equal quantity times unit price rounded to four decimals; amounts are stored at four-decimal precision and a value that rounds to the stored amount is accepted. | validation | invoice_lines | check: invoice_lines_net_calc (plus invoice_lines_gross_calc; numeric(18,4) column coercion) | assert | C | yes | invoice_db_guards (4182-4382) | high | — |
 | 409 | An invoice's payment term days cannot be negative. | validation | invoices | check: invoices_payment_term_days_nonneg | assert | C | yes | invoice_payment_terms_set_due_date (4122-4180) | high | — |
 | 410 | An invoice's totals are internally consistent: grand total equals net total plus tax total, and each line's gross equals its net plus its tax amount. | validation | invoices, invoice_lines | check: named checks invoices_total_consistency; invoice_lines_net_calc; invoice_lines_gross_calc | assert | C | yes | invoice_from_so_issue_number_and_immutability (3702-3876) | medium | — |
-| 411 | Issuing an invoice leaves its due date and payment term days unchanged. | workflow | invoices | app_code: repo: InvoiceRepo::issue_invoice (touches only number/state/issued fields) | app_rule | C | yes | invoice_payment_terms_set_due_date (4122-4180) | high | — |
+| 411 | Issuing an invoice keeps its payment days and counts the due date, installments and early-payment discount from the issue day. Issued dates stay fixed. | workflow | invoices | app_code: repo: InvoiceRepo::issue_invoice | app_rule | C | yes | invoice_payment_terms_set_due_date (4122-4180) | high | — |
 
 ## accounting
 

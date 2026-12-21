@@ -39,7 +39,7 @@
 "erp_import.missing_partner" = "This partner is not in this load."
 "erp_import.missing_product" = "This product is not in this load."
 "erp_import.negative" = "A negative amount is refused."
-"erp_import.total_disagrees" = "The lines do not add up to the invoice total."
+"erp_import.number_twice" = "Another invoice in this file already has this number."
 "erp_import.unknown_tax" = "This sale rate is not one this workspace has."
 "erp_import.residual_above_total" = "The amount still open is more than the invoice total."
 "erp_import.line_without_invoice" = "This line names no invoice."

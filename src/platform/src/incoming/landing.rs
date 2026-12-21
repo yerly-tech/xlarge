@@ -1,0 +1,765 @@
+use chrono::{DateTime, Utc};
+
+use crate::context::Ctx;
+use crate::db::Handle;
+use crate::error::{AppError, Result};
+use crate::files::{self, NewAttachment, Retention};
+
+use super::letter::{digest_bytes, locals_of, message_id_of};
+use super::port::{Arrived, IncomingFile, LEADS, OPENINGS, OpeningMail, TICKETS};
+use super::settings::{Alias, aliases};
+use super::state::{CLAIM_FOR, Claim, Claimed, claim, finish, release, stamp};
+use super::state::{already, remember, written_before};
+
+#[cfg(test)]
+use super::imap::LARGEST;
+#[cfg(test)]
+use super::port::land_leads_with;
+#[cfg(test)]
+use super::settings::{AliasSetting, set_alias};
+
+pub(super) enum One {
+    Landed,
+    Skipped,
+    Unmatched,
+    /// Its app is closed to this workspace: it waits for a later read.
+    Waiting,
+    /// It waits for the owner's word.
+    Held,
+}
+
+pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
+    if bytes.is_empty() || bytes.len() > largest {
+        remember(ctx.handle(), &digest_bytes(bytes), None, None, "unreadable").await?;
+        return Ok(One::Unmatched);
+    }
+    let Some(message) = mail_parser::MessageParser::default().parse(bytes) else {
+        remember(ctx.handle(), &digest_bytes(bytes), None, None, "unreadable").await?;
+        return Ok(One::Unmatched);
+    };
+    let message_id = message_id_of(&message, bytes);
+    if already(ctx.handle(), &message_id).await? {
+        return Ok(One::Skipped);
+    }
+    let mut letter = letter_of(&message, message_id, bytes);
+    let aliases = aliases(ctx.handle()).await?;
+    let locals = locals_of(&message);
+    let alias = aliases
+        .iter()
+        .find(|alias| locals.iter().any(|local| local == &alias.local));
+    let Some(alias) = alias else {
+        // A letter claimed before, and waiting, came to an address the
+        // workspace has no more: it waits for the owner, and is not fetched
+        // again at every read.
+        if hold_gone(ctx.handle(), ctx.now(), &letter.message_id).await? {
+            return Ok(One::Held);
+        }
+        if !remember(ctx.handle(), &letter.message_id, None, None, "none").await? {
+            return Ok(One::Skipped);
+        }
+        return Ok(One::Unmatched);
+    };
+    // The claim is written before the lander runs. The unique index on
+    // `message_id` lets one reader through; the other skips and does not open
+    // a second lead. The letter waits until its record and its files are
+    // written: a lander or a file that fails gives the claim back, and a
+    // reader stopped mid-way leaves a claim that grows old and is taken again.
+    // A waiting letter whose address lands somewhere else now is not taken:
+    // it waits for the owner.
+    let claimed = match claim(
+        ctx.handle(),
+        ctx.now(),
+        &letter.message_id,
+        Some(&alias.local),
+        &alias.target,
+        alias.record.as_deref(),
+    )
+    .await?
+    {
+        Claim::Mine(claimed) => claimed,
+        Claim::Held | Claim::Done => return Ok(One::Skipped),
+        Claim::Review => return Ok(One::Held),
+    };
+    letter.record = claimed.record.clone();
+    match land_claimed(ctx, alias, &letter, &message, claimed).await {
+        Ok(()) => {
+            finish(ctx.handle(), &letter.message_id).await?;
+            Ok(One::Landed)
+        }
+        Err(err) => {
+            let _ = release(ctx.handle(), &letter.message_id).await;
+            // One closed app does not stop the letters after this one.
+            if matches!(
+                err.code.as_str(),
+                "entitlement.not_enabled" | "entitlement.read_only"
+            ) {
+                return Ok(One::Waiting);
+            }
+            Err(err)
+        }
+    }
+}
+
+/// The work of one claimed letter: its record, unless an earlier read wrote
+/// it, and then its files. Each step is written as it is done, so a later
+/// read starts where this one stopped.
+async fn land_claimed(
+    ctx: &Ctx,
+    alias: &Alias,
+    letter: &Arrived,
+    message: &mail_parser::Message<'_>,
+    claimed: Claimed,
+) -> Result<()> {
+    // `kept` is true when the lander stored the files itself. An opening's
+    // CV is one of those files, so they are not stored a second time here.
+    let landed = match claimed.landed {
+        Some(id) => landed_as(&claimed.target, id)?,
+        None => {
+            let landed = land_on(ctx, alias, letter, message).await?;
+            stamp(ctx.handle(), &letter.message_id, &landed.id).await?;
+            landed
+        }
+    };
+    if !landed.kept {
+        keep_files(ctx, &landed.about, message).await?;
+    }
+    Ok(())
+}
+
+struct LandedOn {
+    id: String,
+    about: String,
+    kept: bool,
+}
+
+/// Where a record an earlier read landed on is, by the target it used.
+fn landed_as(target: &str, id: String) -> Result<LandedOn> {
+    let table = table_of(target).ok_or_else(|| AppError::new("mail.alias_bad_target"))?;
+    Ok(LandedOn {
+        about: format!("{table}:{id}"),
+        kept: target == "opening",
+        id,
+    })
+}
+
+/// The table a target's record is written in.
+pub(crate) fn table_of(target: &str) -> Option<&'static str> {
+    match target {
+        "channel" => Some("channel_message"),
+        "lead" => Some("crm_lead"),
+        "ticket" => Some("ticket"),
+        "opening" => Some("applicant"),
+        _ => None,
+    }
+}
+
+/// The apps a letter to this target writes in. A channel is the platform's
+/// own, and every workspace has it.
+fn apps_of(target: &str) -> &'static [&'static str] {
+    match target {
+        "lead" => &["crm"],
+        // A ticket may open a partner for its sender.
+        "ticket" => &["helpdesk", "partners"],
+        "opening" => &["recruitment"],
+        // What a webhook letter's files become.
+        "document" => &["documents"],
+        _ => &[],
+    }
+}
+
+/// Refuse a target whose app the workspace does not have.
+pub(super) fn has_apps(ctx: &Ctx, target: &str) -> Result<()> {
+    match apps_of(target).iter().find(|app| !ctx.workspace_has(app)) {
+        Some(app) => Err(AppError::forbidden("entitlement.not_enabled").with("module", *app)),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a letter whose app the workspace does not have, or has left
+/// read-only. A lander writes around the registry, so this door asks what
+/// the registry asks before a write.
+pub(crate) fn may_land(ctx: &Ctx, target: &str) -> Result<()> {
+    has_apps(ctx, target)?;
+    for app in apps_of(target) {
+        ctx.refuse_read_only(app, "mail.receive")?;
+    }
+    Ok(())
+}
+
+async fn land_on(
+    ctx: &Ctx,
+    alias: &Alias,
+    letter: &Arrived,
+    message: &mail_parser::Message<'_>,
+) -> Result<LandedOn> {
+    if let Some(table) = table_of(&alias.target)
+        && alias.target != "channel"
+        && written_before(ctx.handle(), table, &letter.record).await?
+    {
+        return landed_as(&alias.target, letter.record.clone());
+    }
+    may_land(ctx, &alias.target)?;
+    let (id, about, kept) = match alias.target.as_str() {
+        "channel" => {
+            let id = reply_on(ctx, alias.record.as_deref().unwrap_or(""), letter).await?;
+            (id.clone(), format!("channel_message:{id}"), false)
+        }
+        "lead" => {
+            let lander = LEADS
+                .get()
+                .ok_or_else(|| AppError::new("mail.incoming_no_lander"))?;
+            let id = lander(ctx.clone(), letter.clone()).await?;
+            (id.clone(), format!("crm_lead:{id}"), false)
+        }
+        "ticket" => {
+            let lander = TICKETS
+                .get()
+                .ok_or_else(|| AppError::new("mail.incoming_no_lander"))?;
+            let id = lander(ctx.clone(), letter.clone()).await?;
+            (id.clone(), format!("ticket:{id}"), false)
+        }
+        "opening" => {
+            let opening = alias
+                .record
+                .clone()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| AppError::new("mail.alias_needs_opening"))?;
+            let lander = OPENINGS
+                .get()
+                .ok_or_else(|| AppError::new("mail.incoming_no_lander"))?;
+            let id = lander(
+                ctx.clone(),
+                OpeningMail {
+                    arrived: letter.clone(),
+                    opening,
+                    files: incoming_files(message),
+                },
+            )
+            .await?;
+            (id.clone(), format!("applicant:{id}"), true)
+        }
+        _ => return Err(AppError::new("mail.alias_bad_target")),
+    };
+    Ok(LandedOn { id, about, kept })
+}
+
+fn letter_of(message: &mail_parser::Message<'_>, message_id: String, bytes: &[u8]) -> Arrived {
+    let from = message.from().and_then(|address| address.first());
+    Arrived {
+        from_address: from
+            .and_then(|addr| addr.address())
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        from_name: from
+            .and_then(|addr| addr.name())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string),
+        subject: message.subject().unwrap_or("").trim().to_string(),
+        body: message
+            .body_text(0)
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default(),
+        message_id,
+        record: String::new(),
+        sender_proved: sender_proved(&raw_headers(bytes)),
+    }
+}
+
+/// The headers of a raw message, unfolded, in the order they are written:
+/// the first is the one the last server to take the letter put on top.
+fn raw_headers(bytes: &[u8]) -> Vec<(String, String)> {
+    let end = bytes
+        .windows(4)
+        .position(|mark| mark == b"\r\n\r\n")
+        .or_else(|| bytes.windows(2).position(|mark| mark == b"\n\n"))
+        .unwrap_or(bytes.len());
+    let head = String::from_utf8_lossy(&bytes[..end]);
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for line in head.lines() {
+        if line.starts_with([' ', '\t']) {
+            if let Some((_, value)) = headers.last_mut() {
+                value.push(' ');
+                value.push_str(line.trim());
+            }
+            continue;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.trim().to_string(), value.trim().to_string()));
+        }
+    }
+    headers
+}
+
+/// Whether the server that received a letter proved who sent it: its
+/// `Authentication-Results` says SPF, DKIM and DMARC all passed. Only the
+/// topmost one counts: a sender may write that header too, and theirs sits
+/// below the one the receiving server added. No such header, or any of the
+/// three missing or not passing, is unproved.
+pub fn sender_proved(headers: &[(String, String)]) -> bool {
+    let Some((_, value)) = headers
+        .iter()
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("authentication-results"))
+    else {
+        return false;
+    };
+    let mut passed = [false; 3];
+    // The first part names the server that checked; the results follow.
+    for part in value.split(';').skip(1) {
+        let Some((method, rest)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let at = match method.trim().to_ascii_lowercase().as_str() {
+            "spf" => 0,
+            "dkim" => 1,
+            "dmarc" => 2,
+            _ => continue,
+        };
+        let result = rest
+            .trim()
+            .split(|c: char| c.is_whitespace() || c == '(')
+            .next()
+            .unwrap_or("");
+        if result.eq_ignore_ascii_case("pass") {
+            passed[at] = true;
+        }
+    }
+    passed.iter().all(|one| *one)
+}
+
+/// Hold a waiting letter whose address the workspace has no more for the
+/// owner (`gone`). False when no letter waits under this id, or a reader
+/// holds it now.
+async fn hold_gone(handle: &Handle, now: DateTime<Utc>, message_id: &str) -> Result<bool> {
+    let mut committed = handle
+        .guarded(
+            "UPDATE mail_fetched SET review = 'gone'
+                 WHERE message_id = $message_id AND done = false
+                     AND (claimed_at = NONE OR claimed_at < <datetime> $stale)
+                 RETURN VALUE message_id;",
+        )
+        .bind("message_id", message_id.to_string())
+        .bind("stale", now - CLAIM_FOR)
+        .run()
+        .await?;
+    let rows: Vec<String> = committed.answer()?;
+    Ok(!rows.is_empty())
+}
+
+fn channel_text(letter: &Arrived) -> String {
+    let from = match &letter.from_name {
+        Some(name) => format!("{name} <{}>", letter.from_address),
+        None => letter.from_address.clone(),
+    };
+    let mut text = format!("From: {from}\n{}", letter.subject);
+    if !letter.body.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&letter.body);
+    }
+    let text: String = text.chars().take(2000).collect();
+    if text.trim().is_empty() {
+        "Mail".to_string()
+    } else {
+        text
+    }
+}
+
+/// The letter as a message on the channel, written under the claim's record
+/// id: a read that runs again after it was written writes nothing more.
+async fn reply_on(ctx: &Ctx, channel: &str, letter: &Arrived) -> Result<String> {
+    let row = crate::talk::channel(ctx.handle(), channel).await?;
+    let text = channel_text(letter);
+    let message = if letter.record.is_empty() {
+        crate::ids::new_id()
+    } else {
+        letter.record.clone()
+    };
+    ctx.handle()
+        .guarded(
+            "LET $c = type::record('channel', $id);
+             IF record::exists(type::record('channel_message', $message)) = false {
+                 CREATE type::record('channel_message', $message)
+                     SET channel = $c, by = NONE, text = $text, mentions = [],
+                         at = <datetime> $now;
+                 UPDATE $c SET last_at = <datetime> $now;
+             };",
+        )
+        .bind("id", row.id)
+        .bind("message", &message)
+        .bind("text", text)
+        .bind("now", ctx.now())
+        .run()
+        .await?;
+    Ok(message)
+}
+
+fn incoming_files(message: &mail_parser::Message<'_>) -> Vec<IncomingFile> {
+    let mut files = Vec::new();
+    for part in message.attachments() {
+        let Some((name, content_type, bytes)) = part_bytes(part) else {
+            continue;
+        };
+        files.push(IncomingFile {
+            name,
+            content_type,
+            bytes,
+        });
+    }
+    files
+}
+
+fn file_name(raw: &str) -> String {
+    let raw = raw.rsplit(['/', '\\']).next().unwrap_or("attachment");
+    let name: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+        .take(80)
+        .collect();
+    if name.is_empty() {
+        "attachment".to_string()
+    } else {
+        name
+    }
+}
+
+fn part_bytes(part: &mail_parser::MessagePart<'_>) -> Option<(String, String, Vec<u8>)> {
+    use mail_parser::MimeHeaders;
+    let name = file_name(part.attachment_name().unwrap_or("attachment"));
+    let content_type = part
+        .content_type()
+        .map(|kind| match kind.c_subtype.as_deref() {
+            Some(sub) => format!("{}/{}", kind.c_type, sub),
+            None => kind.c_type.to_string(),
+        })
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    let content_type: String = content_type.chars().take(200).collect();
+    let bytes = match &part.body {
+        mail_parser::PartType::Text(text) | mail_parser::PartType::Html(text) => {
+            text.as_bytes().to_vec()
+        }
+        mail_parser::PartType::Binary(bytes) | mail_parser::PartType::InlineBinary(bytes) => {
+            bytes.to_vec()
+        }
+        _ => return None,
+    };
+    if bytes.is_empty() {
+        None
+    } else {
+        Some((name, content_type, bytes))
+    }
+}
+
+async fn keep_files(ctx: &Ctx, about: &str, message: &mail_parser::Message<'_>) -> Result<()> {
+    files::names_a_record(about)?;
+    for part in message.attachments() {
+        let Some((name, content_type, bytes)) = part_bytes(part) else {
+            continue;
+        };
+        // A file an earlier read of this letter kept is not kept twice.
+        files::attach_once(
+            ctx.handle(),
+            ctx.files(),
+            ctx.tenant(),
+            ctx.actor(),
+            NewAttachment {
+                name: &name,
+                content_type: &content_type,
+                bytes,
+                about: Some(about.to_string()),
+                retention: Retention::Ordinary,
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod claim {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+
+    use super::LARGEST;
+    use super::One;
+    use super::land_one;
+    use crate::clock::Clock;
+    use crate::context::Ctx;
+    use crate::db::{Db, TenantId};
+    use crate::files::Store;
+    use crate::tenant::{self, NewTenant};
+
+    /// How many times the one lead lander of this test binary was called, by
+    /// message id. The landers are one per process, so every test here shares
+    /// this one and tells its letters apart by their ids.
+    static CALLS: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+
+    fn calls(id: &str) -> usize {
+        CALLS.lock().expect("calls").get(id).copied().unwrap_or(0)
+    }
+
+    fn wire() {
+        super::land_leads_with(Arc::new(|_ctx, arrived| {
+            Box::pin(async move {
+                let call = {
+                    let mut calls = CALLS.lock().expect("calls");
+                    let call = calls.entry(arrived.message_id.clone()).or_insert(0);
+                    *call += 1;
+                    *call
+                };
+                match arrived.message_id.as_str() {
+                    "race-1@example.com" => {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        Ok("L1".to_string())
+                    }
+                    "retry-1@example.com" if call == 1 => {
+                        Err(crate::error::AppError::new("mail.incoming_no_lander"))
+                    }
+                    "retry-1@example.com" => Ok("L2".to_string()),
+                    // The first reader stops here, as a server that is
+                    // stopped mid-way does.
+                    "crash-1@example.com" if call == 1 => std::future::pending().await,
+                    "crash-1@example.com" => Ok("L3".to_string()),
+                    "files-1@example.com" => Ok("L4".to_string()),
+                    other => panic!("no letter {other} in these tests"),
+                }
+            })
+        }));
+    }
+
+    async fn world(files: Store) -> (Db, Ctx) {
+        wire();
+        let db = Db::in_memory().await.expect("memory");
+        tenant::create(
+            &db,
+            NewTenant {
+                key: "acme".into(),
+                name: "Acme".into(),
+                timezone: None,
+                base_currency: None,
+                state: None,
+            },
+        )
+        .await
+        .expect("tenant");
+        crate::entitlement::grant(&db, "acme", "crm", None, None)
+            .await
+            .expect("crm");
+        let handle = db
+            .tenant(&TenantId::parse("acme").expect("id"))
+            .await
+            .expect("handle");
+        crate::identity::migrate(&handle).await.expect("schema");
+        let ctx = Ctx::system(&db, &files, "acme").await.expect("ctx");
+        super::set_alias(
+            ctx.handle(),
+            super::AliasSetting {
+                local: "sales".into(),
+                target: "lead".into(),
+                record: None,
+            },
+        )
+        .await
+        .expect("alias");
+        (db, ctx)
+    }
+
+    fn letter() -> Vec<u8> {
+        b"From: Ada <ada@example.com>\r\n\
+          To: sales@acme.test\r\n\
+          Subject: A press\r\n\
+          Message-ID: <race-1@example.com>\r\n\
+          MIME-Version: 1.0\r\n\
+          Content-Type: text/plain; charset=utf-8\r\n\
+          \r\n\
+          Please call.\r\n"
+            .to_vec()
+    }
+
+    fn landed(one: &One) -> bool {
+        matches!(one, One::Landed)
+    }
+
+    /// Two reads of the same message, overlapping while the lead is being
+    /// opened. The memory row is what makes the second one skip. A land that
+    /// runs first and is remembered after it can open the lead twice.
+    #[tokio::test]
+    async fn two_overlapping_landings_of_one_message_open_one_lead() {
+        let (_db, ctx) = world(Store::in_memory()).await;
+        let bytes = letter();
+        let (one, other) = tokio::join!(
+            land_one(&ctx, &bytes, LARGEST),
+            land_one(&ctx, &bytes, LARGEST)
+        );
+        let one = one.expect("the first read");
+        let other = other.expect("the second read");
+        let opened = u8::from(landed(&one)) + u8::from(landed(&other));
+        assert_eq!(opened, 1, "one message was landed more than once");
+        assert_eq!(calls("race-1@example.com"), 1, "the lead was opened twice");
+
+        // A lander that fails gives the claim back. The next read opens the lead.
+        let retry = letter_named("retry-1@example.com");
+        let refused = match land_one(&ctx, &retry, LARGEST).await {
+            Err(err) => err,
+            Ok(_) => panic!("the lander failed"),
+        };
+        assert_eq!(refused.code, "mail.incoming_no_lander");
+        let opened = land_one(&ctx, &retry, LARGEST).await.expect("the retry");
+        assert!(landed(&opened), "a failed land kept the message");
+    }
+
+    /// A reader stopped after it claimed a letter and before its lead was
+    /// written (a server stopped mid-way) does not lose the letter: while the
+    /// claim is fresh another read leaves it to that reader, and once the
+    /// claim is old the next read lands it, once.
+    #[tokio::test]
+    async fn a_letter_whose_reader_stopped_mid_way_lands_on_a_later_read() {
+        let (db, ctx) = world(Store::in_memory()).await;
+        let bytes = letter_named("crash-1@example.com");
+        let stopped = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            land_one(&ctx, &bytes, LARGEST),
+        )
+        .await;
+        assert!(stopped.is_err(), "the first reader was stopped mid-way");
+        let held = land_one(&ctx, &bytes, LARGEST).await.expect("a read");
+        assert!(
+            matches!(held, One::Skipped),
+            "a fresh claim is its reader's"
+        );
+
+        db.set_clock(Clock::Ahead(chrono::TimeDelta::hours(1)));
+        let later = land_one(&ctx, &bytes, LARGEST).await.expect("a later read");
+        assert!(landed(&later), "a stopped reader lost the letter for ever");
+        assert_eq!(calls("crash-1@example.com"), 2);
+        let again = land_one(&ctx, &bytes, LARGEST).await.expect("once more");
+        assert!(
+            matches!(again, One::Skipped),
+            "a landed letter landed again"
+        );
+    }
+
+    /// A file the store refused is kept by the next read, on the lead the
+    /// first read opened: the letter waits until its files are kept too.
+    #[tokio::test]
+    async fn a_file_that_could_not_be_kept_is_kept_by_the_next_read_on_the_same_lead() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/incoming-claim-files")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::folder(&root).expect("a folder");
+        // A file where the workspace's folder must go: every write fails.
+        std::fs::write(root.join("tenants"), b"in the way").expect("in the way");
+        let (_db, ctx) = world(store).await;
+        let bytes = letter_with_file("files-1@example.com");
+
+        let refused = land_one(&ctx, &bytes, LARGEST).await;
+        assert!(refused.is_err(), "the store refused the file");
+        std::fs::remove_file(root.join("tenants")).expect("out of the way");
+
+        let kept = land_one(&ctx, &bytes, LARGEST)
+            .await
+            .expect("the next read");
+        assert!(
+            landed(&kept),
+            "a letter whose file failed was never read again"
+        );
+        assert_eq!(calls("files-1@example.com"), 1, "the lead was opened twice");
+        let files = crate::files::about(ctx.handle(), "crm_lead:L4")
+            .await
+            .expect("the files");
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].name, "note.txt");
+        let again = land_one(&ctx, &bytes, LARGEST).await.expect("once more");
+        assert!(matches!(again, One::Skipped));
+        assert_eq!(
+            crate::files::about(ctx.handle(), "crm_lead:L4")
+                .await
+                .expect("the files")
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn letter_named(id: &str) -> Vec<u8> {
+        format!(
+            "From: Ada <ada@example.com>\r\n\
+             To: sales@acme.test\r\n\
+             Subject: Again\r\n\
+             Message-ID: <{id}>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\
+             \r\n\
+             Please call.\r\n"
+        )
+        .into_bytes()
+    }
+
+    fn letter_with_file(id: &str) -> Vec<u8> {
+        format!(
+            "From: Ada <ada@example.com>\r\n\
+             To: sales@acme.test\r\n\
+             Subject: With a file\r\n\
+             Message-ID: <{id}>\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: multipart/mixed; boundary=\"b\"\r\n\
+             \r\n\
+             --b\r\n\
+             Content-Type: text/plain; charset=utf-8\r\n\
+             \r\n\
+             See the note.\r\n\
+             --b\r\n\
+             Content-Type: text/plain; name=\"note.txt\"\r\n\
+             Content-Disposition: attachment; filename=\"note.txt\"\r\n\
+             \r\n\
+             hello\r\n\
+             --b--\r\n"
+        )
+        .into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod proof {
+    use super::{letter_of, raw_headers, sender_proved};
+
+    fn proved(head: &str) -> bool {
+        let raw = format!("{head}From: Ada <ada@example.com>\r\nSubject: Hi\r\n\r\nBody.\r\n");
+        let message = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .expect("a message");
+        let letter = letter_of(&message, "m@example.com".into(), raw.as_bytes());
+        assert_eq!(
+            letter.sender_proved,
+            sender_proved(&raw_headers(raw.as_bytes()))
+        );
+        letter.sender_proved
+    }
+
+    /// Only the receiving server's results prove a sender, and only when SPF,
+    /// DKIM and DMARC all passed.
+    #[test]
+    fn a_sender_is_proved_only_by_the_top_results_with_all_three_passing() {
+        assert!(proved(
+            "Authentication-Results: mx.acme.test;\r\n spf=pass smtp.mailfrom=example.com;\r\n \
+             dkim=pass header.d=example.com; dmarc=pass (p=reject) header.from=example.com\r\n"
+        ));
+        assert!(!proved(""), "no results is unproved");
+        assert!(
+            !proved("Authentication-Results: mx.acme.test; spf=pass; dkim=pass\r\n"),
+            "no DMARC result is unproved"
+        );
+        assert!(
+            !proved("Authentication-Results: mx.acme.test; spf=fail; dkim=pass; dmarc=pass\r\n"),
+            "a failed SPF is unproved"
+        );
+        assert!(
+            !proved(
+                "Authentication-Results: mx.acme.test; spf=softfail; dkim=none; dmarc=fail\r\n\
+             Authentication-Results: forged.test; spf=pass; dkim=pass; dmarc=pass\r\n"
+            ),
+            "results the sender wrote below the server's prove nothing"
+        );
+    }
+}

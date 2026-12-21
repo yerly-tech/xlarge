@@ -739,3 +739,66 @@ fn a_collision_that_outlasts_the_time_is_busy() {
         xlarge_platform::db::spent(xlarge_platform::error::AppError::conflict("sales.stale"));
     assert_eq!((stale.code.as_str(), stale.status), ("sales.stale", 409));
 }
+
+/// A `RETURN` inside an `IF` is a body's early answer, and nothing after it
+/// may run. On SurrealDB 4 a plain batch ends only the `IF` there, and the
+/// statements after it still run and commit: a payment told twice extended
+/// the workspace twice. `run_block` sends the body as one block, which the
+/// `RETURN` does end.
+#[tokio::test]
+async fn an_early_return_ends_the_body() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant(&TenantId::parse("early")?).await?;
+    handle
+        .conn()
+        .query("DEFINE TABLE paid SCHEMALESS;")
+        .await?
+        .check()?;
+    let body = "LET $had = (SELECT VALUE id FROM paid);
+         IF array::len($had) > 0 { RETURN { outcome: 'already' } };
+         CREATE paid SET at = time::now();
+         RETURN { outcome: 'applied' };";
+    for expected in ["applied", "already", "already"] {
+        let answer: Option<serde_json::Value> = handle.guarded(body).run_block().await?.answer()?;
+        assert_eq!(answer.expect("an answer")["outcome"], expected);
+    }
+    let rows: Vec<serde_json::Value> = handle.conn().query("SELECT at FROM paid").await?.take(0)?;
+    assert_eq!(rows.len(), 1, "the statements after the RETURN did not run");
+
+    // The same body as a plain batch would answer "applied" again and write a
+    // second row, so `run` refuses it before it reaches the database.
+    let Err(refused) = handle.guarded(body).run().await else {
+        panic!("an early RETURN in a plain batch is refused");
+    };
+    assert_eq!(refused.code, "db.early_return_needs_a_block");
+    let rows: Vec<serde_json::Value> = handle.conn().query("SELECT at FROM paid").await?.take(0)?;
+    assert_eq!(rows.len(), 1, "the refused body wrote nothing");
+    // A RETURN in an IF that is the body's last statement ends nothing that
+    // follows it, and an UPDATE's own RETURN clause is no early answer.
+    let last: Option<i64> = handle
+        .guarded("CREATE paid SET at = time::now(); IF true { RETURN 1 };")
+        .run()
+        .await?
+        .answer()?;
+    assert_eq!(last, Some(1));
+    handle
+        .guarded("IF true { UPDATE paid SET seen = true RETURN AFTER }; RETURN 9;")
+        .run()
+        .await?;
+
+    // The same from inside a FOR, and a RETURN that only says what an UPDATE
+    // answers ends nothing.
+    let looped: Option<i64> = handle
+        .guarded("FOR $n IN [1, 2, 3] { IF $n = 2 { RETURN $n } }; RETURN 9;")
+        .run_block()
+        .await?
+        .answer()?;
+    assert_eq!(looped, Some(2));
+    let clause: Option<i64> = handle
+        .guarded("IF true { UPDATE paid SET seen = true RETURN NONE }; RETURN 9;")
+        .run_block()
+        .await?
+        .answer()?;
+    assert_eq!(clause, Some(9));
+    Ok(())
+}

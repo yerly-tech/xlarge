@@ -31,9 +31,9 @@
 //! A refused row keeps the code and the field, never the cell: the person has
 //! the file the row number points into. A file kept by law is refused at the
 //! door rather than taken and then not removed. The same file for the same
-//! action twice is refused — by an index, so that two people pressing the
-//! button together cannot both load it — because loading 997 partners a
-//! second time is the obvious mistake after fixing three; a job given up
+//! action loads once per workspace for shared records and once per company
+//! for company records. Starts check overlapping claims in the transaction
+//! that creates the job, even when two people start together. A job given up
 //! before it made anything, and with no row nobody can account for, releases
 //! its file to be loaded again.
 //!

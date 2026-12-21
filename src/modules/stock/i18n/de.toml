@@ -36,6 +36,7 @@
 "stock.product_has_stock" = "Dieses Produkt war bereits im Lager und kann keine Dienstleistung werden."
 "stock.lot_of_another_product" = "Diese Charge gehört zu einem anderen Produkt."
 "stock.lot_expired" = "Charge {lot} ist am {expiredOn} abgelaufen und kann daher nicht ausgegeben werden. Sie kann noch ausgesondert werden."
+"stock.batch_past_removal" = "Charge {lot} steht seit dem {removalOn} nicht mehr auf der Pickliste. Sie liegt noch im Regal und kann ausgesondert werden."
 "stock.move_without_a_day" = "Diese Bewegung trägt kein Datum, daher lässt sich nicht beurteilen, ob die Charge abgelaufen ist."
 "stock.counting_place_moves_only_by_approval" = "{place} ist der Inventurort, und Bestand gelangt nur über eine freigegebene Differenz dorthin. Beantragen Sie stattdessen die Differenz."
 "stock.place_issues_to_work" = "Der Ort eines Kunden und eine Produktionslinie sind Orte, an die Bestand zur Verarbeitung ausgegeben wird, daher darf keine abgelaufene Charge an einen von beiden gehen. Das lässt sich für sie nicht abschalten."

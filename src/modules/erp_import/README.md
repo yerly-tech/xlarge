@@ -14,7 +14,12 @@ products, accounts and open customer invoices that dry run accepted,
 stores a PDF with the invoice it names, and posts one opening entry on
 the day the owner types. A second load of the same files leaves them
 and does not post the entry again. A credit note is refused. A vendor
-bill is skipped. The screen attaches those files, takes the opening
+bill is skipped. The dry run and load share the invoice module’s
+`check_brought` check for customer status, number format and availability,
+payment date and total under the workspace’s tax policy. New partners use
+the kind in the file. Existing partners keep their stored kind even when
+the file disagrees. Only accepted invoices contribute to the opening
+receivable. The screen attaches those files, takes the opening
 day, and calls the same dry run and the same commit.
 
 | | |

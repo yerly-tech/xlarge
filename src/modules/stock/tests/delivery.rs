@@ -191,11 +191,15 @@ async fn an_order(world: &World, acid: &str) -> Result<Order> {
     .await
 }
 
+async fn reserve(world: &World, id: &str) -> Result<delivery::OrderDelivery> {
+    delivery::reserve_order(&world.handle, id, &world.ctx.today().to_string()).await
+}
+
 #[tokio::test]
 async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() -> Result<()> {
     let world = ready().await?;
     let order = an_order(&world, "6").await?;
-    let view = delivery::reserve_order(&world.handle, &order.row.id).await?;
+    let view = reserve(&world, &order.row.id).await?;
     let acid = &view.lines[0];
     assert_eq!(acid.reserved, d("6"));
     assert_eq!(acid.to_ship, d("6"));
@@ -205,12 +209,12 @@ async fn a_confirmed_order_holds_what_is_free_and_never_more_than_the_shelves() 
     assert_eq!(view.lines[1].reserved, Decimal::ZERO);
 
     // Running it again holds nothing more.
-    let again = delivery::reserve_order(&world.handle, &order.row.id).await?;
+    let again = reserve(&world, &order.row.id).await?;
     assert_eq!(again.lines[0].reserved, d("6"));
 
     // A second order wants twenty: it gets what is left of the eighteen.
     let second = an_order(&world, "20").await?;
-    let held = delivery::reserve_order(&world.handle, &second.row.id).await?;
+    let held = reserve(&world, &second.row.id).await?;
     assert_eq!(held.lines[0].reserved, d("12"));
     assert!(held.reservable, "eight still wait");
 
@@ -255,6 +259,132 @@ async fn the_pick_list_takes_the_soonest_to_expire_and_never_an_expired_batch() 
         "B expires first; C has expired"
     );
     assert!(view.shippable);
+    Ok(())
+}
+
+async fn removal_days(world: &World, days: i64) -> Result<()> {
+    use xlarge_module_stock::{actions, levels};
+    let acid = actions::scan(&world.handle, "ACID").await?;
+    let product = acid.iter().find(|hit| hit.what == "product").expect("acid");
+    levels::set_item(
+        &world.handle,
+        serde_json::from_value(serde_json::json!({
+            "id": product.id, "removalDays": days
+        }))
+        .expect("a setting"),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reserve_order_omits_removed_and_expired_batches() -> Result<()> {
+    let world = ready().await?;
+    // On 2 October A and B are past removal but unexpired, and C has expired.
+    removal_days(&world, 100).await?;
+    let order = an_order(&world, "18").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let view = registry
+        .call(
+            &world.ctx,
+            "stock.reserve_order",
+            serde_json::json!({ "order": order.row.id }),
+        )
+        .await?;
+    assert_eq!(view["picks"], serde_json::json!([]));
+    assert_eq!(view["shippable"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_pick_list_skips_b_on_its_removal_day_and_ships_a() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 30).await?;
+    let order = an_order(&world, "2").await?;
+    let before = delivery::view(&world.handle, &order.row.id, "2026-10-01").await?;
+    assert_eq!(before.picks[0].lot.as_deref(), Some("B"));
+    let today = delivery::view(&world.handle, &order.row.id, "2026-10-02").await?;
+    assert_eq!(today.picks[0].lot.as_deref(), Some("A"));
+    let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
+    assert_eq!(note.lines[0].lot.as_deref(), Some("A"));
+
+    // With zero removal days, B leaves the list on its expiry day.
+    removal_days(&world, 0).await?;
+    let next = an_order(&world, "1").await?;
+    let before = delivery::view(&world.handle, &next.row.id, "2026-10-31").await?;
+    assert_eq!(before.picks[0].lot.as_deref(), Some("B"));
+    let expiry = delivery::view(&world.handle, &next.row.id, "2026-11-01").await?;
+    assert_eq!(expiry.picks[0].lot.as_deref(), Some("A"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_batch_chosen_by_hand_is_checked_again_on_its_removal_day() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 30).await?;
+    let order = an_order(&world, "2").await?;
+    let before = delivery::view(&world.handle, &order.row.id, "2026-10-01").await?;
+    let refused = delivery::ship_line(
+        &world.ctx,
+        delivery::ShipLine {
+            line: before.picks[0].line.clone(),
+            lot: before.picks[0].lot.clone(),
+            from: before.picks[0].place.clone(),
+            qty: d("2"),
+        },
+    )
+    .await
+    .expect_err("B left the pick list");
+    assert_eq!(refused.code, "stock.batch_past_removal");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shipping_names_the_batch_and_removal_day_when_no_pick_remains() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 45).await?;
+    let order = an_order(&world, "6").await?;
+    delivery::ship_order(&world.ctx, &order.row.id).await?;
+    let refused = delivery::ship_order(&world.ctx, &order.row.id)
+        .await
+        .expect_err("only B and expired C remain");
+    assert_eq!(refused.code, "stock.batch_past_removal");
+    assert_eq!(refused.params["lot"], "B");
+    assert_eq!(refused.params["removalOn"], "2026-09-17");
+    Ok(())
+}
+
+#[tokio::test]
+async fn shelf_offers_skip_batches_from_the_removal_day() -> Result<()> {
+    let world = ready().await?;
+    removal_days(&world, 30).await?;
+    let batches =
+        xlarge_module_stock::published::batches_on(&world.handle, "ACID", "STOCK", "2026-10-02")
+            .await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].code, "A");
+    assert_eq!(
+        xlarge_module_stock::published::qty_of(&world.handle, "ACID", "STOCK", Some("B")).await?,
+        d("3")
+    );
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "scrap",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "SCRAP".into(),
+            qty: d("3"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
     Ok(())
 }
 
@@ -362,7 +492,7 @@ async fn a_category_strategy_beats_the_shelf_and_closest_follows_the_path() -> R
 async fn shipping_writes_one_note_moves_the_batches_and_ships_nothing_twice() -> Result<()> {
     let world = ready().await?;
     let order = an_order(&world, "6").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
 
     let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
     assert_eq!(note.code, "IRS-2026-0001");
@@ -475,7 +605,7 @@ async fn a_delivery_note_and_its_lines_cannot_be_deleted() -> Result<()> {
 async fn an_order_shipped_twice_at_once_ships_once() -> Result<()> {
     let world = ready().await?;
     let order = an_order(&world, "1").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     let (one, two) = tokio::join!(
         delivery::ship_order(&world.ctx, &order.row.id),
         delivery::ship_order(&world.ctx, &order.row.id)
@@ -578,7 +708,7 @@ async fn a_product_s_level_counts_what_is_held_and_says_when_it_is_low() -> Resu
     use xlarge_module_stock::levels;
     let world = ready().await?;
     let order = an_order(&world, "6").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
 
     let all = levels::levels(&world.handle, None).await?;
     let acid = all.iter().find(|level| level.sku == "ACID").expect("acid");
@@ -1060,7 +1190,7 @@ async fn what_goods_cost_as_they_go_to_a_customer_and_back_is_told_to_the_books(
         },
     )
     .await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
 
     let due = entries_due(&world.handle).await?;
@@ -1158,7 +1288,7 @@ async fn invoiced(world: &World) -> Result<Ctx> {
 
 async fn a_note(world: &World) -> Result<delivery::Delivery> {
     let order = an_order(world, "6").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(world, &order.row.id).await?;
     delivery::ship_order(&world.ctx, &order.row.id).await
 }
 
@@ -1189,7 +1319,7 @@ async fn writing_the_file_twice_gives_the_same_bytes() -> Result<()> {
     assert_eq!(delivery::sheet(&world.handle, &note.id).await?, before);
 
     let order = an_order(&world, "2").await?;
-    delivery::reserve_order(&world.handle, &order.row.id).await?;
+    reserve(&world, &order.row.id).await?;
     let other = delivery::ship_order(&world.ctx, &order.row.id).await?;
     let other_file = despatch::download(&ctx, &other.id).await?;
     let other_xml = file_xml(&other_file);
@@ -1869,7 +1999,7 @@ async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
         },
     )
     .await?;
-    let view = delivery::reserve_order(&world.handle, &confirmed.row.id).await?;
+    let view = reserve(&world, &confirmed.row.id).await?;
     assert_eq!(
         view.lines[0].reserved,
         Decimal::ZERO,
@@ -1925,7 +2055,7 @@ async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
         },
     )
     .await?;
-    let held = delivery::reserve_order(&world.handle, &named.row.id).await?;
+    let held = reserve(&world, &named.row.id).await?;
     assert_eq!(held.lines[0].reserved, d("5"));
     Ok(())
 }

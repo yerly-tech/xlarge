@@ -42,15 +42,22 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
+    let mut drafter = posting::Drafter::new(handle).await?;
     let mut out = Vec::new();
     for document in documents {
         let standing = posting::standing(handle, &document.document).await?;
-        let wanted = document.live && document.gross > Decimal::ZERO;
+        let wanted = posting::wanted(&document);
+        let differs = match (&standing, wanted) {
+            (Some(posted), true) => {
+                !drafter
+                    .still_says(handle, posted, &document, &profiles)
+                    .await?
+            }
+            _ => false,
+        };
         let (day, kind) = match (&standing, wanted) {
             (None, true) => (document.day.clone(), "not_posted"),
-            (Some(posted), true) if !posted.says(&document) => {
-                (ctx.today().to_string(), "amount_differs")
-            }
+            (Some(_), true) if differs => (ctx.today().to_string(), "amount_differs"),
             (Some(_), false) => (
                 document
                     .undone_on

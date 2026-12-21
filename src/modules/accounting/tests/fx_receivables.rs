@@ -1,0 +1,1243 @@
+//! A foreign-currency invoice settled in parts (the receivables spec, steps 2
+//! and 3): each payment, credit note and customer return stores, when it is
+//! recorded, the lira it takes off 120, worked out from what the invoice has
+//! settled so far, so the document that settles the last cent takes the last
+//! kurus and 120 ends at exactly nought. An invoice stores its lira net, VAT
+//! and owed at issue, the VAT converted on its own. The posting run only reads
+//! them; rows an older build wrote keep the formula they were posted with.
+//! Every test runs the posting twice: the second run posts, reverses and
+//! waits for nothing.
+
+use rust_decimal::Decimal;
+use serde_json::json;
+use xlarge_module_accounting::{ledger, posting};
+use xlarge_module_invoice::model::{
+    Invoice, Issuing, NewInvoice, NewLine, NewPayment, NewReturn, NewReturnLine, Voiding,
+};
+use xlarge_module_invoice::{collections, invoices, notes, published};
+use xlarge_platform::error::{AppError, Result};
+
+use crate::posting::{World, an_invoice, d, posted, ready};
+
+type Lines = Vec<(String, Decimal, Decimal, Option<String>)>;
+
+/// The dollar's rate on a day, as the currency screen types it.
+async fn usd_rate(world: &World, day: &str, rate: &str) -> Result<()> {
+    xlarge_module_currency::actions::set_rate(
+        &world.handle,
+        serde_json::from_value(json!({ "currency": "USD", "day": day, "rate": rate }))
+            .expect("a rate"),
+        "TRY",
+        "2026-09-30",
+        world.ctx.actor(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A dollar invoice of one line for the customer.
+async fn usd_invoice(world: &World, line: (&str, &str, &str), rate: &str) -> Result<Invoice> {
+    an_invoice(world, &world.customer, Some("USD"), line, Some(rate)).await
+}
+
+async fn pay(world: &World, invoice: &str, amount: &str) -> Result<String> {
+    Ok(collections::record_payment(
+        &world.ctx,
+        NewPayment {
+            id: invoice.to_string(),
+            paid_on: "2026-09-30".into(),
+            amount: d(amount),
+            method: "transfer".into(),
+            reference: None,
+        },
+    )
+    .await?
+    .id)
+}
+
+async fn credit(world: &World, invoice: &str, net: &str) -> Result<String> {
+    Ok(notes::credit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: invoice.to_string(),
+            lines: vec![notes::NewNoteLine {
+                position: 1,
+                net: d(net),
+            }],
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?
+    .id)
+}
+
+/// Invariant 7: the run, then a second run right after it that posts 0,
+/// reverses 0 and waits 0. What the first did is handed back.
+async fn twice(world: &World) -> Result<posting::Ran> {
+    let ran = posting::run(&world.ctx).await?;
+    assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+    let again = posting::run(&world.ctx).await?;
+    assert!(again.refused.is_empty(), "{:?}", again.refused);
+    assert_eq!(
+        (again.posted, again.reversed, again.waiting),
+        (0, 0, 0),
+        "the second run: {again:?}"
+    );
+    Ok(ran)
+}
+
+/// The entry standing for a document: its id, so a later action can be shown
+/// to have left it where it was.
+async fn standing(world: &World, document: &str) -> Result<Option<String>> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM journal_entry
+             WHERE document = $document AND source = 'posting'
+               AND (ledger ?? 'VUK') = 'VUK'
+               AND (SELECT VALUE id FROM journal_entry WHERE reverses = $parent.id
+                   AND (ledger ?? 'VUK') = 'VUK')[0] = NONE",
+        )
+        .bind(("document", document.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(ids.into_iter().next())
+}
+
+/// What the VUK journal adds up to, every entry and its reversals counted.
+#[derive(Debug, Default)]
+struct Books {
+    /// 120 for the customer, debit less credit.
+    receivable: Decimal,
+    /// 102, debit less credit.
+    bank: Decimal,
+    /// 646 credit less debit, and 656 debit less credit.
+    gain: Decimal,
+    loss: Decimal,
+    /// 600 credit less debit, and 391 the same.
+    revenue: Decimal,
+    output_vat: Decimal,
+}
+
+/// The books, and invariant 2: every entry balances.
+async fn books(world: &World) -> Result<Books> {
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'")
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let mut out = Books::default();
+    for id in ids {
+        let entry = ledger::entry(&world.handle, &id).await?;
+        let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
+        for line in entry.lines {
+            debit += line.debit;
+            credit += line.credit;
+            let moved = line.debit - line.credit;
+            match line.account.as_str() {
+                "120" if line.partner.as_deref() == Some(world.customer.as_str()) => {
+                    out.receivable += moved;
+                }
+                "102" => out.bank += moved,
+                "646" => out.gain -= moved,
+                "656" => out.loss += moved,
+                "600" => out.revenue -= moved,
+                "391" => out.output_vat -= moved,
+                _ => {}
+            }
+        }
+        assert_eq!(debit, credit, "entry {id} balances");
+    }
+    Ok(out)
+}
+
+/// Invariant 1: nothing open in dollars is nothing on 120 in lira.
+async fn closed_at_zero(world: &World, invoice: &str) -> Result<Books> {
+    let found = invoices::get(&world.handle, invoice).await?;
+    assert_eq!(found.open, d("0"), "nothing is open in dollars");
+    assert_eq!(found.credit, d("0"), "nothing is the customer's credit");
+    let books = books(world).await?;
+    assert_eq!(books.receivable, d("0"), "120 is nought in lira: {books:?}");
+    Ok(books)
+}
+
+fn paid_lines(world: &World, bank: &str, receivable: &str) -> Lines {
+    vec![
+        ("102".into(), d(bank), d("0"), None),
+        (
+            "120".into(),
+            d("0"),
+            d(receivable),
+            Some(world.customer.clone()),
+        ),
+    ]
+}
+
+fn gained(amount: &str) -> Lines {
+    vec![
+        ("102".into(), d(amount), d("0"), None),
+        ("646".into(), d("0"), d(amount), None),
+    ]
+}
+
+/// What the business earned in the month, whole and by product and by
+/// customer, meets what the ledger's revenue says.
+async fn assert_profit(world: &World, expected: Decimal) -> Result<()> {
+    let period =
+        xlarge_platform::clock::Period::asked("this_month", None, None, world.ctx.today().date)?;
+    let earned = xlarge_module_accounting::profit::profitability(&world.ctx, period).await?;
+    assert_eq!(earned.revenue, expected);
+    for rows in [&earned.by_product, &earned.by_customer] {
+        assert_eq!(
+            rows.iter().map(|row| row.revenue).sum::<Decimal>(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+/// Rows written as an older build wrote them: no stored lira amounts. The
+/// import option runs no event, as a restored backup does.
+async fn as_an_older_build_wrote_them(world: &World) -> Result<()> {
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT;
+             UPDATE invoice SET base_net = NONE, base_vat = NONE, base_owed = NONE;
+             UPDATE invoice_payment SET base_settled = NONE, base_cash = NONE, cash_rate = NONE;
+             UPDATE invoice_note SET base_settled = NONE, base_gross = NONE, base_vat = NONE;
+             UPDATE invoice_return SET base_settled = NONE, base_vat = NONE, base_withheld = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+// T1: 3.33 and then 6.67 dollars of a 10.00 invoice at 41.50 leave 120 at
+// nought: the second takes 276.80, not its own 276.81.
+#[tokio::test]
+async fn a_dollar_invoice_paid_in_two_parts_leaves_120_at_zero() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let first = pay(&world, &invoice.row.id, "3.33").await?;
+    twice(&world).await?;
+    let second = pay(&world, &invoice.row.id, "6.67").await?;
+    let ran = twice(&world).await?;
+    assert_eq!(ran.posted, 1, "only the second payment: {ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{first}")).await?,
+        paid_lines(&world, "138.20", "138.20")
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{second}")).await?,
+        paid_lines(&world, "276.80", "276.80")
+    );
+    // Invariant 5: the rates are equal, so there is no exchange difference.
+    for payment in [&first, &second] {
+        assert!(
+            posted(&world.handle, &format!("fx:{payment}"))
+                .await?
+                .is_empty()
+        );
+    }
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    // Invariant 6: 102 is the cash of the live payments.
+    assert_eq!(books.bank, d("415"));
+    assert_eq!((books.gain, books.loss), (d("0"), d("0")));
+    Ok(())
+}
+
+// T2: 8.33 dollars and 20 percent VAT, 10.00 gross at 41.50: the gross is
+// converted (415.00), the VAT on its own (69.31), and the net is the rest.
+#[tokio::test]
+async fn the_vat_of_a_dollar_invoice_is_converted_on_its_own() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "8.33", "KDV20"), "41.5").await?;
+    let paid = pay(&world, &invoice.row.id, "10").await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("invoice:{}", invoice.row.id)).await?,
+        vec![
+            (
+                "120".into(),
+                d("415.00"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+            ("600".into(), d("0"), d("345.69"), None),
+            ("391".into(), d("0"), d("69.31"), None),
+        ]
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{paid}")).await?,
+        paid_lines(&world, "415", "415")
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!(books.output_vat, d("69.31"));
+    assert_eq!(books.revenue, d("345.69"));
+    Ok(())
+}
+
+// T4: a credit note that closes the invoice after a part payment takes the
+// last kurus on revenue and never rewrites the payment's entry.
+#[tokio::test]
+async fn a_credit_note_after_a_payment_leaves_the_payment_entry_alone() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let paid = pay(&world, &invoice.row.id, "3.33").await?;
+    twice(&world).await?;
+    let document = format!("payment:{paid}");
+    let entry = standing(&world, &document).await?;
+    assert!(entry.is_some());
+    let note = credit(&world, &invoice.row.id, "6.67").await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("note:{note}")).await?,
+        vec![
+            ("600".into(), d("276.80"), d("0"), None),
+            (
+                "120".into(),
+                d("0"),
+                d("276.80"),
+                Some(world.customer.clone())
+            ),
+        ]
+    );
+    // Invariant 3: the payment keeps its entry, line for line.
+    assert_eq!(standing(&world, &document).await?, entry);
+    assert_eq!(
+        posted(&world.handle, &document).await?,
+        paid_lines(&world, "138.20", "138.20")
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!(books.revenue, d("138.20"));
+    assert_profit(&world, d("138.20")).await
+}
+
+// T9: the first of two payments voided after the second closed the invoice:
+// the second keeps its entry, and the payment that closes it again takes
+// what is left of 120.
+#[tokio::test]
+async fn voiding_the_first_of_two_payments_leaves_the_second_alone() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let first = pay(&world, &invoice.row.id, "3.33").await?;
+    let second = pay(&world, &invoice.row.id, "6.67").await?;
+    twice(&world).await?;
+    let document = format!("payment:{second}");
+    let entry = standing(&world, &document).await?;
+    let found = collections::payment(&world.handle, &first).await?;
+    collections::void_payment(
+        &world.ctx,
+        Voiding {
+            id: first.clone(),
+            version: found.version,
+            void_reason: Some("bounced".into()),
+        },
+    )
+    .await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (0, 1), "{ran:?}");
+    assert_eq!(standing(&world, &document).await?, entry);
+    assert_eq!(
+        posted(&world.handle, &document).await?,
+        paid_lines(&world, "276.80", "276.80")
+    );
+    let again = pay(&world, &invoice.row.id, "3.33").await?;
+    twice(&world).await?;
+    assert_eq!(standing(&world, &document).await?, entry);
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{again}")).await?,
+        paid_lines(&world, "138.20", "138.20")
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!(books.bank, d("415"));
+    Ok(())
+}
+
+// T10: 0.04 dollars at 0.5 is two kurus. Four payments of a cent take 1, 0,
+// 1 and 0 kurus off 120, never below nought; paid at the invoice's rate, the
+// bank gets what 120 gives up and there is no exchange difference.
+#[tokio::test]
+async fn four_cents_at_half_a_lira_take_one_none_one_none_off_120() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "0.5").await?;
+    let invoice = usd_invoice(&world, ("1", "0.04", "KDV0"), "0.5").await?;
+    let mut paid = Vec::new();
+    for _ in 0..4 {
+        paid.push(pay(&world, &invoice.row.id, "0.01").await?);
+        twice(&world).await?;
+    }
+    for (at, payment) in paid.iter().enumerate() {
+        let entry = if at % 2 == 0 {
+            paid_lines(&world, "0.01", "0.01")
+        } else {
+            Vec::new()
+        };
+        assert_eq!(
+            posted(&world.handle, &format!("payment:{payment}")).await?,
+            entry,
+            "payment {at}"
+        );
+        assert!(
+            posted(&world.handle, &format!("fx:{payment}"))
+                .await?
+                .is_empty(),
+            "difference {at}"
+        );
+    }
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!(books.bank, d("0.02"));
+    assert_eq!((books.gain, books.loss), (d("0"), d("0")));
+    Ok(())
+}
+
+// T11: a debit note after the invoice was paid in full raises what is owed
+// and what 120 holds; paid in two parts, 120 ends at nought again.
+#[tokio::test]
+async fn a_debit_note_after_full_payment_then_paid_in_parts_leaves_120_at_zero() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let full = pay(&world, &invoice.row.id, "10").await?;
+    twice(&world).await?;
+    let entries = [
+        standing(&world, &format!("invoice:{}", invoice.row.id)).await?,
+        standing(&world, &format!("payment:{full}")).await?,
+    ];
+    let note = notes::debit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: invoice.row.id.clone(),
+            lines: vec![notes::NewNoteLine {
+                position: 1,
+                net: d("1"),
+            }],
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("note:{}", note.id)).await?,
+        vec![
+            (
+                "120".into(),
+                d("41.50"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+            ("600".into(), d("0"), d("41.50"), None),
+        ]
+    );
+    let part = pay(&world, &invoice.row.id, "0.33").await?;
+    twice(&world).await?;
+    let rest = pay(&world, &invoice.row.id, "0.67").await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{part}")).await?,
+        paid_lines(&world, "13.70", "13.70")
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{rest}")).await?,
+        paid_lines(&world, "27.80", "27.80")
+    );
+    // Invariant 3: the invoice and the first payment were never reposted.
+    assert_eq!(
+        [
+            standing(&world, &format!("invoice:{}", invoice.row.id)).await?,
+            standing(&world, &format!("payment:{full}")).await?,
+        ],
+        entries
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!(books.bank, d("456.50"));
+    Ok(())
+}
+
+// T12: a customer's return that closes the invoice after a part payment takes
+// what is left of 120, the last kurus on 610.
+#[tokio::test]
+async fn a_closing_customer_return_takes_what_is_left_of_120() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("10", "1", "KDV0"), "41.5").await?;
+    let paid = pay(&world, &invoice.row.id, "3.33").await?;
+    twice(&world).await?;
+    let entry = standing(&world, &format!("payment:{paid}")).await?;
+    let back = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: invoice.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await?;
+    collections::add_return_line(
+        &world.ctx,
+        NewReturnLine {
+            id: back.row.id.clone(),
+            position: 1,
+            qty: d("6.67"),
+        },
+    )
+    .await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("return:{}", back.row.id)).await?,
+        vec![
+            ("610".into(), d("276.80"), d("0"), None),
+            (
+                "120".into(),
+                d("0"),
+                d("276.80"),
+                Some(world.customer.clone())
+            ),
+        ]
+    );
+    assert_eq!(standing(&world, &format!("payment:{paid}")).await?, entry);
+    closed_at_zero(&world, &invoice.row.id).await?;
+    assert_profit(&world, d("138.20")).await
+}
+
+// T13: entries an older build posted are not posted again. Its invoice keeps
+// 415.01 on 120, its payment 138.20; the payments recorded after the upgrade
+// take what is left of that, so 120 still ends at nought.
+#[tokio::test]
+async fn legacy_entries_are_not_reposted_and_their_invoice_still_closes() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "8.33", "KDV20"), "41.5").await?;
+    let old = pay(&world, &invoice.row.id, "3.33").await?;
+    as_an_older_build_wrote_them(&world).await?;
+    twice(&world).await?;
+    let document = format!("invoice:{}", invoice.row.id);
+    let legacy = vec![
+        (
+            "120".into(),
+            d("415.01"),
+            d("0"),
+            Some(world.customer.clone()),
+        ),
+        ("600".into(), d("0"), d("345.70"), None),
+        ("391".into(), d("0"), d("69.31"), None),
+    ];
+    assert_eq!(posted(&world.handle, &document).await?, legacy);
+    let entries = [
+        standing(&world, &document).await?,
+        standing(&world, &format!("payment:{old}")).await?,
+    ];
+    let mut new = Vec::new();
+    for amount in ["3.33", "1.67", "1.67"] {
+        new.push(pay(&world, &invoice.row.id, amount).await?);
+        let ran = twice(&world).await?;
+        assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    }
+    assert_eq!(posted(&world.handle, &document).await?, legacy);
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{old}")).await?,
+        paid_lines(&world, "138.20", "138.20")
+    );
+    assert_eq!(
+        [
+            standing(&world, &document).await?,
+            standing(&world, &format!("payment:{old}")).await?,
+        ],
+        entries
+    );
+    let taken: Vec<Lines> = vec![
+        paid_lines(&world, "138.20", "138.20"),
+        paid_lines(&world, "69.30", "69.30"),
+        paid_lines(&world, "69.31", "69.31"),
+    ];
+    for (payment, lines) in new.iter().zip(taken) {
+        assert_eq!(
+            posted(&world.handle, &format!("payment:{payment}")).await?,
+            lines
+        );
+    }
+    closed_at_zero(&world, &invoice.row.id).await?;
+    Ok(())
+}
+
+/// The upgrade: rows from before the stored amounts read as they were posted.
+/// The invoice converts its net and VAT apart, the payment converts its own
+/// amount, a credit note its own net and VAT, at the invoice's rate.
+#[tokio::test]
+async fn rows_an_older_build_wrote_read_as_before() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "8.33", "KDV20"), "41.5").await?;
+    let paid = pay(&world, &invoice.row.id, "3.33").await?;
+    let note = credit(&world, &invoice.row.id, "1.11").await?;
+    as_an_older_build_wrote_them(&world).await?;
+    xlarge_module_invoice::migrate(&world.handle).await?;
+    let documents = published::to_post(&world.handle, "Europe/Istanbul").await?;
+    let of = |name: String| {
+        documents
+            .iter()
+            .find(|found| found.document == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} is posted"))
+    };
+    let sale = of(format!("invoice:{}", invoice.row.id));
+    assert_eq!(
+        (sale.net, sale.vat, sale.gross, sale.withheld),
+        (d("345.70"), d("69.31"), d("415.01"), d("0"))
+    );
+    let payment = of(format!("payment:{paid}"));
+    assert_eq!((payment.net, payment.gross), (d("138.20"), d("138.20")));
+    // 1.11 net and its 0.22 VAT, each at 41.50.
+    let credited = of(format!("note:{note}"));
+    assert_eq!(
+        (credited.net, credited.vat, credited.gross),
+        (d("46.07"), d("9.13"), d("55.20"))
+    );
+    Ok(())
+}
+
+/// A payment day with no rate for its currency, on it or before it, is
+/// refused, naming the currency and the day: the invoice's rate is never
+/// used in its place.
+#[tokio::test]
+async fn a_payment_with_no_rate_for_its_day_is_refused_by_currency_and_day() -> Result<()> {
+    let world = ready().await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let refused = pay(&world, &invoice.row.id, "10")
+        .await
+        .expect_err("no dollar rate on or before the day");
+    assert_eq!(refused.code, "invoice.no_rate_for_the_day");
+    let said = format!("{refused:?}");
+    assert!(
+        said.contains("USD") && said.contains("2026-09-30"),
+        "{said}"
+    );
+    // A rate from a day before is the rate of the day.
+    usd_rate(&world, "2026-09-28", "42").await?;
+    let paid = pay(&world, &invoice.row.id, "10").await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        gained("5")
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
+    Ok(())
+}
+
+/// The cash rate is frozen when the payment is recorded: a rate typed later
+/// for the payment's day moves nothing already posted.
+#[tokio::test]
+async fn a_rate_typed_after_the_payment_moves_nothing_posted() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "42").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let paid = pay(&world, &invoice.row.id, "10").await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{paid}")).await?,
+        paid_lines(&world, "415", "415")
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        gained("5")
+    );
+    usd_rate(&world, "2026-09-30", "43").await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (0, 0), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        gained("5")
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    // Invariant 6: 102 holds the cash of the payment, 420 lira.
+    assert_eq!(books.bank, d("420"));
+    Ok(())
+}
+
+/// Two writers cannot share what is already settled: a payment worked out
+/// against the invoice as it was, run after another payment moved it, is
+/// refused as stale instead of taking the same kurus twice.
+#[tokio::test]
+async fn a_payment_worked_out_before_another_landed_is_refused_as_stale() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let (_, written) = published::payment_unwritten(
+        &world.ctx,
+        NewPayment {
+            id: invoice.row.id.clone(),
+            paid_on: "2026-09-30".into(),
+            amount: d("3.33"),
+            method: "transfer".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    pay(&world, &invoice.row.id, "6.67").await?;
+    let refused = match world
+        .handle
+        .guarded(written.statement)
+        .bind(written.bind, written.values)
+        .run()
+        .await
+    {
+        Ok(_) => panic!("the invoice moved, and the payment was written"),
+        Err(err) => err,
+    };
+    assert_eq!(refused.code, "invoice.stale");
+    Ok(())
+}
+
+/// Invariant 8: a lira workspace posts what it posted before: each amount is
+/// its own, and a payment, a return and a credit note take what they say.
+#[tokio::test]
+async fn a_lira_invoice_posts_what_it_posted_before() -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(&world, &world.customer, None, ("3", "33.33", "KDV20"), None).await?;
+    let first = pay(&world, &invoice.row.id, "50").await?;
+    let back = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: invoice.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await?;
+    collections::add_return_line(
+        &world.ctx,
+        NewReturnLine {
+            id: back.row.id.clone(),
+            position: 1,
+            qty: d("1"),
+        },
+    )
+    .await?;
+    let note = credit(&world, &invoice.row.id, "10").await?;
+    let rest = pay(&world, &invoice.row.id, "17.99").await?;
+    twice(&world).await?;
+    let customer = Some(world.customer.clone());
+    assert_eq!(
+        posted(&world.handle, &format!("invoice:{}", invoice.row.id)).await?,
+        vec![
+            ("120".into(), d("119.99"), d("0"), customer.clone()),
+            ("600".into(), d("0"), d("99.99"), None),
+            ("391".into(), d("0"), d("20"), None),
+        ]
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{first}")).await?,
+        paid_lines(&world, "50", "50")
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("return:{}", back.row.id)).await?,
+        vec![
+            ("610".into(), d("33.33"), d("0"), None),
+            ("391".into(), d("6.67"), d("0"), None),
+            ("120".into(), d("0"), d("40"), customer.clone()),
+        ]
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("note:{note}")).await?,
+        vec![
+            ("600".into(), d("10"), d("0"), None),
+            ("391".into(), d("2"), d("0"), None),
+            ("120".into(), d("0"), d("12"), customer),
+        ]
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{rest}")).await?,
+        paid_lines(&world, "17.99", "17.99")
+    );
+    assert!(
+        posted(&world.handle, &format!("fx:{rest}"))
+            .await?
+            .is_empty()
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
+    Ok(())
+}
+
+async fn debit(world: &World, invoice: &str, net: &str) -> Result<String> {
+    Ok(notes::debit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: invoice.to_string(),
+            lines: vec![notes::NewNoteLine {
+                position: 1,
+                net: d(net),
+            }],
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?
+    .id)
+}
+
+/// A dollar invoice of two lines, one of each price, at no VAT.
+async fn two_line_invoice(world: &World, first: &str, second: &str, rate: &str) -> Result<Invoice> {
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: Some("USD".into()),
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    for price in [first, second] {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d(price),
+                discount: None,
+                vat_code: "KDV0".into(),
+                withholding_code: None,
+            },
+        )
+        .await?;
+    }
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            rate: Some(d(rate)),
+        },
+    )
+    .await
+}
+
+fn lost(amount: &str) -> Lines {
+    vec![
+        ("656".into(), d(amount), d("0"), None),
+        ("102".into(), d("0"), d(amount), None),
+    ]
+}
+
+/// Two lines added at once to one customer return each work out what the
+/// return takes off 120 from the return as they read it. The invoice's
+/// version is read before the return's lines, so the one that read the
+/// return before the other line landed is refused as stale instead of
+/// writing a share that leaves that line out; asked again, it closes 120.
+#[tokio::test]
+async fn two_lines_added_at_once_to_one_return_never_share_a_reading() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = two_line_invoice(&world, "3.33", "6.67", "41.5").await?;
+    let back = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: invoice.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await?;
+    let line = |position: i64| {
+        collections::add_return_line(
+            &world.ctx,
+            NewReturnLine {
+                id: back.row.id.clone(),
+                position,
+                qty: d("1"),
+            },
+        )
+    };
+    collections::meet_for_test(Some(&back.row.id));
+    let (first, second) = tokio::join!(line(1), line(2));
+    collections::meet_for_test(None);
+    let (refused, again) = match (&first, &second) {
+        (Ok(_), Err(err)) => (err.code.clone(), 2),
+        (Err(err), Ok(_)) => (err.code.clone(), 1),
+        _ => panic!(
+            "one of the two is refused: {:?} and {:?}",
+            first.as_ref().err(),
+            second.as_ref().err()
+        ),
+    };
+    assert_eq!(refused, "invoice.stale");
+    line(again).await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("return:{}", back.row.id)).await?,
+        vec![
+            ("610".into(), d("415"), d("0"), None),
+            ("120".into(), d("0"), d("415"), Some(world.customer.clone())),
+        ]
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
+    Ok(())
+}
+
+// The four cents of 0.04 dollars at 0.5, three paid while an older build
+// ran: each took a kurus off 120, three for what the invoice put there as
+// two. The last cent, recorded now, takes the signed rest, one kurus back: it
+// is posted as a correction, 120 debited and the bank credited, so 120 ends
+// at nought and the bank holds the two kurus that came in.
+#[tokio::test]
+async fn a_negative_share_after_legacy_pennies_is_posted_as_a_correction() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "0.5").await?;
+    let invoice = usd_invoice(&world, ("1", "0.04", "KDV0"), "0.5").await?;
+    let mut old = Vec::new();
+    for _ in 0..3 {
+        old.push(pay(&world, &invoice.row.id, "0.01").await?);
+    }
+    as_an_older_build_wrote_them(&world).await?;
+    twice(&world).await?;
+    let entries = [
+        standing(&world, &format!("invoice:{}", invoice.row.id)).await?,
+        standing(&world, &format!("payment:{}", old[0])).await?,
+        standing(&world, &format!("payment:{}", old[1])).await?,
+        standing(&world, &format!("payment:{}", old[2])).await?,
+    ];
+    let last = pay(&world, &invoice.row.id, "0.01").await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("payment:{last}")).await?,
+        vec![
+            ("102".into(), d("0"), d("0.01"), None),
+            (
+                "120".into(),
+                d("0.01"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+        ]
+    );
+    // The entries the older build posted stay as they were.
+    assert_eq!(
+        [
+            standing(&world, &format!("invoice:{}", invoice.row.id)).await?,
+            standing(&world, &format!("payment:{}", old[0])).await?,
+            standing(&world, &format!("payment:{}", old[1])).await?,
+            standing(&world, &format!("payment:{}", old[2])).await?,
+        ],
+        entries
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!(books.bank, d("0.02"));
+    assert_eq!((books.gain, books.loss), (d("0"), d("0")));
+    Ok(())
+}
+
+// A credit note whose share of 120 comes out below nought, after eight cents
+// an older build took a kurus each for: its VAT is its own conversion and
+// stays where VAT goes, 120 is debited the kurus back, and revenue takes the
+// rest on the other side.
+#[tokio::test]
+async fn a_credit_note_with_a_negative_share_keeps_its_vat() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "0.5").await?;
+    let invoice = usd_invoice(&world, ("1", "1", "KDV20"), "0.5").await?;
+    for _ in 0..8 {
+        pay(&world, &invoice.row.id, "0.01").await?;
+    }
+    as_an_older_build_wrote_them(&world).await?;
+    twice(&world).await?;
+    let note = credit(&world, &invoice.row.id, "0.05").await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("note:{note}")).await?,
+        vec![
+            ("600".into(), d("0"), d("0.02"), None),
+            ("391".into(), d("0.01"), d("0"), None),
+            (
+                "120".into(),
+                d("0.01"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+        ]
+    );
+    let books = books(&world).await?;
+    assert_eq!(books.receivable, d("0.53"));
+    Ok(())
+}
+
+// A payment an older build recorded works out its exchange difference at
+// the run, from the rate of its day. Retyped, the rate turns a one-kurus
+// gain into a one-kurus loss: the same amount on the other side, so the run
+// compares sides, not only the amount, and posts it again.
+#[tokio::test]
+async fn a_legacy_gain_that_turns_into_a_loss_of_the_same_amount_is_posted_again() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.501").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let paid = pay(&world, &invoice.row.id, "10").await?;
+    as_an_older_build_wrote_them(&world).await?;
+    twice(&world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        gained("0.01")
+    );
+    usd_rate(&world, "2026-09-30", "41.499").await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 1), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        lost("0.01")
+    );
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!((books.gain, books.loss), (d("0"), d("0.01")));
+    Ok(())
+}
+
+// An invoice of 900 trillion dollars at 41.50 puts 3.735e18 kurus on 120;
+// a debit note of as much doubles it, and a second one would pass what a
+// whole number of kurus can hold. It is refused by name before it is
+// written, and the invoice still takes a payment.
+#[tokio::test]
+async fn a_debit_note_past_what_the_receivable_can_hold_is_refused_as_too_large() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "900000000000000", "KDV0"), "41.5").await?;
+    debit(&world, &invoice.row.id, "900000000000000").await?;
+    let refused = debit(&world, &invoice.row.id, "900000000000000")
+        .await
+        .expect_err("past what the receivable can hold");
+    assert_eq!(refused.code, "invoice.amount_too_large");
+    let found = invoices::get(&world.handle, &invoice.row.id).await?;
+    assert_eq!(found.open, d("1800000000000000"));
+    pay(&world, &invoice.row.id, "1").await?;
+    Ok(())
+}
+
+/// A payment worked out against the invoice as it was, run after another
+/// payment took what was open, is refused as stale before the cap is asked:
+/// the version is moved ahead of the row, so the caller works it out again.
+#[tokio::test]
+async fn a_payment_worked_out_before_another_filled_the_invoice_is_refused_as_stale() -> Result<()>
+{
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
+    let (_, written) = published::payment_unwritten(
+        &world.ctx,
+        NewPayment {
+            id: invoice.row.id.clone(),
+            paid_on: "2026-09-30".into(),
+            amount: d("6.67"),
+            method: "transfer".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    pay(&world, &invoice.row.id, "6.67").await?;
+    let refused = match world
+        .handle
+        .guarded(written.statement)
+        .bind(written.bind, written.values)
+        .run()
+        .await
+    {
+        Ok(_) => panic!("the invoice moved, and the payment was written"),
+        Err(err) => err,
+    };
+    assert_eq!(refused.code, "invoice.stale");
+    let found = invoices::get(&world.handle, &invoice.row.id).await?;
+    assert_eq!(found.open, d("3.33"));
+    Ok(())
+}
+
+/// Names an account on the withheld line of each profile given.
+async fn withheld_to(world: &World, account: &str, profiles: &[&str]) -> Result<()> {
+    xlarge_module_accounting::ledger::add_account(
+        &world.ctx,
+        xlarge_module_accounting::model::NewAccount {
+            code: account.into(),
+            name: "Withheld for a test".into(),
+            kind: "asset".into(),
+        },
+    )
+    .await?;
+    for id in profiles {
+        let profile = posting::profile(&world.handle, id).await?;
+        let position = profile
+            .lines
+            .iter()
+            .find(|line| line.amount == "withheld")
+            .expect("the withheld line")
+            .position;
+        posting::update_profile(
+            &world.ctx,
+            posting::ProfileChange {
+                id: (*id).into(),
+                version: Some(profile.version),
+                position,
+                account: account.into(),
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+// A dollar invoice at 0.5 of two 0.10 lines under 20 % VAT, the second half
+// withheld, paid twelve cents a kurus each while an older build ran. Its
+// second line returned takes the signed rest off 120, one kurus back, and its
+// withholding of one kurus makes its gross nought. The return still posts:
+// 120 is debited the kurus, the VAT and the withholding stand on their own
+// lines, and the check finds nothing.
+#[tokio::test]
+async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "0.5").await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE invoice_withholding SET code = 'HALF-FOR-A-TEST', name = 'half for a test', fraction = 0.5dec",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    withheld_to(
+        &world,
+        "136.01",
+        &["sale.home", "return.invoice", "return.slip"],
+    )
+    .await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: Some("USD".into()),
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    for withholding in [None, Some("HALF-FOR-A-TEST")] {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d("0.10"),
+                discount: None,
+                vat_code: "KDV20".into(),
+                withholding_code: withholding.map(str::to_string),
+            },
+        )
+        .await?;
+    }
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let invoice = invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            rate: Some(d("0.5")),
+        },
+    )
+    .await?;
+    for _ in 0..12 {
+        pay(&world, &invoice.row.id, "0.01").await?;
+    }
+    as_an_older_build_wrote_them(&world).await?;
+    twice(&world).await?;
+    let back = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: invoice.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await?;
+    collections::add_return_line(
+        &world.ctx,
+        NewReturnLine {
+            id: back.row.id.clone(),
+            position: 2,
+            qty: d("1"),
+        },
+    )
+    .await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE [base_settled, base_vat, base_withheld]
+             FROM type::record('invoice_return', $id)",
+        )
+        .bind(("id", back.row.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let stored: Vec<Vec<Option<i64>>> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(
+        stored,
+        vec![vec![Some(-1), Some(1), Some(1)]],
+        "settled, VAT and withheld"
+    );
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    let document = format!("return:{}", back.row.id);
+    assert_eq!(
+        posted(&world.handle, &document).await?,
+        vec![
+            ("610".into(), d("0"), d("0.01"), None),
+            ("391".into(), d("0.01"), d("0"), None),
+            (
+                "120".into(),
+                d("0.01"),
+                d("0"),
+                Some(world.customer.clone())
+            ),
+            ("136.01".into(), d("0"), d("0.01"), None),
+        ]
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
+    let findings = xlarge_module_accounting::check::findings(&world.ctx).await?;
+    assert!(
+        findings.iter().all(|found| found.document != document),
+        "{findings:?}"
+    );
+    Ok(())
+}

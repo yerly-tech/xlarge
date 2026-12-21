@@ -92,6 +92,15 @@ the ledger's card on the management overview.
   at. The gap to the rate of the IADE's day is in the same entry: a gain on
   646 or a loss on 656. In the workspace's own currency 153 is credited the
   IADE's net. An entry already posted is not posted again.
+  A document whose amount comes out below nought (a share of a receivable
+  that payments an older build recorded had already passed) is posted as a
+  correction: each line that comes out below nought goes, above nought, to
+  the other side, so the VAT and the withholding keep theirs and the entry
+  balances. A document whose gross is nought while another part is not (a
+  customer return whose withholding cancels such a share) is posted the same
+  way and judged by its drafted lines. An entry stands for its document while its amount is the same
+  and no account both name has moved to the other side: a gain that becomes
+  a loss of the same amount is reversed and posted again.
 - **What the books are owed for goods** (`posting_intake`, spec 079): stock and
   purchase write the platform's `books.entry_due` inside the transaction that
   moved the goods, so this module depends on neither; its subscriber keeps each
@@ -127,7 +136,8 @@ the ledger's card on the management overview.
   one budget line at the same moment collide on the line's key row, so the
   one run again reads the other's write. Only the VUK row of a pair is
   checked; the TFRS/IFRS mirror is the same money. Budgets and their lines
-  are kept, never deleted; a budget put away stops watching.
+  are kept, never deleted; a budget put away stops watching. The budgets
+  screen lists the lines by budget name, then account code and cost centre.
 
 ## The rules the database keeps
 

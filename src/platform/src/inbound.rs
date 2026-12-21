@@ -294,8 +294,8 @@ async fn land_claimed(
             (kind, id, "reply".to_string())
         }
         Route::Alias(alias) => {
-            let kind = incoming::table_of(&alias.target)
-                .filter(|_| alias.target != "channel")
+            let kind = incoming::table_of(&claimed.target)
+                .filter(|_| claimed.target != "channel")
                 .ok_or_else(|| AppError::new("mail.alias_bad_target"))?;
             let id = match &claimed.landed {
                 Some(id) => id.clone(),
@@ -306,7 +306,7 @@ async fn land_claimed(
                 }
             };
             note_on(ctx, kind, &id, &claimed.record, &shown(letter)).await?;
-            (kind.to_string(), id, alias.target)
+            (kind.to_string(), id, claimed.target.clone())
         }
     };
     keep_all(ctx, &format!("{kind}:{id}"), &letter.attachments).await?;

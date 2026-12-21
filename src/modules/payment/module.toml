@@ -4,7 +4,7 @@ name = "Payment"
 # names every community module (spec 081).
 group = "commercial"
 edition = "community"
-schema_version = 10
+schema_version = 12
 depends_on = ["bank", "invoice", "sales", "partners"]
 # The fee is posted only where the workspace has the ledger (spec 081, spec 185).
 uses = ["accounting"]

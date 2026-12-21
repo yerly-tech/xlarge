@@ -39,7 +39,7 @@
 "erp_import.missing_partner" = "Dieser Partner ist in dieser Ladung nicht dabei."
 "erp_import.missing_product" = "Dieses Produkt ist in dieser Ladung nicht dabei."
 "erp_import.negative" = "Ein negativer Betrag wird abgelehnt."
-"erp_import.total_disagrees" = "Die Positionen ergeben nicht die Rechnungssumme."
+"erp_import.number_twice" = "Eine andere Rechnung in dieser Datei trägt diese Nummer bereits."
 "erp_import.unknown_tax" = "Diesen Verkaufssatz gibt es hier nicht."
 "erp_import.residual_above_total" = "Der offene Betrag ist höher als die Rechnungssumme."
 "erp_import.line_without_invoice" = "Diese Zeile nennt keine Rechnung."

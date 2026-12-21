@@ -51,10 +51,20 @@ pub struct Attempt {
     pub currency: String,
     pub provider: String,
     pub version: i64,
+    /// Why money taken is not yet recorded against its invoice: the code the
+    /// invoice refused the payment with, until a later delivery records it.
+    /// None when nothing waits to be reconciled.
+    pub unrecorded: Option<String>,
 }
 
 const ATTEMPT_FIELDS: &str = "record::id(id) AS id, state, amount_kurus, fee_kurus, \
-     refunded_kurus, currency, provider, version";
+     refunded_kurus, currency, provider, version, unrecorded";
+
+/// What the invoice refuses a payment with that a person confirming a
+/// transfer must see before it is marked done: no rate for the day, or an
+/// amount past what the books hold. Any other miss (no such invoice, nothing
+/// left open) leaves the transfer to be confirmed as before.
+const REFUSED_BY_NAME: [&str; 2] = ["invoice.no_rate_for_the_day", "invoice.amount_too_large"];
 
 /// Open a pending attempt. Demo only while a trial is open. The currency has
 /// to be one the provider allows. One document has one transaction: a second
@@ -249,11 +259,14 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
-                 state = $state, fee_kurus = $fee, version = version + 1",
+                 state = $state, fee_kurus = $fee,
+                 done_on = IF $state = 'done' THEN $day ELSE done_on END,
+                 version = version + 1",
         )
         .bind("id", attempt.id.clone())
         .bind("state", state)
         .bind("fee", taken.fee_kurus)
+        .bind("day", ctx.today().to_string())
         .run()
         .await?;
     if state == "done" {
@@ -263,7 +276,10 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
 }
 
 /// A person confirms a pending transfer. A second confirmation of one that
-/// is already `done` changes nothing. Any other provider is refused.
+/// is already `done` changes nothing. Any other provider is refused. The
+/// invoice payment it records is checked first: one the invoice refuses by
+/// name (no rate for the day) refuses the confirmation, and the transfer
+/// stays pending until it can be recorded.
 pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     let attempt = load(ctx.handle(), id).await?;
     if attempt.provider == "transfer" && attempt.state == "done" {
@@ -272,12 +288,21 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     if attempt.provider != "transfer" || attempt.state != "pending" {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
+    let row = settled(ctx.handle(), &attempt.id).await?;
+    if row.document_kind == "invoice"
+        && row.invoice_payment.as_deref().is_none_or(str::is_empty)
+        && let Err(err) = invoice_payment_for(ctx, &row).await
+        && REFUSED_BY_NAME.contains(&err.code.as_str())
+    {
+        return Err(err);
+    }
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
-                 state = 'done', version = version + 1",
+                 state = 'done', done_on = $day, version = version + 1",
         )
         .bind("id", attempt.id.clone())
+        .bind("day", ctx.today().to_string())
         .run()
         .await?;
     finish(ctx, &attempt.id).await
@@ -351,9 +376,12 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
 }
 
 /// The first time an invoice payment reaches `done`, record what the customer
-/// paid. A miss — no such invoice, or nothing left open — leaves the
-/// transaction `done` and writes nothing, so a later delivery can try again.
-/// A fee that cannot be posted stays unposted. Neither failure moves the version.
+/// paid. A miss — no such invoice, nothing left open, no rate for the day —
+/// leaves the transaction `done`, records no payment and marks the row with
+/// what the invoice refused it with (`unrecorded`), so the money taken shows
+/// as waiting to be reconciled and a later delivery can try again; the one
+/// that records it clears the mark. A fee that cannot be posted stays
+/// unposted and does not move the version.
 ///
 /// A settlement delivered twice, at the same moment or after a stop half way,
 /// pays the invoice once and posts the fee once. The fee is posted under a
@@ -422,42 +450,88 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<()> {
 /// invoice payment: nothing more is recorded.
 const PAID_ALREADY: &str = r#"{"code":"payment.cannot_move","field":"invoicePayment"}"#;
 
-/// Record what the customer paid and name it on the row, in one transaction,
-/// only while the row names no payment yet. A fee just posted is marked in
-/// that same write. Whether this call wrote it.
-async fn record_the_invoice(ctx: &Ctx, row: &Settled, posted: bool) -> bool {
-    let Ok(invoice) =
-        xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &row.document_id).await
-    else {
-        return false;
-    };
-    let Ok(amount) = decimal_of(row.amount_kurus, invoice.places) else {
-        return false;
-    };
+/// The invoice payment a settled row records, checked as `record_payment`
+/// checks one and handed back unwritten: its id, and what to run. It is paid
+/// on the day the transaction went done, so a delivery retried on a later
+/// day records it on that first day, at that day's rate. A row an older
+/// build wrote, or one not done yet, has no such day: today is.
+async fn invoice_payment_for(
+    ctx: &Ctx,
+    row: &Settled,
+) -> Result<(String, xlarge_module_invoice::published::Written)> {
+    let invoice =
+        xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &row.document_id).await?;
+    let amount = decimal_of(row.amount_kurus, invoice.places)?;
     let method = if row.provider == "transfer" {
         "transfer"
     } else {
         "card"
     };
-    let Ok((payment, written)) = xlarge_module_invoice::published::payment_unwritten(
+    xlarge_module_invoice::published::payment_unwritten(
         ctx,
         xlarge_module_invoice::published::NewPayment {
             id: invoice.id,
-            paid_on: ctx.today().to_string(),
+            paid_on: row
+                .done_on
+                .clone()
+                .filter(|day| !day.is_empty())
+                .unwrap_or_else(|| ctx.today().to_string()),
             amount,
             method: method.to_string(),
             reference: Some(row.id.clone()),
         },
     )
     .await
-    else {
-        return false;
+}
+
+/// Record what the customer paid and name it on the row, in one transaction,
+/// only while the row names no payment yet. A fee just posted is marked in
+/// that same write. Whether this call wrote it. A payment worked out against
+/// an invoice another document moved meanwhile is worked out again, three
+/// times at most. One the invoice refuses marks the row `unrecorded` with
+/// the code; another delivery that recorded it first marks nothing.
+async fn record_the_invoice(ctx: &Ctx, row: &Settled, posted: bool) -> bool {
+    let mut tries = 0;
+    let refused = loop {
+        tries += 1;
+        let written = match invoice_payment_for(ctx, row).await {
+            Ok(written) => write_the_invoice_payment(ctx, row, posted, written).await,
+            Err(err) => Err(err),
+        };
+        match written {
+            Ok(()) => return true,
+            Err(err) if err.code == "invoice.stale" && tries < 3 => continue,
+            Err(err) => break err,
+        }
     };
+    if refused.code == "payment.cannot_move" {
+        return false;
+    }
+    let _ = ctx
+        .handle()
+        .guarded(
+            "UPDATE type::record('payment_transaction', $id) SET
+                 unrecorded = $code, version = version + 1
+             WHERE (invoice_payment ?? '') = '' AND (unrecorded ?? '') != $code",
+        )
+        .bind("id", row.id.clone())
+        .bind("code", refused.code)
+        .run()
+        .await;
+    false
+}
+
+async fn write_the_invoice_payment(
+    ctx: &Ctx,
+    row: &Settled,
+    posted: bool,
+    (payment, written): (String, xlarge_module_invoice::published::Written),
+) -> Result<()> {
     ctx.handle()
         .guarded(format!(
             "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
                  invoice_payment = $payment, fee_posted = fee_posted OR $posted,
-                 version = version + 1
+                 unrecorded = NONE, version = version + 1
              WHERE (invoice_payment ?? '') = '' RETURN VALUE id);
              IF array::len($taken) = 0 {{ THROW '{PAID_ALREADY}' }};
              {}",
@@ -469,7 +543,7 @@ async fn record_the_invoice(ctx: &Ctx, row: &Settled, posted: bool) -> bool {
         .bind(written.bind, written.values)
         .run()
         .await
-        .is_ok()
+        .map(|_| ())
 }
 async fn post_the_fee(ctx: &Ctx, row: &Settled, profile: &str) -> bool {
     let places = match row.document_kind.as_str() {

@@ -18,7 +18,7 @@ For a confirmed sales order, stock sets aside what is on the shelves and draws u
 
 ## Good to know
 - Only a confirmed order is reserved for or shipped.
-- The pick list takes the batches that expire soonest first, and never an expired one.
+- The pick list takes the earliest expiries first and skips expired batches. If the product specifies removal days, count back that many days from expiry. From that day, the batch leaves the pick list but stays on the shelf and can still be scrapped.
 - A line never ships more than it still needs. What is missing can go in a later shipment once the goods arrive.
 - A delivery note is numbered like IRS-2026-0001, written once and never changed.
 - An order whose goods have been shipped cannot be cancelled.

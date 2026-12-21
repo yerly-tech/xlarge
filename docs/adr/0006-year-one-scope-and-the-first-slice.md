@@ -1,5 +1,13 @@
 # 0006 — Year one scope, the first slice, and how this repository goes public
 
+> **Superseded in part (2026-12-06):** the client lines below, desktop as Tauri
+> wrapping the web client and mobile as Capacitor wrapping it (the 2026-10-02,
+> 2026-10-07 and 2026-10-28 amendments), are superseded by
+> [ADR 0046](0046-the-mobile-apps.md) and [ADR 0047](0047-the-desktop-apps.md).
+> Every native client, on the phone and on the desk, is built on nsh and draws
+> the server's A2UI screens (spec 214); none is a wrapped web view. The original
+> text is kept below as the record, with each superseded line marked.
+
 **Status:** accepted; its self-hosted laboratory superseded by spec 207 (2026-11-23, amended below)
 **Date:** 2026-09-15
 
@@ -73,7 +81,9 @@ phase. A terminal user interface is not built in year one.
 The company decided where three of the exclusions
 above return. Desktop and mobile come after year one, both with Tauri wrapping
 the web client, with the server chosen at first start (the hosted service, or
-one's own address and key); a native client only if Tauri is not enough. The
+one's own address and key); a native client only if Tauri is not enough.
+*(Superseded by ADR 0046 and ADR 0047, 2026-12-06: the desktop and mobile
+clients are built on nsh with A2UI, not Tauri.)* The
 admin terminal (ratatui and crossterm, the full-screen face of `xlarge-server admin`)
 comes after Community is public. Tenant scripting comes as Community's
 own-script module in Rhai, with an ADR of its own. Flutter stays excluded. The
@@ -82,7 +92,9 @@ roadmap's items 23 and 26 say where.
 ## Amended 2026-10-07: mobile with Capacitor
 
 The maintainer changed the mobile half of that decision: mobile wraps
-the web client with Capacitor; desktop stays with Tauri, as above. Mobile comes
+the web client with Capacitor; desktop stays with Tauri, as above. *(Superseded
+by ADR 0046 and ADR 0047, 2026-12-06: no Capacitor shell and no Tauri shell is
+built; both are nsh clients.)* Mobile comes
 last, after the company's other products. Since 2026-10-06
 there is no year one or year two either: whatever the previous system did is
 built, P8 onward, and the clients come once the web product is whole. Flutter
@@ -95,7 +107,10 @@ the served site does. Every call goes through `door.ts`, a source check keeps it
 so, and the session stays a bearer the client keeps, never a cookie: a server
 answering an app's origin over CORS sends no credentials. Another of the
 company's apps is the first to use it; XL's own app wraps the same client, with CORS on
-XL's server then.
+XL's server then. *(Superseded by ADR 0046, 2026-12-06, where this paragraph
+describes a Capacitor shell: none is built for XL, and a phone opens the web
+client in its browser until the nsh client ships. The `VITE_DOOR` build and
+`door.ts` stay.)*
 
 ## Amended 2026-10-28: native renderers, Capacitor as the fallback
 
@@ -104,7 +119,9 @@ The company's mobile apps, xlarge's among them, are native: iOS SwiftUI, Android
 shared renderer of the server's screen definitions. Capacitor stays the
 fallback and keeps the role the 2026-10-07 amendment gave it, until those
 renderers draw the catalog. Nothing goes to Apple before the company decides
-the store listing (ADR 0046). Desktop stays Tauri.
+the store listing (ADR 0046). Desktop stays Tauri. *(Superseded by ADR 0046 and
+ADR 0047, 2026-12-06: "Capacitor stays the fallback" and "Desktop stays Tauri";
+every native client is built on nsh.)*
 
 ## Amended by spec 207 (2026-11-23): no self-hosted laboratory
 
