@@ -148,7 +148,7 @@ it is published.
 - Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
 - Two receipts on one purchase order line at the same moment no longer end as "busy" when the first takes what is left. The second is refused as receiving more than was ordered, as it is when the receipts come one after the other.
 - A tax-tag rewrite now records each changed line and its invoice in the audit chain. Each rewrite can change only the tag of its listed lines, once (invoice schema 33, #220).
-- Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind. The restore command names any the destination cannot grant.
+- Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind and leaves switched-off preset modules off after restart. The restore command names any the destination cannot grant.
 - A newly stored certificate takes its expiry day, shown in the reminder, and the reminder's due day from the workspace time zone instead of UTC, so a certificate ending at 00:30 UTC on 1 January expires on 31 December in New York, and the reminder still falls 30 calendar days before it (#29).
 - A course sign-in code used before trainings schema 9 can no longer sign a learner in again after an upgrade. Trainings schema 11 removes those spent codes and keeps unused codes valid until they expire (#222).
 - Sales orders now reserve only the size ordered, including lines added after confirmation. Existing reservations inherit the size on their order line without changing quantities (stock schema 50).
@@ -523,6 +523,7 @@ first told the customer the wrong thing (invariant 859).
   gives SurrealDB a minute to close before Docker's SIGKILL.
 - Restores, takeouts and mounted upgrades wait for the partner schema instead
   of racing it.
+- Each company can load the same bank statement once. Simultaneous starts with overlapping company access create one job, and people without a company cannot claim a statement. Shared records and earlier imports still count across the workspace.
 - Invoices issued after the draft day now count payment days, installments and early discounts from the issue day, including automatic posting and mirrored bills. Previously issued invoices keep their dates.
 - From a batch's removal day (expiry minus the product's removal days), deliveries, manufacturing and subcontracting stop offering it. It stays in stock and can still be scrapped.
 

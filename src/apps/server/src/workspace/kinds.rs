@@ -352,16 +352,17 @@ pub async fn grant_kinds(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<Vec<String>> {
-    grant_modules(db, handle, tenant, kind, &[]).await
+    grant_modules(db, handle, tenant, kind, None, &[]).await
 }
 
-/// A move also asks for modules the owner switched on outside the presets.
+/// Restore the owner's choices and let startup handle new preset modules.
 pub(crate) async fn grant_modules(
     db: &Db,
     handle: &Handle,
     tenant: &str,
     kind: Option<&str>,
-    switched_on: &[String],
+    switched_on: Option<&[String]>,
+    switched_off: &[String],
 ) -> Result<Vec<String>> {
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
@@ -380,7 +381,18 @@ pub(crate) async fn grant_modules(
     } else {
         chosen.into_iter().flat_map(|p| p.modules).collect()
     };
-    let (wanted, not_granted) = grants(&manifests, &free, wants, switched_on);
+    let (wanted, not_granted) = grants(&manifests, &free, &wants, switched_on);
+    // Only a recorded switch should block a future arrival. Resolve names
+    // against this build even if its free list currently excludes them.
+    for manifest in &manifests {
+        let key = &manifest.key;
+        if manifest.edition == Edition::Community
+            && switched_off.contains(key)
+            && !wanted.contains(key)
+        {
+            entitlement::restore_disabled(db, tenant, key).await?;
+        }
+    }
     for key in &wanted {
         entitlement::grant(db, tenant, key, Some("community edition".into()), None).await?;
         // Tables and starting data, once ever. On a restore this writes
@@ -406,11 +418,10 @@ pub(crate) async fn grant_modules(
 pub(super) fn grants(
     manifests: &[ModuleManifest],
     free: &Free,
-    mut wants: Vec<String>,
-    switched_on: &[String],
+    wants: &[String],
+    switched_on: Option<&[String]>,
 ) -> (Vec<String>, Vec<String>) {
-    wants.extend_from_slice(switched_on);
-    let wanted = free.keep(manifests, given(manifests, &wants));
+    let wanted = free.keep(manifests, given(manifests, switched_on.unwrap_or(wants)));
     let mut not_granted: BTreeSet<_> = manifests
         .iter()
         .filter(|m| m.edition == Edition::Enterprise)
@@ -418,6 +429,7 @@ pub(super) fn grants(
         .collect();
     not_granted.extend(
         switched_on
+            .unwrap_or_default()
             .iter()
             .filter(|key| !wanted.contains(key))
             .cloned(),

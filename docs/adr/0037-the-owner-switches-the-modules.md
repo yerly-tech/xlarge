@@ -47,20 +47,25 @@ module but the laboratory's was granted to every workspace, so there was no
   (`src/verticals/presets`, the laboratory's own crate). A workspace made as
   one is given those and what they depend on; made as none, every community
   module but the laboratory's, as before. A kind or bundle applied is
-  remembered in the workspace's own `_seeded` table, so its takeout carries it
-  and a restore gives the same. A module a kind wants that no build carries
+  remembered in the workspace's own `_seeded` table, so a restore remembers
+  it too. A module a kind wants that no build carries
   yet is listed in `coming.toml`; the first build that carries it gives it at
   boot to the workspaces that wanted it and have no row for it — one its owner
   switched off has a row and stays off.
 
 ## Restoring module choices
 
-A takeout records the names of the live modules in its header. Rows alone
-cannot tell whether the owner later switched a module off. A restore adds
-those names to the modules the remembered kinds and bundles request. Older
-takeouts without the list keep the previous behaviour. The destination checks
-its own manifests and free list, and the command names any modules it cannot
-grant. Enterprise modules still require the operator's grant.
+A takeout lists live modules in `switchedOn` and inactive grants in
+`switchedOff`. Restore grants the live modules with their dependencies on
+the destination. It records disabled rows only for explicitly inactive
+modules that the restored selection does not need. A preset module absent
+from both lists can arrive at startup. Older takeouts without `switchedOn`
+use the preset defaults.
+
+Restoring over a deleted workspace clears its previous grants and plan
+before applying the takeout. The destination checks its own manifests and
+free list, and the command names any modules it cannot grant. Enterprise
+modules still require the operator's grant.
 
 ## Consequences
 
@@ -74,5 +79,3 @@ grant. Enterprise modules still require the operator's grant.
 - A new module that wants to be part of a kind adds its key to the kind (or
   takes it off `coming.toml`): `every_kind_and_bundle_names_a_module_here_or_to_come`
   refuses a key that is neither here nor coming, and one that is both.
-- The owner's individual switches are not in the takeout; a restore gives the
-  kinds and bundles again.

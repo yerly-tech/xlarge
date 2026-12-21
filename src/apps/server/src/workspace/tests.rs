@@ -6,14 +6,14 @@ fn a_takeout_cannot_grant_an_enterprise_module() {
     let campaigns = manifests.iter_mut().find(|m| m.key == "campaigns").unwrap();
     campaigns.edition = Edition::Enterprise;
     let switched_on = vec!["campaigns".to_string(), "partners".into(), "absent".into()];
-    let (granted, skipped) = grants(&manifests, &Free(None), vec![], &switched_on);
+    let (granted, skipped) = grants(&manifests, &Free(None), &["pos".into()], Some(&switched_on));
     assert_eq!(granted, ["partners"]);
     assert_eq!(skipped, ["absent", "campaigns"]);
     let (granted, skipped) = grants(
         &manifests,
         &Free(Some(BTreeSet::new())),
-        vec![],
-        &switched_on,
+        &[],
+        Some(&switched_on),
     );
     assert!(granted.is_empty());
     assert_eq!(skipped, ["absent", "campaigns", "partners"]);

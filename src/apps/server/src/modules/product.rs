@@ -51,7 +51,8 @@ impl xlarge_door::Product for XlargeProduct {
         db: &'a xlarge_platform::db::Db,
         handle: &'a xlarge_platform::db::Handle,
         tenant: &'a str,
-        switched_on: &'a [String],
+        switched_on: Option<&'a [String]>,
+        switched_off: &'a [String],
     ) -> xlarge_door::BoxFuture<'a, Result<Vec<String>>> {
         Box::pin(crate::workspace::grant_modules(
             db,
@@ -59,6 +60,7 @@ impl xlarge_door::Product for XlargeProduct {
             tenant,
             None,
             switched_on,
+            switched_off,
         ))
     }
 

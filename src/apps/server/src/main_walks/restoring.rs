@@ -668,3 +668,131 @@ async fn a_restore_does_not_lay_fresh_defaults_over_what_was_asked_back() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_move_keeps_pos_off_even_after_startup() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("pos"));
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_off",
+            serde_json::json!({"id": "pos"}),
+        )
+        .await?;
+    let live = entitlement::live(&db, "acme").await?;
+    assert!(!live.contains("pos"));
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let dest = Db::in_memory().await?;
+    let files = Store::in_memory();
+    restore(&dest, &files, "acme", "Acme", &takeout, "move").await?;
+    assert_eq!(entitlement::live(&dest, "acme").await?, live);
+    assert!(
+        entitlement::list(&dest, "acme")
+            .await?
+            .iter()
+            .any(|row| row.module == "pos" && !row.enabled)
+    );
+    // Run the schema and module pass that runs on restart.
+    schema_command(&dest, Some("acme".into()), false).await?;
+    assert_eq!(entitlement::live(&dest, "acme").await?, live);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_missing_module_list_restores_the_preset() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    for key in entitlement::live(&db, "acme").await? {
+        entitlement::revoke(&db, "acme", &key).await?;
+    }
+    let empty = tenant::export(&db, &store, "acme").await?;
+    restore(&db, &store, "empty", "Empty", &empty, "move").await?;
+    schema_command(&db, Some("empty".into()), false).await?;
+    assert!(entitlement::live(&db, "empty").await?.is_empty());
+
+    let (first, rest) = empty.split_once('\n').unwrap();
+    let mut header: serde_json::Value = serde_json::from_str(first).unwrap();
+    header.as_object_mut().unwrap().remove("switchedOn");
+    header.as_object_mut().unwrap().remove("switchedOff");
+    let older = format!("{header}\n{rest}");
+    restore(&db, &store, "older", "Older", &older, "move").await?;
+    assert!(entitlement::live(&db, "older").await?.contains("pos"));
+    Ok(())
+}
+
+async fn cafe_before_module(module: &str) -> Result<String> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains(module));
+    db.platform()
+        .await?
+        .conn()
+        .query("DELETE entitlement WHERE tenant = 'acme' AND module = $module")
+        .bind(("module", module.to_string()))
+        .await?
+        .check()?;
+    tenant::export(&db, &store, "acme").await
+}
+
+#[tokio::test]
+async fn a_preset_module_newer_than_the_takeout_arrives_at_startup() -> Result<()> {
+    let takeout = cafe_before_module("purchase").await?;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    restore(&db, &store, "acme", "Acme", &takeout, "move").await?;
+    assert!(!entitlement::live(&db, "acme").await?.contains("purchase"));
+    schema_command(&db, Some("acme".into()), false).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("purchase"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restored_pos_brings_its_new_dependency_before_startup() -> Result<()> {
+    let takeout = cafe_before_module("sales").await?;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    restore(&db, &store, "acme", "Acme", &takeout, "move").await?;
+    let live = entitlement::live(&db, "acme").await?;
+    assert!(live.contains("pos"));
+    assert!(live.contains("sales"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restoring_over_a_deleted_key_discards_later_grants_and_plan() -> Result<()> {
+    use xlarge_platform::plan;
+
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_on",
+            serde_json::json!({"id": "campaigns"}),
+        )
+        .await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("campaigns"));
+    assert!(plan::grandfather_if_unset(&db, "acme").await?);
+    tenant::delete(&db, &store, "acme").await?;
+
+    let to = Landing {
+        key: "acme",
+        name: "Acme",
+        over_deleted: true,
+    };
+    let open = || Ok(std::io::Cursor::new(takeout.as_bytes()));
+    restore_onto(&db, &store, to, open, "move").await?;
+    assert!(!entitlement::live(&db, "acme").await?.contains("campaigns"));
+    assert!(plan::of(&db.platform().await?, "acme").await?.is_none());
+    Ok(())
+}
