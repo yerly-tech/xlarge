@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, revealEntry, signIn, unique } from "./session";
+import { labels, press, revealEntry, signIn, unique } from "./session";
 
 // Visitors, the weighbridge and energy (spec 127), walked at a phone's width
 // and a laptop's and photographed: a visitor expected, checked in and out; a
@@ -70,7 +70,7 @@ for (const [width, height, name] of [
     await expect(
       page.getByRole("button", { name: text("weighbridge.action.scale"), exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: text("weighbridge.action.second"), exact: true }).click();
+    await press(page.getByRole("button", { name: text("weighbridge.action.second"), exact: true }));
     const second = page.getByRole("dialog");
     await second.getByLabel(text("weighbridge.field.second_kg"), { exact: true }).fill("5120");
     await second.getByRole("button", { name: text("weighbridge.action.second"), exact: true }).click();

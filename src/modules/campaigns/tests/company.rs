@@ -475,7 +475,7 @@ async fn one_company_cannot_read_change_spend_or_reference_anothers_campaigns() 
     let mut mail = world
         .handle
         .conn()
-        .query("SELECT VALUE body FROM mail WHERE about = $about LIMIT 1")
+        .query("SELECT VALUE body FROM mail WHERE about = $about ORDER BY id LIMIT 1")
         .bind(("about", format!("campaign:south:{}", b.campaign)))
         .await
         .map_err(AppError::from)?;

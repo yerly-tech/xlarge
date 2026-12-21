@@ -11,12 +11,10 @@ use super::reports::ready;
 /// database for a reversal and an address once per row, then the handler
 /// looked every address up again: one query per entry.
 ///
-/// A short wall-clock bound told a fast Mac from a busy one, not a good read
-/// from a bad one, so the seed makes the bad read slow by itself. The journal
-/// has no index, so a lookup of it per row scans every entry every time; and
-/// reading an address takes 50 ms, so one per row is over a quarter of an
-/// hour. A read that does neither answers in seconds. A bad query is cut by
-/// its own TIMEOUT, the product's; the outer bound catches a bad handler.
+/// The journal has no index, so a lookup per row scans every entry every
+/// time. Make a needless address lookup fail directly. SurrealDB 4.1 rejects
+/// a blocking sleep in a computed field. The query still carries its own
+/// TIMEOUT and the outer bound catches a slow handler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
     const ENTRIES: usize = 20_000;
@@ -24,7 +22,7 @@ async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
     // A big table seeded fast, and schemaless: this is a test of the read, not
     // of the write path and its guards, which would cost more than the read
     // it measures. The chart is still the one the fixture sowed. The one
-    // person every entry names is slow to read.
+    // person every entry names refuses a read of their address.
     world
         .handle
         .conn()
@@ -33,11 +31,10 @@ async fn a_trial_balance_answers_inside_a_deadline_at_scale() -> Result<()> {
              DEFINE TABLE journal_entry SCHEMALESS;
              REMOVE TABLE app_user;
              DEFINE TABLE app_user SCHEMALESS;
+             CREATE app_user:slow;
              DEFINE FIELD email ON app_user COMPUTED {
-                 sleep(50ms);
-                 RETURN 'slow@example.com';
-             };
-             CREATE app_user:slow;",
+                 THROW 'trial balance read an email';
+             };",
         )
         .await
         .map_err(AppError::from)?

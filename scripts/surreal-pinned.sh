@@ -6,7 +6,7 @@
 #
 # Not the `surreal` on the PATH, which is whatever a package manager or another
 # project put there: Homebrew lagged 3.3.0 by weeks, and yerly runs 3.3.0 from
-# ~/.local/bin while this project is on 3.3.5. A rehearsal against it proves
+# ~/.local/bin while this project is on 4.1.2. A rehearsal against it proves
 # something about a server this product does not run. 3.3.1 to 3.3.4 have no
 # GitHub release; download.surrealdb.com, where SurrealDB's own installer
 # fetches from, has every one (measured 2026-10-14).

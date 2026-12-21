@@ -320,10 +320,34 @@ fn the_pinned_database_starts_without_a_shell() {
         let database = between(&compose, "  database:\n", "  server:\n");
         assert!(!database.contains("/bin/sh"), "{path} requires a shell");
         assert!(
-            database.contains("surrealkv:///home/nonroot/xlarge.db"),
+            database.contains("surrealkv:///home/nonroot/xlarge.db")
+                || database.contains("surrealkv:///home/nonroot/xlarge-v4.db"),
             "{path} does not use the database home directly"
         );
     }
+}
+
+/// The hand-run stack runs SurrealDB 4 on a store of its own, so pointing the
+/// existing volume at 4.1 never opens the store 3.3.5 wrote there.
+#[test]
+fn the_hand_run_stack_never_opens_the_3x_store_with_surrealdb_4() {
+    let compose =
+        std::fs::read_to_string(root().join("deploy/docker-compose.yml")).expect("Compose stack");
+    let database = between(&compose, "  database:\n", "  server:\n");
+    assert!(database.contains("surrealdb/surrealdb:v4."), "{database}");
+    assert!(
+        database.contains("- surrealkv:///home/nonroot/xlarge-v4.db"),
+        "{database}"
+    );
+    assert!(
+        !database.contains("- surrealkv:///home/nonroot/xlarge.db"),
+        "{database}"
+    );
+    let guide = std::fs::read_to_string(root().join("deploy/README.md")).expect("guide");
+    assert!(
+        guide.contains("## Upgrading from SurrealDB 3.3.5"),
+        "the guide gives the steps"
+    );
 }
 
 #[test]

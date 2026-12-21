@@ -121,7 +121,7 @@ async fn open_for(ctx: &Ctx, module: &str) -> Result<bool> {
         .conn()
         .query(
             "SELECT VALUE id FROM install_request
-             WHERE module = $module AND state = 'open' LIMIT 1",
+             WHERE module = $module AND state = 'open' ORDER BY id LIMIT 1",
         )
         .bind(("module", module.to_string()))
         .await

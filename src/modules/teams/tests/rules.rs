@@ -323,7 +323,7 @@ async fn the_two_hundred_and_first_member_is_refused() -> Result<()> {
     handle
         .guarded(
             "UPDATE type::record('team', $id) SET
-                 members = (SELECT VALUE id FROM app_user WHERE role = 'operator' LIMIT 200),
+                 members = (SELECT VALUE id FROM app_user WHERE role = 'operator' ORDER BY id LIMIT 200),
                  version = version + 1",
         )
         .bind("id", &team.id)

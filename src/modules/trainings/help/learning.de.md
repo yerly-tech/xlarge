@@ -17,6 +17,7 @@ Ein **Kurs** wird als Entwurf angelegt, als eingefrorene Revision veröffentlich
 ## Gut zu wissen
 - Eine veröffentlichte Revision ändert sich nicht. Veröffentlichen öffnet den nächsten Entwurf.
 - Ein veröffentlichter Kurs kann auf der Seite stehen. Ein externer Lernender meldet sich mit einer E-Mail an. Ein kostenpflichtiger Kurs wird über den Zahlungslink bezahlt, und der Fortschritt bleibt. Es wird keine Personalkarte eingeschrieben.
+- Solange die App nur zum Lesen ist, bleiben die Kursseiten der Seite zum Lesen offen und nehmen keine neuen Anmeldungen, Einschreibungen, Antworten oder Zahlungen an.
 - Ein Bestehen schreibt einen Schulungseintrag. Es berechtigt nicht zu einer Methode: das Labor entscheidet weiterhin, wer sie ausführen darf.
 - Die Antworten und die Punktzahl gehören der Person. Der Verlauf sagt, dass sie angegeben wurden, und behält keinen Wert.
 - Klicken Sie auf eine Zuweisung oder einen Kompetenzbeleg, um den Verlauf zu lesen.

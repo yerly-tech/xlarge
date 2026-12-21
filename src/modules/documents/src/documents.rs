@@ -91,7 +91,7 @@ async fn file_named(handle: &Handle, id: &str) -> Result<xlarge_platform::files:
 pub async fn holds_file(handle: &Handle, file: &str) -> Result<bool> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM document WHERE file = $file LIMIT 1")
+        .query("SELECT VALUE record::id(id) FROM document WHERE file = $file ORDER BY id LIMIT 1")
         .bind(("file", file.trim().to_string()))
         .await
         .map_err(AppError::from)?;

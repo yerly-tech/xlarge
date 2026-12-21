@@ -17,6 +17,7 @@ Eine Rechnung sagt dem Kunden, was Sie ihm berechnen. Sie beginnt als Entwurf; a
 6. Holen Sie die ausgestellte Rechnung mit **Als PDF herunterladen** oder **UBL-TR-Datei herunterladen**.
 
 ## Gut zu wissen
+- Mit **Steuerkennzeichen umschreiben** können Sie das Erklärungskennzeichen auf Rechnungen ersetzen, die ab einem gewählten Tag ausgestellt wurden, und das Protokoll hält fest, welche Positionen sich geändert haben.
 - Die Art wird von selbst gewählt: **e-Fatura** für einen Kunden, der als E-Rechnungs-Empfänger markiert ist (Basis, Handel oder öffentlicher Sektor, am Partner), **Export** für einen Kunden im Ausland, **e-Arşiv** für alle anderen. Das stellen Sie auf der Seite des Partners mit **Empfängt E-Rechnungen**, **e-Fatura-Profil** und **Land** ein. Ein Entwurf mit **Ausfuhrregistriert** ist vom Typ IHRACKAYITLI.
 - In einer Position muss **Menge** mal **Einzelpreis**, vor jedem Rabatt, unter 1.000.000.000.000.000 (1 Billiarde) bleiben. Eine größere Position wird nicht hinzugefügt: Verringern Sie die Menge oder den Preis, oder teilen Sie sie auf mehrere Positionen auf.
 - Eine Exportrechnung trägt keine MwSt. Die Export-Steuerzuordnung setzt den Nullsatz und füllt den Befreiungscode 301; ein Partner oder ein Land kann eine andere Zuordnung nennen.

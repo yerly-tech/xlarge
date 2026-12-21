@@ -56,12 +56,20 @@ fn course_html(language: &str, course: &CourseShown) -> String {
         escape(&course.summary)
     );
     if !course.admitted {
-        let label = escape(&word(language, "trainings.outside.email_label"));
-        let name_label = escape(&word(language, "trainings.outside.certificate.name"));
-        let sign = escape(&word(language, "trainings.outside.sign"));
-        body.push_str(&format!(
-            "<form method=\"post\"><label>{name_label} <input name=\"name\" autocomplete=\"name\"></label><label>{label} <input name=\"email\" type=\"email\"></label><button>{sign}</button></form>"
-        ));
+        if course.signed_in && course.price_kurus.is_none() {
+            let join = escape(&word(language, "trainings.outside.join"));
+            let href = escape(&format!("/learn/{}", course.code));
+            body.push_str(&format!(
+                "<form method=\"post\" action=\"{href}\"><button>{join}</button></form>"
+            ));
+        } else {
+            let label = escape(&word(language, "trainings.outside.email_label"));
+            let name_label = escape(&word(language, "trainings.outside.certificate.name"));
+            let sign = escape(&word(language, "trainings.outside.sign"));
+            body.push_str(&format!(
+                "<form method=\"post\"><label>{name_label} <input name=\"name\" autocomplete=\"name\"></label><label>{label} <input name=\"email\" type=\"email\"></label><button>{sign}</button></form>"
+            ));
+        }
     }
     if course.price_kurus.is_some() && !course.admitted {
         body.push_str(&pay_form(language, course));

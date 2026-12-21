@@ -94,7 +94,7 @@ pub const DE: &str = include_str!("../i18n/de.toml");
 
 /// How to do things in this module (spec 036): one article per file and
 /// language in `help/`, read by YerlyBot's bubble.
-pub const HELP: [&str; 9] = [
+pub const HELP: [&str; 15] = [
     include_str!("../help/order.de.md"),
     include_str!("../help/order.en.md"),
     include_str!("../help/order.tr.md"),
@@ -104,6 +104,12 @@ pub const HELP: [&str; 9] = [
     include_str!("../help/invoice.de.md"),
     include_str!("../help/invoice.en.md"),
     include_str!("../help/invoice.tr.md"),
+    include_str!("../help/rfq.de.md"),
+    include_str!("../help/rfq.en.md"),
+    include_str!("../help/rfq.tr.md"),
+    include_str!("../help/return.de.md"),
+    include_str!("../help/return.en.md"),
+    include_str!("../help/return.tr.md"),
 ];
 
 pub fn dictionary(language: &str) -> &'static str {
@@ -190,6 +196,21 @@ pub async fn extend(handle: &Handle) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rfq_help_ships_in_every_language() {
+        for page in [
+            include_str!("../help/rfq.de.md"),
+            include_str!("../help/rfq.en.md"),
+            include_str!("../help/rfq.tr.md"),
+        ] {
+            assert!(
+                HELP.contains(&page),
+                "missing help page: {}",
+                page.lines().nth(3).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn the_manifest_parses_and_matches_what_the_module_ships() {

@@ -166,6 +166,7 @@ pub struct CourseShown {
     pub price_kurus: Option<i64>,
     pub currency: String,
     pub admitted: bool,
+    pub signed_in: bool,
     pub lessons: Vec<LessonShown>,
     pub quiz: Option<Quiz>,
 }

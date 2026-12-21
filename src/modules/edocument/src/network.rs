@@ -236,7 +236,7 @@ async fn sent_invoice(handle: &Handle, invoice: &str) -> Result<Option<Row>> {
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM account_peppol
-             WHERE direction = 'sent' AND invoice = $invoice LIMIT 1"
+             WHERE direction = 'sent' AND invoice = $invoice ORDER BY id LIMIT 1"
         ))
         .bind(("invoice", invoice.to_string()))
         .await

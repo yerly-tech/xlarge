@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, showFullMenu, signIn, unique } from "./session";
+import { labels, openEntry, press, showFullMenu, signIn, unfold, unique } from "./session";
 
 // Faults (spec 034). A member of staff reports one from a phone, saying it
 // stops the instrument; a manager is told in the bell, sees it, opens the work
@@ -40,13 +40,13 @@ async function told(page: Page, words: string): Promise<void> {
 async function move(page: Page, title: string, state: string, cost?: string): Promise<void> {
   const text = await labels(page);
   await menu(page, text("equipment.nav.requests"));
-  await page.getByRole("button", { name: text("equipment.action.move_request"), exact: true }).click();
+  await press(page.getByRole("button", { name: text("equipment.action.move_request"), exact: true }));
   await expect(page.getByRole("heading", { name: text("equipment.title.move_request") }).first()).toBeVisible();
   await page.getByRole("combobox", { name: text("equipment.field.request") }).selectOption({ label: title });
   await page.getByLabel(text("equipment.field.to")).selectOption({ label: text(`equipment.state.${state}`) });
   if (cost) await page.getByLabel(text("equipment.field.cost")).fill(cost);
   await page.getByRole("button", { name: text("action.save"), exact: true }).click();
-  await expect(page.getByRole("button", { name: text("equipment.action.move_request"), exact: true })).toBeVisible();
+  await expect(await unfold(page.getByRole("button", { name: text("equipment.action.move_request"), exact: true }))).toBeVisible();
 }
 
 for (const [width, height, name] of [
@@ -108,7 +108,7 @@ for (const [width, height, name] of [
     await seeing.click();
     await expect(seeing).toHaveCount(0);
     const opening = page.getByRole("button", { name: text("equipment.action.fault_request"), exact: true });
-    await opening.click();
+    await press(opening);
     await expect(opening).toHaveCount(0);
     await expect(page.getByText(text("equipment.state.new"), { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`fault-${name}.png`) });
@@ -125,7 +125,7 @@ for (const [width, height, name] of [
     await page.getByPlaceholder(text("list.search")).fill(stamp);
     await page.getByRole("cell", { name: title }).click();
     await expect(page.getByText(text("equipment.state.done"), { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: text("equipment.action.resolve_fault"), exact: true }).click();
+    await press(page.getByRole("button", { name: text("equipment.action.resolve_fault"), exact: true }));
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel(text("equipment.field.resolution")).fill("A new seal");
     await dialog.getByRole("button", { name: text("equipment.action.resolve_fault"), exact: true }).click();

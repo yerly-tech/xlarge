@@ -424,7 +424,7 @@ async fn two_wrong_codes_at_once_both_count() -> Result<()> {
         let row: Option<serde_json::Value> = world
             .handle
             .conn()
-            .query("SELECT tries FROM portal_code WHERE quote = $quote LIMIT 1")
+            .query("SELECT tries FROM portal_code WHERE quote = $quote ORDER BY id LIMIT 1")
             .bind(("quote", quote.clone()))
             .await?
             .take(0)?;
@@ -492,7 +492,7 @@ async fn erasure_clears_the_address_a_code_was_mailed_to() -> Result<()> {
     let before: Option<String> = world
         .handle
         .conn()
-        .query("SELECT VALUE email FROM portal_code WHERE quote = $quote LIMIT 1")
+        .query("SELECT VALUE email FROM portal_code WHERE quote = $quote ORDER BY id LIMIT 1")
         .bind(("quote", quote.clone()))
         .await?
         .take(0)?;
@@ -513,7 +513,7 @@ async fn erasure_clears_the_address_a_code_was_mailed_to() -> Result<()> {
     let after: Option<String> = world
         .handle
         .conn()
-        .query("SELECT VALUE email FROM portal_code WHERE quote = $quote LIMIT 1")
+        .query("SELECT VALUE email FROM portal_code WHERE quote = $quote ORDER BY id LIMIT 1")
         .bind(("quote", quote))
         .await?
         .take(0)?;

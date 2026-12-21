@@ -25,7 +25,7 @@ pub async fn by_code(handle: &Handle, code: &str) -> Result<Option<AssetRef>> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {REF_FIELDS} FROM fixed_asset WHERE code_key = fn::fold_key($code){READ_AND} LIMIT 1"
+            "SELECT {REF_FIELDS} FROM fixed_asset WHERE code_key = fn::fold_key($code){READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("code", code.trim().to_string()))
         .bind(("xl_open", open))

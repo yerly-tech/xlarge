@@ -279,7 +279,7 @@ pub async fn send_quote(
             .ok_or_else(|| AppError::new("field.required").on_field("description"))?;
         let vat_code = line
             .vat_code
-            .ok_or_else(|| AppError::new("field.required").on_field("vat"))?;
+            .ok_or_else(|| AppError::new("field.required").on_field("vatCode"))?;
         crate::actions::add_line(
             ctx,
             crate::model::NewLine {

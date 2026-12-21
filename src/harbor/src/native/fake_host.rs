@@ -13,6 +13,7 @@ pub struct FakeHost {
     user: Cell<bool>,
     /// What `tenant export` writes.
     pub database: RefCell<Vec<u8>>,
+    pub ledger: crate::fake::FakeLedger,
     /// The server's files folder. A failed start rewrites `note.txt` here,
     /// which is the release that changed data and then did not come up.
     pub files_dir: RefCell<Option<PathBuf>>,
@@ -32,6 +33,7 @@ impl Default for FakeHost {
             commands: RefCell::new(Vec::new()),
             units: RefCell::new(BTreeMap::new()),
             user: Cell::new(false),
+            ledger: crate::fake::FakeLedger::default(),
             database: RefCell::new(b"rows\n".to_vec()),
             files_dir: RefCell::new(None),
             fail_server_once: Cell::new(false),
@@ -59,6 +61,9 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
+    fn platform_sql(&self, _: &Path, query: &str) -> Result<String, String> {
+        self.ledger.simulate_sql(query)
+    }
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
         self.commands.borrow_mut().push((
             program.to_string(),

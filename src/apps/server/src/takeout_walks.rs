@@ -182,6 +182,9 @@ async fn the_owner_alone_asks_downloads_and_restores_a_takeout_once_a_day() {
     crate::takeout::round(&week, &fixture.files)
         .await
         .expect("a round a week on");
+    // Restoring a large schema can outlast the recent sign-in required to
+    // download. Ask as the same owner with fresh proof of identity.
+    let owner = fixture.owner().await;
     let (status, gone) = download(&fixture, &owner, &id).await;
     assert_eq!(status, 404, "{gone}");
 }

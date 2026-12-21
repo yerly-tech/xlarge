@@ -212,7 +212,7 @@ async fn stored(ctx: &Ctx, sample: &str) -> Result<Mark> {
         .conn()
         .query(
             "SELECT digest, signer, issuer, serial, document FROM qualified_signature
-             WHERE sample = type::record('sample', $sample) LIMIT 1",
+             WHERE sample = type::record('sample', $sample) ORDER BY id LIMIT 1",
         )
         .bind(("sample", sample.to_string()))
         .await

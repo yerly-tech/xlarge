@@ -268,7 +268,7 @@ async fn an_analytic_line_watches_only_its_cost_centre() -> Result<()> {
         let mut response = world
             .handle
             .conn()
-            .query("SELECT VALUE record::id(id) FROM analytic_account WHERE code = 'GEN' LIMIT 1")
+            .query("SELECT VALUE record::id(id) FROM analytic_account WHERE code = 'GEN' ORDER BY id LIMIT 1")
             .await?;
         let found: Option<String> = response.take(0)?;
         found.expect("the seeded cost centre")
@@ -583,6 +583,26 @@ async fn the_list_searches_by_the_budget_s_name() -> Result<()> {
     )
     .await?;
     assert!(none.rows.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_reads_in_the_order_of_the_budget_names() -> Result<()> {
+    let world = ready().await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    // Written out of order, so neither the write order nor the ids line up
+    // with the names by chance.
+    for name in ["D", "C", "B"] {
+        let made = a_budget(&world, name, "warn").await?;
+        a_line(&world, &made.id, &office, "100").await?;
+    }
+
+    let names: Vec<String> = lines(&world)
+        .await?
+        .into_iter()
+        .map(|line| line.budget_name)
+        .collect();
+    assert_eq!(names, ["B", "C", "D"]);
     Ok(())
 }
 

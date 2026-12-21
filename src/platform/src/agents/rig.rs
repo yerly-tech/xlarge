@@ -1,9 +1,7 @@
-//! The real providers, through rig (spec 033), behind our `Provider` trait.
+//! The real providers behind our `Provider` trait (spec 033).
 //!
-//! rig speaks to an OpenAI-compatible endpoint (a local Ollama or vLLM, and
-//! most cloud providers) through its Chat Completions client, and to
-//! Anthropic's API through its own; measured on rig 0.47.2. It never opens a
-//! connection of its own: its client trait is answered by `Wire`, which sends
+//! rig speaks Chat Completions to OpenAI-compatible endpoints. The Anthropic
+//! SDK speaks Messages. Both send through `Wire`, which sends
 //! a cloud provider's calls through the egress rule (ADR 0016, only `https` to
 //! the address the workspace chose, checked at every call) and a local model's
 //! only to the address the server's operator named.
@@ -11,6 +9,8 @@
 //! A provider's tool names allow letters, digits, `_` and `-`, so an action's
 //! name travels with its dot written `__` (`sales__create_quote`) and is read
 //! back the same way.
+
+mod anthropic;
 
 use std::sync::{Arc, Mutex};
 
@@ -113,13 +113,25 @@ impl Wire {
         }
     }
 
-    async fn send_bytes(
+    async fn send_request(
         &self,
-        method: &str,
-        url: &str,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
+        parts: http::request::Parts,
+        body: Bytes,
     ) -> Result<crate::egress::Answer> {
+        let mut headers: Vec<(String, String)> = parts
+            .headers
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.to_string(), value.to_string()))
+            })
+            .collect();
+        self.with_our_headers(&mut headers);
+        let method = parts.method.as_str();
+        let url = &parts.uri.to_string();
+        let body = body.to_vec();
         // The one gate every provider's bytes pass, whichever route they take
         // (spec 148, part H). Nothing is sent when the guard finds a value,
         // a name or a pattern it must not. A call that carries no run still
@@ -179,24 +191,8 @@ impl HttpClientExt for Wire {
         let wire = self.clone();
         let (parts, body) = req.into_parts();
         async move {
-            let mut headers: Vec<(String, String)> = parts
-                .headers
-                .iter()
-                .filter_map(|(name, value)| {
-                    value
-                        .to_str()
-                        .ok()
-                        .map(|value| (name.to_string(), value.to_string()))
-                })
-                .collect();
-            wire.with_our_headers(&mut headers);
             let answer = wire
-                .send_bytes(
-                    parts.method.as_str(),
-                    &parts.uri.to_string(),
-                    headers,
-                    body.to_vec(),
-                )
+                .send_request(parts, body)
                 .await
                 .map_err(|err| failed(err.code))?;
             let status = http::StatusCode::from_u16(answer.status)
@@ -242,7 +238,7 @@ impl HttpClientExt for Wire {
     }
 }
 
-/// A model, as rig reaches it.
+/// A model and the wire both clients use to reach it.
 pub struct RigProvider {
     shape: Shape,
     wire: Wire,
@@ -272,7 +268,7 @@ impl RigProvider {
         self
     }
 
-    async fn complete(&self, asked: &Asked) -> Result<rig_core::completion::CompletionResponse> {
+    async fn complete(&self, asked: &Asked) -> Result<Reply> {
         // What this call may say: the product's own instructions and the
         // tools' names, descriptions and shapes are known text; the guard
         // exempts exactly those segments. The workspace's own instructions,
@@ -294,43 +290,9 @@ impl RigProvider {
             // in it.
             run.allow(&format!("\"max_tokens\":{}", self.max_tokens));
         }
-        let (history, prompt) = conversation(asked)?;
-        let mut tools = Vec::new();
-        for tool in &asked.tools {
-            let name = ToolName::new(on_the_wire(&tool.name))
-                .map_err(|_| AppError::new("agents.provider_failed"))?;
-            tools.push(ToolDefinition::new(
-                name,
-                tool.summary.clone(),
-                tool.input.clone(),
-            ));
-        }
-        let request = CompletionRequest::new(prompt)
-            .preamble(asked.preamble())
-            .messages(history)
-            .tools(tools)
-            .max_tokens(Some(self.max_tokens));
-        // Chat Completions, not the Responses route: a local Ollama or vLLM,
-        // and the compatible cloud providers, speak that one endpoint.
         let answered = match self.shape {
-            Shape::Openai => {
-                let model = rig_core::providers::openai::OpenAIConfig::new(
-                    self.key.clone().unwrap_or_else(|| "local".into()),
-                )
-                .with_base_url(&self.base_url)
-                .connect(self.wire.clone())
-                .chat(&self.model);
-                model.call(request).await
-            }
-            Shape::Anthropic => {
-                let model = rig_core::providers::anthropic::AnthropicConfig::new(
-                    self.key.clone().unwrap_or_default(),
-                )
-                .with_base_url(&self.base_url)
-                .connect(self.wire.clone())
-                .completion(&self.model);
-                model.call(request).await
-            }
+            Shape::Openai => self.openai(asked).await,
+            Shape::Anthropic => self.anthropic(asked).await,
         };
         // A refused call is not a provider failure: the wire never sent it,
         // and the person is told so in the product's own words.
@@ -349,7 +311,35 @@ impl RigProvider {
             }
             return Err(refused);
         }
-        answered.map_err(|err| {
+        answered
+    }
+
+    async fn openai(&self, asked: &Asked) -> Result<Reply> {
+        let (history, prompt) = conversation(asked)?;
+        let mut tools = Vec::new();
+        for tool in &asked.tools {
+            let name = ToolName::new(on_the_wire(&tool.name))
+                .map_err(|_| AppError::new("agents.provider_failed"))?;
+            tools.push(ToolDefinition::new(
+                name,
+                tool.summary.clone(),
+                tool.input.clone(),
+            ));
+        }
+        let request = CompletionRequest::new(prompt)
+            .preamble(asked.preamble())
+            .messages(history)
+            .tools(tools)
+            .max_tokens(Some(self.max_tokens));
+        // Chat Completions, not the Responses route: a local Ollama or vLLM,
+        // and the compatible cloud providers, speak that one endpoint.
+        let model = rig_core::providers::openai::OpenAIConfig::new(
+            self.key.clone().unwrap_or_else(|| "local".into()),
+        )
+        .with_base_url(&self.base_url)
+        .connect(self.wire.clone())
+        .chat(&self.model);
+        let answered = model.call(request).await.map_err(|err| {
             // The kind and the status only: rig's message can carry the
             // provider's answer, and that is never logged. The company model's
             // ladder reads the status to know whether the next rung is worth
@@ -368,38 +358,36 @@ impl RigProvider {
                 failed = failed.with("status", status.as_u16());
             }
             failed
+        })?;
+        let mut words: Vec<String> = Vec::new();
+        let mut calls = Vec::new();
+        for content in answered.choice {
+            match content {
+                AssistantContent::Text(text) => words.push(text.text),
+                AssistantContent::ToolCall(call) => calls.push(Call {
+                    id: call.id.wire().into_owned(),
+                    tool: from_the_wire(call.function.name.as_str()),
+                    input: call.function.arguments_value(),
+                    carried: serde_json::to_value(&call).ok(),
+                }),
+                // A reasoning model's thinking is not an answer: it is
+                // never shown, stored or logged (spec 148).
+                _ => {}
+            }
+        }
+        let words = words.join("\n");
+        Ok(Reply {
+            words: (!words.trim().is_empty()).then_some(words),
+            calls,
+            tokens_in: answered.usage.input_tokens.unwrap_or(0),
+            tokens_out: answered.usage.output_tokens.unwrap_or(0),
         })
     }
 }
 
 impl Provider for RigProvider {
     fn reply<'a>(&'a self, asked: &'a Asked) -> BoxFuture<'a, Result<Reply>> {
-        Box::pin(async move {
-            let answered = self.complete(asked).await?;
-            let mut words: Vec<String> = Vec::new();
-            let mut calls = Vec::new();
-            for content in answered.choice {
-                match content {
-                    AssistantContent::Text(text) => words.push(text.text),
-                    AssistantContent::ToolCall(call) => calls.push(Call {
-                        id: call.id.wire().into_owned(),
-                        tool: from_the_wire(call.function.name.as_str()),
-                        input: call.function.arguments_value(),
-                        carried: serde_json::to_value(&call).ok(),
-                    }),
-                    // A reasoning model's thinking is not an answer: it is
-                    // never shown, stored or logged (spec 148).
-                    _ => {}
-                }
-            }
-            let words = words.join("\n");
-            Ok(Reply {
-                words: (!words.trim().is_empty()).then_some(words),
-                calls,
-                tokens_in: answered.usage.input_tokens.unwrap_or(0),
-                tokens_out: answered.usage.output_tokens.unwrap_or(0),
-            })
-        })
+        Box::pin(self.complete(asked))
     }
 }
 
@@ -456,20 +444,13 @@ fn conversation(asked: &Asked) -> Result<(Vec<Message>, Message)> {
         }
         match said {
             Said::Person { words } => messages.push(Message::user(words.clone())),
-            // A picture goes as base64 with its type, which both wires take
-            // (measured on rig 0.47.2: OpenAI's as a data address, Anthropic's
-            // as an image source; raw bytes neither).
-            Said::Looking {
-                words,
-                media_type,
-                base64,
-                ..
-            } => messages.push(Message::User {
+            // Chat Completions takes a picture as a base64 data address.
+            Said::Looking { words, picture } => messages.push(Message::User {
                 content: vec![
                     UserContent::text(words.clone()),
                     UserContent::image_base64(
-                        base64.clone(),
-                        Some(picture_type(media_type)?),
+                        picture.base64.clone(),
+                        Some(picture_type(&picture.media_type)?),
                         None,
                     ),
                 ],

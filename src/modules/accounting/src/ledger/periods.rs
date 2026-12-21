@@ -145,7 +145,7 @@ pub(super) async fn exception_open(
             "SELECT VALUE period FROM period_exception
              WHERE period = $period AND person = $person AND until > time::now()
                AND (ledger ?? 'VUK') = $ledger
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("period", period.to_string()))
         .bind(("person", person.to_string()))

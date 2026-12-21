@@ -233,7 +233,11 @@ pub(crate) const LOOK_AGAIN_AFTER: Duration = Duration::from_secs(5);
 /// with a command that runs inside the same container. A server that stopped
 /// because the workspace was missing could never be reached to create it, so it
 /// says what to run and looks again until somebody has.
-pub(crate) async fn wait_for_the_workspace<F, Fut>(mut look: F, pause: Duration) -> Result<Tenant>
+pub(crate) async fn wait_for_the_workspace<F, Fut>(
+    mut look: F,
+    maintenance: impl Fn() -> bool,
+    pause: Duration,
+) -> Result<Tenant>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<Tenant>>,
@@ -242,9 +246,19 @@ where
     loop {
         match look().await {
             Ok(record) => return Ok(record),
-            // Only this one: a workspace that exists and is closed, or a
-            // database that refuses the server, is not something waiting fixes.
-            Err(err) if err.code == "tenant.not_found" => {
+            // Docker kills every exec when PID 1 exits. An import creates
+            // the tenant suspended and activates it only after restoring the
+            // schema and files. Recheck the flag on every refusal so a
+            // suspension outside maintenance still stops startup.
+            Err(err)
+                if err.code == "tenant.not_found"
+                    || (err.code == "tenant.not_served"
+                        && matches!(
+                            err.params.get("state").map(String::as_str),
+                            Some("suspended" | "deleted")
+                        )
+                        && maintenance()) =>
+            {
                 if !said {
                     tracing::warn!(
                         advice = hint(&err).unwrap_or_default(),

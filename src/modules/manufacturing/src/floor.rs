@@ -323,7 +323,7 @@ async fn open_run_of(handle: &Handle, centre: &str) -> Result<Option<Run>> {
         .conn()
         .query(format!(
             "SELECT {RUN_FIELDS} FROM mfg_run
-                 WHERE centre = type::record('mfg_centre', $centre) AND stopped_at = NONE {READ_AND} LIMIT 1"
+                 WHERE centre = type::record('mfg_centre', $centre) AND stopped_at = NONE {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("centre", centre.to_string()))
         .bind(("xl_open", open))

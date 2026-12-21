@@ -87,7 +87,7 @@ async fn seeded() -> Fixture {
     handle
         .conn()
         .query(
-            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE invoice:a SET number = 'INV2026000000001', profile = 'efatura',
                  state = 'draft', kind = 'sale', partner = type::record('partner', $first),
                  currency = 'TRY', places = 2, base_currency = 'TRY',
@@ -109,7 +109,7 @@ async fn seeded() -> Fixture {
              UPDATE invoice:a SET state = 'issued', version += 1;
              UPDATE invoice:b SET state = 'issued', version += 1;
              CREATE invoice_payment:a SET invoice = invoice:a, paid_on = '2026-09-15',
-                 amount = 100.00dec, method = 'transfer', created_by = $owner;
+                 amount = 0.10dec, method = 'transfer', created_by = $owner;
              CREATE invoice_payment:b SET invoice = invoice:b, paid_on = '2026-09-16',
                  amount = 200.00dec, method = 'cash', created_by = $owner;
              CREATE stock_location:a SET code = 'WH-A', name = 'Warehouse A',
@@ -396,4 +396,37 @@ async fn the_model_is_told_only_done_its_result_set_and_a_count() {
         Some(vec!["done".into(), "records".into()]),
         "{told}"
     );
+}
+
+async fn check_payment_filter(op: &str, value: serde_json::Value) {
+    let fixture = seeded().await;
+    let owner = fixture.owner().await;
+    let answer = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source": "payments",
+            "columns": ["method"],
+            "filters": [{ "field": "amount", "op": op, "value": value }],
+        }),
+    )
+    .await;
+    assert_eq!(answer["count"], 1, "{answer}");
+    assert_eq!(answer["rows"][0]["method"], "transfer", "{answer}");
+}
+
+#[tokio::test]
+async fn money_equality_compares_a_fractional_input_as_decimal() {
+    check_payment_filter("eq", serde_json::json!(0.1)).await;
+}
+
+#[tokio::test]
+async fn money_membership_binds_each_decimal() {
+    check_payment_filter("in", serde_json::json!([0.1, "0.20"])).await;
+}
+
+#[tokio::test]
+async fn money_range_includes_both_decimal_endpoints() {
+    check_payment_filter("between", serde_json::json!(["0.10", 0.1])).await;
 }

@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 27
+schema_version = 28
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice

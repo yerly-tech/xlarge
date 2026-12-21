@@ -10,6 +10,12 @@ const port = process.env.XLARGE_E2E_PORT ?? "3011";
 export default defineConfig({
   testDir: "./screens",
   timeout: 240_000,
+  // A debug server takes about five seconds to answer a quote's screen, which
+  // is Playwright's whole default wait: the walk clicked the row, the screen
+  // was on its way, and the picture's wait gave up first (2026-12-16). The
+  // pictures judge how a screen looks, not how fast it comes; the tests'
+  // config gives a slow runner the same twenty seconds.
+  expect: { timeout: 20_000 },
   metadata: { shots: process.env.XLARGE_SHOTS_DIR },
   // What a laptop shows, at the density a Mac draws it.
   use: {
@@ -25,7 +31,11 @@ export default defineConfig({
       url: `http://127.0.0.1:${port}/health`,
       reuseExistingServer: false,
       timeout: 240_000,
-      env: { XLARGE_DEV_PASSWORD: DEVELOPER_PASSWORD, XLARGE_GUARD: "testing" },
+      // A debug build's sign-in needs more than a worker's default stack:
+      // without this the server aborted on "has overflowed its stack" at the
+      // first sign-in, and every walk after it met a refused connection
+      // (`just e2e-path` sets the same for the same reason).
+      env: { XLARGE_DEV_PASSWORD: DEVELOPER_PASSWORD, XLARGE_GUARD: "testing", RUST_MIN_STACK: "16777216" },
     },
     {
       command: "npm run dev",

@@ -430,6 +430,8 @@ fn a_rust_refusal_sends_every_value_its_words_name() {
             "expense.no_such_category",
         ),
         ("modules/payroll/src/runs.rs", "payroll.rates_missing"),
+        ("modules/sales/src/matrix.rs", "sales.no_such_product"),
+        ("modules/sales/src/combos.rs", "sales.no_such_product"),
     ];
     let mut missed = Vec::new();
     for (path, code) in sites {

@@ -6,21 +6,9 @@
 @import "./styles/form.css";
 @import "./styles/state.css";
 
-/* The look of the product (spec 007), in one place.
- *
- * The previous panel's colours, with their values unchanged: four surfaces,
- * three text levels, one blue, four states as a strong tone on a pale tint,
- * and four category accents. Dark mode redefines the same tokens and nothing
- * else, so no component is written twice. Its rules come with it:
- *
- * - one primary colour, and red only for a state (late, refused, failed);
- * - figures in tabular numerals;
- * - radius 12 for a card, 8 for a control, full for a badge;
- * - no shadow heavier than `shadow-sm`.
- *
- * No colour is named anywhere else in the client. `just lint` refuses a
- * Tailwind palette class or a hex colour outside this file, and the default
- * palette is switched off below, so `bg-slate-100` draws nothing at all. */
+/* The shared Safir palette uses Calm in the existing light and dark themes.
+   Run node safir.mjs --write in the web directory to refresh the marked
+   blocks. Colours outside this file are refused by the web lint. */
 
 /* `dark:` follows the class the theme switch sets on <html> (src/theme.ts),
    rather than the computer's setting alone, so a person can choose. */
@@ -33,41 +21,23 @@
 @theme static {
   --color-*: initial;
 
-  /* Surfaces */
-  --color-xl-bg: #f6f8fb;
+  /* Safir light (safir.mjs) */
+  --color-xl-bg: #f4f7fc;
   --color-xl-card: #ffffff;
-  --color-xl-field: #f2f5fa;
-  --color-xl-stroke: #e5eaf1;
-
-  /* Text. `muted` is secondary text. `faint` is the quieter of the two,
-     for placeholders, what is switched off, and group headings. Both read
-     at 4.5:1 or more (WCAG 2.2 AA) on the page, a card and a field.
-
-     Every colour text is written in reads at 4.5:1 or more on the page, a
-     card, a field and its own tint, in both themes; look.spec.ts measures
-     it. Yerly's scan with axe-core found the first greys at 4.35. */
-  --color-xl-navy: #16233f;
-  --color-xl-muted: #5b6779;
-  --color-xl-faint: #5f6b7a;
-
-  /* The one primary colour, and what is written on it. */
-  --color-xl-blue: #2a64db;
-  --color-xl-blue-deep: #1c4ac2;
-  --color-xl-blue-tint: #eaf1fe;
+  --color-xl-overlay: #ffffff;
+  --color-xl-field: #f5f8fc;
+  --color-xl-stroke: #e0e7f1;
+  --color-xl-grid: #d8e0ed;
+  --color-xl-edge: #71819b;
+  --color-xl-navy: #102342;
+  --color-xl-text: #304361;
+  --color-xl-muted: #51617c;
+  --color-xl-focus: #1549cd;
+  --color-xl-blue: #1854be;
+  --color-xl-blue-deep: #153f9b;
+  --color-xl-blue-tint: #e8f0ff;
   --color-xl-on-blue: #ffffff;
-
-  /* States: a dark tone for the words, a pastel tint behind them. */
-  --color-xl-success: #147a47;
-  --color-xl-success-tint: #e7f6ee;
-  --color-xl-warning: #a14a07;
-  --color-xl-warning-tint: #fdf0d3;
-  --color-xl-danger: #c4281c;
-  --color-xl-danger-tint: #fdecea;
-  --color-xl-info: #0e7490;
-  --color-xl-info-tint: #e3f4f9;
-
-  /* Category accents: a menu group's colour, its icon chip, a tile. Never a
-     state: a state uses the four above. */
+  --color-xl-hover: #f1f6fe;
   --color-xl-purple: #7c3aed;
   --color-xl-purple-tint: #f1ebfe;
   --color-xl-teal: #0f766e;
@@ -76,30 +46,6 @@
   --color-xl-rose-tint: #fde7ec;
   --color-xl-indigo: #4f46e5;
   --color-xl-indigo-tint: #e8e9fd;
-
-  /* Behind a dialog. */
-  --color-xl-veil: rgb(22 35 63 / 0.45);
-
-  /* The menu's rail (spec 213, 1B): navy in both themes, its words and icons
-     4.5:1 on it and on its active place. Lane 1A owns these values. */
-  --color-xl-rail: #16233f;
-  --color-xl-rail-active: #24365c;
-  --color-xl-rail-text: #ffffff;
-  --color-xl-rail-muted: #a9b6cc;
-
-  /* The focus ring (spec 213, 1A): 2 px, 3:1 or more on every surface a
-     control sits on, the rail and its active place included, in both themes.
-     A ring sits outside its control, so it is measured on the surface. */
-  --color-xl-focus: #4080e9;
-
-  /* A dialog's or a popover's own surface: the one level above a card. */
-  --color-xl-overlay: #ffffff;
-
-  /* Seven chart series (spec 213, 1A; phase 3 puts them in place of
-     `SERIES`), in this order: blue, orange, green-teal, violet, magenta,
-     olive, sky. Each reads at 3:1 on a card and on the page; neighbours stay
-     apart under protanopia and deuteranopia (Machado 2009, OKLab distance 8 or
-     more) and for full colour vision (15 or more). look.spec.ts computes both. */
   --color-xl-series-1: #2a64db;
   --color-xl-series-2: #78210c;
   --color-xl-series-3: #026f4f;
@@ -107,30 +53,69 @@
   --color-xl-series-5: #c7307b;
   --color-xl-series-6: #558c12;
   --color-xl-series-7: #0a89ad;
+  --color-xl-primary: #225acc;
+  --color-xl-primary-over: #1647ae;
+  --color-xl-on-primary: #ffffff;
+  --color-xl-rail: #0d2243;
+  --color-xl-rail-active: #294263;
+  --color-xl-rail-text: #f9fbff;
+  --color-xl-rail-muted: #c6d4eb;
+  --color-xl-rail-focus: #a7d8ff;
+  --color-xl-veil: rgb(7 22 48 / 42%);
+  --color-xl-badge-success: #096343;
+  --color-xl-badge-success-tint: #dff6ea;
+  --color-xl-badge-warning: #824607;
+  --color-xl-badge-warning-tint: #fff1d6;
+  --color-xl-badge-danger: #a22636;
+  --color-xl-badge-danger-tint: #ffeaec;
+  --color-xl-badge-info: #164d9f;
+  --color-xl-badge-info-tint: #e6efff;
+  --color-xl-badge-neutral: #3d5069;
+  --color-xl-badge-neutral-tint: #ebf0f7;
+  /* End Safir */
+  --color-xl-faint: var(--color-xl-muted);
+
+  /* Badges keep the same pair on both surfaces. Text on dark surfaces
+     needs lighter colours, so only the light theme aliases these here. */
+  --color-xl-success: var(--color-xl-badge-success);
+  --color-xl-success-tint: var(--color-xl-badge-success-tint);
+  --color-xl-warning: var(--color-xl-badge-warning);
+  --color-xl-warning-tint: var(--color-xl-badge-warning-tint);
+  --color-xl-danger: var(--color-xl-badge-danger);
+  --color-xl-danger-tint: var(--color-xl-badge-danger-tint);
+  --color-xl-info: var(--color-xl-badge-info);
+  --color-xl-info-tint: var(--color-xl-badge-info-tint);
 
   /* The type scale (spec 213, 1A): `text-xl-12` to `text-xl-30`, each with
      its line height. Body text is 14 px. */
-  --text-xl-12: 0.75rem;
-  --text-xl-12--line-height: 1rem;
-  --text-xl-13: 0.8125rem;
-  --text-xl-13--line-height: 1.125rem;
-  --text-xl-14: 0.875rem;
-  --text-xl-14--line-height: 1.25rem;
+  /* Safir type (safir.mjs) */
+  --font-sans: Inter, system-ui, sans-serif;
+  --text-xl-10: 0.625rem;
+  --text-xl-11: 0.6875rem;
+  --text-xl-12: .75rem;
+  --text-xl-13: .8125rem;
+  --text-xl-14: .875rem;
+  --text-xl-15: 0.9375rem;
   --text-xl-16: 1rem;
-  --text-xl-16--line-height: 1.5rem;
   --text-xl-20: 1.25rem;
-  --text-xl-20--line-height: 1.75rem;
   --text-xl-24: 1.5rem;
-  --text-xl-24--line-height: 2rem;
   --text-xl-30: 1.875rem;
+  --text-xl-12--line-height: 1rem;
+  --text-xl-13--line-height: 1.125rem;
+  --text-xl-14--line-height: 1.25rem;
+  --text-xl-15--line-height: 1.5rem;
+  --text-xl-16--line-height: 1.5rem;
+  --text-xl-20--line-height: 1.75rem;
+  --text-xl-24--line-height: 2rem;
   --text-xl-30--line-height: 2.25rem;
-
-  /* The overlay level (a dialog, a popover) and its shadow, the one shadow
-     above `shadow-sm`. Its colour is a token, so dark mode redefines it. */
-  --color-xl-shadow: rgb(22 35 63 / 0.14);
-  --shadow-xl-overlay: 0 8px 24px var(--color-xl-shadow), 0 2px 6px var(--color-xl-shadow);
-
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  /* End Safir */
+  --spacing: var(--safir-space);
+  --text-xs: var(--text-xl-12);
+  --text-sm: var(--text-xl-14);
+  --text-base: var(--text-xl-16);
+  --text-lg: var(--safir-title);
+  --text-3xl: var(--safir-headline);
+  --shadow-xl-overlay: var(--safir-overlay);
 }
 
 /* Contrast target: text at AA; tints are dark and low in saturation; the
@@ -138,20 +123,23 @@
 .dark {
   color-scheme: dark;
 
-  --color-xl-bg: #0e1420;
-  --color-xl-card: #151d2c;
-  --color-xl-field: #1c2536;
-  --color-xl-stroke: #293650;
-
-  --color-xl-navy: #e7edf7;
-  --color-xl-muted: #97a5bd;
-  --color-xl-faint: #8491a4;
-
-  --color-xl-blue: #6092f4;
-  --color-xl-blue-deep: #7fa5f6;
-  --color-xl-blue-tint: #1b2a4a;
-  --color-xl-on-blue: #0e1420;
-
+  /* Safir dark (safir.mjs) */
+  --color-xl-bg: #0e1829;
+  --color-xl-card: #162238;
+  --color-xl-overlay: #1d2e46;
+  --color-xl-field: #1e2e46;
+  --color-xl-stroke: #30415d;
+  --color-xl-grid: #405370;
+  --color-xl-edge: #7d90af;
+  --color-xl-navy: #edf3ff;
+  --color-xl-text: #d1def1;
+  --color-xl-muted: #adbed9;
+  --color-xl-focus: #a2d2ff;
+  --color-xl-blue: #94bdff;
+  --color-xl-blue-deep: #cddeff;
+  --color-xl-blue-tint: #233e67;
+  --color-xl-on-blue: #0e1829;
+  --color-xl-hover: #213551;
   --color-xl-success: #4cc98a;
   --color-xl-success-tint: #11301f;
   --color-xl-warning: #e5b04c;
@@ -160,7 +148,6 @@
   --color-xl-danger-tint: #3a1715;
   --color-xl-info: #58bbd6;
   --color-xl-info-tint: #10303a;
-
   --color-xl-purple: #a78bfa;
   --color-xl-purple-tint: #251c40;
   --color-xl-teal: #3ed3c0;
@@ -169,18 +156,6 @@
   --color-xl-rose-tint: #38121c;
   --color-xl-indigo: #8e97f8;
   --color-xl-indigo-tint: #1c2045;
-
-  --color-xl-veil: rgb(0 0 0 / 0.6);
-
-  --color-xl-rail: #0a1222;
-  --color-xl-rail-active: #1a2740;
-  --color-xl-rail-text: #e7edf7;
-  --color-xl-rail-muted: #97a5bd;
-
-  --color-xl-focus: #7aa7f7;
-
-  --color-xl-overlay: #1a2334;
-
   --color-xl-series-1: #5f91f3;
   --color-xl-series-2: #c8650d;
   --color-xl-series-3: #4bb883;
@@ -188,33 +163,88 @@
   --color-xl-series-5: #fd9cba;
   --color-xl-series-6: #9bb643;
   --color-xl-series-7: #20d1ff;
-
-  --color-xl-shadow: rgb(0 0 0 / 0.5);
+  /* End Safir */
 }
 
-/* Sizes the density sets (spec 213, 1A): a list's row, a control's height and
-   a table's text. Comfortable here; `.compact` on <html> (Settings, the dense
-   choice) sets the dense ones, so no component knows the density. A phone is
-   always comfortable: the dense values start at 640 px, so nothing a finger
-   presses gets smaller. Read through `h-xl-row`, `h-xl-control` and
-   `text-xl-table`. */
+/* Safir layout (safir.mjs) */
 :root {
-  --xl-row: 2.5rem;
-  --xl-control: 2.25rem;
-  --xl-table-text: 0.875rem;
-  --xl-table-leading: 1.25rem;
-  --xl-focus-width: 2px;
-  --xl-focus-offset: 2px;
+  --safir-space: 0.25rem;
+  --safir-gap: 18px;
+  --safir-inset: 22px;
+  --safir-edge: clamp(22px, 2.25vw, 42px);
+  --safir-radius: 14px;
+  --safir-control-radius: 9px;
+  --safir-control: 40px;
+  --safir-row: 54px;
+  --safir-touch: 44px;
+  --safir-side: 232px;
+  --safir-side-folded: 76px;
+  --safir-bar: 70px;
+  --safir-motion: 160ms;
+  --safir-depth: 0 2px 4px rgb(9 32 68 / 3%);
+  --safir-overlay: 0 16px 60px rgb(5 24 57 / 18%), 0 3px 12px rgb(5 24 57 / 9%);
+  --safir-headline: 1.875rem;
+  --safir-title: 1.125rem;
+  --safir-number: 2rem;
+  --safir-section: 1.375rem;
+  --safir-list-row: 2.5rem;
+  --safir-compact-row: 2rem;
+  --safir-compact-control: 1.875rem;
+  --safir-focus-width: 2px;
+}
+@media (max-width: 1200px) {
+  :root {
+    --safir-gap: 14px;
+    --safir-inset: 18px;
+    --safir-side: 211px;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --safir-gap: 14px;
+    --safir-inset: 16px;
+    --safir-edge: 16px;
+    --safir-control: 44px;
+    --safir-bar: 60px;
+    --safir-headline: 1.625rem;
+    --safir-title: 1.0625rem;
+    --safir-number: 1.75rem;
+  }
+}
+@media (max-width: 365px) {
+  :root {
+    --safir-inset: 12px;
+    --safir-edge: 11px;
+  }
+}
+/* End Safir */
+
+/* Retain twelve single-line rows at laptop height and sixteen in compact
+   mode. Narrow screens and touch hardware always use the larger targets. */
+:root {
+  --xl-row: var(--safir-list-row);
+  --xl-control: var(--safir-control);
+  --xl-table-text: var(--text-xl-14);
+  --xl-table-leading: var(--text-xl-14--line-height);
+  --xl-focus-width: var(--safir-focus-width);
+  --xl-focus-offset: var(--safir-focus-width);
   /* Above the page and its sticky parts. */
   --xl-z-overlay: 50;
 }
 
-@media (min-width: 640px) {
+@media (width > 760px) and (not (any-pointer: coarse)) {
   .compact {
-    --xl-row: 2rem;
-    --xl-control: 1.875rem;
-    --xl-table-text: 0.8125rem;
-    --xl-table-leading: 1.125rem;
+    --xl-row: var(--safir-compact-row);
+    --xl-control: var(--safir-compact-control);
+    --xl-table-text: var(--text-xl-13);
+    --xl-table-leading: var(--text-xl-13--line-height);
+  }
+}
+
+@media (max-width: 760px), (any-pointer: coarse) {
+  :root {
+    --xl-control: max(var(--safir-control), var(--safir-touch));
+    --xl-row: max(var(--safir-row), var(--safir-touch));
   }
 }
 
@@ -242,7 +272,9 @@
        --unicodes="U+0020-007E,U+00A0-017F,U+02C6-02DC,U+2000-206F,U+20AC,U+20BA,U+2122,U+2190-2199,U+2212,U+2215,U+2248,U+2260-2265,U+2713,U+2717"
    A screen downloads this 93 KB file, not the 163 KB one before spec 170. */
 @font-face {
+  /* Safir face (safir.mjs) */
   font-family: "Inter";
+  /* End Safir */
   src: url("/fonts/InterVariable-latin.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
@@ -264,6 +296,55 @@ body {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+/* Shared keyboard focus. A composite search field draws one ring on its
+   wrapper. Chart marks keep their SVG focus indicator. */
+:focus-visible:where(:not(.xl-chart-mark)),
+.xl-input:focus,
+.xl-list-search:focus-within,
+.xl-menu-search:focus-within,
+[data-tour-current] {
+  outline: var(--xl-focus-width) solid var(--color-xl-focus);
+  outline-offset: var(--xl-focus-offset);
+}
+.bg-xl-rail {
+  --color-xl-focus: var(--color-xl-rail-focus);
+}
+:is(.xl-menu-search, .xl-list-search) input:focus {
+  outline: none;
+}
+
+@media (max-width: 760px), (any-pointer: coarse) {
+  :is(.xl-topbar, #xl-menu-panel, #xl-menu-drawer) :is(button, select),
+  .xl-topbar nav a,
+  .xl-form-footer a,
+  .xl-helper-panel button,
+  .xl-icon-button,
+  .xl-button {
+    min-inline-size: var(--safir-touch);
+    min-block-size: var(--safir-touch);
+  }
+  .xl-input {
+    min-inline-size: var(--safir-touch);
+  }
+  .xl-topbar nav a {
+    line-height: var(--safir-touch);
+  }
+  /* A touch user cannot hover to reveal the favourite button. Keep it
+     beside the entry and let a long name take a second line. */
+  [data-menu-row] [data-menu-entry] {
+    padding-inline-end: var(--safir-space);
+  }
+  [data-menu-entry] .truncate {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  [data-menu-row] button[aria-pressed] {
+    display: grid;
+    position: static;
+    flex: none;
+  }
+}
+
 /* A phone's edges (spec 078): the page is drawn under the status bar and the
    home indicator (`viewport-fit=cover`), and what sits against them keeps
    what a person reads and touches inside the safe area. Nothing on a screen
@@ -281,7 +362,7 @@ body {
    empty, so a last row and a last button scroll up above it instead of
    finishing underneath it. Nothing is added when the bubble is off. */
 .xl-clear-bubble {
-  padding-bottom: calc(3.5rem + 1rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(18 * var(--safir-space) + env(safe-area-inset-bottom, 0px));
 }
 
 /* A figure lines up with the one above it. */
@@ -301,6 +382,9 @@ output {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .xl-button {
+    transition: none;
+  }
   .xl-skeleton {
     animation: none;
   }

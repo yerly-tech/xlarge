@@ -210,6 +210,19 @@ async fn a_code_is_given_back_when_the_token_cannot_be_issued() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn the_sweep_keeps_a_refresh_token_that_has_not_been_spent() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (handle, ctx, registry) = a_person(&db, "acme").await?;
+    let (client, code) = a_code(&handle, &ctx, &registry).await?;
+    let tokens = connector::exchange(&handle, &code, &client, CLAUDE, VERIFIER).await?;
+
+    xlarge_platform::door::sweep(&handle, chrono::Utc::now()).await?;
+    let next = connector::refresh(&handle, &tokens.refresh_token, &client).await?;
+    assert!(!next.access_token.is_empty());
+    Ok(())
+}
+
 /// The same for a refresh token: spending it and then failing to write the
 /// next one must leave the token usable.
 #[tokio::test]

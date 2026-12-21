@@ -757,6 +757,28 @@ pub fn put_back(
     put_back_on(&stack, backup_folder, tenant)
 }
 
+/// After an interrupted rollback, prove the workspace as it is now.
+/// Checking the original backup would say nothing about the live store.
+pub(crate) fn verify_live(
+    dir: &Path,
+    tenant: &str,
+    docker: &dyn Docker,
+    system: &dyn System,
+) -> Result<(), Error> {
+    let stack = Composed {
+        dir,
+        docker,
+        system,
+    };
+    let path = "/tmp/xlarge-rollback-check.xlarge";
+    let checked = stack
+        .tenant(&["export", "--tenant", tenant, "--out", path])
+        .and_then(|_| stack.tenant(&["restore-check", "--file", path]));
+    let removed = stack.exec(&["rm", "-f", path]);
+    checked?;
+    removed.map(|_| ())
+}
+
 pub(crate) fn put_back_on(stack: &dyn Stack, folder: &Path, tenant: &str) -> Result<(), Error> {
     prove(stack, folder)?;
     swap(stack, folder, tenant)
@@ -1121,6 +1143,7 @@ mod tests {
         let install = folder.join("install");
         std::fs::create_dir_all(&install).expect("install folder");
         let manifest = ReleaseManifest {
+            database_version: Some(crate::manifest::BEFORE_4.into()),
             version: "0.1.0".into(),
             images: Images {
                 database: PinnedImage {

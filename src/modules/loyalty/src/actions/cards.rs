@@ -93,7 +93,7 @@ pub(super) async fn card_in_company(
             "SELECT {CARD_FIELDS} FROM loyalty_card
              WHERE code = $code
                AND ($company = '' OR record::id(company ?? type::record('company', 'the')) = $company)
-               {READ_AND} LIMIT 1"
+               {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("code", code.trim().to_uppercase()))
         .bind(("company", company_id.unwrap_or_default().to_string()))
@@ -284,7 +284,7 @@ pub(super) async fn code_in_company(
             "SELECT {CODE_FIELDS} FROM loyalty_code
              WHERE code = $code
                AND ($company = '' OR record::id(company ?? type::record('company', 'the')) = $company)
-               {READ_AND} LIMIT 1"
+               {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("code", text.trim().to_uppercase()))
         .bind(("company", company_id.unwrap_or_default().to_string()))

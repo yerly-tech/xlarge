@@ -46,7 +46,7 @@ use helpers::*;
 
 /// The SurrealDB server this product runs. `docs/upstream.toml`, the
 /// `surrealdb` row.
-pub const SURREAL_VERSION: &str = "3.3.5";
+pub const SURREAL_VERSION: &str = "4.1.2";
 
 /// The account the three services run as. It is not a person.
 pub const SERVICE_USER: &str = "xlarge";
@@ -97,7 +97,7 @@ pub struct BinaryPin {
 }
 
 impl BinaryPin {
-    /// The name a [`Fetch`] is asked for: `surreal-3.3.5`.
+    /// The name a [`Fetch`] is asked for: `surreal-4.1.2`.
     pub fn artifact(&self) -> String {
         format!("{}-{}", self.file_name, self.version)
     }
@@ -190,6 +190,10 @@ impl Places {
 /// What this machine is asked to run. The real one starts the program. A test's
 /// answers `systemctl` and `useradd` without being root.
 pub trait Host {
+    /// Run a fixed ledger query without exposing credentials in arguments.
+    fn platform_sql(&self, _install: &Path, _query: &str) -> Result<String, String> {
+        Err("the platform ledger cannot be read".into())
+    }
     /// Run `program` with `args` and return its standard output.
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String>;
 }
@@ -199,6 +203,13 @@ pub trait Host {
 pub struct RealHost;
 
 impl Host for RealHost {
+    fn platform_sql(&self, install: &Path, query: &str) -> Result<String, String> {
+        let mut cmd = std::process::Command::new(install.join("bin").join("surreal"));
+        let env = read_env_file(&install.join("secrets").join("database.env"))
+            .map_err(|e| e.to_string())?;
+        cmd.envs(env);
+        crate::erasure_move::sql(cmd, query)
+    }
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
         crate::docker::run_program(program, args)
     }

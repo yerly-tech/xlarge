@@ -121,7 +121,7 @@ async fn portions(handle: &Handle, document: &str) -> Result<Vec<Seen>> {
                  code: $line.account.code,
                  analytic: IF ($line.analytic ?? NONE) = NONE THEN [] ELSE $line.analytic END
              }) FROM journal_entry
-             WHERE document = $document AND source = 'posting' LIMIT 1",
+             WHERE document = $document AND source = 'posting' ORDER BY id LIMIT 1",
         )
         .bind(("document", document.to_string()))
         .await

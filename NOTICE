@@ -3,24 +3,14 @@ Copyright 2026 Yerly Tech
 
 This product is built with SurrealDB, which is licensed under the Business Source License 1.1. You may not use SurrealDB as a Database Service as defined in that license.
 
-SurrealDB (the surrealdb crates, 3.x)
+SurrealDB (the surrealdb crates, 4.x)
   Business Source License 1.1. Licensor: SurrealDB Ltd. Licensed Work:
-  SurrealDB 3.0, (c) 2025 SurrealDB Limited. Additional Use Grant: use is
+  SurrealDB 4.0, (c) 2026 SurrealDB Limited. Additional Use Grant: use is
   allowed provided the Licensed Work is not used as a Database Service.
-  Change Date: 2030-01-01. Change License: Apache License, Version 2.0.
-
-surrealdb-protocol (0.13)
-  A separate licence with its own terms. Business Source License 1.1.
-  Licensor: SurrealDB Ltd. Licensed Work: SurrealDB 2.0, (c) 2024 SurrealDB
-  Ltd. Additional Use Grant: use is allowed provided the Licensed Work is not
-  used for a Database Service, a commercial offering that allows third parties
-  (other than your direct employees and contractors) to access the
-  functionality of the Licensed Work by creating or managing tables whose
-  schemas are controlled or managed by such third parties.
-  Change Date: 2029-09-17. Change License: Apache License, Version 2.0.
+  Change Date: 2030-11-03. Change License: Apache License, Version 2.0.
 
 --------------------------------------------------------------------------------
-NOTICE of Apache Arrow Object Store (the object_store crate, 0.13 and 0.14):
+NOTICE of Apache Arrow Object Store (the object_store crate, 0.14):
 
 Apache Arrow Object Store
 Copyright 2020-2026 The Apache Software Foundation

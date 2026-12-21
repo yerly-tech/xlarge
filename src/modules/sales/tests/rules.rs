@@ -611,6 +611,46 @@ async fn a_draft_is_corrected_line_by_line() -> Result<()> {
 }
 
 #[tokio::test]
+async fn an_order_line_vat_refusal_marks_the_vat_code_field() -> Result<()> {
+    let world = ready().await?;
+    let order = xlarge_module_sales::orders::create(
+        &world.ctx,
+        xlarge_module_sales::orders::NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    for (vat_code, code) in [
+        (None, "sales.vat_required"),
+        (Some("KDV20A".to_string()), "sales.vat_not_for_sale"),
+    ] {
+        let err = xlarge_module_sales::orders::add_line(
+            &world.ctx,
+            NewLine {
+                id: order.row.id.clone(),
+                version: None,
+                panel: None,
+                product: None,
+                variant: None,
+                description: Some("x".into()),
+                qty: Decimal::ONE,
+                unit: None,
+                unit_price: Some(d("1")),
+                discount: None,
+                vat_code,
+            },
+        )
+        .await
+        .expect_err(code);
+        assert_eq!(err.code, code);
+        assert_eq!(err.field.as_deref(), Some("vatCode"), "{code}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_line_is_refused_what_a_quote_cannot_price() -> Result<()> {
     let world = ready().await?;
     let quote = actions::create(&world.ctx, new_quote(&world.customer)).await?;
@@ -680,7 +720,12 @@ async fn a_line_is_refused_what_a_quote_cannot_price() -> Result<()> {
             "sales.qty_out_of_range",
         ),
     ] {
-        assert_eq!(add(&world, input).await.expect_err(code).code, code);
+        let err = add(&world, input).await.expect_err(code);
+        assert_eq!(err.code, code);
+        // The VAT box on the form is `vatCode`, so a refusal marks that one.
+        if code.starts_with("sales.vat") {
+            assert_eq!(err.field.as_deref(), Some("vatCode"), "{code}");
+        }
     }
 
     // A list price is in the workspace's own currency, so a quote in euros is

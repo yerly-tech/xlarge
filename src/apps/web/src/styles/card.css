@@ -5,7 +5,7 @@
   .xl-card {
     background: var(--color-xl-card);
     border: 1px solid var(--color-xl-stroke);
-    border-radius: 0.75rem;
-    box-shadow: var(--shadow-sm);
+    border-radius: var(--safir-radius);
+    box-shadow: var(--safir-depth);
   }
 }

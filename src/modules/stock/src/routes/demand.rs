@@ -186,7 +186,7 @@ async fn supply_of(handle: &Handle, product: &str) -> Result<Supply> {
         .conn()
         .query(
             "SELECT supply FROM stock_item
-             WHERE product = type::record('product', $id) LIMIT 1",
+             WHERE product = type::record('product', $id) ORDER BY id LIMIT 1",
         )
         .bind(("id", product.to_string()))
         .await

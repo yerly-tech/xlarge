@@ -14,6 +14,8 @@ a year later.
 |---|---|
 | `adr/` | the decisions, one file each, numbered, newest last |
 | `specs/` | private, and not in the public repository: the company's design notes, one per piece of work bigger than a small fix (each phase has one; 005 and 006 are not phases): what is being built, how it is checked, what is not being built |
+| [first-day.md](first-day.md) | a small company on its first day: sign in, put the company details on its documents, sell, invoice, collect the money, and invite the team |
+| [demo-checklist.md](demo-checklist.md) | the same first day as a table to check the demo against, at both widths and in both languages |
 | `editions.md` | which repository builds what since spec 207, the core-only build (`just clean-core`), and the compatibility manifest's format |
 | `agents-from-claude-ai.md` | adding a workspace to claude.ai as a custom connector, and what Claude may do there |
 | `agents-on-your-machine.md` | Claude Desktop or Claude Code on your own machine, reaching a demo workspace over MCP (`just try-mcp`) |

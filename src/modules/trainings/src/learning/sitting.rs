@@ -24,7 +24,7 @@ async fn open_attempt(handle: &Handle, revision: &str, card: &str) -> Result<Opt
              WHERE revision = type::record('course_revision', $revision)
                AND employee = type::record('employees', $card)
                AND finished_at = NONE
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("revision", revision.to_string()))
         .bind(("card", card.to_string()))
@@ -243,7 +243,7 @@ async fn commit_finish(ctx: &Ctx, write: &FinishWrite) -> Result<()> {
                      WHERE employee = type::record('employees', $card)
                        AND course_revision = type::record('course_revision', $revision)
                        AND replaced_by = NONE
-                     LIMIT 1);
+                     ORDER BY id LIMIT 1);
                  IF array::len($already) = 0 {{
                      CREATE type::record('training_record', $record) SET
                          employee = type::record('employees', $card),
@@ -260,7 +260,7 @@ async fn commit_finish(ctx: &Ctx, write: &FinishWrite) -> Result<()> {
                          WHERE employee = type::record('employees', $card)
                            AND method = type::record('test_method', $method)
                            AND replaced_by = NONE
-                         LIMIT 1);
+                         ORDER BY id LIMIT 1);
                      IF array::len($held) = 0 {{
                          CREATE type::record('competence_record', $competence) SET
                              employee = type::record('employees', $card),

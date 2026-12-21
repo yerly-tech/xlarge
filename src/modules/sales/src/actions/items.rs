@@ -13,17 +13,17 @@ pub(crate) async fn vat_named(
         .ok_or_else(|| {
             AppError::not_found("sales.no_such_vat")
                 .with("vat", code)
-                .on_field("vat")
+                .on_field("vatCode")
         })?;
     if rate.side != "sale" {
         return Err(AppError::new("sales.vat_not_for_sale")
             .with("vat", &rate.code)
-            .on_field("vat"));
+            .on_field("vatCode"));
     }
     if rate.archived {
         return Err(AppError::new("sales.vat_put_away")
             .with("vat", &rate.code)
-            .on_field("vat"));
+            .on_field("vatCode"));
     }
     Ok(rate)
 }

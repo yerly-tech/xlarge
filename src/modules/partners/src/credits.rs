@@ -206,11 +206,11 @@ pub async fn top_up(
             "IF array::len(SELECT VALUE id FROM credit_wallet LIMIT 1) = 0 {
                  CREATE type::record('credit_wallet', 'the') SET left = 0, version = 1;
              };
-             LET $before = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
+             LET $previous_balance = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
              UPDATE type::record('credit_wallet', 'the') SET
                  left = left + $credits, version = version + 1;
              CREATE credit_entry SET
-                 kind = $kind, credits = $credits, left_after = $before + $credits,
+                 kind = $kind, credits = $credits, left_after = $previous_balance + $credits,
                  reference = $reference, note = $note;",
         )
         .bind("credits", credits)
@@ -237,11 +237,11 @@ pub(crate) async fn refund(
             "IF array::len(SELECT VALUE id FROM credit_wallet LIMIT 1) = 0 {
                  CREATE type::record('credit_wallet', 'the') SET left = 0, version = 1;
              };
-             LET $before = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
+             LET $previous_balance = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
              UPDATE type::record('credit_wallet', 'the') SET
                  left = left + $credits, version = version + 1;
              CREATE credit_entry SET
-                 kind = 'refund', credits = $credits, left_after = $before + $credits,
+                 kind = 'refund', credits = $credits, left_after = $previous_balance + $credits,
                  reference = $reference;",
         )
         .bind("credits", credits)
@@ -279,14 +279,14 @@ pub async fn spend(
             "IF array::len(SELECT VALUE id FROM credit_wallet LIMIT 1) = 0 {
                  CREATE type::record('credit_wallet', 'the') SET left = 0, version = 1;
              };
-             LET $before = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
-             IF $before < $credits {
+             LET $previous_balance = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
+             IF $previous_balance < $credits {
                  THROW '{\"code\":\"partners.credits_empty\",\"field\":\"credits\"}'
              };
              UPDATE type::record('credit_wallet', 'the') SET
                  left = left - $credits, version = version + 1;
              CREATE credit_entry SET
-                 kind = $kind, credits = -$credits, left_after = $before - $credits,
+                 kind = $kind, credits = -$credits, left_after = $previous_balance - $credits,
                  reference = $reference;",
         )
         .bind("credits", credits)
@@ -366,11 +366,11 @@ pub async fn settle_purchase(handle: &Handle, id: &str) -> Result<Purchase> {
                  IF array::len(SELECT VALUE id FROM credit_wallet LIMIT 1) = 0 {
                      CREATE type::record('credit_wallet', 'the') SET left = 0, version = 1;
                  };
-                 LET $before = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
+                 LET $previous_balance = (SELECT VALUE left FROM ONLY type::record('credit_wallet', 'the'));
                  UPDATE type::record('credit_wallet', 'the') SET
                      left = left + $credits, version = version + 1;
                  CREATE credit_entry SET
-                     kind = 'purchase', credits = $credits, left_after = $before + $credits,
+                     kind = 'purchase', credits = $credits, left_after = $previous_balance + $credits,
                      reference = $reference;
              };",
         )

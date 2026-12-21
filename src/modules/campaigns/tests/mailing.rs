@@ -228,7 +228,7 @@ async fn drafted(owner: &Ctx, addresses: &str) -> Result<(String, i64)> {
 async fn body_of(handle: &Handle) -> Result<String> {
     let mut found = handle
         .conn()
-        .query("SELECT VALUE body FROM mail WHERE kind = 'campaign' LIMIT 1")
+        .query("SELECT VALUE body FROM mail WHERE kind = 'campaign' ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let bodies: Vec<String> = found.take(0).map_err(AppError::from)?;

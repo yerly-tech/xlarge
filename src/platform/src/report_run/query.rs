@@ -137,7 +137,6 @@ impl Plan {
 
 fn condition_sql(condition: &Condition, binds: &mut Binds) -> String {
     let field = condition.field.sql();
-    let cast = cast_of(&condition.field.kind);
     match condition.op {
         Op::IsEmpty => {
             if condition.field.kind == Kind::Text || condition.field.kind == Kind::Enum {
@@ -177,10 +176,8 @@ fn condition_sql(condition: &Condition, binds: &mut Binds) -> String {
                 Op::Ge => ">=",
                 _ => "=",
             };
-            match &condition.field.kind {
-                Kind::Ref(_) => format!("{field} {operator} type::record(${param})"),
-                _ => format!("{field} {operator} {cast}${param}"),
-            }
+            let value = value_sql(&condition.field.kind, &param);
+            format!("{field} {operator} {value}")
         }
     }
 }
@@ -200,7 +197,7 @@ fn cast_of(kind: &Kind) -> &'static str {
 fn value_sql(kind: &Kind, param: &str) -> String {
     match kind {
         Kind::Ref(_) => format!("type::record(${param})"),
-        _ => format!("{}{param}", cast_of(kind)),
+        _ => format!("{}${param}", cast_of(kind)),
     }
 }
 

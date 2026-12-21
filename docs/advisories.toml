@@ -5,30 +5,27 @@
 # `[advisories]` list in deny.toml, so a row added or removed here is added or
 # removed there too (src/platform/tests/advisories.rs holds the two equal).
 
-# quick-xml 0.39.4 comes from object_store 0.13.2, which surrealdb-core 3.3.5
-# pins: 0.13.2 is the last 0.13 release and still asks for quick-xml 0.39, so
-# the fix arrives with surrealdb 4.x, never with a patch. The XML it parses is
-# an S3 reply; the server keeps its files in a folder. quick-xml 0.38.4:
+# quick-xml 0.38.4 remains through Typst.
 # typst-library 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0, through
 # typst-as-lib. citationberg reads CSL styles and locales for bibliographies;
 # report templates have none, and nothing a person sends reaches it. Moves with
-# typst's next release. This project's own quick-xml is 0.41.0 and is patched.
+# typst's next release. This project's own quick-xml is 0.42.0 and is patched.
 [[triaged]]
 id = "RUSTSEC-2026-0194"
 crate = "quick-xml"
-why = "only typst's bibliography styles (citationberg) and surrealdb's object_store S3 replies parse XML with it; neither reads input from outside here; moves with typst and surrealdb"
+why = "only citationberg reads bibliography styles with this version and report templates have none"
 fixed = ">= 0.41.0"
 until = 2027-01-15
 
 [[triaged]]
 id = "RUSTSEC-2026-0195"
 crate = "quick-xml"
-why = "only typst's bibliography styles (citationberg) and surrealdb's object_store S3 replies parse XML with it; neither reads input from outside here; moves with typst and surrealdb"
+why = "only citationberg reads bibliography styles with this version and report templates have none"
 fixed = ">= 0.41.0"
 until = 2027-01-15
 
-# curve25519-dalek 4.1.3 arrives through surrealdb-core 3.3.5 -> jsonwebtoken
-# 10.4.0 -> ed25519-dalek. RUSTSEC-2026-0620 describes an arithmetic bug in
+# curve25519-dalek 4.1.3 arrives through surrealdb-core 4.1.2 -> jsonwebtoken
+# 11.1.0 -> ed25519-dalek. RUSTSEC-2026-0620 describes an arithmetic bug in
 # the AVX-512 backend, which for 4.0.0-4.1.3 is compiled only with a nightly
 # compiler and selected at run time on an x86_64 CPU with avx512ifma and
 # avx512vl. Every build here is stable (rust-toolchain.toml, the image at
@@ -37,11 +34,11 @@ until = 2027-01-15
 [[triaged]]
 id = "RUSTSEC-2026-0620"
 crate = "curve25519-dalek"
-why = "the AVX-512 backend is compiled only by a nightly compiler, and every build here is stable and sets no curve25519_dalek_backend, target-feature or target-cpu; it reaches the lock through surrealdb-core 3.3.5 -> jsonwebtoken 10.4.0 -> ed25519-dalek, whose scalar multiplication uses the serial/fiat backend"
+why = "the AVX-512 backend is compiled only by a nightly compiler, and every build here is stable and sets no curve25519_dalek_backend, target-feature or target-cpu; it reaches the lock through surrealdb-core 4.1.2 -> jsonwebtoken 11.1.0 -> ed25519-dalek, whose scalar multiplication uses the serial/fiat backend"
 fixed = ">= 5.1.0"
 until = 2027-02-28
 
-# rsa 0.9.10: surrealdb-core -> jsonwebtoken 10.4.0, whose rust_crypto backend
+# rsa 0.9.10: surrealdb-core -> jsonwebtoken 11.1.0, whose rust_crypto backend
 # is enabled only for WebAssembly. No native build compiles it (cargo tree,
 # 2026-12-11), and no workspace this product makes has a DEFINE ACCESS with an
 # RS* key, the only thing that would run an RSA private-key operation.
@@ -55,45 +52,48 @@ fixed = ">= 0.10.0"
 until = 2027-02-20
 
 # crypto-bigint 0.5.5 remains only for surrealdb-core's WebAssembly JWT
-# backend: jsonwebtoken 10.4.0 enables rust_crypto there, hence p256 0.13.2.
+# backend: jsonwebtoken 11.1.0 enables rust_crypto there, hence p256 0.13.2.
 # Native surrealdb-core uses aws_lc_rs instead. The native Web Push path moved
-# to p256 0.14.0 and crypto-bigint 0.7.11 on 2026-11-22; jsonwebtoken 10 has no
+# to p256 0.14.0 and crypto-bigint 0.7.12 on 2026-11-22; jsonwebtoken 11 has no
 # release that takes p256 0.14, so the WebAssembly copy moves with surrealdb.
 [[triaged]]
 id = "RUSTSEC-2026-0387"
 crate = "crypto-bigint"
-why = "only surrealdb's WebAssembly jsonwebtoken backend retains it; the native tree uses p256 0.14.0 and crypto-bigint 0.7.11, native surrealdb uses aws_lc_rs, and jsonwebtoken 10 cannot take p256 0.14"
+why = "only surrealdb's WebAssembly jsonwebtoken backend retains it; the native tree uses p256 0.14.0 and crypto-bigint 0.7.12, native surrealdb uses aws_lc_rs, and jsonwebtoken 11 cannot take p256 0.14"
 fixed = ">= 0.7.6"
 until = 2027-01-15
-
-# surrealdb-core 3.3.5: reblessive's unsound Send/Sync. Checked on 2026-11-15:
-# 3.3.5 is still the newest 3.3.x, so no 3.3 patch carries the fix. It is in
-# 4.0.0, a major with a one-way storage migration; the decision of
-# 2026-11-05 keeps 3.3.5 until 4.1 or weeks of 4.0.x without trouble.
-[[triaged]]
-id = "RUSTSEC-2026-0454"
-crate = "surrealdb-core"
-why = "needs Rust code that calls reblessive itself, and none here does (docs/platform-auth.md); fixed only in surrealdb 4.0.0, and 3.3.5 is the newest 3.3.x; the decision of 2026-11-05 keeps 3.3.5 until 4.1 or weeks of 4.0.x without trouble"
-fixed = ">= 4.0.0"
-until = 2026-12-31
 
 # Notices, not vulnerabilities. cargo audit calls each crate unmaintained; every
 # one arrives through a parent this project pins on purpose, and no cheap
 # replacement is on the other side of it. They are not rows above because
 # doctor only triages vulnerabilities, and a row for a notice is reported as a
-# row nothing needs.
+# row nothing needs (cargo-deny warns advisory-not-detected for it).
 #
-# atomic-polyfill 1.0.3  in the lock through an optional dependency no build here turns on (checked 2026-11-15)
-# bincode 1.3.3          typst-library -> syntect; moves with typst
-# bincode 2.0.1          surrealdb-kvs-mem -> surrealmx; moves with surrealdb
-# paste 1.0.15           proc macro used by typst (biblatex) and candle (gemm)
-# pin-utils 0.1.1        async-imap 0.11.3; async-imap has no release without it
-# rustybuzz 0.20.1       typst-pdf -> krilla; moves with typst
+# atomic-polyfill 1.0.3  only in inactive optional rstar_0_8..0_11 features of geo-types (rstar -> heapless 0.7.17 -> atomic-polyfill), no build enables it; the active copies are heapless 0.8.0 via rstar 0.12.2 and heapless 0.9.4 via rstar 0.14.0
+# bincode 1.3.3          typst-library 0.15.1 -> syntect 5.3.0 loads the bundled syntax dump; moves with typst
+# bincode 2.0.1          surrealdb-kvs-mem 3.3.5 -> surrealmx 0.27.0 memory storage; moves with surrealdb
+# humantime 2.1.0        object_store 0.14.3 dropped it; only surrealdb-core 3.3.5 -> object_store 0.13.2 and surrealdb-rpc 3.3.5 remain, moving with surrealdb 4.x
+# paste 1.0.15           proc macro used by typst biblatex and hayagriva, candle 0.11.1 through gemm and pulp, and tokenizers 0.23.2; moves with them
+# pin-utils 0.1.1        async-imap 0.12.0 uses its pin macros in the mailbox client, is exact-pinned in xlarge-platform, and has no release without it
+# rustybuzz 0.20.1       typst-pdf 0.15.1 -> krilla 0.8.2, typst-layout 0.15.1 and usvg 0.47.0 shape text for PDF and SVG output with fonts xlarge supplies; moves with typst
 # smartstring 1.0.1      rhai 1.27.0; the engine is pinned and uses its strings
-# ttf-parser 0.25.1      typst's fontdb; moves with typst
-# unsafe-libyaml 0.2.11  typst-library -> serde_yaml 0.9; moves with typst
-# yaml-rust 0.4.5        typst-library -> syntect; moves with typst
+# ttf-parser 0.25.1      fontdb 0.23.0, lopdf 0.42.0, rustybuzz 0.20.1, typst 0.15.1 and usvg 0.47.0 parse only fonts xlarge supplies; moves with typst and lopdf
+# unsafe-libyaml 0.2.11  typst-library 0.15.1 and hayagriva 0.10.1 -> serde_yaml 0.9.34 parse bundled style data; moves with typst
+# yaml-rust 0.4.5        typst-library 0.15.1 -> syntect 5.3.0 loads bundled syntax YAML; moves with typst
+#
+# heapless 0.6.1, 0.7.17 and 0.8.0 (RUSTSEC-2026-0574..0582, fixed in >= 0.9.4):
+# the 0.6 and 0.7 copies are only inactive optional geo-types entries, and
+# active 0.8.0 reaches only rstar 0.12.2 via surrealdb-core 3.3.5 (geo 0.32.0
+# and geo-types 0.7.21). rstar uses only the fixed-capacity heapless
+# BinaryHeap of plain distance entries, whose Drop cannot panic, and never
+# builds the flagged Deque, IndexMap, SortedLinkedList, Spsc/Treiber or
+# FindMutView types. geo 0.32.0 is latest; geo 0.34 needs surrealdb 4.x.
+# These are not ignore rows either: cargo-deny reports no advisory in the
+# built graph, so an ignore row warns advisory-not-detected.
 
+# pin-project-lite 0.2.17 and 0.2.18 were yanked; Cargo.lock and both fixture
+# locks carry 0.2.19 (checked 2026-12-16), so no row is needed.
+#
 # url 2.5.8 -> 2.5.9 (2026-11-28). RUSTSEC-2026-0592 was a stack overflow in
 # Url::origin() on nested blob: URLs; the workspace now locks 2.5.9, which
 # carries the fix, so it is not a triaged exception.
@@ -128,5 +128,5 @@ until = 2027-02-20
 [[triaged]]
 id = "RUSTSEC-2026-0555"
 crate = "chrono-tz"
-why = "marked unmaintained, not vulnerable; it goes with chrono in the same planned move"
+why = "marked unmaintained, not vulnerable; xlarge-platform, attendance and campaigns use it directly for tenant timezones, all versions are affected, and it goes with chrono in the same planned move"
 until = 2027-02-20

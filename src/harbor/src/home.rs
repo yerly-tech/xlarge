@@ -864,7 +864,7 @@ mod tests {
         let door = DoorReading {
             reachable: true,
             database: "SurrealDB".into(),
-            version: "3.3.5".into(),
+            version: "4.1.2".into(),
             response_ms: 3,
             uptime_secs: 6 * 86_400 + 4 * 3_600,
             https_host: "xl.ornek-lab.com.tr".into(),
@@ -914,7 +914,7 @@ mod tests {
             .collect();
         // turkish-on-purpose: the home screen drawn in Turkish is what is checked.
         let expected = [
-            " ✓ iyi     Veritabanı           SurrealDB 3.3.5 · yanıt 3 ms",
+            " ✓ iyi     Veritabanı           SurrealDB 4.1.2 · yanıt 3 ms",
             " ✓ iyi     Sunucu               çalışıyor · 6 gün 4 saat",
             " ✓ iyi     HTTPS                xl.ornek-lab.com.tr · Caddy",
             " ! dikkat  Sertifika            11 gün sonra bitiyor · yenileme denenecek 03:00",
@@ -1037,10 +1037,10 @@ mod tests {
         assert_eq!(plain.response_ms, 4);
         assert!(plain.version.is_empty());
         let rich = parse_health(
-            r#"{"database":"SurrealDB","version":"3.3.5","requests_per_min":412,"slow_requests":2,"open_sessions":37,"uptime_secs":532800}"#,
+            r#"{"database":"SurrealDB","version":"4.1.2","requests_per_min":412,"slow_requests":2,"open_sessions":37,"uptime_secs":532800}"#,
             3,
         );
-        assert_eq!(rich.version, "3.3.5");
+        assert_eq!(rich.version, "4.1.2");
         assert_eq!(rich.requests_per_min, 412);
         assert_eq!(rich.open_sessions, 37);
     }

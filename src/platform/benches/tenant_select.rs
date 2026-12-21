@@ -54,7 +54,7 @@ async fn main() {
             let handle = db.tenant(tenant).await.expect("a handle");
             let _: Vec<serde_json::Value> = handle
                 .conn()
-                .query("SELECT * FROM partner LIMIT 1")
+                .query("SELECT * FROM partner ORDER BY id LIMIT 1")
                 .await
                 .expect("query")
                 .take(0)
