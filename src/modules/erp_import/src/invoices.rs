@@ -10,22 +10,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use rust_decimal::Decimal;
 
 use xlarge_module_currency::published::offered;
+use xlarge_module_invoice::published::{BroughtInvoice, BroughtLine, check_brought};
 use xlarge_module_products::published::by_id as product_by_id;
 use xlarge_module_products::published::by_sku;
 use xlarge_module_tax::published::for_sale_at;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
-use xlarge_platform::formula;
-use xlarge_platform::money::Rounding;
 
-use crate::plan::{self, InvoiceDraft, InvoiceLineDraft, InvoiceName, Part};
+use crate::plan::{self, InvoiceDraft, InvoiceName, Part};
 use crate::sheet::Table;
 
 pub async fn plan(
-    handle: &Handle,
+    ctx: &Ctx,
     table: &Table,
     file: &str,
-    partners: &BTreeSet<String>,
+    new_partners: &BTreeMap<&str, &str>,
     skus: &BTreeMap<String, String>,
     base: &str,
 ) -> Result<Part> {
@@ -115,7 +115,7 @@ pub async fn plan(
             }
             _ => {
                 if let Some(doc) = current.take() {
-                    finish(handle, file, doc, partners, skus, base, &mut part).await?;
+                    finish(ctx, file, doc, new_partners, skus, base, &mut part).await?;
                 }
                 if id.is_empty() {
                     part.rows.push(plan::done(
@@ -159,7 +159,7 @@ pub async fn plan(
         }
     }
     if let Some(doc) = current {
-        finish(handle, file, doc, partners, skus, base, &mut part).await?;
+        finish(ctx, file, doc, new_partners, skus, base, &mut part).await?;
     }
     Ok(part)
 }
@@ -237,14 +237,15 @@ fn agrees(kept: &str, cell: &str) -> bool {
 }
 
 async fn finish(
-    handle: &Handle,
+    ctx: &Ctx,
     file: &str,
     doc: Doc,
-    partners: &BTreeSet<String>,
+    new_partners: &BTreeMap<&str, &str>,
     skus: &BTreeMap<String, String>,
     base: &str,
     part: &mut Part,
 ) -> Result<()> {
+    let handle = ctx.handle();
     let kind = match plan::fold_letters(&doc.kind).as_str() {
         "outinvoice" | "customerinvoice" => "sale",
         "outrefund" | "creditnote" | "customercreditnote" => "credit",
@@ -332,7 +333,9 @@ async fn finish(
         refuse_invoice(part, file, &doc, "partner", "field.required");
         return Ok(());
     }
-    if !partner_ready(handle, partners, &doc.partner).await? {
+    let partner = plan::linked(handle, "partner", &doc.partner).await?;
+    let partner_kind = new_partners.get(doc.partner.as_str()).copied();
+    if partner.is_none() && partner_kind.is_none() {
         refuse_invoice(part, file, &doc, "partner", "erp_import.missing_partner");
         return Ok(());
     }
@@ -357,12 +360,7 @@ async fn finish(
         refuse_invoice(part, file, &doc, "currency", "invoice.needs_a_rate");
         return Ok(());
     }
-    let places = xlarge_module_currency::published::by_code(handle, &currency)
-        .await?
-        .and_then(|found| u32::try_from(found.places).ok())
-        .unwrap_or(2);
     let mut lines = Vec::new();
-    let mut gross = Decimal::ZERO;
     let mut rate_text: Option<String> = None;
     let mut rates_differ = false;
     let mut listed_withholding = false;
@@ -431,18 +429,13 @@ async fn finish(
         line_mark.push('|');
         line_mark.push_str(&percent.normalize().to_string());
         line_mark.push(';');
-        gross += line_gross(qty, price, percent, places)?;
-        lines.push(InvoiceLineDraft {
+        lines.push(BroughtLine {
             sku,
             description,
             qty,
             unit_price: price,
             vat_code: rate.code,
         });
-    }
-    if !same_money(gross, total, places) {
-        refuse_invoice(part, file, &doc, "total", "erp_import.total_disagrees");
-        return Ok(());
     }
     let paid = total - residual;
     let total_text = total.normalize().to_string();
@@ -474,9 +467,13 @@ async fn finish(
             return Ok(());
         }
         None => {
-            part.invoices.push(InvoiceDraft {
-                external_id: doc.id.clone(),
-                partner: doc.partner.clone(),
+            if part.invoice_numbers.contains(&doc.number) {
+                refuse_invoice(part, file, &doc, "number", "erp_import.number_twice");
+                return Ok(());
+            }
+            let invoice = BroughtInvoice {
+                partner,
+                partner_kind: partner_kind.map(str::to_owned),
                 number: doc.number.clone(),
                 currency,
                 written_on: doc.date.clone(),
@@ -484,6 +481,25 @@ async fn finish(
                 total,
                 paid,
                 lines,
+            };
+            if let Err(err) = check_brought(ctx, &invoice).await {
+                if err.status >= 500 {
+                    return Err(err);
+                }
+                refuse_invoice(
+                    part,
+                    file,
+                    &doc,
+                    err.field.as_deref().unwrap_or_default(),
+                    &err.code,
+                );
+                return Ok(());
+            }
+            part.invoice_numbers.insert(doc.number.clone());
+            part.invoices.push(InvoiceDraft {
+                external_id: doc.id.clone(),
+                partner: doc.partner.clone(),
+                invoice,
                 fingerprint: mark,
             });
             plan::done("invoices", file, doc.at, &doc.id, plan::CREATE, None, None)
@@ -549,28 +565,6 @@ fn iso(text: &str) -> bool {
         && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
 }
 
-fn same_money(left: Decimal, right: Decimal, places: u32) -> bool {
-    let mut left = left;
-    let mut right = right;
-    left.rescale(places);
-    right.rescale(places);
-    left == right
-}
-
-fn line_gross(qty: Decimal, price: Decimal, rate: Decimal, places: u32) -> Result<Decimal> {
-    // The same rounding a sale line uses at a zero discount: net, then VAT,
-    // each half up at the currency's places.
-    let hundred = Decimal::ONE_HUNDRED;
-    let mut net = Rounding::HalfUp.apply(formula::multiply(qty, price)?, places);
-    let mut vat = Rounding::HalfUp.apply(
-        formula::divide(formula::multiply(net, rate)?, hundred)?,
-        places,
-    );
-    net.rescale(places);
-    vat.rescale(places);
-    Ok(net + vat)
-}
-
 enum Resolved {
     Sku(String),
     Free(String),
@@ -606,11 +600,4 @@ async fn resolve_product(
         return Ok(Resolved::Refuse("sku", "erp_import.missing_product"));
     }
     Ok(Resolved::Free("Line".to_string()))
-}
-
-async fn partner_ready(handle: &Handle, known: &BTreeSet<String>, id: &str) -> Result<bool> {
-    if known.contains(id) {
-        return Ok(true);
-    }
-    Ok(plan::linked(handle, "partner", id).await?.is_some())
 }

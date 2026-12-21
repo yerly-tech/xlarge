@@ -198,6 +198,8 @@ impl Model {
 
     /// The same, at one of the widths this model was measured at, and in one
     /// arithmetic type (Qwen3 only; granite is f32 as it always was).
+    // unsafe_code: candle memory-maps the safetensors weights, and mapping a file is unsafe.
+    #[allow(unsafe_code)]
     pub fn open_with(folder: &Path, dimension: Option<usize>, dtype: Option<&str>) -> Result<Self> {
         let family = family_of(folder)?;
         let width = width_of(family, dimension)?;

@@ -2746,6 +2746,34 @@ async fn a_product_puts_a_takeout_back() {
     assert_eq!(noted.len(), 1, "{noted:?}");
 }
 
+/// A takeout's rows are put back without the field checks, so an account
+/// this build would refuse must keep the whole workspace closed, even when
+/// the other accounts could sign in.
+#[tokio::test]
+async fn a_takeout_with_an_invalid_email_stays_suspended() {
+    let shop = a_shop().await;
+    let takeout = tenant::export(&shop.db, &shop.store, "corner")
+        .await
+        .expect("a takeout");
+    let bad = takeout.replace("staff@example.com", "invalid-address");
+    assert_ne!(bad, takeout);
+    let refused = xlarge_door::restore::restore_from(
+        &Shop,
+        &shop.db,
+        &shop.store,
+        "corner_bad",
+        "The corner shop, broken",
+        || Ok(std::io::Cursor::new(bad.as_bytes())),
+        "a test",
+    )
+    .await
+    .expect_err("the bad address must stop the restore");
+    assert_eq!(refused.code, "db.invalid_value", "{refused:?}");
+    assert_eq!(refused.field.as_deref(), Some("email"), "{refused:?}");
+    let workspace = tenant::get(&shop.db, "corner_bad").await.expect("created");
+    assert_eq!(workspace.state, tenant::State::Suspended.to_string());
+}
+
 /// A picker filled by the screen's read about its record is told what that
 /// read was asked with, so what somebody types asks about the same record
 /// (Yerly's ask of 2026-10-12; a table has been told since spec 008).

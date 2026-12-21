@@ -234,3 +234,43 @@ async fn one_attribute_is_not_a_matrix() -> Result<()> {
     assert_eq!(refused.code, "products.matrix_needs_two");
     Ok(())
 }
+
+/// A product the grid cannot find is named in the refusal, so the screen
+/// says which one (upstream issue 43).
+#[tokio::test]
+async fn a_missing_product_is_named_in_the_refusal() -> Result<()> {
+    let world = rules::ready().await?;
+    let refused = matrix::order_matrix(
+        &world.ctx,
+        MatrixAsk {
+            product: " GONE-SKU ".into(),
+        },
+    )
+    .await
+    .expect_err("no such product");
+    assert_eq!(refused.code, "sales.no_such_product");
+    assert_eq!(refused.params["product"], "GONE-SKU");
+
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    let refused = matrix::apply_matrix(
+        &world.ctx,
+        ApplyMatrix {
+            id: order.row.id,
+            product: "GONE-SKU".into(),
+            cells: vec![],
+        },
+    )
+    .await
+    .expect_err("no such product");
+    assert_eq!(refused.code, "sales.no_such_product");
+    assert_eq!(refused.params["product"], "GONE-SKU");
+    Ok(())
+}

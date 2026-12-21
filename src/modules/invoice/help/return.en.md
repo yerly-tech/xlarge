@@ -22,3 +22,4 @@ When a customer sends back part of what you invoiced, you record the return on t
 - A return is never dated in the future.
 - A return is never changed or deleted. If it is wrong, the owner or a manager voids it with **Void the return**, giving a reason.
 - If a return comes to more than the customer owed, the difference is shown apart under **What we owe customers** on the **Receivables** screen.
+- On an invoice in another currency, a return takes its share of what the invoice put on the customer's account in lira. The return that settles the last cent takes what is left, so the account ends at exactly nought; a kuruş of difference lands on returns, and the VAT stays its own conversion.

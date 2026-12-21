@@ -1,6 +1,6 @@
 //! Payment terms on an invoice (spec 178, A5). Net 30, 2/10 net 30, and
 //! installments by percentage and days. The due day is the latest installment,
-//! from the day the invoice was written. Amounts are whole minor units, and
+//! from the draft day until issue and the issue day thereafter. Amounts are whole minor units, and
 //! the remainder is on the latest installment. Applying a term again replaces
 //! the copied lines.
 

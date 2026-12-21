@@ -21,5 +21,8 @@ Import from another ERP is the owner's screen for an export already taken out of
 - A file that changed, or a different opening day, needs a new dry run before it can be loaded.
 - A dry run is loaded in the company it was made in. After switching to another company, dry-run the files there.
 - A credit note is refused and listed. A vendor bill is skipped. It is not loaded as a purchase invoice.
+- The partner must be a customer or both a customer and a supplier. The dry run also checks partners this import would create.
+- Keep the original invoice number. Use up to 40 characters from A–Z, 0–9, dots, dashes and slashes. Start with a letter or digit. The dry run refuses a number already used in this company or repeated in the file.
+- The dry run refuses a partly paid invoice dated after today. It also refuses totals that disagree with the lines after applying the workspace’s tax and rounding settings.
 - An account code that is not three digits, then dots, is refused. It is not rewritten.
 - In a spreadsheet, keep the code, tax number, barcode and phone columns as text. A number a spreadsheet stored has already lost its leading zeros.

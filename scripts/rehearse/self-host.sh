@@ -256,13 +256,13 @@ dc "$ROOT" exec -T server xlarge-server admin tenant export --tenant acme_restor
 for record in "Customer before the upgrade" "WATER-1" "CUST-0001" "PUMP-1" "Leaks at the seal"; do
   grep -qF "$record" "$WORK/restored.xlarge" || fail "the restored workspace lost $record"
 done
-echo "restored: $people person, $(printf "%s\n" "$chain" | grep -o "whole: [0-9]* entries"), and every record made before the backup"
+echo "restored: $people person, $(printf "%s\n" "$chain" | grep -oE "whole: [0-9]+ entr(y|ies)"), and every record made before the backup"
 
 # The guide one command is the same check, restored under a throwaway name.
 checked="$(dc "$ROOT" exec -T server xlarge-server admin tenant restore-check \
   --tenant acme --dir /srv/xlarge/files)"
 
-printf "%s\n" "$checked" | grep -q "the chain whole" || fail "restore-check: $checked"
+printf "%s\n" "$checked" | grep -qF "the chain is whole:" || fail "restore-check: $checked"
 printf "%s\n" "$checked" | sed "s/^/  /"
 
 say "passed"

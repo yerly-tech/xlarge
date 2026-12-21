@@ -7,17 +7,32 @@ use super::*;
 /// idle server is idle.
 pub(crate) const TICK_SECONDS: u64 = 15;
 
+/// The next beat of the work that runs by itself, or `false` once the server
+/// is stopping (#32).
+pub(crate) async fn next_beat(beat: &mut tokio::time::Interval, stopping: &Stopping) -> bool {
+    if stopping.asked() {
+        return false;
+    }
+    tokio::select! {
+        _ = beat.tick() => !stopping.asked(),
+        () = stopping.clone().wait() => false,
+    }
+}
+
 /// The work that runs by itself, and the rules that decide what people are told.
 ///
 /// Declared here rather than in a module, because the alert engine belongs to
-/// the platform: a module ships rules, and this is what runs them.
+/// the platform: a module ships rules, and this is what runs them. Once the
+/// server is stopping, no new pass starts; the passes already running finish,
+/// and then the loop ends (#32).
 pub(crate) async fn start_the_jobs(
     db: Db,
     store: Store,
     served: workspaces::Served,
     registry: xlarge_platform::registry::Registry,
     demo: Option<demo::Demo>,
-) -> Result<()> {
+    stopping: Stopping,
+) -> Result<tokio::task::JoinHandle<()>> {
     // A server for one workspace declares its work before it answers anything,
     // and says so at the terminal if it cannot. A server for many declares each
     // workspace's the first time its tick reaches it.
@@ -28,10 +43,9 @@ pub(crate) async fn start_the_jobs(
     }
 
     let runner = jobs::runner_name();
-    tokio::spawn(async move {
+    let work = tokio::spawn(async move {
         let mut beat = tokio::time::interval(std::time::Duration::from_secs(TICK_SECONDS));
-        loop {
-            beat.tick().await;
+        while next_beat(&mut beat, &stopping).await {
             // Sandboxes whose day is over go first, so no pass is run in a
             // workspace that is about to be removed.
             if matches!(served, workspaces::Served::ByHost { .. })
@@ -39,11 +53,18 @@ pub(crate) async fn start_the_jobs(
             {
                 tracing::error!(error = %err, "the sweep for sandboxes past their last day could not run");
             }
+            // A stopping server starts no next sweep; the one run finished.
+            if stopping.asked() {
+                break;
+            }
             // And the sign-ups of workspaces deleted a day ago (spec 084).
             if matches!(served, workspaces::Served::ByHost { .. })
                 && let Err(err) = xlarge_platform::sign_up::sweep(&db).await
             {
                 tracing::error!(error = %err, "the sweep for deleted workspaces' sign-ups could not run");
+            }
+            if stopping.asked() {
+                break;
             }
             // The trial's days (spec 145): reminders, the fall to the free
             // plan, and the apps that then go quiet. Safe to run twice. A
@@ -52,6 +73,9 @@ pub(crate) async fn start_the_jobs(
                 && let Err(err) = crate::trial::pass(&db, &store).await
             {
                 tracing::error!(error = %err, "the trial's daily pass could not run");
+            }
+            if stopping.asked() {
+                break;
             }
             let tenants = match &served {
                 workspaces::Served::One(tenant) => vec![tenant.clone()],
@@ -76,6 +100,10 @@ pub(crate) async fn start_the_jobs(
             // outboxes.
             let mut passes = Vec::new();
             for tenant in tenants {
+                // A stopping server starts no new pass; those started finish.
+                if stopping.asked() {
+                    break;
+                }
                 let timezone = match declared.get(tenant.as_str()) {
                     Some(timezone) => timezone.clone(),
                     None => match declare_the_jobs(&db, &tenant).await {
@@ -106,8 +134,9 @@ pub(crate) async fn start_the_jobs(
                 let _ = pass.await;
             }
         }
+        tracing::info!("the work that runs by itself has stopped");
     });
-    Ok(())
+    Ok(work)
 }
 
 /// The platform's own work in one workspace, declared again as a declaration
@@ -354,11 +383,17 @@ pub(crate) async fn declare_the_jobs(db: &Db, tenant: &TenantId) -> Result<Strin
 /// A server with no meaning service or model has nothing to index, and its
 /// pass finds nothing; one waiting for a service that was down at boot starts
 /// it anyway, and the first pass after the service answers has work to do.
-pub(crate) fn start_meaning(db: Db, served: workspaces::Served) {
+///
+/// Once the server is stopping, no workspace's pass starts; the one running
+/// finishes, and the loop ends (#32).
+pub(crate) fn start_meaning(
+    db: Db,
+    served: workspaces::Served,
+    stopping: Stopping,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut beat = tokio::time::interval(std::time::Duration::from_secs(300));
-        loop {
-            beat.tick().await;
+        while next_beat(&mut beat, &stopping).await {
             let tenants = match &served {
                 workspaces::Served::One(tenant) => vec![tenant.clone()],
                 workspaces::Served::ByHost { .. } => match tenant::list(&db).await {
@@ -374,6 +409,9 @@ pub(crate) fn start_meaning(db: Db, served: workspaces::Served) {
                 },
             };
             for tenant in tenants {
+                if stopping.asked() {
+                    break;
+                }
                 let handle = match db.tenant(&tenant).await {
                     Ok(handle) => handle,
                     Err(err) => {
@@ -396,7 +434,8 @@ pub(crate) fn start_meaning(db: Db, served: workspaces::Served) {
                 }
             }
         }
-    });
+        tracing::info!("search by meaning has stopped");
+    })
 }
 
 /// One workspace's pass of the scheduler.
@@ -612,6 +651,38 @@ mod tests {
             db.pooled_has(&tenant.database()).await,
             "the in-memory client was dropped after the due job ran"
         );
+        Ok(())
+    }
+
+    /// Search by meaning starts no new pass once the server is stopping, and
+    /// its loop ends rather than waiting five minutes for its next beat (#32).
+    #[tokio::test]
+    async fn search_by_meaning_starts_no_new_pass_once_the_server_is_stopping() -> Result<()> {
+        let (db, tenant) = ready().await?;
+        let ends = std::time::Duration::from_secs(10);
+
+        // Asked before it starts: no pass, and the loop ends.
+        let (stop, stopping) = crate::serve::stopping();
+        stop.send(true).expect("the loop listens");
+        let meaning = start_meaning(
+            db.clone(),
+            workspaces::Served::One(tenant.clone()),
+            stopping,
+        );
+        tokio::time::timeout(ends, meaning)
+            .await
+            .expect("a stopping loop ends at once")
+            .expect("the loop's task");
+
+        // Started, it ends once asked, without waiting for its next beat.
+        let (stop, stopping) = crate::serve::stopping();
+        let meaning = start_meaning(db.clone(), workspaces::Served::One(tenant), stopping);
+        tokio::task::yield_now().await;
+        stop.send(true).expect("the loop listens");
+        tokio::time::timeout(ends, meaning)
+            .await
+            .expect("a waiting loop ends once asked")
+            .expect("the loop's task");
         Ok(())
     }
 }

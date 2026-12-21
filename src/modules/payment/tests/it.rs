@@ -7,6 +7,7 @@ mod cards;
 mod credits;
 mod demo;
 mod formula;
+mod fx;
 mod iban_wall;
 mod iyzico;
 mod overlap;

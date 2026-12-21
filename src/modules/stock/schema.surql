@@ -1,3 +1,6 @@
+-- stock, schema version 52: counting a line and closing the sheet both
+-- advance the stocktake version so concurrent writes conflict (ADR 0014).
+--
 -- stock, schema version 51: 4.1 events cannot see transaction LET variables.
 -- Each rebuild creates and deletes its own marker in the same transaction.
 --
@@ -732,6 +735,7 @@ DEFINE FIELD OVERWRITE closed_on ON stock_count TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE by ON stock_count TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON stock_count TYPE datetime DEFAULT time::now() READONLY;
+DEFINE FIELD OVERWRITE version ON stock_count TYPE int DEFAULT 1;
 -- Only a shelf is counted: the other places are the other side of a move, and
 -- their balance counts what has come from them, not what lies there
 -- (docs/invariants.md 254).
@@ -1789,7 +1793,8 @@ WHERE company = NONE;
 -- A stocktake written before the company field belongs to the company of the
 -- shelf it counts, as a new one does; closed and cancelled ones too, which
 -- the stock_count_closes_once event lets through for this one change.
-UPDATE stock_count SET company = location.warehouse.company ?? type::record('company', 'the')
+UPDATE stock_count SET company = location.warehouse.company ?? type::record('company', 'the'),
+    version = (version ?? 1) + 1
 WHERE company = NONE;
 -- A storage category from before `allow_new` takes a mix, which is what it
 -- already did. Left alone once somebody has named a rule.

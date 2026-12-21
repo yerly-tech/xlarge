@@ -246,7 +246,7 @@ pub async fn hold(
 /// For each stocked line of a confirmed order, hold as much as the shelves
 /// have free, up to what the line still needs; whatever is short waits, and
 /// is held when this runs again.
-pub async fn reserve_order(handle: &Handle, id: &str) -> Result<OrderDelivery> {
+pub async fn reserve_order(handle: &Handle, id: &str, today: &str) -> Result<OrderDelivery> {
     let order = order_named(handle, id).await?;
     if order.state != "confirmed" {
         return Err(AppError::new("stock.order_not_confirmed").on_field("order"));
@@ -306,7 +306,7 @@ pub async fn reserve_order(handle: &Handle, id: &str) -> Result<OrderDelivery> {
             }
         }
     }
-    view(handle, id, "0000-01-01").await
+    view(handle, id, today).await
 }
 
 /// Everything held for an order goes back.

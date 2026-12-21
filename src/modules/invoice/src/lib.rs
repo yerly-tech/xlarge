@@ -2,6 +2,7 @@
 //! and the workspace's fiscal identity.
 
 pub mod actions;
+pub(crate) mod allocation;
 pub mod approvals;
 pub mod collections;
 pub mod company_partner;
@@ -19,6 +20,7 @@ pub mod invoices;
 pub mod letters;
 pub mod mailing;
 pub mod margins;
+pub(crate) mod meet;
 pub mod model;
 pub mod notes;
 pub mod payee;
@@ -296,10 +298,10 @@ mod tests {
             "the readme should name the stored Leitweg-ID and payment means 58"
         );
         let header = SCHEMA.lines().next().expect("a schema header");
+        let version = manifest().expect("module.toml").schema_version;
         assert!(
-            header.contains("schema version 32"),
-            "schema header is {header}; module.toml says 32"
+            header.contains(&format!("schema version {version}:")),
+            "schema header is {header}; module.toml says {version}"
         );
-        assert_eq!(manifest().expect("module.toml").schema_version, 32);
     }
 }

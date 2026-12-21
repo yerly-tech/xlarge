@@ -30,6 +30,9 @@ icu_provider = { workspace = true }
 icu_decimal = { workspace = true }
 icu_datetime = { workspace = true }
 icu_experimental = { workspace = true }
+# The plural category of an ICU message's `{n, plural, ...}` (issue #23), in
+# message.rs only.
+icu_plurals = { workspace = true }
 # Money and quantities count in base ten. A float cannot hold 0.1, so a hundred
 # lines of it come to 9.999999999999998 and an invoice is a cent out for a
 # reason nobody can point at. `tests/numbers.rs` refuses a float anywhere.

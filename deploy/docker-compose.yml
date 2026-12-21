@@ -118,6 +118,9 @@ services:
     ports:
       - "127.0.0.1:${XLARGE_PORT:-3001}:3001"
     restart: unless-stopped
+    # Time for the server's own stop, XLARGE_SHUTDOWN_SECONDS (20 when unset),
+    # before Docker's SIGKILL: its default 10 seconds would cut it short (#32).
+    stop_grace_period: 60s
     # The server writes only its files volume and /tmp. The container root
     # filesystem stays read-only.
     read_only: true

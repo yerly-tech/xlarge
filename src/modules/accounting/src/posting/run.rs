@@ -12,7 +12,7 @@ use crate::ledger::{self, Draft, DraftLine};
 use super::defaults::{OWN_ACCOUNT, OWN_CONTRA};
 use super::journal_of;
 use super::profiles::{Profile, profiles};
-use super::standing::{loss, standing, times_posted};
+use super::standing::{loss, standing, times_posted, wanted};
 
 /// What one run did.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -65,31 +65,22 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
-    let mut response = handle
-        .conn()
-        .query("SELECT record::id(id) AS id, code, kind, archived FROM account")
-        .await
-        .map_err(AppError::from)?;
-    let rows: Vec<Chart> = response.take(0).map_err(AppError::from)?;
-    let chart: HashMap<String, Chart> = rows
-        .into_iter()
-        .map(|account| (account.code.clone(), account))
-        .collect();
-    let sides: Vec<crate::analytic::LedgerSide> = chart
-        .values()
-        .map(|account| crate::analytic::LedgerSide {
-            id: account.id.clone(),
-            code: account.code.clone(),
-            kind: account.kind.clone(),
-        })
-        .collect();
+    let mut drafter = Drafter::new(handle).await?;
+    let sides = drafter.sides();
     let places = crate::intake::places(ctx).await?;
     let mut ran = Ran::default();
     for document in documents {
         let standing = standing(handle, &document.document).await?;
-        let wanted = document.live && document.gross > Decimal::ZERO;
+        // A share below nought is posted too, as a correction, and so is a
+        // gross of nought whose other parts are not: only a document that is
+        // nought in every part posts nothing.
+        let wanted = wanted(&document);
         if let Some(posted) = &standing {
-            if wanted && posted.says(&document) {
+            if wanted
+                && drafter
+                    .still_says(handle, posted, &document, &profiles)
+                    .await?
+            {
                 continue;
             }
             // Undone, or its amount moved: what stands is reversed — on the
@@ -121,87 +112,13 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             });
             continue;
         };
-        let mut lines = Vec::new();
-        let mut refusal = None;
-        // A fiscal position replaces the profile's accounts for this partner
-        // (spec 178). The profile stays what the document is; only the code changes.
-        let account_maps =
-            xlarge_module_invoice::published::account_maps(handle, &document.partner)
-                .await?
-                .into_iter()
-                .collect::<HashMap<_, _>>();
-        for line in &profile.lines {
-            let amount = match line.amount.as_str() {
-                "net" => document.net,
-                "vat" => document.vat,
-                "other" => document.other,
-                "remainder" => document.net - document.other,
-                "gain" => (document.net - document.other).max(Decimal::ZERO),
-                "loss" => loss(&document),
-                "owed" => document.gross - document.withheld,
-                "withheld" => document.withheld,
-                // A provider's fee is not an amount of this document (spec 185).
-                "fee" => Decimal::ZERO,
-                _ => document.gross,
-            };
-            if amount.is_zero() {
+        let mut lines = match drafter.draft(handle, &document, profile).await? {
+            Ok(lines) => lines,
+            Err(refusal) => {
+                ran.refused.push(refusal);
                 continue;
             }
-            // The withheld line ships with no account. A nought amount was
-            // skipped above, so a document that withholds nothing still posts.
-            if line.account.is_empty() && line.amount == "withheld" {
-                refusal = Some(Refused {
-                    document: document.document.clone(),
-                    reference: document.reference.clone(),
-                    code: "accounting.withholding_account_missing".into(),
-                    account: String::new(),
-                });
-                break;
-            }
-            // `*` is the document's own account: an expense's category's,
-            // or the bank it was paid from (spec 113).
-            let code = match line.account.as_str() {
-                OWN_ACCOUNT => document.account.clone().unwrap_or_default(),
-                OWN_CONTRA => document.contra.clone().unwrap_or_default(),
-                _ => line.account.clone(),
-            };
-            let code = account_maps.get(&code).cloned().unwrap_or(code);
-            match chart.get(&code) {
-                Some(account) if !account.archived => lines.push(DraftLine {
-                    account: account.id.clone(),
-                    partner: line.partner.then(|| document.partner.clone()),
-                    debit: if line.side == "debit" {
-                        amount
-                    } else {
-                        Decimal::ZERO
-                    },
-                    credit: if line.side == "credit" {
-                        amount
-                    } else {
-                        Decimal::ZERO
-                    },
-                    note: None,
-                    analytic: Vec::new(),
-                }),
-                found => {
-                    refusal = Some(Refused {
-                        document: document.document.clone(),
-                        reference: document.reference.clone(),
-                        code: if found.is_some() {
-                            "accounting.account_archived".into()
-                        } else {
-                            "accounting.profile_account_missing".into()
-                        },
-                        account: code.clone(),
-                    });
-                    break;
-                }
-            }
-        }
-        if let Some(refusal) = refusal {
-            ran.refused.push(refusal);
-            continue;
-        }
+        };
         crate::analytic::carry(handle, &document.document, places, &sides, &mut lines).await?;
         let n = times_posted(handle, &document.document).await? + 1;
         let written = ledger::write(
@@ -234,4 +151,146 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         }
     }
     Ok(ran)
+}
+
+/// The chart, and each partner's fiscal-position account maps asked once, that
+/// a run drafts a document's lines from.
+pub(crate) struct Drafter {
+    chart: HashMap<String, Chart>,
+    maps: HashMap<String, HashMap<String, String>>,
+}
+
+impl Drafter {
+    pub(crate) async fn new(handle: &xlarge_platform::db::Handle) -> Result<Self> {
+        let mut response = handle
+            .conn()
+            .query("SELECT record::id(id) AS id, code, kind, archived FROM account")
+            .await
+            .map_err(AppError::from)?;
+        let rows: Vec<Chart> = response.take(0).map_err(AppError::from)?;
+        Ok(Self {
+            chart: rows
+                .into_iter()
+                .map(|account| (account.code.clone(), account))
+                .collect(),
+            maps: HashMap::new(),
+        })
+    }
+
+    fn sides(&self) -> Vec<crate::analytic::LedgerSide> {
+        self.chart
+            .values()
+            .map(|account| crate::analytic::LedgerSide {
+                id: account.id.clone(),
+                code: account.code.clone(),
+                kind: account.kind.clone(),
+            })
+            .collect()
+    }
+
+    /// The lines a document posts by its profile, or why it is not posted.
+    /// An amount below nought is a correction: the same amount, above
+    /// nought, on the other side, so the VAT and the withholding keep their
+    /// own sides and the entry still balances.
+    pub(crate) async fn draft(
+        &mut self,
+        handle: &xlarge_platform::db::Handle,
+        document: &ToPost,
+        profile: &Profile,
+    ) -> Result<std::result::Result<Vec<DraftLine>, Refused>> {
+        // A fiscal position replaces the profile's accounts for this partner
+        // (spec 178). The profile stays what the document is; only the code changes.
+        if !self.maps.contains_key(&document.partner) {
+            let found = xlarge_module_invoice::published::account_maps(handle, &document.partner)
+                .await?
+                .into_iter()
+                .collect::<HashMap<_, _>>();
+            self.maps.insert(document.partner.clone(), found);
+        }
+        let account_maps = &self.maps[&document.partner];
+        let refused = |code: &str, account: String| Refused {
+            document: document.document.clone(),
+            reference: document.reference.clone(),
+            code: code.into(),
+            account,
+        };
+        let mut lines = Vec::new();
+        for line in &profile.lines {
+            let amount = match line.amount.as_str() {
+                "net" => document.net,
+                "vat" => document.vat,
+                "other" => document.other,
+                "remainder" => document.net - document.other,
+                "gain" => (document.net - document.other).max(Decimal::ZERO),
+                "loss" => loss(document),
+                "owed" => document.gross - document.withheld,
+                "withheld" => document.withheld,
+                // A provider's fee is not an amount of this document (spec 185).
+                "fee" => Decimal::ZERO,
+                _ => document.gross,
+            };
+            if amount.is_zero() {
+                continue;
+            }
+            // The withheld line ships with no account. A nought amount was
+            // skipped above, so a document that withholds nothing still posts.
+            if line.account.is_empty() && line.amount == "withheld" {
+                return Ok(Err(refused(
+                    "accounting.withholding_account_missing",
+                    String::new(),
+                )));
+            }
+            // `*` is the document's own account: an expense's category's,
+            // or the bank it was paid from (spec 113).
+            let code = match line.account.as_str() {
+                OWN_ACCOUNT => document.account.clone().unwrap_or_default(),
+                OWN_CONTRA => document.contra.clone().unwrap_or_default(),
+                _ => line.account.clone(),
+            };
+            let code = account_maps.get(&code).cloned().unwrap_or(code);
+            match self.chart.get(&code) {
+                Some(account) if !account.archived => {
+                    let on_debit = (line.side == "debit") != amount.is_sign_negative();
+                    let amount = amount.abs();
+                    lines.push(DraftLine {
+                        account: account.id.clone(),
+                        partner: line.partner.then(|| document.partner.clone()),
+                        debit: if on_debit { amount } else { Decimal::ZERO },
+                        credit: if on_debit { Decimal::ZERO } else { amount },
+                        note: None,
+                        analytic: Vec::new(),
+                    });
+                }
+                found => {
+                    let code_of = if found.is_some() {
+                        "accounting.account_archived"
+                    } else {
+                        "accounting.profile_account_missing"
+                    };
+                    return Ok(Err(refused(code_of, code.clone())));
+                }
+            }
+        }
+        Ok(Ok(lines))
+    }
+
+    /// Whether the entry that stands still says what the document comes to:
+    /// its amount, signed. A document below nought is right when the entry's
+    /// debits are what its correction debits; and no account the entry and
+    /// the document both name has moved to the other side, so a gain that
+    /// became a loss of the same amount is posted again. A document whose
+    /// lines cannot be drafted now is held to its amount alone.
+    pub(crate) async fn still_says(
+        &mut self,
+        handle: &xlarge_platform::db::Handle,
+        posted: &super::Posted,
+        document: &ToPost,
+        profiles: &HashMap<String, Profile>,
+    ) -> Result<bool> {
+        let drafted = match profiles.get(&document.profile) {
+            Some(profile) => self.draft(handle, document, profile).await?.ok(),
+            None => None,
+        };
+        Ok(posted.says(document, drafted.as_deref()))
+    }
 }

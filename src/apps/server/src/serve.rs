@@ -394,26 +394,33 @@ pub(crate) async fn serve(
     company: Option<CompanyDoor>,
 ) -> Result<()> {
     let registry = modules::registry()?;
-    if let Some(demo) = &demo {
-        demo.start_pool(&db, &store).await?;
-    }
-    start_the_jobs(
+    // Asked to stop, the server finishes what it is doing within the bound
+    // and exits with 0 (#32).
+    let (stop, stopping) = stopping();
+    listen_for_signals(stop);
+    let bound = shutdown_bound();
+    let pool = match &demo {
+        Some(demo) => Some(demo.start_pool(&db, &store, stopping.clone()).await?),
+        None => None,
+    };
+    let jobs = start_the_jobs(
         db.clone(),
         store.clone(),
         served.clone(),
         registry.clone(),
         demo.clone(),
+        stopping.clone(),
     )
     .await?;
     start_idle_workspaces(db.clone());
     // The vectors behind `.similar` (spec 148, part E), made again in the
     // background when the model changes or a record is new.
-    start_meaning(db.clone(), served.clone());
+    let meaning = start_meaning(db.clone(), served.clone(), stopping.clone());
     // The owners' own takeouts (spec 082), made one at a time on a loop of
     // their own, where the server offers them.
-    if takeout::offered() {
-        takeout::start(db.clone(), store.clone());
-    }
+    let takeouts =
+        takeout::offered().then(|| takeout::start(db.clone(), store.clone(), stopping.clone()));
+    let mut company_door = None;
     if let Some((company_port, key_digest_file, console, commit)) = company {
         let door = xlarge_door::company::router_with(
             xlarge_door::company::Company {
@@ -433,13 +440,14 @@ pub(crate) async fn serve(
                 AppError::internal("server.cannot_bind")
             })?;
         tracing::info!(port = company_port, "the company door is listening");
-        // The console is told apart by the connection's own address.
-        let door = door.into_make_service_with_connect_info::<std::net::SocketAddr>();
-        tokio::spawn(async move {
-            if let Err(err) = axum::serve(listener, door).await {
+        // The console is told apart by the connection's own address, which
+        // `serve_until_stopped` puts on every request.
+        let stopping = stopping.clone();
+        company_door = Some(tokio::spawn(async move {
+            if let Err(err) = serve_until_stopped(listener, door, stopping, bound).await {
                 tracing::error!(error = %err, "the company door stopped");
             }
-        });
+        }));
     }
     tracing::info!(actions = registry.len(), served = ?served, "registry ready");
     if let Some(folder) = &web {
@@ -475,11 +483,208 @@ pub(crate) async fn serve(
     tracing::info!(port, "listening");
     // With the connection's own address on every request, which is who the
     // door counts when no proxy says otherwise (`http::client_of`).
-    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    axum::serve(listener, app).await.map_err(|err| {
-        tracing::error!(error = %err, "server stopped");
-        xlarge_platform::error::AppError::internal("server.stopped")
-    })
+    let finished = async {
+        serve_until_stopped(listener, app, stopping.clone(), bound)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "server stopped");
+                xlarge_platform::error::AppError::internal("server.stopped")
+            })?;
+        // The company door and the work that runs by itself were asked at the
+        // same moment; each stops at its own safe point.
+        if let Some(door) = company_door {
+            let _ = door.await;
+        }
+        let _ = jobs.await;
+        let _ = meaning.await;
+        if let Some(takeouts) = takeouts {
+            let _ = takeouts.await;
+        }
+        if let Some(pool) = pool {
+            let _ = pool.await;
+        }
+        tracing::info!("stopped");
+        Ok(())
+    };
+    tokio::select! {
+        finished = finished => finished,
+        () = past_the_bound(stopping.clone(), bound) => {
+            tracing::warn!(
+                seconds = bound.as_secs(),
+                "stopping: work still running at the bound was left unfinished"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// How long a stopping server gives what it is already doing, when
+/// `XLARGE_SHUTDOWN_SECONDS` does not say (#32).
+const SHUTDOWN_SECONDS: u64 = 20;
+
+/// How long a stopping server gives the requests it is answering and the work
+/// it is running before it exits anyway: `XLARGE_SHUTDOWN_SECONDS`, twenty
+/// when unset or not a number of seconds (#32).
+pub(crate) fn shutdown_bound() -> Duration {
+    shutdown_bound_of(std::env::var("XLARGE_SHUTDOWN_SECONDS").ok().as_deref())
+}
+
+fn shutdown_bound_of(given: Option<&str>) -> Duration {
+    let seconds = given
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .unwrap_or(SHUTDOWN_SECONDS);
+    Duration::from_secs(seconds)
+}
+
+/// Whether this server has been asked to stop (#32). Every part that must
+/// stop cleanly holds one: both doors, their event streams and the work that
+/// runs by itself.
+#[derive(Clone)]
+pub(crate) struct Stopping(tokio::sync::watch::Receiver<bool>);
+
+/// The switch that asks a server to stop, and what every part of it watches.
+pub(crate) fn stopping() -> (tokio::sync::watch::Sender<bool>, Stopping) {
+    let (stop, stopping) = tokio::sync::watch::channel(false);
+    (stop, Stopping(stopping))
+}
+
+impl Stopping {
+    pub(crate) fn asked(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    /// Done once the server is asked to stop. A switch that is gone asks
+    /// nothing, so this then waits for ever.
+    pub(crate) async fn wait(mut self) {
+        if self.0.wait_for(|asked| *asked).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// What the operator says (#32): the first SIGTERM or Ctrl-C asks the server
+/// to stop, and a second one ends the process at once, finished or not.
+fn listen_for_signals(stop: tokio::sync::watch::Sender<bool>) {
+    let (heard, signals) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        let mut terminate = match tokio::signal::unix::signal(
+            tokio::signal::unix::SignalKind::terminate(),
+        ) {
+            Ok(terminate) => Some(terminate),
+            Err(err) => {
+                tracing::error!(error = %err, "SIGTERM cannot be listened for; only Ctrl-C stops the server cleanly");
+                None
+            }
+        };
+        loop {
+            #[cfg(unix)]
+            let terminated = async {
+                let heard = match terminate.as_mut() {
+                    Some(terminate) => terminate.recv().await.is_some(),
+                    None => false,
+                };
+                if !heard {
+                    std::future::pending::<()>().await;
+                }
+            };
+            #[cfg(not(unix))]
+            let terminated = std::future::pending::<()>();
+            let interrupted = async {
+                if tokio::signal::ctrl_c().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                () = interrupted => {}
+                () = terminated => {}
+            }
+            if heard.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    tokio::spawn(on_signals(signals, stop, || std::process::exit(130)));
+}
+
+/// The signals as they are heard (#32): the first asks the server to stop,
+/// and the second calls `exit_now`, which in the server ends the process.
+pub(crate) async fn on_signals(
+    mut heard: tokio::sync::mpsc::UnboundedReceiver<()>,
+    stop: tokio::sync::watch::Sender<bool>,
+    exit_now: impl FnOnce(),
+) {
+    if heard.recv().await.is_none() {
+        return;
+    }
+    tracing::info!(
+        "stopping: no new connection is taken, and what is in flight is given time to finish; a second signal stops at once"
+    );
+    stop.send_replace(true);
+    if heard.recv().await.is_none() {
+        return;
+    }
+    tracing::warn!("asked again: stopping at once");
+    exit_now();
+}
+
+/// Done `bound` after the server is asked to stop.
+async fn past_the_bound(stopping: Stopping, bound: Duration) {
+    stopping.wait().await;
+    tokio::time::sleep(bound).await;
+}
+
+/// Serve until asked to stop (#32). Then no new connection is taken, an open
+/// event stream is ended so its client connects again, and the requests in
+/// flight are given until the bound. Asked to stop, it answers `Ok` either
+/// way: what was still running at the bound is said in a line and let go.
+pub(crate) async fn serve_until_stopped(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    stopping: Stopping,
+    bound: Duration,
+) -> std::io::Result<()> {
+    let app = app
+        .layer(axum::middleware::from_fn_with_state(
+            stopping.clone(),
+            streams_end_when_stopping,
+        ))
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let serving = axum::serve(listener, app).with_graceful_shutdown(stopping.clone().wait());
+    tokio::select! {
+        served = std::future::IntoFuture::into_future(serving) => served,
+        () = past_the_bound(stopping, bound) => {
+            tracing::warn!(
+                seconds = bound.as_secs(),
+                "stopping: requests still in flight at the bound were cut off"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// An event stream lasts as long as its client stays, so a stopping server
+/// would wait out the whole bound for every open bell. It is ended instead,
+/// the way a dropped connection ends it, and the browser's `EventSource`
+/// connects again by itself to whichever server answers next (#32).
+async fn streams_end_when_stopping(
+    axum::extract::State(stopping): axum::extract::State<Stopping>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use futures::StreamExt;
+    let response = next.run(request).await;
+    let streaming = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("text/event-stream"));
+    if !streaming {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let body = body.into_data_stream().take_until(stopping.wait());
+    axum::response::Response::from_parts(parts, axum::body::Body::from_stream(body))
 }
 
 #[cfg(test)]
@@ -676,5 +881,243 @@ mod tests {
         )
         .expect_err("a zero ceiling");
         assert_eq!(zero.code, "server.company_model_needs_a_positive_limit");
+    }
+
+    /// What a test server answers (#32): a request that takes a while, one
+    /// that never finishes, and an event stream that never ends by itself.
+    fn a_server_to_stop(hold: Duration) -> axum::Router {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        axum::Router::new()
+            .route(
+                "/slow",
+                axum::routing::get(move || async move {
+                    tokio::time::sleep(hold).await;
+                    "finished"
+                }),
+            )
+            .route(
+                "/stuck",
+                axum::routing::get(std::future::pending::<&'static str>),
+            )
+            .route(
+                "/events",
+                axum::routing::get(|| async {
+                    Sse::new(futures::stream::pending::<
+                        std::result::Result<Event, std::convert::Infallible>,
+                    >())
+                    .keep_alive(KeepAlive::default())
+                }),
+            )
+    }
+
+    async fn started(
+        hold: Duration,
+        bound: Duration,
+    ) -> (
+        std::net::SocketAddr,
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<std::io::Result<()>>,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let address = listener.local_addr().expect("its address");
+        let (stop, stopping) = stopping();
+        let server = tokio::spawn(serve_until_stopped(
+            listener,
+            a_server_to_stop(hold),
+            stopping,
+            bound,
+        ));
+        (address, stop, server)
+    }
+
+    /// One request on a connection of its own, read to its end.
+    async fn ask(address: std::net::SocketAddr, path: &str) -> std::io::Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut connection = tokio::net::TcpStream::connect(address).await?;
+        connection
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await?;
+        let mut answer = String::new();
+        connection.read_to_string(&mut answer).await?;
+        Ok(answer)
+    }
+
+    /// A wall-clock budget, stretched by `XLARGE_DEADLINE_FACTOR` on a slow
+    /// machine as the platform's tests are.
+    fn deadline(ms: u64) -> Duration {
+        let factor = std::env::var("XLARGE_DEADLINE_FACTOR")
+            .ok()
+            .and_then(|factor| factor.parse::<u64>().ok())
+            .filter(|factor| *factor > 0)
+            .unwrap_or(1);
+        Duration::from_millis(ms * factor)
+    }
+
+    /// A request already being answered when the signal comes is answered
+    /// in full, and the server then stops by itself (#32).
+    #[tokio::test]
+    async fn a_slow_request_started_before_the_signal_is_answered() {
+        let (address, stop, server) = started(Duration::from_millis(600), deadline(20_000)).await;
+        let asked = tokio::spawn(ask(address, "/slow"));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        stop.send(true).expect("the server listens");
+
+        let answer = asked.await.expect("the client").expect("an answer");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.ends_with("finished"), "{answer}");
+        tokio::time::timeout(deadline(5_000), server)
+            .await
+            .expect("the server stops once the request is answered")
+            .expect("the server task")
+            .expect("a clean stop");
+    }
+
+    /// Once the signal has come, a new connection is refused, even while an
+    /// older request is still being answered (#32).
+    #[tokio::test]
+    async fn a_request_after_the_signal_is_refused() {
+        let (address, stop, server) = started(Duration::from_millis(1_500), deadline(20_000)).await;
+        let asked = tokio::spawn(ask(address, "/slow"));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        stop.send(true).expect("the server listens");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let late = ask(address, "/slow").await;
+        assert!(
+            late.is_err(),
+            "a request after the signal was let in: {late:?}"
+        );
+
+        let early = asked.await.expect("the client").expect("an answer");
+        assert!(early.ends_with("finished"), "{early}");
+        tokio::time::timeout(deadline(5_000), server)
+            .await
+            .expect("the server stops")
+            .expect("the server task")
+            .expect("a clean stop");
+    }
+
+    /// A request that never finishes holds the server no longer than the
+    /// bound, and the stop is still a clean one (#32).
+    #[tokio::test]
+    async fn the_server_stops_within_the_bound() {
+        let bound = Duration::from_millis(400);
+        let (address, stop, server) = started(Duration::ZERO, bound).await;
+        let _stuck = tokio::spawn(ask(address, "/stuck"));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let asked_at = std::time::Instant::now();
+        stop.send(true).expect("the server listens");
+
+        tokio::time::timeout(deadline(3_000), server)
+            .await
+            .expect("the server stops by the bound")
+            .expect("the server task")
+            .expect("a clean stop");
+        assert!(
+            asked_at.elapsed() >= bound,
+            "the request was not given its bound"
+        );
+    }
+
+    /// The first signal asks the server to stop; a second one does not wait
+    /// for it (#32).
+    #[tokio::test]
+    async fn a_second_signal_exits_at_once() {
+        let (heard, signals) = tokio::sync::mpsc::unbounded_channel();
+        let (stop, stopping) = stopping();
+        let exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = {
+            let exited = exited.clone();
+            tokio::spawn(on_signals(signals, stop, move || {
+                exited.store(true, std::sync::atomic::Ordering::SeqCst)
+            }))
+        };
+
+        heard.send(()).expect("the watcher listens");
+        let waited = std::time::Instant::now();
+        while !stopping.asked() {
+            assert!(
+                waited.elapsed() < deadline(2_000),
+                "the first signal did not ask the server to stop"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            !exited.load(std::sync::atomic::Ordering::SeqCst),
+            "the first signal must not exit at once"
+        );
+
+        heard.send(()).expect("the watcher listens");
+        tokio::time::timeout(deadline(2_000), watcher)
+            .await
+            .expect("the second signal is acted on at once")
+            .expect("the watcher");
+        assert!(exited.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// An open event stream is ended when the server stops, well before the
+    /// bound, so the client's own reconnect takes over (#32).
+    #[tokio::test]
+    async fn an_open_event_stream_ends_when_the_server_stops() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (address, stop, server) = started(Duration::ZERO, Duration::from_secs(60)).await;
+        let mut connection = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("a connection");
+        connection
+            .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("asked");
+        let mut head = [0u8; 512];
+        let read = connection.read(&mut head).await.expect("the stream opens");
+        let head = String::from_utf8_lossy(&head[..read]).to_string();
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(head.contains("text/event-stream"), "{head}");
+
+        stop.send(true).expect("the server listens");
+        let mut rest = Vec::new();
+        tokio::time::timeout(deadline(3_000), connection.read_to_end(&mut rest))
+            .await
+            .expect("the stream ends when the server stops")
+            .expect("a clean end");
+        tokio::time::timeout(deadline(3_000), server)
+            .await
+            .expect("the server stops once the stream is closed")
+            .expect("the server task")
+            .expect("a clean stop");
+    }
+
+    /// The work that runs by itself starts no new pass once the server is
+    /// stopping (#32): the beat answers at once that there is none.
+    #[tokio::test]
+    async fn the_work_loop_starts_no_new_pass_once_the_server_is_stopping() {
+        let (stop, stopping) = stopping();
+        let mut beat = tokio::time::interval(Duration::from_secs(3_600));
+        assert!(
+            crate::background::next_beat(&mut beat, &stopping).await,
+            "the first beat runs a pass"
+        );
+        stop.send(true).expect("the loop listens");
+        let next = tokio::time::timeout(
+            deadline(2_000),
+            crate::background::next_beat(&mut beat, &stopping),
+        )
+        .await
+        .expect("a stopping server does not wait for the next beat");
+        assert!(!next, "no pass is started once the server is stopping");
+    }
+
+    /// The bound is twenty seconds unless the operator says otherwise (#32).
+    #[test]
+    fn the_shutdown_bound_is_twenty_seconds_unless_set() {
+        assert_eq!(shutdown_bound_of(None), Duration::from_secs(20));
+        assert_eq!(shutdown_bound_of(Some(" 45 ")), Duration::from_secs(45));
+        assert_eq!(shutdown_bound_of(Some("0")), Duration::ZERO);
+        assert_eq!(shutdown_bound_of(Some("soon")), Duration::from_secs(20));
     }
 }

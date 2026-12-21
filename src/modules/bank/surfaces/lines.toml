@@ -52,7 +52,7 @@ submit = "bank.add_line"
 submit_label = "bank.action.add_line"
 # Offered for a file: a statement the bank gives loads through this form,
 # each row through its action (src/platform/src/import.rs); the same file
-# twice is refused by its digest, and nothing loads where uploads are off.
+# twice in one company is refused by its digest, and nothing loads where uploads are off.
 import = true
 after = "screen:bank.lines"
 

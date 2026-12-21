@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rust_decimal::Decimal;
 use xlarge_module_invoice::published::ToPost;
 use xlarge_platform::company::{self, READ_AND};
@@ -5,6 +7,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::Posted;
+use crate::ledger::DraftLine;
 
 /// What the document's `other` part has beyond its net: what a supplier return
 /// lost by the rate. Nought for every document whose part is inside its net.
@@ -16,9 +19,55 @@ impl Posted {
     /// Whether the entry still says what the document comes to. A loss is a
     /// debit of its own beside the gross. An entry written before the profile
     /// had a line for it stands as it was written, so it is right without.
-    pub(crate) fn says(&self, document: &ToPost) -> bool {
-        self.gross == document.gross || self.gross == document.gross + loss(document)
+    /// A document at or below nought posts a correction: it is right when the
+    /// entry's debits are what the `drafted` correction debits. With the lines
+    /// drafted, every account the entry and the document both name has to
+    /// sit on the same side: the same amount the other way round is wrong.
+    pub(crate) fn says(&self, document: &ToPost, drafted: Option<&[DraftLine]>) -> bool {
+        let amount = if document.gross <= Decimal::ZERO {
+            drafted.is_some_and(|lines| {
+                self.gross == lines.iter().map(|line| line.debit).sum::<Decimal>()
+            })
+        } else {
+            self.gross == document.gross || self.gross == document.gross + loss(document)
+        };
+        amount && drafted.is_none_or(|lines| self.same_sides(lines))
     }
+
+    fn same_sides(&self, lines: &[DraftLine]) -> bool {
+        let mut stands: HashMap<&str, Decimal> = HashMap::new();
+        for line in &self.lines {
+            *stands.entry(line.account.as_str()).or_default() += line.debit - line.credit;
+        }
+        let mut wanted: HashMap<&str, Decimal> = HashMap::new();
+        for line in lines {
+            *wanted.entry(line.account.as_str()).or_default() += line.debit - line.credit;
+        }
+        wanted.iter().all(|(account, amount)| {
+            stands.get(account).is_none_or(|stood| {
+                stood.is_zero()
+                    || amount.is_zero()
+                    || stood.is_sign_negative() == amount.is_sign_negative()
+            })
+        })
+    }
+}
+
+/// Whether a document is to be posted: it still stands and some part of it is
+/// not nought. A customer return whose withholding cancels a share below
+/// nought has a gross of nought and still moves 120, its VAT and the
+/// withholding, so the gross alone does not decide.
+pub(crate) fn wanted(document: &ToPost) -> bool {
+    document.live
+        && [
+            document.gross,
+            document.net,
+            document.vat,
+            document.other,
+            document.withheld,
+        ]
+        .iter()
+        .any(|part| !part.is_zero())
 }
 
 /// The entry that stands for a document now: posted from it and not reversed.
@@ -28,7 +77,10 @@ pub(crate) async fn standing(handle: &Handle, document: &str) -> Result<Option<P
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, math::sum(lines.debit) AS gross FROM journal_entry
+            "SELECT record::id(id) AS id, math::sum(lines.debit) AS gross,
+                    array::map(lines, |$line| {{ account: record::id($line.account),
+                        debit: $line.debit, credit: $line.credit }}) AS lines
+             FROM journal_entry
              WHERE document = $document AND source = 'posting'
                AND (ledger ?? 'VUK') = 'VUK'{READ_AND}
                AND {{ LET $entry = $this.id;

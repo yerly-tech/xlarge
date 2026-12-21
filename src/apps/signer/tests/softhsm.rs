@@ -32,6 +32,8 @@ struct Cleanup {
 }
 
 impl Drop for Cleanup {
+    // unsafe_code: clears SOFTHSM2_CONF after the test; env::remove_var is unsafe in Rust 2024.
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: the test that set SOFTHSM2_CONF is the only reader in this
         // process, and this drop is that test ending.
@@ -290,6 +292,8 @@ fn local_headers(port: u16, origin: &str) -> Vec<(&'static str, String)> {
 }
 
 #[tokio::test]
+// unsafe_code: SoftHSM reads SOFTHSM2_CONF; env::set_var is unsafe in Rust 2024.
+#[allow(unsafe_code)]
 async fn the_local_signer_against_softhsm() {
     let Ok(module) = std::env::var("SOFTHSM2_MODULE") else {
         eprintln!("SOFTHSM2_MODULE is unset; the SoftHSM signer test is ignored");

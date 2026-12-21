@@ -10329,6 +10329,7 @@ dependencies = [
  "icu_decimal",
  "icu_experimental",
  "icu_locale",
+ "icu_plurals",
  "icu_provider",
  "jsonwebtoken 12.0.0",
  "kamadak-exif",

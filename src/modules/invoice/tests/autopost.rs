@@ -12,6 +12,8 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
+mod issue_day;
+
 struct World {
     db: Db,
     handle: Handle,
@@ -24,15 +26,19 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in(None, "2026-09-30T09:00:00Z").await
+}
+
+async fn ready_in(timezone: Option<String>, now: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
-        .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
+        .with_clock(Clock::fixed(now).expect("an instant"));
     tenant::create(
         &db,
         tenant::NewTenant {
             key: "acme".into(),
             name: "Acme".into(),
-            timezone: None,
+            timezone,
             base_currency: None,
             state: None,
         },
@@ -83,12 +89,19 @@ async fn ready() -> Result<World> {
 }
 
 async fn open_draft(world: &World) -> Result<xlarge_module_invoice::model::Invoice> {
+    draft(world, None).await
+}
+
+async fn draft(
+    world: &World,
+    payment_days: Option<i64>,
+) -> Result<xlarge_module_invoice::model::Invoice> {
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
             partner: world.customer.clone(),
             currency: None,
-            payment_days: None,
+            payment_days,
             note: None,
         },
     )

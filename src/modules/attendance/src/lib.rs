@@ -68,10 +68,13 @@ pub const DE: &str = include_str!("../i18n/de.toml");
 
 /// How to do things in this module (spec 036): one article per file and
 /// language in `help/`, read by YerlyBot's bubble.
-pub const HELP: [&str; 3] = [
+pub const HELP: [&str; 6] = [
     include_str!("../help/about.en.md"),
     include_str!("../help/about.tr.md"),
     include_str!("../help/about.de.md"),
+    include_str!("../help/workplace.en.md"),
+    include_str!("../help/workplace.tr.md"),
+    include_str!("../help/workplace.de.md"),
 ];
 
 pub fn dictionary(language: &str) -> &'static str {

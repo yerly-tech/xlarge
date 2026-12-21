@@ -11,6 +11,7 @@ mod budget;
 mod chart;
 mod company;
 mod deferral;
+mod fx_receivables;
 mod journals;
 mod ledgers;
 mod posting;

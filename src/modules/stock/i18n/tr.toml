@@ -30,6 +30,7 @@
 "stock.product_has_stock" = "Bu ürün rafta bulundu; hizmete çevrilemez."
 "stock.lot_of_another_product" = "O parti başka bir ürüne ait."
 "stock.lot_expired" = "{lot} partisinin tarihi {expiredOn} günü geçti, verilemez. Hurdaya ayrılabilir."
+"stock.batch_past_removal" = "{lot} partisi {removalOn} tarihinden beri toplama listesinde yer almıyor. Parti hâlâ rafta ve hurdaya ayrılabilir."
 "stock.move_without_a_day" = "Bu harekette gün yok, partinin tarihinin geçip geçmediğine karar verilemez."
 "stock.counting_place_moves_only_by_approval" = "{place} sayım yeridir; stok oraya ancak onaylanmış bir sayım farkıyla girer ya da oradan çıkar. Bunun yerine sayım farkı talebi açın."
 "stock.place_issues_to_work" = "Müşteri yeri ve üretim hattı, stoğun işe verildiği yerlerdir; tarihi geçmiş bir parti ikisine de gidemez. Bu yerler için kapatılamaz."

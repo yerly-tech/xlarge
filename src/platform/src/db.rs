@@ -26,13 +26,13 @@ mod sign_in;
 mod tests;
 
 pub(crate) use guarded::first_real_error;
-use guarded::refuse_own_transaction;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
 pub(crate) use guarded::{
     RETRY_FOR, SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for,
     define_again_on_conflict, pause_before,
 };
+use guarded::{refuse_early_return, refuse_own_transaction};
 use sign_in::{SigningIn, http_twin, open};
 
 /// A tenant's identity. Also the suffix of its database name.
@@ -181,6 +181,8 @@ pub(crate) fn quiet_databases(
 /// that build returns 0. The bytes that matter there are the ones never
 /// allocated (spec 154). None of these calls report a byte count except
 /// macOS, so the others return 0 after asking.
+// unsafe_code: returning free pages to the system is a C call into the allocator.
+#[allow(unsafe_code)]
 fn release_unused_pages() -> usize {
     // The host build, unless `just check-linux` is typechecking the glibc path
     // in its place. That path is `target_env = "gnu"`, which neither the development machine
@@ -240,6 +242,8 @@ fn release_unused_pages() -> usize {
 /// leak from pages the allocator kept after free (spec 154). A rehearsal
 /// reads the pair at after-idle next to RSS (spec 151).
 #[must_use]
+// unsafe_code: the allocator and Windows memory counters are C calls; std has neither.
+#[allow(unsafe_code)]
 pub fn allocator_held() -> (usize, usize) {
     #[cfg(target_os = "macos")]
     {
@@ -559,13 +563,22 @@ pub(crate) async fn define_again_on_conflict_for(
     wait: Duration,
 ) -> Result<()> {
     again_on_conflict_for(wait, || async move {
-        conn.query(text.to_string())
-            .await
-            .and_then(|response| response.check())
-            .map(|_| ())
-            .map_err(AppError::from)
+        // The cause is what decides whether to try again.
+        every_statement_ran(conn.query(text.to_string()).await.map_err(AppError::from)?)
     })
     .await
+}
+
+/// What `check` says, with the cause: in a transaction that failed, every
+/// other statement answers with an error too, "was not executed", and `check`
+/// takes the first.
+pub(crate) fn every_statement_ran(mut response: surrealdb::IndexedResults) -> Result<()> {
+    let errors = response.take_errors();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(first_real_error(errors))
+    }
 }
 
 impl Guarded<'_> {
@@ -574,6 +587,7 @@ impl Guarded<'_> {
         // string is data rather than a statement.
         let code = crate::surql::code_only(&self.body);
         refuse_own_transaction(&code)?;
+        refuse_early_return(&code)?;
 
         let body = self.body.trim().trim_end_matches(';');
         let statement = format!("BEGIN;\n{body};\nCOMMIT;");

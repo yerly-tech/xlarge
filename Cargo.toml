@@ -70,6 +70,10 @@ repository = "https://github.com/yerly-tech/xlarge"
 # `just check-linux` sets this on xlarge-platform. Named so the check is not
 # an unexpected cfg.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(xlarge_check_linux_gnu)"] }
+# No unsafe code unless an item says why. Each deliberate use carries
+# `#[allow(unsafe_code)]` on the smallest item that needs it, with a
+# `// unsafe_code: <why>` line beside it (CONTRIBUTING.md, "Unsafe code").
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 # Every unsafe block says why it is sound. One nightly attribute already
@@ -173,11 +177,13 @@ chrono-tz = "0.10"
 # before a 2.5. The currency display is icu_experimental, the only ICU4X crate
 # that carries CLDR's currency patterns and symbols: a 0.x crate that may
 # break in any release, so it is pinned exactly and only cldr.rs names it
-# (measured on icu_decimal 2.4.0, icu_datetime 2.4.0, icu_experimental 0.7.0).
+# (measured on icu_decimal 2.4.0, icu_datetime 2.4.0, icu_experimental 0.7.0,
+# icu_plurals 2.4.0).
 icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_provider = { version = "2.4.0", default-features = false }
 icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_plurals = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_experimental = { version = "=0.7.0", default-features = false, features = ["compiled_data"] }
 # A takeout is one file, and one file has to be able to hold bytes as well as
 # rows. Base64 is how they travel inside it.
