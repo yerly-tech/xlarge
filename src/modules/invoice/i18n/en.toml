@@ -137,6 +137,8 @@
 "invoice.export_is_abroad" = "An export invoice is for a customer abroad, and a customer abroad gets an export invoice."
 "invoice.needs_a_rate" = "An invoice in another currency needs the Central Bank's buying rate of today. Type it in to issue."
 "invoice.not_numbered" = "An issued invoice has its number, its kind and its day."
+"invoice.number_shape" = "A number brought from another program has at most 40 characters: capital letters A to Z, digits, dots, dashes and slashes. It starts with a letter or a digit."
+"invoice.number_taken" = "Another invoice of this company already has this number."
 "invoice.frozen" = "An issued invoice changes no more. Cancel it and write a new one if it is wrong."
 "invoice.cannot_move" = "An invoice goes from draft to issued, then may be cancelled, in that order."
 "invoice.kept" = "Only a draft is thrown away. An issued invoice is cancelled and keeps its number."

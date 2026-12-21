@@ -137,6 +137,8 @@
 "invoice.export_is_abroad" = "Eine Exportrechnung geht an einen Kunden im Ausland, und ein Kunde im Ausland bekommt eine Exportrechnung."
 "invoice.needs_a_rate" = "Eine Rechnung in Fremdwährung braucht den heutigen Ankaufskurs der Zentralbank. Tragen Sie ihn ein, um auszustellen."
 "invoice.not_numbered" = "Eine ausgestellte Rechnung hat ihre Nummer, ihre Art und ihren Tag."
+"invoice.number_shape" = "Eine Nummer aus einem anderen Programm hat höchstens 40 Zeichen: Großbuchstaben A bis Z, Ziffern, Punkte, Bindestriche und Schrägstriche. Sie beginnt mit einem Buchstaben oder einer Ziffer."
+"invoice.number_taken" = "Eine andere Rechnung dieser Firma trägt diese Nummer bereits."
 "invoice.frozen" = "Eine ausgestellte Rechnung ändert sich nicht mehr. Ist sie falsch, stornieren Sie sie und schreiben Sie eine neue."
 "invoice.cannot_move" = "Eine Rechnung geht vom Entwurf zur Ausstellung und kann dann storniert werden, in dieser Reihenfolge."
 "invoice.kept" = "Nur ein Entwurf wird verworfen. Eine ausgestellte Rechnung wird storniert und behält ihre Nummer."

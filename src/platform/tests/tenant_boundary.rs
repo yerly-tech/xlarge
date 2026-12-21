@@ -400,6 +400,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          bound `$invoice_draft`, shared with the return to a supplier (spec 025)",
     ),
     (
+        "modules/invoice/src/invoices/drafts.rs",
+        "filter",
+        "one of two fixed string literals this file wrote: whether the first \
+         company also asks about a stored NONE, or the company equality alone. \
+         No caller text reaches it; the company and number are bound parameters",
+    ),
+    (
         "modules/invoice/src/invoices/figures.rs",
         "KEEP_FIGURES",
         "a `const &str` of this file: each line's kept net, VAT and withholding, \

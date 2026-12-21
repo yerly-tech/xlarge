@@ -137,6 +137,8 @@
 "invoice.export_is_abroad" = "İhracat faturası yurt dışındaki müşteriye kesilir; yurt dışındaki müşteriye de ihracat faturası kesilir."
 "invoice.needs_a_rate" = "Döviz faturası bugünün TCMB döviz alış kuruyla kesilir. Kesmek için kuru yazın."
 "invoice.not_numbered" = "Kesilmiş faturanın numarası, türü ve tarihi olur."
+"invoice.number_shape" = "Başka bir programdan gelen numara en çok 40 karakterdir: A'dan Z'ye büyük harf (Türkçe harf olmadan), rakam, nokta, tire ve eğik çizgi. Harf ya da rakamla başlar."
+"invoice.number_taken" = "Bu şirketin başka bir faturası bu numarayı zaten taşıyor."
 "invoice.frozen" = "Kesilmiş fatura artık değişmez. Yanlışsa iptal edip yenisini yazın."
 "invoice.cannot_move" = "Fatura taslaktan kesilmişe gider, sonra iptal edilebilir; bu sırayla."
 "invoice.kept" = "Yalnız taslak silinir. Kesilmiş fatura iptal edilir ve numarasını korur."

@@ -740,5 +740,6 @@ first told the customer the wrong thing (invariant 859).
   different one is refused, so `v0.1.0` cannot go public while install and
   update verification is inert.
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
+- The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

@@ -228,12 +228,21 @@ pub(super) async fn draft_values(
     Ok((id, values))
 }
 
-/// An issued invoice brought from another program (spec 164).
-///
-/// The number is the one it arrived with. The series is not moved, no profile
-/// is chosen and `invoice.issued` is not written, so nothing here prints a
-/// second file over the one the other program already made.
-pub async fn bring(ctx: &Ctx, input: crate::published::BroughtInvoice) -> Result<String> {
+/// What a brought invoice is written with, once nothing refuses it.
+struct Checked {
+    /// None is a customer the same load would still write.
+    customer: Option<Customer>,
+    number: String,
+    written_on: String,
+    due_on: String,
+    currency: String,
+    places: u32,
+}
+
+/// Everything [`bring`] refuses an invoice for, asked before it writes. A
+/// load's dry run asks the same through [`crate::published::check_brought`],
+/// so it never accepts what the write then refuses. Writes no invoice.
+async fn checked(ctx: &Ctx, input: &crate::published::BroughtInvoice) -> Result<Checked> {
     if input.lines.is_empty() {
         return Err(AppError::new("invoice.empty").on_field("lines"));
     }
@@ -247,13 +256,139 @@ pub async fn bring(ctx: &Ctx, input: crate::published::BroughtInvoice) -> Result
         return Err(AppError::new("invoice.paid_in_the_future").on_field("paidOn"));
     }
     let handle = ctx.handle();
-    let customer = customer_named(handle, &input.partner).await?;
+    let customer = match input.partner.as_deref() {
+        Some(partner) => Some(customer_named(handle, partner).await?),
+        None => {
+            if let Some(kind) = input.partner_kind.as_deref() {
+                customer_kind(Some(kind))?;
+            }
+            None
+        }
+    };
     let base = base_of(ctx).await?;
     let currency = currency_named(handle, Some(&input.currency), &base).await?;
     if currency != base {
         return Err(AppError::new("invoice.needs_a_rate").on_field("rate"));
     }
     let places = places_of(handle, &currency).await?;
+    number_is_free(handle, &number).await?;
+    let gross = brought_gross(handle, customer.as_ref(), &input.lines, places).await?;
+    if !same_money(gross, input.total, places) {
+        return Err(AppError::new("invoice.lines_do_not_add_up").on_field("total"));
+    }
+    if input.paid > gross {
+        return Err(AppError::new("invoice.pays_more_than_open").on_field("amount"));
+    }
+    Ok(Checked {
+        customer,
+        number,
+        written_on,
+        due_on,
+        currency,
+        places,
+    })
+}
+
+/// Whether [`bring`] would write this invoice.
+pub async fn check_brought(ctx: &Ctx, input: &crate::published::BroughtInvoice) -> Result<()> {
+    checked(ctx, input).await.map(|_| ())
+}
+
+/// One number is one invoice of one company, cancelled ones included: what
+/// the `invoice_number` index holds, said by name before the write meets it.
+/// A row written before the company field stores no company and reads as the
+/// first one, so that company also asks about a stored `NONE`.
+async fn number_is_free(handle: &Handle, number: &str) -> Result<()> {
+    let company = company::write_company(handle, None)?;
+    let (open, allowed) = company::bound(handle);
+    let filter = if company == xlarge_platform::identity::DEFAULT_COMPANY {
+        "company IN [type::record('company', $company), NONE]"
+    } else {
+        "company = type::record('company', $company)"
+    };
+    let found: Vec<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice
+             WHERE {filter} AND number = $number{READ_AND}
+             LIMIT 1"
+        ))
+        .bind(("company", company))
+        .bind(("number", number.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", allowed))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::conflict("invoice.number_taken").on_field("number"))
+    }
+}
+
+/// What the lines would come to once written: the rate each would keep, then
+/// the one line arithmetic an invoice is read with ([`worked_lines`]).
+async fn brought_gross(
+    handle: &Handle,
+    customer: Option<&Customer>,
+    lines: &[crate::published::BroughtLine],
+    places: u32,
+) -> Result<Decimal> {
+    let buyer = customer.map(|found| (found.id.as_str(), found.country.as_str()));
+    let codes: Vec<&str> = lines.iter().map(|line| line.vat_code.as_str()).collect();
+    let rates = crate::fiscal::map_rates(handle, buyer, &codes).await?;
+    let mut rows = Vec::with_capacity(lines.len());
+    for (at, (line, vat)) in lines.iter().zip(rates).enumerate() {
+        rows.push(LineRow {
+            id: String::new(),
+            position: at as i64 + 1,
+            product: line.sku.clone(),
+            description: line.description.clone(),
+            qty: line.qty,
+            unit: None,
+            unit_price: line.unit_price,
+            discount: Decimal::ZERO,
+            vat_code: vat.code,
+            vat_rate: vat.rate,
+            exemption_code: None,
+            customs_code: None,
+            withholding_code: None,
+            withholding_fraction: None,
+            declaration_tag: None,
+            vat_formula: vat.formula,
+            line_kind: "product".into(),
+            signed_gross: None,
+            down_payment: None,
+            loyalty_discount: 0,
+        });
+    }
+    Ok(worked_lines(handle, &rows, places)
+        .await?
+        .into_iter()
+        .map(|(net, vat, _)| net + vat)
+        .sum())
+}
+
+/// An issued invoice brought from another program (spec 164).
+///
+/// The number is the one it arrived with. The series is not moved, no profile
+/// is chosen and `invoice.issued` is not written, so nothing here prints a
+/// second file over the one the other program already made.
+pub async fn bring(ctx: &Ctx, input: crate::published::BroughtInvoice) -> Result<String> {
+    let Checked {
+        customer,
+        number,
+        written_on,
+        due_on,
+        currency,
+        places,
+    } = checked(ctx, &input).await?;
+    let customer = customer
+        .ok_or_else(|| AppError::not_found("invoice.no_such_partner").on_field("partner"))?;
+    let handle = ctx.handle();
     let id = ids::new_id();
     let company = company::write_company(handle, None)?;
     handle
@@ -273,8 +408,9 @@ pub async fn bring(ctx: &Ctx, input: crate::published::BroughtInvoice) -> Result
         .bind("id", id.clone())
         .bind("company", company)
         .bind("partner", customer.id.clone())
+        // A brought invoice is in the workspace's own currency.
+        .bind("base", currency.clone())
         .bind("currency", currency)
-        .bind("base", base)
         .bind("places", places)
         .bind("written", written_on.clone())
         .bind("due", due_on)
@@ -391,20 +527,21 @@ async fn discard_draft(ctx: &Ctx, id: &str) {
     }
 }
 
+/// A number another program showed, in the shape the `number` field keeps for
+/// a brought invoice. A lower-case letter is refused, not rewritten: the
+/// printed invoice carries it.
 fn shown_number(number: &str) -> Result<String> {
     let number = number.trim();
+    let capital = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
     let ok = (1..=40).contains(&number.len())
+        && number.starts_with(capital)
         && number
             .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric())
-        && number
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '-'));
+            .all(|c| capital(c) || matches!(c, '.' | '/' | '-'));
     if ok {
         Ok(number.to_string())
     } else {
-        Err(AppError::new("invoice.not_numbered").on_field("number"))
+        Err(AppError::new("invoice.number_shape").on_field("number"))
     }
 }
 

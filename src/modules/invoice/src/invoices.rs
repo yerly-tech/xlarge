@@ -138,15 +138,18 @@ pub(crate) struct Customer {
     e_invoice: bool,
 }
 
-pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer> {
-    match xlarge_module_partners::published::kind_of(handle, id)
-        .await?
-        .as_deref()
-    {
-        Some("customer") | Some("both") => {}
-        Some(_) => return Err(AppError::new("invoice.not_a_customer").on_field("partner")),
-        None => return Err(AppError::not_found("invoice.no_such_partner").on_field("partner")),
+/// Whether this partner kind may be invoiced: `customer` or `both`.
+pub(crate) fn customer_kind(kind: Option<&str>) -> Result<()> {
+    match kind {
+        Some("customer") | Some("both") => Ok(()),
+        Some(_) => Err(AppError::new("invoice.not_a_customer").on_field("partner")),
+        None => Err(AppError::not_found("invoice.no_such_partner").on_field("partner")),
     }
+}
+
+pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer> {
+    let kind = xlarge_module_partners::published::kind_of(handle, id).await?;
+    customer_kind(kind.as_deref())?;
     let fiscal = xlarge_module_partners::published::fiscal_of(handle, id)
         .await?
         .ok_or_else(|| AppError::not_found("invoice.no_such_partner").on_field("partner"))?;

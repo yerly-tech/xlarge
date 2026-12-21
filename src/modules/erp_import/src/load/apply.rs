@@ -5,7 +5,6 @@ use xlarge_module_accounting::published::add_account;
 use xlarge_module_accounting::published::{Once, add_entry_once, posted_under};
 use xlarge_module_invoice::published::bring as bring_invoice;
 use xlarge_module_invoice::published::mark_e_invoice;
-use xlarge_module_invoice::published::{BroughtInvoice, BroughtLine};
 use xlarge_module_partners::published::Brought as BroughtPartner;
 use xlarge_module_partners::published::bring as bring_partner;
 use xlarge_module_products::published::Brought as BroughtProduct;
@@ -165,7 +164,10 @@ async fn apply_invoices(ctx: &Ctx, part: plan::Part) -> Result<Vec<Row>> {
                 out.push(settled(ctx, row).await?);
                 continue;
             };
-            match bring_invoice(ctx, brought_invoice(draft, partner)).await {
+            let mut invoice = draft.invoice;
+            invoice.partner = Some(partner);
+            invoice.partner_kind = None;
+            match bring_invoice(ctx, invoice).await {
                 Ok(id) => link(ctx, "invoice", &external_id, &id, &fingerprint).await?,
                 Err(err) => refuse_row(&mut row, err),
             }
@@ -181,29 +183,6 @@ fn invoice_draft(drafts: &[InvoiceDraft], external_id: &str) -> Result<InvoiceDr
         .find(|draft| draft.external_id == external_id)
         .cloned()
         .ok_or_else(|| AppError::internal("action.bad_output"))
-}
-
-fn brought_invoice(draft: InvoiceDraft, partner: String) -> BroughtInvoice {
-    BroughtInvoice {
-        partner,
-        number: draft.number,
-        currency: draft.currency,
-        written_on: draft.written_on,
-        due_on: draft.due_on,
-        total: draft.total,
-        paid: draft.paid,
-        lines: draft
-            .lines
-            .into_iter()
-            .map(|line| BroughtLine {
-                sku: line.sku,
-                description: line.description,
-                qty: line.qty,
-                unit_price: line.unit_price,
-                vat_code: line.vat_code,
-            })
-            .collect(),
-    }
 }
 
 async fn apply_pdfs(ctx: &Ctx, part: plan::Part) -> Result<Vec<Row>> {

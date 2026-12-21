@@ -78,28 +78,12 @@ pub struct AccountDraft {
     pub fingerprint: String,
 }
 
-/// A line of an invoice the commit may create.
-#[derive(Debug, Clone)]
-pub struct InvoiceLineDraft {
-    pub sku: Option<String>,
-    pub description: String,
-    pub qty: Decimal,
-    pub unit_price: Decimal,
-    pub vat_code: String,
-}
-
 /// An open customer invoice the commit may create.
 #[derive(Debug, Clone)]
 pub struct InvoiceDraft {
     pub external_id: String,
     pub partner: String,
-    pub number: String,
-    pub currency: String,
-    pub written_on: String,
-    pub due_on: String,
-    pub total: Decimal,
-    pub paid: Decimal,
-    pub lines: Vec<InvoiceLineDraft>,
+    pub invoice: xlarge_module_invoice::published::BroughtInvoice,
     pub fingerprint: String,
 }
 
@@ -152,6 +136,7 @@ pub struct Part {
     pub products: Vec<ProductDraft>,
     pub accounts: Vec<AccountDraft>,
     pub invoices: Vec<InvoiceDraft>,
+    pub invoice_numbers: BTreeSet<String>,
     pub pdfs: Vec<PdfDraft>,
     /// External id to SKU, for a product this file would create or leave.
     pub skus: BTreeMap<String, String>,
