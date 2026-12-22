@@ -8317,7 +8317,7 @@
     {
       "name": "mail.waiting",
       "module": "mail",
-      "summary": "List waiting letters oldest first. An approved letter waits for the next read that reaches it.",
+      "summary": "List waiting letters oldest first, with the reason for each refusal. An approved letter waits for the next read that reaches it.",
       "permission": "tenant.admin",
       "kind": "read",
       "confirm": false
