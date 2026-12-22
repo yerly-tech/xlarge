@@ -6,10 +6,12 @@
 //! Per invoice, F is what is owed in its currency: the gross less the
 //! withheld VAT, the cash-rounding plug and its debit notes. B is the lira
 //! those put on 120, each converted on its own. C is what its live payments,
-//! credit notes and customer returns settle, in its currency. A document that
+//! credit notes and customer returns settle, less what was refunded of the
+//! payments, in its currency. A document that
 //! moves C from C0 to C1 takes A = R½(B·C1/F) − S0 off 120, where S0 is what
 //! the other live settling documents of the invoice took. When C1 = F, A is
-//! B − S0, so 120 ends at exactly nought. A row an older build wrote has no
+//! B − S0, so 120 ends at exactly nought. A refund moves C down, and its A is
+//! below nought: what 120 gets back. A row an older build wrote has no
 //! stored amount; it counts at the formula it was posted with.
 //!
 //! The recording action reads this and writes its row in the transaction that
@@ -110,6 +112,12 @@ impl Standing {
         )
     }
 
+    /// What a refund of `back` (in the invoice's minor units) puts back on
+    /// 120: the same share, moved the other way.
+    pub(crate) fn gives_back(&self, back: i64) -> Result<i64> {
+        minus(0, self.takes(minus(0, back)?)?)
+    }
+
     /// Whether a debit note of `gross` (in the invoice's minor units) that
     /// puts `base` on 120 still leaves what is owed and what 120 holds in
     /// whole numbers: refused by name before it is written, when not.
@@ -134,6 +142,12 @@ struct InvoiceStored {
 struct PaymentStored {
     amount: Decimal,
     base_settled: Option<i64>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct RefundStored {
+    amount: Decimal,
+    base_settled: i64,
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -225,7 +239,9 @@ pub(crate) async fn standing(
              SELECT amount, base_settled FROM invoice_payment
                  WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;
              SELECT record::id(id) AS id, base_settled FROM invoice_return
-                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;",
+                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;
+             SELECT amount, base_settled FROM invoice_refund
+                 WHERE invoice = type::record('invoice', $id);",
         ))
         .bind(("id", row.id.clone()))
         .bind(("xl_open", open))
@@ -235,6 +251,7 @@ pub(crate) async fn standing(
     let stored: Option<InvoiceStored> = response.take(0).map_err(AppError::from)?;
     let payments: Vec<PaymentStored> = response.take(1).map_err(AppError::from)?;
     let returns: Vec<ReturnStored> = response.take(2).map_err(AppError::from)?;
+    let refunds: Vec<RefundStored> = response.take(3).map_err(AppError::from)?;
 
     // B and F: the invoice, its cash-rounding plug, its debit notes.
     let mut base = match stored.and_then(|found| found.base_owed) {
@@ -288,6 +305,12 @@ pub(crate) async fn standing(
                 None => converted(payment.amount, rate, base_places)?,
             },
         )?;
+    }
+    // A payment with a refund is never voided, so each of these is of one
+    // counted above.
+    for refund in refunds {
+        settled = minus(settled, minor(refund.amount, places)?)?;
+        taken = minus(taken, refund.base_settled)?;
     }
     let backs = returned(handle, invoice).await?;
     for back in returns {

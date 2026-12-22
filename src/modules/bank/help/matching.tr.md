@@ -17,7 +17,7 @@ Bankaya gelen paranın hangi faturayı kapattığını, ekstre satırlarını e�
 
 ## Bilmeniz gerekenler
 - Faturayı yalnızca giriş satırı kapatır; farklı para birimindeki fatura önerilmez.
-- Onaylanan eşleşme, faturaya **Havale / EFT** şekliyle ve bankanın satır kimliğiyle bir tahsilat yazar. **Eşleşmeyi geri al** bu tahsilatı iptal eder ve satır yeniden açılır.
+- Onaylanan eşleşme, faturaya **Havale / EFT** şekliyle ve bankanın satır kimliğiyle bir tahsilat yazar. **Eşleşmeyi geri al** bu tahsilatı iptal eder ve satır yeniden açılır. O tahsilatın parası geri verilmişse eşleşme artık geri alınamaz.
 - Bankanın satır kimliği aynı hesapta zaten kayıtlıysa satır ikinci kez eklenmez.
 - IBAN'ın uzunluğu ya da kontrol haneleri yanlışsa hesap kaydedilmez.
 - Sahip ya da yönetici **Toplu eşleştir** ile, verdiği **En düşük puan** ya da üstündeki bütün önerileri bir seferde onaylayabilir.

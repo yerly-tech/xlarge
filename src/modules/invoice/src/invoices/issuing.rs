@@ -356,8 +356,12 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     if found.state != "issued" {
         return Err(AppError::new("invoice.cannot_move").on_field("state"));
     }
-    // Something paid or returned against it is voided first (spec 026).
-    if whole.payments.iter().any(|payment| payment.live)
+    // Something paid or returned against it is voided first (spec 026). A
+    // payment given back whole holds nothing and is no reason to refuse.
+    if whole
+        .payments
+        .iter()
+        .any(|payment| payment.live && !payment.held.is_zero())
         || whole.returns.iter().any(|back| back.live)
     {
         return Err(AppError::new("invoice.has_payments").on_field("state"));

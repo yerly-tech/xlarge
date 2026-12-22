@@ -288,7 +288,11 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     if attempt.provider != "transfer" || attempt.state != "pending" {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
-    let row = settled(ctx.handle(), &attempt.id).await?;
+    // One day for the rate the payment is checked at and the day it is done
+    // on: a confirmation at midnight must not check one and keep the other.
+    let day = ctx.today().to_string();
+    let mut row = settled(ctx.handle(), &attempt.id).await?;
+    row.done_on = Some(day.clone());
     if row.document_kind == "invoice"
         && row.invoice_payment.as_deref().is_none_or(str::is_empty)
         && let Err(err) = invoice_payment_for(ctx, &row).await
@@ -302,7 +306,7 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
                  state = 'done', done_on = $day, version = version + 1",
         )
         .bind("id", attempt.id.clone())
-        .bind("day", ctx.today().to_string())
+        .bind("day", day)
         .run()
         .await?;
     finish(ctx, &attempt.id).await
@@ -310,42 +314,74 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
 
 /// Give back part or all of what is still taken. The fee stays as it was.
 ///
-/// A settlement that recorded an invoice payment gives that payment back in
-/// the same transaction: a part lowers the amount it holds, and a full refund
-/// voids it as the invoice's own void does. The invoice's open amount and
-/// payment state therefore come back, and the posting intake
-/// (`xlarge_module_invoice::published::to_post`) reports the smaller or
-/// voided payment, so the ledger run reverses what it posted.
+/// A settlement that recorded an invoice payment records the refund against
+/// it in the same transaction, as a row of its own dated today: the payment's
+/// row and its entries are not touched, and a full refund does not void it.
+/// The invoice's open amount and payment state therefore come back, and the
+/// posting intake (`xlarge_module_invoice::published::to_post`) reports the
+/// refund and its own exchange difference. A refund worked out against an
+/// invoice another document moved meanwhile is worked out again, three times
+/// at most. Money taken in another currency than the invoice's is refused:
+/// its minor units are not the invoice's, and nothing is converted here.
 pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
     let attempt = load(ctx.handle(), id).await?;
     if !matches!(attempt.state.as_str(), "done" | "partly_refunded") {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
-    let still = attempt.amount_kurus - attempt.refunded_kurus;
-    let given = provider_for(&attempt.provider)?.give_back(still, asked_kurus)?;
     // A quote or an order records no invoice payment: its refund stays what
-    // it was. An invoice's payment comes back with the money.
+    // it was. An invoice's payment gives back with the money.
     let row = settled(ctx.handle(), &attempt.id).await?;
-    let invoice = match (row.document_kind.as_str(), row.invoice_payment.as_deref()) {
+    let paid = match (row.document_kind.as_str(), row.invoice_payment.as_deref()) {
         ("invoice", Some(payment)) if !payment.is_empty() => {
             let invoice =
                 xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &row.document_id)
                     .await?;
-            Some((payment.to_string(), decimal_of(given, invoice.places)?))
+            if !attempt.currency.eq_ignore_ascii_case(&invoice.currency) {
+                return Err(AppError::new("payment.refund_currency")
+                    .with("taken", &attempt.currency)
+                    .with("currency", &invoice.currency)
+                    .on_field("currency"));
+            }
+            Some((payment.to_string(), invoice.places))
         }
         _ => None,
     };
-    let invoice_write = match invoice {
-        Some((payment, amount)) => {
-            Some(xlarge_module_invoice::published::payment_refunded(ctx, &payment, amount).await?)
+    let still = attempt.amount_kurus - attempt.refunded_kurus;
+    let given = provider_for(&attempt.provider)?.give_back(still, asked_kurus)?;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let written = match &paid {
+            Some((payment, places)) => {
+                let amount = decimal_of(given, *places)?;
+                Some(
+                    xlarge_module_invoice::published::payment_refunded(ctx, payment, amount)
+                        .await?,
+                )
+            }
+            None => None,
+        };
+        // A second refund may have read this same row. The pause is only on
+        // in a test. The write adds inside the database and keeps the version
+        // this read saw, so the second sum cannot replace the first.
+        overlap().await;
+        match write_the_refund(ctx, &attempt, given, written).await {
+            Ok(()) => return load(ctx.handle(), &attempt.id).await,
+            Err(err) if err.code == "invoice.stale" && tries < 3 => continue,
+            Err(err) => return Err(err),
         }
-        None => None,
-    };
-    // A second refund may have read this same row. The pause is only on in a
-    // test. The write adds inside the database and keeps the version this
-    // read saw, so the second sum cannot replace the first.
-    overlap().await;
+    }
+}
+
+/// The transaction moved by what was given back and the invoice's refund row,
+/// in one transaction.
+async fn write_the_refund(
+    ctx: &Ctx,
+    attempt: &Attempt,
+    given: i64,
+    written: Option<xlarge_module_invoice::published::Written>,
+) -> Result<()> {
     let (open, companies) = xlarge_platform::company::bound(ctx.handle());
     let mut body = String::from(
         "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
@@ -357,7 +393,7 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
          RETURN VALUE id);
          IF array::len($taken) = 0 { THROW '{\"code\":\"payment.stale\",\"field\":\"version\"}' };",
     );
-    if let Some(written) = &invoice_write {
+    if let Some(written) = &written {
         body.push_str(written.statement);
     }
     let mut guarded = ctx
@@ -368,11 +404,10 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         .bind("version", attempt.version)
         .bind("xl_open", open)
         .bind("xl_companies", companies);
-    if let Some(written) = invoice_write {
+    if let Some(written) = written {
         guarded = guarded.bind(written.bind, written.values);
     }
-    guarded.run().await?;
-    load(ctx.handle(), &attempt.id).await
+    guarded.run().await.map(|_| ())
 }
 
 /// The first time an invoice payment reaches `done`, record what the customer

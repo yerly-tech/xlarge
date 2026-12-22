@@ -1,0 +1,959 @@
+//! A refund of an invoice's payment is a document of its own, in dollars: its
+//! day, its rate, what it puts back on 120 and what left the bank are stored
+//! on its row when it is recorded. The payment's row and its entries are never
+//! touched. Every test goes through the real actions and runs the posting
+//! twice: the second run posts, reverses and waits for nothing.
+
+use std::collections::BTreeMap;
+
+use rust_decimal::Decimal;
+use serde_json::json;
+use xlarge_module_accounting::model::{AccountChange, Closing, Reopening};
+use xlarge_module_accounting::{check, ledger, posting};
+use xlarge_module_invoice::model::{At, NewPayment, Voiding};
+use xlarge_module_invoice::{collections, invoices, published};
+use xlarge_module_payment::engine;
+use xlarge_platform::clock::Clock;
+use xlarge_platform::db::{Db, Handle};
+use xlarge_platform::error::{AppError, Result};
+
+use crate::fx::{World, d, net, row, twice, usd_rate_on, usd_rate_today, world_of};
+
+/// A dollar invoice paid by transfer.
+struct Paid {
+    world: World,
+    transaction: String,
+    payment: String,
+}
+
+fn at(world: &World, instant: &str) {
+    world
+        .owner
+        .db()
+        .set_clock(Clock::fixed(instant).expect("an instant"));
+}
+
+/// An invoice of `price` dollars at `rate`, issued on 20 November and paid that
+/// day, `cents` of it, at `paid_at`. Nothing posted yet.
+async fn paid(price: &str, rate: &str, cents: i64, paid_at: &str) -> Result<Paid> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
+    let world = world_of(&db, price, rate).await?;
+    usd_rate_today(&world, paid_at).await?;
+    let opened = engine::begin(
+        &world.owner,
+        "transfer",
+        "invoice",
+        &world.invoice,
+        cents,
+        "USD",
+    )
+    .await?;
+    engine::confirm(&world.owner, &opened.id).await?;
+    let payment = row(&world.handle, &opened.id)
+        .await?
+        .invoice_payment
+        .expect("the payment recorded");
+    Ok(Paid {
+        world,
+        transaction: opened.id,
+        payment,
+    })
+}
+
+/// The invoice above of 10.00 dollars at 41.50, paid whole at 42.00, posted,
+/// November closed, and the clock on 10 December with the dollar at 42.50.
+async fn paid_in_a_closed_november() -> Result<Paid> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    twice(&paid.world).await?;
+    close(&paid.world, "2026-11").await?;
+    at(&paid.world, "2026-12-10T09:00:00Z");
+    usd_rate_today(&paid.world, "42.5").await?;
+    Ok(paid)
+}
+
+async fn close(world: &World, month: &str) -> Result<()> {
+    ledger::close(&world.owner, Closing { id: month.into() }).await?;
+    Ok(())
+}
+
+async fn archived(world: &World, code: &str, archived: bool) -> Result<()> {
+    let account = ledger::by_code(&world.handle, code)
+        .await?
+        .expect("in the chart");
+    ledger::update_account(
+        &world.owner,
+        AccountChange {
+            id: account.id,
+            version: account.version,
+            name: None,
+            archived: Some(archived),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// A payment's refund rows, in the order they were recorded.
+pub(crate) async fn refunds_of(handle: &Handle, payment: &str) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, created_at FROM invoice_refund
+             WHERE payment = type::record('invoice_payment', $id) ORDER BY created_at",
+        )
+        .bind(("id", payment.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    Ok(rows
+        .iter()
+        .map(|row| row["id"].as_str().unwrap_or_default().to_string())
+        .collect())
+}
+
+/// Every VUK entry of a document: its id and its day.
+async fn entries(handle: &Handle, document: &str) -> Result<Vec<(String, String)>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE [record::id(id), day] FROM journal_entry
+             WHERE document = $document AND (ledger ?? 'VUK') = 'VUK' ORDER BY id",
+        )
+        .bind(("document", document.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<Vec<String>> = response.take(0).map_err(AppError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row[0].clone(), row[1].clone()))
+        .collect())
+}
+
+/// The payment's own entries and its exchange difference's.
+async fn payment_entries(paid: &Paid) -> Result<Vec<(String, String)>> {
+    let mut out = entries(&paid.world.handle, &format!("payment:{}", paid.payment)).await?;
+    out.extend(entries(&paid.world.handle, &format!("fx:{}", paid.payment)).await?);
+    Ok(out)
+}
+
+/// How many entries, of both ledgers, lie in a month.
+async fn in_month(handle: &Handle, month: &str) -> Result<usize> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE id FROM journal_entry WHERE period = $month")
+        .bind(("month", month.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<surrealdb::types::RecordId> = response.take(0).map_err(AppError::from)?;
+    Ok(rows.len())
+}
+
+/// What the whole VUK journal leaves on each account, debit less credit.
+async fn books(handle: &Handle) -> Result<BTreeMap<String, Decimal>> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'")
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let mut out: BTreeMap<String, Decimal> = BTreeMap::new();
+    for id in ids {
+        for line in ledger::entry(handle, &id).await?.lines {
+            *out.entry(line.account).or_default() += line.debit - line.credit;
+        }
+    }
+    out.retain(|_, amount| !amount.is_zero());
+    Ok(out)
+}
+
+fn on(lines: &[(&str, &str)]) -> BTreeMap<String, Decimal> {
+    lines
+        .iter()
+        .map(|(account, amount)| ((*account).to_string(), d(amount)))
+        .collect()
+}
+
+/// The invoice as a screen reads it.
+async fn shown(world: &World) -> Result<serde_json::Value> {
+    Ok(serde_json::to_value(invoices::get(&world.handle, &world.invoice).await?).expect("json"))
+}
+
+async fn open(world: &World) -> Result<Decimal> {
+    Ok(invoices::get(&world.handle, &world.invoice).await?.open)
+}
+
+async fn statement(handle: &Handle, sql: &str, id: &str) -> Result<()> {
+    handle
+        .conn()
+        .query(sql)
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map(|_| ())
+        .map_err(AppError::from)
+}
+
+async fn refused(handle: &Handle, sql: &str, id: &str, code: &str) {
+    let err = statement(handle, sql, id).await.expect_err(code);
+    assert!(format!("{err:?}").contains(code), "{code}: {err:?}");
+}
+
+fn voiding(id: &str, version: i64) -> Voiding {
+    Voiding {
+        id: id.to_string(),
+        version,
+        void_reason: Some("Recorded by mistake".into()),
+    }
+}
+
+/// 4.00 of 10.00 dollars given back at 42.50: 120 gets back 166.00, 170.00
+/// leaves the bank, and the 4.00 between them is a loss. The payment's
+/// entries stay as they were.
+#[tokio::test]
+async fn a_part_refund_at_another_rate_is_its_own_entry_and_its_own_difference() -> Result<()> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    twice(&paid.world).await?;
+    let before = payment_entries(&paid).await?;
+    assert_eq!(before.len(), 2);
+    at(&paid.world, "2026-11-25T09:00:00Z");
+    usd_rate_today(&paid.world, "42.5").await?;
+    let refunded = engine::refund(&paid.world.owner, &paid.transaction, 400).await?;
+    assert_eq!(refunded.state, "partly_refunded");
+    let ran = twice(&paid.world).await?;
+    assert_eq!((ran.posted, ran.reversed), (2, 0), "{ran:?}");
+    let own = refunds_of(&paid.world.handle, &paid.payment).await?;
+    assert_eq!(own.len(), 1);
+    assert_eq!(
+        net(&paid.world.handle, &format!("refund:{}", own[0])).await?,
+        on(&[("102", "-166"), ("120", "166")])
+    );
+    assert_eq!(
+        net(&paid.world.handle, &format!("fx:{}", own[0])).await?,
+        on(&[("102", "-4"), ("656", "4")])
+    );
+    assert_eq!(payment_entries(&paid).await?, before);
+    let books = books(&paid.world.handle).await?;
+    assert_eq!(books["102"], d("250"), "420 came in and 170 went out");
+    assert_eq!(books["120"], d("166"));
+    assert_eq!((books["646"], books["656"]), (d("-5"), d("4")));
+    assert_eq!(open(&paid.world).await?, d("4"));
+    Ok(())
+}
+
+/// Two cents at 41.50 are 83 kurus, paid at 41.80 for 84. One cent back that
+/// day puts 41 on 120 and takes 42 from the bank: the kurus of gain and the
+/// kurus of loss cancel. The other cent takes the 42 left: 102 is nought.
+#[tokio::test]
+async fn a_cent_refunded_at_the_payment_s_rate_leaves_no_kurus_of_difference() -> Result<()> {
+    let paid = paid("0.02", "41.5", 2, "41.8").await?;
+    twice(&paid.world).await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 1).await?;
+    twice(&paid.world).await?;
+    let own = refunds_of(&paid.world.handle, &paid.payment).await?;
+    assert_eq!(
+        net(&paid.world.handle, &format!("refund:{}", own[0])).await?,
+        on(&[("102", "-0.41"), ("120", "0.41")])
+    );
+    assert_eq!(
+        net(&paid.world.handle, &format!("fx:{}", own[0])).await?,
+        on(&[("102", "-0.01"), ("656", "0.01")])
+    );
+    let after = books(&paid.world.handle).await?;
+    assert_eq!(after["646"] + after["656"], d("0"), "{after:?}");
+    assert_eq!(after["102"], d("0.42"));
+
+    engine::refund(&paid.world.owner, &paid.transaction, 1).await?;
+    twice(&paid.world).await?;
+    let after = books(&paid.world.handle).await?;
+    assert_eq!(after.get("102"), None, "{after:?}");
+    assert_eq!(after["120"], d("0.83"));
+    Ok(())
+}
+
+/// Refunded on 10 December after November closed: the refund and its
+/// difference are dated that day, nothing goes into November and nothing
+/// waits.
+#[tokio::test]
+async fn a_refund_after_the_month_closed_is_dated_its_own_day() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    let before = payment_entries(&paid).await?;
+    let november = in_month(&paid.world.handle, "2026-11").await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 400).await?;
+    let own = refunds_of(&paid.world.handle, &paid.payment).await?;
+    let found = check::findings(&paid.world.owner).await?;
+    assert_eq!(
+        found
+            .iter()
+            .map(|one| (one.document.clone(), one.kind.as_str(), one.day.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (format!("fx:{}", own[0]), "not_posted", "2026-12-10"),
+            (format!("refund:{}", own[0]), "not_posted", "2026-12-10"),
+        ]
+    );
+    // The run is a day later; the entries are the refund's day.
+    at(&paid.world, "2026-12-11T09:00:00Z");
+    let ran = twice(&paid.world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (2, 0, 0),
+        "{ran:?}"
+    );
+    for document in ["refund", "fx"] {
+        let written = entries(&paid.world.handle, &format!("{document}:{}", own[0])).await?;
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].1, "2026-12-10", "{document}");
+    }
+    assert_eq!(payment_entries(&paid).await?, before);
+    assert_eq!(in_month(&paid.world.handle, "2026-11").await?, november);
+    assert!(check::findings(&paid.world.owner).await?.is_empty());
+    Ok(())
+}
+
+/// The whole payment given back after its month closed: a refund of 10.00,
+/// not a void. The invoice is open again, the payment reads as refunded, it
+/// is not voided any more, and it does not hold its invoice's cancelling.
+#[tokio::test]
+async fn a_full_refund_in_a_closed_month_is_a_refund_and_not_a_void() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    let world = &paid.world;
+    let before = payment_entries(&paid).await?;
+    let refunded = engine::refund(&world.owner, &paid.transaction, 1000).await?;
+    assert_eq!(refunded.state, "refunded");
+    let ran = twice(world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (2, 0, 0),
+        "{ran:?}"
+    );
+    let own = refunds_of(&world.handle, &paid.payment).await?;
+    assert_eq!(
+        net(&world.handle, &format!("refund:{}", own[0])).await?,
+        on(&[("102", "-415"), ("120", "415")])
+    );
+    assert_eq!(
+        net(&world.handle, &format!("fx:{}", own[0])).await?,
+        on(&[("102", "-10"), ("656", "10")])
+    );
+    assert_eq!(payment_entries(&paid).await?, before);
+    assert_eq!(books(&world.handle).await?["120"], d("415"));
+
+    let invoice = shown(world).await?;
+    assert_eq!(open(world).await?, d("10"));
+    assert_eq!(invoice["paymentState"], "open");
+    assert_eq!(invoice["payments"][0]["live"], true, "not voided");
+    assert_eq!(invoice["payments"][0]["state"], "refunded");
+    assert_eq!(invoice["payments"][0]["voidable"], false);
+
+    let payment = collections::payment(&world.handle, &paid.payment).await?;
+    let err = collections::void_payment(&world.owner, voiding(&payment.id, payment.version))
+        .await
+        .expect_err("refunded");
+    assert_eq!(err.code, "invoice.payment_has_refunds");
+
+    let row = invoices::get(&world.handle, &world.invoice).await?.row;
+    let cancelled = invoices::cancel(
+        &world.owner,
+        At {
+            id: row.id,
+            version: row.version,
+        },
+    )
+    .await?;
+    assert_eq!(cancelled.row.state, "cancelled");
+    twice(world).await?;
+    let after = books(&world.handle).await?;
+    assert_eq!(after.get("120"), None, "{after:?}");
+    assert_eq!(after["102"], d("-5"), "420 came in and 425 went out");
+    Ok(())
+}
+
+/// Rows as an older build wrote them: no stored lira amounts. The import
+/// option runs no event, as a restored backup does.
+async fn as_an_older_build_wrote_them(world: &World) -> Result<()> {
+    statement(
+        &world.handle,
+        "OPTION IMPORT;
+         UPDATE invoice SET base_net = NONE, base_vat = NONE, base_owed = NONE;
+         UPDATE invoice_payment SET base_settled = NONE, base_cash = NONE, cash_rate = NONE;",
+        "",
+    )
+    .await
+}
+
+/// What an older build's part refund wrote: the payment lowered, its stored
+/// lira gone, and what was given back kept on the transaction alone.
+pub(crate) async fn an_older_build_refunded(
+    handle: &Handle,
+    transaction: &str,
+    kurus: i64,
+    amount: Decimal,
+) -> Result<()> {
+    handle
+        .conn()
+        .query(
+            "OPTION IMPORT;
+             LET $payment = (SELECT VALUE invoice_payment
+                 FROM ONLY type::record('payment_transaction', $id));
+             UPDATE type::record('invoice_payment', $payment) SET
+                 amount = amount - $amount, version = version + 1,
+                 base_settled = NONE, base_cash = NONE, cash_rate = NONE;
+             UPDATE type::record('payment_transaction', $id) SET
+                 refunded_kurus = $kurus, state = 'partly_refunded', version = version + 1;",
+        )
+        .bind(("id", transaction.to_string()))
+        .bind(("kurus", kurus))
+        .bind(("amount", amount))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// A payment an older build recorded and posted is not posted again, and a
+/// refund of it after the upgrade is its own document at its own rate.
+#[tokio::test]
+async fn a_refund_of_a_payment_an_older_build_recorded_leaves_its_entry_alone() -> Result<()> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    as_an_older_build_wrote_them(&paid.world).await?;
+    twice(&paid.world).await?;
+    let before = payment_entries(&paid).await?;
+    close(&paid.world, "2026-11").await?;
+    at(&paid.world, "2026-12-10T09:00:00Z");
+    let ran = twice(&paid.world).await?;
+    assert_eq!((ran.posted, ran.reversed), (0, 0), "{ran:?}");
+    usd_rate_today(&paid.world, "42.5").await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 400).await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!((ran.posted, ran.reversed), (2, 0), "{ran:?}");
+    assert_eq!(payment_entries(&paid).await?, before);
+    let own = refunds_of(&paid.world.handle, &paid.payment).await?;
+    assert_eq!(
+        net(&paid.world.handle, &format!("refund:{}", own[0])).await?,
+        on(&[("102", "-166"), ("120", "166")])
+    );
+    // The rest, at the payment's own rate, takes what is left of its cash.
+    usd_rate_today(&paid.world, "42").await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 600).await?;
+    twice(&paid.world).await?;
+    let after = books(&paid.world.handle).await?;
+    assert_eq!(after.get("102"), None, "{after:?}");
+    assert_eq!(after["120"], d("415"));
+    Ok(())
+}
+
+/// A payment an older build lowered to 6.00 before the upgrade, posted at
+/// 6.00 already: its entry still says the same, so nothing is written for
+/// it. No refund row is made up from what the transaction says was refunded.
+#[tokio::test]
+async fn a_payment_refunded_before_the_upgrade_and_posted_is_left_alone() -> Result<()> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    let handle = &paid.world.handle;
+    twice(&paid.world).await?;
+    an_older_build_refunded(handle, &paid.transaction, 400, d("4")).await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!((ran.posted, ran.reversed), (2, 2), "{ran:?}");
+    let before = payment_entries(&paid).await?;
+    close(&paid.world, "2026-11").await?;
+    at(&paid.world, "2026-12-10T09:00:00Z");
+    xlarge_module_invoice::migrate(handle).await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (0, 0, 0),
+        "{ran:?}"
+    );
+    assert_eq!(payment_entries(&paid).await?, before);
+    assert!(refunds_of(handle, &paid.payment).await?.is_empty());
+    assert_eq!(open(&paid.world).await?, d("4"));
+    Ok(())
+}
+
+/// The same payment, which the run had not caught up with when November
+/// closed: its reversal and its entry at 6.00 are written together on the
+/// run's day. A second refund, after the upgrade, is capped at what the
+/// payment holds now and is a document of its own.
+#[tokio::test]
+async fn a_payment_refunded_before_the_upgrade_and_not_posted_gets_one_pair() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    let handle = &paid.world.handle;
+    let november = in_month(handle, "2026-11").await?;
+    an_older_build_refunded(handle, &paid.transaction, 400, d("4")).await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (2, 2, 0),
+        "{ran:?}"
+    );
+    assert_eq!(in_month(handle, "2026-11").await?, november);
+    assert!(refunds_of(handle, &paid.payment).await?.is_empty());
+    let payment = format!("payment:{}", paid.payment);
+    assert_eq!(
+        net(handle, &payment).await?,
+        on(&[("102", "249"), ("120", "-249")])
+    );
+    let before = payment_entries(&paid).await?;
+
+    let err = published::payment_refunded(&paid.world.owner, &paid.payment, d("6.01"))
+        .await
+        .expect_err("more than the payment holds");
+    assert_eq!(err.code, "invoice.refund_more_than_payment");
+    let part = engine::refund(&paid.world.owner, &paid.transaction, 200).await?;
+    assert_eq!(
+        (part.state.as_str(), part.refunded_kurus),
+        ("partly_refunded", 600)
+    );
+    let ran = twice(&paid.world).await?;
+    assert_eq!((ran.posted, ran.reversed), (2, 0), "{ran:?}");
+    let own = refunds_of(handle, &paid.payment).await?;
+    assert_eq!(
+        net(handle, &format!("refund:{}", own[0])).await?,
+        on(&[("102", "-83"), ("120", "83")])
+    );
+    assert_eq!(open(&paid.world).await?, d("6"));
+    let rest = engine::refund(&paid.world.owner, &paid.transaction, 400).await?;
+    assert_eq!(rest.state, "refunded");
+    twice(&paid.world).await?;
+    assert_eq!(payment_entries(&paid).await?, before);
+    assert_eq!(books(handle).await?["120"], d("415"));
+    assert_eq!(open(&paid.world).await?, d("10"));
+    Ok(())
+}
+
+/// A cent of 1,200.00 dollars at 0.4, paid at 0.399996: its share of 120 and
+/// its cash are both nought kurus. Nothing is posted, nothing is reversed and
+/// nothing waits, and the invoice is open for the cent.
+#[tokio::test]
+async fn a_refund_worth_no_kurus_posts_nothing_and_never_waits() -> Result<()> {
+    let paid = paid("1200", "0.4", 120_000, "0.399996").await?;
+    twice(&paid.world).await?;
+    close(&paid.world, "2026-11").await?;
+    at(&paid.world, "2026-12-10T09:00:00Z");
+    engine::refund(&paid.world.owner, &paid.transaction, 1).await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (0, 0, 0),
+        "{ran:?}"
+    );
+    assert!(check::findings(&paid.world.owner).await?.is_empty());
+    assert_eq!(open(&paid.world).await?, d("0.01"));
+    assert_eq!(
+        refunds_of(&paid.world.handle, &paid.payment).await?.len(),
+        1
+    );
+    Ok(())
+}
+
+/// The loss account archived: the refund is posted and its difference is
+/// refused by name. With December closed it waits, and once the account is
+/// back and the month reopened it is posted on the refund's day.
+#[tokio::test]
+async fn a_refund_s_refused_difference_is_posted_on_the_refund_s_day_later() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    let world = &paid.world;
+    archived(world, "656", true).await?;
+    engine::refund(&world.owner, &paid.transaction, 400).await?;
+    let own = refunds_of(&world.handle, &paid.payment).await?;
+    let fx = format!("fx:{}", own[0]);
+    for posted in [1, 0] {
+        let ran = posting::run(&world.owner).await?;
+        assert_eq!(
+            (ran.posted, ran.reversed, ran.waiting),
+            (posted, 0, 0),
+            "{ran:?}"
+        );
+        assert_eq!(ran.refused.len(), 1, "{ran:?}");
+        assert_eq!(
+            (
+                ran.refused[0].document.as_str(),
+                ran.refused[0].code.as_str(),
+                ran.refused[0].account.as_str()
+            ),
+            (fx.as_str(), "accounting.account_archived", "656")
+        );
+    }
+    close(world, "2026-12").await?;
+    at(world, "2027-01-02T09:00:00Z");
+    for _ in 0..2 {
+        let ran = posting::run(&world.owner).await?;
+        assert_eq!(
+            (ran.posted, ran.reversed, ran.waiting),
+            (0, 0, 1),
+            "{ran:?}"
+        );
+    }
+    archived(world, "656", false).await?;
+    ledger::reopen(
+        &world.owner,
+        Reopening {
+            id: "2026-12".into(),
+            reopen_reason: "The loss account is back".into(),
+        },
+    )
+    .await?;
+    let ran = twice(world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    let written = entries(&world.handle, &fx).await?;
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].1, "2026-12-10");
+    assert_eq!(
+        net(&world.handle, &fx).await?,
+        on(&[("102", "-4"), ("656", "4")])
+    );
+    Ok(())
+}
+
+/// The bank's account archived after a refund was posted: the entry still
+/// says what the refund comes to, so no run refuses it or posts it again.
+#[tokio::test]
+async fn a_posted_refund_stays_posted_when_its_account_is_archived() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 400).await?;
+    twice(&paid.world).await?;
+    archived(&paid.world, "102", true).await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (0, 0, 0),
+        "{ran:?}"
+    );
+    assert!(check::findings(&paid.world.owner).await?.is_empty());
+    Ok(())
+}
+
+/// The refund's rate is frozen when it is recorded: one typed later for its
+/// day moves nothing posted.
+#[tokio::test]
+async fn a_rate_typed_after_a_refund_changes_nothing() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 400).await?;
+    twice(&paid.world).await?;
+    let before = books(&paid.world.handle).await?;
+    at(&paid.world, "2026-12-11T09:00:00Z");
+    usd_rate_on(&paid.world, "2026-12-10", "44").await?;
+    usd_rate_on(&paid.world, "2026-11-20", "44").await?;
+    let ran = twice(&paid.world).await?;
+    assert_eq!((ran.posted, ran.reversed), (0, 0), "{ran:?}");
+    assert_eq!(books(&paid.world.handle).await?, before);
+    Ok(())
+}
+
+/// 3.33 of 10.00 dollars paid at 41.80 brought 139.20: its share, 138.20, and
+/// a lira of difference. Given back whole that day it takes the 139.20, not
+/// its own conversion of 139.19, so 102 is nought.
+#[tokio::test]
+async fn a_payment_given_back_at_its_own_rate_leaves_the_bank_at_zero() -> Result<()> {
+    let paid = paid("10", "41.5", 333, "41.8").await?;
+    twice(&paid.world).await?;
+    engine::refund(&paid.world.owner, &paid.transaction, 333).await?;
+    twice(&paid.world).await?;
+    let after = books(&paid.world.handle).await?;
+    assert_eq!(after.get("102"), None, "{after:?}");
+    assert_eq!(after["120"], d("415"));
+    assert_eq!(after["646"] + after["656"], d("0"));
+    Ok(())
+}
+
+/// A refund at the invoice's own rate has no difference, whatever the
+/// payment came in at, and the next payment closes 120 to nought.
+#[tokio::test]
+async fn a_refund_at_the_invoice_s_rate_has_no_difference_and_120_closes_again() -> Result<()> {
+    let paid = paid("10", "41.5", 333, "42").await?;
+    let world = &paid.world;
+    let pay = async |amount: &str| {
+        collections::record_payment(
+            &world.owner,
+            NewPayment {
+                id: world.invoice.clone(),
+                paid_on: world.owner.today().to_string(),
+                amount: d(amount),
+                method: "transfer".into(),
+                reference: None,
+            },
+        )
+        .await
+    };
+    pay("6.67").await?;
+    twice(world).await?;
+    at(world, "2026-11-25T09:00:00Z");
+    usd_rate_today(world, "41.5").await?;
+    engine::refund(&world.owner, &paid.transaction, 333).await?;
+    let ran = twice(world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "no difference: {ran:?}");
+    let own = refunds_of(&world.handle, &paid.payment).await?;
+    // 415.00 less R(415.00 x 667 / 1000) = 276.81.
+    assert_eq!(
+        net(&world.handle, &format!("refund:{}", own[0])).await?,
+        on(&[("102", "-138.19"), ("120", "138.19")])
+    );
+    pay("3.33").await?;
+    twice(world).await?;
+    assert_eq!(open(world).await?, d("0"));
+    let after = books(&world.handle).await?;
+    assert_eq!(after.get("120"), None, "{after:?}");
+    Ok(())
+}
+
+/// Every place that says what the payment still holds takes the refund off:
+/// the database's open amount, the invoice, the payment, the receivables and
+/// their aging. The payment's own row says what was received.
+#[tokio::test]
+async fn every_reader_takes_the_refund_off_what_the_payment_holds() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    let world = &paid.world;
+    engine::refund(&world.owner, &paid.transaction, 400).await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE owed FROM type::record('invoice', $id)")
+        .bind(("id", world.invoice.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let owed: Vec<Decimal> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(owed, vec![d("4")]);
+
+    let invoice = invoices::get(&world.handle, &world.invoice).await?;
+    assert_eq!((invoice.open, invoice.paid), (d("4"), d("6")));
+    assert_eq!(invoice.payment_state, "partly_paid");
+    assert_eq!(invoice.payments[0].amount, d("10"), "what was received");
+    let payment = shown(world).await?["payments"][0].clone();
+    assert_eq!(payment["state"], "partly_refunded");
+    for (field, amount) in [("refunded", "4"), ("held", "6")] {
+        assert_eq!(
+            d(payment[field].as_str().unwrap_or("nothing")),
+            d(amount),
+            "{field}"
+        );
+    }
+
+    let listed = collections::receivables(&world.owner, Default::default(), None).await?;
+    assert_eq!(listed.rows.len(), 1);
+    assert_eq!((listed.rows[0].open, listed.rows[0].paid), (d("4"), d("6")));
+    let aging = serde_json::to_value(collections::aging(&world.owner).await?).expect("json");
+    assert!(aging.to_string().contains("4.00"), "{aging}");
+    Ok(())
+}
+
+/// A payment with a refund is neither voided nor out of the way of its
+/// invoice's cancelling, and a refund is never changed, deleted or more than
+/// the payment holds: by the actions and by a write straight to the database.
+#[tokio::test]
+async fn the_database_keeps_a_refund_and_the_payment_under_it() -> Result<()> {
+    let paid = paid_in_a_closed_november().await?;
+    let world = &paid.world;
+    engine::refund(&world.owner, &paid.transaction, 400).await?;
+    let own = refunds_of(&world.handle, &paid.payment).await?;
+    let payment = collections::payment(&world.handle, &paid.payment).await?;
+    let err = collections::void_payment(&world.owner, voiding(&payment.id, payment.version))
+        .await
+        .expect_err("part of it is refunded");
+    assert_eq!(err.code, "invoice.payment_has_refunds");
+    let err = published::transfer_voided(&world.owner, &payment.id, "bank.match_undone")
+        .await
+        .expect_err("the bank's undo asks the same");
+    assert_eq!(err.code, "invoice.payment_has_refunds");
+    refused(
+        &world.handle,
+        "UPDATE type::record('invoice_payment', $id) SET voided_at = time::now(),
+             voided_by = created_by, void_reason = 'x', version = version + 1",
+        &paid.payment,
+        "invoice.payment_has_refunds",
+    )
+    .await;
+    refused(
+        &world.handle,
+        "UPDATE type::record('invoice_payment', $id) SET amount = 6dec, version = version + 1",
+        &paid.payment,
+        "invoice.payment_kept",
+    )
+    .await;
+    for (sql, code) in [
+        (
+            "UPDATE type::record('invoice_refund', $id) SET base_cash = 1",
+            "db.readonly",
+        ),
+        (
+            "DELETE type::record('invoice_refund', $id)",
+            "invoice.refund_kept",
+        ),
+    ] {
+        refused(&world.handle, sql, &own[0], code).await;
+    }
+    refused(
+        &world.handle,
+        "LET $of = (SELECT invoice, created_by FROM ONLY type::record('invoice_payment', $id));
+         CREATE invoice_refund SET payment = type::record('invoice_payment', $id),
+             invoice = $of.invoice, amount = 6.01dec, refunded_on = '2026-12-10',
+             base_settled = 1, base_cash = 1, created_by = $of.created_by",
+        &paid.payment,
+        "invoice.refund_more_than_payment",
+    )
+    .await;
+
+    let row = invoices::get(&world.handle, &world.invoice).await?.row;
+    let err = invoices::cancel(
+        &world.owner,
+        At {
+            id: row.id.clone(),
+            version: row.version,
+        },
+    )
+    .await
+    .expect_err("six dollars are held");
+    assert_eq!(err.code, "invoice.has_payments");
+    let cancel = "UPDATE type::record('invoice', $id) SET state = 'cancelled',
+         version = version + 1";
+    refused(&world.handle, cancel, &row.id, "invoice.has_payments").await;
+    engine::refund(&world.owner, &paid.transaction, 600).await?;
+    statement(&world.handle, cancel, &row.id).await
+}
+
+/// A voided payment takes no refund.
+#[tokio::test]
+async fn a_voided_payment_is_not_refunded() -> Result<()> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    let payment = collections::payment(&paid.world.handle, &paid.payment).await?;
+    collections::void_payment(&paid.world.owner, voiding(&payment.id, payment.version)).await?;
+    let err = engine::refund(&paid.world.owner, &paid.transaction, 400)
+        .await
+        .expect_err("voided");
+    assert_eq!(err.code, "invoice.already_voided");
+    refused(
+        &paid.world.handle,
+        "LET $of = (SELECT invoice, created_by FROM ONLY type::record('invoice_payment', $id));
+         CREATE invoice_refund SET payment = type::record('invoice_payment', $id),
+             invoice = $of.invoice, amount = 1dec, refunded_on = '2026-11-20',
+             base_settled = 1, base_cash = 1, created_by = $of.created_by",
+        &paid.payment,
+        "invoice.already_voided",
+    )
+    .await;
+    Ok(())
+}
+
+/// Money taken in another currency than the invoice's is not read as the
+/// invoice's: the refund is refused by name and writes nothing.
+#[tokio::test]
+async fn a_refund_in_another_currency_than_the_invoice_s_is_refused() -> Result<()> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    let world = &paid.world;
+    statement(
+        &world.handle,
+        "UPDATE type::record('payment_transaction', $id) SET currency = 'EUR',
+             version = version + 1",
+        &paid.transaction,
+    )
+    .await?;
+    let err = engine::refund(&world.owner, &paid.transaction, 400)
+        .await
+        .expect_err("euros against dollars");
+    assert_eq!(err.code, "payment.refund_currency");
+    let said = format!("{err:?}");
+    assert!(said.contains("EUR") && said.contains("USD"), "{said}");
+    assert_eq!(row(&world.handle, &paid.transaction).await?.state, "done");
+    assert!(refunds_of(&world.handle, &paid.payment).await?.is_empty());
+    assert_eq!(open(world).await?, d("0"));
+    Ok(())
+}
+
+/// No rate on or before the refund's day: refused, naming the currency and
+/// the day, and nothing is written.
+#[tokio::test]
+async fn a_refund_with_no_rate_for_its_day_is_refused_by_currency_and_day() -> Result<()> {
+    let paid = paid("10", "41.5", 1000, "42").await?;
+    let world = &paid.world;
+    statement(&world.handle, "OPTION IMPORT; DELETE exchange_rate;", "").await?;
+    let err = engine::refund(&world.owner, &paid.transaction, 400)
+        .await
+        .expect_err("no dollar rate");
+    assert_eq!(err.code, "invoice.no_rate_for_the_day");
+    let said = format!("{err:?}");
+    assert!(
+        said.contains("USD") && said.contains("2026-11-20"),
+        "{said}"
+    );
+    assert_eq!(row(&world.handle, &paid.transaction).await?.state, "done");
+    assert!(refunds_of(&world.handle, &paid.payment).await?.is_empty());
+    Ok(())
+}
+
+/// A refund worked out against the invoice as it was, run after a payment
+/// moved it, is refused as stale: two never take the same kurus.
+#[tokio::test]
+async fn a_refund_worked_out_before_a_payment_landed_is_refused_as_stale() -> Result<()> {
+    let paid = paid("10", "41.5", 333, "42").await?;
+    let world = &paid.world;
+    let written = published::payment_refunded(&world.owner, &paid.payment, d("1")).await?;
+    collections::record_payment(
+        &world.owner,
+        NewPayment {
+            id: world.invoice.clone(),
+            paid_on: "2026-11-20".into(),
+            amount: d("1"),
+            method: "transfer".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    let ran = world
+        .handle
+        .guarded(written.statement)
+        .bind("xl_open", true)
+        .bind("xl_companies", json!([]))
+        .bind(written.bind, written.values)
+        .run()
+        .await;
+    let err = match ran {
+        Ok(_) => panic!("the invoice moved, and the refund was written"),
+        Err(err) => err,
+    };
+    assert_eq!(err.code, "invoice.stale");
+    assert!(refunds_of(&world.handle, &paid.payment).await?.is_empty());
+    Ok(())
+}
+
+/// A payment lands between a refund's reading and its write: the refund is
+/// worked out again against the invoice as it stands, so both are recorded,
+/// neither takes the other's kurus, and 120 is what is open.
+#[tokio::test]
+async fn a_refund_a_payment_overtook_is_worked_out_again() -> Result<()> {
+    struct Hold;
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            engine::overlap_for_test(false);
+        }
+    }
+    let paid = paid("10", "41.5", 333, "42").await?;
+    let world = &paid.world;
+    let _hold = Hold;
+    engine::overlap_for_test(true);
+    for _ in 0..5 {
+        let (refunded, landed) = tokio::join!(
+            engine::refund(&world.owner, &paid.transaction, 7),
+            collections::record_payment(
+                &world.owner,
+                NewPayment {
+                    id: world.invoice.clone(),
+                    paid_on: "2026-11-20".into(),
+                    amount: d("0.13"),
+                    method: "transfer".into(),
+                    reference: None,
+                },
+            ),
+        );
+        refunded?;
+        landed?;
+    }
+    engine::overlap_for_test(false);
+    twice(world).await?;
+    // 10.00 less 3.33 and 0.65, and 0.35 back: 6.37 open. 120 holds 415.00
+    // less R(415.00 x 363 / 1000) = 150.65.
+    assert_eq!(open(world).await?, d("6.37"));
+    assert_eq!(books(&world.handle).await?["120"], d("264.35"));
+    Ok(())
+}

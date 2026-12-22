@@ -51,7 +51,7 @@ async fn read_book_searched(
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
                     loyalty_discount ?? 0 AS loyalty_discount, issued_net, issued_vat, issued_withheld
                  FROM invoice_line WHERE invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, amount
+             SELECT record::id(invoice) AS invoice, held AS amount
                  FROM invoice_payment WHERE voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, qty, line.qty AS line_qty,
                     line.unit_price AS unit_price, line.discount AS discount,
@@ -104,7 +104,7 @@ async fn read_book_all(
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
                     loyalty_discount ?? 0 AS loyalty_discount, issued_net, issued_vat, issued_withheld
                  FROM invoice_line WHERE invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, amount
+             SELECT record::id(invoice) AS invoice, held AS amount
                  FROM invoice_payment WHERE voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, qty, line.qty AS line_qty,
                     line.unit_price AS unit_price, line.discount AS discount,
@@ -180,6 +180,7 @@ struct BookBack {
     issued_vat: Option<Decimal>,
     issued_withheld: Option<Decimal>,
 }
+/// What a live payment still holds.
 #[derive(Deserialize, SurrealValue)]
 struct BookPaid {
     invoice: String,

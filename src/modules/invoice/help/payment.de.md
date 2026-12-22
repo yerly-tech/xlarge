@@ -18,6 +18,8 @@ Zahlt ein Kunde, erfassen Sie die Zahlung auf der Rechnung, für die sie bestimm
 ## Gut zu wissen
 - Eine Zahlung ist in der Währung der Rechnung, nie höher als der offene Betrag und nie in der Zukunft datiert.
 - Eine Zahlung wird nie geändert oder gelöscht. War sie ein Fehler, storniert der Inhaber oder ein Manager sie auf ihrer Seite mit **Zahlung stornieren** und einem Grund; der Eintrag bleibt.
+- Geld, das an den Kunden zurückgeht, ist eine Erstattung und kein Storno. Sie wird an ihrem eigenen Tag erfasst, und die Zahlung bleibt, wie sie war: Ihre Seite zeigt, was **Erstattet** wurde und was **Noch vorhanden** ist. Die Rechnung ist um diesen Betrag wieder offen. Eine Zahlung mit einer Erstattung lässt sich nicht mehr stornieren, und eine Erstattung wird nie geändert oder gelöscht.
+- Eine Erstattung in Fremdwährung nimmt den Kurs des Tages, an dem das Geld zurückging. Gibt es für diesen Tag und davor gar keinen, wird sie abgelehnt, und die Meldung nennt die Währung und den Tag.
 - Ist eine Rechnung nach ihrer Fälligkeit noch offen, werden die Manager benachrichtigt, nach dreißig Tagen auch der Inhaber.
 - Übersteigt die Rückgabe eines Kunden seine Schuld, steht die Differenz getrennt unter **Was wir Kunden schulden**.
 - Eine aus einem Kontoauszug bestätigte Zuordnung erfasst die Zahlung auf der Rechnung auf dieselbe Weise.

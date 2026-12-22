@@ -662,6 +662,55 @@ async fn a_match_records_the_payment_once_and_undoing_it_voids_it() -> Result<()
     Ok(())
 }
 
+/// A payment money was given back of stays recorded: undoing its bank line
+/// would void it from under its refund, so the undo is refused by name and
+/// the line stays matched.
+#[tokio::test]
+async fn a_line_whose_payment_has_a_refund_stays_matched() -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(&world, None, "1000").await?;
+    let line =
+        banking::add_line(&world.ctx, a_line(&world, Some("B-1"), "1200", "Deniz Su")).await?;
+    let matched = banking::confirm(
+        &world.ctx,
+        Matching {
+            id: line.id.clone(),
+            version: line.version,
+            invoice: invoice.row.id.clone(),
+        },
+    )
+    .await?;
+    let payment = matched.payment.clone().expect("the line's payment");
+    let refund =
+        xlarge_module_invoice::published::payment_refunded(&world.ctx, &payment, d("200")).await?;
+    let (open, companies) = xlarge_platform::company::bound(&world.handle);
+    world
+        .handle
+        .guarded(refund.statement)
+        .bind(refund.bind, refund.values)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .run()
+        .await?;
+
+    let err = banking::undo(
+        &world.ctx,
+        At {
+            id: line.id.clone(),
+            version: matched.version,
+        },
+    )
+    .await
+    .expect_err("undone from under a refund");
+    assert_eq!(err.code, "invoice.payment_has_refunds");
+    let summary = banking::summary(&world.handle).await?;
+    assert_eq!((summary.open, summary.matched), (0, 1));
+    let after = invoices::get(&world.handle, &invoice.row.id).await?;
+    assert!(after.payments[0].live, "the payment still stands");
+    assert_eq!(after.open, d("200"));
+    Ok(())
+}
+
 // invariant 473
 #[tokio::test]
 async fn bulk_matching_confirms_only_what_scores_enough() -> Result<()> {

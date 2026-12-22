@@ -5,8 +5,8 @@
 //! that carries the return: the customer's own return invoice, or the
 //! workspace's expense voucher or return form (the company,
 //! 2026-10-02). Neither is changed or deleted; a mistake is voided with a
-//! reason. What is open, partly paid or paid is worked out every time, never
-//! stored (docs/invariants.md 373, 375), and never below nought: a return past
+//! reason, and money given back is a refund of the payment, a row of its own.
+//! What is open, partly paid or paid is worked out every time, never stored (docs/invariants.md 373, 375), and never below nought: a return past
 //! what is open is the customer's credit, shown apart (the company,
 //! 2026-10-03). The receivables, the aging and a salesperson's invoiced month
 //! are read from the same arithmetic.
@@ -23,11 +23,14 @@ pub use crate::meet::meet_for_test;
 use crate::model::{Line, Payment, ReturnRow};
 
 const PAYMENT_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
-     invoice.number AS invoice_number, invoice.currency AS currency, paid_on, amount, method, \
-     reference, created_by.email AS recorded_by, \
+     invoice.number AS invoice_number, invoice.currency AS currency, paid_on, amount, \
+     refunded, held, \
+     IF voided_at != NONE THEN 'voided' ELSE IF refunded = 0dec THEN 'recorded' \
+        ELSE IF held > 0dec THEN 'partly_refunded' ELSE 'refunded' END AS state, \
+     method, reference, created_by.email AS recorded_by, \
      IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at, \
      IF voided_by = NONE THEN NONE ELSE voided_by.email END AS voided_by, void_reason, version, \
-     voided_at = NONE AS live";
+     voided_at = NONE AS live, voided_at = NONE AND refunded = 0dec AS voidable";
 
 const RETURN_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
      invoice.number AS invoice_number, invoice.customer_name AS customer_name, \
@@ -95,6 +98,7 @@ fn day(text: &str, field: &str) -> Result<String> {
 
 /// What was paid and returned against one invoice, and the rows that say so.
 pub(crate) struct Settled {
+    /// What the live payments still hold: what came in less what was refunded.
     pub paid: Decimal,
     /// The gross of what came back.
     pub returned: Decimal,
@@ -144,7 +148,7 @@ pub(crate) async fn settled(
     let paid = payments
         .iter()
         .filter(|payment| payment.live)
-        .map(|payment| payment.amount)
+        .map(|payment| payment.held)
         .sum();
     let mut returned = Decimal::ZERO;
     let mut returned_withheld = Decimal::ZERO;
@@ -257,7 +261,7 @@ pub use book::RECEIVABLES_SEARCH;
 pub use book::receivables::{aging, credits, receivables, receivables_page};
 pub use month::invoiced_month;
 pub(crate) use payments::{
-    PAYMENT_RECORDED, PAYMENT_REFUNDED, PAYMENT_VOIDED, payment_write, refund_write, void_write,
+    PAYMENT_RECORDED, PAYMENT_VOIDED, REFUND_RECORDED, payment_write, refund_write, void_write,
 };
 pub use payments::{payment, record_payment, void_payment};
 pub use returns::{add_return_line, get_return, return_sheet, start_return, void_return};

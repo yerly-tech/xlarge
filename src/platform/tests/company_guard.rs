@@ -379,10 +379,10 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "invoice/src/collections/payments.rs",
-        item: "PAYMENT_REFUNDED",
-        reason: "the same statement the payment's refund runs inside its own \
-                 transaction. The payment was already read through payment, which \
-                 is company-filtered, and its predicate keeps the wall",
+        item: "REFUND_RECORDED",
+        reason: "the statement a payment's refund runs inside its own transaction. \
+                 The payment was already read through payment, which is \
+                 company-filtered, and the statement's predicate keeps the wall",
     },
     Exception {
         file: "invoice/src/collections.rs",

@@ -18,6 +18,8 @@ Müşteriden para geldiğinde tahsilatı ilgili faturaya kaydedersiniz. Böylece
 ## Bilmeniz gerekenler
 - Tahsilat faturanın para birimindedir, faturada açık kalandan fazla olamaz ve ileri bir tarihe yazılamaz.
 - Tahsilat değiştirilmez ve silinmez. Yanlış kaydedildiyse sahip ya da yönetici tahsilatın ekranında, gerekçesini yazarak **Tahsilatı iptal et** ile iptal eder; kayıt durur.
+- Müşteriye geri verilen para iptal değil, para iadesidir. Kendi gününe kaydedilir ve tahsilat olduğu gibi kalır: ekranında **Geri verilen** ve **Elde kalan** tutar görünür. Fatura o tutar kadar yeniden açılır. Para iadesi olan bir tahsilat artık iptal edilemez; para iadesi değiştirilmez ve silinmez.
+- Dövizli bir para iadesi, paranın geri verildiği günün kurunu kullanır. O gün ve öncesi için hiç kur yoksa kaydedilmez ve uyarı para birimini ve günü söyler.
 - Vadesi geçip hâlâ açık olan fatura için yöneticilere, otuz günü de geçerse sahibe haber verilir.
 - Müşterinin iadesi borcunu aşarsa fark **Müşterilere borcumuz** bölümünde ayrıca görünür.
 - Banka ekstresinden onaylanan bir eşleşme de tahsilatı faturaya aynı şekilde kaydeder.
