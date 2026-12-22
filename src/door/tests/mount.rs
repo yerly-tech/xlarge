@@ -8,6 +8,8 @@ use xlarge_platform::db::{Db, TenantId};
 use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant::{self, NewTenant};
 
+#[path = "mount/restore.rs"]
+mod restore;
 mod support;
 use support::{Books, fake};
 

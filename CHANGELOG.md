@@ -754,5 +754,6 @@ first told the customer the wrong thing (invariant 859).
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
 - `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
+- Restoring a workspace keeps cleared unit symbols empty and still offers tours to people who haven’t seen them.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
