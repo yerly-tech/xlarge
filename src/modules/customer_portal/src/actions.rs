@@ -348,7 +348,9 @@ async fn report_answer(listing: Listing<serde_json::Value>) -> Result<serde_json
         serde_json::Value::Number(value) => value.to_string(),
         _ => return Err(AppError::internal("lookup.bad_answer")),
     };
-    let filename = format!("{number}-r{revision}.pdf").replace(['/', '\\'], "-");
+    let filename = [number, "-r", &revision, ".pdf"]
+        .concat()
+        .replace(['/', '\\'], "-");
     Ok(json!({
         "rows": listing.rows,
         "printed": {"issuedFile": file, "issuedFilename": filename}
