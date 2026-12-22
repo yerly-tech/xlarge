@@ -154,8 +154,9 @@ name it (spec 020).
   amount. Notes issued before schema 36 keep their original amounts.
   From schema 37 each credit takes the tax on the cumulative net of
   its line less the tax already reversed by credits and live returns.
-  The last part takes the remaining VAT and withholding, even when
-  a return form completes the line. Base amounts use the same difference
+  At the exact line net, the credit takes the remaining VAT and
+  withholding. Beyond it, the line's fraction applies to the cumulative
+  VAT because the gross cap covers the whole invoice. Base amounts use the same difference
   on converted totals, as the invoice converts each tax once.
   The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
   It names the original invoice in BillingReference and writes quantity 1 because
@@ -202,6 +203,12 @@ name it (spec 020).
   the invoice, never more than was invoiced less what came back; a mistake is
   voided with a reason. The seller never takes back its own sale with a return
   invoice of its own (2026-10-02).
+  From schema 37 a return line stores net, VAT and withholding. Older
+  rows keep their quantity-based amounts where a field is absent.
+  The last live quantity or the return that exhausts the line alongside
+  price credits takes the remainder. Each amount is limited to what is
+  left on both the line and invoice. Goods returned after an excess price
+  credit on their line therefore count towards quantity with zero value.
 - **Withholding** (`invoice_withholding`, spec 163): a line may name a code
   from the table, and the fraction of that line's VAT the customer withholds.
   The fraction is copied onto the line, so a later change to the table does

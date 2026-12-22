@@ -559,6 +559,8 @@ pub struct ReturnRow {
 #[serde(rename_all = "camelCase")]
 pub struct ReturnLineRow {
     #[serde(skip_serializing)]
+    pub(crate) allocated_net: Option<Decimal>,
+    #[serde(skip_serializing)]
     pub(crate) allocated_vat: Option<Decimal>,
     #[serde(skip_serializing)]
     pub(crate) allocated_withheld: Option<Decimal>,

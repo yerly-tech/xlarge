@@ -17,7 +17,7 @@ use super::{RETURN_FIELDS, THROUGH_INVOICE, day, returned_part};
 const RETURN_LINE_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
      line.position AS position, line.description AS description, qty, line.unit AS unit, \
      line.unit_price AS unit_price, line.discount AS discount, line.vat_code AS vat_code, \
-     line.vat_rate AS vat_rate, vat AS allocated_vat, withheld AS allocated_withheld";
+     line.vat_rate AS vat_rate, net AS allocated_net, vat AS allocated_vat, withheld AS allocated_withheld";
 
 /// The series each of the workspace's own return documents is numbered from.
 fn series_of(kind: &str) -> Option<(&'static str, &'static str)> {
@@ -79,6 +79,7 @@ pub async fn get_return(handle: &Handle, id: &str) -> Result<Return> {
             .find(|source| source.row.position == line.position)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (line_net, line_vat, line_withheld) = returned_part(source, line.qty, places)?;
+        let line_net = line.allocated_net.unwrap_or(line_net);
         let line_vat = line.allocated_vat.unwrap_or(line_vat);
         let line_withheld = line.allocated_withheld.unwrap_or(line_withheld);
         net += line_net;
@@ -249,22 +250,44 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
     let (line_net, line_vat, line_withheld) = returned_part(source, input.qty, places)?;
     let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
-    // A price credit may already have reversed part of this line. When
-    // the quantity finishes it, return just the tax still on the books.
-    let (line_vat, line_withheld) = match standing.credits.lines.get(&source.row.id) {
-        Some(prior) if prior.net + line_net == source.net => {
-            crate::notes::credit_taxes(source, line_net, places, Some(prior))?
-        }
-        _ => (line_vat, line_withheld),
+    // A rounded quantity share can miss the last cent in either direction.
+    // A price credit can also finish the line before all the goods come back.
+    let credits = &standing.credits;
+    let prior = credits
+        .lines
+        .get(&source.row.id)
+        .cloned()
+        .unwrap_or_default();
+    let finish = input.qty == line.left || prior.net + line_net >= source.net;
+    // A credit past one line's value has already reversed part of the
+    // invoice's other lines. Include this return's other rows in the limit.
+    let take = |part: Decimal, on_line: Decimal, on_invoice: Decimal| {
+        let left = on_line.min(on_invoice).max(Decimal::ZERO);
+        if finish { left } else { part.min(left) }
     };
-    let net = found.net + line_net;
-    let vat = found.vat + line_vat;
-    let withheld = found
+    let already_held = found
         .lines
         .iter()
         .map(|back| back.withheld)
-        .sum::<Decimal>()
-        + line_withheld;
+        .sum::<Decimal>();
+    let line_net = take(
+        line_net,
+        source.net - prior.net,
+        invoice.net - credits.total.net - found.net,
+    );
+    let line_vat = take(
+        line_vat,
+        source.vat - prior.vat,
+        invoice.vat - credits.total.vat - found.vat,
+    );
+    let line_withheld = take(
+        line_withheld,
+        source.withheld - prior.withheld,
+        invoice.withheld - credits.total.withheld - already_held,
+    );
+    let net = found.net + line_net;
+    let vat = found.vat + line_vat;
+    let withheld = already_held + line_withheld;
     let (base_vat, base_withheld) = standing.credit_taxes(vat, withheld)?;
     let base_settled = standing.takes(crate::allocation::minor(net + vat - withheld, places)?)?;
     let (open, companies) = company::bound(handle);
@@ -278,13 +301,15 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
                             AND position = $position)[0];
              CREATE invoice_return_line SET document = type::record('invoice_return', $id),
                  invoice = type::record('invoice', $invoice), line = $line,
-                 qty = type::decimal($qty), vat = type::decimal($vat), withheld = type::decimal($withheld);
+                 qty = type::decimal($qty), net = type::decimal($net),
+                 vat = type::decimal($vat), withheld = type::decimal($withheld);
              UPDATE type::record('invoice_return', $id) SET base_settled = $base_settled,
                  base_vat = $base_vat, base_withheld = $base_withheld
                  WHERE {THROUGH_INVOICE};",
         ))
         .bind("seen", standing.version)
         .bind("base_settled", base_settled)
+        .bind("net", line_net.to_string())
         .bind("vat", line_vat.to_string())
         .bind("withheld", line_withheld.to_string())
         .bind("base_vat", base_vat)

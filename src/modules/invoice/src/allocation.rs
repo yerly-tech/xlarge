@@ -147,6 +147,7 @@ struct ReturnStored {
 
 #[derive(Deserialize, SurrealValue)]
 struct ReturnLineStored {
+    net: Option<Decimal>,
     vat: Option<Decimal>,
     withheld: Option<Decimal>,
     document: String,
@@ -168,8 +169,7 @@ pub(crate) struct Returned {
 pub(crate) struct Credits {
     pub lines: BTreeMap<String, Returned>,
     pub price_gross: Decimal,
-    vat: Decimal,
-    withheld: Decimal,
+    pub total: Returned,
     base_vat: i64,
     base_withheld: i64,
 }
@@ -180,8 +180,9 @@ impl Credits {
         line.net += net;
         line.vat += vat;
         line.withheld += held;
-        self.vat += vat;
-        self.withheld += held;
+        self.total.net += net;
+        self.total.vat += vat;
+        self.total.withheld += held;
     }
 
     fn add_base(&mut self, vat: i64, held: i64) -> Result<()> {
@@ -196,9 +197,12 @@ impl Standing {
     /// rounding in the base currency. The last part clears both tax accounts.
     pub fn credit_taxes(&self, vat: Decimal, held: Decimal) -> Result<(i64, i64)> {
         Ok((
-            minus(self.convert(self.credits.vat + vat)?, self.credits.base_vat)?,
             minus(
-                self.convert(self.credits.withheld + held)?,
+                self.convert(self.credits.total.vat + vat)?,
+                self.credits.base_vat,
+            )?,
+            minus(
+                self.convert(self.credits.total.withheld + held)?,
                 self.credits.base_withheld,
             )?,
         ))
@@ -217,7 +221,7 @@ async fn returned(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(document) AS document, record::id(line) AS line, qty, vat, withheld
+            "SELECT record::id(document) AS document, record::id(line) AS line, qty, net, vat, withheld
              FROM invoice_return_line
              WHERE invoice = type::record('invoice', $id) AND document.voided_at = NONE",
         )
@@ -236,6 +240,7 @@ async fn returned(
             .find(|line| line.row.id == row.line)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (net, vat, withheld) = crate::collections::returned_part(line, row.qty, places)?;
+        let net = row.net.unwrap_or(net);
         let vat = row.vat.unwrap_or(vat);
         let withheld = row.withheld.unwrap_or(withheld);
         credits.add_line(row.line, net, vat, withheld);

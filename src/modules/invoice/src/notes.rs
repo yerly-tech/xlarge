@@ -181,7 +181,7 @@ fn amounts(net: Decimal, line: &crate::model::Line, places: u32) -> Result<(Deci
 /// Price the cumulative credit on a line, then take off what earlier
 /// credits and live returns already reversed. A full reversal uses the
 /// issued figures, including any document-level tax rounding.
-pub(crate) fn credit_taxes(
+fn credit_taxes(
     line: &crate::model::Line,
     net: Decimal,
     places: u32,
@@ -189,18 +189,17 @@ pub(crate) fn credit_taxes(
 ) -> Result<(Decimal, Decimal)> {
     let before = prior.cloned().unwrap_or_default();
     let total = before.net + net;
-    let vat = if total == line.net {
-        line.vat
+    // The gross cap is invoice-wide. Past this line's face value its
+    // withholding fraction still applies to the entire cumulative VAT.
+    let (vat, held) = if total == line.net {
+        (line.vat, line.withheld)
     } else {
-        amounts(total, line, places)?.1
+        let vat = amounts(total, line, places)?.1;
+        (
+            vat,
+            crate::invoices::withheld_of(vat, line.row.withholding_fraction, places)?,
+        )
     };
-    let held = if total >= line.net {
-        line.withheld
-    } else {
-        crate::invoices::withheld_of(vat, line.row.withholding_fraction, places)?.min(line.withheld)
-    };
-    // A pre-36 credit took no withholding. Never reverse more than was
-    // issued, even when the gross cap allows a larger credit on this line.
     Ok((
         (vat - before.vat).max(Decimal::ZERO),
         (held - before.withheld).max(Decimal::ZERO),

@@ -57,7 +57,7 @@ async fn read_book_searched(
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
-                    line.issued_withheld AS issued_withheld, vat, withheld
+                    line.issued_withheld AS issued_withheld, net, vat, withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, net, vat, withheld, line.vat_rate AS vat_rate,
@@ -110,7 +110,7 @@ async fn read_book_all(
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
-                    line.issued_withheld AS issued_withheld, vat, withheld
+                    line.issued_withheld AS issued_withheld, net, vat, withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, net, vat, withheld, line.vat_rate AS vat_rate,
@@ -169,6 +169,7 @@ impl BookCharge {
 /// A returned quantity, with the line it came back from.
 #[derive(Deserialize, SurrealValue)]
 struct BookBack {
+    net: Option<Decimal>,
     vat: Option<Decimal>,
     withheld: Option<Decimal>,
     invoice: String,
@@ -311,7 +312,7 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
             }
         };
         let sum = sums.entry(line.invoice.as_str()).or_default();
-        sum.returned += net + line.vat.unwrap_or(vat);
+        sum.returned += line.net.unwrap_or(net) + line.vat.unwrap_or(vat);
         sum.returned_withheld += line.withheld.unwrap_or(held);
     }
     // An issued invoice reads what its lines kept when it was issued: the

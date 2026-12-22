@@ -1,4 +1,4 @@
--- invoice, schema version 37: keep the VAT and withholding allocated to
+-- invoice, schema version 37: keep the net, VAT and withholding allocated to
 -- each part of a line. A missing amount keeps the earlier pricing rule.
 --
 -- invoice, schema version 36: price notes keep the VAT withheld on each
@@ -322,12 +322,12 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
     END;
     LET $paid = <decimal> math::sum(
             SELECT VALUE amount FROM invoice_payment WHERE invoice = $invoice AND voided_at = NONE);
-    -- A return is that part of the line it reverses, the share divided first,
-    -- as `collections::part_of` takes it.
+    -- Older returns lack stored amounts. Divide first as collections::part_of does.
     LET $returned = <decimal> math::sum(
             SELECT VALUE IF line.issued_net != NONE AND line.issued_vat != NONE THEN
-                    fn::money_half_up(line.issued_net * (qty / line.qty), $places)
+                    (net ?? fn::money_half_up(line.issued_net * (qty / line.qty), $places))
                     + (vat ?? fn::money_half_up(line.issued_vat * (qty / line.qty), $places))
+                ELSE IF net != NONE THEN net + vat
                 ELSE fn::money_line_gross(qty, line.unit_price, line.discount, line.vat_rate, $places) END
             FROM invoice_return_line WHERE invoice = $invoice AND document.voided_at = NONE);
     LET $returned_withheld = <decimal> math::sum(
@@ -459,12 +459,12 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
                 - qty * unit_price * ((100dec - discount) / 100dec) / (1dec + vat_rate / 100dec) END
             FROM invoice_line WHERE invoice = $invoice AND (line_kind ?? 'product') != 'down_payment'), $places)
     END;
-    -- A return is that part of the line it reverses, the share divided first,
-    -- as `collections::part_of` takes it.
+    -- Older returns lack stored amounts. Divide first as collections::part_of does.
     LET $returned = <decimal> math::sum(
             SELECT VALUE IF line.issued_net != NONE AND line.issued_vat != NONE THEN
-                    fn::money_half_up(line.issued_net * (qty / line.qty), $places)
+                    (net ?? fn::money_half_up(line.issued_net * (qty / line.qty), $places))
                     + (vat ?? fn::money_half_up(line.issued_vat * (qty / line.qty), $places))
+                ELSE IF net != NONE THEN net + vat
                 ELSE fn::money_line_gross(qty, line.unit_price, line.discount, line.vat_rate, $places) END
             FROM invoice_return_line WHERE invoice = $invoice AND document.voided_at = NONE);
     LET $credited = <decimal> math::sum(
@@ -1065,6 +1065,8 @@ DEFINE FIELD OVERWRITE invoice ON invoice_return_line TYPE record<invoice> READO
 DEFINE FIELD OVERWRITE line ON invoice_return_line TYPE record<invoice_line> READONLY
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE qty ON invoice_return_line TYPE decimal READONLY ASSERT $value > 0dec;
+DEFINE FIELD OVERWRITE net ON invoice_return_line TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
 DEFINE FIELD OVERWRITE vat ON invoice_return_line TYPE option<decimal> READONLY
     ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
 DEFINE FIELD OVERWRITE withheld ON invoice_return_line TYPE option<decimal> READONLY

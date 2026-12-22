@@ -334,7 +334,7 @@ quantities = [
   "invoice_partner.version", "invoice.places",
   # A payment's amount and version; a return's version and what came back.
   "invoice_payment.amount", "invoice_payment.version", "invoice_return.version",
-  "invoice_return_line.qty", "invoice_return_line.vat", "invoice_return_line.withheld", "invoice.total",
+  "invoice_return_line.qty", "invoice_return_line.net", "invoice_return_line.vat", "invoice_return_line.withheld", "invoice.total",
   # What a line charged: its place, how much, at what price, discount and VAT.
   # The fraction copied onto the line, and the fraction the empty table holds (spec 163).
   "invoice_line.position", "invoice_line.qty", "invoice_line.unit_price",
