@@ -147,7 +147,6 @@ it is published.
 
 ### Fixed
 
-- Erasure requests and the monthly retention job now work in workspaces where some modules were never switched on. Both stop if a table that should exist is missing, so a lost invoice table cannot shorten a customer's retention period (#243, #280).
 - A foreign-currency invoice settled in parts now leaves the customer's receivable at exactly nought in the workspace's currency. Each payment, price credit note and customer return stores, when it is recorded, its share of what the invoice put on 120, so the one that settles the last cent takes the last kuruş (3.33 and 6.67 dollars of a 10.00 invoice at 41.50 take 138.20 and 276.80). A new invoice converts its VAT on its own and puts the rest on revenue (8.33 dollars with 20 percent VAT at 41.50 posts 345.69 and 69.31), and stores what it posts. A payment stores the rate of its day and the cash that arrived; a payment day with no rate at all for the currency is refused, naming the currency and the day, where the invoice's rate was silently used. The posting run reads what was stored, so a rate typed later or a later document moves nothing already posted. Rows recorded before keep the formula they were posted with (invoice schema 35).
 - That foreign-currency settlement also holds when documents race, shares come out below nought, a rate is missing, money is part refunded and amounts are huge. A payment, credit note or return line worked out against an invoice that another document moved meanwhile (two lines added to one return at once, say) is refused as stale before anything is written or any cap is asked, and a payment is worked out again, three times at most. A share below nought, which payments an older build recorded can leave, is posted as a correction: the same amounts on the other sides, the VAT and the withholding kept on theirs; the run compares sides as well as amounts, so a one-kuruş gain that turns into a one-kuruş loss is posted again. A part refund that leaves a payment no exchange difference reverses the one it had, so no kuruş of gain stays on 646. A debit note that would carry the receivable past what the books hold is refused with `invoice.amount_too_large`, and no sum wraps or saturates. A bank transfer confirmed on a day with no rate for its currency is refused with `invoice.no_rate_for_the_day` and stays pending; money a provider took whose invoice payment cannot be recorded names why on its transaction (`unrecorded`) until a later delivery records it, on the day the money was taken and at that day's rate. A customer return whose withholding cancels a share below nought, so that its gross is nought, is posted too (payment schema 12).
 - Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
@@ -276,6 +275,7 @@ it is published.
   again at 23:00 when the clocks go back, and 08:00 stays 08:00 after they
   go forward.
 - An automation schedule with `at_hour` runs at that hour where the workspace is and keeps its local hour across daylight saving, and a date rule reads a stored instant as the workspace day rather than its UTC prefix.
+- Erasure requests and the monthly retention job now work in workspaces where some modules were never switched on. Both stop if a table that should exist is missing, so a lost invoice table cannot shorten a customer's retention period (#243, #280).
 - A read of the assistant's name index is tried again when it fails, so a
   collision or a busy database no longer costs an ask its display names. An ask
   that lost them sends the person's words as they were typed, and a name a tool
@@ -753,5 +753,6 @@ first told the customer the wrong thing (invariant 859).
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
+- `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
