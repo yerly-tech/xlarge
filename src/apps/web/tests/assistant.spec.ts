@@ -121,5 +121,27 @@ for (const [width, height, name] of [
     // phone's page (Yerly, 2026-10-06).
     const draftWide = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(draftWide).toBeLessThanOrEqual(width);
+
+    // A second request leaves a write for the person to review.
+    await menu("agents.nav.assistant");
+    await page.route("**/api/v1/action", (route) => {
+      if (route.request().postDataJSON().action?.name !== "agents.ask") return route.continue();
+      return route.fulfill({ json: { steps: [{
+        outcome: "waiting", action: "sales.create_quote",
+        input: { partner: "partner:7", other: "unlabelled" },
+        preview: { partner: { label: "sales.field.partner", value: customer } },
+      }] } });
+    });
+    await asking.getByRole("combobox", { name: text("agents.field.rights"), exact: true })
+      .selectOption({ label: text("agents.rights.sales.drafting_quotes") });
+    await asking.getByLabel(text("agents.field.words"), { exact: true }).fill("prepare a quote");
+    await asking.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+    await steps.getByRole("button", { name: text("agents.action.take"), exact: true }).press("Enter");
+    const review = steps.getByRole("alertdialog");
+    await expect(review).toContainText(text("sales.field.partner"));
+    await expect(review).toContainText(customer);
+    await expect(review).toContainText("unlabelled");
+    await review.getByRole("button", { name: text("action.cancel") }).press("Enter");
+    await expect(review).toHaveCount(0);
   });
 }

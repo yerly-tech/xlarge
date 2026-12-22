@@ -49,3 +49,66 @@ for (const [width, height, name] of [
     await expect(bubble.getByRole("heading", { name: "Fatura kesmek" })).toBeVisible();
   });
 }
+
+test("review a waiting step by keyboard, cancel, retry a refusal and send once", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const token = await signIn(page);
+  const text = await labels(page);
+  if (!(await act(page, token, "agents.model", {})).model) {
+    await act(page, token, "agents.set_model", {
+      place: "local", endpoint: "walk-model", model: "walk-model",
+    });
+  }
+  const input = { paidOn: "2026-12-22", amount: "1234.50", partner: "partner:7", phone: "private", extra: "x".repeat(80) };
+  const step = {
+    action: "invoice.record_payment", outcome: "waiting", input,
+    preview: {
+      paidOn: { label: "invoice.field.paid_on", value: input.paidOn, format: "date" },
+      amount: { label: "invoice.field.amount", value: input.amount, format: "money" },
+      partner: { label: "sales.field.partner", value: "Acme" },
+      phone: { value: "[masked]" },
+    },
+  };
+  const writes: unknown[] = [];
+  await page.route("**/api/v1/action", async (route) => {
+    const body = route.request().postDataJSON();
+    const call = typeof body.action === "string" ? body : body.action;
+    if (["agents.ask", "help.ask"].includes(call.name ?? call.action)) {
+      return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
+    }
+    if ((call.name ?? call.action) !== step.action) return route.continue();
+    writes.push(call.context);
+    if (writes.length === 1) return route.fulfill({ status: 422, json: { code: "action.bad_input" } });
+    return route.fulfill({ json: null });
+  });
+  await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+  const bubble = page.getByRole("dialog", { name: text("helper.title") });
+  const ask = async () => {
+    await bubble.getByRole("textbox", { name: text("helper.ask") }).fill("record payment");
+    await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+  };
+  await ask();
+  const card = bubble.getByRole("alertdialog", { name: text("action.confirm") });
+  await expect(card).toContainText(text("invoice.field.paid_on"));
+  await expect(card).toContainText("Acme");
+  await expect(card).toContainText("1.234,50");
+  await expect(card).toContainText("extra");
+  await expect(card).toContainText(input.extra);
+  await expect(card).not.toContainText("private");
+  expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await card.getByRole("button", { name: text("action.cancel") }).press("Enter");
+  await expect(card).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await ask();
+  const yes = card.getByRole("button", { name: text("action.yes_go_ahead") });
+  await yes.press("Enter");
+  await expect(card.getByRole("alert")).toContainText(text("action.bad_input"));
+  expect(writes).toEqual([input]);
+  await yes.evaluate((el) => {
+    (el as HTMLButtonElement).click();
+    (el as HTMLButtonElement).click();
+  });
+  await expect(bubble).toContainText(text("agents.outcome.taken"));
+  await expect(card).toHaveCount(0);
+  expect(writes).toEqual([input, input]);
+});
