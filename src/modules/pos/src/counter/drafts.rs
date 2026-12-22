@@ -281,7 +281,7 @@ struct Picked {
     product: xlarge_module_products::published::ProductRef,
     variant: String,
     name: String,
-    /// Added to the list price, in whole kurus. Nought is the product's own price.
+    /// Added to the list price, in hundredths. Nought is the product's own price.
     extra: i64,
 }
 
@@ -419,7 +419,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
     let vat = vat.ok_or_else(|| AppError::new("pos.no_vat").with("sku", product.sku.clone()))?;
     // A rule, or the catalog when none matches. A typed price other than that
     // standard is still a manager's. The line keeps the catalog price beside it.
-    // The variant's extra, in whole kurus, is part of the standard.
+    // The variant's extra, in hundredths, is part of the standard.
     let ruled = xlarge_module_sales::published::ruled_price(
         ctx,
         &product.id,
@@ -438,7 +438,8 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
     } else {
         Decimal::new(picked.extra, 2)
     };
-    let standard = base + extra;
+    let places = currency(ctx).await?.1;
+    let standard = at_places(base + extra, places);
     let price = match input.price {
         Some(price) if price != standard => {
             if !xlarge_platform::permission::allows_for(ctx.principal(), "pos.admin") {
@@ -451,7 +452,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
         }
         _ => standard,
     };
-    let list_price = listed.unwrap_or(base) + extra;
+    let list_price = at_places(listed.unwrap_or(base) + extra, places);
     let rate = xlarge_module_tax::published::by_code(handle, &vat)
         .await?
         .ok_or_else(|| AppError::new("pos.no_vat").with("sku", product.sku.clone()))?;

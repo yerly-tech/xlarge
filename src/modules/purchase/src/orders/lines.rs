@@ -79,7 +79,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<LineView> {
     };
     let extra = rust_decimal::Decimal::new(variant.price_extra, 2);
     let unit_price = match catalog {
-        Some(price) => price + extra,
+        Some(price) => money(price + extra, places_of(handle, &found.currency).await?),
         None => input.unit_price,
     };
     let id = ids::new_id();

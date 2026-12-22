@@ -14,7 +14,7 @@ What the laboratory buys, and what people ask for (spec 019).
   reached through that parent. A draft gathers lines (a
   product and its variant, how much, in which unit, at what price, at a buying VAT rate, and
   optionally a discount percent and the day it is expected). The default variant
-  when none is named; the supplier's price plus the variant's extra, in whole kuruş. The net, the
+  when none is named; the supplier's price plus the variant's extra, in hundredths. The net, the
   receipt and a return use that discounted price, half up at the currency's
   places. `purchase.late` lists every line still open past its expected day
   on an approved or partly received order.

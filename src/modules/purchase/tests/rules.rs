@@ -33,6 +33,10 @@ fn d(text: &str) -> Decimal {
 }
 
 pub(super) async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+pub(super) async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -40,7 +44,7 @@ pub(super) async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )

@@ -1,7 +1,7 @@
 //! A purchase line names a variant (spec 187).
 //!
 //! The default variant when the product has none named; the supplier's price
-//! plus the variant's extra, in whole minor units of the currency. A line written before this field
+//! plus the variant's extra, in hundredths. A line written before this field
 //! existed reads as the default, and its quantity does not move.
 
 use rust_decimal::Decimal;
@@ -26,6 +26,10 @@ struct Acid {
 }
 
 async fn acid_with_size(world: &rules::World) -> Result<Acid> {
+    with_extra(world, 1_500).await
+}
+
+async fn with_extra(world: &rules::World, extra: i64) -> Result<Acid> {
     let size = product_variants::add_attribute(
         &world.handle,
         NewAttribute {
@@ -56,7 +60,7 @@ async fn acid_with_size(world: &rules::World) -> Result<Acid> {
             code: Some("ACID-M".into()),
             barcode: None,
             values: vec![size.values[0].id.clone()],
-            price_extra: Some(1_500),
+            price_extra: Some(extra),
             cost: Some(800),
         },
     )
@@ -72,7 +76,7 @@ async fn acid_with_size(world: &rules::World) -> Result<Acid> {
         NewSupplierPrice {
             product: "ACID".into(),
             partner: world.supplier.clone(),
-            currency: Some("TRY".into()),
+            currency: None,
             min_qty: d("1"),
             unit_price: d("100"),
             lead_days: None,
@@ -409,5 +413,26 @@ async fn an_old_receipt_returns_from_the_default_variant() -> Result<()> {
     let receipt = receipts_of(&world, &line).await?.remove(0);
     returns::send_back(&world.buyer, sending(&receipt, "2")).await?;
     assert_eq!(held(&world, &acid).await?, (d("0"), d("0")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_variant_price_rounds_after_adding_hundredths() -> Result<()> {
+    for (currency, price) in [("JPY", "116"), ("KWD", "115.50"), ("TRY", "115.50")] {
+        let world = rules::ready_in(currency).await?;
+        let acid = with_extra(&world, 1_550).await?;
+        let order = orders::create(
+            &world.buyer,
+            NewOrder {
+                partner: world.supplier.clone(),
+                currency: None,
+                note: None,
+            },
+        )
+        .await?;
+        let sized =
+            orders::add_line(&world.buyer, line_on(&order.row.id, Some(&acid.medium))).await?;
+        assert_eq!(sized.line.unit_price, d(price), "{currency}");
+    }
     Ok(())
 }

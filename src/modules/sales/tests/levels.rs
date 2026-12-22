@@ -61,7 +61,7 @@ async fn kurus_of_line(world: &rules::World, partner: &str) -> Result<i64> {
     )
     .await?;
     let added = xlarge_module_sales::actions::add_line(&world.ctx, line_on(&quote.row.id)).await?;
-    xlarge_module_sales::cost::kurus_of(added.line.row.unit_price)
+    xlarge_module_sales::cost::kurus_of(added.line.row.unit_price, 2)
 }
 
 #[tokio::test]
@@ -188,7 +188,7 @@ async fn a_customers_level_is_the_price_and_the_public_page_groups_by_level() ->
     )
     .await?;
     assert_eq!(
-        xlarge_module_sales::cost::kurus_of(one.expect("the level price"))?,
+        xlarge_module_sales::cost::kurus_of(one.expect("the level price"), 2)?,
         700
     );
     let five = prices::for_sale(
@@ -200,13 +200,13 @@ async fn a_customers_level_is_the_price_and_the_public_page_groups_by_level() ->
     )
     .await?;
     assert_eq!(
-        xlarge_module_sales::cost::kurus_of(five.expect("the quantity break"))?,
+        xlarge_module_sales::cost::kurus_of(five.expect("the quantity break"), 2)?,
         200
     );
     assert_eq!(kurus_of_line(&world, &world.customer).await?, 700);
     let open = prices::for_sale(&world.ctx, &visit, Some(&plain), d("1"), Some(d("800"))).await?;
     assert_eq!(
-        xlarge_module_sales::cost::kurus_of(open.expect("the default list"))?,
+        xlarge_module_sales::cost::kurus_of(open.expect("the default list"), 2)?,
         1_000
     );
     assert_eq!(kurus_of_line(&world, &plain).await?, 1_000);
@@ -223,7 +223,7 @@ async fn a_customers_level_is_the_price_and_the_public_page_groups_by_level() ->
     )
     .await?;
     assert_eq!(
-        xlarge_module_sales::cost::kurus_of(own.expect("the customer's own rule"))?,
+        xlarge_module_sales::cost::kurus_of(own.expect("the customer's own rule"), 2)?,
         400
     );
 

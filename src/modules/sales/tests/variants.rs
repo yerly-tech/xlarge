@@ -248,3 +248,29 @@ async fn an_old_line_reads_as_the_default_variant() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn currency_places_kwd_variant_extra_stays_in_hundredths() -> Result<()> {
+    let world = rules::ready_in("2026-09-30T09:00:00Z", "KWD").await?;
+    let shirt = shirt(&world).await?;
+    let quote = actions::create(
+        &world.ctx,
+        NewQuote {
+            partner: world.customer.clone(),
+            currency: None,
+            valid_until: None,
+            note: None,
+            prepayment_percent: None,
+        },
+    )
+    .await?;
+    let sized =
+        actions::add_line(&world.ctx, product_line(&quote.row.id, Some(&shirt.medium))).await?;
+    assert_eq!(
+        sized.line.row.variant.as_deref(),
+        Some(shirt.medium.as_str())
+    );
+    assert_eq!(sized.line.row.unit_price, d("115"));
+
+    Ok(())
+}

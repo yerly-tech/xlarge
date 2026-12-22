@@ -197,26 +197,40 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     // the document's company; the predicate is the wall. A company session is
     // not granted that graph, and a missing parent must not read as
     // `company:the`.
+    #[derive(Deserialize, SurrealValue)]
+    struct Posted {
+        product: String,
+        company: String,
+        minor: i64,
+        places: u32,
+        posted_at: String,
+    }
     let mut landed = handle
         .conn()
         .query(
             "SELECT record::id(product) AS product,
                     record::id(landed.company ?? type::record('company', 'the')) AS company,
-                    <decimal> math::sum(amount) / 100dec AS value,
+                    math::sum(amount) AS minor,
+                    landed.places ?? 2 AS places,
                     time::format(landed.posted_at, '%+') AS posted_at
              FROM stock_landed_cost_line
              WHERE landed.state = 'posted' AND landed.day <= $day
                AND ($xl_open = true OR \
                     record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
-             GROUP BY product, company, posted_at;",
+             GROUP BY product, company, places, posted_at;",
         )
         .bind(("day", day))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let landed: Vec<Added> = landed.take(0).map_err(AppError::from)?;
-    added.extend(landed);
+    let landed: Vec<Posted> = landed.take(0).map_err(AppError::from)?;
+    added.extend(landed.into_iter().map(|row| Added {
+        product: row.product,
+        company: row.company,
+        value: Decimal::new(row.minor, row.places),
+        posted_at: row.posted_at,
+    }));
     // Every layer belongs to one product and company: grouping once turns the
     // old scan of all layers for every product into one pass over them,
     // so the work grows with the moves, not their square.

@@ -17,7 +17,7 @@ fn d(text: &str) -> Decimal {
 }
 
 fn kurus(price: Decimal) -> i64 {
-    kurus_of(price).expect("a price in kuruş")
+    kurus_of(price, 2).expect("a price in hundredths")
 }
 
 async fn product(world: &rules::World, sku: &str) -> Result<xlarge_module_products::model::Record> {

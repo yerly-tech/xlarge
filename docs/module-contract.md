@@ -224,6 +224,13 @@ letter into a plain `i` and a combining dot — so a product stored under one ke
 was searched for under another and was simply not found. The platform's schema
 is applied before any module's, so the function is there.
 
+**Declare the unit of every new integer money field.** Variant surcharges,
+minimum price margins, carrier fees and monetary band thresholds store hundredths
+of a major unit in every currency. Loyalty discounts and payment intents store
+the document currency's minor units. Landed costs and shares use the posting
+currency's minor units at the recorded scale. Older postings without a scale
+keep two places.
+
 **Work money out with `fn::money_line_gross`, as the screens do.** A rule in a
 schema, or an alert's query, that asks what a document comes to — never more
 paid than is open, an invoice still owed past its day — reads the platform's
