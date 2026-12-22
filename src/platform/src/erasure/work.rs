@@ -117,6 +117,35 @@ impl Catalog {
         out
     }
 
+    /// Apply one numbered erasure and queue its cleanup in the same transaction
+    /// as the caller's log write. Catalog names cannot contain a colon, so
+    /// custom keys can travel in the existing fields list through sweep and
+    /// store moves. An older copy contributes no keys of its own.
+    pub(super) fn apply_one(&self, restored: bool) -> String {
+        // Keep the original payload for live subscribers.
+        let marker = if restored { ", restored: true" } else { "" };
+        format!(
+            "LET $label = 'Erased #' + <string> $n;
+{erase}    LET $own = array::union(
+        (SELECT VALUE 'custom:' + key FROM custom_field
+            WHERE kind = $t.table AND personal = true),
+        $t.fields.filter(|$field| string::starts_with($field, 'custom:')));
+    IF array::len($own) > 0 {{
+        UPDATE custom_value
+            SET values = object::from_entries(
+                    object::entries(values).filter(|$e| ('custom:' + $e[0]) NOT IN $own)),
+                version = version + 1
+            WHERE kind = $t.table AND record = $t.id
+    }};
+    CREATE type::record('_outbox', rand::ulid()) SET
+        name = '{DONE}', payload = {{ entry: $entry{marker} }}, at = time::now(),
+        attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
+        script_depth = $script_depth;
+",
+            erase = self.erase_one()
+        )
+    }
+
     /// The body an approved request runs: each record erased, numbered, logged
     /// with no value, and announced to the sweep — all in the decision's own
     /// transaction, so a server that stops leaves neither the yes nor the work.
@@ -126,30 +155,15 @@ impl Catalog {
     IF !schema::table::exists($t.table) {{ {MISSING_TABLE} }};
     UPSERT erasure_counter:only SET last += 1;
     LET $n = (SELECT VALUE last FROM ONLY erasure_counter:only);
-    LET $label = 'Erased #' + <string> $n;
-{erase}    -- The record's fields of the workspace's own marked personal (spec 134,
-    -- decision 5) go with it; the others stay.
-    LET $own = (SELECT VALUE key FROM custom_field
-                WHERE kind = $t.table AND personal = true);
-    IF array::len($own) > 0 {{
-        UPDATE custom_value
-            SET values = object::from_entries(
-                    object::entries(values).filter(|$e| $e[0] NOT IN $own)),
-                version = version + 1
-            WHERE kind = $t.table AND record = $t.id
-    }};
     LET $entry = rand::ulid();
-    CREATE type::record('erasure_log', $entry) SET
-        number = $n, kind = $t.table, record = $t.id, fields = $t.fields,
+{apply}    CREATE type::record('erasure_log', $entry) SET
+        number = $n, kind = $t.table, record = $t.id,
+        fields = array::concat($t.fields, $own),
         reason = $input.reason, request = $request_id,
         requested_by = $asker, decided_by = $decider, controller = $input.controller;
-    CREATE type::record('_outbox', rand::ulid()) SET
-        name = '{DONE}', payload = {{ entry: $entry }}, at = time::now(),
-        attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
-        script_depth = $script_depth;
 }};
 ",
-            erase = self.erase_one()
+            apply = self.apply_one(false)
         )
     }
 }
@@ -188,7 +202,9 @@ pub(super) fn catalog() -> crate::error::Result<&'static Catalog> {
 /// no rows only if the workspace never reached the version that defined it.
 /// Keep the check and the read in one statement. The answer comes back
 /// already checked, so no caller can miss a read that failed.
-pub(super) async fn read_table(
+/// The read must be built from trusted SQL. Pass record identifiers and
+/// other input through `binds`.
+pub async fn read_table(
     handle: &crate::db::Handle,
     table: &str,
     module: &str,

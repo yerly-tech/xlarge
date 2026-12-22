@@ -879,6 +879,61 @@ async fn a_mailbox_is_read_one_message_at_a_time_within_its_limits() -> Result<(
     Ok(())
 }
 
+/// A photo whose base64 lost one character is kept as it was written: it does
+/// not stop its letter, nor the letter after it.
+#[tokio::test]
+async fn a_damaged_photo_does_not_stop_its_letter_or_the_next_one() -> Result<()> {
+    // A whole small JPEG, `!` in the place of its ninth character.
+    const DAMAGED: &str = "/9j/4AAQ!kZJRgABAQAAAQABAAD/2Q==";
+    let ready = ready().await?;
+    let channel =
+        talk::create_channel(&ready.handle, ready.owner.actor(), "Desk", None, "team").await?;
+    incoming::set_alias(
+        &ready.handle,
+        incoming::AliasSetting {
+            local: "desk".into(),
+            target: "channel".into(),
+            record: Some(channel.id.clone()),
+        },
+    )
+    .await?;
+    let photo = format!(
+        "From: Sam <sam@example.com>\r\nTo: desk@acme.test\r\nSubject: The photo\r\nMessage-ID: <photo-1@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=bound\r\n\r\n--bound\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee the photo.\r\n--bound\r\nContent-Type: image/jpeg; name=\"photo.jpg\"\r\nContent-Disposition: attachment; filename=\"photo.jpg\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{DAMAGED}\r\n--bound--\r\n"
+    );
+    let after = letter(
+        "Sam <sam@example.com>",
+        "desk@acme.test",
+        "after-2@example.com",
+        "And then",
+        "An ordinary letter.",
+    );
+    let port = a_mailbox(vec![photo, after]).await;
+    incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+    ready
+        .call(
+            &ready.owner,
+            "mail.set_box",
+            a_box("127.0.0.1", port, "none"),
+        )
+        .await?;
+
+    let fetched = incoming::fetch_within(&ready.owner, &incoming::ReadLimits::default()).await?;
+    assert_eq!((fetched.landed, fetched.waiting), (2, 0), "{fetched:?}");
+
+    let mut found = ready
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM attachment WHERE name = 'photo.jpg'")
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = found.take(0).map_err(AppError::from)?;
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let (_, bytes) =
+        xlarge_platform::files::read(&ready.handle, ready.owner.files(), &ids[0]).await?;
+    assert_eq!(bytes, DAMAGED.as_bytes());
+    Ok(())
+}
+
 /// An address is not pointed at an app the workspace does not have.
 #[tokio::test]
 async fn an_alias_to_an_app_the_workspace_does_not_have_is_refused() -> Result<()> {

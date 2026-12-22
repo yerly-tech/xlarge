@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 52
+schema_version = 53
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -276,14 +276,14 @@ quantities = [
   # The weight and the number of parcels written on a delivery note.
   "stock_delivery.weight_kg", "stock_delivery.parcels",
   # A carrier's delivery rule (spec 178, A35): where the band starts, in grams
-  # or whole minor currency units, and the fee in whole minor currency units.
+  # or hundredths of a major unit, and the fee in hundredths.
   "stock_carrier_band.position", "stock_carrier_band.from_value", "stock_carrier_band.fee_kurus",
   "stock_pick_batch_line.position", "stock_pick_batch_line.qty", "stock_pick_batch_line.picked",
   # What one unit weighs, and what a landed cost spread over the receipt lines
   # it names: the document's amount, each line's share, and the facts it spreads
   # by. Money is whole minor currency units.
   "stock_item.weight_kg",
-  "stock_landed_cost.amount", "stock_landed_cost.version",
+  "stock_landed_cost.amount", "stock_landed_cost.places", "stock_landed_cost.version",
   "stock_landed_cost_line.position", "stock_landed_cost_line.qty",
   "stock_landed_cost_line.weight_kg", "stock_landed_cost_line.base_value",
   "stock_landed_cost_line.amount",

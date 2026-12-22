@@ -66,6 +66,30 @@ fn a_missing_value_is_empty_rather_than_the_word_null() {
     assert!(!csv.contains("null"), "{csv}");
 }
 
+#[test]
+fn a_json_number_that_would_round_stays_text() {
+    let table = partners();
+    let cell = |value| {
+        let row = serde_json::json!({ "balance": value });
+        table.sheet_cell(&row, &table.columns[2])
+    };
+    for value in [
+        serde_json::json!(9_007_199_254_740_993_i64),
+        serde_json::json!(-9_007_199_254_740_993_i64),
+        serde_json::json!(u64::MAX),
+    ] {
+        assert_eq!(cell(value.clone()), Cell::Text(value.to_string()));
+    }
+    assert_eq!(
+        cell(serde_json::json!(9_007_199_254_740_992_i64)),
+        Cell::Number(9_007_199_254_740_992.0)
+    );
+    // A JSON fraction is a float already, so writing it as one changes nothing.
+    for value in [12.5, 0.1 + 0.2, 1e-7, 1e21, 1e300] {
+        assert_eq!(cell(serde_json::json!(value)), Cell::Number(value));
+    }
+}
+
 /// A quantity, an amount and a rate are decimals, and a decimal is a string
 /// on the wire. Deciding a cell's kind by the JSON type therefore made every
 /// one of them a text cell: left aligned, flagged "number stored as text",

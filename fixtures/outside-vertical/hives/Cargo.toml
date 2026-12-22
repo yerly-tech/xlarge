@@ -8,7 +8,7 @@
 name = "apiary-hives"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.98"
 authors = ["Yerly Tech"]
 publish = false
 license = "FSL-1.1-ALv2"
