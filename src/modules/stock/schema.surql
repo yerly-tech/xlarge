@@ -1,3 +1,5 @@
+-- stock, schema version 53: remember the scale of each new landed posting.
+--
 -- stock, schema version 52: counting a line and closing the sheet both
 -- advance the stocktake version so concurrent writes conflict (ADR 0014).
 --
@@ -1496,6 +1498,10 @@ DEFINE FIELD OVERWRITE method ON stock_landed_cost TYPE string
     ASSERT $value IN ['equal', 'qty', 'weight', 'value'];
 -- Whole minor currency units, never a fraction of one.
 DEFINE FIELD OVERWRITE amount ON stock_landed_cost TYPE int ASSERT $value > 0;
+-- An older posting without a scale keeps its original two decimal places.
+-- New postings and their line shares use the recorded currency scale.
+DEFINE FIELD OVERWRITE places ON stock_landed_cost TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE state ON stock_landed_cost TYPE string DEFAULT 'draft'
     ASSERT $value IN ['draft', 'posted'];
 DEFINE FIELD OVERWRITE day ON stock_landed_cost TYPE string
@@ -1581,7 +1587,9 @@ DEFINE FIELD OVERWRITE carrier ON stock_carrier_band TYPE record<stock_carrier>
 DEFINE FIELD OVERWRITE position ON stock_carrier_band TYPE int ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE kind ON stock_carrier_band TYPE string
     ASSERT $value IN ['fixed', 'weight', 'amount', 'free'];
+-- Grams for weight bands, hundredths of the major unit for money thresholds.
 DEFINE FIELD OVERWRITE from_value ON stock_carrier_band TYPE int ASSERT $value >= 0;
+-- Hundredths of the major unit in every currency, including JPY and KWD.
 DEFINE FIELD OVERWRITE fee_kurus ON stock_carrier_band TYPE int ASSERT $value >= 0;
 DEFINE INDEX OVERWRITE stock_carrier_band_place ON stock_carrier_band FIELDS carrier, position UNIQUE;
 

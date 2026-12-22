@@ -376,7 +376,14 @@ async fn restore_clears_remaining_copies_even_without_the_target_table() {
     let handle = server(&fixture).await;
     handle
         .conn()
-        .query("REMOVE TABLE partner")
+        .query(
+            "REMOVE TABLE partner;
+             CREATE custom_field:phone SET kind = 'partner', key = 'phone',
+                 label = 'Phone', type = 'text', personal = true;
+             CREATE custom_value:one SET kind = 'partner', record = $person,
+                 values = { phone: 'private', zone: 'north' };",
+        )
+        .bind(("person", id.clone()))
         .await
         .expect("query")
         .check()
@@ -405,6 +412,15 @@ async fn restore_clears_remaining_copies_even_without_the_target_table() {
     )
     .await
     .expect("replayed");
+    // Copies from older servers have only the catalog fields.
+    let values: Option<serde_json::Value> = handle
+        .conn()
+        .query("SELECT VALUE values FROM ONLY custom_value:one")
+        .await
+        .unwrap()
+        .take(0)
+        .unwrap();
+    assert_eq!(values, Some(serde_json::json!({"zone": "north"})));
     assert_eq!(count, 1);
     assert!(
         !everything(&fixture, "mailing_list_member")

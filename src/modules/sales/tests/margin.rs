@@ -29,6 +29,7 @@ impl UnitCost for Fixed {
         &'a self,
         _handle: &'a Handle,
         _product: &'a str,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         let cost = self.0;
         Box::pin(async move { Ok(cost) })
@@ -43,6 +44,7 @@ impl UnitCost for Counting {
         &'a self,
         _handle: &'a Handle,
         _product: &'a str,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move { Ok(Some(100)) })
@@ -204,5 +206,22 @@ async fn the_same_product_is_asked_once() -> Result<()> {
     cost::fill_from(&world.ctx, &quote.row.currency, &mut quote.lines, &asked).await?;
     assert_eq!(asked.0.load(Ordering::SeqCst), 1);
     assert_eq!(quote.lines[0].margin, quote.lines[1].margin);
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_quote_margin() -> Result<()> {
+    for (currency, cost, expected) in [("TRY", 250, 1500), ("JPY", 3, 14), ("KWD", 2501, 14998)] {
+        let world = super::rules::ready_in("2026-09-30T09:00:00Z", currency).await?;
+        let mut quote = quoted(&world, None).await?;
+        cost::fill_from(
+            &world.ctx,
+            &quote.row.currency,
+            &mut quote.lines,
+            &Fixed(Some(cost)),
+        )
+        .await?;
+        assert_eq!(quote.lines[0].margin, Some(expected), "{currency}");
+    }
     Ok(())
 }

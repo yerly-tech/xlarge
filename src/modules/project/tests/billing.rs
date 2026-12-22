@@ -35,6 +35,10 @@ fn line(sku: &str, description: &str) -> DraftLine {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -44,7 +48,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -123,47 +127,7 @@ async fn ids(world: &World, query: &str, key: &str, value: &str) -> Result<Vec<S
 async fn service_hours_are_invoiced_once_at_the_line_price_and_the_project_shows_its_profit()
 -> Result<()> {
     let world = ready().await?;
-    let order_id = xlarge_module_sales::published::draft_order(
-        &world.ctx,
-        DraftOrder {
-            partner: world.customer.clone(),
-            note: None,
-            lines: vec![line("VISIT", "Sampling visit")],
-        },
-    )
-    .await?;
-    let order = xlarge_module_sales::orders::get(&world.handle, &order_id).await?;
-    let service = order.lines[0].row.id.clone();
-    work::arm(&world.ctx, &service).await?;
-    xlarge_module_sales::orders::confirm(
-        &world.ctx,
-        xlarge_module_sales::model::At {
-            id: order.row.id.clone(),
-            version: order.row.version,
-        },
-    )
-    .await?;
-    work::open_armed(&world.ctx, &order.row.id).await?;
-
-    let project_id = ids(
-        &world,
-        "SELECT VALUE record::id(id) FROM project WHERE sale_line = $line",
-        "line",
-        &service,
-    )
-    .await?;
-    assert_eq!(project_id.len(), 1, "one project for the line");
-    let project_id = project_id[0].clone();
-    let task_id = ids(
-        &world,
-        "SELECT VALUE record::id(id) FROM project_task WHERE project = type::record('project', $project)",
-        "project",
-        &project_id,
-    )
-    .await?;
-    assert_eq!(task_id.len(), 1, "one task");
-    let task_id = task_id[0].clone();
-
+    let (project_id, task_id) = service_task(&world).await?;
     let card = xlarge_module_employees::actions::create(
         &world.handle,
         "system",
@@ -462,5 +426,79 @@ async fn a_failed_invoice_mark_leaves_no_draft_and_the_retry_bills_once() -> Res
     )
     .await?;
     assert_eq!(invoices.len(), 1, "the retry bills the hours once");
+    Ok(())
+}
+
+async fn service_task(world: &World) -> Result<(String, String)> {
+    let order_id = xlarge_module_sales::published::draft_order(
+        &world.ctx,
+        DraftOrder {
+            partner: world.customer.clone(),
+            note: None,
+            lines: vec![line("VISIT", "Sampling visit")],
+        },
+    )
+    .await?;
+    let order = xlarge_module_sales::orders::get(&world.handle, &order_id).await?;
+    let service = order.lines[0].row.id.clone();
+    work::arm(&world.ctx, &service).await?;
+    xlarge_module_sales::orders::confirm(
+        &world.ctx,
+        xlarge_module_sales::model::At {
+            id: order.row.id.clone(),
+            version: order.row.version,
+        },
+    )
+    .await?;
+    work::open_armed(&world.ctx, &order.row.id).await?;
+
+    let project_id = ids(
+        world,
+        "SELECT VALUE record::id(id) FROM project WHERE sale_line = $line",
+        "line",
+        &service,
+    )
+    .await?;
+    assert_eq!(project_id.len(), 1, "one project for the line");
+    let project_id = project_id[0].clone();
+    let task_id = ids(
+        world,
+        "SELECT VALUE record::id(id) FROM project_task WHERE project = type::record('project', $project)",
+        "project",
+        &project_id,
+    )
+    .await?;
+    assert_eq!(task_id.len(), 1, "one task");
+    let task_id = task_id[0].clone();
+
+    Ok((project_id, task_id))
+}
+
+#[tokio::test]
+async fn currency_places_invoiced_hours() -> Result<()> {
+    for (currency, expected) in [("TRY", 30_000), ("JPY", 300), ("KWD", 300_000)] {
+        let world = ready_in(currency).await?;
+        let (id, task) = service_task(&world).await?;
+        work::log(
+            &world.ctx,
+            serde_json::from_value(serde_json::json!({
+                "task": task, "hours": "3"
+            }))
+            .expect("hours"),
+        )
+        .await?;
+        let before = work::project(&world.ctx, &id).await?;
+        work::bill(
+            &world.ctx,
+            Billing {
+                id: id.clone(),
+                version: before.row.version,
+                until: None,
+            },
+        )
+        .await?;
+        let after = work::project(&world.ctx, &id).await?;
+        assert_eq!(after.invoiced_kurus, expected, "{currency}");
+    }
     Ok(())
 }
