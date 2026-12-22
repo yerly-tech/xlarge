@@ -755,4 +755,6 @@ first told the customer the wrong thing (invariant 859).
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
 - `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 
+- Harbor's backup and restore code is split into submodules under `src/harbor/src/backup/`, each under 800 lines, with no behavior change.
+
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
