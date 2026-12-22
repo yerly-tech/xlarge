@@ -250,6 +250,12 @@ Agents working in this repository read `AGENTS.md` for its commands and rules.
 
 ## Before you open a pull request
 
+Add one file per change to your pull request at `changes/<section>-<short-name>.md`
+and leave `CHANGELOG.md` alone. Use `added`, `changed`, `removed`, `fixed` or
+`security` for the section and join lowercase words with hyphens, as in
+`fixed-invoice-total.md`. Write the entry exactly as it should appear in
+`CHANGELOG.md`, starting with `- `, so `just changelog-fold` can add it at release time.
+
 ```bash
 just fmt                # apply rustfmt; the check below only says what it would change
 just contributor-check  # the build, the tests, clippy and rustfmt, as after a fresh clone

@@ -22,6 +22,11 @@ schema-versions:
 schema-versions-check:
     cargo test -p xlarge-platform --test it -- --exact schema_versions::every_schema_change_raises_its_module_s_schema_version
 
+[group('release')]
+[doc("Fold changes/ into the unreleased version of CHANGELOG.md")]
+changelog-fold:
+    bash scripts/changelog-fold.sh
+
 # List every tracked line of a commit that names a private place: the vault,
 # the references folder, the company's machines and registry, an account, a
 # real person or address, a backbone trace, an internal audit or review letter
