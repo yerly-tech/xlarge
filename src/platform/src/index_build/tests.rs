@@ -166,3 +166,152 @@ async fn a_ready_index_without_a_fingerprint_is_adopted() -> Result<()> {
     assert_eq!(schema::current_version(&handle, "sample").await?, Some(2));
     Ok(())
 }
+
+const CHANGED: &str = "DEFINE INDEX OVERWRITE by_n ON sample FIELDS m;";
+
+async fn populated(name: &str) -> Result<(Handle, IndexStatement)> {
+    let handle = sample(name).await?;
+    let index = crate::surql::overwritten_indexes(CHANGED).1.remove(0);
+    let setup = "DELETE sample; FOR $i IN 0..15 {
+        INSERT INTO sample (SELECT VALUE {n: $this, m: $i} FROM array::range(0, 2000)) RETURN NONE;
+    };";
+    handle.conn().query(setup).await?.check()?;
+    Ok((handle, index))
+}
+
+async fn changing(name: &str) -> Result<(Handle, IndexStatement)> {
+    let (handle, index) = populated(name).await?;
+    // Finish waiting behind other tests before starting the old build.
+    let _turn = TURN.lock().await;
+    let old_build = "DEFINE INDEX OVERWRITE by_n ON sample FIELDS n CONCURRENTLY;";
+    handle.conn().query(old_build).await?.check()?;
+    let old = found(&handle, &index).await?;
+    assert!(old.shown.unwrap_or_default().ends_with("FIELDS n"));
+    assert!(matches!(
+        old.status.as_deref(),
+        Some("started" | "indexing")
+    ));
+    Ok((handle, index))
+}
+
+async fn changed(handle: &Handle, index: &IndexStatement) -> Result<()> {
+    let live = found(handle, index).await?;
+    assert!(live.current(&fingerprint(index)), "{live:?}");
+    assert!(live.shown.unwrap_or_default().ends_with("FIELDS m"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_shot_replaces_an_unfinished_definition() -> Result<()> {
+    let (handle, index) = changing("command").await?;
+    schema::one_shot(schema::apply(&handle, "sample", 3, CHANGED)).await?;
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+    changed(&handle, &index).await
+}
+
+#[tokio::test]
+async fn server_replaces_an_unfinished_definition() -> Result<()> {
+    let (handle, index) = changing("background").await?;
+    let turn = TURN.lock().await;
+    schema::apply(&handle, "sample", 3, CHANGED).await?;
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(1));
+    drop(turn);
+    tokio::time::timeout(TEST_BUDGET, async {
+        while schema::current_version(&handle, "sample").await? != Some(3) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Result::Ok(())
+    })
+    .await
+    .expect("the server must record the changed index")?;
+    changed(&handle, &index).await
+}
+
+#[tokio::test]
+async fn old_build_finishes_between_send_and_start() -> Result<()> {
+    let (handle, index) = changing("between").await?;
+    let pending = send(&handle, std::slice::from_ref(&index), true).await?;
+    assert_eq!(pending.len(), 1);
+    tokio::time::timeout(TEST_BUDGET, async {
+        while found(&handle, &index).await?.status.as_deref() != Some("ready") {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Result::Ok(())
+    })
+    .await
+    .expect("old build ready")?;
+    build_behind(&handle, pending).await?;
+    changed(&handle, &index).await
+}
+
+#[tokio::test]
+async fn two_starts_replace_the_old_build_once() -> Result<()> {
+    let (handle, index) = changing("together").await?;
+    let peer = handle.own_session().await?;
+    let count = "DEFINE TABLE starts SCHEMALESS;
+        DEFINE FIELD stamp ON _index_fingerprint TYPE uuid VALUE rand::uuid();
+        DEFINE EVENT count_start ON _index_fingerprint WHEN true THEN { CREATE starts; };";
+    handle.conn().query(count).await?.check()?;
+    tokio::try_join!(watch(&handle, &index), watch(&peer, &index))?;
+    changed(&handle, &index).await?;
+    let starts: Option<i64> = handle
+        .conn()
+        .query("RETURN count(SELECT * FROM starts)")
+        .await?
+        .take(0)?;
+    assert_eq!(starts, Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_changes_stop_the_watch_and_degrade_health() -> Result<()> {
+    let handle = sample("contended").await?;
+    // Simulate a peer replacing the saved definition after every start.
+    let replace = "DEFINE FIELD OVERWRITE shown ON _index_fingerprint TYPE option<string>
+        VALUE 'DEFINE INDEX by_n ON sample FIELDS n';";
+    handle.conn().query(replace).await?.check()?;
+    let error = tokio::time::timeout(
+        TEST_BUDGET,
+        schema::one_shot(schema::apply(&handle, "sample", 3, CHANGED)),
+    )
+    .await
+    .expect("bounded replacements")
+    .expect_err("definition keeps changing");
+    assert_eq!(error.code, "db.index_changed");
+    assert!(
+        in_error()
+            .iter()
+            .any(|key| key == "t_contended.sample.by_n")
+    );
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_different_ready_definition_during_the_watch_is_replaced() -> Result<()> {
+    let (handle, index) = populated("interrupted").await?;
+    let wanted = fingerprint(&index);
+    let command = schema::one_shot(schema::apply(&handle, "sample", 3, CHANGED));
+    tokio::pin!(command);
+    // Stop polling the command after it has issued DEFINE. Let an older
+    // writer finish its definition before the next observation.
+    let started = async {
+        while found(&handle, &index).await?.kept_fingerprint.as_ref() != Some(&wanted) {
+            tokio::task::yield_now().await;
+        }
+        Result::Ok(())
+    };
+    tokio::select! {
+        result = &mut command => panic!("command ended before the competing write: {result:?}"),
+        result = tokio::time::timeout(TEST_BUDGET, started) => result.expect("wanted build started")?,
+    }
+    handle.conn().query(FILE).await?.check()?;
+    assert_eq!(
+        found(&handle, &index).await?.status.as_deref(),
+        Some("ready")
+    );
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(1));
+    command.await?;
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+    changed(&handle, &index).await
+}
