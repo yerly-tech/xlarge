@@ -318,7 +318,43 @@ pub async fn report(ctx: &Ctx, sample: &str) -> Result<Listing<serde_json::Value
     .ok_or_else(no_such)
 }
 
-/// What this module publishes.
+/// Only the laboratory's answer can select an attachment. Older laboratories
+/// return result lines and still use the ordinary table export.
+async fn report_answer(listing: Listing<serde_json::Value>) -> Result<serde_json::Value> {
+    use serde_json::json;
+
+    let Some(row) = listing.rows.first() else {
+        return xlarge_platform::page::answer(listing).await;
+    };
+    if row.get("state").is_none() && row.get("file").is_none() {
+        return xlarge_platform::page::answer(listing).await;
+    }
+    if row["state"] == "no_report_yet" {
+        return Ok(json!({
+            "rows": [{"noReportYet": true}],
+            "printed": {"unavailable": "customer_portal.no_report_yet"}
+        }));
+    }
+
+    let file = row["file"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| AppError::not_found("files.not_found"))?;
+    let number = row["reportNo"]
+        .as_str()
+        .ok_or_else(|| AppError::internal("lookup.bad_answer"))?;
+    let revision = match &row["revision"] {
+        serde_json::Value::String(value) => value.clone(),
+        serde_json::Value::Number(value) => value.to_string(),
+        _ => return Err(AppError::internal("lookup.bad_answer")),
+    };
+    let filename = format!("{number}-r{revision}.pdf").replace(['/', '\\'], "-");
+    Ok(json!({
+        "rows": listing.rows,
+        "printed": {"issuedFile": file, "issuedFilename": filename}
+    }))
+}
+
 /// What each of this module's writes is about, for the chain (spec 008): the
 /// kind of record, and the field its id is in. A record's history is the
 /// chain's entries about it, so a write left out here is recorded but not
@@ -433,8 +469,7 @@ pub fn definitions() -> Vec<ActionDef> {
                     let sample = about
                         .sample
                         .ok_or_else(|| AppError::new("field.required").on_field("sample"))?;
-                    let listing = report(&ctx, &sample).await?;
-                    xlarge_platform::page::answer(listing).await
+                    report_answer(report(&ctx, &sample).await?).await
                 })
             },
         },

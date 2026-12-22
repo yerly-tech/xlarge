@@ -28,6 +28,7 @@
 "customer_portal.write" = "Müşterilere portal bağlantısı vermek ve geri almak"
 "customer_portal.portal" = "Bir portal bağlantısıyla kendi numunelerini okumak"
 "customer_portal.no_such_link" = "Bu bağlantı hiçbir şey açmıyor. Laboratuvardan yenisini isteyin."
+"customer_portal.no_report_yet" = "Bu numune için henüz rapor yayımlanmadı."
 "customer_portal.no_such_sample" = "Böyle bir numune yok."
 "customer_portal.no_such_partner" = "Böyle bir müşteri yok."
 "customer_portal.already_withdrawn" = "Bu bağlantı zaten geri alındı."

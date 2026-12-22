@@ -16,6 +16,7 @@ Bir müşteriye, kendi numunelerini, raporlarını, tekliflerini, faturalarını
 5. Tabloda her bağlantının **Veren**, **Verildi**, **Geçerlilik sonu**, **Geri alındı** ve **Son açılış** bilgileri görünür.
 
 ## Bilmeniz gerekenler
+- Müşteri **PDF olarak indir** seçeneğiyle raporun en son yayımlanan sürümünü, laboratuvarın yayımladığı dosyanın aynısı olarak alır. Dosya adında rapor numarası ve revizyon numarası yer alır. Henüz rapor yayımlanmadıysa numune sayfasında bunu belirten bir mesaj görünür.
 - Hesabım, müşterinin siparişlerini ve her birinin gönderilip gönderilmediğini, bir de adreslerini listeler. Müşteri adres ekleyebilir, birini değiştirebilir ve birini varsayılan yapabilir. Teklifler ve faturalar kendi sayfalarında kalır.
 - Bağlantı yalnız bir kez gösterilir, sonra yeniden gösterilemez. Kaybolursa yeni bir bağlantı verin.
 - Her müşterinin tek bir geçerli bağlantısı olur. Yenisi verildiğinde eskisi geri alınır ve onunla açılmış sayfalar kapanır.

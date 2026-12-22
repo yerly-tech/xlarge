@@ -13,6 +13,10 @@ pub(super) async fn exported_as(
 ) -> Result<Response, ApiError> {
     use xlarge_platform::report::{Shape, Table};
 
+    let portal = ctx.principal().portal.is_some();
+    if portal && !asked.extra.is_empty() {
+        return Err(AppError::new("action.bad_input").into());
+    }
     let api = api.clone();
     let surface = surface.to_string();
     let shape: Shape = asked.shape.as_deref().unwrap_or("csv").parse()?;
@@ -184,26 +188,61 @@ pub(super) async fn exported_as(
             .await;
     }
 
+    if let Some(code) = printed.as_ref().and_then(|p| p["unavailable"].as_str()) {
+        return Err(AppError::not_found(code).into());
+    }
+
     // An issued report (spec 156): the PDF that left is the file handed over.
-    // A draft, a spreadsheet and a comma-separated file stay computed. The
-    // lines were read above, so the read is already on the record.
-    if shape == Shape::Pdf
-        && draft.is_none()
-        && let Some(id) = printed
+    // A portal can only take the issued document. It has no draft to draw.
+    let issued = printed
+        .as_ref()
+        .and_then(|printed| printed.get("issuedFile"))
+        .and_then(|id| id.as_str())
+        .filter(|id| !id.is_empty());
+    let final_pdf = shape == Shape::Pdf && draft.is_none();
+    if portal && issued.is_some() && !final_pdf {
+        return Err(AppError::new("report.nothing_to_export")
+            .with("surface", &surface)
+            .into());
+    }
+    if final_pdf && let Some(id) = issued {
+        let (row, bytes) = xlarge_platform::files::read(ctx.handle(), ctx.files(), id)
+            .await
+            .map_err(|err| {
+                if portal && err.code == "files.not_found" {
+                    AppError::not_found("files.not_found").with("id", id)
+                } else {
+                    err
+                }
+            })?;
+        // The portal's authority is the action's checked lookup. Record this
+        // one read without granting the session general files.read access.
+        if portal {
+            xlarge_platform::audit::write(
+                ctx.handle(),
+                xlarge_platform::audit::Record {
+                    tenant: ctx.tenant().as_str(),
+                    principal: ctx.principal(),
+                    action: "files.get",
+                    input: Some(serde_json::json!({"id": id})),
+                    before: None,
+                    after: Some(serde_json::json!({"read": true, "records": 1})),
+                    subject: Some(xlarge_platform::audit::Subject {
+                        kind: "attachment".into(),
+                        id: id.into(),
+                    }),
+                },
+            )
+            .await?;
+        }
+        let name = printed
             .as_ref()
-            .and_then(|printed| printed.get("issuedFile"))
-            .and_then(|id| id.as_str())
-            .filter(|id| !id.is_empty())
-    {
-        let id = id.to_string();
-        let (row, bytes) = xlarge_platform::files::read(ctx.handle(), ctx.files(), &id).await?;
+            .and_then(|p| p["issuedFilename"].as_str())
+            .unwrap_or(&row.name);
         return Ok((
             [
                 (axum::http::header::CONTENT_TYPE, row.content_type),
-                (
-                    axum::http::header::CONTENT_DISPOSITION,
-                    disposition(&row.name),
-                ),
+                (axum::http::header::CONTENT_DISPOSITION, disposition(name)),
                 (
                     axum::http::header::X_CONTENT_TYPE_OPTIONS,
                     "nosniff".to_string(),
