@@ -95,6 +95,11 @@ fn nothing_in_the_product_holds_a_quantity_as_a_float() {
     let mut floats: Vec<String> = Vec::new();
 
     for path in product_sources() {
+        // A module's tests in a file of their own are not the product, as the
+        // same tests written inside the module are not.
+        if path.file_name().is_some_and(|name| name == "tests.rs") {
+            continue;
+        }
         let whole = std::fs::read_to_string(&path).expect("a source file");
         let text = xlarge_platform::scan::without_its_tests(&whole);
         let text = text.as_str();
