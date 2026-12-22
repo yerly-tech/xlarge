@@ -1076,10 +1076,10 @@ fn spawn_logged(command: &mut Command, log_path: &Path) -> Stop {
 
 fn surreal_bin() -> PathBuf {
     let home = std::env::var("HOME").expect("HOME");
-    let pinned = PathBuf::from(home).join(".local/share/surrealdb/4.1.2/surreal");
+    let pinned = PathBuf::from(home).join(".local/share/surrealdb/4.1.4/surreal");
     assert!(
         pinned.is_file(),
-        "SurrealDB 4.1.2 is not at {}. The pin script is scripts/surreal-pinned.sh.",
+        "SurrealDB 4.1.4 is not at {}. The pin script is scripts/surreal-pinned.sh.",
         pinned.display()
     );
     pinned

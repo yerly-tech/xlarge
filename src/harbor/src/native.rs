@@ -46,7 +46,7 @@ use helpers::*;
 
 /// The SurrealDB server this product runs. `docs/upstream.toml`, the
 /// `surrealdb` row.
-pub const SURREAL_VERSION: &str = "4.1.2";
+pub const SURREAL_VERSION: &str = "4.1.4";
 
 /// The account the three services run as. It is not a person.
 pub const SERVICE_USER: &str = "xlarge";
@@ -97,7 +97,7 @@ pub struct BinaryPin {
 }
 
 impl BinaryPin {
-    /// The name a [`Fetch`] is asked for: `surreal-4.1.2`.
+    /// The name a [`Fetch`] is asked for: `surreal-4.1.4`.
     pub fn artifact(&self) -> String {
         format!("{}-{}", self.file_name, self.version)
     }
