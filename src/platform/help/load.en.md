@@ -19,4 +19,5 @@ Instead of typing customers or products one by one, you can load them from a CSV
 - **This load** shows the rows loaded, waiting and refused, and why each was refused.
 - Correct the refused rows and load them again; rows already loaded are not written twice.
 - A bank statement can be loaded once per company. If you belong to several companies, your load counts for all of them. A file of shared records such as customers loads once per workspace.
-- Tick **Hand back the rows that do not go in, as a file** and choose its language: when the load is over, **Download the rows that did not go in** gives them back with each one's reason, to correct and load again. The file goes after the load, like your own.
+- Only people who belong to every company a load writes to can see and continue it. Anyone allowed to load shared records can see those loads. To continue one, you also need access to the source file. Without access, you’ll see a message that the file is gone.
+- Tick **Hand back the rows that do not go in, as a file** and choose its language: when the load is over, **Download the rows that did not go in** gives them back with each one's reason, to correct and load again. The file goes after the load, like your own. Only people in the source file’s company can download refused rows, even for shared records.
