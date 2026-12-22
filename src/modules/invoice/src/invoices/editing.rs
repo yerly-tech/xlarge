@@ -44,7 +44,7 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
     let days = change.payment_days.unwrap_or(found.payment_days);
     let due = day_after(&found.written_on, days)?;
     let (open, companies) = company::bound(handle);
-    handle
+    if let Err(error) = handle
         .guarded(format!(
             "LET $changed = (UPDATE type::record('invoice', $id) SET
                  partner = IF ($customer ?? NONE) = NONE THEN partner
@@ -96,7 +96,17 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
         .bind("note", tidy(change.note.flatten()))
         .bind("registered_export", change.registered_export)
         .run()
-        .await?;
+        .await
+    {
+        // A competing edit can exhaust the retry budget. Only report a
+        // stale draft if the other writer actually changed its version.
+        if error.code == "db.busy"
+            && let Ok(current) = row(handle, &found.id).await
+        {
+            stale(&current, change.version)?;
+        }
+        return Err(error);
+    }
     get(handle, &found.id).await
 }
 

@@ -1,0 +1,1 @@
+- When two people edit the same invoice draft, the second editor is told the draft changed if the first edit advanced its version, even when the database exhausted its retries.
