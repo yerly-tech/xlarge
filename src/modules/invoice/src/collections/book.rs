@@ -57,10 +57,10 @@ async fn read_book_searched(
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
-                    line.issued_withheld AS issued_withheld
+                    line.issued_withheld AS issued_withheld, vat, withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, net, withheld, line.vat_rate AS vat_rate,
+             SELECT record::id(invoice) AS invoice, net, vat, withheld, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
@@ -110,10 +110,10 @@ async fn read_book_all(
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
-                    line.issued_withheld AS issued_withheld
+                    line.issued_withheld AS issued_withheld, vat, withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, net, withheld, line.vat_rate AS vat_rate,
+             SELECT record::id(invoice) AS invoice, net, vat, withheld, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
@@ -169,6 +169,8 @@ impl BookCharge {
 /// A returned quantity, with the line it came back from.
 #[derive(Deserialize, SurrealValue)]
 struct BookBack {
+    vat: Option<Decimal>,
+    withheld: Option<Decimal>,
     invoice: String,
     qty: Decimal,
     line_qty: Decimal,
@@ -187,6 +189,7 @@ struct BookPaid {
 }
 #[derive(Deserialize, SurrealValue)]
 struct BookCredit {
+    vat: Option<Decimal>,
     withheld: Option<Decimal>,
     invoice: String,
     net: Decimal,
@@ -308,8 +311,8 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
             }
         };
         let sum = sums.entry(line.invoice.as_str()).or_default();
-        sum.returned += net + vat;
-        sum.returned_withheld += held;
+        sum.returned += net + line.vat.unwrap_or(vat);
+        sum.returned_withheld += line.withheld.unwrap_or(held);
     }
     // An issued invoice reads what its lines kept when it was issued: the
     // screen's arithmetic, with the tax policy, a formula tax and a loyalty
@@ -394,7 +397,7 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
             *at,
         )?;
         let sum = sums.entry(line.invoice.as_str()).or_default();
-        let payable = net + vat - line.withheld.unwrap_or_default();
+        let payable = net + line.vat.unwrap_or(vat) - line.withheld.unwrap_or_default();
         if line.direction == "debit" {
             sum.debited += payable;
         } else {

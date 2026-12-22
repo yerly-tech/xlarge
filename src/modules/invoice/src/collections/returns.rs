@@ -17,7 +17,7 @@ use super::{RETURN_FIELDS, THROUGH_INVOICE, day, returned_part};
 const RETURN_LINE_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
      line.position AS position, line.description AS description, qty, line.unit AS unit, \
      line.unit_price AS unit_price, line.discount AS discount, line.vat_code AS vat_code, \
-     line.vat_rate AS vat_rate";
+     line.vat_rate AS vat_rate, vat AS allocated_vat, withheld AS allocated_withheld";
 
 /// The series each of the workspace's own return documents is numbered from.
 fn series_of(kind: &str) -> Option<(&'static str, &'static str)> {
@@ -79,6 +79,8 @@ pub async fn get_return(handle: &Handle, id: &str) -> Result<Return> {
             .find(|source| source.row.position == line.position)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (line_net, line_vat, line_withheld) = returned_part(source, line.qty, places)?;
+        let line_vat = line.allocated_vat.unwrap_or(line_vat);
+        let line_withheld = line.allocated_withheld.unwrap_or(line_withheld);
         net += line_net;
         vat += line_vat;
         lines.push(ReturnLine {
@@ -246,6 +248,15 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .find(|line| line.row.position == input.position)
         .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
     let (line_net, line_vat, line_withheld) = returned_part(source, input.qty, places)?;
+    let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
+    // A price credit may already have reversed part of this line. When
+    // the quantity finishes it, return just the tax still on the books.
+    let (line_vat, line_withheld) = match standing.credits.lines.get(&source.row.id) {
+        Some(prior) if prior.net + line_net == source.net => {
+            crate::notes::credit_taxes(source, line_net, places, Some(prior))?
+        }
+        _ => (line_vat, line_withheld),
+    };
     let net = found.net + line_net;
     let vat = found.vat + line_vat;
     let withheld = found
@@ -254,7 +265,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .map(|back| back.withheld)
         .sum::<Decimal>()
         + line_withheld;
-    let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
+    let (base_vat, base_withheld) = standing.credit_taxes(vat, withheld)?;
     let base_settled = standing.takes(crate::allocation::minor(net + vat - withheld, places)?)?;
     let (open, companies) = company::bound(handle);
     let written = handle
@@ -267,15 +278,17 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
                             AND position = $position)[0];
              CREATE invoice_return_line SET document = type::record('invoice_return', $id),
                  invoice = type::record('invoice', $invoice), line = $line,
-                 qty = type::decimal($qty);
+                 qty = type::decimal($qty), vat = type::decimal($vat), withheld = type::decimal($withheld);
              UPDATE type::record('invoice_return', $id) SET base_settled = $base_settled,
                  base_vat = $base_vat, base_withheld = $base_withheld
                  WHERE {THROUGH_INVOICE};",
         ))
         .bind("seen", standing.version)
         .bind("base_settled", base_settled)
-        .bind("base_vat", standing.convert(vat)?)
-        .bind("base_withheld", standing.convert(withheld)?)
+        .bind("vat", line_vat.to_string())
+        .bind("withheld", line_withheld.to_string())
+        .bind("base_vat", base_vat)
+        .bind("base_withheld", base_withheld)
         .bind("id", found.row.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)

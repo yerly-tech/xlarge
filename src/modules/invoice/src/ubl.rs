@@ -147,19 +147,22 @@ fn category(exemption: Option<&str>) -> String {
 /// TEVKIFAT, an export is ISTISNA, anything else is SATIS.
 fn type_code(invoice: &Invoice) -> &'static str {
     if invoice.row.kind == "return" {
-        if withholds(invoice) {
-            "TEVKIFATIADE"
-        } else {
-            "IADE"
-        }
+        sale_or_return(true, withholds(invoice))
     } else if invoice.row.registered_export {
         "IHRACKAYITLI"
-    } else if withholds(invoice) {
-        "TEVKIFAT"
-    } else if invoice.row.profile.as_deref() == Some("export") {
+    } else if !withholds(invoice) && invoice.row.profile.as_deref() == Some("export") {
         "ISTISNA"
     } else {
-        "SATIS"
+        sale_or_return(false, withholds(invoice))
+    }
+}
+
+fn sale_or_return(returning: bool, withheld: bool) -> &'static str {
+    match (returning, withheld) {
+        (true, true) => "TEVKIFATIADE",
+        (true, false) => "IADE",
+        (false, true) => "TEVKIFAT",
+        (false, false) => "SATIS",
     }
 }
 
@@ -454,8 +457,8 @@ pub fn document_with_gln(
 
 /// A price note as UBL-TR (spec 178).
 ///
-/// A credit is type IADE and names the original invoice in BillingReference.
-/// A debit keeps type SATIS and names the original in a note.
+/// A credit uses the return type and names the invoice in BillingReference.
+/// A debit uses the sale type and names the original in a note.
 /// Both carry withholding at line and document level when applicable.
 /// Only the payable amount deducts it from the tax-inclusive total.
 ///
@@ -481,14 +484,18 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
     x += &format!("<cbc:IssueDate>{}</cbc:IssueDate>", esc(&note.issued_on));
     let debit = note.direction == "debit";
     let original_number = invoice.row.number.as_deref().unwrap_or("");
+    let kind = sale_or_return(
+        !debit,
+        note.lines
+            .iter()
+            .any(|line| line.withholding_code.is_some()),
+    );
+    x += &format!("<cbc:InvoiceTypeCode>{kind}</cbc:InvoiceTypeCode>");
     if debit {
-        x += "<cbc:InvoiceTypeCode>SATIS</cbc:InvoiceTypeCode>";
         x += &format!(
             "<cbc:Note>{}</cbc:Note>",
             esc(&format!("Debit note for invoice {original_number}"))
         );
-    } else {
-        x += "<cbc:InvoiceTypeCode>IADE</cbc:InvoiceTypeCode>";
     }
     if let Some(text) = &note.note {
         x += &format!("<cbc:Note>{}</cbc:Note>", esc(text));

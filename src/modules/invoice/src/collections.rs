@@ -120,6 +120,8 @@ pub(crate) async fn settled(
 ) -> Result<Settled> {
     #[derive(Deserialize, SurrealValue)]
     struct Back {
+        vat: Option<Decimal>,
+        withheld: Option<Decimal>,
         line: String,
         qty: Decimal,
     }
@@ -130,7 +132,7 @@ pub(crate) async fn settled(
                  WHERE invoice = type::record('invoice', $id) ORDER BY created_at;
              SELECT {RETURN_FIELDS} FROM invoice_return
                  WHERE invoice = type::record('invoice', $id) ORDER BY created_at;
-             SELECT record::id(line) AS line, qty FROM invoice_return_line
+             SELECT record::id(line) AS line, qty, vat, withheld FROM invoice_return_line
                  WHERE invoice = type::record('invoice', $id) AND document.voided_at = NONE;"
         ))
         .bind(("id", invoice.to_string()))
@@ -161,8 +163,8 @@ pub(crate) async fn settled(
             .find(|line| line.row.id == came.line)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (net, vat, held) = returned_part(line, came.qty, places)?;
-        returned += net + vat;
-        returned_withheld += held;
+        returned += net + came.vat.unwrap_or(vat);
+        returned_withheld += came.withheld.unwrap_or(held);
     }
     Ok(Settled {
         paid,

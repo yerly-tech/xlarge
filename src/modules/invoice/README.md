@@ -152,17 +152,22 @@ name it (spec 020).
   net plus VAT less withholding. The UBL file shows the withholding on
   each affected line and in the totals, and deducts it from the payable
   amount. Notes issued before schema 36 keep their original amounts.
-  The UBL-TR file is type IADE and names the original invoice in
-  BillingReference. The file writes quantity 1 because
+  From schema 37 each credit takes the tax on the cumulative net of
+  its line less the tax already reversed by credits and live returns.
+  The last part takes the remaining VAT and withholding, even when
+  a return form completes the line. Base amounts use the same difference
+  on converted totals, as the invoice converts each tax once.
+  The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
+  It names the original invoice in BillingReference and writes quantity 1 because
   UBL requires a quantity; the stored line has none.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a
   price difference or late interest that raises an issued sale. The lines
   are amounts, as on a credit note, so stock does not move. There is no
   cap, and a debit does not raise the credit cap. Posting adds the revenue
-  (600, or 601 on an export) and the output VAT (391). Withholding follows
-  the same rules as a credit. The balance rises by net plus VAT less
-  withholding. Turkey has no debit-note invoice type,
-  so the UBL-TR file is a SATIS invoice with a note that names the original.
+  (600, or 601 on an export) and the output VAT (391). Each debit
+  calculates its own VAT and withholding. The balance rises by net plus
+  VAT less withholding. The UBL-TR file names the original in a note
+  and uses TEVKIFAT with withholding and SATIS otherwise.
 - **Cash rounding** (`invoice_rounding`, spec 178): off until a manager turns
   it on, with a step of 0.01, 0.05, 0.10, 0.50 or 1.00 and an account. On,
   a sale's total is rounded to the step, half up, in the invoice's own

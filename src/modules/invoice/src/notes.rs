@@ -123,6 +123,7 @@ struct LineRow {
     vat_code: String,
     vat_rate: Decimal,
     exemption_code: Option<String>,
+    vat: Option<Decimal>,
     withheld: Option<Decimal>,
     net: Decimal,
 }
@@ -134,7 +135,7 @@ const FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, dire
      invoice.currency AS currency, invoice.base_currency AS base_currency, invoice.rate AS rate, \
      invoice.customer_name AS customer_name";
 
-const LINE_FIELDS: &str = "record::id(id) AS id, net, withheld, line.position AS position, \
+const LINE_FIELDS: &str = "record::id(id) AS id, net, vat, withheld, line.position AS position, \
      line.description AS description, \
      IF line.product = NONE THEN NONE ELSE line.product.sku END AS product, \
      line.vat_code AS vat_code, line.vat_rate AS vat_rate, \
@@ -177,11 +178,42 @@ fn amounts(net: Decimal, line: &crate::model::Line, places: u32) -> Result<(Deci
     )
 }
 
+/// Price the cumulative credit on a line, then take off what earlier
+/// credits and live returns already reversed. A full reversal uses the
+/// issued figures, including any document-level tax rounding.
+pub(crate) fn credit_taxes(
+    line: &crate::model::Line,
+    net: Decimal,
+    places: u32,
+    prior: Option<&crate::allocation::Returned>,
+) -> Result<(Decimal, Decimal)> {
+    let before = prior.cloned().unwrap_or_default();
+    let total = before.net + net;
+    let vat = if total == line.net {
+        line.vat
+    } else {
+        amounts(total, line, places)?.1
+    };
+    let held = if total >= line.net {
+        line.withheld
+    } else {
+        crate::invoices::withheld_of(vat, line.row.withholding_fraction, places)?.min(line.withheld)
+    };
+    // A pre-36 credit took no withholding. Never reverse more than was
+    // issued, even when the gross cap allows a larger credit on this line.
+    Ok((
+        (vat - before.vat).max(Decimal::ZERO),
+        (held - before.withheld).max(Decimal::ZERO),
+    ))
+}
+
 /// One price note of an invoice as what it settles is worked out: its net and
 /// VAT priced as `get` prices them, and the lira stored when it was issued
 /// (none on a note an older build issued).
 #[derive(Debug, Clone)]
 pub(crate) struct Noted {
+    pub lines: Vec<(String, crate::allocation::Returned)>,
+    pub base_vat: Option<i64>,
     pub direction: String,
     pub net: Decimal,
     pub vat: Decimal,
@@ -204,6 +236,7 @@ pub(crate) async fn of_invoice(
     struct Head {
         id: String,
         direction: String,
+        base_vat: Option<i64>,
         base_settled: Option<i64>,
         base_gross: Option<i64>,
         base_withheld: Option<i64>,
@@ -211,6 +244,7 @@ pub(crate) async fn of_invoice(
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         document: String,
+        vat: Option<Decimal>,
         withheld: Option<Decimal>,
         net: Decimal,
         line: String,
@@ -218,9 +252,9 @@ pub(crate) async fn of_invoice(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, direction, base_settled, base_gross, base_withheld FROM invoice_note
+            "SELECT record::id(id) AS id, direction, base_vat, base_settled, base_gross, base_withheld FROM invoice_note
                  WHERE invoice = type::record('invoice', $id) ORDER BY number;
-             SELECT record::id(document) AS document, net, withheld, record::id(line) AS line
+             SELECT record::id(document) AS document, net, vat, withheld, record::id(line) AS line
                  FROM invoice_note_line WHERE invoice = type::record('invoice', $id);",
         )
         .bind(("id", invoice.to_string()))
@@ -230,6 +264,7 @@ pub(crate) async fn of_invoice(
     let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     let mut out = Vec::with_capacity(heads.len());
     for head in heads {
+        let mut parts = Vec::new();
         let (mut net, mut vat, mut withheld) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
         for row in rows.iter().filter(|row| row.document == head.id) {
             let line = lines
@@ -237,6 +272,15 @@ pub(crate) async fn of_invoice(
                 .find(|line| line.row.id == row.line)
                 .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
             let (line_net, line_vat) = amounts(row.net, line, places)?;
+            let line_vat = row.vat.unwrap_or(line_vat);
+            parts.push((
+                row.line.clone(),
+                crate::allocation::Returned {
+                    net: line_net,
+                    vat: line_vat,
+                    withheld: row.withheld.unwrap_or_default(),
+                },
+            ));
             net += line_net;
             vat += line_vat;
             withheld += row.withheld.unwrap_or_default();
@@ -244,6 +288,8 @@ pub(crate) async fn of_invoice(
         net.rescale(places);
         vat.rescale(places);
         out.push(Noted {
+            lines: parts,
+            base_vat: head.base_vat,
             direction: head.direction,
             net,
             vat,
@@ -331,6 +377,8 @@ fn assemble(
             .find(|source| source.row.position == line.position)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (line_net, line_vat) = amounts(line.net, source, places)?;
+        let mut line_vat = line.vat.unwrap_or(line_vat);
+        line_vat.rescale(places);
         net += line_net;
         vat += line_vat;
         // A missing amount means this note predates withholding. Never
@@ -422,7 +470,7 @@ const NOTE_LINES: &str = "
             document = type::record('invoice_note', $id),
             invoice = type::record('invoice', $invoice),
             line = type::record('invoice_line', $line.id),
-            net = type::decimal($line.net), withheld = type::decimal($line.withheld);
+            net = type::decimal($line.net), vat = type::decimal($line.vat), withheld = type::decimal($line.withheld);
     };";
 
 /// Issue a price credit note against an issued sale. The number comes from
@@ -496,6 +544,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         return Err(AppError::new("invoice.note_needs_a_line").on_field("lines"));
     }
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
+    let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut adding = Decimal::ZERO;
@@ -518,13 +567,26 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             .iter()
             .find(|found| found.row.position == line.position)
             .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
-        let (net, vat) = amounts(line.net, original, places)?;
+        let net = line.net;
+        let (vat, held) = if debit {
+            let (_, vat) = amounts(net, original, places)?;
+            (
+                vat,
+                crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?,
+            )
+        } else {
+            credit_taxes(
+                original,
+                net,
+                places,
+                standing.credits.lines.get(&original.row.id),
+            )?
+        };
         adding += net + vat;
         adding_vat += vat;
-        let held = crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?;
         withheld += held;
         lines.push(serde_json::json!({
-            "id": original.row.id, "net": line.net.to_string(), "withheld": held.to_string()
+            "id": original.row.id, "net": line.net.to_string(), "vat": vat.to_string(), "withheld": held.to_string()
         }));
     }
     adding.rescale(places);
@@ -533,9 +595,11 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // rate, VAT and withholding converted separately. A debit adds what
     // is owed. A credit takes its share of 120, the last cent of the invoice
     // taking the last kurus (the receivables spec, section 3).
-    let standing = crate::allocation::standing(handle, &invoice, None).await?;
-    let base_vat = standing.convert(adding_vat)?;
-    let base_withheld = standing.convert(withheld)?;
+    let (base_vat, base_withheld) = if debit {
+        (standing.convert(adding_vat)?, standing.convert(withheld)?)
+    } else {
+        standing.credit_taxes(adding_vat, withheld)?
+    };
     let payable = crate::allocation::minor(adding - withheld, places)?;
     let (base_settled, base_gross) = if debit {
         // What is owed and what 120 holds stay whole numbers with the note,
@@ -551,12 +615,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // not either, and a debit does not raise it. Only a credit is held to it.
     if !debit {
         let cap = invoice.gross;
-        let earlier: Decimal = of_invoice(handle, &invoice.row.id, places, &invoice.lines)
-            .await?
-            .iter()
-            .filter(|note| note.direction == "credit")
-            .map(|note| note.net + note.vat)
-            .sum();
+        let earlier = standing.credits.price_gross;
         if earlier + adding > cap {
             return Err(AppError::new("invoice.credit_exceeds_invoice").on_field("net"));
         }

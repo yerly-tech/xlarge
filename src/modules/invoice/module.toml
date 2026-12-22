@@ -2,7 +2,7 @@ key = "invoice"
 name = "Invoice"
 group = "commercial"
 edition = "community"
-schema_version = 36
+schema_version = 37
 # A customer is a partner, lines are products at a selling VAT rate in a
 # currency the workspace offers, and a draft is written from a sales order.
 depends_on = ["partners", "products", "tax", "currency", "sales"]
@@ -334,7 +334,7 @@ quantities = [
   "invoice_partner.version", "invoice.places",
   # A payment's amount and version; a return's version and what came back.
   "invoice_payment.amount", "invoice_payment.version", "invoice_return.version",
-  "invoice_return_line.qty", "invoice.total",
+  "invoice_return_line.qty", "invoice_return_line.vat", "invoice_return_line.withheld", "invoice.total",
   # What a line charged: its place, how much, at what price, discount and VAT.
   # The fraction copied onto the line, and the fraction the empty table holds (spec 163).
   "invoice_line.position", "invoice_line.qty", "invoice_line.unit_price",
@@ -344,8 +344,8 @@ quantities = [
   # What a line came to when its invoice was issued: net, VAT and withholding,
   # kept so an issued invoice reads one amount everywhere.
   "invoice_line.issued_net", "invoice_line.issued_vat", "invoice_line.issued_withheld",
-  # A price note keeps the net and withheld VAT. VAT uses the original line's rate.
-  "invoice_note_line.net", "invoice_note_line.withheld",
+  # A price note keeps the net, allocated VAT and withheld VAT.
+  "invoice_note_line.net", "invoice_note_line.vat", "invoice_note_line.withheld",
   # The cash-rounding plug stored on an issued invoice (spec 178).
   "invoice.rounding",
   # What an invoice, a payment, a return and a price note come to in the

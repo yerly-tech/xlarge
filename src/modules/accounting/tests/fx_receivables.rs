@@ -1244,7 +1244,12 @@ async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Resu
     Ok(())
 }
 
-async fn half_withheld_sale(world: &World, usd: bool) -> Result<Invoice> {
+async fn withheld_sale(
+    world: &World,
+    currency: &str,
+    net: &str,
+    rate: Option<&str>,
+) -> Result<Invoice> {
     world
         .handle
         .conn()
@@ -1253,14 +1258,25 @@ async fn half_withheld_sale(world: &World, usd: bool) -> Result<Invoice> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    if usd {
+    if matches!(currency, "JPY" | "KWD") {
+        world
+            .handle
+            .conn()
+            .query("UPDATE currency SET in_use = true, version += 1 WHERE code = $code")
+            .bind(("code", currency.to_string()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
+    }
+    if currency == "USD" {
         usd_rate(world, "2026-09-30", "41.5").await?;
     }
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
             partner: world.customer.clone(),
-            currency: usd.then(|| "USD".into()),
+            currency: Some(currency.into()),
             payment_days: None,
             note: None,
         },
@@ -1274,7 +1290,7 @@ async fn half_withheld_sale(world: &World, usd: bool) -> Result<Invoice> {
             description: Some("Analysis".into()),
             qty: d("1"),
             unit: None,
-            unit_price: d("1000"),
+            unit_price: d(net),
             discount: None,
             vat_code: "KDV20".into(),
             withholding_code: Some("HALF".into()),
@@ -1287,8 +1303,19 @@ async fn half_withheld_sale(world: &World, usd: bool) -> Result<Invoice> {
         Issuing {
             id: draft.row.id,
             version: draft.row.version,
-            rate: usd.then(|| d("41.5")),
+            rate: rate.map(d),
         },
+    )
+    .await?;
+    Ok(sale)
+}
+
+async fn half_withheld_sale(world: &World, usd: bool) -> Result<Invoice> {
+    let sale = withheld_sale(
+        world,
+        if usd { "USD" } else { "TRY" },
+        "1000",
+        usd.then_some("41.5"),
     )
     .await?;
     assert_eq!(
@@ -1352,7 +1379,7 @@ async fn check_withheld_price(
         r#"<cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="{currency}">{held}</cbc:TaxAmount>"#
     );
     assert_eq!(xml.matches(&total).count(), 2, "{xml}");
-    let kind = if debiting { "SATIS" } else { "IADE" };
+    let kind = if debiting { "TEVKIFAT" } else { "TEVKIFATIADE" };
     assert!(xml.contains(&format!(
         "<cbc:InvoiceTypeCode>{kind}</cbc:InvoiceTypeCode>"
     )));
@@ -1428,16 +1455,14 @@ async fn withheld_price_debit() -> Result<()> {
     check_withheld_price(true, false, "250", "25.00", "275.00", "1375").await
 }
 
-#[tokio::test]
-async fn withheld_price_legacy_credit_keeps_its_entry() -> Result<()> {
-    let world = ready().await?;
-    let sale = half_withheld_sale(&world, false).await?;
-    withheld_to(&world, "136.01", &["sale.home"]).await?;
+async fn legacy_credit(world: &World) -> Result<Invoice> {
+    let sale = half_withheld_sale(world, false).await?;
+    withheld_to(world, "136.01", &["sale.home", "credit.price"]).await?;
     // Schema 35 stored the gross share of 120 and VAT, even on a withheld sale.
     world.handle.conn().query(
         "CREATE invoice_note:old SET invoice = type::record('invoice',$sale),
          partner = type::record('partner',$partner), direction = 'credit',
-         number = 'EAR2026000000002', profile = 'earsiv', issued_on = '2026-09-30',
+         number = 'EAR2026000000009', profile = 'earsiv', issued_on = '2026-09-30',
          base_settled = 30000, base_vat = 5000, created_by = app_user:owner;
          CREATE invoice_note_line SET document = invoice_note:old,
          invoice = type::record('invoice',$sale), line = type::record('invoice_line',$line), net = 250dec;"
@@ -1449,7 +1474,41 @@ async fn withheld_price_legacy_credit_keeps_its_entry() -> Result<()> {
     .map_err(AppError::from)?
     .check()
     .map_err(AppError::from)?;
-    check_note_balance(&world, &sale.row.id, d("800")).await?;
+    check_note_balance(world, &sale.row.id, d("800")).await?;
+    Ok(sale)
+}
+
+#[tokio::test]
+async fn split_withheld_after_a_legacy_credit() -> Result<()> {
+    let world = ready().await?;
+    let sale = legacy_credit(&world).await?;
+    twice(&world).await?;
+    let before = standing(&world, "note:old").await?;
+    let mut held = Decimal::ZERO;
+    for net in ["250", "500"] {
+        let key = credit(&world, &sale.row.id, net).await?;
+        held += notes::get(&world.handle, &key).await?.withheld;
+        assert!(held <= sale.withheld);
+    }
+    assert_eq!(held, sale.withheld);
+    assert_eq!(
+        notes::get(&world.handle, "old").await?.withheld,
+        Decimal::ZERO
+    );
+    twice(&world).await?;
+    assert_eq!(standing(&world, "note:old").await?, before);
+    let totals = closed_at_zero(&world, &sale.row.id).await?;
+    assert_eq!(
+        (totals.output_vat, totals.withheld),
+        (Decimal::ZERO, Decimal::ZERO)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn withheld_price_legacy_credit_keeps_its_entry() -> Result<()> {
+    let world = ready().await?;
+    let sale = legacy_credit(&world).await?;
     twice(&world).await?;
     let before = standing(&world, "note:old").await?;
     assert!(before.is_some());
@@ -1468,4 +1527,141 @@ async fn withheld_price_legacy_credit_keeps_its_entry() -> Result<()> {
     assert_eq!(standing(&world, "note:old").await?, before);
     closed_at_zero(&world, &sale.row.id).await?;
     Ok(())
+}
+
+async fn split_withheld(
+    currency: &str,
+    rate: Option<&str>,
+    net: &str,
+    parts: &[(&str, &str)],
+) -> Result<()> {
+    let world = ready().await?;
+    let sale = withheld_sale(&world, currency, net, rate).await?;
+    let id = &sale.row.id;
+    withheld_to(
+        &world,
+        "136.01",
+        &["sale.home", "credit.price", "return.slip"],
+    )
+    .await?;
+    let mut shares = Vec::new();
+    for &(part, expected) in parts {
+        let held = if part == "return" {
+            let back = collections::start_return(
+                &world.ctx,
+                NewReturn {
+                    id: id.clone(),
+                    document_kind: "return_form".into(),
+                    document_number: None,
+                    document_on: "2026-09-30".into(),
+                    note: None,
+                },
+            )
+            .await?;
+            collections::add_return_line(
+                &world.ctx,
+                NewReturnLine {
+                    id: back.row.id,
+                    position: 1,
+                    qty: d("0.5"),
+                },
+            )
+            .await?
+            .withheld
+        } else {
+            let key = credit(&world, id, part).await?;
+            notes::get(&world.handle, &key).await?.withheld
+        };
+        shares.push((held, d(expected)));
+    }
+    twice(&world).await?;
+    let totals = books(&world).await?;
+    let now = invoices::get(&world.handle, id).await?;
+    assert_eq!(
+        [
+            now.open,
+            now.credit,
+            totals.receivable,
+            totals.withheld,
+            totals.output_vat
+        ],
+        [Decimal::ZERO; 5],
+        "open, credit, 120, withholding and 391 in {currency}, shares {shares:?}"
+    );
+    check_note_balance(&world, id, Decimal::ZERO).await?;
+    for (actual, expected) in shares {
+        assert_eq!(actual, expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn split_withheld_lira() -> Result<()> {
+    split_withheld(
+        "TRY",
+        None,
+        "100.50",
+        &[("50.25", "5.03"), ("50.25", "5.02")],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn split_withheld_dollars() -> Result<()> {
+    split_withheld(
+        "USD",
+        Some("41.5"),
+        "100.50",
+        &[("50.25", "5.03"), ("50.25", "5.02")],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn split_withheld_yen() -> Result<()> {
+    split_withheld("JPY", Some("0.26"), "110", &[("55", "6"), ("55", "5")]).await
+}
+
+#[tokio::test]
+async fn split_withheld_dinars() -> Result<()> {
+    split_withheld(
+        "KWD",
+        Some("135.5"),
+        "100.050",
+        &[("50.025", "5.003"), ("50.025", "5.002")],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn split_withheld_uneven_parts() -> Result<()> {
+    split_withheld(
+        "TRY",
+        None,
+        "100.50",
+        &[("33.33", "3.34"), ("33.34", "3.33"), ("33.83", "3.38")],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn split_withheld_return_then_credit() -> Result<()> {
+    split_withheld(
+        "USD",
+        Some("41.5"),
+        "100.50",
+        &[("return", "5.03"), ("50.25", "5.02")],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn split_withheld_credit_then_return() -> Result<()> {
+    split_withheld(
+        "USD",
+        Some("41.5"),
+        "100.50",
+        &[("50.25", "5.03"), ("return", "5.02")],
+    )
+    .await
 }
