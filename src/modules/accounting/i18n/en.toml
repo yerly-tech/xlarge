@@ -92,6 +92,7 @@
 "accounting.only_adjustment_changes_base" = "Only a ledger adjustment can carry this base link."
 "accounting.adjustment_reversal_same_ledger" = "An adjustment is reversed only in its own ledger, with a reason."
 "accounting.adjustment_without_company" = "The adjustment's company could not be resolved."
+"accounting.adjustment_not_replaced" = "An adjustment is reversed, never replaced by another entry."
 "accounting.amount_out_of_range" = "The total is outside the supported whole-minor-unit range."
 "accounting.no_base_currency" = "The workspace currency is not available."
 "accounting.bad_currency_places" = "The workspace currency has an invalid number of decimal places."

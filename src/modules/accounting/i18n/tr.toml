@@ -92,6 +92,7 @@
 "accounting.only_adjustment_changes_base" = "Bu temel bağlantısını yalnız defter düzeltmesi taşır."
 "accounting.adjustment_reversal_same_ledger" = "Düzeltme yalnız kendi defterinde, neden yazılarak ters çevrilir."
 "accounting.adjustment_without_company" = "Düzeltmenin şirketi belirlenemedi."
+"accounting.adjustment_not_replaced" = "Bir defter düzeltmesi geri alınır, yerine başka fiş yazılmaz."
 "accounting.amount_out_of_range" = "Toplam, desteklenen tam kuruş aralığının dışında."
 "accounting.no_base_currency" = "Çalışma alanının para birimi bulunamadı."
 "accounting.bad_currency_places" = "Çalışma alanı para biriminin ondalık hane sayısı geçersiz."
