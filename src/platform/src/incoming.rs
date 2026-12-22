@@ -27,6 +27,7 @@ pub use definitions::definitions;
 pub use imap::{ReadLimits, fetch, fetch_within};
 pub use landing::sender_proved;
 pub(crate) use landing::{may_land, table_of};
+pub use port::refusal_words_with;
 pub use port::{Arrived, IncomingFile, OpeningMail};
 pub use port::{land_leads_with, land_openings_with, land_tickets_with};
 pub use port::{leads_are_wired, openings_are_wired, tickets_are_wired};

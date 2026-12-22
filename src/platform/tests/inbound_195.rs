@@ -491,3 +491,94 @@ async fn a_ticket_is_told_whether_its_sender_was_proved() -> Result<()> {
     );
     Ok(())
 }
+
+/// A JPEG cut off half way, and a small PDF, as a provider posts them.
+const CUT_JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBg==";
+const GOOD_PDF: &str = "JVBERi0xLjQKJSBhIHNtYWxsIGdvb2QgZmlsZQolJUVPRgo=";
+
+/// A delivered letter whose picture cannot be kept lands with its other
+/// file, and a note in the picture's place; the next letter lands too, and
+/// the same letter delivered again adds nothing. The note is not a document.
+#[tokio::test]
+async fn a_delivered_picture_that_cannot_be_kept_leaves_a_note_and_the_letter_lands() -> Result<()>
+{
+    let w = ready().await?;
+    let raw = letter(
+        "Ada Lovelace <ada@example.com>",
+        "sales@acme.test",
+        "cut-door-1@example.com",
+        "Cut photo press",
+        "The photo and the offer.",
+        &format!(
+            r#","Attachments":[{{"Name":"photo.jpg","ContentType":"image/jpeg","Content":"{CUT_JPEG}"}},{{"Name":"offer.pdf","ContentType":"application/pdf","Content":"{GOOD_PDF}"}}]"#
+        ),
+    );
+    let landed = inbound::receive(&w.owner, &Webhook, raw.as_bytes()).await?;
+    assert_eq!(landed.target, "lead");
+    let id = landed.id.expect("the lead");
+    let about = format!("crm_lead:{id}");
+    assert_eq!(
+        names_on(&w.owner, &about).await?,
+        ["offer.pdf", "photo.jpg.txt"]
+    );
+    let note = xlarge_platform::files::about(w.owner.handle(), &about)
+        .await?
+        .into_iter()
+        .find(|file| file.name == "photo.jpg.txt")
+        .expect("the note");
+    let (_, words) =
+        xlarge_platform::files::read(w.owner.handle(), w.owner.files(), &note.id).await?;
+    let words = String::from_utf8_lossy(&words).into_owned();
+    assert!(words.contains("photo.jpg"), "{words}");
+    assert!(
+        words.contains(&xlarge_platform::i18n::say(
+            "en",
+            "files.picture_unreadable",
+            &[]
+        )),
+        "{words}"
+    );
+    let documents: Vec<String> = MADE
+        .lock()
+        .expect("made")
+        .files
+        .iter()
+        .filter(|file| file.about == about)
+        .map(|file| file.name.clone())
+        .collect();
+    assert_eq!(documents, ["offer.pdf"]);
+
+    let after = letter(
+        "Ada Lovelace <ada@example.com>",
+        "sales@acme.test",
+        "cut-door-2@example.com",
+        "After the cut photo",
+        "Please call.",
+        "",
+    );
+    assert_eq!(
+        inbound::receive(&w.owner, &Webhook, after.as_bytes())
+            .await?
+            .target,
+        "lead"
+    );
+    let again = inbound::receive(&w.owner, &Webhook, raw.as_bytes()).await?;
+    assert_eq!(again.target, "none");
+    assert_eq!(made_with("Cut photo press"), 1, "the lead was opened twice");
+    assert_eq!(
+        names_on(&w.owner, &about).await?,
+        ["offer.pdf", "photo.jpg.txt"]
+    );
+    Ok(())
+}
+
+/// The names of the files on one record, sorted.
+async fn names_on(ctx: &Ctx, about: &str) -> Result<Vec<String>> {
+    let mut names: Vec<String> = xlarge_platform::files::about(ctx.handle(), about)
+        .await?
+        .into_iter()
+        .map(|file| file.name)
+        .collect();
+    names.sort();
+    Ok(names)
+}

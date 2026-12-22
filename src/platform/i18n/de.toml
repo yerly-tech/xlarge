@@ -2912,6 +2912,7 @@
 "mail.inbound_bad" = "Dieser Brief konnte nicht gelesen werden."
 "mail.inbound_busy" = "Dieser Brief wird gerade angenommen. Bitte gleich noch einmal senden."
 "mail.inbound_no_owner" = "Eingehende Post braucht einen Inhaber, bevor ein Dokument aufbewahrt wird."
+"mail.review_refused" = "Diese E-Mail konnte nicht abgelegt werden und wartet auf Ihre Entscheidung."
 "mail.waiting_no_such" = "Dieser Brief wartet auf keine Entscheidung."
 "mail.waiting_bad_decision" = "Wählen Sie, den Brief zuzustellen oder liegen zu lassen."
 "audit.action.mail.receive" = "Eingehende Post wurde angenommen"

@@ -2908,6 +2908,7 @@
 "mail.inbound_bad" = "Bu mektup okunamadı."
 "mail.inbound_busy" = "Bu mektup şu anda alınıyor. Biraz sonra yeniden gönderin."
 "mail.inbound_no_owner" = "Bir belge saklanmadan önce gelen postanın bir sahibi olmalı."
+"mail.review_refused" = "Bu e-posta kaydedilemedi ve kararınızı bekliyor."
 "mail.waiting_no_such" = "Bu mektup bir karar beklemiyor."
 "mail.waiting_bad_decision" = "Mektubu işlemeyi ya da bırakmayı seçin."
 "audit.action.mail.receive" = "Gelen posta alındı"

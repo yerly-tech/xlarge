@@ -26,9 +26,16 @@ pub(super) enum One {
     Waiting,
     /// It waits for the owner's word.
     Held,
+    /// Newly refused and put aside for the owner.
+    Failed,
 }
 
-pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
+pub(super) async fn land_one(
+    ctx: &Ctx,
+    bytes: &[u8],
+    largest: usize,
+    listing: Option<&str>,
+) -> Result<One> {
     if bytes.is_empty() || bytes.len() > largest {
         remember(ctx.handle(), &digest_bytes(bytes), None, None, "unreadable").await?;
         return Ok(One::Unmatched);
@@ -38,8 +45,14 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
         return Ok(One::Unmatched);
     };
     let message_id = message_id_of(&message, bytes);
+    let seen = async |id: &str, outcome| {
+        if let Some(listing) = listing {
+            super::state::refresh_listing(ctx.handle(), id, listing).await?;
+        }
+        Ok(outcome)
+    };
     if already(ctx.handle(), &message_id).await? {
-        return Ok(One::Skipped);
+        return seen(&message_id, One::Skipped).await;
     }
     let mut letter = letter_of(&message, message_id, bytes);
     let aliases = aliases(ctx.handle()).await?;
@@ -52,17 +65,17 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
         // workspace has no more: it waits for the owner, and is not fetched
         // again at every read.
         if hold_gone(ctx.handle(), ctx.now(), &letter.message_id).await? {
-            return Ok(One::Held);
+            return seen(&letter.message_id, One::Held).await;
         }
         if !remember(ctx.handle(), &letter.message_id, None, None, "none").await? {
-            return Ok(One::Skipped);
+            return seen(&letter.message_id, One::Skipped).await;
         }
         return Ok(One::Unmatched);
     };
     // The claim is written before the lander runs. The unique index on
     // `message_id` lets one reader through; the other skips and does not open
     // a second lead. The letter waits until its record and its files are
-    // written: a lander or a file that fails gives the claim back, and a
+    // written: a shared failure gives the claim back, and a
     // reader stopped mid-way leaves a claim that grows old and is taken again.
     // A waiting letter whose address lands somewhere else now is not taken:
     // it waits for the owner.
@@ -77,27 +90,71 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
     .await?
     {
         Claim::Mine(claimed) => claimed,
-        Claim::Held | Claim::Done => return Ok(One::Skipped),
-        Claim::Review => return Ok(One::Held),
+        Claim::Held | Claim::Done => return seen(&letter.message_id, One::Skipped).await,
+        Claim::Review => return seen(&letter.message_id, One::Held).await,
     };
     letter.record = claimed.record.clone();
-    match land_claimed(ctx, alias, &letter, &message, claimed).await {
-        Ok(()) => {
-            finish(ctx.handle(), &letter.message_id).await?;
-            Ok(One::Landed)
-        }
+    let outcome = match land_claimed(ctx, alias, &letter, &message, &claimed).await {
+        Ok(()) => finish(ctx.handle(), &letter.message_id)
+            .await
+            .map(|()| One::Landed),
+        Err(err) if the_letters_own(&err) => super::state::refuse(
+            ctx.handle(),
+            &letter.message_id,
+            &claimed,
+            &err.code,
+            listing,
+        )
+        .await
+        .map(|()| {
+            tracing::warn!(code = %err.code, "a letter waits for the owner");
+            One::Failed
+        }),
+        Err(err) => Err(err),
+    };
+    // A failed finish or review write also gives the letter back.
+    match outcome {
+        Ok(one) => Ok(one),
         Err(err) => {
-            let _ = release(ctx.handle(), &letter.message_id).await;
-            // One closed app does not stop the letters after this one.
-            if matches!(
-                err.code.as_str(),
-                "entitlement.not_enabled" | "entitlement.read_only"
-            ) {
-                return Ok(One::Waiting);
+            release(ctx.handle(), &letter.message_id, &claimed).await?;
+            match err.code.as_str() {
+                "entitlement.not_enabled" | "entitlement.read_only" => Ok(One::Waiting),
+                _ => Err(err),
             }
-            Err(err)
         }
     }
+}
+
+/// Only a known refusal of this letter or its destination can wait for
+/// the owner. A new code, including any store, limit or write error, ends
+/// the read. A taken customer code and a stale write can both be 409.
+fn the_letters_own(err: &AppError) -> bool {
+    matches!(
+        err.code.as_str(),
+        "mail.alias_bad_target"
+            | "mail.alias_needs_opening"
+            | "mail.incoming_no_lander"
+            | "mail.incoming_no_address"
+            | "field.not_an_email"
+            | "talk.no_such_channel"
+            | "identity.not_in_company"
+            | "files.about_names_its_record"
+            | "crm.no_stage"
+            | "crm.no_such_stage"
+            | "crm.no_such_lead"
+            | "partners.code_taken"
+            | "partners.codes_taken"
+            | "helpdesk.no_such_partner"
+            | "helpdesk.say_the_subject"
+            | "helpdesk.say_the_title"
+            | "helpdesk.say_something"
+            | "helpdesk.no_such_priority"
+            | "recruitment.no_such_opening"
+            | "recruitment.opening_closed"
+            | "recruitment.not_an_email"
+            | "recruitment.say_the_name"
+            | "recruitment.no_open_stage"
+    )
 }
 
 /// The work of one claimed letter: its record, unless an earlier read wrote
@@ -108,12 +165,12 @@ async fn land_claimed(
     alias: &Alias,
     letter: &Arrived,
     message: &mail_parser::Message<'_>,
-    claimed: Claimed,
+    claimed: &Claimed,
 ) -> Result<()> {
     // `kept` is true when the lander stored the files itself. An opening's
     // CV is one of those files, so they are not stored a second time here.
-    let landed = match claimed.landed {
-        Some(id) => landed_as(&claimed.target, id)?,
+    let landed = match &claimed.landed {
+        Some(id) => landed_as(&claimed.target, id.clone())?,
         None => {
             let landed = land_on(ctx, alias, letter, message).await?;
             stamp(ctx.handle(), &letter.message_id, &landed.id).await?;
@@ -489,8 +546,10 @@ async fn keep_files(ctx: &Ctx, about: &str, message: &mail_parser::Message<'_>) 
         let Some((name, content_type, bytes)) = part_bytes(part) else {
             continue;
         };
-        // A file an earlier read of this letter kept is not kept twice.
-        files::attach_once(
+        // A file an earlier read of this letter kept is not kept twice. A
+        // file refused for what it is leaves a note in its place and does
+        // not stop the letter.
+        files::attach_once_or_note(
             ctx.handle(),
             ctx.files(),
             ctx.tenant(),
@@ -546,7 +605,7 @@ mod claim {
                         Ok("L1".to_string())
                     }
                     "retry-1@example.com" if call == 1 => {
-                        Err(crate::error::AppError::new("mail.incoming_no_lander"))
+                        Err(crate::error::AppError::conflict("db.conflict"))
                     }
                     "retry-1@example.com" => Ok("L2".to_string()),
                     // The first reader stops here, as a server that is
@@ -621,8 +680,8 @@ mod claim {
         let (_db, ctx) = world(Store::in_memory()).await;
         let bytes = letter();
         let (one, other) = tokio::join!(
-            land_one(&ctx, &bytes, LARGEST),
-            land_one(&ctx, &bytes, LARGEST)
+            land_one(&ctx, &bytes, LARGEST, None),
+            land_one(&ctx, &bytes, LARGEST, None)
         );
         let one = one.expect("the first read");
         let other = other.expect("the second read");
@@ -630,14 +689,16 @@ mod claim {
         assert_eq!(opened, 1, "one message was landed more than once");
         assert_eq!(calls("race-1@example.com"), 1, "the lead was opened twice");
 
-        // A lander that fails gives the claim back. The next read opens the lead.
+        // A write conflict gives the claim back. The next read opens the lead.
         let retry = letter_named("retry-1@example.com");
-        let refused = match land_one(&ctx, &retry, LARGEST).await {
+        let refused = match land_one(&ctx, &retry, LARGEST, None).await {
             Err(err) => err,
             Ok(_) => panic!("the lander failed"),
         };
-        assert_eq!(refused.code, "mail.incoming_no_lander");
-        let opened = land_one(&ctx, &retry, LARGEST).await.expect("the retry");
+        assert_eq!(refused.code, "db.conflict");
+        let opened = land_one(&ctx, &retry, LARGEST, None)
+            .await
+            .expect("the retry");
         assert!(landed(&opened), "a failed land kept the message");
     }
 
@@ -651,21 +712,25 @@ mod claim {
         let bytes = letter_named("crash-1@example.com");
         let stopped = tokio::time::timeout(
             std::time::Duration::from_millis(300),
-            land_one(&ctx, &bytes, LARGEST),
+            land_one(&ctx, &bytes, LARGEST, None),
         )
         .await;
         assert!(stopped.is_err(), "the first reader was stopped mid-way");
-        let held = land_one(&ctx, &bytes, LARGEST).await.expect("a read");
+        let held = land_one(&ctx, &bytes, LARGEST, None).await.expect("a read");
         assert!(
             matches!(held, One::Skipped),
             "a fresh claim is its reader's"
         );
 
         db.set_clock(Clock::Ahead(chrono::TimeDelta::hours(1)));
-        let later = land_one(&ctx, &bytes, LARGEST).await.expect("a later read");
+        let later = land_one(&ctx, &bytes, LARGEST, None)
+            .await
+            .expect("a later read");
         assert!(landed(&later), "a stopped reader lost the letter for ever");
         assert_eq!(calls("crash-1@example.com"), 2);
-        let again = land_one(&ctx, &bytes, LARGEST).await.expect("once more");
+        let again = land_one(&ctx, &bytes, LARGEST, None)
+            .await
+            .expect("once more");
         assert!(
             matches!(again, One::Skipped),
             "a landed letter landed again"
@@ -686,11 +751,11 @@ mod claim {
         let (_db, ctx) = world(store).await;
         let bytes = letter_with_file("files-1@example.com");
 
-        let refused = land_one(&ctx, &bytes, LARGEST).await;
+        let refused = land_one(&ctx, &bytes, LARGEST, None).await;
         assert!(refused.is_err(), "the store refused the file");
         std::fs::remove_file(root.join("tenants")).expect("out of the way");
 
-        let kept = land_one(&ctx, &bytes, LARGEST)
+        let kept = land_one(&ctx, &bytes, LARGEST, None)
             .await
             .expect("the next read");
         assert!(
@@ -703,7 +768,9 @@ mod claim {
             .expect("the files");
         assert_eq!(files.len(), 1, "{files:?}");
         assert_eq!(files[0].name, "note.txt");
-        let again = land_one(&ctx, &bytes, LARGEST).await.expect("once more");
+        let again = land_one(&ctx, &bytes, LARGEST, None)
+            .await
+            .expect("once more");
         assert!(matches!(again, One::Skipped));
         assert_eq!(
             crate::files::about(ctx.handle(), "crm_lead:L4")

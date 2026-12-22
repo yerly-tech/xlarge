@@ -2912,6 +2912,7 @@
 "mail.inbound_bad" = "That letter could not be read."
 "mail.inbound_busy" = "That letter is being taken right now. Send it again in a moment."
 "mail.inbound_no_owner" = "Incoming mail needs an owner before a document can be kept."
+"mail.review_refused" = "This letter could not be filed. It waits for your decision."
 "mail.waiting_no_such" = "That letter is not waiting for a decision."
 "mail.waiting_bad_decision" = "Choose to land the letter or to leave it."
 "audit.action.mail.receive" = "Inbound mail was taken"

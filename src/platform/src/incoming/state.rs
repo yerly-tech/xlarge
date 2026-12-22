@@ -40,8 +40,8 @@ pub(super) async fn already_among(handle: &Handle, ids: Vec<String>) -> Result<H
     let mut found = handle
         .conn()
         .query(
-            "SELECT VALUE message_id FROM mail_fetched
-             WHERE message_id IN $ids AND (done ?? true) = true",
+            "SELECT VALUE (listing ?? message_id) FROM mail_fetched
+             WHERE (listing ?? message_id) IN $ids AND (done ?? true) = true",
         )
         .bind(("ids", ids))
         .await
@@ -53,7 +53,9 @@ pub(super) async fn already_among(handle: &Handle, ids: Vec<String>) -> Result<H
 /// The letters that wait for the owner's word, as `review` says. A reader
 /// never takes one on its own.
 fn held_states() -> Vec<String> {
-    ["unsure", "moved", "gone"].map(str::to_string).to_vec()
+    ["unsure", "moved", "gone", "refused"]
+        .map(str::to_string)
+        .to_vec()
 }
 
 /// The ids among these that wait for the owner's word. They are not fetched:
@@ -65,8 +67,8 @@ pub(super) async fn held_among(handle: &Handle, ids: Vec<String>) -> Result<Hash
     let mut found = handle
         .conn()
         .query(
-            "SELECT VALUE message_id FROM mail_fetched
-             WHERE message_id IN $ids AND done = false AND review IN $held",
+            "SELECT VALUE (listing ?? message_id) FROM mail_fetched
+             WHERE (listing ?? message_id) IN $ids AND done = false AND review IN $held",
         )
         .bind(("ids", ids))
         .bind(("held", held_states()))
@@ -113,6 +115,26 @@ pub(super) async fn waiting_for_an_app(ctx: &Ctx, ids: Vec<String>) -> Result<Ha
         .filter(|row| closed.contains(&row.alias))
         .map(|row| row.message_id)
         .collect())
+}
+
+/// After UIDVALIDITY changes the digest still finds the same letter.
+/// Remember its new UID without disturbing a review or a concurrent claim.
+pub(super) async fn refresh_listing(
+    handle: &Handle,
+    message_id: &str,
+    listing: &str,
+) -> Result<()> {
+    handle
+        .guarded(
+            "UPDATE mail_fetched SET listing = $listing WHERE message_id = $id
+             AND ((done ?? true) = true OR review IN $held);",
+        )
+        .bind("id", message_id)
+        .bind("listing", listing)
+        .bind("held", held_states())
+        .run()
+        .await?;
+    Ok(())
 }
 
 /// Whether this message is done: landed, filed nowhere, or unreadable. A
@@ -168,6 +190,7 @@ pub struct WaitingLetter {
     pub alias: Option<String>,
     pub target: String,
     pub review: Option<String>,
+    pub refusal: Option<String>,
     pub at: DateTime<Utc>,
 }
 
@@ -182,13 +205,27 @@ pub async fn waiting(handle: &Handle) -> Result<Vec<WaitingLetter>> {
     let mut found = handle
         .conn()
         .query(
-            "SELECT message_id, alias, target, review, at FROM mail_fetched
+            "SELECT message_id, alias, target, review, refusal, at FROM mail_fetched
              WHERE done = false ORDER BY at, message_id LIMIT $most",
         )
         .bind(("most", WAITING_LISTED))
         .await
         .map_err(AppError::from)?;
-    found.take(0).map_err(AppError::from)
+    let mut letters: Vec<WaitingLetter> = found.take(0).map_err(AppError::from)?;
+    if letters.iter().any(|letter| letter.refusal.is_some()) {
+        let language = crate::language::of_workspace(handle).await?;
+        let mut sentences = std::collections::HashMap::new();
+        for code in letters
+            .iter_mut()
+            .filter_map(|letter| letter.refusal.as_mut())
+        {
+            let sentence = sentences
+                .entry(code.clone())
+                .or_insert_with(|| super::port::refusal_sentence(language.as_deref(), code));
+            code.clone_from(sentence);
+        }
+    }
+    Ok(letters)
 }
 
 /// `land` lets the next read finish the letter. `leave` marks it done,
@@ -211,11 +248,11 @@ pub async fn decide_waiting(handle: &Handle, asked: Decision) -> Result<WaitingL
     };
     let mut committed = handle
         .guarded(
-            "UPDATE mail_fetched SET done = $done, review = $review, claim = NONE,
+            "UPDATE mail_fetched SET done = $done, review = $review, refusal = NONE, claim = NONE,
                  claimed_at = NONE
                  WHERE message_id = $message_id AND done = false
                      AND (review IN $held OR ($done AND review = 'approved'))
-                 RETURN message_id, alias, target, review, at;",
+                 RETURN message_id, alias, target, review, refusal, at;",
         )
         .bind("message_id", asked.message_id.trim().to_string())
         .bind("done", done)
@@ -238,6 +275,7 @@ pub(super) const CLAIM_FOR: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 /// record an earlier read already landed it on.
 #[derive(Debug, Clone)]
 pub(crate) struct Claimed {
+    token: String,
     pub(crate) record: String,
     pub(crate) target: String,
     pub(crate) landed: Option<String>,
@@ -322,7 +360,7 @@ pub(crate) async fn claim(
         .bind("target", target.to_string())
         .bind("alias_record", alias_record.map(str::to_string))
         .bind("record", crate::ids::new_id())
-        .bind("claim", token)
+        .bind("claim", &token)
         .bind("now", now)
         .bind("stale", now - CLAIM_FOR)
         .bind("held", held_states())
@@ -343,6 +381,7 @@ pub(crate) async fn claim(
         Claim::Review
     } else if row.mine {
         Claim::Mine(Claimed {
+            token,
             record: row.record.unwrap_or_default(),
             target: row.target,
             landed: row.landed,
@@ -377,15 +416,46 @@ pub(crate) async fn finish(handle: &Handle, message_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Give up only our own claim and hold the letter in the same write.
+/// Without a Message-ID the list cannot know the digest of the body.
+/// Remember its mailbox key as well, including after the owner leaves it.
+pub(super) async fn refuse(
+    handle: &Handle,
+    message_id: &str,
+    claimed: &Claimed,
+    code: &str,
+    listing: Option<&str>,
+) -> Result<()> {
+    let mut committed = handle
+        .guarded(
+            "UPDATE mail_fetched SET review = 'refused', refusal = $code,
+             listing = $listing ?? NONE, claim = NONE, claimed_at = NONE
+         WHERE message_id = $message_id AND claim = $claim AND done = false
+         RETURN VALUE message_id;",
+        )
+        .bind("message_id", message_id)
+        .bind("claim", &claimed.token)
+        .bind("code", code)
+        .bind("listing", listing)
+        .run()
+        .await?;
+    let changed: Vec<String> = committed.answer()?;
+    if changed.is_empty() {
+        return Err(AppError::conflict("db.conflict"));
+    }
+    Ok(())
+}
+
 /// Give back a claim whose work failed, so the next read takes the letter
 /// again at once, with the record id and the landing it already has.
-pub(crate) async fn release(handle: &Handle, message_id: &str) -> Result<()> {
+pub(crate) async fn release(handle: &Handle, message_id: &str, claimed: &Claimed) -> Result<()> {
     handle
         .guarded(
             "UPDATE mail_fetched SET claim = NONE, claimed_at = NONE
-                 WHERE message_id = $message_id AND done = false;",
+                 WHERE message_id = $message_id AND claim = $claim AND done = false;",
         )
-        .bind("message_id", message_id.to_string())
+        .bind("message_id", message_id)
+        .bind("claim", &claimed.token)
         .run()
         .await?;
     Ok(())

@@ -17,6 +17,12 @@ use crate::model::{NewPartner, Partner};
 /// Create a partner. The code comes from the tenant's sequence unless the
 /// caller supplied one, so two requests arriving together cannot collide.
 pub async fn create(handle: &Handle, input: NewPartner) -> Result<Partner> {
+    create_under(handle, ids::new_id(), input).await
+}
+
+/// A caller resuming a claimed write can reserve the id before creating the
+/// partner. The same validation, numbering and unique indexes apply.
+pub async fn create_under(handle: &Handle, id: String, input: NewPartner) -> Result<Partner> {
     let name = input.name.trim().to_string();
     let country = depth::country_of(input.country.clone())?;
     let tax_number = tax_number_for(country.as_deref(), input.tax_number.clone())?;
@@ -41,7 +47,6 @@ pub async fn create(handle: &Handle, input: NewPartner) -> Result<Partner> {
         crate::endpoint::pair(input.endpoint_scheme.clone(), input.endpoint_id.clone())?;
     let parent = tidy(input.parent.clone());
     let relation = depth::place_for_create(input.relation.clone(), parent.as_deref())?;
-    let id = ids::new_id();
 
     let code = match input.code {
         Some(code) if !code.trim().is_empty() => code.trim().to_string(),
