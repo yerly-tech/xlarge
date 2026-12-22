@@ -1584,9 +1584,23 @@ fn server_answers_lists(base: &str, token: &str) {
 #[test]
 #[ignore = "needs the pinned SurrealDB server and the xlarge-server binary"]
 fn two_schema_processes_finish_one_background_upgrade() {
+    race_upgrade(false);
+}
+
+#[test]
+#[ignore = "needs the pinned SurrealDB server and the xlarge-server binary"]
+fn two_servers_starting_together_finish_one_background_upgrade() {
+    race_upgrade(true);
+}
+
+fn race_upgrade(serve: bool) {
     let root = repo_root();
     let head = head_binary(&root);
-    let files = root.join("target/rehearsal-index");
+    let files = root.join(if serve {
+        "target/rehearsal-servers"
+    } else {
+        "target/rehearsal-index"
+    });
     fs::create_dir_all(&files).expect("files");
     let port = free_port();
     let db = format!("ws://127.0.0.1:{port}");
@@ -1623,12 +1637,36 @@ fn two_schema_processes_finish_one_background_upgrade() {
         THEN { CREATE completed; }");
     sql("REMOVE INDEX audit_action ON audit");
     sql("UPDATE _schema_version:identity SET fingerprint = NONE");
-    thread::scope(|scope| {
-        let other = scope.spawn(|| schema_apply_output(&head, &db, &files));
-        let here = schema_apply_output(&head, &db, &files);
-        let both = here + &other.join().expect("second process");
-        assert!(both.contains("Waiting for 1 background index"), "{both}");
-    });
+    let mut servers = Vec::new();
+    if serve {
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let ports = [free_port(), other.local_addr().unwrap().port()];
+        drop(other);
+        for port in ports {
+            servers.push(spawn_logged(
+                xl_command(&head)
+                    .args(["--db", &db, "--files"])
+                    .arg(&files)
+                    .args(["serve", "--tenant", TENANT, "--port", &port.to_string()]),
+                &files.join(format!("server-{port}.log")),
+            ));
+        }
+        for port in ports {
+            wait_tcp(port, "server");
+        }
+        let start = Instant::now();
+        while sql(record) != expected {
+            assert!(start.elapsed() < xlarge_platform::db::TEST_BUDGET);
+            thread::sleep(Duration::from_millis(50));
+        }
+    } else {
+        thread::scope(|scope| {
+            let other = scope.spawn(|| schema_apply_output(&head, &db, &files));
+            let here = schema_apply_output(&head, &db, &files);
+            let both = here + &other.join().expect("second process");
+            assert!(both.contains("Waiting for 1 background index"), "{both}");
+        });
+    }
     assert_eq!(sql("RETURN count(SELECT * FROM completed)"), 1);
     assert_eq!(sql(record), expected);
     assert_eq!(

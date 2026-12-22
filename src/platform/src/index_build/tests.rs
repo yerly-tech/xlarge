@@ -119,33 +119,6 @@ async fn two_applies_queued_behind_the_same_turn_build_once() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_stopped_build_with_an_expired_lease_is_restarted() -> Result<()> {
-    let handle = sample("stopped").await?;
-    let index = crate::surql::overwritten_indexes(FILE).1.remove(0);
-    handle
-        .conn()
-        .query(
-            "CREATE _index_fingerprint:['building','sample','by_n']
-         SET fingerprint = $wanted, owner = 'stopped', expires = time::now() - 1m;",
-        )
-        .bind(("wanted", fingerprint(&index)))
-        .await?
-        .check()?;
-    schema::one_shot(schema::apply(&handle, "sample", 2, FILE)).await?;
-    assert_eq!(
-        found(&handle, &index).await?.status.as_deref(),
-        Some("ready")
-    );
-    let gone: Option<bool> = handle
-        .conn()
-        .query("RETURN !record::exists(_index_fingerprint:['building','sample','by_n'])")
-        .await?
-        .take(0)?;
-    assert_eq!(gone, Some(true));
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_deleted_workspace_does_not_leave_health_degraded() -> Result<()> {
     use crate::{
         files::Store,
@@ -208,26 +181,30 @@ async fn the_workspace_names_its_company_while_an_index_is_pending() -> Result<(
     Ok(())
 }
 
+#[test]
+fn a_build_can_progress_for_longer_than_five_minutes() {
+    let start = Instant::now();
+    let mut progress = Progress::new(start);
+    for minute in 0..=90 {
+        let now = start + Duration::from_secs(minute * 60);
+        let counters = (minute.min(60), minute.saturating_sub(60));
+        assert!(!progress.stalled(now, counters));
+    }
+    assert!(progress.stalled(start + Duration::from_secs(90 * 60) + STALL_AFTER, (60, 30)));
+}
+
 #[tokio::test]
-async fn a_live_owner_excludes_a_peer_and_a_replaced_owner_cannot_publish() -> Result<()> {
-    let handle = sample("peers").await?;
-    let index = crate::surql::overwritten_indexes(FILE).1.remove(0);
-    let wanted = fingerprint(&index);
-    let first = lease::Lease::new(&handle, &index, &wanted);
-    let second = lease::Lease::new(&handle, &index, &wanted);
-    assert!(first.claim().await?);
-    first.renew().await?;
-    assert!(!second.claim().await?);
+async fn a_ready_index_without_a_receipt_is_adopted() -> Result<()> {
+    let handle = sample("adopt").await?;
+    handle.conn().query(FILE).await?.check()?;
     handle
         .conn()
-        .query(
-            "UPDATE _index_fingerprint:['building','sample','by_n'] SET expires = time::now() - 1s",
-        )
+        .query("CREATE sample SET n = 2")
         .await?
         .check()?;
-    assert!(second.claim().await?);
-    assert!(first.renew().await.is_err());
-    assert!(first.release(Some("stale")).await.is_err());
-    assert!(found(&handle, &index).await?.kept_fingerprint.is_none());
-    second.release(None).await
+    schema::one_shot(schema::apply(&handle, "sample", 2, FILE)).await?;
+    let index = crate::surql::overwritten_indexes(FILE).1.remove(0);
+    assert!(found(&handle, &index).await?.current(&fingerprint(&index)));
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(2));
+    Ok(())
 }

@@ -44,6 +44,7 @@ async fn building(handle: &Handle, index: &str, table: &str) -> Result<(String, 
 
 async fn ready(handle: &Handle, index: &str, table: &str) -> Result<Option<i64>> {
     tokio::time::timeout(TEST_BUDGET, async {
+        // bounded: TEST_BUDGET above covers all polls, including the database reads.
         loop {
             let (status, initial) = building(handle, index, table).await?;
             if status == "ready" {
