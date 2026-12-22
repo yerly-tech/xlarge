@@ -2824,3 +2824,27 @@ fn production_conserves_value_across_currency_precisions() {
         }
     }
 }
+
+#[test]
+fn order_page_formats_costs_as_money_without_changing_materials() {
+    use xlarge_catalog::{ServerMessage, SurfaceDef};
+    let page = SurfaceDef::parse(include_str!("../surfaces/order.toml")).expect("order screen");
+    let materials = "16.666666666666666666666666667";
+    let messages = page.to_messages(json!({"order": {"materials": materials}}));
+    let ServerMessage::UpdateComponents { components, .. } = &messages[1] else {
+        panic!("missing order components");
+    };
+    let card = components
+        .iter()
+        .find(|c| c.id == "card")
+        .expect("order details");
+    let rows = card.properties["rows"].as_array().expect("detail rows");
+    for field in ["materials", "operationsCost"] {
+        let row = rows.iter().find(|row| row["field"] == field).expect(field);
+        assert_eq!(row["format"], "money", "{field}");
+    }
+    let ServerMessage::UpdateDataModel { value, .. } = &messages[2] else {
+        panic!("missing order data");
+    };
+    assert_eq!(value["order"]["materials"], materials);
+}
