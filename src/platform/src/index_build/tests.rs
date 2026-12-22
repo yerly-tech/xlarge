@@ -4,21 +4,14 @@ use crate::schema;
 
 #[tokio::test]
 async fn only_finished_definitions_count_while_an_index_waits() -> Result<()> {
-    let db = Db::in_memory().await?;
-    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    let handle = sample("acme").await?;
     schema::carried_versions(&handle, [("identity".into(), Some(74))]).await?;
     assert_eq!(
         schema::definitions_version(&handle, "identity").await?,
         None
     );
-    handle
-        .conn()
-        .query("DEFINE TABLE pending SCHEMALESS; CREATE pending SET n = 1;")
-        .await?
-        .check()?;
-    let file = "DEFINE INDEX OVERWRITE by_n ON pending FIELDS n;";
     let turn = TURN.lock().await;
-    schema::apply(&handle, "identity", 75, file).await?;
+    schema::apply(&handle, "identity", 75, FILE).await?;
     assert_eq!(schema::current_version(&handle, "identity").await?, Some(0));
     assert_eq!(
         schema::migration_version(&handle, "identity", 75).await?,
@@ -51,12 +44,8 @@ const FILE: &str = "DEFINE INDEX OVERWRITE by_n ON sample FIELDS n;";
 async fn sample(name: &str) -> Result<Handle> {
     let db = Db::in_memory().await?;
     let handle = db.tenant(&TenantId::parse(name)?).await?;
-    schema::apply(&handle, "sample", 1, "DEFINE TABLE sample SCHEMALESS;").await?;
-    handle
-        .conn()
-        .query("CREATE sample SET n = 1;")
-        .await?
-        .check()?;
+    let setup = "DEFINE TABLE sample SCHEMALESS; CREATE sample SET n = 1;";
+    schema::apply(&handle, "sample", 1, setup).await?;
     define_table(&handle).await?;
     Ok(handle)
 }
@@ -65,49 +54,30 @@ async fn sample(name: &str) -> Result<Handle> {
 async fn two_applies_queued_behind_the_same_turn_build_once() -> Result<()> {
     let handle = sample("queued").await?;
     // Stamp every write so SurrealDB cannot elide an identical second UPSERT.
-    handle
-        .conn()
-        .query(
-            "DEFINE TABLE completed SCHEMALESS;
+    let count_builds = "DEFINE TABLE sent SCHEMALESS;
+         DEFINE TABLE completed SCHEMALESS;
          DEFINE FIELD stamp ON _index_fingerprint TYPE uuid VALUE rand::uuid();
          DEFINE EVENT count_build ON _index_fingerprint
          WHEN $after.id = _index_fingerprint:['sample','by_n'] AND $after.shown != NONE
-         THEN { CREATE completed; };",
-        )
-        .await?
-        .check()?;
+         THEN { CREATE completed; };";
+    handle.conn().query(count_builds).await?.check()?;
     let file = format!("{FILE}\n-- recompute\nCREATE sent;");
-    handle
-        .conn()
-        .query("DEFINE TABLE sent SCHEMALESS;")
-        .await?
-        .check()?;
     let turn = TURN.lock().await;
     schema::apply(&handle, "sample", 2, &file).await?;
     let command = schema::one_shot(schema::apply(&handle, "sample", 2, &file));
     // Recompute follows send. Both applies must have queued the index
     // before the first one is allowed to build it.
-    let (result, queued) = tokio::join!(command, async {
-        tokio::time::timeout(TEST_BUDGET, async {
-            loop {
-                let sent: Option<i64> = handle
-                    .conn()
-                    .query("RETURN count(SELECT * FROM sent)")
-                    .await?
-                    .take(0)?;
-                if sent == Some(2) {
-                    return Result::Ok(());
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("both files reached recompute")?;
+    let release = async {
+        let count = "RETURN count(SELECT * FROM sent)";
+        while handle.conn().query(count).await?.take::<Option<i64>>(0)? != Some(2) {
+            tokio::task::yield_now().await;
+        }
         drop(turn);
         Result::Ok(())
-    });
-    queued?;
-    result?;
+    };
+    tokio::time::timeout(TEST_BUDGET, async { tokio::try_join!(command, release) })
+        .await
+        .expect("both files finished")?;
     let _finished = TURN.lock().await;
     let count: Option<i64> = handle
         .conn()
@@ -125,23 +95,12 @@ async fn a_deleted_workspace_does_not_leave_health_degraded() -> Result<()> {
         tenant::{self, NewTenant},
     };
     let db = Db::in_memory().await?;
-    let record = tenant::create(
-        &db,
-        NewTenant {
-            key: "discarded".into(),
-            name: "Discarded".into(),
-            timezone: None,
-            base_currency: None,
-            state: None,
-        },
-    )
-    .await?;
+    let input: NewTenant =
+        serde_json::from_str(r#"{"key":"discarded","name":"Discarded"}"#).expect("tenant");
+    let record = tenant::create(&db, input).await?;
     let handle = db.tenant_as_server(&record.id()?).await?;
-    handle
-        .conn()
-        .query("DEFINE TABLE sample SCHEMALESS; CREATE sample SET n = 1")
-        .await?
-        .check()?;
+    let setup = "DEFINE TABLE sample SCHEMALESS; CREATE sample SET n = 1;";
+    handle.conn().query(setup).await?.check()?;
     let indexes = crate::surql::overwritten_indexes(FILE).1;
     let pending = send(&handle, &indexes, true).await?;
     mark(&handle, &indexes[0], true);
@@ -194,17 +153,16 @@ fn a_build_can_progress_for_longer_than_five_minutes() {
 }
 
 #[tokio::test]
-async fn a_ready_index_without_a_receipt_is_adopted() -> Result<()> {
+async fn a_ready_index_without_a_fingerprint_is_adopted() -> Result<()> {
     let handle = sample("adopt").await?;
-    handle.conn().query(FILE).await?.check()?;
-    handle
-        .conn()
-        .query("CREATE sample SET n = 2")
-        .await?
-        .check()?;
+    let setup = format!("{FILE} CREATE sample SET n = 2;");
+    handle.conn().query(setup).await?.check()?;
     schema::one_shot(schema::apply(&handle, "sample", 2, FILE)).await?;
     let index = crate::surql::overwritten_indexes(FILE).1.remove(0);
     assert!(found(&handle, &index).await?.current(&fingerprint(&index)));
+    let info = "RETURN (INFO FOR INDEX by_n ON sample).building.initial";
+    let initial: Option<i64> = handle.conn().query(info).await?.take(0)?;
+    assert_eq!(initial, Some(1), "the second row was added after the build");
     assert_eq!(schema::current_version(&handle, "sample").await?, Some(2));
     Ok(())
 }

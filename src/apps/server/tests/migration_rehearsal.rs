@@ -1639,8 +1639,11 @@ fn race_upgrade(serve: bool) {
     sql("UPDATE _schema_version:identity SET fingerprint = NONE");
     let mut servers = Vec::new();
     if serve {
-        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let ports = [free_port(), other.local_addr().unwrap().port()];
+        let other = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve the second port");
+        let ports = [
+            free_port(),
+            other.local_addr().expect("reserved port").port(),
+        ];
         drop(other);
         for port in ports {
             servers.push(spawn_logged(
