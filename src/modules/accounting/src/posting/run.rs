@@ -39,9 +39,35 @@ pub struct Refused {
 
 /// Every document the ledger posts: what invoice issued, was paid and came
 /// back, and what goods cost and were worth as they moved (spec 079).
-pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<ToPost>> {
+pub(crate) async fn documents(
+    ctx: &Ctx,
+    profiles: &HashMap<String, Profile>,
+) -> Result<Vec<ToPost>> {
     let mut documents =
         xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
+    // Principal and difference share a profile snapshot. Resolve the
+    // debit line before fiscal-position mapping, just as draft does for
+    // the payment. A refund uses the same profile with negative amounts.
+    let cash: HashMap<_, _> = documents
+        .iter()
+        .filter_map(|doc| {
+            let id = doc
+                .document
+                .strip_prefix("payment:")
+                .or_else(|| doc.document.strip_prefix("refund:"))?;
+            let line = profiles
+                .get(&doc.profile)?
+                .lines
+                .iter()
+                .find(|line| line.side == "debit" && line.amount == "gross")?;
+            Some((format!("fx:{id}"), line.account.clone()))
+        })
+        .collect();
+    for doc in &mut documents {
+        if let Some(account) = cash.get(&doc.document) {
+            doc.account = Some(account.clone());
+        }
+    }
     documents.extend(crate::intake::to_post(ctx).await?);
     Ok(documents)
 }
@@ -60,12 +86,12 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
     let by = "posting";
     let today = ctx.today().to_string();
     crate::intake::collect_pending(ctx).await?;
-    let documents = documents(ctx).await?;
     let profiles: HashMap<String, Profile> = profiles(handle)
         .await?
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
+    let documents = documents(ctx, &profiles).await?;
     let mut drafter = Drafter::new(handle).await?;
     let sides = drafter.sides();
     let places = crate::intake::places(ctx).await?;

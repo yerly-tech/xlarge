@@ -2,7 +2,7 @@ key = "invoice"
 name = "Invoice"
 group = "commercial"
 edition = "community"
-schema_version = 36
+schema_version = 37
 # A customer is a partner, lines are products at a selling VAT rate in a
 # currency the workspace offers, and a draft is written from a sales order.
 depends_on = ["partners", "products", "tax", "currency", "sales"]
@@ -356,7 +356,7 @@ quantities = [
   # What an invoice, a payment, a refund, a return and a price note come to in the
   # workspace's own currency, in whole minor units, stored when each was
   # recorded; the rate a payment's money arrived at and a refund's left at.
-  "invoice.base_net", "invoice.base_vat", "invoice.base_owed",
+  "invoice.base_net", "invoice.base_vat", "invoice.base_owed", "invoice.settlement_fx.*.amount",
   "invoice_payment.base_settled", "invoice_payment.base_cash", "invoice_payment.cash_rate",
   "invoice_refund.base_settled", "invoice_refund.base_cash", "invoice_refund.cash_rate",
   "invoice_return.base_settled", "invoice_return.base_vat", "invoice_return.base_withheld",

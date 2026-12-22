@@ -301,7 +301,7 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
     // Same wall as a payment: the invoice read refuses before the write. The
     // statement below is the second wall, so a void that cannot see the
     // invoice fails on its first line and commits nothing.
-    crate::invoices::get(handle, &found.invoice).await?;
+    let invoice = crate::invoices::get(handle, &found.invoice).await?;
     if found.version != input.version {
         return Err(AppError::conflict("invoice.stale").on_field("version"));
     }
@@ -310,6 +310,13 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
     }
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
+    let standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let differences = standing.closing_fx(
+        0,
+        0,
+        format!("void_return:{}", found.id),
+        &ctx.today().to_string(),
+    )?;
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
@@ -318,9 +325,14 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
                  version = version + 1
                  WHERE {THROUGH_INVOICE} RETURN VALUE id);
              IF array::len($voided) = 0 {{ THROW '{{\"code\":\"invoice.no_such_return\",\"field\":\"id\"}}' }};
-             UPDATE type::record('invoice', $invoice) SET version = version + 1 WHERE {READ_IN};",
+             LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1,
+                 settlement_fx = array::concat(settlement_fx ?? [], $differences)
+                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
         ))
         .bind("id", found.id.clone())
+        .bind("seen", standing.version)
+        .bind("differences", differences)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("invoice", found.invoice.clone())

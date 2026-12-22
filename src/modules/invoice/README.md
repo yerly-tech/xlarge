@@ -116,21 +116,24 @@ name it (spec 020).
   allocation rule below moved back) and what left the account (`base_cash`).
   The payment's row is never touched, and a full refund is a refund row for
   the whole amount, not a void: the payment shows as refunded. What a payment
-  still holds (`held`) is its amount less its refunds, worked out each time,
+  still holds (`held`) is zero on a void and otherwise its amount less its refunds,
   and everything that asks what was collected reads it: what is owed, the
   receivables and their aging, the allocation, the payments report. A refund
   row is never changed or deleted (`invoice.refund_kept`), and a payment with
   one cannot be voided (`invoice.payment_has_refunds`), by a bank line undone
   either. The cash is the amount at the refund day's rate, half up, and a
-  currency with no rate for the day is refused by name. Two cases differ: at
-  the invoice's own rate the cash is what the receivable gets back, so there
-  is no difference; and the refund that gives back the last of a payment at
-  the rate the payment came in at takes what is left of its cash, so the
-  account ends at nought. The posting run posts `refund:<id>` under the
+  currency with no rate for the day is refused by name. The last refund at
+  the payment rate takes all remaining cash, even at the invoice rate.
+  Otherwise a refund at the invoice rate equals its receivable share. The posting run posts `refund:<id>` under the
   payment's own profile (`payment.<method>`) with its amounts below nought,
   and `fx:<refund id>` for its own exchange difference, both on the refund's
   day. A payment an older build's refund lowered keeps the amount it was left
   with and gets no refund rows: later refunds are of that amount.
+- **Closing the receivable** (schema 37). When a debit, cancellation or
+  void leaves neither debt nor credit, its exchange difference clears any
+  remaining minor units on 120. The invoice keeps these dated differences
+  in `settlement_fx`. Later allocations include them and posting uses the
+  original day and document key. Earlier invoices need no backfill.
 - **In the workspace's own currency** (schema 35): an issued invoice stores
   what it comes to in whole minor units (`base_net`, `base_vat`,
   `base_owed`): its gross at its rate, its VAT converted on its own, the net

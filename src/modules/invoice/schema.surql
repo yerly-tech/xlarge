@@ -1,3 +1,6 @@
+-- invoice, schema version 37: keep dated settlement differences on the
+-- invoice. A voided payment holds zero, including a legacy full refund.
+--
 -- invoice, schema version 36: a refund of a payment is a row of its own
 -- (`invoice_refund`), with its day, its rate and what it comes to in the
 -- workspace's own currency. The payment's row is only ever voided, and not
@@ -532,6 +535,16 @@ DEFINE FIELD OVERWRITE rounding_account ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE base_net ON invoice TYPE option<int>;
 DEFINE FIELD OVERWRITE base_vat ON invoice TYPE option<int>;
 DEFINE FIELD OVERWRITE base_owed ON invoice TYPE option<int>;
+-- Schema 37. Only a movement that closes a residual on 120 appends a
+-- difference. Earlier documents keep their amounts and posting dates.
+DEFINE FIELD OVERWRITE settlement_fx ON invoice TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE settlement_fx.*.document ON invoice TYPE string;
+DEFINE FIELD OVERWRITE settlement_fx.*.day ON invoice TYPE string;
+DEFINE FIELD OVERWRITE settlement_fx.*.amount ON invoice TYPE int ASSERT $value != 0;
+DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON invoice
+    WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
+        AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
+    THEN { THROW '{"code":"invoice.kept","field":"state"}' };
 -- One of the eleven Incoterms 2020 codes, or none. Written to UBL DeliveryTerms.
 DEFINE FIELD OVERWRITE incoterm ON invoice TYPE option<string>
     ASSERT $value = NONE OR $value IN [
@@ -919,14 +932,14 @@ DEFINE FIELD OVERWRITE base_settled ON invoice_payment TYPE option<int>;
 DEFINE FIELD OVERWRITE base_cash ON invoice_payment TYPE option<int>;
 DEFINE FIELD OVERWRITE cash_rate ON invoice_payment TYPE option<decimal>;
 -- What was given back of it, and what it still holds: worked out from its
--- refunds each time it is read, never stored (schema version 36). Whether it
--- was voided is asked apart.
+-- refunds each time it is read, never stored (schema version 36). A void holds nothing.
 DEFINE FIELD OVERWRITE refunded ON invoice_payment TYPE decimal COMPUTED {
     LET $payment = $this.id;
     RETURN <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
 };
 DEFINE FIELD OVERWRITE held ON invoice_payment TYPE decimal COMPUTED {
     LET $payment = $this.id;
+    IF $this.voided_at != NONE { RETURN 0dec; };
     RETURN $this.amount
         - <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
 };

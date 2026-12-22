@@ -28,6 +28,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
+use crate::collections::THROUGH_INVOICE;
 use crate::model::Invoice;
 
 fn too_large() -> AppError {
@@ -118,13 +119,46 @@ impl Standing {
         minus(0, self.takes(minus(0, back)?)?)
     }
 
-    /// Whether a debit note of `gross` (in the invoice's minor units) that
-    /// puts `base` on 120 still leaves what is owed and what 120 holds in
-    /// whole numbers: refused by name before it is written, when not.
-    pub(crate) fn debited(&self, gross: i64, base: i64) -> Result<()> {
-        plus(self.owed, gross)?;
-        plus(self.base, base)?;
-        Ok(())
+    /// A final refund at the original payment rate owns the remaining
+    /// cash, including any rounding from the previous refunds.
+    pub(crate) fn refund_cash(
+        &self,
+        amount: Decimal,
+        rate: Decimal,
+        settled: i64,
+        original: Option<i64>,
+        given: &[i64],
+    ) -> Result<i64> {
+        match original {
+            Some(brought) => given
+                .iter()
+                .try_fold(brought, |left, given| minus(left, *given)),
+            None if self.rate == Some(rate) => Ok(settled),
+            None => converted(amount, Some(rate), self.base_places),
+        }
+    }
+
+    /// A debit or cancellation moves what is owed, a void removes a
+    /// settlement. In each case, if nothing is open or in credit afterwards,
+    /// 120 must be zero. A positive difference debits 120 against a gain.
+    /// Record it once with the movement, never infer it at posting time.
+    pub(crate) fn closing_fx(
+        &self,
+        change: i64,
+        base_change: i64,
+        document: String,
+        day: &str,
+    ) -> Result<Vec<serde_json::Value>> {
+        let owed = plus(self.owed, change)?;
+        let base = plus(self.base, base_change)?;
+        if owed != self.settled || base == self.taken {
+            return Ok(Vec::new());
+        }
+        Ok(vec![serde_json::json!({
+            "document": document,
+            "day": day,
+            "amount": minus(self.taken, base)?,
+        })])
     }
 
     /// An amount of the invoice's currency at its rate, on its own.
@@ -135,11 +169,13 @@ impl Standing {
 
 #[derive(Deserialize, SurrealValue)]
 struct InvoiceStored {
+    differences: Vec<i64>,
     base_owed: Option<i64>,
 }
 
 #[derive(Deserialize, SurrealValue)]
 struct PaymentStored {
+    id: String,
     amount: Decimal,
     base_settled: Option<i64>,
 }
@@ -220,7 +256,7 @@ pub(crate) fn legacy_return(back: &Returned, rate: Option<Decimal>, places: u32)
 }
 
 /// The invoice as its settling documents stand, leaving out `except`: the
-/// return being worked out again as a line is added to it.
+/// payment or return being voided, or a return being recomputed.
 pub(crate) async fn standing(
     handle: &Handle,
     invoice: &Invoice,
@@ -231,30 +267,39 @@ pub(crate) async fn standing(
     let base_places = crate::invoices::places_of(handle, &row.base_currency).await?;
     let rate = row.rate;
     let (open, companies) = company::bound(handle);
-    let mut response = handle
+    let mut invoice_response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT base_owed FROM type::record('invoice', $id) WHERE {READ_IN};
-             SELECT amount, base_settled FROM invoice_payment
-                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;
+            "SELECT base_owed, settlement_fx.amount ?? [] AS differences
+             FROM type::record('invoice', $id) WHERE {READ_IN}"
+        ))
+        .bind(("id", row.id.clone()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
+        .await?;
+    let stored: Option<InvoiceStored> = invoice_response.take(0)?;
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, amount, base_settled FROM invoice_payment
+                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE AND {THROUGH_INVOICE};
              SELECT record::id(id) AS id, base_settled FROM invoice_return
-                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;
+                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE AND {THROUGH_INVOICE};
              SELECT amount, base_settled FROM invoice_refund
-                 WHERE invoice = type::record('invoice', $id);",
+                 WHERE invoice = type::record('invoice', $id) AND {THROUGH_INVOICE};",
         ))
         .bind(("id", row.id.clone()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let stored: Option<InvoiceStored> = response.take(0).map_err(AppError::from)?;
-    let payments: Vec<PaymentStored> = response.take(1).map_err(AppError::from)?;
-    let returns: Vec<ReturnStored> = response.take(2).map_err(AppError::from)?;
-    let refunds: Vec<RefundStored> = response.take(3).map_err(AppError::from)?;
+    let payments: Vec<PaymentStored> = response.take(0).map_err(AppError::from)?;
+    let returns: Vec<ReturnStored> = response.take(1).map_err(AppError::from)?;
+    let refunds: Vec<RefundStored> = response.take(2).map_err(AppError::from)?;
 
     // B and F: the invoice, its cash-rounding plug, its debit notes.
-    let mut base = match stored.and_then(|found| found.base_owed) {
+    let mut base = match stored.as_ref().and_then(|found| found.base_owed) {
         Some(owed) => owed,
         None => minus(
             plus(
@@ -296,7 +341,15 @@ pub(crate) async fn standing(
             taken = plus(taken, lira)?;
         }
     }
+    if let Some(stored) = stored {
+        for difference in stored.differences {
+            taken = minus(taken, difference)?;
+        }
+    }
     for payment in payments {
+        if except == Some(payment.id.as_str()) {
+            continue;
+        }
         settled = plus(settled, minor(payment.amount, places)?)?;
         taken = plus(
             taken,
@@ -387,3 +440,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod sequences;

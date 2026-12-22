@@ -43,7 +43,7 @@ const RETURN_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoic
 /// A child row is kept with its invoice. The child has no company of its own.
 /// The same predicate `posting` uses: a request that cannot see the invoice
 /// cannot see, or void, what hangs off it (spec 189).
-const THROUGH_INVOICE: &str = "($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)";
+pub(crate) const THROUGH_INVOICE: &str = "($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)";
 
 /// The part of an amount an invoice line came to that `qty` of its quantity
 /// is: the amount times the share, half up at the invoice's places. The share
