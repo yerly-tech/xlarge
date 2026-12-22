@@ -391,7 +391,7 @@
 "accounting.bad_deferral_kind" = "Bir erteleme gelir ya da giderdir."
 "accounting.deferral_account" = "Gelir bir gelir hesabı, gider bir gider hesabı adlandırır."
 "accounting.deferral_amount" = "Tutar, para biriminin en küçük biriminin pozitif bir tam katı olmalıdır."
-"accounting.deferral_too_small" = "Tutar, önceki her ay için bir kuruşu karşılamaz."
+"accounting.deferral_too_small" = "Her aya düşen tutar, para biriminin en küçük biriminden az olamaz."
 "accounting.bad_months" = "Bir erteleme 1 ile 60 ay arasındadır."
 "accounting.deferral_is_kept" = "Bir erteleme saklanır: değiştirilmez ve silinmez."
 "audit.action.accounting.add_deferral" = "Erteleme eklendi"

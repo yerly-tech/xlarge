@@ -456,39 +456,42 @@ async fn another_companys_deferral_stays_behind_the_company_session() -> Result<
     Ok(())
 }
 
-async fn check_shares(currency: &str, amount: &str, expected: [&str; 3]) -> Result<()> {
-    let ctx = ready_in(currency).await?;
-    deferral::add(&ctx, spread("revenue", "600", amount, "2026-01", 3)).await?;
-    let first = deferral::recognize(
-        &ctx,
-        RecognizeAsk {
-            day: "2026-01-31".into(),
-        },
-    )
-    .await?;
-    assert_eq!(first.posted, 1);
-    // Even a change of base must leave the running schedule's shares intact.
+async fn change_base(ctx: &Ctx, currency: &str) -> Result<()> {
     ctx.db().platform().await?.conn()
         .query("UPDATE type::record('tenant', 'acme') SET base_currency = $base, version = version + 1")
-        .bind(("base", if currency == "TRY" { "JPY" } else { "TRY" }))
+        .bind(("base", currency.to_string()))
         .await?.check()?;
-    let rest = deferral::recognize(
-        &ctx,
-        RecognizeAsk {
-            day: "2026-03-31".into(),
-        },
-    )
-    .await?;
-    assert_eq!(rest.posted, 2);
+    Ok(())
+}
+
+async fn recognize_through(ctx: &Ctx, day: &str) -> Result<i64> {
+    Ok(deferral::recognize(ctx, RecognizeAsk { day: day.into() })
+        .await?
+        .posted)
+}
+
+async fn amounts(ctx: &Ctx, id: &str) -> Result<Vec<Decimal>> {
     let mut response = ctx
         .handle()
         .conn()
         .query(
-            "SELECT period, amount, record::id(entry) AS entry FROM deferral_slice ORDER BY period",
+            "SELECT period, amount, record::id(entry) AS entry FROM deferral_slice
+                WHERE deferral = type::record('deferral', $id) ORDER BY period",
         )
+        .bind(("id", id.to_string()))
         .await?;
     let slices: Vec<Slice> = response.take(0)?;
-    let amounts: Vec<_> = slices.iter().map(|slice| slice.amount).collect();
+    Ok(slices.into_iter().map(|slice| slice.amount).collect())
+}
+
+async fn check_shares(currency: &str, amount: &str, expected: [&str; 3]) -> Result<()> {
+    let ctx = ready_in(currency).await?;
+    let schedule = deferral::add(&ctx, spread("revenue", "600", amount, "2026-01", 3)).await?;
+    assert_eq!(recognize_through(&ctx, "2026-01-31").await?, 1);
+    // Even a change of base must leave the running schedule's shares intact.
+    change_base(&ctx, if currency == "TRY" { "JPY" } else { "TRY" }).await?;
+    assert_eq!(recognize_through(&ctx, "2026-03-31").await?, 2);
+    let amounts = amounts(&ctx, &schedule.id).await?;
     assert_eq!(amounts, expected.map(d));
     assert_eq!(amounts.iter().sum::<Decimal>(), d(amount));
     Ok(())
@@ -507,4 +510,84 @@ async fn a_deferral_posts_whole_yen() -> Result<()> {
 #[tokio::test]
 async fn a_deferral_keeps_two_places_in_lira() -> Result<()> {
     check_shares("TRY", "1.00", ["0.33", "0.33", "0.34"]).await
+}
+
+#[tokio::test]
+async fn new_deferrals_refuse_fractional_yen_and_too_few_yen() -> Result<()> {
+    let ctx = ready_in("JPY").await?;
+    for (amount, code) in [
+        ("1000.5", "accounting.deferral_amount"),
+        ("2", "accounting.deferral_too_small"),
+    ] {
+        let err = deferral::add(&ctx, spread("revenue", "600", amount, "2026-01", 3))
+            .await
+            .expect_err("invalid yen amount");
+        assert_eq!(err.code, code);
+        assert_eq!(err.field.as_deref(), Some("amount"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_deferrals_accept_three_places_in_kwd() -> Result<()> {
+    check_shares("KWD", "1.234", ["0.411", "0.411", "0.412"]).await
+}
+
+#[tokio::test]
+async fn a_stored_deferral_too_small_for_yen_does_not_block_later_months() -> Result<()> {
+    let ctx = ready_in("JPY").await?;
+    // Older builds accepted this schedule even in books kept in yen.
+    ctx.handle()
+        .conn()
+        .query(
+            "CREATE deferral:older SET kind = 'revenue', account = '600', amount = 2dec,
+             start = '2026-01', months = 3, description = 'Older schedule', created_by = $by",
+        )
+        .bind(("by", ctx.actor().to_string()))
+        .await?
+        .check()?;
+    let later = deferral::add(&ctx, spread("revenue", "600", "1000", "2026-02", 3)).await?;
+    assert_eq!(recognize_through(&ctx, "2026-04-30").await?, 6);
+    assert_eq!(
+        amounts(&ctx, "older").await?,
+        ["0.66", "0.66", "0.68"].map(d)
+    );
+    assert_eq!(
+        amounts(&ctx, &later.id).await?,
+        ["333", "333", "334"].map(d)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_one_month_deferral_posts_the_whole_amount() -> Result<()> {
+    let ctx = ready().await?;
+    let schedule = deferral::add(&ctx, spread("revenue", "600", "0.50", "2026-01", 1)).await?;
+    change_base(&ctx, "JPY").await?;
+    assert_eq!(recognize_through(&ctx, "2026-01-31").await?, 1);
+    assert_eq!(amounts(&ctx, &schedule.id).await?, [d("0.50")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_lira_deferral_survives_a_change_to_yen_before_the_first_month() -> Result<()> {
+    let ctx = ready().await?;
+    let schedule = deferral::add(&ctx, spread("revenue", "600", "1.00", "2026-01", 3)).await?;
+    change_base(&ctx, "JPY").await?;
+    assert_eq!(recognize_through(&ctx, "2026-03-31").await?, 3);
+    let parts = amounts(&ctx, &schedule.id).await?;
+    assert_eq!(parts, ["0.33", "0.33", "0.34"].map(d));
+    assert_eq!(parts.iter().sum::<Decimal>(), d("1.00"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_future_deferral_is_not_shared_yet() -> Result<()> {
+    let ctx = ready_in("KWD").await?;
+    let schedule = deferral::add(&ctx, spread("revenue", "600", "0.003", "2026-02", 3)).await?;
+    change_base(&ctx, "JPY").await?;
+    assert_eq!(recognize_through(&ctx, "2026-01-31").await?, 0);
+    assert_eq!(recognize_through(&ctx, "2026-04-30").await?, 3);
+    assert_eq!(amounts(&ctx, &schedule.id).await?, [d("0.001"); 3]);
+    Ok(())
 }

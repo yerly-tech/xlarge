@@ -391,7 +391,7 @@
 "accounting.bad_deferral_kind" = "A deferral is revenue or an expense."
 "accounting.deferral_account" = "Revenue names an income account, and an expense names an expense account."
 "accounting.deferral_amount" = "Enter a positive amount in whole minor units of the currency."
-"accounting.deferral_too_small" = "The amount does not cover one kuruş for each earlier month."
+"accounting.deferral_too_small" = "The amount must cover at least one minor unit of the currency per month."
 "accounting.bad_months" = "A deferral runs from 1 to 60 months."
 "accounting.deferral_is_kept" = "A deferral is kept: it is not changed or deleted."
 "audit.action.accounting.add_deferral" = "Deferral added"

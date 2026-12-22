@@ -391,7 +391,7 @@
 "accounting.bad_deferral_kind" = "Eine Abgrenzung ist ein Ertrag oder ein Aufwand."
 "accounting.deferral_account" = "Ein Ertrag nennt ein Ertragskonto, ein Aufwand ein Aufwandskonto."
 "accounting.deferral_amount" = "Geben Sie einen positiven Betrag in ganzen Untereinheiten der Währung ein."
-"accounting.deferral_too_small" = "Der Betrag deckt nicht einen Kuruş für jeden früheren Monat."
+"accounting.deferral_too_small" = "Der Betrag muss für jeden Monat mindestens eine Untereinheit der Währung abdecken."
 "accounting.bad_months" = "Eine Abgrenzung läuft über 1 bis 60 Monate."
 "accounting.deferral_is_kept" = "Eine Abgrenzung bleibt: sie wird nicht geändert und nicht gelöscht."
 "audit.action.accounting.add_deferral" = "Abgrenzung hinzugefügt"
