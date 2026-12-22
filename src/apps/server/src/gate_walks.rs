@@ -15,6 +15,8 @@
 //! holds the same rule.
 #![cfg(test)]
 
+mod spoken;
+
 use serde_json::{Value, json};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::lending::Lent;
