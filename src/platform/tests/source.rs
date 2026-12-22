@@ -436,8 +436,8 @@ fn no_log_line_names_an_address() {
              debug build only and only when `XLARGE_CODE_TO_LOG` is set",
         ),
         (
-            // In admin.rs since spec 087 split main.rs.
-            "apps/server/src/admin.rs",
+            // In the admin module since spec 087 split main.rs.
+            "apps/server/src/admin/users.rs",
             "user = user.email",
             "the throwaway developer account of a throwaway database, whose \
              address is a constant of this file and nobody's",
