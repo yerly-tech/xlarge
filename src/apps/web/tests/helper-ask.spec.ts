@@ -97,7 +97,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(card).toContainText("22.12.2026");
   await expect(card).toContainText("Acme");
   await expect(card.getByText("1.234,50", { exact: true })).toBeVisible();
-  await expect(card).toContainText("extra");
+  await expect(card).toContainText("Extra");
   await expect(card).toContainText(input.extra);
   await expect(card).not.toContainText("private");
   expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -217,11 +217,13 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   await expect(cards).toHaveCount(2);
   const first = cards.first();
   await expect.soft(first).toBeFocused();
+  await expect(first).toContainText(text("accounting.field.lines"));
   const rows = first.getByRole("listitem");
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText(text("accounting.field.account"));
   await expect(rows.first()).toContainText("Cash");
   await expect(rows.first()).toContainText(text("accounting.field.debit"));
+  await expect(rows.first()).toContainText(text("accounting.field.note"));
   await expect(rows.first()).toContainText(text("agents.step.hidden"));
   await expect(rows.last()).toContainText(text("accounting.field.credit"));
   await expect(rows.last()).toContainText("Savings");

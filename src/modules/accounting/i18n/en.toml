@@ -22,6 +22,8 @@
 "accounting.field.show" = "Show"
 "accounting.field.number" = "Number"
 "accounting.field.day" = "Day"
+"accounting.field.lines" = "Lines"
+"accounting.field.note" = "Note"
 "accounting.field.description" = "Description"
 "accounting.field.source" = "From"
 "accounting.field.debit" = "Debit"

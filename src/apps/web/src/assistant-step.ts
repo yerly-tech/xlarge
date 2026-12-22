@@ -1,11 +1,13 @@
 import { createSignal } from "solid-js";
 import type { AppError } from "./protocol";
 
+export type ReviewColumn = { label?: string; format?: string };
+
 export type ReviewStep = {
   action: string;
   outcome: string;
   input: Record<string, unknown>;
-  preview?: Record<string, { label?: string; format?: string; value: unknown }>;
+  preview?: Record<string, ReviewColumn & { value: unknown; columns?: Record<string, ReviewColumn> }>;
 };
 
 export type SendStep = (
@@ -21,7 +23,13 @@ export type SendStep = (
 export function fieldsOf(step: ReviewStep) {
   return Object.entries(step.input).map(([key, raw]) => {
     const field = step.preview?.[key];
-    return { key, label: field?.label || key, value: field ? field.value : raw, format: field?.format };
+    return {
+      key,
+      label: field?.label || key,
+      value: field ? field.value : raw,
+      format: field?.format,
+      columns: field?.columns,
+    };
   });
 }
 

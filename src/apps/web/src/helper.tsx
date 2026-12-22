@@ -837,7 +837,13 @@ export function Helper(props: {
                     )}
                   </Show>
                   <For each={said().steps?.filter((step) => step.outcome === "waiting" || step.needsConfirm)}>
-                    {(step) => <StepReview step={step} card={cardFor(step)} />}
+                    {(step) => (
+                      <StepReview
+                        step={step}
+                        card={cardFor(step)}
+                        focusOnMount={step === said().steps?.find((candidate) => candidate.outcome === "waiting")}
+                      />
+                    )}
                   </For>
                   <Show when={said().sentRecord}>
                     {(record) => (

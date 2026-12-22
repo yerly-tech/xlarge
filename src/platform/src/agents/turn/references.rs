@@ -122,6 +122,33 @@ impl References {
         format!("@p{}", self.values.len())
     }
 
+    fn name_records(&self, value: &mut serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::Array(rows) => rows.iter_mut().for_each(|row| self.name_records(row)),
+            Value::Object(fields) => fields
+                .values_mut()
+                .for_each(|field| self.name_records(field)),
+            Value::String(id) => {
+                if let Some(name) = self
+                    .names
+                    .iter()
+                    .find(|n| n.id == id.as_str())
+                    .map(|n| &n.display)
+                    .or_else(|| {
+                        self.kept
+                            .iter()
+                            .find(|r| r.id.as_deref() == Some(id.as_str()))
+                            .and_then(|r| r.name.as_ref())
+                    })
+                {
+                    id.clone_from(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Resolve names while the run still holds them. Mask before looking
     /// up names so a personal record field cannot be uncovered by its label.
     pub(super) fn preview(
@@ -131,37 +158,29 @@ impl References {
         input: &serde_json::Value,
     ) -> BTreeMap<String, serde_json::Value> {
         let safe = crate::registry::conceal(def.personal, input.clone());
-        let safe = super::masked(safe, &registry.guarded_fields(def.name));
+        let mut safe = super::masked(safe, &registry.guarded_fields(def.name));
+        self.name_records(&mut safe);
         let mut fields = BTreeMap::new();
         let serde_json::Value::Object(values) = safe else {
             return fields;
         };
         for (key, value) in values {
-            let mut shown = serde_json::json!({ "value": value });
-            let lookup = (def.name.to_string(), key.clone());
-            if let Some((label, format)) = registry
-                .screens()
-                .find_map(|screen| screen.review_fields.get(&lookup))
-            {
-                shown["label"] = label.clone().into();
-                shown["format"] = format.clone().into();
+            fields.insert(key, serde_json::json!({ "value": value }));
+        }
+        for ((action, path), (label, format)) in
+            registry.screens().flat_map(|screen| &screen.review_fields)
+        {
+            if action != def.name {
+                continue;
             }
-            if let Some(id) = value.as_str()
-                && let Some(name) = self
-                    .names
-                    .iter()
-                    .find(|n| n.id == id)
-                    .map(|n| &n.display)
-                    .or_else(|| {
-                        self.kept
-                            .iter()
-                            .find(|r| r.id.as_deref() == Some(id))
-                            .and_then(|r| r.name.as_ref())
-                    })
+            if let Some(field) = fields.get_mut(path) {
+                field["label"] = label.clone().into();
+                field["format"] = format.clone().into();
+            } else if let Some((key, column)) = path.split_once('.')
+                && let Some(field) = fields.get_mut(key)
             {
-                shown["value"] = name.clone().into();
+                field["columns"][column] = serde_json::json!({"label": label, "format": format});
             }
-            fields.insert(key, shown);
         }
         fields
     }

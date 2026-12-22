@@ -25,7 +25,7 @@ import { headers } from "./session";
 import { toServer } from "./door";
 import { request } from "./request";
 import { language, loadWholeWords, t } from "./i18n";
-import { confirmation, fieldsOf, type ReviewStep, type SendStep } from "./assistant-step";
+import { confirmation, fieldsOf, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
 import { fromKurus } from "./figures";
@@ -558,6 +558,7 @@ function Steps(props: Props): JSX.Element {
 /** Both places where a person takes a waiting step use the same card. */
 export function StepReview(props: {
   step: ReviewStep;
+  focusOnMount?: boolean;
   card: ReturnType<typeof confirmation>;
   onClose?: (done: boolean) => void;
 }): JSX.Element {
@@ -576,10 +577,43 @@ export function StepReview(props: {
     const translated = t(code);
     return translated === code ? fallback : translated;
   };
-  const display = (value: unknown, format?: string) => {
+  const fieldLabel = (key: string, code?: string) => {
+    const snake = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/-/g, "_").toLowerCase();
+    const words = snake.replace(/_+/g, " ");
+    const readable = words.charAt(0).toUpperCase() + words.slice(1);
+    const fallback = label(`${props.step.action.split(".")[0]}.field.${snake}`, readable);
+    return code && code !== key ? label(code, fallback) : fallback;
+  };
+  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>): JSX.Element => {
     if (value === "[personal]" || value === "[masked]" || value === "[redacted]") return t("agents.step.hidden");
-    if (value === null || typeof value === "object" || value === "") return JSON.stringify(value);
-    return shown(value, format ?? "", props.step.input.currency) || String(value);
+    if (typeof value === "boolean") return t(value ? "agents.step.yes" : "agents.step.no");
+    if (Array.isArray(value)) {
+      if (!value.length) return "[]";
+      return (
+        <ol class="list-decimal space-y-2 ps-5">
+          <For each={value}>{(row) => <li>{display(row, format, columns)}</li>}</For>
+        </ol>
+      );
+    }
+    if (value && typeof value === "object") {
+      const entries = Object.entries(value);
+      if (!entries.length) return "{}";
+      return (
+        <dl class="grid min-w-0 gap-1">
+          <For each={entries}>
+            {([key, item]) => (
+              <div class="min-w-0">
+                <dt class="font-semibold">{fieldLabel(key, columns?.[key]?.label)}</dt>
+                <dd>{display(item, columns?.[key]?.format)}</dd>
+              </div>
+            )}
+          </For>
+        </dl>
+      );
+    }
+    if (value === null || value === "") return JSON.stringify(value);
+    const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    return shown(value, format || (date ? "date" : ""), props.step.input.currency) || String(value);
   };
   return (
     <Show when={card.state() !== "cancelled"}>
@@ -589,7 +623,9 @@ export function StepReview(props: {
           aria-label={t("action.confirm")}
           aria-describedby={description}
           tabindex="-1"
-          ref={(element) => queueMicrotask(() => element.focus())}
+          ref={(element) => {
+            if (props.focusOnMount !== false) queueMicrotask(() => element.focus());
+          }}
           class="xl-confirm xl-confirm-inline min-w-0 text-sm [overflow-wrap:anywhere]"
         >
           <div id={description} class="w-full min-w-0">
@@ -601,8 +637,8 @@ export function StepReview(props: {
                 <For each={fieldsOf(props.step)}>
                   {(field) => (
                     <div class="min-w-0">
-                      <dt class="font-semibold">{label(field.label, field.key)}</dt>
-                      <dd class="whitespace-pre-wrap">{display(field.value, field.format)}</dd>
+                      <dt class="font-semibold">{fieldLabel(field.key, field.label)}</dt>
+                      <dd class="whitespace-pre-wrap">{display(field.value, field.format, field.columns)}</dd>
                     </div>
                   )}
                 </For>
