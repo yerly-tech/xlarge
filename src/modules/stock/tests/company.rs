@@ -333,6 +333,8 @@ async fn a_landed_cost_stays_with_the_receipts_company() -> Result<()> {
     let home = open_as(&db, &token).await?;
     let user = home.principal().user.clone();
     let session = home.principal().session.clone().expect("a session");
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
     let home_move = shelf(&home, "STOCK", "10", "1000", "R-HOME").await?;
 
     identity::add_company(
@@ -2079,11 +2081,11 @@ async fn each_company_keeps_its_own_cost_quantity_fifo_and_sales_cost() -> Resul
         .expect("the product")
         .id;
     assert_eq!(
-        unit_cost::moving_kurus(world.a.handle(), &product).await?,
+        unit_cost::moving_kurus(world.a.handle(), &product, 2).await?,
         Some(1000)
     );
     assert_eq!(
-        unit_cost::moving_kurus(world.b.handle(), &product).await?,
+        unit_cost::moving_kurus(world.b.handle(), &product, 2).await?,
         Some(3000)
     );
 

@@ -1,5 +1,5 @@
 //! Landed costs (spec 178, gap list C, task 15): freight, customs and
-//! insurance spread over the receipt lines a document names, whole kurus with
+//! insurance spread over the receipt lines a document names, whole minor units with
 //! the remainder on the last line, added to the stock value once and posted to
 //! the books once.
 
@@ -26,6 +26,10 @@ struct World {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -35,7 +39,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -180,7 +184,7 @@ async fn a_landed_cost_is_spread_by_quantity_and_added_once() -> Result<()> {
     );
 
     let acid_id = acid_product(&world, "ACID").await;
-    let acid_cost = xlarge_module_stock::unit_cost::moving_kurus(&world.handle, &acid_id)
+    let acid_cost = xlarge_module_stock::unit_cost::moving_kurus(&world.handle, &acid_id, 2)
         .await?
         .expect("a cost");
     assert_eq!(acid_cost, 10_200, "1000 + 20 over ten units is 102.00");
@@ -291,4 +295,172 @@ async fn acid_product(world: &World, sku: &str) -> String {
         .expect("read")
         .expect("a product")
         .id
+}
+
+async fn check_landed(
+    currency: &str,
+    acid_value: &str,
+    base_value: &str,
+    books: &str,
+) -> Result<()> {
+    let world = ready_in(currency).await?;
+    let acid = receipt(&world, "ACID", "10", "1000").await?;
+    let base = receipt(&world, "BASE", "5", "500").await?;
+    let made = landed::add(
+        &world.handle,
+        &world.keeper,
+        "2026-10-02",
+        NewLanded {
+            code: "NAV-1".into(),
+            kind: "freight".into(),
+            method: "qty".into(),
+            amount: 3_000,
+            moves: vec![acid, base],
+            note: None,
+        },
+    )
+    .await?;
+    let posted = landed::post(
+        &world.ctx,
+        At {
+            id: made.id,
+            version: made.version,
+        },
+    )
+    .await?;
+    assert_eq!(posted.lines[0].amount, 2_000, "{currency}");
+    assert_eq!(posted.lines[1].amount, 1_000, "{currency}");
+
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE value FROM stock_cost ORDER BY value DESC;
+                 SELECT VALUE payload FROM _outbox;",
+        )
+        .await
+        .map_err(xlarge_platform::error::AppError::from)?;
+    let values: Vec<Decimal> = response
+        .take(0)
+        .map_err(xlarge_platform::error::AppError::from)?;
+    assert_eq!(values, [d(acid_value), d(base_value)], "{currency}");
+    let payloads: Vec<serde_json::Value> = response
+        .take(1)
+        .map_err(xlarge_platform::error::AppError::from)?;
+    let amount = payloads[0]["amount"].as_str().expect("an amount");
+    assert_eq!(d(amount), d(books), "{currency}");
+
+    let worth = xlarge_module_stock::worth::on_day(
+        &world.handle,
+        chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day"),
+        world.ctx.timezone(),
+    )
+    .await?;
+    let of = |sku: &str| {
+        worth
+            .iter()
+            .find(|row| row.sku == sku)
+            .expect("a row")
+            .value
+    };
+    assert_eq!(of("ACID"), d(acid_value), "{currency}");
+    assert_eq!(of("BASE"), d(base_value), "{currency}");
+
+    Ok(())
+}
+
+async fn check_margin_price(currency: &str, expected: &str) -> Result<()> {
+    use xlarge_module_sales::prices::{self, PriceRuleChange};
+    xlarge_module_sales::cost::wire(&xlarge_module_stock::unit_cost::MOVING_AVERAGE);
+    let world = ready_in(currency).await?;
+    receipt(&world, "ACID", "2", "5.011").await?;
+    let id = acid_product(&world, "ACID").await;
+    // The moving cost rounds half up, then the rule adds at least 150 hundredths.
+    prices::set(
+        &world.ctx,
+        PriceRuleChange {
+            id: None,
+            version: None,
+            sequence: 1,
+            product: None,
+            partner: None,
+            partner_tag: None,
+            price_list: None,
+            min_qty: None,
+            valid_from: None,
+            valid_to: None,
+            basis: "cost".into(),
+            amount: d("100"),
+            min_margin_kurus: Some(150),
+            archived: false,
+        },
+    )
+    .await?;
+    let price = prices::for_sale(&world.ctx, &id, None, Decimal::ONE, None).await?;
+    assert_eq!(price, Some(d(expected)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_landed_kwd() -> Result<()> {
+    check_landed("KWD", "1002", "501", "3").await
+}
+
+#[tokio::test]
+async fn currency_places_margin_price_kwd() -> Result<()> {
+    check_margin_price("KWD", "4.006").await
+}
+
+#[tokio::test]
+async fn currency_places_landed_jpy() -> Result<()> {
+    check_landed("JPY", "3000", "1500", "3000").await
+}
+
+#[tokio::test]
+async fn currency_places_margin_price_jpy() -> Result<()> {
+    check_margin_price("JPY", "5").await
+}
+
+#[tokio::test]
+async fn currency_places_landed_try() -> Result<()> {
+    check_landed("TRY", "1020", "510", "30").await
+}
+
+#[tokio::test]
+async fn currency_places_margin_price_try() -> Result<()> {
+    check_margin_price("TRY", "4.01").await
+}
+
+#[tokio::test]
+async fn currency_places_historical_kwd_posting_keeps_two_places() -> Result<()> {
+    let world = ready_in("KWD").await?;
+    let acid = receipt(&world, "ACID", "1", "100").await?;
+    let made = landed::add(
+        &world.handle,
+        &world.keeper,
+        "2026-10-02",
+        NewLanded {
+            code: "OLD".into(),
+            kind: "freight".into(),
+            method: "equal".into(),
+            amount: 1500,
+            moves: vec![acid],
+            note: None,
+        },
+    )
+    .await?;
+    // Reproduce a posting from before the document recorded its scale.
+    world.handle.guarded(
+        "UPDATE stock_landed_cost_line SET amount = 1500 WHERE landed = type::record('stock_landed_cost', $id);
+         UPDATE type::record('stock_landed_cost', $id) SET state = 'posted', posted_at = time::now(), version += 1;"
+    ).bind("id", made.id).run().await?;
+    let worth = xlarge_module_stock::worth::on_day(
+        &world.handle,
+        chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day"),
+        world.ctx.timezone(),
+    )
+    .await?;
+    let acid = worth.iter().find(|row| row.sku == "ACID").expect("ACID");
+    assert_eq!(acid.value, d("115.00"));
+    Ok(())
 }

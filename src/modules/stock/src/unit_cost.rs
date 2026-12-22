@@ -25,10 +25,11 @@ impl xlarge_module_sales::published::UnitCost for MovingAverage {
         &'a self,
         handle: &'a Handle,
         product: &'a str,
+        places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         let handle = handle.clone();
         let product = product.to_string();
-        Box::pin(async move { moving_kurus(&handle, &product).await })
+        Box::pin(async move { moving_kurus(&handle, &product, places).await })
     }
 
     fn variant_cost<'a>(
@@ -36,11 +37,14 @@ impl xlarge_module_sales::published::UnitCost for MovingAverage {
         handle: &'a Handle,
         product: &'a str,
         variant: Option<&'a str>,
+        places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         let handle = handle.clone();
         let product = product.to_string();
         let variant = variant.map(str::to_string);
-        Box::pin(async move { moving_kurus_of(&handle, &product, variant.as_deref()).await })
+        Box::pin(
+            async move { moving_kurus_of(&handle, &product, variant.as_deref(), places).await },
+        )
     }
 }
 
@@ -52,13 +56,14 @@ struct Held {
     unvalued: Decimal,
 }
 
-/// The unit cost in whole minor currency units, or nothing when the product has no priced cost.
+/// The unit cost in whole minor units of the books' currency, which has
+/// `places` decimal places, or nothing when the product has no priced cost.
 ///
 /// The same test the schema uses: while more is on hand than went in unpriced,
 /// the unit cost is value divided by quantity. Otherwise it is the last average
 /// the product had. A recorded zero is a real cost of nothing.
-pub async fn moving_kurus(handle: &Handle, product: &str) -> Result<Option<i64>> {
-    moving_kurus_of(handle, product, None).await
+pub async fn moving_kurus(handle: &Handle, product: &str, places: u32) -> Result<Option<i64>> {
+    moving_kurus_of(handle, product, None, places).await
 }
 
 /// The unit cost of a variant, or of the product when none is named.
@@ -66,6 +71,7 @@ pub async fn moving_kurus_of(
     handle: &Handle,
     product: &str,
     variant: Option<&str>,
+    places: u32,
 ) -> Result<Option<i64>> {
     let product = product.trim();
     if product.is_empty() {
@@ -117,6 +123,6 @@ pub async fn moving_kurus_of(
         ),
         _ => last.into_iter().next().flatten(),
     };
-    unit.map(xlarge_module_sales::published::kurus_of)
+    unit.map(|cost| xlarge_module_sales::published::kurus_of(cost, places))
         .transpose()
 }

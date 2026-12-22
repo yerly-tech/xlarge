@@ -33,6 +33,10 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -42,7 +46,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -160,31 +164,29 @@ async fn issue(world: &World, partner: &str, lines: &[(&str, &str, &str)]) -> Re
     .await
 }
 
-/// One product's unit cost, in whole kurus. Any other product is unknown.
-struct OneCost {
-    id: String,
-}
+/// One product's unit cost, in whole minor units. Any other product is unknown.
+struct OneCost;
 
 impl UnitCost for OneCost {
     fn unit_cost<'a>(
         &'a self,
         handle: &'a Handle,
         product: &'a str,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
-        let _ = handle;
-        let known = self.id.clone();
-        let product = product.to_string();
-        Box::pin(async move { Ok(if product == known { Some(250) } else { None }) })
+        Box::pin(async move {
+            let cola = xlarge_module_products::published::by_sku(handle, "COLA").await?;
+            Ok(cola.filter(|item| item.id == product).map(|_| 250))
+        })
     }
 }
 
 #[tokio::test]
 async fn a_product_margin_is_sold_less_its_cost_in_whole_kurus() -> Result<()> {
     let world = ready().await?;
-    let cola = product(world.ctx.handle(), "COLA").await?;
+    product(world.ctx.handle(), "COLA").await?;
     let _cake = product(world.ctx.handle(), "CAKE").await?;
-    let port = Box::leak(Box::new(OneCost { id: cola }));
-    cost::wire(port);
+    cost::wire(&OneCost);
     let invoice = issue(
         &world,
         &world.customer,
@@ -393,4 +395,39 @@ async fn a_product_letter_is_sent_once_when_its_invoice_is_issued() -> Result<()
         .rows;
     assert_eq!(both.len(), 2, "the next invoice sends the letter once more");
     Ok(())
+}
+
+async fn check_report(currency: &str, sold: i64) -> Result<()> {
+    cost::wire(&OneCost);
+    let world = ready_in(currency).await?;
+    product(world.ctx.handle(), "COLA").await?;
+    issue(&world, &world.customer, &[("COLA", "2", "100")]).await?;
+    let rows = margins::product_margins(
+        &world.ctx,
+        MarginQuery {
+            start: "2026-09-30".into(),
+            end: "2026-09-30".into(),
+        },
+    )
+    .await?;
+    let cola = rows.iter().find(|row| row.product == "COLA").expect("cola");
+    assert_eq!(cola.sold, sold);
+    assert_eq!(cola.cost, Some(500));
+    assert_eq!(cola.margin, Some(sold - 500));
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_margin_report_kwd() -> Result<()> {
+    check_report("KWD", 200_000).await
+}
+
+#[tokio::test]
+async fn currency_places_margin_report_jpy() -> Result<()> {
+    check_report("JPY", 200).await
+}
+
+#[tokio::test]
+async fn currency_places_margin_report_try() -> Result<()> {
+    check_report("TRY", 20_000).await
 }

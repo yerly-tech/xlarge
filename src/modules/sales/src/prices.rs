@@ -2,7 +2,8 @@
 //!
 //! A rule names a customer, a customer group, a minimum quantity and a date
 //! range, and a price: a fixed amount, or a percent of the list price or of
-//! the unit cost. The result is whole kuruş. A minimum margin, in kuruş, is a
+//! the unit cost. The result is whole minor units of the workspace's own
+//! currency. A minimum margin, stored in hundredths, is a
 //! floor under that price when the cost is known. A rule may also name a
 //! price list. No price list means the default list.
 //!
@@ -39,7 +40,7 @@ const FIELDS: &str = "record::id(id) AS id, sequence, \
 
 const BASIS: [&str; 3] = ["fixed", "list", "cost"];
 
-/// What a sale asks the list. Money is already whole kuruş. No cost and no
+/// What a sale asks the list. Money is already in minor units. No cost and no
 /// list price are unknown, never zero.
 #[derive(Clone)]
 struct Ask<'a> {
@@ -50,6 +51,8 @@ struct Ask<'a> {
     day: &'a str,
     list_kurus: Option<i64>,
     cost_kurus: Option<i64>,
+    /// How many places the workspace's own currency has.
+    places: u32,
 }
 
 /// One rule, as the choice reads it. Archived rules are not offered.
@@ -163,10 +166,9 @@ fn bare(value: &str, prefix: &str) -> String {
     value.trim().trim_start_matches(prefix).to_string()
 }
 
-/// Whole kuruş back to the currency's major units, two places.
-pub fn major_of(kurus: i64) -> Decimal {
-    (Decimal::from(kurus) / Decimal::from(100))
-        .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
+/// Whole minor units back to the major units of a currency with `places`.
+pub fn major_of(minor: i64, places: u32) -> Decimal {
+    Decimal::new(minor, places)
 }
 
 fn percent_of(base_kurus: i64, percent: Decimal) -> Result<i64> {
@@ -221,7 +223,7 @@ fn price_of(rule: &Candidate, ask: &Ask<'_>) -> Result<Option<i64>> {
         return Ok(None);
     }
     let computed = match rule.basis.as_str() {
-        "fixed" => cost::kurus_of(rule.amount)?,
+        "fixed" => cost::kurus_of(rule.amount, ask.places)?,
         "list" => match ask.list_kurus {
             Some(list) => percent_of(list, rule.amount)?,
             None => return Ok(None),
@@ -238,6 +240,7 @@ fn price_of(rule: &Candidate, ask: &Ask<'_>) -> Result<Option<i64>> {
     let Some(unit) = ask.cost_kurus else {
         return Ok(None);
     };
+    let margin = cost::kurus_of(Decimal::new(margin, 2), ask.places)?;
     let floor = unit
         .checked_add(margin)
         .ok_or_else(|| AppError::new("formula.overflow"))?;
@@ -492,11 +495,12 @@ pub async fn for_sale(
         Some(id) => xlarge_module_partners::published::tags_of(ctx.handle(), id).await?,
         None => Vec::new(),
     };
+    let places = xlarge_platform::money::base_places(ctx, actions::places_of).await?;
     let list_kurus = match list {
-        Some(price) => Some(cost::kurus_of(price)?),
+        Some(price) => Some(cost::kurus_of(price, places)?),
         None => None,
     };
-    let cost_kurus = cost::ask(ctx.handle(), product).await?;
+    let cost_kurus = cost::ask(ctx.handle(), product, places).await?;
     let day = ctx.today().date.to_string();
     let ask = Ask {
         product,
@@ -506,12 +510,13 @@ pub async fn for_sale(
         day: &day,
         list_kurus,
         cost_kurus,
+        places,
     };
     let level_list = match partner {
         Some(id) => crate::levels::list_of(ctx.handle(), id).await?,
         None => None,
     };
-    Ok(specific(&rules, &ask, level_list.as_deref())?.map(major_of))
+    Ok(specific(&rules, &ask, level_list.as_deref())?.map(|price| major_of(price, places)))
 }
 
 /// A typed price wins. Otherwise a rule, and otherwise the catalog, and only
@@ -539,7 +544,12 @@ pub(crate) async fn unit_price(
     let price = ruled
         .or(listed.filter(|_| currency == base))
         .ok_or_else(|| AppError::new("sales.price_required").on_field("unit_price"))?;
-    Ok(price + rust_decimal::Decimal::new(extra, 2))
+    // Only the surcharge is money at this point. Unit prices can be sub-cent.
+    if extra == 0 {
+        return Ok(price);
+    }
+    let places = actions::places_of(ctx.handle(), base).await?;
+    Ok(price + xlarge_platform::money::Rounding::HalfUp.apply(Decimal::new(extra, 2), places))
 }
 
 const WRITE: &str = "sequence = $sequence,
@@ -721,6 +731,7 @@ mod tests {
             day: "2026-09-30",
             list_kurus: Some(10_000),
             cost_kurus: Some(100),
+            places: 2,
         }
     }
 

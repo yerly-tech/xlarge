@@ -9,6 +9,7 @@ mod drafts;
 mod invoicing;
 mod quotes;
 
+pub use crate::actions::places_of;
 pub use crate::cost::{UnitCost, ask, cost_of_qty, kurus_of};
 pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
