@@ -53,12 +53,14 @@ pub async fn by_codes(handle: &Handle, codes: &[String]) -> Result<Vec<Equipment
         return Ok(Vec::new());
     }
     let (open, companies) = company::bound(handle);
+    // The keys are worked out once. Inside the WHERE they were worked out
+    // again for every instrument on file, which took hours for ten thousand.
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {REF_FIELDS} FROM equipment
-             WHERE code_key IN $codes.map(|$code| fn::fold_key($code)) {}",
+            "LET $keys = $codes.map(|$code| fn::fold_key($code));
+             SELECT {REF_FIELDS} FROM equipment WHERE code_key IN $keys {}",
             READ_AND
         ))
         .bind(("codes", codes.to_vec()))
@@ -66,7 +68,7 @@ pub async fn by_codes(handle: &Handle, codes: &[String]) -> Result<Vec<Equipment
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    response.take(1).map_err(AppError::from)
 }
 
 /// The instrument an id names.
