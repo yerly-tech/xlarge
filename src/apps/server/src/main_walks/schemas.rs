@@ -843,3 +843,20 @@ async fn granting_and_revoking_follow_what_a_module_depends_on() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn schema_apply_waits_for_the_index_and_its_version() -> Result<()> {
+    let (db, handle) = a_phase_1_workspace().await?;
+    xlarge_platform::schema::one_shot(schema_command(&db, Some("acme".into()), false)).await?;
+    let info: Vec<serde_json::Value> = handle
+        .conn()
+        .query("INFO FOR INDEX audit_subject ON audit")
+        .await?
+        .take(0)?;
+    assert_eq!(info[0]["building"]["status"], "ready");
+    assert_eq!(
+        xlarge_platform::schema::current_version(&handle, "identity").await?,
+        Some(identity::SCHEMA_VERSION)
+    );
+    Ok(())
+}

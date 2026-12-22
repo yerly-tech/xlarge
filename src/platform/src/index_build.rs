@@ -77,14 +77,15 @@ struct Found {
 /// workspace being born: its tables are empty, every index is built at once,
 /// and its fingerprints are written in one statement.
 ///
-/// Answers whether every index is built. One still building in the background
-/// answers false, and the caller then leaves the file unrecorded, so the next
-/// boot offers it again: a build stopped half way, with its database, is then
-/// found not `ready` and started over, where a file recorded as applied would
-/// never be looked at again.
-pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) -> Result<bool> {
+/// Return the ordinary indexes to build once the rest of the file succeeds.
+/// Keeping them together lets the caller finish the file exactly once.
+pub(crate) async fn send(
+    handle: &Handle,
+    indexes: &[IndexStatement],
+    upgrading: bool,
+) -> Result<Vec<IndexStatement>> {
     if indexes.is_empty() {
-        return Ok(true);
+        return Ok(Vec::new());
     }
     define_table(handle).await?;
     if !upgrading {
@@ -94,9 +95,9 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
             .collect::<String>();
         crate::db::define_again_on_conflict(handle.conn(), &all).await?;
         keep_all(handle, indexes).await?;
-        return Ok(true);
+        return Ok(Vec::new());
     }
-    let mut all_built = true;
+    let mut pending = Vec::new();
     for index in indexes {
         let found = found(handle, index).await?;
         let fingerprint = fingerprint(index);
@@ -126,11 +127,10 @@ pub async fn send(handle: &Handle, indexes: &[IndexStatement], upgrading: bool) 
         if index.unique || empty(handle, &index.table).await {
             build_now(handle, index, &fingerprint, &found).await?;
         } else {
-            build_behind(handle, index, fingerprint);
-            all_built = false;
+            pending.push(index.clone());
         }
     }
-    Ok(all_built)
+    Ok(pending)
 }
 
 /// One row is enough to keep a normal index off the startup path.
@@ -200,82 +200,64 @@ async fn build_now(
 /// the definition it had, or none, and a list reads as it did before.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Built `CONCURRENTLY`, behind the server, when its turn comes; its
-/// fingerprint is written once it is `ready`. Nothing here is the caller's
-/// failure: what goes wrong is logged at error level and named by `/health`,
-/// and the file stays unrecorded, so the next boot tries again.
-fn build_behind(handle: &Handle, index: &IndexStatement, fingerprint: String) {
-    let handle = handle.clone();
-    let index = index.clone();
-    tokio::spawn(async move {
+/// Try every index even after a failure. A command waits for the entire
+/// file and the server still reports every failed index through /health.
+pub(crate) async fn build_behind(handle: &Handle, indexes: Vec<IndexStatement>) -> Result<()> {
+    let mut result = Ok(());
+    for index in indexes {
         let _turn = TURN.lock().await;
-        let started = std::time::Instant::now();
-        let sent = crate::db::define_again_on_conflict(
-            handle.conn(),
-            &format!("{} CONCURRENTLY;", index.text),
-        )
-        .await;
-        if let Err(err) = sent {
-            mark(&handle, &index, true);
+        if let Err(err) = watch(handle, &index).await {
+            mark(handle, &index, true);
             tracing::error!(
                 database = handle.database(),
                 table = index.table.as_str(),
                 index = index.name.as_str(),
-                code = err.code,
+                error = %err,
                 "an index could not be built in the background"
             );
-            return;
+            result = result.and(Err(
+                err.with("index", format!("{}.{}", index.table, index.name))
+            ));
         }
-        // Counted here, behind the server: a count reads every row.
-        let rows = rows(&handle, &index.table).await;
-        tracing::info!(
-            database = handle.database(),
-            table = index.table.as_str(),
-            index = index.name.as_str(),
-            rows,
-            "index building in the background"
-        );
-        loop {
-            tokio::time::sleep(WATCH_EVERY).await;
-            // A database that stops answering ends the watch. The fingerprint
-            // is then never written, so the next boot builds the index again.
-            let Ok(found) = found(&handle, &index).await else {
-                return;
-            };
-            match found.status.as_deref() {
-                Some("ready") => {
-                    mark(&handle, &index, false);
-                    if keep(&handle, &index, &fingerprint, found.shown.as_deref())
-                        .await
-                        .is_ok()
-                    {
-                        tracing::info!(
-                            database = handle.database(),
-                            table = index.table.as_str(),
-                            index = index.name.as_str(),
-                            ms = started.elapsed().as_millis() as u64,
-                            "index built"
-                        );
-                    }
-                    return;
-                }
-                Some("error") => {
-                    mark(&handle, &index, true);
-                    tracing::error!(
-                        database = handle.database(),
-                        table = index.table.as_str(),
-                        index = index.name.as_str(),
-                        reason = found.reason.as_deref().unwrap_or(""),
-                        "an index built in the background is in error"
-                    );
-                    return;
-                }
-                // Removed meanwhile, or still building.
-                None if found.shown.is_none() => return,
-                _ => {}
+    }
+    result
+}
+
+async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
+    let started = std::time::Instant::now();
+    crate::db::define_again_on_conflict(handle.conn(), &format!("{} CONCURRENTLY;", index.text))
+        .await?;
+    let rows = rows(handle, &index.table).await;
+    tracing::info!(
+        database = handle.database(),
+        table = index.table.as_str(),
+        index = index.name.as_str(),
+        rows,
+        "index building in the background"
+    );
+    loop {
+        let found = found(handle, index).await?;
+        match found.status.as_deref() {
+            Some("ready") if found.shown.is_some() => {
+                keep(handle, index, &fingerprint(index), found.shown.as_deref()).await?;
+                mark(handle, index, false);
+                tracing::info!(
+                    database = handle.database(),
+                    table = index.table.as_str(),
+                    index = index.name.as_str(),
+                    ms = started.elapsed().as_millis() as u64,
+                    "index built"
+                );
+                return Ok(());
             }
+            Some("error") => {
+                return Err(AppError::internal("db.index_failed")
+                    .with("reason", found.reason.unwrap_or_default()));
+            }
+            None | Some("ready") => return Err(AppError::internal("db.index_watch_ended")),
+            _ => tokio::time::sleep(WATCH_EVERY).await,
         }
-    });
+    }
 }
 
 async fn define_table(handle: &Handle) -> Result<()> {
@@ -422,4 +404,48 @@ fn fingerprint(index: &IndexStatement) -> String {
     hasher.update([0]);
     hasher.update(index.folded().as_bytes());
     hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{Db, TEST_BUDGET, TenantId};
+    use crate::schema;
+
+    #[tokio::test]
+    async fn only_finished_definitions_count_while_an_index_waits() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        schema::carried_versions(&handle, [("identity".into(), Some(74))]).await?;
+        assert_eq!(
+            schema::definitions_version(&handle, "identity").await?,
+            None
+        );
+        handle
+            .conn()
+            .query("DEFINE TABLE pending SCHEMALESS; CREATE pending SET n = 1;")
+            .await?
+            .check()?;
+        let file = "DEFINE INDEX OVERWRITE by_n ON pending FIELDS n;";
+        let turn = TURN.lock().await;
+        schema::apply(&handle, "identity", 75, file).await?;
+        assert_eq!(schema::current_version(&handle, "identity").await?, Some(0));
+        assert_eq!(
+            schema::migration_version(&handle, "identity", 75).await?,
+            Some(74)
+        );
+        assert_eq!(
+            schema::definitions_version(&handle, "identity").await?,
+            Some(75)
+        );
+        drop(turn);
+        tokio::time::timeout(TEST_BUDGET, async {
+            while schema::current_version(&handle, "identity").await? != Some(75) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Result::Ok(())
+        })
+        .await
+        .expect("version after the build")
+    }
 }

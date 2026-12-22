@@ -16,7 +16,7 @@ pub(super) fn egress() -> crate::egress::Egress {
 }
 
 pub(super) async fn armed(ctx: &Ctx) -> bool {
-    match crate::schema::current_version(ctx.handle(), "identity").await {
+    match crate::schema::definitions_version(ctx.handle(), "identity").await {
         Ok(Some(version)) => version >= 74,
         _ => false,
     }

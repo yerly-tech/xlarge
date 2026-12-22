@@ -796,3 +796,73 @@ async fn restoring_over_a_deleted_key_discards_later_grants_and_plan() -> Result
     assert!(plan::of(&db.platform().await?, "acme").await?.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_restored_rule_runs_and_identity_is_recorded_without_a_restart() -> Result<()> {
+    use xlarge_platform::schema;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    let source = tenant::create(&db, acme()).await?;
+    let handle = db.tenant(&source.id()?).await?;
+    identity::migrate(&handle).await?;
+    entitlement::grant(&db, "acme", "partners", None, None).await?;
+    modules::enable(&handle, "partners").await?;
+    let email = "owner@example.com";
+    let password = "a long enough password";
+    identity::create_user(
+        &handle,
+        NewUser {
+            email: email.into(),
+            name: "Owner".into(),
+            role: Role::Owner,
+            password: Some(password.into()),
+        },
+    )
+    .await?;
+    let grant = identity::sign_in(&handle, email, password).await?;
+    let owner = Ctx::open(&db, &store, "acme", &grant.token).await?;
+    let registry = modules::registry()?;
+    registry
+        .call(
+            &owner,
+            "automation.put",
+            serde_json::json!({
+                "name":"Welcome", "model":"partner", "when":"created",
+                "actions":[{"kind":"mail","address":email,"subject":"Welcome","body":"Hello"}]
+            }),
+        )
+        .await?;
+    // Force a background build even if the export carries the current indexes.
+    handle
+        .conn()
+        .query("DELETE _index_fingerprint:['automation_rule','automation_rule_model']")
+        .await?
+        .check()?;
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let (back, _) = restore(&db, &store, "back", "Back", &takeout, "acme.xlarge").await?;
+    let ctx = Ctx::system(&db, &store, &back.key).await?;
+    registry
+        .call(
+            &ctx,
+            "partners.create",
+            serde_json::json!({"name":"New partner"}),
+        )
+        .await?;
+    let outcomes: Vec<String> = ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE outcome FROM automation_run")
+        .await?
+        .take(0)?;
+    assert_eq!(outcomes, ["done"]);
+    tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, async {
+        while schema::current_version(ctx.handle(), "identity").await?
+            != Some(identity::SCHEMA_VERSION)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Result::Ok(())
+    })
+    .await
+    .expect("identity recorded")
+}

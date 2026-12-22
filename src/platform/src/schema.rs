@@ -48,6 +48,17 @@ pub use defaults::{Defaulted, FILLED_TABLE, FieldPath, defaulted};
 
 use crate::db::Handle;
 use crate::error::{AppError, Result};
+use crate::surql::IndexStatement;
+
+tokio::task_local! {
+    static ONE_SHOT: ();
+}
+
+/// Commands must finish each file before reporting success or dropping the
+/// runtime. Keep this local to the calling task so server starts never wait.
+pub async fn one_shot<F: std::future::Future>(command: F) -> F::Output {
+    ONE_SHOT.scope((), command).await
+}
 
 /// The table that records which version of which module a database carries.
 pub const VERSION_TABLE: &str = "_schema_version";
@@ -91,6 +102,8 @@ struct StoredVersion {
     #[surreal(flatten)]
     applied: AppliedVersion,
     index_format: Option<i64>,
+    // Published only after recompute and tightening, while the file is pending.
+    definitions_version: Option<u32>,
     // Only on a restore's version-zero row. Replacing it after apply clears this hint.
     restored_from: Option<u32>,
 }
@@ -100,6 +113,7 @@ impl AppliedVersion {
         StoredVersion {
             applied: self,
             index_format: Some(4),
+            definitions_version: None,
             restored_from: None,
         }
     }
@@ -197,7 +211,6 @@ async fn apply_once(
     if current {
         return upgrade_indexes(
             handle,
-            module,
             surql,
             found.filter(|row| row.applied.version == version),
         )
@@ -226,7 +239,7 @@ async fn apply_once(
     // Filled once the definitions are in, before the file's own statements on
     // rows and the recompute, whose `UPDATE` an old row lacking a typed field
     // would refuse.
-    let built = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
+    let pending = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     recompute(handle, module, row_statements, upgrading).await?;
     // Tight again only now: a field the file backfills below its marker is
@@ -234,25 +247,7 @@ async fn apply_once(
     // recompute's first `UPDATE` was refused for the next one it does not name
     // (`mail_group`'s two backfills, schema 84).
     defaults::tighten(handle, &plan.loose).await?;
-    if !built {
-        return Ok(true);
-    }
-    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
-        rebuild_indexes(handle, surql).await?;
-    }
-    let record = AppliedVersion {
-        module: module.to_string(),
-        version,
-        applied_at: chrono::Utc::now(),
-        fingerprint: Some(fingerprint),
-    };
-    record_applied(handle, module, record).await?;
-    tracing::info!(
-        module,
-        version,
-        database = handle.database(),
-        "schema applied"
-    );
+    finish(handle, module, version, fingerprint, surql, found, pending).await?;
     Ok(true)
 }
 
@@ -260,7 +255,6 @@ async fn apply_once(
 /// and application date, and record completion only after every rebuild succeeds.
 async fn upgrade_indexes(
     handle: &Handle,
-    module: &str,
     surql: &str,
     found: Option<StoredVersion>,
 ) -> Result<bool> {
@@ -268,7 +262,7 @@ async fn upgrade_indexes(
         return Ok(false);
     };
     rebuild_indexes(handle, surql).await?;
-    record_applied(handle, module, row.applied).await?;
+    record_applied(handle, Some(&row), row.applied.clone().current()).await?;
     Ok(true)
 }
 
@@ -295,7 +289,9 @@ async fn rebuild_indexes(handle: &Handle, surql: &str) -> Result<()> {
                 continue;
             };
             if order_may_have_changed(index, &held.fields) {
-                define(handle, &format!("REBUILD INDEX {name} ON {table};")).await?;
+                define(handle, &format!("REBUILD INDEX {name} ON {table};"))
+                    .await
+                    .map_err(|err| err.with("index", format!("{table}.{name}")))?;
             }
         }
     }
@@ -581,6 +577,17 @@ pub async fn current_version(handle: &Handle, module: &str) -> Result<Option<u32
         .map(|row| row.applied.version))
 }
 
+/// Minimum-version checks need the definitions and constraints, even when
+/// ordinary indexes are pending. A restore's zero and migration hint alone
+/// never qualify. Only current_version reports the completed file.
+pub async fn definitions_version(handle: &Handle, module: &str) -> Result<Option<u32>> {
+    Ok(stored_version(handle, module).await?.and_then(|row| {
+        row.definitions_version
+            .or(Some(row.applied.version))
+            .filter(|v| *v > 0)
+    }))
+}
+
 /// What the workspace had reached before a one-time migration. A takeout
 /// cannot speak for a newer build. An unknown version keeps the restore's
 /// zero, while an absent row still means a new module.
@@ -611,6 +618,7 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS version ON {VERSION_TABLE} TYPE int;
              DEFINE FIELD IF NOT EXISTS applied_at ON {VERSION_TABLE} TYPE datetime;
              DEFINE FIELD IF NOT EXISTS restored_from ON {VERSION_TABLE} TYPE option<int>;
+             DEFINE FIELD IF NOT EXISTS definitions_version ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;"
         ),
@@ -643,16 +651,14 @@ async fn define(handle: &Handle, text: &str) -> Result<()> {
 /// The fields `loose` names are let go here and stay so: the caller tightens
 /// them once the recompute has run (`defaults::tighten`).
 ///
-/// Answers whether every index is built. While one builds in the background
-/// the file is applied and not recorded, so the next boot offers it again and
-/// finds the build `ready`, or not, and starts it over (`index_build::send`).
+/// The caller starts the remaining builds after the file succeeds.
 async fn define_with_indexes(
     handle: &Handle,
     module: &str,
     definitions: &str,
     plan: &mut defaults::Plan,
     upgrading: bool,
-) -> Result<bool> {
+) -> Result<Vec<IndexStatement>> {
     let (rest, indexes) = crate::surql::overwritten_indexes(definitions);
     // The file's own statements on rows (an `UPDATE` that backfills one field)
     // wait until old rows have every new field's default: before, such a
@@ -674,17 +680,94 @@ async fn define_unless_empty(handle: &Handle, text: &str) -> Result<()> {
     define(handle, text).await
 }
 
-/// Write the version row, again if another process was writing it too: the
-/// last one written says the same thing.
-async fn record_applied(handle: &Handle, module: &str, record: AppliedVersion) -> Result<()> {
-    crate::db::again_on_conflict_for(crate::db::SCHEMA_RETRY_FOR, || async {
-        let written: std::result::Result<Option<AppliedVersion>, AppError> = handle
-            .conn()
-            .upsert((VERSION_TABLE, module))
-            .content(record.clone().current())
+/// The last step is identical for a module and an extension. Only the
+/// version number differs (an extension counts changes to its own file).
+async fn finish(
+    handle: &Handle,
+    module: &str,
+    version: u32,
+    fingerprint: String,
+    surql: &str,
+    found: Option<StoredVersion>,
+    pending: Vec<IndexStatement>,
+) -> Result<()> {
+    let record = AppliedVersion {
+        module: module.to_owned(),
+        version,
+        fingerprint: Some(fingerprint),
+        applied_at: chrono::Utc::now(),
+    };
+    if pending.is_empty() {
+        return complete(handle, found, record, surql).await;
+    }
+    if ONE_SHOT.try_with(|_| ()).is_ok() {
+        eprintln!(
+            "Waiting for {} background index build(s) for {module}",
+            pending.len()
+        );
+        crate::index_build::build_behind(handle, pending).await?;
+        return complete(handle, found, record, surql).await;
+    }
+
+    // Background builds only occur on upgrades. Keep the previous applied
+    // version, fingerprint and migration hint intact until the last build.
+    if let Some(previous) = &found {
+        let mut ready = previous.clone();
+        ready.definitions_version = Some(version);
+        record_applied(handle, Some(previous), ready).await?;
+    }
+    let handle = handle.clone();
+    let surql = surql.to_owned();
+    tokio::spawn(async move {
+        if crate::index_build::build_behind(&handle, pending)
             .await
-            .map_err(AppError::from);
-        written.map(|_| ())
+            .is_ok()
+            && let Err(err) = complete(&handle, found, record, &surql).await
+        {
+            tracing::error!(database = handle.database(), error = %err, "could not finish schema");
+        }
+    });
+    Ok(())
+}
+
+async fn complete(
+    handle: &Handle,
+    found: Option<StoredVersion>,
+    mut record: AppliedVersion,
+    surql: &str,
+) -> Result<()> {
+    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
+        rebuild_indexes(handle, surql).await?;
+    }
+    record.applied_at = chrono::Utc::now();
+    record_applied(handle, found.as_ref(), record.current()).await
+}
+
+/// Compare and write in one statement. A retry still compares against the
+/// original observation, even for same-version edits and restore resets.
+async fn record_applied(
+    handle: &Handle,
+    before: Option<&StoredVersion>,
+    record: StoredVersion,
+) -> Result<()> {
+    crate::db::again_on_conflict_for(crate::db::SCHEMA_RETRY_FOR, || async {
+        handle
+            .conn()
+            .query(
+                "LET $key = type::record('_schema_version', $module);
+             IF $before = NONE {
+                 IF !record::exists($key) { CREATE $key CONTENT $row; };
+             } ELSE {
+                 UPDATE $key CONTENT $row WHERE version = $before.version
+                     AND fingerprint = $before.fingerprint AND applied_at = $before.applied_at;
+             };",
+            )
+            .bind(("module", record.applied.module.clone()))
+            .bind(("before", before.map(|row| row.applied.clone())))
+            .bind(("row", record.clone()))
+            .await?
+            .check()?;
+        Ok(())
     })
     .await
 }
@@ -749,7 +832,7 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
         .and_then(|row| row.applied.fingerprint.as_deref())
         .is_some_and(|already| already == fingerprint)
     {
-        return upgrade_indexes(handle, module, surql, found).await;
+        return upgrade_indexes(handle, surql, found).await;
     }
     let upgrading = found.is_some();
     // The same two halves as `apply`, named the same way.
@@ -761,33 +844,22 @@ async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> 
     // A field added to somebody else's table is the case `defaults` was
     // written for as much as a module's own: the owner's rows are already there.
     let mut plan = defaults::before(handle, definitions, surql, &[]).await?;
-    let built = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
+    let pending = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
     audit_stored_decimals(handle, module, definitions, upgrading).await?;
     // An addition to somebody else's table can be a computed column too, so it
     // gets the same half a file that a module's own schema does.
     recompute(handle, module, row_statements, upgrading).await?;
     defaults::tighten(handle, &plan.loose).await?;
-    if !built {
-        return Ok(true);
-    }
-    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
-        rebuild_indexes(handle, surql).await?;
-    }
-    let record = AppliedVersion {
-        module: module.to_string(),
-        // Kept so that a person reading the row can see how many times this
-        // file has moved. Nothing compares it.
-        version: found.map(|row| row.applied.version).unwrap_or(0) + 1,
-        applied_at: chrono::Utc::now(),
-        fingerprint: Some(fingerprint.clone()),
-    };
-    record_applied(handle, module, record).await?;
-    tracing::info!(
+    finish(
+        handle,
         module,
-        fingerprint = &fingerprint[..12],
-        database = handle.database(),
-        "schema applied because the file changed"
-    );
+        found.as_ref().map_or(1, |row| row.applied.version + 1),
+        fingerprint,
+        surql,
+        found,
+        pending,
+    )
+    .await?;
     Ok(true)
 }
 
@@ -868,4 +940,39 @@ fn fingerprint(surql: &str) -> String {
     // rows written before its fields, and only an apply looks at them.
     hasher.update(b"defaults filled");
     hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn a_late_record_cannot_replace_another_file_or_a_newer_version() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        for version in [1, 3] {
+            let module = format!("late_{version}");
+            apply(&handle, &module, 1, "").await?;
+            let before = stored_version(&handle, &module)
+                .await?
+                .expect("first apply");
+            let mut late = before.applied.clone();
+            late.version = 2;
+            apply(
+                &handle,
+                &module,
+                version,
+                "DEFINE TABLE OVERWRITE newer SCHEMALESS;",
+            )
+            .await?;
+            record_applied(&handle, Some(&before), late.current()).await?;
+            let kept = stored_version(&handle, &module)
+                .await?
+                .expect("second apply");
+            assert_eq!(kept.applied.version, version);
+            assert_ne!(kept.applied.fingerprint, before.applied.fingerprint);
+        }
+        Ok(())
+    }
 }

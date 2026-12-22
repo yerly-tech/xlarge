@@ -329,9 +329,11 @@ pub async fn bring(handle: &Handle, brought: Brought) -> Result<String> {
 /// company's partner then would invent a table this schema has not defined, so
 /// the caller waits. `relation` arrived in schema 5; an older table is not ready.
 pub async fn tables_ready(handle: &Handle) -> Result<bool> {
-    Ok(xlarge_platform::schema::current_version(handle, "partners")
-        .await?
-        .is_some_and(|version| version >= 5))
+    Ok(
+        xlarge_platform::schema::definitions_version(handle, "partners")
+            .await?
+            .is_some_and(|version| version >= 5),
+    )
 }
 
 /// The partner that is a company (spec 189). `code` is the caller's, so the

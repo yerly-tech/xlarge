@@ -266,10 +266,20 @@ statement with its spaces folded) differs, SurrealDB no longer shows the same
 definition, or its build is not `ready`. Write one index to a statement with
 plain names; a quoted name is sent every time, as before. A new or changed
 ordinary index on a workspace in use builds `CONCURRENTLY` behind a server that
-answers, and its file is offered again at each boot until it is `ready`; a
-`UNIQUE` one is always built before the server answers, because 3.3.4 lets a
+answers. A `UNIQUE` one is always built before the server answers, because 3.3.4 lets a
 duplicate in while one builds in the background. Changing an index's text, a
 comment inside it included, rebuilds it; re-indenting does not.
+
+The server records the version and fingerprint of each schema or extension
+when its last index is `ready` and any storage format rebuild has succeeded.
+If a build fails or the watch stops, the next start retries the file.
+Once definitions, backfills and constraints are in place, features such as
+automation can use them while ordinary indexes build. A restore starts at
+version zero and its source version only informs one-time migrations.
+
+One-shot commands such as `admin schema apply` and `admin tenant import`
+report how many indexes they are waiting for in each file. They wait through
+the version write and name the table and index if a build fails.
 
 **A hook is narrow on purpose.** It may refuse, it may do something of its own,
 and it may not change what the caller is answered with — an answer that depended
