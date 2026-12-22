@@ -807,6 +807,7 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
     let answered = turn::ask(&ready.registry, &ready.owner, &provider, "burn it", HELPER).await?;
     let waiting = &answered.steps[1];
     assert!(matches!(waiting.outcome, Outcome::Waiting), "{waiting:?}");
+    assert_eq!(waiting.preview["person"]["value"], NAME);
     assert_eq!(
         waiting.input["person"], ID,
         "the person sees the record itself"

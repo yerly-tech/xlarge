@@ -211,5 +211,8 @@ pub struct ScreenFact {
     pub needs_record: bool,
     pub open_fields: Vec<String>,
     pub draft_fields: Vec<DraftField>,
+    /// (submit action, wire field) to its label and display format. Unlike
+    /// a draft, a review can also describe a full-page form.
+    pub review_fields: std::collections::BTreeMap<(String, String), (String, String)>,
     pub components: Vec<ComponentFact>,
 }

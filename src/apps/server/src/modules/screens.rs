@@ -493,6 +493,47 @@ pub(super) fn screen_facts(
         let needs_record = def.about.is_some() || def.reads.iter().any(|read| read.about.is_some());
         let module = def.surface.split('.').next().unwrap_or("").to_string();
         let draft_fields = draft_fields(&def);
+        let mut review_fields = std::collections::BTreeMap::new();
+        for field in &def.components {
+            if field.component_type != xlarge_catalog::component::FIELD {
+                continue;
+            }
+            let Some(form) = def
+                .components
+                .iter()
+                .find(|form| Some(&form.id) == field.parent.as_ref())
+            else {
+                continue;
+            };
+            let Some(action) = form.properties.get("submit").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let word = |key: &str| {
+                field
+                    .properties
+                    .get(key)
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or_default()
+            };
+            let key = word("field");
+            // A decimal box also accepts quantities. Use the screen's
+            // display column to distinguish a monetary amount.
+            let money = word("input") == "decimal"
+                && def
+                    .components
+                    .iter()
+                    .filter_map(|c| c.properties.get("columns")?.as_array())
+                    .flatten()
+                    .any(|column| {
+                        column.get("label").and_then(toml::Value::as_str) == Some(word("label"))
+                            && column.get("format").and_then(toml::Value::as_str) == Some("money")
+                    });
+            let format = if money { "money" } else { word("input") };
+            review_fields.insert(
+                (action.to_string(), key.to_string()),
+                (word("label").to_string(), format.to_string()),
+            );
+        }
         let components = def
             .components
             .iter()
@@ -524,6 +565,7 @@ pub(super) fn screen_facts(
             needs_record,
             open_fields: def.open.into_iter().map(|open| open.field).collect(),
             draft_fields,
+            review_fields,
             components,
         });
     }

@@ -108,6 +108,9 @@ pub enum Outcome {
 pub struct Step {
     pub action: String,
     pub input: serde_json::Value,
+    /// Display values for the person alone. The call still uses input.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub preview: BTreeMap<String, serde_json::Value>,
     #[serde(flatten)]
     pub outcome: Outcome,
     /// The record a write made or changed, when its module says what it is

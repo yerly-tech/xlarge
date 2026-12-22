@@ -77,7 +77,9 @@ impl References {
         self.kept.push(Kept {
             action,
             id: id_of(answer),
-            name: answer
+            name: super::told::listed(answer)
+                .filter(|rows| rows.len() == 1)
+                .map_or(answer, |rows| &rows[0])
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
@@ -118,6 +120,50 @@ impl References {
         }
         self.values.push(value.to_string());
         format!("@p{}", self.values.len())
+    }
+
+    /// Resolve names while the run still holds them. Mask before looking
+    /// up names so a personal record field cannot be uncovered by its label.
+    pub(super) fn preview(
+        &self,
+        registry: &crate::registry::Registry,
+        def: &crate::registry::ActionDef,
+        input: &serde_json::Value,
+    ) -> BTreeMap<String, serde_json::Value> {
+        let safe = crate::registry::conceal(def.personal, input.clone());
+        let safe = super::masked(safe, &registry.guarded_fields(def.name));
+        let mut fields = BTreeMap::new();
+        let serde_json::Value::Object(values) = safe else {
+            return fields;
+        };
+        for (key, value) in values {
+            let mut shown = serde_json::json!({ "value": value });
+            let lookup = (def.name.to_string(), key.clone());
+            if let Some((label, format)) = registry
+                .screens()
+                .find_map(|screen| screen.review_fields.get(&lookup))
+            {
+                shown["label"] = label.clone().into();
+                shown["format"] = format.clone().into();
+            }
+            if let Some(id) = value.as_str()
+                && let Some(name) = self
+                    .names
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| &n.display)
+                    .or_else(|| {
+                        self.kept
+                            .iter()
+                            .find(|r| r.id.as_deref() == Some(id))
+                            .and_then(|r| r.name.as_ref())
+                    })
+            {
+                shown["value"] = name.clone().into();
+            }
+            fields.insert(key, shown);
+        }
+        fields
     }
 
     /// Every reference this run has, resolved for the person's screen: a result

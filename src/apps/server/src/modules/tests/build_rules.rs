@@ -586,3 +586,38 @@ fn no_module_declares_a_job_inside_its_seed() {
         wrong.join("\n")
     );
 }
+
+#[test]
+fn assistant_reviews_use_the_submitting_forms_words_and_formats() {
+    let built = registry().expect("the registry");
+    for (action, key, label, format) in [
+        (
+            "sales.create_quote",
+            "partner",
+            "sales.field.partner",
+            "record",
+        ),
+        (
+            "sales.create_quote",
+            "validUntil",
+            "sales.field.valid_until",
+            "date",
+        ),
+        (
+            "invoice.record_payment",
+            "amount",
+            "invoice.field.amount",
+            "money",
+        ),
+    ] {
+        let lookup = (action.to_string(), key.to_string());
+        let field = built
+            .screens()
+            .find_map(|screen| screen.review_fields.get(&lookup));
+        assert_eq!(
+            field,
+            Some(&(label.to_string(), format.to_string())),
+            "{action} {key}"
+        );
+    }
+}

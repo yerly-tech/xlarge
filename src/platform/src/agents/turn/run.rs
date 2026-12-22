@@ -318,6 +318,7 @@ pub async fn ask_after(
 /// a step in the answer, as a confirm is, and no model was called.
 fn choosing(candidates: Vec<redact::Candidate>) -> Step {
     Step {
+        preview: Default::default(),
         action: CHOOSE.to_string(),
         input: serde_json::json!({}),
         outcome: Outcome::Choosing { candidates },
@@ -392,6 +393,7 @@ async fn one_tool(
         Ok(def) => def,
         Err(err) => {
             let step = Step {
+                preview: Default::default(),
                 action: call.tool.clone(),
                 input: crate::registry::redact(call.input.clone()),
                 outcome: Outcome::Refused {
@@ -417,6 +419,7 @@ async fn one_tool(
     // keep it as a proposal for an agent under a lending, never run it.
     if registry.is_gated(def) {
         let step = Step {
+            preview: references.preview(registry, def, &shown_input),
             action: def.name.to_string(),
             input: shown_input,
             outcome: Outcome::Waiting,
@@ -492,6 +495,7 @@ async fn one_tool(
                     })
             });
             let step = Step {
+                preview: Default::default(),
                 action: def.name.to_string(),
                 input: shown_input,
                 outcome: Outcome::Done { answer },
@@ -505,6 +509,7 @@ async fn one_tool(
         Err(err) => {
             let told = refused(run, &err);
             let step = Step {
+                preview: Default::default(),
                 action: def.name.to_string(),
                 input: shown_input,
                 outcome: Outcome::Refused {
