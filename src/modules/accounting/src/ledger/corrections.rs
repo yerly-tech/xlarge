@@ -331,10 +331,36 @@ pub(crate) async fn reverse_entry(
     day: &str,
     why: Option<String>,
 ) -> Result<String> {
+    correct_entry(handle, by, id, day, why, None).await
+}
+
+/// A posted entry's reversal and the entry that replaces it, written together
+/// in one transaction in both ledgers: neither is written without the other.
+pub(crate) async fn replace_entry(
+    handle: &Handle,
+    by: &str,
+    id: &str,
+    day: &str,
+    replacement: Draft,
+) -> Result<String> {
+    correct_entry(handle, by, id, day, None, Some(replacement)).await
+}
+
+async fn correct_entry(
+    handle: &Handle,
+    by: &str,
+    id: &str,
+    day: &str,
+    why: Option<String>,
+    replacement: Option<Draft>,
+) -> Result<String> {
     let found = entry_for_reversal(handle, id).await?;
     let adjustment = found.source == "adjustment";
     if found.ledger != LedgerKind::VUK && !adjustment {
         return Err(AppError::not_found("accounting.no_such_entry").on_field("id"));
+    }
+    if adjustment && replacement.is_some() {
+        return Err(AppError::internal("accounting.adjustment_not_replaced"));
     }
     let reason = tidy(why);
     if adjustment && reason.is_none() {
@@ -445,22 +471,25 @@ pub(crate) async fn reverse_entry(
         )
         .await
     } else {
-        write(
-            handle,
-            by,
-            Draft {
-                day: day.to_string(),
-                description,
-                source: "reversal",
-                posting: Some(format!("reversal:{}", found.id)),
-                reverses: Some(found.id.clone()),
-                document,
-                journal,
-                company,
-                lines,
-            },
-        )
-        .await
+        let reversal = Draft {
+            day: day.to_string(),
+            description,
+            source: "reversal",
+            posting: Some(format!("reversal:{}", found.id)),
+            reverses: Some(found.id.clone()),
+            document,
+            journal,
+            company,
+            lines,
+        };
+        match replacement {
+            Some(replacement) => {
+                let (reversed, _) =
+                    super::journal::write_together(handle, by, reversal, replacement).await?;
+                Ok(reversed)
+            }
+            None => write(handle, by, reversal).await,
+        }
     }
 }
 

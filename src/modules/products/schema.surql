@@ -1,3 +1,6 @@
+-- products, schema version 11 (comments only): a variant's surcharge is
+-- hundredths of the major unit in every currency. Versions 1 to 10 stay.
+--
 -- products, schema version 10.
 --
 -- What this workspace buys, makes, sells or tests. Everything that moves
@@ -417,8 +420,7 @@ DEFINE FIELD OVERWRITE combination_key ON product_variant TYPE string
     VALUE array::join(array::sort(array::map(values, |$v| record::id($v))), '|');
 DEFINE INDEX OVERWRITE product_variant_combination ON product_variant
     FIELDS product, combination_key UNIQUE;
--- Whole kuruş, the unit every price in this product is kept in: an extra on the
--- product's price, and what the variant costs. Never a float (rule 13).
+-- The surcharge is hundredths of the major unit in every currency, including KWD.
 DEFINE FIELD OVERWRITE price_extra ON product_variant TYPE int DEFAULT 0
     ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE cost ON product_variant TYPE int DEFAULT 0

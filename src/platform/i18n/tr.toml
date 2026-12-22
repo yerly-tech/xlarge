@@ -1406,6 +1406,7 @@
 "erasure.field.number" = "No"
 "erasure.field.at" = "Silindi"
 "erasure.field.fields" = "Silinen alanlar"
+"erasure.field.custom_fields" = "Özel alanlar"
 "erasure.field.name" = "Unvan"
 "erasure.field.email" = "E-posta"
 "erasure.field.phone" = "Telefon"

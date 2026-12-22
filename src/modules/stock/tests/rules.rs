@@ -2932,7 +2932,7 @@ async fn unit_of(handle: &Handle, product: &str) -> Result<String> {
 /// nothing to ask: the check is an event on the table, and a caller who sends
 /// the old flag is answered as though they had not — the move is still refused,
 /// and the flag is not a field of anything.
-// invariant 218
+// invariant 214
 #[tokio::test]
 async fn no_caller_can_ask_for_the_check_to_be_skipped() -> Result<()> {
     let (_db, handle, who) = ready().await?;
@@ -2986,7 +2986,6 @@ async fn no_caller_can_ask_for_the_check_to_be_skipped() -> Result<()> {
 /// and the write, a lot can be quarantined by somebody else. So the question
 /// has to be answerable inside the writer's transaction, and the refusal it
 /// leads to has to take the write with it.
-// invariant 219
 #[tokio::test]
 async fn the_lot_status_read_can_be_made_inside_the_callers_transaction() -> Result<()> {
     let (_db, handle, _who) = ready().await?;
@@ -3070,7 +3069,6 @@ async fn the_lot_status_read_can_be_made_inside_the_callers_transaction() -> Res
 /// with an id in hand, so nothing here caught it; `scripts/rehearse/
 /// never-negative.sh` did, on its first run, by entering a batch number the way
 /// a warehouse does.
-// invariant 222
 #[tokio::test]
 async fn a_batch_is_named_by_its_code_at_every_door() -> Result<()> {
     let (_db, handle, who) = ready().await?;

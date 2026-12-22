@@ -20,15 +20,12 @@ reach back into sales to install itself.
 
 ## Decision
 
-**Sales owns the port.** `UnitCost` lives in the sales crate. It answers one
-question: a product id, and the unit cost in whole kuruş, or nothing when the
-product has no priced cost. Nothing is not zero. A zero is a real cost of
-nothing.
+**Sales owns the port.** The caller gives `UnitCost` a product id and the
+number of decimal places in the books' currency. The answer is a unit cost
+in whole minor units. An absent cost is unknown. A zero cost is known.
 
-**Stock implements the port** with the moving average it already stores. It
-does not invent a valuation, a landed cost or an exchange difference. The
-average is the one ADR 0036 named; this only turns that decimal into whole
-kuruş, half up.
+**Stock implements the port** by rounding the moving average from ADR 0036
+half up to those places.
 
 **The host wires the implementation when it mounts the modules.** xlarge's
 server does that in `registry`, once, with stock's `MovingAverage`. A product

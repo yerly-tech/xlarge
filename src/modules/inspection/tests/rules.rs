@@ -1389,3 +1389,19 @@ async fn erasure_without_a_hold_removes_personal_content_and_keeps_anonymous_his
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn erasure_refuses_a_missing_installed_report_table() -> Result<()> {
+    let world = ready().await?;
+    world
+        .handle
+        .conn()
+        .query("REMOVE TABLE inspection_report")
+        .await?
+        .check()?;
+    let error = retention::erase_for(&world.owner, "partner", &world.partner)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "erasure.missing_table");
+    Ok(())
+}

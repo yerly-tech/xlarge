@@ -320,15 +320,19 @@ pub async fn drain(
 ) -> Result<Pass> {
     let mut pass = Pass::default();
     for event in claim(handle, runner).await? {
+        let erasure = event.name == crate::erasure::DONE;
+        let restored = erasure && event.payload["restored"] == true;
         let listening: Vec<&SubscriberDef> = subscribers
             .iter()
-            .filter(|def| def.event == event.name || def.event == "*")
-            // A subscriber of a module this workspace never bought does not run
-            // in it. Subscribers are build-level and entitlements are
-            // tenant-level, and nothing bridged the two: a workspace that
-            // bought products and not stock still had stock's subscriber
-            // reading and writing its database on every pass.
-            .filter(|def| ctx.may_use(def.name))
+            .filter(|def| {
+                // Explicit cleanup follows stored data even after a grant ends.
+                // Wildcard scripts keep their grant check and skip replay only.
+                if def.event == event.name {
+                    erasure || ctx.may_use(def.name)
+                } else {
+                    def.event == "*" && !restored && ctx.may_use(def.name)
+                }
+            })
             // And one that already succeeded is not asked twice.
             .filter(|def| !event.delivered.iter().any(|done| done == def.name))
             .collect();

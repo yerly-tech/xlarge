@@ -53,7 +53,7 @@ exclude = ["src/modules/_template", "fixtures/mounted-product", "fixtures/outsid
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.98"
 # A name and no address: this file is public once the repository is, and an
 # address in it is one more place for it to be read from (AGENTS.md §7).
 authors = ["Yerly Tech"]

@@ -118,6 +118,19 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "modules/accounting/src/ledger/journal.rs",
+        "entry.sql",
+        "the journal entry's own `format!` in `prepare`, which splices only the \
+         series' `taking` statements (a key checked by `series::taking`); every \
+         value of the entry is bound",
+    ),
+    (
+        "modules/accounting/src/ledger/journal.rs",
+        "first.sql",
+        "the same `prepare` body as `entry.sql`, for the first of two entries \
+         written together; the second's values are bound under their own names",
+    ),
+    (
         "platform/src/audit.rs",
         "statement",
         "the chain's own `CREATE` (its `FIELDS` const), alone or inside one of          two fixed transactions that also close the open write, chosen by          `Closing`; every value is bound (ADR 0011)",
@@ -283,6 +296,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`series::taking(...)` for an issued cheque's number: the key is the \
          literal `bank.cheque` and the period `series::period_at`'s, the year of \
          the day (spec 178)",
+    ),
+    (
+        "modules/calibration/src/actions/overview.rs",
+        "cursor",
+        "one of two literals in `for_each_active`: the comparison with the last \
+         id read, or an empty string on the first chunk. The id is bound as \
+         `$after`",
     ),
     (
         "modules/campaigns/src/sending/consent.rs",

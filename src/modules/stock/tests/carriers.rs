@@ -29,6 +29,10 @@ struct World {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -38,7 +42,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -587,5 +591,32 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
         shipping_price(&orders::get(&world.handle, &order).await?),
         d("15.00")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_jpy_carrier_fee_stays_in_hundredths() -> Result<()> {
+    let world = ready_in("JPY").await?;
+    carriers::save(
+        &world.handle,
+        Save {
+            code: "YK".into(),
+            name: "Domestic carrier".into(),
+            product: "POST".into(),
+        },
+    )
+    .await?;
+    let fixed = carriers::set_rule(&world.handle, "YK", vec![band("fixed", 0, 1500)]).await?;
+    assert_eq!(fixed[0].fee_kurus, 1500);
+    let order = draft(&world).await?;
+    let charged = carriers::charge(
+        &world.ctx,
+        Charge {
+            order: order.clone(),
+            carrier: "YK".into(),
+        },
+    )
+    .await?;
+    assert_eq!(charged.unit_price, d("15.00"));
     Ok(())
 }

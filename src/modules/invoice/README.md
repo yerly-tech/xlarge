@@ -177,7 +177,7 @@ name it (spec 020).
 - **Product margin** (spec 178): for a period, each product that was invoiced
   or bought, what it sold (net, in the workspace's currency, returns below
   nought), its cost and its margin, and what was bought: the quantity, the
-  purchase total and the average purchase price, in whole kuruş. The cost is
+  purchase total and the average purchase price, in whole minor units. The cost is
   the unit cost sales asks for, times the quantity. Purchases are read through
   the port invoice owns; purchase answers from its receipts and returns. The
   ledger asks the same port what a return to a supplier took off the stock.

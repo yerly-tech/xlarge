@@ -776,7 +776,7 @@ async fn a_company_model_that_asks_for_an_unknown_tool_is_refused() -> Result<()
             ])),
         }],
         4000,
-        std::time::Duration::from_secs(1),
+        xlarge_platform::db::TEST_BUDGET,
         None,
     );
     let answered = turn::ask(&ready.registry, &ready.owner, &provider, "do it", HELPER).await?;

@@ -482,11 +482,10 @@ async fn reprice_delivery(handle: &Handle, order: &str) -> Result<()> {
         Err(err) if err.code == "sales.line_not_found" => return Ok(()),
         Err(err) => return Err(err),
     };
-    // Half up: a price a person reads, the same rule `kurus_of` uses. Equal
-    // at two places means the line already says what the rule says, so its
-    // version stays.
-    let current_price = xlarge_platform::money::Rounding::HalfUp.apply(current.unit_price, 2);
-    let next_price = xlarge_platform::money::Rounding::HalfUp.apply(priced.unit_price, 2);
+    // Keep the version when both prices round to the same minor unit.
+    let places = crate::actions::places_of(handle, &row(handle, order).await?.currency).await?;
+    let current_price = xlarge_platform::money::Rounding::HalfUp.apply(current.unit_price, places);
+    let next_price = xlarge_platform::money::Rounding::HalfUp.apply(priced.unit_price, places);
     if current_price == next_price {
         return Ok(());
     }
