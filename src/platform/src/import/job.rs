@@ -204,10 +204,15 @@ async fn already_loaded(handle: &Handle, holder: &str) -> Result<AppError> {
     })
 }
 
+// A shared job can be visible outside the source company. The refused
+// rows still contain the original cells, so apply the attachment's company
+// check (company::READ_IN) before offering its file.
 pub(super) const JOB_FIELDS: &str = "record::id(id) AS id, action, file_name, encoding, sheet, \
      started_by.email AS started_by, created_at, cancelled, \
      array::join(ignored ?? [], ', ') AS ignored_columns, \
-     IF rejected = NONE THEN NONE ELSE record::id(rejected) END AS rejected_file";
+     IF rejected != NONE AND ($xl_open = true OR \
+         record::id(rejected.company ?? type::record('company', 'the')) IN $xl_companies) \
+     THEN record::id(rejected) ELSE NONE END AS rejected_file";
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct Tally {
@@ -536,6 +541,9 @@ async fn previous_mapping(
 /// One job, with its counts, when this request may see it. A job of a
 /// company it may not read is `imports.not_found`, the same answer as no job.
 pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
+    if id.is_empty() {
+        return Err(AppError::not_found("imports.not_found").on_field("id"));
+    }
     let mut query = handle
         .conn()
         .query(format!(

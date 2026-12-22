@@ -384,3 +384,160 @@ async fn one_company_sees_every_import_as_before() {
     let error = start(&second, STATEMENT).await.unwrap_err();
     assert_eq!(error.params.get("job"), Some(&id_of(&job)));
 }
+
+#[tokio::test]
+async fn alert_rules_cannot_read_import_tables() {
+    let server = ready().await;
+    let (the, north, _) = companies(&server).await;
+    start(&the, STATEMENT).await.unwrap();
+    let mut refused = vec![];
+    for table in ["import_claim", "import_job", "import_row"] {
+        let result = call(
+            &north,
+            "alerts.put_rule",
+            json!({
+                "key": table, "name": "Imports", "code": "c",
+                "query": format!("SELECT record::id(id) AS id FROM {table}")
+            }),
+        )
+        .await;
+        refused.push(result.err().map(|error| error.code));
+    }
+    assert_eq!(refused, vec![Some("notify.rule_reads_a_secret".into()); 3]);
+}
+
+#[tokio::test]
+async fn an_empty_job_id_is_an_unknown_job() {
+    let server = ready().await;
+    let (the, _, _) = companies(&server).await;
+    let mut errors = vec![];
+    for (action, field) in [
+        ("imports.problems", "job"),
+        ("imports.rejected", "job"),
+        ("imports.commit", "id"),
+        ("imports.cancel", "id"),
+    ] {
+        let error = call(&the, action, json!({(field): ""})).await.unwrap_err();
+        errors.push((error.status, error.code, error.field));
+    }
+    assert_eq!(
+        errors,
+        vec![(404, "imports.not_found".into(), Some("id".into())); 4]
+    );
+}
+
+#[tokio::test]
+async fn searching_by_file_or_action_only_finds_visible_jobs() {
+    let server = ready().await;
+    let (the, north, _) = companies(&server).await;
+    let own = start(&the, STATEMENT).await.unwrap();
+    start(&north, STATEMENT).await.unwrap();
+    for query in ["pasted-", "bank.add_line"] {
+        let page = call(&the, "imports.list", json!({"query":query, "limit":1}))
+            .await
+            .unwrap();
+        assert_eq!(page["rows"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["rows"][0]["id"], own["id"], "{page}");
+        assert!(page["nextCursor"].is_null(), "{page}");
+    }
+}
+
+async fn partial_partners(the: &Ctx) -> Value {
+    call(
+        the,
+        "imports.start",
+        json!({"action":"partners.create","partial":true,
+        "rows":"code,name\nC-1,Deniz Su\nC-2,\n"}),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_source_without_a_company_hands_back_its_rows_in_the_first_company() {
+    let server = ready().await;
+    let (the, north, both) = companies(&server).await;
+    let job = partial_partners(&the).await;
+    let source = file_of(&server, &id_of(&job)).await;
+    let handle = server.db.tenant_as_server(&server.tenant).await.unwrap();
+    handle
+        .conn()
+        .query("UPDATE type::record('attachment', $file) SET company = NONE")
+        .bind(("file", source))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let done = call(&both, "imports.commit", json!({"id":job["id"]}))
+        .await
+        .unwrap();
+    let file = done["rejectedFile"].as_str().expect("a refused row");
+    call(&the, "files.get", json!({"id":file})).await.unwrap();
+    assert_eq!(
+        call(&north, "files.get", json!({"id":file}))
+            .await
+            .unwrap_err()
+            .code,
+        "files.not_found"
+    );
+}
+
+#[tokio::test]
+async fn a_shared_job_only_offers_its_file_in_the_source_company() {
+    let server = ready().await;
+    let (the, north, _) = companies(&server).await;
+    let job = partial_partners(&the).await;
+    let done = call(&the, "imports.commit", json!({"id":job["id"]}))
+        .await
+        .unwrap();
+    let file = done["rejectedFile"].as_str().expect("a refused row");
+    let asking = json!({"job":job["id"]});
+    assert_eq!(
+        call(&the, "imports.rejected", asking.clone())
+            .await
+            .unwrap()["printed"]["file"],
+        file
+    );
+    let page = call(&north, "imports.list", json!({})).await.unwrap();
+    assert_eq!(page["rows"][0]["id"], job["id"]);
+    assert!(page["rows"][0]["rejectedFile"].is_null(), "{page}");
+    let problems = call(&north, "imports.problems", asking.clone())
+        .await
+        .unwrap();
+    assert!(problems["rejectedFile"].is_null(), "{problems}");
+    assert_eq!(
+        call(&north, "imports.rejected", asking)
+            .await
+            .unwrap_err()
+            .code,
+        "imports.nothing_handed_back"
+    );
+}
+
+#[tokio::test]
+async fn an_old_rule_over_imports_is_counted_as_broken() {
+    let server = ready().await;
+    let (the, north, _) = companies(&server).await;
+    start(&the, STATEMENT).await.unwrap();
+    let before = call(&north, "alerts.evaluate", json!({})).await.unwrap();
+    call(
+        &north,
+        "alerts.put_rule",
+        json!({
+            "key":"old_imports", "name":"Old rule", "code":"c",
+            "query":"SELECT record::id(id) AS id FROM partner"
+        }),
+    )
+    .await
+    .unwrap();
+    // Stand in for a rule saved before the tables became private.
+    let handle = server.db.tenant_as_server(&server.tenant).await.unwrap();
+    handle.conn().query("UPDATE alert_rule:old_imports SET query = 'SELECT record::id(id) AS id FROM import_job'")
+        .await.unwrap().check().unwrap();
+    let after = call(&north, "alerts.evaluate", json!({})).await.unwrap();
+    assert_eq!(
+        after["broken"],
+        before["broken"].as_u64().unwrap() + 1,
+        "{after}"
+    );
+}

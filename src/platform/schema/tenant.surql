@@ -1284,10 +1284,10 @@ DEFINE EVENT OVERWRITE approval_delegations_are_kept ON TABLE approval_delegatio
 -- Starts with overlapping company scopes can write different claims. Write
 -- one key per action and checksum so concurrent transactions conflict and
 -- retry against the winning job. Finishing the job removes this temporary key.
-DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE at ON import_claim TYPE datetime DEFAULT time::now();
 
-DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE action ON import_job TYPE string READONLY
     ASSERT string::len($value) > 0;
 -- The file, until the job has nothing left to send or is given up; then NONE,
@@ -1343,7 +1343,7 @@ DEFINE EVENT OVERWRITE import_jobs_are_kept ON TABLE import_job
 
 -- A row's id is [job, n], so the same row cannot be written twice and a claim
 -- is a write on the row's own key.
-DEFINE TABLE OVERWRITE import_row SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE import_row SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE job ON import_row TYPE record<import_job> READONLY
     ASSERT record::exists($value);
 -- The spreadsheet's row number: the header is 1.

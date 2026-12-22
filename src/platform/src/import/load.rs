@@ -354,11 +354,15 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
+    let company = source_company
+        .first()
+        .map(String::as_str)
+        .unwrap_or(crate::identity::DEFAULT_COMPANY);
     let stem = attachment
         .name
         .rsplit_once('.')
         .map_or(attachment.name.as_str(), |(stem, _)| stem);
-    let rejected = crate::files::attach(
+    let rejected = crate::files::attach_walled(
         handle,
         ctx.files(),
         ctx.tenant(),
@@ -370,21 +374,20 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
             about: None,
             retention: crate::files::Retention::Scratch,
         },
+        Some(crate::files::Wall {
+            company,
+            read_permission: "imports.read",
+        }),
     )
     .await?;
     handle
         .guarded(
             "UPDATE type::record('import_job', $id) SET
                  rejected = type::record('attachment', $rejected)
-             WHERE rejected = NONE;
-             IF $company != NONE {
-                 UPDATE type::record('attachment', $rejected)
-                 SET company = type::record('company', $company);
-             };",
+             WHERE rejected = NONE;",
         )
         .bind("id", id)
         .bind("rejected", rejected.id.as_str())
-        .bind("company", source_company.into_iter().next())
         .run()
         .await?;
     Ok(())
