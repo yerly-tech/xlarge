@@ -134,6 +134,7 @@ it is published.
 - The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.2
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
+- The report module in `xlarge-platform` is split into submodules under `src/platform/src/report/`, each under 800 lines, with no behaviour change.
 - Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
 - Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
 - The XML-RPC door code is split into submodules under `src/door/src/xmlrpc/`, each under 800 lines, with no behavior change.
