@@ -184,6 +184,39 @@ pub(super) fn catalog() -> crate::error::Result<&'static Catalog> {
     (build.catalog)()
 }
 
+/// Read even a disabled module's remaining data. An absent table contributes
+/// no rows only if the workspace never reached the version that defined it.
+/// Keep the check and the read in one statement. The answer comes back
+/// already checked, so no caller can miss a read that failed.
+pub(super) async fn read_table(
+    handle: &crate::db::Handle,
+    table: &str,
+    module: &str,
+    since: u32,
+    read: String,
+    binds: Vec<(&'static str, serde_json::Value)>,
+) -> crate::error::Result<surrealdb::IndexedResults> {
+    use crate::error::AppError;
+    use crate::schema::VERSION_TABLE;
+    let mut query = handle
+        .conn()
+        .query(format!(
+            "IF schema::table::exists($table) {{
+             {read}
+         }} ELSE IF (type::record('{VERSION_TABLE}', $module).version ?? 0) >= $since {{
+             {MISSING_TABLE}
+         }} ELSE {{ [] }}"
+        ))
+        .bind(("table", table.to_string()))
+        .bind(("module", module.to_string()))
+        .bind(("since", since));
+    for bind in binds {
+        query = query.bind(bind);
+    }
+    let answer = query.await.map_err(AppError::from)?;
+    answer.check().map_err(AppError::from)
+}
+
 /// Which table an id is a row of, among those a request may name.
 ///
 /// A screen opened about one record sends its id and nothing else, and every
@@ -200,7 +233,6 @@ pub(super) async fn which<'c>(
 ) -> crate::error::Result<&'c Personal> {
     use crate::company::READ_AND;
     use crate::error::AppError;
-    use crate::schema::VERSION_TABLE;
 
     if let Some(kind) = kind
         && let Some(personal) = catalog.table(kind)
@@ -215,36 +247,31 @@ pub(super) async fn which<'c>(
         if kind.is_some_and(|kind| kind != personal.table) {
             continue;
         }
-        // A disabled module may still hold data. Only a missing table
-        // needs the workspace's history to tell whether it should exist.
         let (open, companies) = crate::company::bound(handle);
-        let mut response = handle
-            .conn()
-            .query(format!(
-                "IF !schema::table::exists($table) {{
-                     IF (type::record('{VERSION_TABLE}', $module).version ?? 0) >= $since {{
-                         {MISSING_TABLE}
-                     }};
-                     false
-                 }} ELSE IF $tagged {{
+        let mut response = read_table(
+            handle,
+            &personal.table,
+            &personal.module,
+            personal.since_schema,
+            format!(
+                "IF $tagged {{
                      array::len((SELECT VALUE id FROM type::table($table)
                          WHERE id = type::record($table, $id) {READ_AND})) > 0
                  }} ELSE {{
                      record::exists(type::record($table, $id))
                  }}"
-            ))
-            .bind(("table", personal.table.clone()))
-            .bind(("module", personal.module.clone()))
-            .bind(("since", personal.since_schema))
-            .bind(("id", id.to_string()))
-            .bind((
-                "tagged",
-                crate::company::TAGGED.contains(&personal.table.as_str()),
-            ))
-            .bind(("xl_open", open))
-            .bind(("xl_companies", companies))
-            .await
-            .map_err(AppError::from)?;
+            ),
+            vec![
+                ("id", serde_json::json!(id)),
+                (
+                    "tagged",
+                    serde_json::json!(crate::company::TAGGED.contains(&personal.table.as_str())),
+                ),
+                ("xl_open", serde_json::json!(open)),
+                ("xl_companies", serde_json::json!(companies)),
+            ],
+        )
+        .await?;
         let exists: Option<bool> = response.take(0).map_err(AppError::from)?;
         if exists == Some(true) {
             found.push(personal);
