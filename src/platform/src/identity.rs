@@ -188,7 +188,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 109 keeps on an import job the companies its start loads into
 /// (`import_job.companies`). Option: a job from before is read by its claim,
 /// and no old row is rewritten. Import tables are private to the editor.
-pub const SCHEMA_VERSION: u32 = 109;
+/// 110 holds a refused letter for the owner and remembers why.
+pub const SCHEMA_VERSION: u32 = 110;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

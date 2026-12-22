@@ -13,7 +13,7 @@ mod series;
 mod tax;
 
 pub use definitions::{SUBJECTS, definitions};
-pub use records::{archive, create, get, list, restore, set_auto_post, suppliers};
+pub use records::{archive, create, create_under, get, list, restore, set_auto_post, suppliers};
 pub use tax::{tax_number_checked, tax_number_for};
 
 use xlarge_platform::db::Handle;

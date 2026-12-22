@@ -3001,7 +3001,11 @@ DEFINE FIELD OVERWRITE claimed_at ON mail_fetched TYPE option<datetime>;
 -- unlanded). `alias_record` is the channel or opening its address named when
 -- it was claimed.
 DEFINE FIELD OVERWRITE review ON mail_fetched TYPE option<string>
-    ASSERT $value = NONE OR $value IN ["unsure", "moved", "gone", "approved", "left"];
+    ASSERT $value = NONE OR $value IN ["unsure", "moved", "gone", "refused", "approved", "left"];
+-- Version 110: the refusal code for the owner and, for a letter without
+-- a Message-ID, its key in the mailbox listing.
+DEFINE FIELD OVERWRITE refusal ON mail_fetched TYPE option<string>;
+DEFINE FIELD OVERWRITE listing ON mail_fetched TYPE option<string>;
 DEFINE FIELD OVERWRITE alias_record ON mail_fetched TYPE option<string>;
 -- Version 107: compare moves against the last claimed route. Once a record
 -- exists, target keeps naming its table even if the owner approves a move.
