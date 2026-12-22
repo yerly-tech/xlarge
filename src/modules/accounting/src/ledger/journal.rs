@@ -162,7 +162,7 @@ pub(crate) async fn write_together(
     let first = prepare(handle, by, first).await?;
     let second = prepare(handle, by, second).await?;
     let _one_at_a_time = series::hold(handle).await;
-    let mut transaction = handle.guarded(first.sql.trim_end().trim_end_matches(';'));
+    let mut transaction = handle.guarded(first.sql);
     for (key, value) in first.binds {
         transaction = transaction.bind(key, value);
     }
@@ -304,5 +304,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
         ("document", serde_json::json!(draft.document)),
         ("lines", serde_json::json!(lines)),
     ];
+    // Without its last semicolon, so a second entry can follow it.
+    let sql = sql.trim_end().trim_end_matches(';').to_string();
     Ok(Prepared { id, sql, binds })
 }
