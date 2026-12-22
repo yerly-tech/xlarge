@@ -155,8 +155,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             }
             // Another run wrote it between this one's reading and its write.
             Err(err)
-                if (err.code == "db.duplicate"
-                    || (standing.is_some() && err.code == "accounting.already_reversed"))
+                if says_another_run_wrote(&err.code, standing.is_some())
                     && crate::posting::standing(handle, &document.document)
                         .await?
                         .is_some() => {}
@@ -164,6 +163,15 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         }
     }
     Ok(ran)
+}
+
+/// Whether a refused write can mean that another run wrote the document first.
+/// A run that `replaces` an entry may read it before the other run commits, and
+/// is then told the entry is already reversed. The caller still asks whether an
+/// entry stands: one somebody reversed by hand meanwhile has no replacement,
+/// and that refusal is passed on.
+fn says_another_run_wrote(code: &str, replaces: bool) -> bool {
+    code == "db.duplicate" || (replaces && code == "accounting.already_reversed")
 }
 
 /// The chart, and each partner's fiscal-position account maps asked once, that
@@ -305,5 +313,25 @@ impl Drafter {
             None => None,
         };
         Ok(posted.says(document, drafted.as_deref()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_another_run_wrote;
+
+    #[test]
+    fn a_run_that_lost_the_race_knows_it_from_the_refusal() {
+        for (code, replaces, lost) in [
+            ("db.duplicate", false, true),
+            ("db.duplicate", true, true),
+            ("accounting.already_reversed", true, true),
+            // A first posting reverses nothing, so this is not its race.
+            ("accounting.already_reversed", false, false),
+            ("accounting.period_closed", true, false),
+            ("db.conflict", true, false),
+        ] {
+            assert_eq!(says_another_run_wrote(code, replaces), lost, "{code}");
+        }
     }
 }
