@@ -200,13 +200,35 @@ async fn an_old_line_without_a_variant_still_reads() -> Result<()> {
 }
 
 #[tokio::test]
-async fn currency_places_variant_price_rounds_after_adding_hundredths() -> Result<()> {
+async fn currency_places_round_the_variant_surcharge() -> Result<()> {
     for (currency, price) in [("JPY", "116"), ("KWD", "115.50"), ("TRY", "115.50")] {
         let world = rules::ready_in(currency).await?;
         with_extra(&world, 1_550).await?;
         let sale = open(&world).await?;
         let sized = counter::add_line(&world.clerk, line(&sale, "TS-M")).await?;
         assert_eq!(sized.row.lines[0].price, d(price), "{currency}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn precise_unit_price_at_the_till() -> Result<()> {
+    let world = rules::ready().await?;
+    with_extra(&world, 50).await?;
+    world
+        .handle
+        .guarded("UPDATE list_price SET price = 0.0375dec")
+        .run()
+        .await?;
+    let mut sale = open(&world).await?;
+    for (sku, price, net) in [("PAPER", "0.0375", "3.75"), ("TS-M", "0.5375", "53.75")] {
+        let mut input = line(&sale, sku);
+        input.qty = d("100");
+        sale = counter::add_line(&world.clerk, input).await?;
+        let added = sale.views.last().expect("added line");
+        assert_eq!(added.line.price, d(price));
+        assert_eq!(added.line.list_price, d(price));
+        assert_eq!(added.net, d(net));
     }
     Ok(())
 }

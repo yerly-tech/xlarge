@@ -417,7 +417,7 @@ async fn an_old_receipt_returns_from_the_default_variant() -> Result<()> {
 }
 
 #[tokio::test]
-async fn currency_places_variant_price_rounds_after_adding_hundredths() -> Result<()> {
+async fn currency_places_round_the_variant_surcharge() -> Result<()> {
     for (currency, price) in [("JPY", "116"), ("KWD", "115.50"), ("TRY", "115.50")] {
         let world = rules::ready_in(currency).await?;
         let acid = with_extra(&world, 1_550).await?;
@@ -433,6 +433,37 @@ async fn currency_places_variant_price_rounds_after_adding_hundredths() -> Resul
         let sized =
             orders::add_line(&world.buyer, line_on(&order.row.id, Some(&acid.medium))).await?;
         assert_eq!(sized.line.unit_price, d(price), "{currency}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn precise_unit_price_on_a_purchase() -> Result<()> {
+    let world = rules::ready().await?;
+    let item = with_extra(&world, 50).await?;
+    world
+        .handle
+        .guarded("UPDATE supplier_price SET unit_price = 0.0375dec, version += 1")
+        .run()
+        .await?;
+    let order = orders::create(
+        &world.buyer,
+        NewOrder {
+            partner: world.supplier.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    for (variant, price, net) in [
+        (None, "0.0375", "3.75"),
+        (Some(item.medium.as_str()), "0.5375", "53.75"),
+    ] {
+        let mut input = line_on(&order.row.id, variant);
+        input.qty = d("100");
+        let added = orders::add_line(&world.buyer, input).await?;
+        assert_eq!(added.line.unit_price, d(price));
+        assert_eq!(added.line.net, d(net));
     }
     Ok(())
 }

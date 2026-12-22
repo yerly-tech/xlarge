@@ -544,9 +544,12 @@ pub(crate) async fn unit_price(
     let price = ruled
         .or(listed.filter(|_| currency == base))
         .ok_or_else(|| AppError::new("sales.price_required").on_field("unit_price"))?;
-    // Catalog extras are hundredths in every currency.
+    // Only the surcharge is money at this point. Unit prices can be sub-cent.
+    if extra == 0 {
+        return Ok(price);
+    }
     let places = actions::places_of(ctx.handle(), base).await?;
-    Ok(xlarge_platform::money::Rounding::HalfUp.apply(price + Decimal::new(extra, 2), places))
+    Ok(price + xlarge_platform::money::Rounding::HalfUp.apply(Decimal::new(extra, 2), places))
 }
 
 const WRITE: &str = "sequence = $sequence,

@@ -436,10 +436,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
     let extra = if picked.extra == 0 {
         Decimal::ZERO
     } else {
-        Decimal::new(picked.extra, 2)
+        at_places(Decimal::new(picked.extra, 2), currency(ctx).await?.1)
     };
-    let places = currency(ctx).await?.1;
-    let standard = at_places(base + extra, places);
+    let standard = base + extra;
     let price = match input.price {
         Some(price) if price != standard => {
             if !xlarge_platform::permission::allows_for(ctx.principal(), "pos.admin") {
@@ -452,7 +451,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Sale> {
         }
         _ => standard,
     };
-    let list_price = at_places(listed.unwrap_or(base) + extra, places);
+    let list_price = listed.unwrap_or(base) + extra;
     let rate = xlarge_module_tax::published::by_code(handle, &vat)
         .await?
         .ok_or_else(|| AppError::new("pos.no_vat").with("sku", product.sku.clone()))?;
