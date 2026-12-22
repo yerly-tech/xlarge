@@ -12,7 +12,7 @@ asks = ["yapay zekaya iş yaptırmak mümkün mü", "asistana yetki nasıl veril
 1. Önce **Hesap** grubundan **Asistana ödünç verdiklerim**'i açın, **Asistanın yapabilecekleri** alanından bir yetki kümesi seçip **Ödünç ver** deyin.
 2. **Ana iş süreçleri** grubundan **Asistan**'ı açın, **Ne yapsın?** kutusuna isteğinizi yazın ve **Sor** deyin.
 3. Asistanın yaptığı her adımı listede görürsünüz; oluşturduğu kayda **Aç** ile gidin.
-4. Onay isteyen bir adım varsa asistan onu yapmaz, size bırakır: kontrol edip **Yap** deyin.
+4. Sizi bekleyen bir adımı incelemek için **Yap** düğmesine basın. Sohbet balonunda kart doğrudan açılır. Alanları kontrol edin. Adımı kendi adınıza uygulamak için **Evet, devam et** düğmesine basın. **Vazgeç** ile hiçbir şey gönderilmez. İşlem reddedilirse kart açık kalır ve nedenini gösterir.
 
 ## Bilmeniz gerekenler
 - Asistan sizin yapamayacağınız hiçbir şeyi yapamaz; yalnız ödünç verdiğiniz kümedeki işleri yapar ve saatte belli sayıda çağrıyla sınırlıdır.

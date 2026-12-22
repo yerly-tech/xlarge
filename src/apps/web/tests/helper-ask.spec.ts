@@ -90,6 +90,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await ask();
   const card = bubble.getByRole("alertdialog", { name: text("action.confirm") });
   await expect(card).toContainText(text("invoice.field.paid_on"));
+  await expect(card).toContainText("22.12.2026");
   await expect(card).toContainText("Acme");
   await expect(card).toContainText("1.234,50");
   await expect(card).toContainText("extra");

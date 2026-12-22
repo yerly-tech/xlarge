@@ -847,6 +847,7 @@
 "agents.outcome.done" = "Yapıldı"
 "agents.outcome.refused" = "Reddedildi"
 "screen.refused" = "Bu ekran açılamaz."
+"agents.step.hidden" = "Gizli"
 "agents.outcome.waiting" = "Sizi bekliyor"
 "agents.outcome.taken" = "Siz yaptınız"
 "agents.no_words" = "Asistanın ne yapacağını yazın."

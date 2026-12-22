@@ -1,0 +1,1 @@
+- The assistant shows the fields of a waiting step before you confirm it. You can now run the step once from the bubble or the Assistant screen. If the step is refused, the card stays open and shows why.
