@@ -1615,6 +1615,12 @@ fn two_schema_processes_finish_one_background_upgrade() {
     let record = "SELECT version, fingerprint FROM _schema_version WHERE module = 'identity'";
     let expected = sql(record);
     assert_eq!(expected.as_array().expect("rows").len(), 1);
+    // Make even identical fingerprint writes observable across processes.
+    sql("DEFINE TABLE completed SCHEMALESS");
+    sql("DEFINE FIELD stamp ON _index_fingerprint TYPE uuid VALUE rand::uuid()");
+    sql("DEFINE EVENT count_build ON _index_fingerprint
+        WHEN $after.id = _index_fingerprint:['audit','audit_action'] AND $after.shown != NONE
+        THEN { CREATE completed; }");
     sql("REMOVE INDEX audit_action ON audit");
     sql("UPDATE _schema_version:identity SET fingerprint = NONE");
     thread::scope(|scope| {
@@ -1623,6 +1629,7 @@ fn two_schema_processes_finish_one_background_upgrade() {
         let both = here + &other.join().expect("second process");
         assert!(both.contains("Waiting for 1 background index"), "{both}");
     });
+    assert_eq!(sql("RETURN count(SELECT * FROM completed)"), 1);
     assert_eq!(sql(record), expected);
     assert_eq!(
         sql("INFO FOR INDEX audit_action ON audit")["building"]["status"],

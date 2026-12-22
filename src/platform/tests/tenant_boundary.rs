@@ -1367,6 +1367,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/index_build.rs",
+        "index.text",
+        "the complete DEFINE INDEX statement from a compiled schema file, \
+         split by surql::overwritten_indexes, with no request values (spec 139)",
+    ),
+    (
+        "platform/src/index_build.rs",
         "questions(index)",
         "`INFO FOR TABLE` and `INFO FOR INDEX` over an index of a schema file \
          compiled into the program (spec 139); `surql::overwritten_indexes` \

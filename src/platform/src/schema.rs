@@ -108,6 +108,14 @@ struct StoredVersion {
     restored_from: Option<u32>,
 }
 
+impl StoredVersion {
+    fn defined(&self) -> u32 {
+        self.applied
+            .version
+            .max(self.definitions_version.unwrap_or_default())
+    }
+}
+
 impl AppliedVersion {
     fn current(self) -> StoredVersion {
         StoredVersion {
@@ -203,18 +211,15 @@ async fn apply_once(
     // was written for, and newer fields stay, because `OVERWRITE` removes
     // nothing it does not mention; raising the number is still how a change
     // says "never go back past this".
+    if found.as_ref().is_some_and(|row| row.defined() > version) {
+        return Ok(false);
+    }
     let current = found.as_ref().is_some_and(|row| {
-        row.applied.version > version
-            || (row.applied.version == version
-                && row.applied.fingerprint.as_deref() == Some(fingerprint.as_str()))
+        row.applied.version == version
+            && row.applied.fingerprint.as_deref() == Some(fingerprint.as_str())
     });
     if current {
-        return upgrade_indexes(
-            handle,
-            surql,
-            found.filter(|row| row.applied.version == version),
-        )
-        .await;
+        return upgrade_indexes(handle, surql, found).await;
     }
     // Whether this database carried the module before. A row here is the only
     // thing that tells a workspace being born from one being brought forward,
@@ -461,6 +466,7 @@ pub async fn carried_versions(
     modules: impl IntoIterator<Item = (String, Option<u32>)>,
 ) -> Result<()> {
     ensure_version_table(handle).await?;
+    crate::index_build::forget(handle.database());
     // What the takeout says it filled is its word too: every field is looked
     // at again over the rows it brought.
     defaults::forget(handle).await?;
@@ -581,11 +587,10 @@ pub async fn current_version(handle: &Handle, module: &str) -> Result<Option<u32
 /// ordinary indexes are pending. A restore's zero and migration hint alone
 /// never qualify. Only current_version reports the completed file.
 pub async fn definitions_version(handle: &Handle, module: &str) -> Result<Option<u32>> {
-    Ok(stored_version(handle, module).await?.and_then(|row| {
-        row.definitions_version
-            .or(Some(row.applied.version))
-            .filter(|v| *v > 0)
-    }))
+    Ok(stored_version(handle, module)
+        .await?
+        .map(|row| row.defined())
+        .filter(|v| *v > 0))
 }
 
 /// What the workspace had reached before a one-time migration. A takeout
@@ -759,7 +764,8 @@ async fn record_applied(
                  IF !record::exists($key) { CREATE $key CONTENT $row; };
              } ELSE {
                  UPDATE $key CONTENT $row WHERE version = $before.version
-                     AND fingerprint = $before.fingerprint AND applied_at = $before.applied_at;
+                     AND fingerprint = $before.fingerprint AND applied_at = $before.applied_at
+                     AND (definitions_version ?? 0) <= ($row.definitions_version ?? $row.version);
              };",
             )
             .bind(("module", record.applied.module.clone()))

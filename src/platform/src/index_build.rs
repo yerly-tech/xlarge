@@ -50,6 +50,41 @@ pub fn in_error() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A deletion or restore ends the lifetime of every old index in this database.
+pub(crate) fn forget(database: &str) {
+    let prefix = format!("{database}.");
+    if let Ok(mut set) = IN_ERROR.lock() {
+        set.retain(|name| !name.starts_with(&prefix));
+    }
+}
+
+/// An admin command may have deleted a workspace in another process.
+/// Consult the registry only for workspaces already degrading health.
+pub async fn forget_deleted(db: &crate::db::Db) -> Result<()> {
+    let keys: Vec<_> = in_error()
+        .into_iter()
+        .filter_map(|name| {
+            let (database, _) = name.split_once('.')?;
+            database.strip_prefix("t_").map(str::to_owned)
+        })
+        .collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let deleted: Vec<String> = db
+        .platform()
+        .await?
+        .conn()
+        .query("SELECT VALUE key FROM tenant WHERE key IN $keys AND state = 'deleted'")
+        .bind(("keys", keys))
+        .await?
+        .take(0)?;
+    for key in deleted {
+        forget(&crate::db::TenantId::parse(&key)?.database());
+    }
+    Ok(())
+}
+
 fn mark(handle: &Handle, index: &IndexStatement, broken: bool) {
     let key = format!("{}.{}.{}", handle.database(), index.table, index.name);
     if let Ok(mut set) = IN_ERROR.lock() {
@@ -71,6 +106,15 @@ struct Found {
     reason: Option<String>,
     kept_fingerprint: Option<String>,
     kept_shown: Option<String>,
+}
+
+impl Found {
+    fn current(&self, fingerprint: &str) -> bool {
+        self.kept_fingerprint.as_deref() == Some(fingerprint)
+            && self.shown.is_some()
+            && (self.kept_shown.is_none() || self.kept_shown == self.shown)
+            && self.status.as_deref() == Some("ready")
+    }
 }
 
 /// Send `indexes`, each only if it needs it. `upgrading` is false for a
@@ -101,11 +145,7 @@ pub(crate) async fn send(
     for index in indexes {
         let found = found(handle, index).await?;
         let fingerprint = fingerprint(index);
-        let current = found.kept_fingerprint.as_deref() == Some(fingerprint.as_str())
-            && found.shown.is_some()
-            && (found.kept_shown.is_none() || found.kept_shown == found.shown)
-            && found.status.as_deref() == Some("ready");
-        if current {
+        if found.current(&fingerprint) {
             if found.kept_shown.is_none() {
                 keep(handle, index, &fingerprint, found.shown.as_deref()).await?;
             }
@@ -206,15 +246,23 @@ pub(crate) async fn build_behind(handle: &Handle, indexes: Vec<IndexStatement>) 
     let mut result = Ok(());
     for index in indexes {
         let _turn = TURN.lock().await;
-        if let Err(err) = watch(handle, &index).await {
-            mark(handle, &index, true);
-            tracing::error!(
-                database = handle.database(),
-                table = index.table.as_str(),
-                index = index.name.as_str(),
-                error = %err,
-                "an index could not be built in the background"
-            );
+        // Keep the process-wide limit on competing scans (spec 139), but
+        // never let a lost watch hold every other workspace indefinitely.
+        let outcome = tokio::time::timeout(crate::db::SCHEMA_RETRY_FOR, watch(handle, &index))
+            .await
+            .unwrap_or_else(|_| Err(AppError::took_too_long("db.index_timeout")));
+        if let Err(err) = outcome {
+            if err.code == "db.index_watch_ended" {
+                mark(handle, &index, false);
+            } else {
+                tracing::error!(
+                    database = handle.database(),
+                    table = index.table.as_str(),
+                    index = index.name.as_str(),
+                    error = %err,
+                    "an index could not be built in the background"
+                );
+            }
             result = result.and(Err(
                 err.with("index", format!("{}.{}", index.table, index.name))
             ));
@@ -223,10 +271,76 @@ pub(crate) async fn build_behind(handle: &Handle, indexes: Vec<IndexStatement>) 
     result
 }
 
+fn ended() -> AppError {
+    AppError::internal("db.index_watch_ended")
+}
+
+mod lease;
+
 async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
-    let started = std::time::Instant::now();
-    crate::db::define_again_on_conflict(handle.conn(), &format!("{} CONCURRENTLY;", index.text))
+    let wanted = fingerprint(index);
+    let lease = lease::Lease::new(handle, index, &wanted);
+    loop {
+        if found(handle, index).await?.current(&wanted) {
+            mark(handle, index, false);
+            return Ok(());
+        }
+        if lease.claim().await? {
+            break;
+        }
+        tokio::time::sleep(WATCH_EVERY).await;
+    }
+
+    // A peer may have finished between our read and our claim. Check
+    // again under the lease. Renew even during a long DEFINE or row count.
+    let outcome = tokio::select! {
+        result = build_owned(handle, index, &wanted) => result,
+        lost = lease.keep_alive() => return lost,
+    };
+    lease
+        .release(outcome.as_ref().ok().and_then(|shown| shown.as_deref()))
         .await?;
+    match outcome {
+        Ok(_) => {
+            mark(handle, index, false);
+            Ok(())
+        }
+        Err(err) => {
+            if err.code == "db.index_failed" || err.code == "db.index_refused" {
+                mark(handle, index, true);
+            }
+            Err(err)
+        }
+    }
+}
+
+async fn build_owned(
+    handle: &Handle,
+    index: &IndexStatement,
+    wanted: &str,
+) -> Result<Option<String>> {
+    if found(handle, index).await?.current(wanted) {
+        return Ok(None);
+    }
+    let started = std::time::Instant::now();
+    crate::db::again_on_conflict(|| async {
+        handle
+            .conn()
+            .query(format!("{} CONCURRENTLY;", index.text))
+            .await
+            .and_then(|response| response.check())
+            .map(|_| ())
+            .map_err(|err| {
+                let refused = err.is_query() || err.is_validation() || err.is_not_allowed();
+                let mapped = AppError::from(err);
+                if refused && !matches!(mapped.code.as_str(), "db.conflict" | "db.took_too_long") {
+                    AppError::internal("db.index_refused").with("reason", mapped)
+                } else {
+                    mapped
+                }
+            })
+    })
+    .await?;
     let rows = rows(handle, &index.table).await;
     tracing::info!(
         database = handle.database(),
@@ -239,8 +353,6 @@ async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
         let found = found(handle, index).await?;
         match found.status.as_deref() {
             Some("ready") if found.shown.is_some() => {
-                keep(handle, index, &fingerprint(index), found.shown.as_deref()).await?;
-                mark(handle, index, false);
                 tracing::info!(
                     database = handle.database(),
                     table = index.table.as_str(),
@@ -248,13 +360,13 @@ async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
                     ms = started.elapsed().as_millis() as u64,
                     "index built"
                 );
-                return Ok(());
+                return Ok(found.shown);
             }
             Some("error") => {
                 return Err(AppError::internal("db.index_failed")
                     .with("reason", found.reason.unwrap_or_default()));
             }
-            None | Some("ready") => return Err(AppError::internal("db.index_watch_ended")),
+            None | Some("ready" | "aborted") => return Err(ended()),
             _ => tokio::time::sleep(WATCH_EVERY).await,
         }
     }
@@ -266,6 +378,8 @@ async fn define_table(handle: &Handle) -> Result<()> {
         &format!(
             "DEFINE TABLE IF NOT EXISTS {FINGERPRINT_TABLE} SCHEMAFULL PERMISSIONS FOR select FULL;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {FINGERPRINT_TABLE} TYPE string;
+             DEFINE FIELD IF NOT EXISTS owner ON {FINGERPRINT_TABLE} TYPE option<string>;
+             DEFINE FIELD IF NOT EXISTS expires ON {FINGERPRINT_TABLE} TYPE option<datetime>;
              DEFINE FIELD IF NOT EXISTS shown ON {FINGERPRINT_TABLE} TYPE option<string>;"
         ),
     )
@@ -407,45 +521,4 @@ fn fingerprint(index: &IndexStatement) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::{Db, TEST_BUDGET, TenantId};
-    use crate::schema;
-
-    #[tokio::test]
-    async fn only_finished_definitions_count_while_an_index_waits() -> Result<()> {
-        let db = Db::in_memory().await?;
-        let handle = db.tenant(&TenantId::parse("acme")?).await?;
-        schema::carried_versions(&handle, [("identity".into(), Some(74))]).await?;
-        assert_eq!(
-            schema::definitions_version(&handle, "identity").await?,
-            None
-        );
-        handle
-            .conn()
-            .query("DEFINE TABLE pending SCHEMALESS; CREATE pending SET n = 1;")
-            .await?
-            .check()?;
-        let file = "DEFINE INDEX OVERWRITE by_n ON pending FIELDS n;";
-        let turn = TURN.lock().await;
-        schema::apply(&handle, "identity", 75, file).await?;
-        assert_eq!(schema::current_version(&handle, "identity").await?, Some(0));
-        assert_eq!(
-            schema::migration_version(&handle, "identity", 75).await?,
-            Some(74)
-        );
-        assert_eq!(
-            schema::definitions_version(&handle, "identity").await?,
-            Some(75)
-        );
-        drop(turn);
-        tokio::time::timeout(TEST_BUDGET, async {
-            while schema::current_version(&handle, "identity").await? != Some(75) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Result::Ok(())
-        })
-        .await
-        .expect("version after the build")
-    }
-}
+mod tests;

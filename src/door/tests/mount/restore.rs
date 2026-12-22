@@ -120,3 +120,58 @@ async fn an_unknown_version_cannot_skip_the_symbol_pass() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn an_older_boot_keeps_newer_definitions_after_an_index_failure() -> Result<()> {
+    use xlarge_platform::{db::TEST_BUDGET, index_build, schema};
+    let (_db, handle) = workspace().await?;
+    let product = Books {
+        mount: xlarge_door::mount![xlarge_module_uom]?,
+    };
+    let newer = identity::SCHEMA_VERSION + 1;
+    schema::apply(
+        &handle,
+        "identity",
+        newer,
+        "DEFINE FUNCTION OVERWRITE fn::from_later() { RETURN 1; };
+         DEFINE EVENT OVERWRITE company_later ON company WHEN false THEN {};
+         DEFINE INDEX OVERWRITE broken_later ON company FIELDS name INVALID;",
+    )
+    .await?;
+    tokio::time::timeout(TEST_BUDGET, async {
+        while !index_build::in_error()
+            .iter()
+            .any(|key| key.ends_with(".company.broken_later"))
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("failed index reported");
+    assert_eq!(
+        schema::current_version(&handle, "identity").await?,
+        Some(identity::SCHEMA_VERSION)
+    );
+    assert_eq!(
+        schema::definitions_version(&handle, "identity").await?,
+        Some(newer)
+    );
+    xlarge_door::restore::bring_up_to_date(&product, &handle).await?;
+    handle
+        .conn()
+        .query("RETURN fn::from_later()")
+        .await?
+        .check()
+        .expect("older boot removed the newer function");
+    let info: Option<serde_json::Value> = handle
+        .conn()
+        .query("INFO FOR TABLE company")
+        .await?
+        .take(0)?;
+    assert!(
+        info.expect("company")["events"]
+            .get("company_later")
+            .is_some()
+    );
+    Ok(())
+}

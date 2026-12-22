@@ -273,6 +273,12 @@ comment inside it included, rebuilds it; re-indenting does not.
 The server records the version and fingerprint of each schema or extension
 when its last index is `ready` and any storage format rebuild has succeeded.
 If a build fails or the watch stops, the next start retries the file.
+Processes coordinate through a lease for each table and index in the workspace.
+The owner renews every five seconds. After 30 seconds without renewal a
+waiting process can take over. It checks the stored fingerprint and live
+definition again before building. To limit competing table scans, each
+process still runs one background build at a time. The five-minute schema
+budget bounds each turn, including time spent waiting for another process.
 Once definitions, backfills and constraints are in place, features such as
 automation can use them while ordinary indexes build. A restore starts at
 version zero and its source version only informs one-time migrations.
