@@ -43,8 +43,11 @@ the supplier's invoice. Withholding on that bill is not posted yet.
 - Receiving moves the order to `receiving` at the version read, consumes
   the components from the subcontractor's place at their cost, and puts the
   goods onto the shelf through stock's `produce`, in a batch of their own
-  where the product is kept by batch, at that cost plus quantity × fee. The
-  fee is due to the books in the order's last write (`subcontract.fee`,
+  where the product is kept by batch, at that cost plus quantity × fee.
+  Open orders and receipts round the total fee to the workspace currency's
+  decimal places, with ties away from zero. Received orders show the goods'
+  recorded worth less materials, even after a currency change.
+  The fee is due to the books in the order's last write (`subcontract.fee`,
   153 against 320 with the partner). The supplier's invoice on that
   purchase order posts the VAT from the paper, and only a net that differs
   from the fee. Withholding (tevkifat) is not posted until the accountant

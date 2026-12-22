@@ -15,7 +15,7 @@ use xlarge_platform::books::{self, Due};
 use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
-use xlarge_platform::error::Result;
+use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::page::Page;
@@ -987,6 +987,35 @@ async fn fee_currency_places(currency: &str, fee: &str, worth: &str) -> Result<(
     assert_eq!(due[0].amount, d(fee), "{currency}");
     let stock = xlarge_module_stock::actions::cost(&shop.handle, "KIT").await?;
     assert_eq!(stock.on_hand_value, d("60") + due[0].amount);
+    let draft = order_with_fee(&shop, "3", "1.5215").await?;
+    let (changed, preview) = if currency == "JPY" {
+        ("KWD", "4.565")
+    } else {
+        ("JPY", "5")
+    };
+    shop.db
+        .platform()
+        .await?
+        .conn()
+        .query("UPDATE tenant:acme SET base_currency = $currency, version += 1")
+        .bind(("currency", changed))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let kept = orders::order(&shop.owner, &received.row.id).await?;
+    assert_eq!(
+        [
+            order.fee_total,
+            sent.fee_total,
+            received.fee_total,
+            kept.fee_total
+        ],
+        [due[0].amount; 4],
+        "{currency}"
+    );
+    let draft = orders::order(&shop.owner, &draft.row.id).await?;
+    assert_eq!(draft.fee_total, d(preview));
     Ok(())
 }
 

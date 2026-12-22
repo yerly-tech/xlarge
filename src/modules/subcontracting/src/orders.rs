@@ -297,6 +297,16 @@ async fn components(handle: &Handle, bill: &str, qty: Decimal) -> Result<Vec<Sen
         .collect())
 }
 
+async fn fee_total(ctx: &Ctx, row: &OrderRow) -> Result<Decimal> {
+    // Receipt fixed both values in the same write as the books entry.
+    if let (Some(worth), Some(materials)) = (row.worth, row.materials) {
+        return Ok(worth - materials);
+    }
+    let places =
+        xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
+    Ok((row.fee * row.qty).round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero))
+}
+
 pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
@@ -307,7 +317,7 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
     };
     let state = row.state.clone();
     Ok(Order {
-        fee_total: row.fee * row.qty,
+        fee_total: fee_total(ctx, &row).await?,
         draft: state == "draft",
         sent: state == "sent",
         received: state == "received",
@@ -692,8 +702,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
     if was.state != "sent" {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
-    let places =
-        xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
+    let fee = fee_total(ctx, &was).await?;
     mark(
         handle,
         &was.id,
@@ -731,8 +740,6 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         }
     }
     let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
-    let fee =
-        (was.fee * was.qty).round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     let mut lot = None;
     if refused.is_none() {
         let goods = |lot: Option<String>| xlarge_module_stock::published::Producing {
