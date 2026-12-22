@@ -76,8 +76,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         // gross of nought whose other parts are not: only a document that is
         // nought in every part posts nothing.
         let wanted = wanted(&document);
-        let n = times_posted(handle, &document.document).await? + 1;
-        let day = if let Some(posted) = &standing {
+        if let Some(posted) = &standing {
             if wanted
                 && drafter
                     .still_says(handle, posted, &document, &profiles)
@@ -97,17 +96,17 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
                 ran.reversed += 1;
                 continue;
             }
-            today.clone()
         } else if !wanted {
             continue;
-        } else if n > 1 {
-            // Posted before and reversed, never replaced: what an earlier
-            // build left when the document's own month was closed. The
-            // replacement is a change too, on the run's day.
+        }
+        let n = times_posted(handle, &document.document).await? + 1;
+        // Posted before: a change, on the run's day, also where an earlier
+        // build reversed it and wrote no replacement because the document's
+        // own month was closed. Never posted: on its own day, which waits
+        // while its month is closed (2026-10-03).
+        let day = if n > 1 {
             today.clone()
         } else {
-            // Never posted: on its own day, which waits while its month is
-            // closed (2026-10-03).
             document.day.clone()
         };
         if ledger::closed(handle, &day[..7]).await? {
