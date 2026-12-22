@@ -38,7 +38,7 @@ name = "surrealdb"
 # no GitHub tag, release or notes, so a GitHub row said 3.3.0 was current
 # (2026-10-14). The server is released with the crate.
 source = "crates:surrealdb"
-pin = "4.1.2"
+pin = "4.1.4"
 pinned_in = "deploy/docker-compose.yml"
 why = "one database per workspace; the isolation, the live queries and the audit chain all sit on it"
 check = """
@@ -112,6 +112,22 @@ INTO destinations. We compare the requested and live field definitions
 with the exact matching surrealdb-expr parser. Its API is internal. Update
 the exact version in src/platform/Cargo.toml with the driver and rerun
 the upgrade and old-workspace tests. Changed fields still go through DDL.
+Moved both to 4.1.4 on 2026-12-22. Core 4.1.3 distinguishes storage failures
+at sign-in from invalid credentials. A retryable failure arrives as Connection
+(ConnectionFailed), a non-retryable one as Internal, both with "The storage
+engine is temporarily unavailable". Only a refusal should trigger the pool's
+repair of the workspace user and alert reader. Refresh grant revocation and
+replacement now commit together. We do not use SurrealDB refresh grants.
+Idle queue-driven jobs check for work before taking a write lease, so an idle
+store sees fewer writes. No datastore format or 3.x conversion change.
+4.1.4 matches 4.1.3 in source. The optional Surrealism dependencies went
+from 0.8.2 to 0.8.4 across the move and remain outside our locks.
+Measured with the linux/amd64 binaries from the official images, stopping
+each server before opening the same SurrealKV directory again. 4.1.2 created
+item:old (code old, qty 42) and a UNIQUE index on code. 4.1.4 read that row
+using `WITH INDEX` and created item:new (code new, qty 55). 4.1.2 reopened
+the store and returned both quantities by indexed lookup. Keep a pre-upgrade
+backup even though this round trip worked.
 Open: the memory guard answers 503 with Retry-After. This product's client
 turns surrealdb::Error into the contract from the error's text
 (error::from_database_text) and does not read Retry-After. Not built.
@@ -120,7 +136,7 @@ turns surrealdb::Error into the contract from the error's text
 [[watch]]
 name = "surrealdb-rs"
 source = "crates:surrealdb"
-pin = "4.1.2"
+pin = "4.1.4"
 pinned_in = "Cargo.lock"
 why = "the driver; a session is per connection and that is where two defects have already come from"
 check = """
@@ -129,7 +145,12 @@ still hides inside the response. Also: whether Surreal::begin() has learned to
 abort on a failed statement (issue 6743) — while it has not, the platform's
 Handle::guarded() is the only transaction this product uses, and a contributor
 reaching for the driver's own is reaching for a partial commit.
-The 4.1.2 driver shares object_store 0.14 with this workspace. It uses
+Compared the published sources of the driver and all 32 matching surrealdb-*
+crates in the published lockfiles at 4.1.2, 4.1.3 and 4.1.4. Only core changed source in
+4.1.3. The driver, parser, session handling and transaction API are unchanged.
+Tokio 1.55.0 drops parking_lot from full. We use Tokio's public synchronization
+APIs and rely on no parking_lot backend. Leave the feature off.
+The 4.1.4 driver shares object_store 0.14 with this workspace. It uses
 jsonwebtoken 11.1.0 alongside the platform’s 12.0.0. Track the WebAssembly-only JWT dependencies in
 docs/advisories.toml.
 """

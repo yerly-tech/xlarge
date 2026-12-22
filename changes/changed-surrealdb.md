@@ -1,0 +1,1 @@
+- The server and Rust client use SurrealDB 4.1.4 and the runtime uses Tokio 1.55.0.

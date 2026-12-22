@@ -99,7 +99,7 @@ each pinned by digest; `deploy/harbor/release.json.example` is the shape.
 ```json
 {
   "version": "0.1.0",
-  "database_version": "4.1.2",
+  "database_version": "4.1.4",
   "images": {
     "database": { "image": "surrealdb/surrealdb", "digest": "sha256:…" },
     "server": { "image": "ghcr.io/example/xlarge-server", "digest": "sha256:…" },

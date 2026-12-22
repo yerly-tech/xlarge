@@ -32,10 +32,10 @@ pub fn surreal_major(version: &str) -> Option<u32> {
 
 /// Whether moving from one SurrealDB version to another needs a new store.
 ///
-/// SurrealDB 4.1.2 refuses a store a 3.x release last wrote unless the
+/// SurrealDB 4.1.4 refuses a store a 3.x release last wrote unless the
 /// experimental in-place upgrade is switched on, and that upgrade rewrites the
-/// store so no 3.x release opens it again (surrealdb-core 4.1.2,
-/// `Datastore::refuse_upgrade_from_3x`; surrealdb-datastore 4.1.2,
+/// store so no 3.x release opens it again (surrealdb-core 4.1.4,
+/// `Datastore::refuse_upgrade_from_3x`; surrealdb-datastore 4.1.4,
 /// `UpgradeFrom3xNotEnabled`). This product does not switch it on. A store
 /// moves the other way: the old release takes the backup (the server's own
 /// export) on the old SurrealDB, the new release starts on an empty store, and
@@ -102,7 +102,7 @@ impl ReleaseManifest {
             parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok())
         }) {
             return Err(Error::Manifest(
-                "set database_version to the database image version (for example 4.1.2)".into(),
+                "set database_version to the database image version (for example 4.1.4)".into(),
             ));
         }
         Ok(())

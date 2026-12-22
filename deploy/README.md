@@ -63,7 +63,7 @@ port on another interface.
 
 Four pieces, installed the usual way for the machine.
 
-1. **SurrealDB.** Install 4.1.2 and run it against a file store, listening on
+1. **SurrealDB.** Install 4.1.4 and run it against a file store, listening on
    localhost only. The pinned SurrealDB reads its root login from the
    environment, so the password is not in the command line or its process list:
 
@@ -310,10 +310,10 @@ writes it (`docs/self-host.md`, "What this install cannot verify yet").
 
 ## Upgrading from SurrealDB 3.3.5
 
-SurrealDB 4.1.2 refuses a store a 3.x release last wrote. Its only way to open
+SurrealDB 4.1.4 refuses a store a 3.x release last wrote. Its only way to open
 one is an in-place upgrade that is off unless `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X`
 is set, that the engine itself calls experimental, and that rewrites the store
-so no 3.x release opens it again (surrealdb-core 4.1.2,
+so no 3.x release opens it again (surrealdb-core 4.1.4,
 `Datastore::refuse_upgrade_from_3x`, and its error `UpgradeFrom3xNotEnabled`).
 This deployment never sets it. A 3.3.5 store moves the one way this product
 already tests on every commit instead: the old server exports each workspace on
@@ -364,7 +364,7 @@ the starts after it.
 
 Without Docker, the same order: the export with the 3.3.5 programs running,
 then stop both, `mv /var/lib/xlarge/db /var/lib/xlarge/db-3.3.5`, start
-SurrealDB 4.1.2 on the empty `/var/lib/xlarge/db`, define the namespace user
+SurrealDB 4.1.4 on the empty `/var/lib/xlarge/db`, define the namespace user
 again (step 1 of "Without Docker"), start the new server and import.
 
 **Rolling back.** Before the maintenance flag is off, nothing was written on

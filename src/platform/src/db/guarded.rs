@@ -227,7 +227,7 @@ pub(crate) fn first_real_error(
     }
 }
 
-/// The two messages SurrealDB 4.1.2 puts on the statements of a transaction
+/// The two messages SurrealDB 4.1.4 puts on the statements of a transaction
 /// that failed elsewhere (`finalise_slots` in its `dbs/executor.rs`): every
 /// statement before the failure, and the `COMMIT`.
 const PLACEHOLDERS: [&str; 2] = [
