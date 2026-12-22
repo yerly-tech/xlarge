@@ -1,0 +1,1 @@
+- Production costs, by-product shares, subcontracting fees and expense VAT now use the currency’s decimal places. Previously completed production orders keep two places.

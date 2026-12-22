@@ -204,8 +204,8 @@ extends_sha256 = "667c2d1583a3e544c3631703179078c656cba17114d0b5b910aae362214317
 
 [[module]]
 key = "manufacturing"
-schema_version = 11
-schema_sha256 = "4ece3b0e27de6ee2ec70f2423497c0845a4750c7913477b0a74518e9fad48f50"
+schema_version = 12
+schema_sha256 = "c4c1d17ed77f1d16d833ebc56fc88cdf7ea87c6ed6f04f664513d435557edf3e"
 extends_sha256 = "0a9fb403381bca11216f5c91dae24fc44ee074e141511fda620b721f629e13f9"
 
 [[module]]

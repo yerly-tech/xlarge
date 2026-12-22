@@ -1,4 +1,4 @@
--- manufacturing, schema version 11 (spec 092; spec 199): work centres, bills of
+-- manufacturing, schema version 12 (spec 092; spec 199): work centres, bills of
 -- materials and the orders that make goods by them. Version 3 (spec 116): the
 -- shop floor's runs, the state log and the reasons, at the end. Version 6
 -- (spec 178): a bill's by-products and the copy an order keeps of them.
@@ -190,6 +190,9 @@ DEFINE FIELD OVERWRITE team ON mfg_order TYPE option<string>
 DEFINE FIELD OVERWRITE lot ON mfg_order TYPE option<string>;
 DEFINE FIELD OVERWRITE materials ON mfg_order TYPE option<decimal>;
 DEFINE FIELD OVERWRITE conversion ON mfg_order TYPE option<decimal>;
+-- Orders completed before version 12 have no scale and keep two places.
+DEFINE FIELD OVERWRITE places ON mfg_order TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE done_at ON mfg_order TYPE option<datetime>;
 DEFINE FIELD OVERWRITE done_on ON mfg_order TYPE option<string>;
 DEFINE FIELD OVERWRITE created_at ON mfg_order TYPE datetime DEFAULT time::now() READONLY;

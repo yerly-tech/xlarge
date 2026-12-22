@@ -9,7 +9,7 @@ what they cost, and the books told what the operations added.
 | Edition | community |
 | Group | daily work |
 | Depends on | products, stock; uses equipment, purchase, employees, attendance |
-| Schema version | 11 |
+| Schema version | 12 |
 
 ## The rules the database keeps
 
@@ -51,8 +51,9 @@ what they cost, and the books told what the operations added.
   through those bills is refused.
 - A finished order puts each by-product onto the order's shelf. Its value
   is its share of the components' cost plus the operations' cost, cut down
-  to the cent. The finished goods keep the rest, so the cents add up to
-  that cost (spec 178).
+  to the smallest unit of the workspace currency. The finished goods keep
+  the remainder (spec 178). The order records the decimal places used for
+  its costs. Orders completed before schema 12 keep two places.
 - Completing (305, 318) asks for a batch where the shelf holds the component
   in batches, before anything moves (1128); then three whole writes: the
   order out of progress at the version read (eight at once leave one); each

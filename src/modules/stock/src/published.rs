@@ -21,3 +21,5 @@ pub use places::*;
 pub use planning::*;
 pub use receiving::*;
 pub use trace::*;
+/// Currency precision for modules that value goods as they enter stock.
+pub use xlarge_module_sales::published::places_of;

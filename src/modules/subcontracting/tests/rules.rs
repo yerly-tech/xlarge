@@ -25,14 +25,14 @@ fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+async fn workspace(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -90,10 +90,14 @@ struct Shop {
 /// A painter who is a supplier; 20 of A on the shelf at 10.00 each; a bill
 /// making one KIT from 2 of A.
 async fn shop() -> Result<Shop> {
+    shop_in("TRY").await
+}
+
+async fn shop_in(currency: &str) -> Result<Shop> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace(&db, "acme", currency).await?;
     let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
     for sku in ["KIT", "A"] {
         xlarge_module_products::actions::create(
@@ -315,6 +319,10 @@ async fn a_subcontractor_is_revised_at_the_version_read() -> Result<()> {
 }
 
 async fn an_order(shop: &Shop, qty: &str) -> Result<Order> {
+    order_with_fee(shop, qty, "5.00").await
+}
+
+async fn order_with_fee(shop: &Shop, qty: &str, fee: &str) -> Result<Order> {
     let painter = orders::register(
         &shop.owner,
         NewSubcontractor {
@@ -331,7 +339,7 @@ async fn an_order(shop: &Shop, qty: &str) -> Result<Order> {
             subcontractor: painter.id,
             bill: shop.bill.clone(),
             qty: d(qty),
-            fee: d("5.00"),
+            fee: d(fee),
             shelf: None,
             note: None,
         },
@@ -829,7 +837,7 @@ async fn a_customers_portal_session_never_sees_a_subcontractors_orders() -> Resu
 async fn one_workspaces_subcontractors_are_another_workspaces_never() -> Result<()> {
     let shop = shop().await?;
     let order = an_order(&shop, "10").await?;
-    let other = workspace(&shop.db, "globex").await?;
+    let other = workspace(&shop.db, "globex", "TRY").await?;
     let _ = other;
     let stranger = person(&shop.db, "globex", "sam@example.com", Role::Owner).await?;
     assert!(
@@ -961,4 +969,38 @@ async fn the_lists_turn_the_page_and_a_search_still_finds_the_later_row() -> Res
     assert_ne!(portal_page.rows[0].row.id, portal_next.rows[0].row.id);
     assert!(portal_next.next_cursor.is_none());
     Ok(())
+}
+
+/// Three fees of 1.5215 reach a half-unit tie at three places.
+async fn fee_currency_places(currency: &str, fee: &str, worth: &str) -> Result<()> {
+    let shop = shop_in(currency).await?;
+    let order = order_with_fee(&shop, "3", "1.5215").await?;
+    let sent = orders::send(&shop.owner, at(&order)).await?;
+    let received = orders::receive(&shop.owner, at(&sent)).await?;
+    assert_eq!(received.row.worth, Some(d(worth)), "{currency}");
+    let due: Vec<Due> = books_due(&shop.handle)
+        .await?
+        .into_iter()
+        .filter(|one| one.kind == books::kind::SUBCONTRACT_FEE)
+        .collect();
+    assert_eq!(due.len(), 1, "{currency}: {due:?}");
+    assert_eq!(due[0].amount, d(fee), "{currency}");
+    let stock = xlarge_module_stock::actions::cost(&shop.handle, "KIT").await?;
+    assert_eq!(stock.on_hand_value, d("60") + due[0].amount);
+    Ok(())
+}
+
+#[tokio::test]
+async fn fee_currency_places_jpy() -> Result<()> {
+    fee_currency_places("JPY", "5", "65").await
+}
+
+#[tokio::test]
+async fn fee_currency_places_kwd() -> Result<()> {
+    fee_currency_places("KWD", "4.565", "64.565").await
+}
+
+#[tokio::test]
+async fn fee_currency_places_try() -> Result<()> {
+    fee_currency_places("TRY", "4.56", "64.56").await
 }

@@ -692,6 +692,8 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
     if was.state != "sent" {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
+    let places =
+        xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
     mark(
         handle,
         &was.id,
@@ -729,7 +731,8 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         }
     }
     let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
-    let fee = (was.fee * was.qty).round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+    let fee =
+        (was.fee * was.qty).round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     let mut lot = None;
     if refused.is_none() {
         let goods = |lot: Option<String>| xlarge_module_stock::published::Producing {

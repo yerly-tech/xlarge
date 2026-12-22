@@ -16,7 +16,7 @@ use crate::model::{
 };
 
 use super::boms::all_centres;
-use super::{ORDER_FIELDS, SERIES, a_day, at_two, bill_row, not_now, stale};
+use super::{ORDER_FIELDS, SERIES, a_day, at_places, bill_row, not_now, stale};
 
 // ─────────────────────────────── orders ──────────────────────────────
 
@@ -34,17 +34,18 @@ pub async fn order_row(handle: &Handle, id: &str) -> Result<OrderRow> {
         .map_err(AppError::from)?;
     let row: Option<OrderRow> = response.take(0).map_err(AppError::from)?;
     let mut row = row.ok_or_else(|| AppError::not_found("manufacturing.no_such_order"))?;
-    // Amounts written with the cents the database drops (`48` for 48.00).
-    row.materials = row.materials.map(at_two);
-    row.conversion = row.conversion.map(at_two);
+    // Restore the scale the database drops, including on pre-version-12 orders.
+    let places = row.places.unwrap_or(2);
+    row.materials = row.materials.map(|value| at_places(value, places));
+    row.conversion = row.conversion.map(|value| at_places(value, places));
     Ok(row)
 }
 
-/// What the operations add: Σ minutes × rate ÷ 60, to the cent; an
+/// What the operations add: Σ minutes × rate ÷ 60, in the workspace currency. An
 /// operation done counts the minutes it really took, one skipped none, one
 /// never recorded its planned ones (spec 093).
-pub fn operations_cost(steps: &[CopiedStep]) -> Decimal {
-    at_two(
+pub fn operations_cost(steps: &[CopiedStep], places: u32) -> Decimal {
+    at_places(
         steps
             .iter()
             .map(|step| {
@@ -56,6 +57,7 @@ pub fn operations_cost(steps: &[CopiedStep]) -> Decimal {
                 minutes * step.rate / Decimal::from(60)
             })
             .sum(),
+        places,
     )
 }
 
@@ -301,9 +303,14 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
         in_progress: row.state == "in_progress",
         open: ["draft", "confirmed", "in_progress"].contains(&row.state.as_str()),
         done: row.state == "done",
-        operations_cost: row
-            .conversion
-            .unwrap_or_else(|| operations_cost(&row.copied_steps)),
+        operations_cost: match row.conversion {
+            Some(cost) => cost,
+            None => operations_cost(
+                &row.copied_steps,
+                xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of)
+                    .await?,
+            ),
+        },
         steps: row
             .copied_steps
             .iter()

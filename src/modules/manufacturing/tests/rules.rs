@@ -48,14 +48,14 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
     Ctx::open(db, &Store::in_memory(), tenant, &grant.token).await
 }
 
-async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+async fn workspace(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -138,10 +138,14 @@ async fn receive(
 /// A bill making 10 of KIT from 2 kg of A and 1 of B a run, through 30
 /// minutes at a work centre at 120.00 an hour; A in two batches, B loose.
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace(&db, "acme", currency).await?;
     let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
     product(&handle, "KIT", "PCS", true).await?;
     product(&handle, "A", "KG", true).await?;
@@ -586,14 +590,14 @@ fn line(share: &str) -> Byproduct {
 
 #[test]
 fn a_by_product_share_is_cut_down_to_the_cent_and_the_goods_keep_the_rest() {
-    let (values, goods) = making::cost_shares(d("0.01"), &[line("50"), line("50")]);
+    let (values, goods) = making::cost_shares(d("0.01"), &[line("50"), line("50")], 2);
     assert_eq!(values, vec![d("0.00"), d("0.00")]);
     assert_eq!(goods, d("0.01"));
-    let (values, goods) = making::cost_shares(d("168.00"), &[line("33.33"), line("33.33")]);
+    let (values, goods) = making::cost_shares(d("168.00"), &[line("33.33"), line("33.33")], 2);
     assert_eq!(values, vec![d("55.99"), d("55.99")]);
     assert_eq!(goods, d("56.02"));
     assert_eq!(values.iter().copied().sum::<Decimal>() + goods, d("168.00"));
-    let (values, goods) = making::cost_shares(d("84.00"), &[]);
+    let (values, goods) = making::cost_shares(d("84.00"), &[], 2);
     assert!(values.is_empty());
     assert_eq!(goods, d("84.00"));
 }
@@ -927,7 +931,7 @@ async fn one_workspace_never_reaches_another_s_centres_bills_or_orders() -> Resu
     // invariant 311
     let world = ready().await?;
     let order = an_order(&world, "10").await?;
-    let other = workspace(&world.db, "beta").await?;
+    let other = workspace(&world.db, "beta", "TRY").await?;
     let theirs = person(&world.db, "beta", "owner@beta.example", Role::Owner).await?;
     assert!(
         making::centres(&other, Page::default())
@@ -1734,7 +1738,7 @@ async fn a_bought_product_below_its_point_is_suggested_to_its_multiple_less_what
             .all(|one| one.plan.sku != "MASK")
     );
     // Another workspace plans nothing of this one's.
-    let other = workspace(&world.db, "globex").await?;
+    let other = workspace(&world.db, "globex", "TRY").await?;
     let _ = other;
     let stranger = person(&world.db, "globex", "sam@example.com", Role::Owner).await?;
     assert!(planning::suggestions(&stranger).await?.is_empty());
@@ -2100,7 +2104,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
         Ok(_) => panic!("a cancelled order took a record"),
     }
 
-    let other = workspace(&world.db, "globex").await?;
+    let other = workspace(&world.db, "globex", "TRY").await?;
     assert!(batch::procedures(&other).await?.is_empty());
     assert!(batch::batches(&other).await?.is_empty());
     Ok(())
@@ -2536,5 +2540,136 @@ async fn a_draft_splits_into_two_and_two_drafts_of_one_bill_merge() -> Result<()
     assert_eq!(line("A").required, d("20"));
     assert_eq!(line("B").required, d("10"));
     assert!(line("B").short);
+    Ok(())
+}
+
+/// One minute at 100 per hour adds 1.666... to the half hour at 120.
+async fn production_currency_places(
+    currency: &str,
+    conversion: &str,
+    offcut: &str,
+    kit: &str,
+) -> Result<()> {
+    let world = ready_in(currency).await?;
+    product(&world.handle, "OFFCUT", "KG", false).await?;
+    making::add_centre(
+        &world.handle,
+        serde_json::from_value(json!({ "code": "check", "name": "Checking", "rate": "100" }))
+            .expect("a centre"),
+    )
+    .await?;
+    let bill = making::add_byproduct(
+        &world.handle,
+        serde_json::from_value(json!({
+            "id": world.bill.id, "version": world.bill.version,
+            "product": "OFFCUT", "qty": "1", "share": "33.33"
+        }))
+        .expect("a line"),
+    )
+    .await?;
+    making::add_step(
+        &world.handle,
+        serde_json::from_value(json!({
+            "id": bill.row.id, "version": bill.row.version,
+            "name": "Check", "centre": "CHECK", "minutes": "1"
+        }))
+        .expect("a step"),
+    )
+    .await?;
+    let (before, books_before) = worth_and_153(&world).await?;
+    let order = started(&world, "10").await?;
+    let shown = making::order(&world.owner, &order.id).await?;
+    let done = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+    assert_eq!(shown.operations_cost, d(conversion), "{currency}");
+    assert_eq!(done.row.materials, Some(d("24")), "{currency}");
+    assert_eq!(done.row.places, Some(d(conversion).scale()));
+    assert_eq!(done.row.conversion, Some(d(conversion)), "{currency}");
+    assert_eq!(done.operations_cost, d(conversion), "{currency}");
+    let due = due_for(&world.handle, &format!("mfg_order:{}", order.id)).await?;
+    assert_eq!(due.len(), 1, "{currency}: {due:?}");
+    let posted = xlarge_platform::books::read(&due[0])?.amount;
+    assert_eq!(posted, d(conversion), "{currency}");
+    let made = xlarge_module_stock::actions::cost(&world.handle, "KIT").await?;
+    let side = xlarge_module_stock::actions::cost(&world.handle, "OFFCUT").await?;
+    assert_eq!(made.on_hand_value, d(kit), "{currency}");
+    assert_eq!(side.on_hand_value, d(offcut), "{currency}");
+    assert_eq!(made.on_hand_value + side.on_hand_value, d("24") + posted);
+    let (after, books_after) = worth_and_153(&world).await?;
+    assert_eq!(
+        after + side.on_hand_value - before,
+        books_after - books_before
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn production_currency_places_jpy() -> Result<()> {
+    production_currency_places("JPY", "62", "28", "58").await
+}
+
+#[tokio::test]
+async fn production_currency_places_kwd() -> Result<()> {
+    production_currency_places("KWD", "61.667", "28.552", "57.115").await
+}
+
+#[tokio::test]
+async fn production_currency_places_try() -> Result<()> {
+    production_currency_places("TRY", "61.67", "28.55", "57.12").await
+}
+
+#[tokio::test]
+async fn legacy_currency_places_survive_upgrade_and_unbuild() -> Result<()> {
+    let world = ready().await?;
+    let order = started(&world, "10").await?;
+    let running = making::on_step(&world.owner, on_step(&order, 1, None), "started").await?;
+    let finished = making::on_step(
+        &world.owner,
+        on_step(&running.row, 1, Some("30.125")),
+        "done",
+    )
+    .await?;
+    let done = making::complete(
+        &world.owner,
+        completing(&finished.row, Some("A=B-LATE"), "0"),
+    )
+    .await?;
+    let built = due_for(&world.handle, &format!("mfg_order:{}", done.row.id)).await?;
+    let posted = xlarge_platform::books::read(&built[0])?.amount;
+    assert_eq!(posted, d("60.25"));
+
+    // Recreate the version 11 shape of a completed order, without its scale.
+    world
+        .handle
+        .conn()
+        .query(
+            "REMOVE EVENT mfg_order_done_is_final ON TABLE mfg_order;
+             UPDATE mfg_order SET places = NONE, version += 1;
+             REMOVE FIELD IF EXISTS places ON mfg_order;
+             UPDATE _schema_version:manufacturing SET version = 11, fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    world
+        .db
+        .platform()
+        .await?
+        .conn()
+        .query("UPDATE tenant:acme SET base_currency = 'JPY', version += 1")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    assert!(xlarge_module_manufacturing::migrate(&world.handle).await?);
+    assert!(!xlarge_module_manufacturing::migrate(&world.handle).await?);
+    let kept = making::order(&world.owner, &done.row.id).await?;
+    assert_eq!(kept.row.places, None);
+    assert_eq!(kept.operations_cost, posted);
+    assert_eq!(kept.row.materials, done.row.materials);
+    let apart = making::unbuild(&world.owner, at(&kept.row)).await?;
+    let reversed = due_for(&world.handle, &format!("mfg_unbuild:{}", apart.id)).await?;
+    assert_eq!(reversed.len(), 1);
+    assert_eq!(xlarge_platform::books::read(&reversed[0])?.amount, posted);
     Ok(())
 }
