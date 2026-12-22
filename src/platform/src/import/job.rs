@@ -187,11 +187,8 @@ pub(super) async fn sees(handle: &Handle, id: &str) -> Result<bool> {
     for bind in seen_binds(handle).await? {
         query = query.bind(bind);
     }
-    let found: Vec<String> = query
-        .await
-        .map_err(AppError::from)?
-        .take(0)
-        .map_err(AppError::from)?;
+    let mut response = query.await.map_err(AppError::from)?;
+    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
     Ok(!found.is_empty())
 }
 
@@ -531,11 +528,8 @@ async fn previous_mapping(
     for bind in seen_binds(handle).await? {
         query = query.bind(bind);
     }
-    let found: Vec<BTreeMap<String, String>> = query
-        .await
-        .map_err(AppError::from)?
-        .take(0)
-        .map_err(AppError::from)?;
+    let mut response = query.await.map_err(AppError::from)?;
+    let found: Vec<BTreeMap<String, String>> = response.take(0).map_err(AppError::from)?;
     Ok(found.into_iter().next())
 }
 
@@ -551,11 +545,8 @@ pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
     for bind in seen_binds(handle).await? {
         query = query.bind(bind);
     }
-    let found: Vec<JobRow> = query
-        .await
-        .map_err(AppError::from)?
-        .take(0)
-        .map_err(AppError::from)?;
+    let mut response = query.await.map_err(AppError::from)?;
+    let found: Vec<JobRow> = response.take(0).map_err(AppError::from)?;
     let row = found
         .into_iter()
         .next()
@@ -592,11 +583,8 @@ pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
     for bind in seen_binds(handle).await? {
         query = query.bind(bind);
     }
-    let found: Vec<Stored> = query
-        .await
-        .map_err(AppError::from)?
-        .take(0)
-        .map_err(AppError::from)?;
+    let mut response = query.await.map_err(AppError::from)?;
+    let found: Vec<Stored> = response.take(0).map_err(AppError::from)?;
     found
         .into_iter()
         .next()
