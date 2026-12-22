@@ -153,8 +153,10 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
                 ran.posted += 1;
                 ran.reversed += usize::from(standing.is_some());
             }
+            // Another run wrote it between this one's reading and its write.
             Err(err)
-                if err.code == "db.duplicate"
+                if (err.code == "db.duplicate"
+                    || (standing.is_some() && err.code == "accounting.already_reversed"))
                     && crate::posting::standing(handle, &document.document)
                         .await?
                         .is_some() => {}

@@ -1370,3 +1370,29 @@ async fn a_gain_that_turns_into_a_loss_after_its_month_closed_is_reposted_on_the
     assert_eq!((books.gain, books.loss), (d("0"), d("0.01")));
     Ok(())
 }
+
+// Runs started together over one changed document: every one ends well, and
+// the books hold one reversal and one replacement in each ledger.
+#[tokio::test]
+async fn runs_at_once_change_a_document_once() -> Result<()> {
+    let world = ready().await?;
+    let (invoice, paid) = a_legacy_gain(&world).await?;
+    usd_rate(&world, "2026-09-30", "41.499").await?;
+    let before = written(&world).await?.len();
+    let run = || posting::run(&world.ctx);
+    let (a, b, c, d_) = tokio::join!(run(), run(), run(), run());
+    let (mut posted_now, mut reversed_now) = (0, 0);
+    for ran in [a?, b?, c?, d_?] {
+        assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+        posted_now += ran.posted;
+        reversed_now += ran.reversed;
+    }
+    assert_eq!((posted_now, reversed_now), (1, 1));
+    assert_eq!(written(&world).await?.len(), before + 4);
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        lost("0.01")
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
+    Ok(())
+}

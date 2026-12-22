@@ -359,6 +359,9 @@ async fn correct_entry(
     if found.ledger != LedgerKind::VUK && !adjustment {
         return Err(AppError::not_found("accounting.no_such_entry").on_field("id"));
     }
+    if adjustment && replacement.is_some() {
+        return Err(AppError::internal("accounting.adjustment_not_replaced"));
+    }
     let reason = tidy(why);
     if adjustment && reason.is_none() {
         return Err(AppError::new("field.required").on_field("reason"));
@@ -447,9 +450,6 @@ async fn correct_entry(
     let company: Option<String> = response.take(0).map_err(AppError::from)?;
     let company = company.filter(|id| !id.is_empty());
     if adjustment {
-        if replacement.is_some() {
-            return Err(AppError::internal("accounting.adjustment_not_replaced"));
-        }
         let company =
             company.ok_or_else(|| AppError::internal("accounting.adjustment_without_company"))?;
         write_ledger_adjustment(
