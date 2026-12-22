@@ -151,7 +151,7 @@ async fn write_ledger_adjustment(
                  reverses = IF ($reverses ?? NONE) = NONE THEN NONE
                             ELSE type::record('journal_entry', $reverses) END,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = time::now(), seal = $seal, seal_previous = $seal_previous;"
+                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;"
         ))
         .bind("company", company)
         .bind("seal_amount", seal_amount)
@@ -188,7 +188,7 @@ async fn write_ledger_adjustment(
                 .collect::<Vec<_>>(),
         )
         .bind("by", by.to_string())
-        .run()
+        .run_with_now("created_at")
         .await?;
     Ok(id)
 }

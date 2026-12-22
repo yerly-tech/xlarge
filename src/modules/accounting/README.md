@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 35 |
+| Schema version | 38 |
 
 ## What it holds
 
@@ -46,10 +46,15 @@ the ledger's card on the management overview.
   workspace currency. It changes neither base nor the other ledger; reversing
   it writes the opposite lines once in that same ledger, with another reason.
   The closed-period guard covers every write. A lock exception names one person,
-  month and ledger: a single-ledger adjustment needs its own grant, while a dual
+  month and ledger. New grants expire at midnight at the end of the chosen day
+  in the workspace's time zone. A single-ledger adjustment needs its own grant, while a dual
   base posting into a closed month needs both grants. The migration labels an
   existing grant VUK and preserves every other field, so it cannot be granted
   a second time under a different stored ledger value.
+  Each entry advances `journal_watermark` only if its stamp is newer for that
+  company, ledger and journal. Editor writes use the later of the two instants
+  to check the grant. Record sessions use database time. The upgrade seeds the
+  marks from stored entries without changing them.
   This single boundary covers hand-written, opening and provider-fee entries;
   scheduled journal drafts and deferral slices; invoices, payments, returns,
   notes, exchange differences and rounding; and every books-intake producer,

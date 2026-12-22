@@ -8,6 +8,7 @@ use xlarge_module_accounting::ledger;
 use xlarge_module_accounting::model::{
     Closing, ExceptionGrant, LedgerKind, NewEntry, NewLine, Reopening, Reversing, SealAsk,
 };
+use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
@@ -28,13 +29,17 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("Europe/Istanbul").await
+}
+
+async fn ready_in(timezone: &str) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
         tenant::NewTenant {
             key: "acme".into(),
             name: "Acme".into(),
-            timezone: Some("Europe/Istanbul".into()),
+            timezone: Some(timezone.into()),
             base_currency: None,
             state: None,
         },
@@ -756,6 +761,311 @@ async fn a_posted_entry_is_sealed_to_the_one_before_it() -> Result<()> {
         .map_err(AppError::from)
         .expect_err("a posted entry stays");
     assert_eq!(err.code, "accounting.entry_is_kept");
+    Ok(())
+}
+
+fn late_grant(day: &str, ledger: LedgerKind) -> ExceptionGrant {
+    ExceptionGrant {
+        period: "2026-02".into(),
+        ledger,
+        person: "books@example.com".into(),
+        until: day.into(),
+        reason: "The books were late".into(),
+    }
+}
+
+async fn with_both_grants(zone: &str, day: &str, before: &str) -> Result<World> {
+    let world = ready_in(zone).await?;
+    world
+        .db
+        .set_clock(Clock::fixed(before).expect("before midnight"));
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-02".into(),
+        },
+    )
+    .await?;
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        let granted = ledger::grant_exception(&world.owner, late_grant(day, ledger)).await?;
+        assert_eq!(granted.until_on, day);
+    }
+    Ok(world)
+}
+
+fn late_entry() -> NewEntry {
+    an_entry(
+        "2026-02-15",
+        vec![line("100", Some("5"), None), line("500", None, Some("5"))],
+    )
+}
+
+#[tokio::test]
+async fn a_journal_retry_after_midnight_cannot_use_yesterdays_grants() -> Result<()> {
+    let world = with_both_grants("Europe/Istanbul", "2026-12-10", "2026-12-10T20:59:59Z").await?;
+    let after = Clock::fixed("2026-12-10T21:00:01Z").expect("after midnight");
+    let err = xlarge_platform::db::conflict_once(
+        &world.db,
+        "CREATE type::record('journal_entry'",
+        after.clone(),
+        ledger::add_entry(&world.accountant, late_entry()),
+    )
+    .await
+    .expect_err("the retry must see the expired grants");
+    assert_eq!(world.handle.now(), after.now());
+    assert_eq!(err.code, "accounting.period_closed");
+    let ledgers: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE ledger FROM journal_entry")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert!(ledgers.is_empty(), "unexpected journal rows in {ledgers:?}");
+    Ok(())
+}
+
+async fn check_exception_end(zone: &str, day: &str, before: &str, after: &str) -> Result<()> {
+    let world = with_both_grants(zone, day, before).await?;
+    ledger::add_entry(&world.accountant, late_entry()).await?;
+
+    world
+        .db
+        .set_clock(Clock::fixed(after).expect("exception expired"));
+    let err = ledger::add_entry(&world.accountant, late_entry())
+        .await
+        .expect_err("closed again");
+    assert_eq!(err.code, "accounting.period_closed");
+    let err = ledger::grant_exception(&world.owner, late_grant(day, LedgerKind::VUK))
+        .await
+        .expect_err("the chosen day has ended");
+    assert_eq!(err.code, "accounting.exception_until_passed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_istanbul_midnight() -> Result<()> {
+    check_exception_end(
+        "Europe/Istanbul",
+        "2026-12-10",
+        "2026-12-10T20:30:00Z",
+        "2026-12-10T21:30:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_berlin_midnight_after_the_spring_clock_change() -> Result<()> {
+    // This 23-hour day starts in CET and ends in CEST.
+    check_exception_end(
+        "Europe/Berlin",
+        "2026-03-29",
+        "2026-03-29T21:59:59Z",
+        "2026-03-29T22:00:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_berlin_midnight_after_the_autumn_clock_change() -> Result<()> {
+    // This 25-hour day starts in CEST and ends in CET.
+    check_exception_end(
+        "Europe/Berlin",
+        "2026-10-25",
+        "2026-10-25T22:59:59Z",
+        "2026-10-25T23:00:00Z",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn lock_exception_ends_at_berlin_midnight_before_the_autumn_clock_change() -> Result<()> {
+    // The day before the change still ends in CEST, at 00:00 CEST.
+    check_exception_end(
+        "Europe/Berlin",
+        "2026-10-24",
+        "2026-10-24T21:59:59Z",
+        "2026-10-24T22:00:00Z",
+    )
+    .await
+}
+
+/// Writes one entry into the closed 2026-02 straight to the table, stamped
+/// with `created_at`, the way a writer that copies the instant would.
+async fn write_backdated(conn: &Handle, by: &str, created_at: &str) -> Result<()> {
+    conn.conn()
+        .query(
+            "LET $cash = (SELECT VALUE id FROM account WHERE code = '100')[0];
+             LET $equity = (SELECT VALUE id FROM account WHERE code = '500')[0];
+             CREATE journal_entry SET number = 'BACKDATED-' + $created_at, day = '2026-02-15',
+                 period = '2026-02', description = 'Copied entry', source = 'manual',
+                 journal = 'general', company = type::record('company', 'the'),
+                 lines = [
+                     { account: $cash, debit: 5dec, credit: 0dec },
+                     { account: $equity, debit: 0dec, credit: 5dec }
+                 ],
+                 created_by = $by, created_at = <datetime> $created_at;",
+        )
+        .bind(("by", by.to_owned()))
+        .bind(("created_at", created_at.to_owned()))
+        .await
+        .and_then(|response| response.check())
+        .map(|_| ())
+        .map_err(AppError::from)
+}
+
+#[tokio::test]
+async fn a_clock_step_back_during_a_live_grant_still_posts() -> Result<()> {
+    let world = with_both_grants("Europe/Istanbul", "2026-12-10", "2026-12-10T10:00:05Z").await?;
+    ledger::add_entry(&world.accountant, late_entry()).await?;
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-10T10:00:04Z").expect("one second earlier"));
+    ledger::add_entry(&world.accountant, late_entry()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_writers_can_commit_in_reverse_stamp_order_during_a_grant() -> Result<()> {
+    let world = with_both_grants("Europe/Istanbul", "2026-12-10", "2026-12-10T10:00:04Z").await?;
+    let first = world.handle.own_session().await?;
+    let second = world.handle.own_session().await?;
+    let by = &world.accountant.principal().user;
+    // Hold the first writer after stamping, without relying on a sleep.
+    let earlier = first.now().to_rfc3339();
+    let pending = write_backdated(&first, by, &earlier);
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-10T10:00:05Z").expect("a second later"));
+    write_backdated(&second, by, &second.now().to_rfc3339()).await?;
+    pending.await?;
+    let rows: Vec<String> = first
+        .conn()
+        .query("SELECT VALUE <string> created_at FROM journal_entry ORDER BY created_at")
+        .await?
+        .take(0)?;
+    assert_eq!(rows, ["2026-12-10T10:00:04Z", "2026-12-10T10:00:05Z"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_newest_journal_instant_is_a_point_read() -> Result<()> {
+    let world = ready().await?;
+    // Explain the actual lookup in the event, including its bound key.
+    let lookup = xlarge_module_accounting::SCHEMA
+        .split_once("LET $newest = (")
+        .expect("journal lookup")
+        .1
+        .split_once(")[0];")
+        .expect("one instant")
+        .0;
+    let plan: Vec<serde_json::Value> = world
+        .handle
+        .conn()
+        .query(format!("{lookup} EXPLAIN"))
+        .bind(("scope", vec!["the", "VUK", "general"]))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let plan = serde_json::json!(plan).to_string();
+    assert!(
+        !plan.contains("TableScan")
+            && plan.contains("type::record('journal_watermark', ['the', 'VUK', 'general'])"),
+        "{plan}"
+    );
+    Ok(())
+}
+
+/// A month closed, a grant for one person that ended at Istanbul midnight
+/// (2026-12-10T21:00Z), and the clock moved past it. Returns who the
+/// accountant's entries are written by.
+async fn an_expired_grant(world: &World) -> Result<String> {
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-10T10:00:00Z").expect("a morning"));
+    ledger::close(
+        &world.owner,
+        Closing {
+            id: "2026-02".into(),
+        },
+    )
+    .await?;
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        ledger::grant_exception(
+            &world.owner,
+            ExceptionGrant {
+                period: "2026-02".into(),
+                ledger,
+                person: "books@example.com".into(),
+                until: "2026-12-10".into(),
+                reason: "The books were late".into(),
+            },
+        )
+        .await?;
+    }
+    let posted = ledger::add_entry(
+        &world.accountant,
+        an_entry(
+            "2026-02-15",
+            vec![line("100", Some("5"), None), line("500", None, Some("5"))],
+        ),
+    )
+    .await?;
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-11T09:00:00Z").expect("the next morning"));
+    // The general journal moves on in an open month after the grant ran out.
+    ledger::add_entry(
+        &world.accountant,
+        an_entry(
+            "2026-12-11",
+            vec![line("100", Some("7"), None), line("500", None, Some("7"))],
+        ),
+    )
+    .await?;
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE created_by FROM type::record('journal_entry', $id)")
+        .bind(("id", posted.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let by: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(by.into_iter().next().expect("the entry's writer"))
+}
+
+/// A later entry in an open month already carried this journal past expiry.
+#[tokio::test]
+async fn a_closed_month_refuses_a_backdated_editor_write() -> Result<()> {
+    let world = ready().await?;
+    let by = an_expired_grant(&world).await?;
+    let err = write_backdated(&world.handle, &by, "2026-12-10T12:00:00Z")
+        .await
+        .expect_err("backdated before the journal's newest entry");
+    assert_eq!(err.code, "accounting.period_closed");
+    Ok(())
+}
+
+/// A company record session that writes its own backdated `created_at` is
+/// judged at the database's own time, and refused.
+#[tokio::test]
+async fn a_closed_month_refuses_a_backdated_record_session_write() -> Result<()> {
+    let world = ready().await?;
+    let by = an_expired_grant(&world).await?;
+    let session = world.accountant.handle().company_read();
+    let mut response = session
+        .conn()
+        .query("RETURN $auth != NONE")
+        .await
+        .map_err(AppError::from)?;
+    let signed_in: Option<bool> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(signed_in, Some(true), "the write runs on a record session");
+    let err = write_backdated(&session, &by, "2026-12-10T12:00:00Z")
+        .await
+        .expect_err("a record session cannot backdate");
+    assert_eq!(err.code, "accounting.period_closed");
     Ok(())
 }
 

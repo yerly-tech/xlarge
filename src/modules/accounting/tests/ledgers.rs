@@ -196,7 +196,7 @@ async fn migration_backfills_repeats_and_repairs_without_changing_vuk() -> Resul
                      { account: type::record('account', $income), debit: 0dec, credit: 10.01dec,
                        analytic: [{ account: 'project', kurus: 1001 }] }
                  ],
-                 created_by = 'owner@example.com', seal = $first_seal, seal_previous = '';
+                 created_at = d'2026-09-30T10:00:00Z', created_by = 'owner@example.com', seal = $first_seal, seal_previous = '';
              CREATE journal_entry:legacy_reversal SET
                  number = 'SAT-2026-000002', day = '2026-09-30', period = '2026-09',
                  description = 'legacy invoice ↩', source = 'reversal', journal = 'sales',
@@ -207,7 +207,7 @@ async fn migration_backfills_repeats_and_repairs_without_changing_vuk() -> Resul
                      { account: type::record('account', $income), debit: 10.01dec, credit: 0dec,
                        analytic: [{ account: 'project', kurus: 1001 }] }
                  ],
-                 created_by = 'owner@example.com', seal = $reversal_seal,
+                 created_at = d'2026-09-30T11:00:00Z', created_by = 'owner@example.com', seal = $reversal_seal,
                  seal_previous = $first_seal;
              CREATE journal_entry:subsidiary SET
                  number = 'YEV-2026-000001', day = '2026-09-30', period = '2026-09',
@@ -220,6 +220,7 @@ async fn migration_backfills_repeats_and_repairs_without_changing_vuk() -> Resul
                  created_by = 'owner@example.com';
              CREATE type::record('fiscal_period', '2026-09') SET state = 'closed',
                  closed_by = 'owner@example.com', closed_at = time::now();
+             DELETE journal_watermark;
              DELETE _index_fingerprint;
              UPDATE type::record('_schema_version', 'accounting')
                  SET version = 0, fingerprint = NONE;",
@@ -241,6 +242,22 @@ async fn migration_backfills_repeats_and_repairs_without_changing_vuk() -> Resul
 
     let once = stored(&world.handle).await?;
     assert_eq!(once.len(), 6);
+    // The upgrade seeds the old VUK journal and copies its original instants
+    // to the mirrors. Neither ledger should be stamped at migration time.
+    let marks: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE <string> newest FROM journal_watermark
+             WHERE id IN [journal_watermark:['the', 'VUK', 'sales'],
+                          journal_watermark:['the', 'TFRS_IFRS', 'sales']]",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(
+        marks,
+        vec![entry(&once, "legacy_reversal", "VUK").created_at.clone(); 2]
+    );
     let listed = ledger::entries(&world.handle, Page::default()).await?;
     assert_eq!(listed.rows.len(), 3);
     assert!(listed.rows.iter().all(|row| row.ledger == LedgerKind::VUK));
@@ -310,6 +327,16 @@ async fn migration_backfills_repeats_and_repairs_without_changing_vuk() -> Resul
         &adjustment
     );
     let restored = mirror_of(&repaired, entry(&repaired, "subsidiary", "VUK"));
+    // Repairing the older mirror cannot move a newer mark backwards.
+    let mark: Vec<String> = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE <string> newest FROM journal_watermark:['the', 'TFRS_IFRS', 'general']",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(mark, vec![adjustment.created_at]);
     assert_ne!(restored.id, removed_id);
     assert_mirror(entry(&repaired, "subsidiary", "VUK"), restored);
     assert_eq!(
