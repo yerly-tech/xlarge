@@ -187,32 +187,32 @@ async fn run_removals(handle: &Handle, removals: &[String]) -> Result<()> {
 /// Every event, function and parameter in the workspace, whatever it is
 /// called, and the version table — the first step of a restore, before
 /// anything writes.
-async fn strip_the_code_a_takeout_carried(handle: &Handle) -> Result<Vec<String>> {
+async fn strip_the_code_a_takeout_carried(handle: &Handle) -> Result<Vec<(String, Option<u32>)>> {
     let info = described(handle, "INFO FOR DB".into()).await?;
-    // Which modules the takeout carried, read before the table that says so
-    // goes: a restore brings each of them forward rather than taking it for
-    // new (`schema::carried_before`). Only the names are kept, and each is
-    // checked like any other name that came out of the takeout.
+    // Keep module names even when the version is missing or malformed.
+    // Only one-time migrations consult the number, bounded by their own build.
     let mut carried = Vec::new();
     if keys_of(&info["tables"])
         .iter()
         .any(|table| table == schema::VERSION_TABLE)
     {
-        let modules: Vec<String> = handle
+        let rows: Vec<serde_json::Value> = handle
             .conn()
             .query(format!(
-                "SELECT VALUE module FROM {}",
+                "SELECT module, IF type::is_int(version) THEN version ELSE NONE END AS version FROM {}",
                 schema::VERSION_TABLE
             ))
             .await
             .map_err(AppError::from)?
             .take(0)
             .map_err(AppError::from)?;
-        for module in modules {
-            if !plain(&module) {
-                return Err(not_ours());
-            }
-            carried.push(module);
+        for row in rows {
+            let module = row["module"]
+                .as_str()
+                .filter(|name| plain(name))
+                .ok_or_else(not_ours)?;
+            let version = row["version"].as_u64().and_then(|v| u32::try_from(v).ok());
+            carried.push((module.to_owned(), version));
         }
     }
     let mut removals = vec![format!("REMOVE TABLE IF EXISTS {};", schema::VERSION_TABLE)];
@@ -545,7 +545,7 @@ where
         // makes, and a `VALUE` clause on its `version` could have frozen this
         // workspace's schema for good.
         let carried = strip_the_code_a_takeout_carried(&handle).await?;
-        schema::carried_before(&handle, &carried).await?;
+        schema::carried_versions(&handle, carried).await?;
         apply_and_reconcile(product, &handle, Moment::Restore).await?;
         // The rows came back unchecked; an account this build refuses keeps
         // the workspace suspended.

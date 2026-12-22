@@ -206,14 +206,6 @@ async fn with_list_member() -> (Fixture, String, String, String) {
     (fixture, owner, manager, id)
 }
 
-async fn server(fixture: &Fixture) -> xlarge_platform::db::Handle {
-    fixture
-        .db
-        .tenant_as_server(&fixture.tenant)
-        .await
-        .expect("server")
-}
-
 async fn applied_version(fixture: &Fixture, module: &str, version: u32) {
     server(fixture)
         .await
@@ -251,7 +243,7 @@ async fn approval_rolls_back_after(missing: Missing) {
     .expect("query")
     .check()
     .expect("removed");
-    let (_, code) = refused(
+    let (status, code) = refused(
         &fixture,
         &manager,
         "approvals.decide",
@@ -259,6 +251,7 @@ async fn approval_rolls_back_after(missing: Missing) {
     )
     .await;
     assert_eq!(code, "erasure.missing_table");
+    assert_eq!(status, 500);
     assert_eq!(waiting_step(&fixture, &manager).await, step);
     assert_eq!(everything(&fixture, "erasure_log").await, "[]");
     assert_eq!(everything(&fixture, "erasure_counter").await, "[]");

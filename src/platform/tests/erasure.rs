@@ -134,8 +134,8 @@ async fn a_person_another_module_keeps_is_not_asked_for() -> Result<()> {
     )?;
     let visits = ModuleManifest::parse(
         "key = \"visits\"\nname = \"Visits\"\ngroup = \"master_data\"\n\
-         edition = \"community\"\nschema_version = 1\n[extends]\n\
-         [[keeps]]\ntable = \"visit\"\nlink = \"person\"\nday = \"day\"\n",
+         edition = \"community\"\nschema_version = 2\n[extends]\n\
+         [[keeps]]\nsince_schema = 2\ntable = \"visit\"\nlink = \"person\"\nday = \"day\"\n",
     )?;
     let catalog = Catalog::read(&[
         Source {
@@ -195,6 +195,18 @@ async fn a_person_another_module_keeps_is_not_asked_for() -> Result<()> {
 
     let again = erasure::due(&ctx, &catalog).await?;
     assert_eq!(again.request, None, "asked once is enough");
+
+    // An older workspace never had visits. Once version two was applied,
+    // losing the same table must stop the run.
+    handle.conn().query("REMOVE TABLE visit").await?.check()?;
+    xlarge_platform::schema::apply(&handle, "visits", 1, "DEFINE TABLE reception;").await?;
+    assert_eq!(erasure::due(&ctx, &catalog).await?.records, 1);
+    xlarge_platform::schema::apply(&handle, "visits", 2, "DEFINE TABLE OVERWRITE reception;")
+        .await?;
+    let error = erasure::due(&ctx, &catalog)
+        .await
+        .expect_err("missing visits");
+    assert_eq!(error.code, "erasure.missing_table");
     Ok(())
 }
 
@@ -350,19 +362,23 @@ fn a_declaration_the_schema_does_not_bear_out_is_refused() {
 }
 
 #[test]
-fn a_personal_table_must_have_been_introduced_by_the_current_schema() {
+fn personal_and_keeps_tables_must_have_been_introduced_by_the_current_schema() {
     for version in [0, 2] {
-        let people = declaring(
-            "people",
-            &format!(
-                "[[personal]]\ntable = \"person\"\nfields = [\"name\"]\nsince_schema = {version}\n"
-            ),
-        );
-        let wrong = Catalog::read(&[Source {
-            manifest: &people,
-            schema: vec![PEOPLE],
-        }])
-        .expect_err("outside the module's schema history");
-        assert!(wrong[0].contains("since_schema"), "{wrong:?}");
+        for declaration in [
+            "[[personal]]\ntable = \"person\"\nfields = [\"name\"]",
+            "[[personal]]\ntable = \"person\"\nfields = [\"name\"]\nkept_from = \"left_at\"\n\
+             [[keeps]]\ntable = \"visit\"\nlink = \"person\"\nday = \"day\"",
+        ] {
+            let people = declaring(
+                "people",
+                &format!("{declaration}\nsince_schema = {version}\n"),
+            );
+            let wrong = Catalog::read(&[Source {
+                manifest: &people,
+                schema: vec![PEOPLE],
+            }])
+            .expect_err("outside the module's schema history");
+            assert!(wrong[0].contains("since_schema"), "{wrong:?}");
+        }
     }
 }
