@@ -55,6 +55,9 @@ DEFINE FIELD OVERWRITE parts.*.qty ON subcontract_order TYPE decimal ASSERT $val
 -- What receiving wrote: the components' cost, the goods' worth and batch.
 DEFINE FIELD OVERWRITE materials ON subcontract_order TYPE option<decimal>;
 DEFINE FIELD OVERWRITE worth ON subcontract_order TYPE option<decimal>;
+-- Version 4 keeps the fee posted at receipt. Earlier receipts have no such field.
+DEFINE FIELD OVERWRITE posted_fee ON subcontract_order TYPE option<decimal>
+    ASSERT $value = NONE OR $value >= 0dec;
 DEFINE FIELD OVERWRITE lot ON subcontract_order TYPE option<string>;
 DEFINE FIELD OVERWRITE sent_on ON subcontract_order TYPE option<string>;
 DEFINE FIELD OVERWRITE received_on ON subcontract_order TYPE option<string>;
