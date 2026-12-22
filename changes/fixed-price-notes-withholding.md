@@ -1,0 +1,1 @@
+- Price credit and debit notes now carry withheld VAT through customer balances, journal entries and UBL-TR files.
