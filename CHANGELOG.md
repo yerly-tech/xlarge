@@ -295,6 +295,7 @@ it is published.
   included: the sale line, receipt and loyalty discounts are carried onto the
   draft, so the invoice, receipt, Z report, payment and ledger agree.
 - A refund of a settled invoice payment reopens the invoice and reverses the posting: the payment is lowered by a part or voided in full in the same guarded write, and the posting intake `to_post` reverses what it posted.
+- After a restart, the backup service retries the workspace list for up to ten minutes so a slow database start need not cost a day of backups.
 - A server installed by the guide keeps its root database password and backups
   from other local users, and Harbor creates the first workspace and owner for
   the admin password it prints. Backup folders are mode 0700 and takeouts and
@@ -752,6 +753,6 @@ first told the customer the wrong thing (invariant 859).
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
-- After a restart, the backup service retries the workspace list for up to ten minutes so a slow database start need not cost a day of backups.
+- `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
