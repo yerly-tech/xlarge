@@ -33,7 +33,9 @@
 //! door rather than taken and then not removed. The same file for the same
 //! action loads once per workspace for shared records and once per company
 //! for company records. Starts check overlapping claims in the transaction
-//! that creates the job, even when two people start together. A job given up
+//! that creates the job, even when two people start together. A job keeps the
+//! companies its start loads into, and is seen and handled only by somebody
+//! who may read every one of them: to anybody else it is not there. A job given up
 //! before it made anything, and with no row nobody can account for, releases
 //! its file to be loaded again.
 //!

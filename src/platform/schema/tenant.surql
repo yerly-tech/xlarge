@@ -1313,6 +1313,11 @@ DEFINE FIELD OVERWRITE created_at ON import_job TYPE datetime DEFAULT time::now(
 -- records. Older claims without a company still hold the file everywhere.
 -- A job that made nothing releases its claim (the index skips NONE, ADR 0014).
 DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
+-- Version 109: the companies the start resolved, the ones whose people see
+-- and handle the job: a person sees it when they may read every one. Empty for
+-- shared records, which belong to no company. NONE on a job from before, which
+-- is read by its claim (src/platform/src/import/job.rs, `SEEN`).
+DEFINE FIELD OVERWRITE companies ON import_job TYPE option<array<string>> READONLY;
 -- The file's headers that fed no field, kept with the job and shown where it
 -- is listed, so a column that was not read is not a value silently lost.
 DEFINE FIELD OVERWRITE ignored ON import_job TYPE option<array<string>> READONLY;

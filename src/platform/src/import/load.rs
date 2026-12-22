@@ -10,8 +10,8 @@ use crate::page::{Cursor, Listing, SortKey, Source};
 use crate::report::defused;
 
 use super::job::{
-    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, PROBLEM_FIELDS, Problem, Stored, counted,
-    job, stored,
+    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, PROBLEM_FIELDS, Problem, SEEN, Stored,
+    counted, job, seen_binds, stored,
 };
 use super::reading::{parse, parse_with};
 use super::value::row_input;
@@ -341,6 +341,19 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
     let bytes = writer
         .into_inner()
         .map_err(|_| AppError::internal("imports.rejected_not_written"))?;
+    // Kept where the file it is cut from was kept, so the same people see
+    // it: not the company the person who finished the job is working in.
+    let source_company: Vec<String> = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(company) FROM type::record('attachment', $file)
+             WHERE company != NONE",
+        )
+        .bind(("file", file.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
     let stem = attachment
         .name
         .rsplit_once('.')
@@ -363,10 +376,15 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
         .guarded(
             "UPDATE type::record('import_job', $id) SET
                  rejected = type::record('attachment', $rejected)
-             WHERE rejected = NONE;",
+             WHERE rejected = NONE;
+             IF $company != NONE {
+                 UPDATE type::record('attachment', $rejected)
+                 SET company = type::record('company', $company);
+             };",
         )
         .bind("id", id)
         .bind("rejected", rejected.id.as_str())
+        .bind("company", source_company.into_iter().next())
         .run()
         .await?;
     Ok(())
@@ -428,13 +446,22 @@ pub async fn list(handle: &Handle, asking: &Asking) -> Result<serde_json::Value>
     let page = asking.page();
     // By the file's name or by what it loaded, `partners`: the history is
     // searched like every other list (spec 010).
+    // A job this request may not see is left out of the page, of the pages
+    // after it, and of the search.
     let filter: &[&str] = if page.searched().is_some() {
-        &["fn::fold_key(file_name) CONTAINS fn::fold_key($query) \
-           OR fn::fold_key(action) CONTAINS fn::fold_key($query)"]
+        &[
+            "fn::fold_key(file_name) CONTAINS fn::fold_key($query) \
+             OR fn::fold_key(action) CONTAINS fn::fold_key($query)",
+            SEEN,
+        ]
     } else {
-        &[]
+        &[SEEN]
     };
-    let page: Listing<JobRow> = crate::page::read(
+    let mut binds = page.query_binds();
+    binds.extend(seen_binds(handle).await?);
+    // On the editor connection: the row names who started it, and a company
+    // session does not read people.
+    let page: Listing<JobRow> = crate::page::read_editor(
         handle,
         Source {
             table: "import_job",
@@ -445,7 +472,7 @@ pub async fn list(handle: &Handle, asking: &Asking) -> Result<serde_json::Value>
             filter,
         },
         &page,
-        page.query_binds(),
+        binds,
         |job: &JobRow| Cursor::by_id(job.id.clone()),
     )
     .await?;
