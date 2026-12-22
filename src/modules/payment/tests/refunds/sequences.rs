@@ -26,18 +26,11 @@ async fn sequence(
 ) -> Result<()> {
     let db = Db::in_memory()
         .await?
-        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").unwrap());
+        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
     let units = |n| Decimal::new(n, places);
     let w = crate::fx::in_currency(&db, &units(4).to_string(), rate, code).await?;
     let today = w.owner.today().to_string();
-    xlarge_module_currency::actions::set_rate(
-        &w.handle,
-        serde_json::from_value(json!({"currency":code,"day":today,"rate":paid_at})).unwrap(),
-        "TRY",
-        &today,
-        w.owner.actor(),
-    )
-    .await?;
+    crate::fx::rate_today(&w, code, paid_at).await?;
     let mut journal = Journal::default();
     let mut tx = String::new();
     let mut back = String::new();
