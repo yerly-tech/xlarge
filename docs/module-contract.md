@@ -969,6 +969,34 @@ own calls `reached` there. `gate_walks::every_write_an_agent_calls_is_a_proposal
 calls every write of the build as an agent and finds nothing posted, paid,
 spent, sent or published.
 
+**Actions a person may ask for in words** (ADR 0051). Add one optional
+`[[spoken]]` table per action in `module.toml`. For example,
+
+```toml
+# turkish-on-purpose: the example needs a phrase in each supported language.
+[[spoken]]
+action = "partners.get"
+screen = "partners.partner"
+phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunde {id} öffnen"] }
+fields = { id = "record:partners.list" }
+```
+
+Use an existing screen and the module's own action. Gated actions, actions
+requiring confirmation or renewed sign-in, and writes without `script_safe`
+stop the build. The list grants no rights.
+
+Give each language in `i18n::LANGUAGES` at least one phrase and use no
+other language. Each phrase needs words outside its placeholders. Each
+`{name}` must occur at most once per phrase and refer to a declared input
+field. Use every field at least once in each language. Two actions cannot
+share a phrase in one language, ignoring case and placeholder names.
+
+Use `fields = {}` for no inputs. A field takes `"text"`, `"number"`,
+`"date"`, a choice such as `{ enum = ["low", "high"] }`, or `"record:module.list"`.
+The last names a read that lists records, owned by this module or one in
+`depends_on`. The registry checks declarations at startup and lists them
+through `Registry::spoken()`.
+
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of
 personal data:
