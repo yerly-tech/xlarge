@@ -152,3 +152,27 @@ fn two_actions_cannot_share_a_phrase_in_one_language() {
     .into();
     refused(&build, other, "ambiguous");
 }
+
+#[test]
+fn every_spoken_action_in_the_build_is_allowed() {
+    let build = crate::modules::registry().unwrap();
+    for entry in build.spoken() {
+        let def = build.get(&entry.action).unwrap();
+        assert!(!build.is_gated(def), "{}", def.name);
+        assert!(!xlarge_platform::identity::needs_step_up(def.name));
+        assert!(def.kind == ActionKind::Read || def.script_safe);
+        assert!(build.screen(&entry.screen).is_some());
+    }
+    for (action, screen) in [
+        ("partners.get", "partners.partner"),
+        ("partners.create", "partners.form"),
+        ("crm.leads", "crm.leads"),
+    ] {
+        assert!(
+            build
+                .spoken()
+                .any(|s| s.action == action && s.screen == screen),
+            "{action}"
+        );
+    }
+}
