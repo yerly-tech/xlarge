@@ -60,7 +60,7 @@ fn product_sources() -> Vec<PathBuf> {
 /// Each is here with the reason, and the list is short on purpose. A new entry
 /// is somebody saying out loud that this particular number is never added to
 /// another one and never shown as an amount.
-const NOT_A_QUANTITY: [(&str, &str); 5] = [
+const NOT_A_QUANTITY: [(&str, &str); 8] = [
     (
         "as_a_sheet_number",
         "the one place a float is the file format's own idea and not ours: \
@@ -70,6 +70,18 @@ const NOT_A_QUANTITY: [(&str, &str); 5] = [
          back — it is written into the cell. Before this, every quantity in an \
          exported spreadsheet was a text cell and `SUM` over the column \
          answered 0 (phase-2 audit)",
+    ),
+    (
+        "fraction.as_f64()",
+        "report.rs writes a JSON fraction to a sheet. It is a float already, so nothing rounds",
+    ),
+    (
+        ".filter_map(Value::as_f64)",
+        "similar.rs reads embedding coordinates for a similarity score",
+    ),
+    (
+        "number.as_f64().map(toml::Value::Float)",
+        "pages.rs converts screen properties to TOML after trying an integer. Amounts cross as strings",
     ),
     (
         "seconds_f64",
@@ -112,7 +124,7 @@ fn nothing_in_the_product_holds_a_quantity_as_a_float() {
                 continue;
             }
             for shape in [
-                ": f64", ": f32", "as f64", "as f32", "<f64>", "<f32>", "f64::", "f32::",
+                ": f64", ": f32", "as f64", "as f32", "as_f64", "<f64>", "<f32>", "f64::", "f32::",
             ] {
                 if line.contains(shape) {
                     floats.push(format!(

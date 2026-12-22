@@ -334,7 +334,8 @@ pub async fn dispatch(ctx: &Ctx, egress: &Egress) -> Result<Dispatched> {
     let now = ctx.now();
     let mut done = Dispatched::default();
 
-    // Queued: each endpoint's events since it was made, once.
+    // Only restore-generated erasures are internal. A takeout can also
+    // carry ordinary events and pending deliveries that are still owed.
     #[derive(Deserialize, SurrealValue)]
     struct Live {
         id: String,
@@ -354,6 +355,7 @@ pub async fn dispatch(ctx: &Ctx, egress: &Egress) -> Result<Dispatched> {
                  LET $sent = (SELECT VALUE event FROM webhook_delivery WHERE endpoint = $endpoint);
                  LET $new = (SELECT record::id(id) AS id, name, payload, at FROM _outbox
                              WHERE name IN $events AND at >= <datetime> $since
+                               AND (name != $erasure OR (payload.restored ?? false) != true)
                                AND record::id(id) NOTINSIDE $sent
                              ORDER BY at LIMIT 500);
                  FOR $event IN $new {
@@ -364,6 +366,7 @@ pub async fn dispatch(ctx: &Ctx, egress: &Egress) -> Result<Dispatched> {
                  RETURN array::len($new);",
             )
             .bind("id", endpoint.id.clone())
+            .bind("erasure", crate::erasure::DONE)
             .bind("events", endpoint.events.clone())
             .bind("since", endpoint.created_at)
             .bind("now", now)

@@ -1409,6 +1409,7 @@
 "erasure.field.number" = "No"
 "erasure.field.at" = "Erased"
 "erasure.field.fields" = "Fields erased"
+"erasure.field.custom_fields" = "Custom fields"
 "erasure.field.name" = "Name"
 "erasure.field.email" = "E-mail"
 "erasure.field.phone" = "Telephone"

@@ -10,7 +10,7 @@ changed once it has been issued.
 | Edition | community |
 | Group | master data |
 | Depends on | `uom` |
-| Schema version | 10 |
+| Schema version | 11 |
 
 ## What it holds
 
@@ -40,11 +40,11 @@ cannot be added to another.
 A **combo** (spec 178) is a product chosen from groups: one drink of these,
 one side of those. Each group says how many of its products a sale must
 pick. The sale writes those products as its own lines and spreads the
-combo's price over them in whole kuruş, the remainder on the last line.
+combo's price over them in whole minor units, the remainder on the last line.
 
 A product may vary by **attributes** — size, colour, material — and each
 combination of their values is a **variant** of its own (spec 187): its own
-code, barcode, price extra in whole kuruş and cost. The combination is written
+code, barcode, price extra in hundredths and cost. The combination is written
 the first time it is used, not as the whole grid, and a product has a
 **variant limit**, 200 unless it says otherwise. Every product also has one
 **default variant** with no values, which is the product itself: it carries the

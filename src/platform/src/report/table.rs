@@ -272,8 +272,13 @@ impl Table {
     /// numbers was unreachable for exactly the columns it was written for.
     pub fn sheet_cell(&self, row: &serde_json::Value, column: &Column) -> Cell {
         match row.get(&column.field) {
+            // A JSON fraction is a float already, so only a whole number can round.
+            Some(serde_json::Value::Number(fraction)) if fraction.is_f64() => {
+                Cell::Number(fraction.as_f64().unwrap_or_default())
+            }
             Some(serde_json::Value::Number(number)) => {
-                Cell::Number(number.as_f64().unwrap_or_default())
+                let text = number.to_string();
+                as_a_sheet_number(&text).map_or(Cell::Text(text), Cell::Number)
             }
             Some(serde_json::Value::Bool(yes)) => Cell::Flag(*yes),
             _ => {
