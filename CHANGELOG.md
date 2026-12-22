@@ -373,6 +373,7 @@ it is published.
 - A manager of one company sees and changes only the automation rules of people whose companies are all theirs. `automation.rules`, `automation.set` and `automation.remove` looked at no author, so a manager of company A listed every rule, turned off or removed company B's or the owner's, and could turn an owner's rule on again to run with the owner's authority. A rule is now seen and changed by its author, by someone who acts for every company its author is in, and an owner's rule only by an owner; another rule answers `automation.no_such_rule`.
 - An upgrade from before files, approval requests and portal links had a company, and a takeout restore of one, gives each old row its own company again. The default fill wrote `company:the` on them first, so `files::assign_companies`, `approval::assign_companies` and the portal's pass found nothing: another company's pending approvals and files landed in the first, and old portal sessions stayed open. The fill now leaves a field the module's code assigns (`schema::apply_leaving`).
 - A record's history and its talk stay in its company for live chats, calibrations, stock places, counts and transfers. The company wall named `livechat` by a table that does not exist and knew none of the others, so a manager of one company read their history, wrote on them and told people about another company's. A record reached through another is now followed up any number of steps (a count to its place to its warehouse), and `company_reads_walks` walks every kind a write is about: one the wall does not place fails the build unless it is listed as shared on purpose.
+- The customer portal now downloads the latest issued report PDF and shows a message while the sample awaits its first report.
 - An upgraded or restored workspace keeps the 10^15 bound on its decimal
   fields. Giving old rows a new field's default sent some fields
   again as the file wrote them, without the bound, and the file was then
@@ -752,6 +753,6 @@ first told the customer the wrong thing (invariant 859).
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
-- The customer portal now downloads the latest issued report PDF and shows a message while the sample awaits its first report.
+- `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
