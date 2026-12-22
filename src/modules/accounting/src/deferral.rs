@@ -108,28 +108,24 @@ fn month_at(start: &str, index: i64) -> Result<String> {
     Ok(format!("{year:04}-{month:02}"))
 }
 
-/// Equal shares are rounded down to whole minor units, and the last month takes the rest.
-fn shares(amount: Decimal, months: i64) -> Result<Vec<Decimal>> {
-    let count = Decimal::from(months);
-    let share = (amount / count).round_dp_with_strategy(2, ToZero);
-    if share <= Decimal::ZERO {
-        return Err(AppError::new("accounting.deferral_too_small").on_field("amount"));
+/// The last month takes the remainder, so a single month needs no rounding.
+fn monthly_share(amount: Decimal, months: i64, places: u32) -> Decimal {
+    if months == 1 {
+        return amount;
     }
-    let mut parts = Vec::with_capacity(usize::try_from(months).unwrap_or(0));
-    let mut left = amount;
-    for index in 0..months {
-        let part = if index + 1 == months {
-            left
-        } else {
-            share.min(left)
-        };
-        if part <= Decimal::ZERO {
-            return Err(AppError::new("accounting.deferral_too_small").on_field("amount"));
-        }
-        left -= part;
-        parts.push(part);
+    (amount / Decimal::from(months)).round_dp_with_strategy(places, ToZero)
+}
+
+/// Older builds split at two places. A prior base such as KWD may need even
+/// smaller units before a saved schedule can post a positive share.
+fn stored_share(schedule: &Schedule, places: u32) -> Decimal {
+    let mut share = monthly_share(schedule.amount, schedule.months, places);
+    let mut precision = places.max(2);
+    while share.is_zero() && precision <= Decimal::MAX_SCALE {
+        share = monthly_share(schedule.amount, schedule.months, precision);
+        precision += 1;
     }
-    Ok(parts)
+    share
 }
 
 async fn account_of(handle: &Handle, code: &str) -> Result<Account> {
@@ -216,13 +212,16 @@ pub async fn add(ctx: &Ctx, input: NewDeferral) -> Result<Deferral> {
     if account.kind != expected {
         return Err(AppError::new("accounting.deferral_account").on_field("account"));
     }
-    if input.amount <= Decimal::ZERO || input.amount.scale() > 2 {
+    let places = crate::intake::places(ctx).await?;
+    if input.amount <= Decimal::ZERO || input.amount.normalize().scale() > places {
         return Err(AppError::new("accounting.deferral_amount").on_field("amount"));
     }
     if !(1..=MONTHS_AT_MOST).contains(&input.months) {
         return Err(AppError::new("accounting.bad_months").on_field("months"));
     }
-    shares(input.amount, input.months)?;
+    if monthly_share(input.amount, input.months, places).is_zero() {
+        return Err(AppError::new("accounting.deferral_too_small").on_field("amount"));
+    }
     let start = a_month(&input.start, "start")?;
     let description = ledger::tidy(Some(input.description))
         .ok_or_else(|| AppError::new("field.required").on_field("description"))?;
@@ -278,20 +277,23 @@ async fn entry_for_posting(handle: &Handle, posting: &str) -> Result<Option<Stri
     Ok(found.into_iter().next())
 }
 
-async fn already(handle: &Handle, deferral: &str, period: &str) -> Result<bool> {
+#[derive(Deserialize, SurrealValue)]
+struct Slice {
+    period: String,
+    amount: Decimal,
+}
+
+async fn posted_slices(handle: &Handle, deferral: &str) -> Result<Vec<Slice>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT VALUE record::id(id) FROM deferral_slice
-             WHERE deferral = type::record('deferral', $deferral) AND period = $period
-             LIMIT 1",
+            "SELECT period, amount FROM deferral_slice
+             WHERE deferral = type::record('deferral', $deferral) ORDER BY period",
         )
         .bind(("deferral", deferral.to_string()))
-        .bind(("period", period.to_string()))
         .await
         .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
-    Ok(!found.is_empty())
+    response.take(0).map_err(AppError::from)
 }
 
 /// Post every slice whose month is the asked day or earlier, and not posted yet.
@@ -300,14 +302,29 @@ pub async fn recognize(ctx: &Ctx, input: RecognizeAsk) -> Result<Recognized> {
     let through = day[..7].to_string();
     let handle = ctx.handle();
     let schedules = schedules(handle).await?;
+    let places = crate::intake::places(ctx).await?;
     let mut posted = 0_i64;
     for schedule in schedules {
-        let parts = shares(schedule.amount, schedule.months)?;
-        for (index, part) in parts.iter().copied().enumerate() {
-            let period = month_at(&schedule.start, i64::try_from(index).unwrap_or(0))?;
-            if period.as_str() > through.as_str() || already(handle, &schedule.id, &period).await? {
+        if schedule.start > through {
+            continue;
+        }
+        let slices = posted_slices(handle, &schedule.id).await?;
+        // The first posted slice fixes the share across changes of base.
+        let mut first = slices.first().map(|slice| slice.amount);
+        for index in 0..schedule.months {
+            let period = month_at(&schedule.start, index)?;
+            if period > through {
+                break;
+            }
+            if slices.iter().any(|slice| slice.period == period) {
                 continue;
             }
+            let share = *first.get_or_insert_with(|| stored_share(&schedule, places));
+            let part = if index + 1 == schedule.months {
+                schedule.amount - share * Decimal::from(index)
+            } else {
+                share
+            };
             let (debit_code, credit_code) = if schedule.kind == "revenue" {
                 (REVENUE_HELD, schedule.account.as_str())
             } else {
