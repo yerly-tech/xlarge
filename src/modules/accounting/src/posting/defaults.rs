@@ -65,6 +65,7 @@ pub(super) fn defaults() -> Vec<(&'static str, Vec<DefaultLine>)> {
                 ("debit", "net", "600", false),
                 ("debit", "vat", "391", false),
                 ("credit", "owed", "120", true),
+                ("credit", "withheld", "", false),
             ],
         ),
         (
@@ -73,27 +74,14 @@ pub(super) fn defaults() -> Vec<(&'static str, Vec<DefaultLine>)> {
                 ("debit", "net", "601", false),
                 ("debit", "vat", "391", false),
                 ("credit", "owed", "120", true),
+                ("credit", "withheld", "", false),
             ],
         ),
         // A price debit note (spec 178) adds the revenue and the output VAT
         // the same way a sale does. 600 at home, 601 abroad. Not a new
         // invoice of goods: the lines are amounts, so stock does not move.
-        (
-            "debit.note",
-            vec![
-                ("debit", "owed", "120", true),
-                ("credit", "net", "600", false),
-                ("credit", "vat", "391", false),
-            ],
-        ),
-        (
-            "debit.note.abroad",
-            vec![
-                ("debit", "owed", "120", true),
-                ("credit", "net", "601", false),
-                ("credit", "vat", "391", false),
-            ],
-        ),
+        ("debit.note", sale("600")),
+        ("debit.note.abroad", sale("601")),
         // Cash rounding (spec 178), posted apart from the sale so the
         // revenue and the output VAT stay the lines' own amounts. `*` is
         // the account the invoice copied from the setting.

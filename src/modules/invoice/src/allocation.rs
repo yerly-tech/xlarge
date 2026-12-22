@@ -110,11 +110,11 @@ impl Standing {
         )
     }
 
-    /// Whether a debit note of `gross` (in the invoice's minor units) that
+    /// Whether a debit note of `payable` (in the invoice's minor units) that
     /// puts `base` on 120 still leaves what is owed and what 120 holds in
     /// whole numbers: refused by name before it is written, when not.
-    pub(crate) fn debited(&self, gross: i64, base: i64) -> Result<()> {
-        plus(self.owed, gross)?;
+    pub(crate) fn debited(&self, payable: i64, base: i64) -> Result<()> {
+        plus(self.owed, payable)?;
         plus(self.base, base)?;
         Ok(())
     }
@@ -258,9 +258,11 @@ pub(crate) async fn standing(
     let mut owed = minor(invoice.gross - invoice.withheld, places)?;
     let (mut settled, mut taken) = (0i64, 0i64);
     for note in crate::notes::of_invoice(handle, &row.id, places, &invoice.lines).await? {
-        let gross = note.net + note.vat;
+        let payable = minor(note.net + note.vat - note.withheld, places)?;
         let stored = if note.direction == "debit" {
             note.base_gross
+                .map(|gross| minus(gross, note.base_withheld.unwrap_or_default()))
+                .transpose()?
         } else {
             note.base_settled
         };
@@ -272,10 +274,10 @@ pub(crate) async fn standing(
             )?,
         };
         if note.direction == "debit" {
-            owed = plus(owed, minor(gross, places)?)?;
+            owed = plus(owed, payable)?;
             base = plus(base, lira)?;
         } else {
-            settled = plus(settled, minor(gross, places)?)?;
+            settled = plus(settled, payable)?;
             taken = plus(taken, lira)?;
         }
     }

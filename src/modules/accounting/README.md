@@ -75,11 +75,14 @@ the ledger's card on the management overview.
 - **Months** (`fiscal_period`, `fiscal_period_key`): closed by the owner,
   reopened with a reason; nothing is written into a closed month.
 - **Posting profiles** (`posting_profile`): which accounts each kind of
-  document moves, as rows the owner changes, never codes in code. A sale and
-  a return post what is owed (the gross less the VAT the customer withholds)
-  and the withheld VAT on its own line. That line ships with no account. A
-  document that withholds nothing posts as before, and the empty line is
-  skipped. A withheld amount with no account is refused, and the ledger check
+  document moves, as rows the owner changes, never codes in code. Sales, returns
+  and price notes post what is owed (the gross less the VAT the customer withholds)
+  and the withheld VAT on its own line. Seeding appends a missing
+  `withheld` line to `credit.price`, `debit.note` and their `.abroad`
+  profiles, preserving existing accounts and line positions. In posting
+  profiles, assign the same withholding account as on the sale. The line
+  ships with no account. A document that withholds nothing skips the empty
+  line. A withheld amount with no account is refused, and the ledger check
   names that line. This build names no account for it (spec 163). The night's
   run (`accounting.post`) posts every issued invoice, payment and return from
   invoice, and every entry the books are owed for goods (below), once each.

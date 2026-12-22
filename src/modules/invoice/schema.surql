@@ -1,3 +1,6 @@
+-- invoice, schema version 36: price notes keep the VAT withheld on each
+-- line and its total in base currency. Older notes keep their original gross settlement.
+--
 -- invoice, schema version 35: an issued invoice, a payment, a customer return
 -- and a price note store what they come to in the workspace's own currency,
 -- in whole minor units, when each is recorded; the posting run reads them.
@@ -181,7 +184,7 @@ DEFINE FIELD OVERWRITE salesperson ON invoice TYPE option<record<app_user>>;
 -- what came back net of the withholding on the returned quantity, less a
 -- price credit note, plus a price debit note that raises it, plus the cash
 -- rounding plug stored on the invoice. A price note
--- is an amount (net, plus VAT at the original line's rate), never a
+-- settles net plus VAT less the withholding on that amount, never a
 -- quantity, so it is not a return. Worked
 -- out each time it is read and never stored (docs/invariants.md 375). An empty
 -- tax policy is the platform's `fn::money_line_gross` and
@@ -334,20 +337,22 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
     -- A price credit (spec 178): net plus VAT at the original line's rate.
     -- Quantity 1 is the function's shape; the note stores no quantity.
     LET $credited = <decimal> math::sum(
-            SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+            SELECT VALUE (IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                     AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                     fn::money_half_up(net, $places)
                     + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
-                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END
+                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END)
+                - (withheld ?? 0dec)
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'credit');
     -- A price debit (spec 178) raises what is owed: the same amount shape.
     LET $debited = <decimal> math::sum(
-            SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+            SELECT VALUE (IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                     AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                     fn::money_half_up(net, $places)
                     + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
-                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END
+                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END)
+                - (withheld ?? 0dec)
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'debit');
     -- Cash rounding (spec 178): the plug stored when the invoice was issued.
@@ -1139,6 +1144,7 @@ DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::no
 DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
+DEFINE FIELD OVERWRITE base_withheld ON invoice_note TYPE option<int> READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;
@@ -1173,6 +1179,10 @@ DEFINE FIELD OVERWRITE invoice ON invoice_note_line TYPE record<invoice>;
 DEFINE FIELD OVERWRITE line ON invoice_note_line TYPE record<invoice_line>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE net ON invoice_note_line TYPE decimal ASSERT $value > 0dec;
+-- NONE on notes issued before version 36. The code and fraction live on
+-- the immutable invoice line. Only new notes carry them.
+DEFINE FIELD OVERWRITE withheld ON invoice_note_line TYPE option<decimal>
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec) READONLY;
 DEFINE INDEX OVERWRITE invoice_note_line_of ON invoice_note_line FIELDS document, line UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_line_on ON invoice_note_line FIELDS invoice;
 DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_note_line

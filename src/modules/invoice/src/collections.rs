@@ -130,9 +130,9 @@ pub(crate) struct Settled {
     pub returned_withheld: Decimal,
     pub payments: Vec<Payment>,
     pub returns: Vec<ReturnRow>,
-    /// Price credit notes, a gross: net plus VAT at the original rate.
+    /// Price credit notes, net of withholding.
     pub credited: Decimal,
-    /// Price debit notes, a gross. They raise what is owed.
+    /// Price debit notes, net of withholding. They raise what is owed.
     pub debited: Decimal,
 }
 
@@ -166,8 +166,15 @@ pub(crate) async fn settled(
     let payments: Vec<Payment> = response.take(0).map_err(AppError::from)?;
     let returns: Vec<ReturnRow> = response.take(1).map_err(AppError::from)?;
     let back: Vec<Back> = response.take(2).map_err(AppError::from)?;
-    let credited = crate::notes::credited(handle, invoice, places, lines).await?;
-    let debited = crate::notes::debited(handle, invoice, places, lines).await?;
+    let (mut credited, mut debited) = (Decimal::ZERO, Decimal::ZERO);
+    for note in crate::notes::of_invoice(handle, invoice, places, lines).await? {
+        let payable = note.net + note.vat - note.withheld;
+        if note.direction == "debit" {
+            debited += payable;
+        } else {
+            credited += payable;
+        }
+    }
     let paid = payments
         .iter()
         .filter(|payment| payment.live)
@@ -868,7 +875,7 @@ async fn read_book_searched(
                     line.issued_withheld AS issued_withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, net, line.vat_rate AS vat_rate,
+             SELECT record::id(invoice) AS invoice, net, withheld, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
@@ -921,7 +928,7 @@ async fn read_book_all(
                     line.issued_withheld AS issued_withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, net, line.vat_rate AS vat_rate,
+             SELECT record::id(invoice) AS invoice, net, withheld, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
@@ -995,6 +1002,7 @@ struct BookPaid {
 }
 #[derive(Deserialize, SurrealValue)]
 struct BookCredit {
+    withheld: Option<Decimal>,
     invoice: String,
     net: Decimal,
     vat_rate: Decimal,
@@ -1201,10 +1209,11 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
             *at,
         )?;
         let sum = sums.entry(line.invoice.as_str()).or_default();
+        let payable = net + vat - line.withheld.unwrap_or_default();
         if line.direction == "debit" {
-            sum.debited += net + vat;
+            sum.debited += payable;
         } else {
-            sum.credited += net + vat;
+            sum.credited += payable;
         }
     }
     let today = ctx.today().to_string();

@@ -478,3 +478,98 @@ async fn a_debit_note_is_dated_and_numbered_on_its_own() -> Result<()> {
     assert_eq!(next.row.number.as_deref(), Some("EAR2026000000003"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> Result<()> {
+    let world = ready().await?;
+    direct(
+        &world.handle,
+        "CREATE invoice_withholding SET code = 'HALF', name = 'Half', fraction = 0.5dec;
+         CREATE invoice_withholding SET code = 'FIFTH', name = 'Fifth', fraction = 0.2dec;",
+        "",
+    )
+    .await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    let mut lines = Vec::new();
+    for (position, code, net) in [
+        (1, Some("HALF"), "0.05"),
+        (2, Some("HALF"), "0.05"),
+        (3, Some("FIFTH"), "100"),
+        (4, None, "100"),
+    ] {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d(net),
+                discount: None,
+                vat_code: "KDV20".into(),
+                withholding_code: code.map(str::to_string),
+            },
+        )
+        .await?;
+        lines.push(notes::NewNoteLine {
+            position,
+            net: d(net),
+        });
+    }
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let sale = invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    let note = notes::credit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: sale.row.id.clone(),
+            lines,
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?;
+    // Each half cent rounds up before the two lines are added.
+    assert_eq!(note.withheld, d("4.02"));
+    assert_eq!(note.lines[2].withholding_fraction, Some(d("0.2")));
+    assert_eq!(note.lines[3].withholding_code, None);
+    let xml = ubl::note_document(&note, &sale, &fiscal::get(&world.handle).await?);
+    let head = xml.split("<cac:InvoiceLine>").next().expect("header");
+    for code in ["HALF", "FIFTH"] {
+        assert_eq!(
+            head.matches(&format!("<cbc:TaxTypeCode>{code}</cbc:TaxTypeCode>"))
+                .count(),
+            1
+        );
+    }
+    assert!(
+        head.contains(r#"<cbc:PayableAmount currencyID="TRY">236.10</cbc:PayableAmount>"#),
+        "{xml}"
+    );
+    let now = invoices::get(&world.handle, &sale.row.id).await?;
+    assert_eq!((now.open, now.credit), (d("0"), d("0")));
+    let err = notes::credit_note(&world.ctx, credit(&sale.row.id, "0.01"))
+        .await
+        .expect_err("gross cap");
+    assert_eq!(err.code, "invoice.credit_exceeds_invoice");
+    Ok(())
+}

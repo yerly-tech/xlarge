@@ -1951,3 +1951,66 @@ async fn profitability_keeps_to_the_request_s_companies() -> Result<()> {
     assert!(ran.refused.is_empty(), "{:?}", ran.refused);
     Ok(())
 }
+
+#[tokio::test]
+async fn withheld_price_profiles_keep_the_owners_accounts_when_seeded_again() -> Result<()> {
+    let world = ready().await?;
+    for (key, side) in [
+        ("credit.price", "credit"),
+        ("credit.price.abroad", "credit"),
+        ("debit.note", "debit"),
+        ("debit.note.abroad", "debit"),
+    ] {
+        let profile = posting::profile(&world.handle, key).await?;
+        let lines: Vec<_> = profile
+            .lines
+            .iter()
+            .filter(|line| line.amount != "withheld")
+            .map(|line| {
+                json!({
+                    "side": line.side, "amount": line.amount,
+                    "account": if line.partner { "120.01" } else { &line.account },
+                    "partner": line.partner
+                })
+            })
+            .collect();
+        world
+            .handle
+            .conn()
+            .query("UPDATE type::record('posting_profile', $key) SET lines = $lines, version += 1")
+            .bind(("key", key.to_string()))
+            .bind(("lines", lines))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
+        posting::seed(&world.handle).await?;
+        let upgraded = posting::profile(&world.handle, key).await?;
+        assert_eq!(
+            upgraded
+                .lines
+                .iter()
+                .find(|line| line.partner)
+                .expect("partner")
+                .account,
+            "120.01"
+        );
+        assert_eq!(upgraded.lines.len(), 4);
+        let held = &upgraded.lines[3];
+        assert_eq!(
+            (
+                held.amount.as_str(),
+                held.side.as_str(),
+                held.account.as_str(),
+                held.partner
+            ),
+            ("withheld", side, "", false)
+        );
+        posting::seed(&world.handle).await?;
+        assert_eq!(
+            posting::profile(&world.handle, key).await?.version,
+            upgraded.version
+        );
+    }
+    Ok(())
+}

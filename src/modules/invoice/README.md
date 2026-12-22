@@ -118,7 +118,8 @@ name it (spec 020).
   of what the invoice put there, worked out in integers from all the invoice
   has settled so far (B·C1/F half up, less what the others took), so the
   document that settles the last cent takes the last kuruş and 120 ends at
-  exactly nought. A debit note stores its gross and VAT, each converted. A
+  exactly nought. A debit note stores its gross. Both kinds of price
+  note store VAT and withholding, each converted separately. A
   payment also stores the rate of its day (`cash_rate`, the latest typed on
   or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
   naming the currency and the day) and the cash that arrived (`base_cash`):
@@ -146,16 +147,21 @@ name it (spec 020).
   pass the original invoice's rounded total less earlier credit notes. Issued,
   it takes the next number of the original invoice's series. Nothing on it
   changes and it is never deleted. Posting reverses the revenue (600, or
-  601 on an export) and the output VAT (391); the customer's open balance
-  falls by the same amount. The UBL-TR file is type IADE and names the
-  original invoice in BillingReference. The file writes quantity 1 because
+  601 on an export), output VAT (391) and any VAT withheld. Each line
+  takes the original withholding code and fraction. The balance falls by
+  net plus VAT less withholding. The UBL file shows the withholding on
+  each affected line and in the totals, and deducts it from the payable
+  amount. Notes issued before schema 36 keep their original amounts.
+  The UBL-TR file is type IADE and names the original invoice in
+  BillingReference. The file writes quantity 1 because
   UBL requires a quantity; the stored line has none.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a
   price difference or late interest that raises an issued sale. The lines
   are amounts, as on a credit note, so stock does not move. There is no
   cap, and a debit does not raise the credit cap. Posting adds the revenue
-  (600, or 601 on an export) and the output VAT (391); the customer's open
-  balance rises by the same amount. Turkey has no debit-note invoice type,
+  (600, or 601 on an export) and the output VAT (391). Withholding follows
+  the same rules as a credit. The balance rises by net plus VAT less
+  withholding. Turkey has no debit-note invoice type,
   so the UBL-TR file is a SATIS invoice with a note that names the original.
 - **Cash rounding** (`invoice_rounding`, spec 178): off until a manager turns
   it on, with a step of 0.01, 0.05, 0.10, 0.50 or 1.00 and an account. On,

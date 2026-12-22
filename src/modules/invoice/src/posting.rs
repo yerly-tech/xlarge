@@ -124,7 +124,7 @@ async fn stored(handle: &Handle, table: &str, id: &str) -> Result<Stored> {
             handle
                 .conn()
                 .query(
-                    "SELECT base_settled, base_gross, base_vat
+                    "SELECT base_settled, base_gross, base_vat, base_withheld
                      FROM type::record('invoice_note', $id)",
                 )
                 .bind(("id", id.to_string()))
@@ -175,29 +175,27 @@ async fn return_stored(
     )
 }
 
-/// A price note's net, VAT and gross as it stored them: a credit's gross is
-/// what it takes off 120, a debit's is its own conversion; the VAT is its
-/// own, and revenue takes the rest.
+/// A credit stores its share of 120, a debit its gross. Notes before
+/// schema 36 withheld nothing, even when their sale did.
 async fn note_stored(
     handle: &Handle,
     id: &str,
     direction: &str,
     places: u32,
-) -> Result<Option<(Decimal, Decimal, Decimal)>> {
+) -> Result<Option<(Decimal, Decimal, Decimal, Decimal)>> {
     let found = stored(handle, "invoice_note", id).await?;
+    let held = amount(found.base_withheld.unwrap_or_default(), places);
     let gross = if direction == "debit" {
-        found.base_gross
+        found.base_gross.map(|gross| amount(gross, places))
     } else {
-        found.base_settled
+        found
+            .base_settled
+            .map(|settled| amount(settled, places) + held)
     };
-    Ok(match (gross, found.base_vat) {
-        (Some(gross), Some(vat)) => Some((
-            amount(gross, places) - amount(vat, places),
-            amount(vat, places),
-            amount(gross, places),
-        )),
-        _ => None,
-    })
+    Ok(gross.zip(found.base_vat).map(|(gross, vat)| {
+        let vat = amount(vat, places);
+        (gross - vat, vat, held, gross)
+    }))
 }
 
 fn amount(minor: i64, places: u32) -> Decimal {
@@ -573,14 +571,15 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let places = places_of(&note.base_currency).await?;
         // Stored when it was issued; a note an older build issued converts
         // its net and its VAT each.
-        let (net, vat, gross) = match note_stored(handle, &id, &note.direction, places).await? {
-            Some(found) => found,
-            None => {
-                let net = in_base(note.net, note.rate, places);
-                let vat = in_base(note.vat, note.rate, places);
-                (net, vat, net + vat)
-            }
-        };
+        let (net, vat, withheld, gross) =
+            match note_stored(handle, &id, &note.direction, places).await? {
+                Some(found) => found,
+                None => {
+                    let net = in_base(note.net, note.rate, places);
+                    let vat = in_base(note.vat, note.rate, places);
+                    (net, vat, Decimal::ZERO, net + vat)
+                }
+            };
         let abroad = note.profile == "export";
         let profile = match (note.direction.as_str(), abroad) {
             ("debit", true) => "debit.note.abroad",
@@ -600,7 +599,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             vat,
             other: Decimal::ZERO,
             gross,
-            withheld: Decimal::ZERO,
+            withheld,
             account: None,
             contra: None,
             company: Some(company),
@@ -747,7 +746,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         };
         let posted = note_stored(handle, &id, &note.direction, places)
             .await?
-            .map(|(net, _, _)| net);
+            .map(|(net, _, _, _)| net);
         for (line, net) in note
             .lines
             .iter()

@@ -114,6 +114,7 @@ async fn standing(world: &World, document: &str) -> Result<Option<String>> {
 struct Books {
     /// 120 for the customer, debit less credit.
     receivable: Decimal,
+    withheld: Decimal,
     /// 102, debit less credit.
     bank: Decimal,
     /// 646 credit less debit, and 656 debit less credit.
@@ -145,6 +146,7 @@ async fn books(world: &World) -> Result<Books> {
                 "120" if line.partner.as_deref() == Some(world.customer.as_str()) => {
                     out.receivable += moved;
                 }
+                "136.01" => out.withheld += moved,
                 "102" => out.bank += moved,
                 "646" => out.gain -= moved,
                 "656" => out.loss += moved,
@@ -1239,5 +1241,231 @@ async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Resu
         findings.iter().all(|found| found.document != document),
         "{findings:?}"
     );
+    Ok(())
+}
+
+async fn half_withheld_sale(world: &World, usd: bool) -> Result<Invoice> {
+    world
+        .handle
+        .conn()
+        .query("CREATE invoice_withholding SET code = 'HALF', name = 'Half', fraction = 0.5dec")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    if usd {
+        usd_rate(world, "2026-09-30", "41.5").await?;
+    }
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: usd.then(|| "USD".into()),
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    invoices::add_line(
+        &world.ctx,
+        NewLine {
+            id: draft.row.id.clone(),
+            product: None,
+            description: Some("Analysis".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: d("1000"),
+            discount: None,
+            vat_code: "KDV20".into(),
+            withholding_code: Some("HALF".into()),
+        },
+    )
+    .await?;
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let sale = invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: usd.then(|| d("41.5")),
+        },
+    )
+    .await?;
+    assert_eq!(
+        (sale.net, sale.vat, sale.withheld, sale.open),
+        (d("1000"), d("200"), d("100"), d("1100"))
+    );
+    Ok(sale)
+}
+
+async fn check_note_balance(world: &World, invoice: &str, open: Decimal) -> Result<()> {
+    let current = invoices::get(&world.handle, invoice).await?;
+    assert_eq!((current.open, current.credit), (open, d("0")));
+    let mut result = world
+        .handle
+        .conn()
+        .query("SELECT VALUE owed FROM type::record('invoice', $id)")
+        .bind(("id", invoice.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let owed: Option<Decimal> = result.take(0).map_err(AppError::from)?;
+    assert_eq!(owed, Some(open));
+    let list = collections::receivables(
+        &world.ctx,
+        xlarge_module_invoice::model::ReceivableFilter {
+            show: Some("all".into()),
+        },
+        None,
+    )
+    .await?;
+    let row = list
+        .rows
+        .iter()
+        .find(|row| row.id == invoice)
+        .expect("the sale");
+    assert_eq!((row.open, row.credit), (open, d("0")));
+    Ok(())
+}
+
+async fn check_withheld_price(
+    debiting: bool,
+    usd: bool,
+    net: &str,
+    held: &str,
+    payable: &str,
+    open: &str,
+) -> Result<()> {
+    let world = ready().await?;
+    let sale = half_withheld_sale(&world, usd).await?;
+    let id = &sale.row.id;
+    let note_id = if debiting {
+        debit(&world, id, net).await?
+    } else {
+        credit(&world, id, net).await?
+    };
+    check_note_balance(&world, id, d(open)).await?;
+    let note = notes::get(&world.handle, &note_id).await?;
+    let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
+    let xml = xlarge_module_invoice::ubl::note_document(&note, &sale, &seller);
+    let currency = &note.currency;
+    let total = format!(
+        r#"<cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="{currency}">{held}</cbc:TaxAmount>"#
+    );
+    assert_eq!(xml.matches(&total).count(), 2, "{xml}");
+    let kind = if debiting { "SATIS" } else { "IADE" };
+    assert!(xml.contains(&format!(
+        "<cbc:InvoiceTypeCode>{kind}</cbc:InvoiceTypeCode>"
+    )));
+    assert_eq!(
+        xml.matches("<cbc:TaxTypeCode>HALF</cbc:TaxTypeCode>")
+            .count(),
+        2
+    );
+    assert_eq!(xml.matches("<cbc:Percent>50</cbc:Percent>").count(), 2);
+    assert!(
+        xml.contains(&format!(
+            r#"<cbc:PayableAmount currencyID="{currency}">{payable}</cbc:PayableAmount>"#
+        )),
+        "{xml}"
+    );
+
+    withheld_to(
+        &world,
+        "136.01",
+        &[
+            "sale.home",
+            "credit.price",
+            "debit.note",
+            "credit.price.abroad",
+            "debit.note.abroad",
+        ],
+    )
+    .await?;
+    twice(&world).await?;
+    let rate = sale.row.rate.unwrap_or(Decimal::ONE);
+    let entry = posted(&world.handle, &format!("note:{note_id}")).await?;
+    assert_eq!(entry.len(), 4);
+    for (account, value) in [
+        ("120", d(payable)),
+        ("136.01", d(held)),
+        ("600", -d(net)),
+        ("391", -note.vat),
+    ] {
+        let line = entry
+            .iter()
+            .find(|line| line.0 == account)
+            .expect("posted account");
+        assert_eq!(
+            line.1 - line.2,
+            if debiting { value } else { -value } * rate,
+            "{account}"
+        );
+    }
+    let totals = books(&world).await?;
+    assert_eq!(totals.receivable, d(open) * rate);
+    if d(open).is_zero() {
+        assert_eq!(totals.withheld, d("0"));
+    } else {
+        pay(&world, id, open).await?;
+        twice(&world).await?;
+        closed_at_zero(&world, id).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn withheld_price_full_credit() -> Result<()> {
+    check_withheld_price(false, false, "1000", "100.00", "1100.00", "0").await
+}
+
+#[tokio::test]
+async fn withheld_price_partial_credit_in_dollars() -> Result<()> {
+    check_withheld_price(false, true, "250", "25.00", "275.00", "825").await
+}
+
+#[tokio::test]
+async fn withheld_price_debit() -> Result<()> {
+    check_withheld_price(true, false, "250", "25.00", "275.00", "1375").await
+}
+
+#[tokio::test]
+async fn withheld_price_legacy_credit_keeps_its_entry() -> Result<()> {
+    let world = ready().await?;
+    let sale = half_withheld_sale(&world, false).await?;
+    withheld_to(&world, "136.01", &["sale.home"]).await?;
+    // Schema 35 stored the gross share of 120 and VAT, even on a withheld sale.
+    world.handle.conn().query(
+        "CREATE invoice_note:old SET invoice = type::record('invoice',$sale),
+         partner = type::record('partner',$partner), direction = 'credit',
+         number = 'EAR2026000000002', profile = 'earsiv', issued_on = '2026-09-30',
+         base_settled = 30000, base_vat = 5000, created_by = app_user:owner;
+         CREATE invoice_note_line SET document = invoice_note:old,
+         invoice = type::record('invoice',$sale), line = type::record('invoice_line',$line), net = 250dec;"
+    )
+    .bind(("sale", sale.row.id.clone()))
+    .bind(("partner", world.customer.clone()))
+    .bind(("line", sale.lines[0].row.id.clone()))
+    .await
+    .map_err(AppError::from)?
+    .check()
+    .map_err(AppError::from)?;
+    check_note_balance(&world, &sale.row.id, d("800")).await?;
+    twice(&world).await?;
+    let before = standing(&world, "note:old").await?;
+    assert!(before.is_some());
+    assert_eq!(
+        posted(&world.handle, "note:old").await?,
+        vec![
+            ("600".into(), d("250"), d("0"), None),
+            ("391".into(), d("50"), d("0"), None),
+            ("120".into(), d("0"), d("300"), Some(world.customer.clone())),
+        ]
+    );
+    posting::seed(&world.handle).await?;
+    pay(&world, &sale.row.id, "800").await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0));
+    assert_eq!(standing(&world, "note:old").await?, before);
+    closed_at_zero(&world, &sale.row.id).await?;
     Ok(())
 }
