@@ -126,8 +126,12 @@ Measured with the linux/amd64 binaries from the official images, stopping
 each server before opening the same SurrealKV directory again. 4.1.2 created
 item:old (code old, qty 42) and a UNIQUE index on code. 4.1.4 read that row
 using `WITH INDEX` and created item:new (code new, qty 55). 4.1.2 reopened
-the store and returned both quantities by indexed lookup. Keep a pre-upgrade
-backup even though this round trip worked.
+the store and returned both quantities by indexed lookup.
+Repeated with a workspace created by `admin tenant create` on 4.1.2. All
+788 table counts matched on 4.1.4 (3,141 rows in total). The owner signed
+in through the application on 4.1.4. The post-sign-in table counts matched
+again after reopening on 4.1.2. Keep a pre-upgrade backup even though this
+round trip worked.
 Open: the memory guard answers 503 with Retry-After. This product's client
 turns surrealdb::Error into the contract from the error's text
 (error::from_database_text) and does not read Retry-After. Not built.
@@ -146,8 +150,8 @@ abort on a failed statement (issue 6743) — while it has not, the platform's
 Handle::guarded() is the only transaction this product uses, and a contributor
 reaching for the driver's own is reaching for a partial commit.
 Compared the published sources of the driver and all 32 matching surrealdb-*
-crates in the published lockfiles at 4.1.2, 4.1.3 and 4.1.4. Only core changed source in
-4.1.3. The driver, parser, session handling and transaction API are unchanged.
+crates in their lockfiles at 4.1.2, 4.1.3 and 4.1.4. Only core changed
+source in 4.1.3. The driver, parser, session handling and transaction API are unchanged.
 Tokio 1.55.0 drops parking_lot from full. We use Tokio's public synchronization
 APIs and rely on no parking_lot backend. Leave the feature off.
 The 4.1.4 driver shares object_store 0.14 with this workspace. It uses
