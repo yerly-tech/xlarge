@@ -250,22 +250,59 @@ async fn waiting_for_issue_and_a_legacy_report() {
     let (status, error) = server.get(&format!("{DOWNLOAD}ours"), Some(&token)).await;
     assert!(status >= 400, "{error}");
     assert_eq!(error["code"], "customer_portal.no_report_yet");
+    for legacy in [
+        json!({"parameter":"pH","value":"7","unit":"1","verdict":"in_spec"}),
+        json!({"state":null,"file":null,
+               "parameter":"pH","value":"7","unit":"1","verdict":"in_spec"}),
+    ] {
+        answer(&server, legacy).await;
+        assert!(
+            page(&server, &token)
+                .await
+                .to_string()
+                .contains("customer_portal.field.parameter")
+        );
+        assert!(
+            server
+                .bytes(&format!("{DOWNLOAD}ours"), &token)
+                .await
+                .starts_with(b"%PDF")
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_an_issued_report_leaves() {
+    let (server, owner, token, _) = portal().await;
+    let mut upload = an_upload(&owner, "draft.pdf", None);
+    *upload.body_mut() = Body::from("%PDF-1.7\nnot issued");
+    let (status, file) = server.send_json(upload).await;
+    assert_eq!(status, 200, "{file}");
+    for state in [
+        json!("draft"),
+        json!("withdrawn"),
+        json!("Issued"),
+        json!(null),
+        json!(1),
+    ] {
+        answer(
+            &server,
+            json!({"state":state,"reportNo":"R","revision":1,"file":file["id"]}),
+        )
+        .await;
+        let (status, error) = server.get(&format!("{DOWNLOAD}ours"), Some(&token)).await;
+        assert_eq!(status, 500, "{state}: {error}");
+        assert_eq!(error["code"], "lookup.bad_answer", "{state}");
+    }
+    // The same file is handed over once the laboratory says it was issued.
     answer(
         &server,
-        json!({"parameter":"pH","value":"7","unit":"1","verdict":"in_spec"}),
+        json!({"state":"issued","reportNo":"R","revision":1,"file":file["id"]}),
     )
     .await;
-    assert!(
-        page(&server, &token)
-            .await
-            .to_string()
-            .contains("customer_portal.field.parameter")
-    );
-    assert!(
-        server
-            .bytes(&format!("{DOWNLOAD}ours"), &token)
-            .await
-            .starts_with(b"%PDF")
+    assert_eq!(
+        server.bytes(&format!("{DOWNLOAD}ours"), &token).await,
+        b"%PDF-1.7\nnot issued"
     );
 }
 

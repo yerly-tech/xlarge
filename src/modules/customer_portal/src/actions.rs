@@ -326,14 +326,20 @@ async fn report_answer(listing: Listing<serde_json::Value>) -> Result<serde_json
     let Some(row) = listing.rows.first() else {
         return xlarge_platform::page::answer(listing).await;
     };
-    if row.get("state").is_none() && row.get("file").is_none() {
+    if row["state"].is_null() && row["file"].is_null() {
         return xlarge_platform::page::answer(listing).await;
     }
-    if row["state"] == "no_report_yet" {
-        return Ok(json!({
-            "rows": [{"noReportYet": true}],
-            "printed": {"unavailable": "customer_portal.no_report_yet"}
-        }));
+    // A file leaves only under the one word that says it was issued. A draft,
+    // a withdrawn report or a word this build does not know is no report.
+    match row["state"].as_str() {
+        Some("issued") => {}
+        Some("no_report_yet") => {
+            return Ok(json!({
+                "rows": [{"noReportYet": true}],
+                "printed": {"unavailable": "customer_portal.no_report_yet"}
+            }));
+        }
+        _ => return Err(AppError::internal("lookup.bad_answer")),
     }
 
     let file = row["file"]
