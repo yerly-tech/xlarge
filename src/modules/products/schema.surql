@@ -1,5 +1,7 @@
--- products, schema version 11: clarify that variant surcharges are stored
--- in hundredths of the major unit in every currency. No stored value changes.
+-- products, schema version 11 (comments only): a variant's surcharge is
+-- hundredths of the major unit in every currency. Versions 1 to 10 stay.
+--
+-- products, schema version 10.
 --
 -- What this workspace buys, makes, sells or tests. Everything that moves
 -- through stock points at one of these rows, and so does every invoice line and

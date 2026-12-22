@@ -270,7 +270,7 @@ extends_sha256 = "31822969b04df050f983ef303a28c04b37492346f64bc1a2d16897cb0f2db9
 [[module]]
 key = "products"
 schema_version = 11
-schema_sha256 = "d2d4c00ffe414f4e6dec7dfa76f2c98938f8894d9e519337b9dac08caa0da76b"
+schema_sha256 = "52f363be718723e253bba0d3edd7fa606f001bf5516cc7c1fb68106fceedf15d"
 extends_sha256 = "a9947541784363c25fe41da03f229773d51612ff5882af67913f2e2f8a233593"
 
 [[module]]
@@ -324,7 +324,7 @@ extends_sha256 = "c0481db9b1949242b1a6a40bdaed0c9fb14abb4e8f9db7a7603534657731c6
 [[module]]
 key = "sales"
 schema_version = 21
-schema_sha256 = "6a821f3c76f5943d5346aad67a1c5ecc088d6578c567333979e171c044db7e65"
+schema_sha256 = "98099d436bc77cc52228ab8df07d406a927deb19d7e35a7165b2b4f2c4612f85"
 extends_sha256 = "385c20264557c942951b5fea9b4e95d20918582864af5a9d6d379c4fa1eec287"
 
 [[module]]

@@ -334,7 +334,7 @@
 "audit.action.invoice.map_fiscal_tax" = "Hat eine Steuer auf einer Steuerzuordnung zugeordnet"
 "audit.action.invoice.map_fiscal_account" = "Hat ein Konto auf einer Steuerzuordnung zugeordnet"
 "invoice.margin_range" = "Der Zeitraum beginnt am ersten Tag und endet am letzten."
-"invoice.margin_overflow" = "Die Marge ist zu groß, um sie in der kleinsten Währungseinheit anzugeben."
+"invoice.margin_overflow" = "Die Marge passt nicht in eine ganze Zahl der kleinsten Währungseinheit."
 "invoice.letter_subject" = "Der Betreff ist nötig und hat höchstens zweihundert Zeichen."
 "invoice.letter_body" = "Der Text ist nötig und hat höchstens viertausend Zeichen."
 "invoice.letter_not_marked" = "Der Vermerk zum Produktbrief wurde nicht geschrieben."

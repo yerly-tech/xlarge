@@ -334,7 +334,7 @@
 "invoice.guide.first.4" = "Enter the unit price."
 "invoice.guide.first.5" = "Press Issue the invoice, then confirm. This guide does not press it."
 "invoice.margin_range" = "The period starts on the first day and ends on the last."
-"invoice.margin_overflow" = "The margin is too large to express in the smallest currency unit."
+"invoice.margin_overflow" = "The margin does not fit in a whole number of the currency's smallest unit."
 "invoice.letter_subject" = "A letter's subject is needed, and it is at most two hundred characters."
 "invoice.letter_body" = "A letter's text is needed, and it is at most four thousand characters."
 "invoice.letter_not_marked" = "The product letter was not marked as sent."
