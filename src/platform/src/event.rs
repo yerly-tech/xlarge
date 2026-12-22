@@ -322,13 +322,15 @@ pub async fn drain(
     for event in claim(handle, runner).await? {
         let listening: Vec<&SubscriberDef> = subscribers
             .iter()
-            .filter(|def| def.event == event.name || def.event == "*")
-            // A subscriber of a module this workspace never bought does not run
-            // in it. Subscribers are build-level and entitlements are
-            // tenant-level, and nothing bridged the two: a workspace that
-            // bought products and not stock still had stock's subscriber
-            // reading and writing its database on every pass.
-            .filter(|def| ctx.may_use(def.name))
+            .filter(|def| {
+                // Erasure follows stored data even after a grant ends. Only
+                // explicit cleanup subscribers hear it, never wildcard scripts.
+                if event.name == crate::erasure::DONE {
+                    def.event == event.name
+                } else {
+                    (def.event == event.name || def.event == "*") && ctx.may_use(def.name)
+                }
+            })
             // And one that already succeeded is not asked twice.
             .filter(|def| !event.delivered.iter().any(|done| done == def.name))
             .collect();

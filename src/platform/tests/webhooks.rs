@@ -414,3 +414,28 @@ async fn two_passes_post_one_delivery_once() -> Result<()> {
     assert_eq!(posts.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn erasure_announcements_stay_inside_the_workspace() -> Result<()> {
+    let db = ready().await?;
+    let ctx = at(&db, 0).await?;
+    let (egress, sent) = network("93.184.216.34", Arc::new(AtomicU16::new(204)));
+    webhooks::add(
+        &ctx,
+        &egress,
+        webhooks::NewEndpoint {
+            url: "https://hooks.example.com/xl".into(),
+            events: "erasure.done".into(),
+        },
+    )
+    .await?;
+    event::publish(
+        ctx.handle(),
+        "erasure.done",
+        serde_json::json!({"entry":"one"}),
+    )
+    .await?;
+    assert_eq!(webhooks::dispatch(&ctx, &egress).await?.queued, 0);
+    assert!(sent.lock().unwrap().is_empty());
+    Ok(())
+}
