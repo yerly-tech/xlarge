@@ -1,5 +1,5 @@
--- sales, schema version 20: versions 13 through 19 stay, and each DEFINE
--- OVERWRITE is idempotent. A second apply does not rewrite a row.
+-- sales, schema version 21: clarify that minimum price margins are stored
+-- in hundredths of the major unit in every currency. No stored value changes.
 -- Version 20 adds the durable down-payment intent written atomically with a
 -- quote's acceptance and its order. No existing row is rewritten.
 -- Version 18 freezes the salesperson once the order leaves draft. No row
