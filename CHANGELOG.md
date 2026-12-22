@@ -136,6 +136,7 @@ it is published.
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
 - Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
 - Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
+- The XML-RPC door code is split into submodules under `src/door/src/xmlrpc/`, each under 800 lines, with no behavior change.
 ### Removed
 
 - The hosted service's stacks (`deploy/app`, `deploy/demo`, `deploy/hosted`,
@@ -752,6 +753,6 @@ first told the customer the wrong thing (invariant 859).
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
-- The calibration overview and status figures now count every active programme, including those beyond the first 10,000.
+- `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

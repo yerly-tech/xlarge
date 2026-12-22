@@ -1144,7 +1144,7 @@ outdated:
 # `scripts/` holds the rehearsals and the pre-commit hook's English check, neither
 # of which belongs to one part under src/.
 _root-allow:
-    @echo "Cargo.toml Cargo.lock rust-toolchain.toml deploy scripts"
+    @echo "Cargo.toml Cargo.lock rust-toolchain.toml deploy scripts changes"
 
 # What this stack needs on the machine, for `just doctor`: the command, then
 # where to get it. Not the backbone's five; a person who lacks one of these is

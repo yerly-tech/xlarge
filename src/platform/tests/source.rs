@@ -2063,3 +2063,62 @@ fn the_guides_and_the_drills_make_secret_files_the_containers_can_read() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn the_changelog_fold_appends_each_entry_once_in_filename_order() {
+    use std::fs;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock")
+        .as_nanos();
+    let work =
+        std::env::temp_dir().join(format!("xlarge-changelog-{}-{stamp}", std::process::id()));
+    let changes = work.join("changes");
+    fs::create_dir_all(&changes).expect("a changes folder");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/changelog-fold.sh");
+    let fold = || {
+        hermetic("bash", &work)
+            .arg(&script)
+            .output()
+            .expect("bash runs")
+    };
+    let log = work.join("CHANGELOG.md");
+    let original =
+        "## [0.1.0] - unreleased\n\n### Added\n\n- Old\n\n### Fixed\n\n- Earlier\n\n[0.1.0]: link";
+    fs::write(&log, original).expect("write the changelog");
+    fs::write(changes.join("added-z.md"), "- Last\n").expect("write the entry");
+    fs::write(changes.join("added-a.md"), "- First\n  continued\n").expect("write the entry");
+    fs::write(changes.join("fixed-a.md"), "- Repair").expect("write the entry");
+
+    let result = fold();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("fixed-a.md"));
+    let expected = original
+        .replace("- Old", "- Old\n- First\n  continued\n- Last")
+        .replace("- Earlier", "- Earlier\n- Repair");
+    assert_eq!(fs::read_to_string(&log).expect("the changelog"), expected);
+    assert!(
+        fs::read_dir(&changes)
+            .expect("the changes folder")
+            .next()
+            .is_none()
+    );
+    assert!(fold().status.success());
+    assert_eq!(fs::read_to_string(&log).expect("the changelog"), expected);
+
+    fs::write(changes.join("added-ok.md"), "- Keep me\n").expect("write the entry");
+    for (name, entry) in [("wrong.md", "- Bad name\n"), ("fixed-b.md", "No bullet\n")] {
+        let bad = changes.join(name);
+        fs::write(&bad, entry).expect("write the entry");
+        assert!(!fold().status.success());
+        assert_eq!(fs::read_to_string(&log).expect("the changelog"), expected);
+        assert!(changes.join("added-ok.md").exists());
+        fs::remove_file(bad).expect("remove the invalid entry");
+    }
+    fs::remove_dir_all(work).expect("remove the test folder");
+}
