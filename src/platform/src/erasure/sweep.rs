@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use super::catalog::{Catalog, Day};
-use super::work::{DEFAULT_YEARS, MOST_PER_REQUEST, Reason, SUBJECT, Target, ask, catalog, taken};
+use super::work::{
+    DEFAULT_YEARS, MOST_PER_REQUEST, Reason, SUBJECT, Target, ask, catalog, read_table, taken,
+};
 
 /// Copy every log entry this workspace has to the server's own namespace,
 /// where a restore of this workspace reads it, and remove the bytes of every
@@ -258,15 +260,18 @@ pub async fn due(ctx: &crate::context::Ctx, catalog: &Catalog) -> crate::error::
         // was read, and is a plain word; the day itself travels as a value.
         let (table, field) = (&personal.table, &day.field);
         let day = day_of(day);
-        let mut response = handle
-            .conn()
-            .query(format!(
+        let mut response = read_table(
+            handle,
+            table,
+            &personal.module,
+            personal.since_schema,
+            format!(
                 "SELECT VALUE record::id(id) FROM {table}
                      WHERE {field} != NONE AND {day} < $cutoff"
-            ))
-            .bind(("cutoff", cutoff.clone()))
-            .await
-            .map_err(AppError::from)?;
+            ),
+            vec![("cutoff", serde_json::json!(cutoff))],
+        )
+        .await?;
         let mut candidates: BTreeSet<String> = response
             .take::<Vec<String>>(0)
             .map_err(AppError::from)?
@@ -279,15 +284,18 @@ pub async fn due(ctx: &crate::context::Ctx, catalog: &Catalog) -> crate::error::
         {
             let (link, table, field) = (&keeps.link.field, &keeps.table, &keeps.day.field);
             let day = day_of(&keeps.day);
-            let mut response = handle
-                .conn()
-                .query(format!(
+            let mut response = read_table(
+                handle,
+                table,
+                &keeps.module,
+                keeps.since_schema,
+                format!(
                     "SELECT VALUE record::id({link}) FROM {table}
                          WHERE {link} != NONE AND {field} != NONE AND {day} >= $cutoff"
-                ))
-                .bind(("cutoff", cutoff.clone()))
-                .await
-                .map_err(AppError::from)?;
+                ),
+                vec![("cutoff", serde_json::json!(cutoff))],
+            )
+            .await?;
             for held in response.take::<Vec<String>>(0).map_err(AppError::from)? {
                 candidates.remove(&held);
             }

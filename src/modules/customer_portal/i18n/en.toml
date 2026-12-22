@@ -28,6 +28,7 @@
 "customer_portal.write" = "Issue and withdraw customers' portal links"
 "customer_portal.portal" = "Read one's own samples through a portal link"
 "customer_portal.no_such_link" = "This link does not open anything. Ask the laboratory for a new one."
+"customer_portal.no_report_yet" = "No report has been issued for this sample yet."
 "customer_portal.no_such_sample" = "There is no such sample."
 "customer_portal.no_such_partner" = "There is no such customer."
 "customer_portal.already_withdrawn" = "This link has already been withdrawn."
