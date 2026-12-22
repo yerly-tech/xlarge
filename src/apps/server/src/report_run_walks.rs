@@ -399,7 +399,7 @@ async fn the_model_is_told_only_done_its_result_set_and_a_count() {
 }
 
 /// A payment reports what it still holds: its amount less what was given back,
-/// in the rows and in the sum (schema version 36 of invoice).
+/// in the rows and in the sum. A void contributes zero (invoice schema 37).
 #[tokio::test]
 async fn a_payment_reports_what_it_still_holds_after_a_refund() {
     let fixture = seeded().await;
@@ -422,15 +422,15 @@ async fn a_payment_reports_what_it_still_holds_after_a_refund() {
         .conn()
         .query(
             "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
-         CREATE invoice_payment:old SET invoice = invoice:a, paid_on = '2026-09-15',
-             amount = 13dec, method = 'card', created_by = $owner;
-         UPDATE invoice_payment:old SET voided_at = time::now(), voided_by = $owner,
-             void_reason = 'Full refund', version += 1;",
+             CREATE invoice_payment:old SET invoice = invoice:a, paid_on = '2026-09-15',
+                 amount = 13dec, method = 'card', created_by = $owner;
+             UPDATE invoice_payment:old SET voided_at = time::now(), voided_by = $owner,
+                 void_reason = 'Full refund', version += 1;",
         )
         .await
-        .expect("create a legacy void")
+        .expect("a legacy full refund")
         .check()
-        .expect("the legacy void is stored");
+        .expect("payment voided");
     let of = |answer: &serde_json::Value, field: &str| {
         let row = &answer["rows"][0];
         let value = &row[field];
@@ -480,7 +480,7 @@ async fn a_payment_reports_what_it_still_holds_after_a_refund() {
     .await;
     let old = all["rows"]
         .as_array()
-        .expect("payment totals by method")
+        .expect("one row per payment method")
         .iter()
         .find(|r| r["method"] == "card")
         .expect("voided card payment");
