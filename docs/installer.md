@@ -305,8 +305,13 @@ custom fields marked personal in the takeout or named as personal in the
 erasure log. Older entries lack custom keys, so only the takeout's marks
 are available for those entries. After reopening, the outbox delivers each
 erasure to its cleanup subscribers, including inspection even when switched
-off. Unheld reports expire and held reports wait for the hold to end.
-Erasure announcements stay out of scripts and webhooks.
+off. Only announcements created by restore skip scripts and webhooks.
+Ordinary announcements still waiting in the takeout keep their subscribers.
+
+**Check legal holds before discarding the takeout.** Restore knows only the
+holds recorded in the takeout. A repeated erasure can expire a report if
+its hold was placed later. Place those holds again. The takeout file still
+contains the report, so keep it until you have checked the holds.
 
 A release that verifies is then taken in this order: maintenance is turned on,
 a backup of the stack is taken and its checksum and file count are checked,

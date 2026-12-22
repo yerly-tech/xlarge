@@ -416,7 +416,7 @@ async fn two_passes_post_one_delivery_once() -> Result<()> {
 }
 
 #[tokio::test]
-async fn erasure_announcements_stay_inside_the_workspace() -> Result<()> {
+async fn only_an_ordinary_erasure_goes_to_the_endpoint() -> Result<()> {
     let db = ready().await?;
     let ctx = at(&db, 0).await?;
     let (egress, sent) = network("93.184.216.34", Arc::new(AtomicU16::new(204)));
@@ -435,7 +435,18 @@ async fn erasure_announcements_stay_inside_the_workspace() -> Result<()> {
         serde_json::json!({"entry":"one"}),
     )
     .await?;
+    event::publish(
+        ctx.handle(),
+        "erasure.done",
+        serde_json::json!({"entry":"two","restored":true}),
+    )
+    .await?;
+    let first = webhooks::dispatch(&ctx, &egress).await?;
+    assert_eq!((first.queued, first.delivered), (1, 1));
     assert_eq!(webhooks::dispatch(&ctx, &egress).await?.queued, 0);
-    assert!(sent.lock().unwrap().is_empty());
+    let calls = sent.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let body: serde_json::Value = serde_json::from_slice(&calls[0].body).expect("JSON");
+    assert_eq!(body["data"]["entry"], "one");
     Ok(())
 }

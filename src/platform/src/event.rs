@@ -320,15 +320,17 @@ pub async fn drain(
 ) -> Result<Pass> {
     let mut pass = Pass::default();
     for event in claim(handle, runner).await? {
+        let erasure = event.name == crate::erasure::DONE;
+        let restored = erasure && event.payload["restored"] == true;
         let listening: Vec<&SubscriberDef> = subscribers
             .iter()
             .filter(|def| {
-                // Erasure follows stored data even after a grant ends. Only
-                // explicit cleanup subscribers hear it, never wildcard scripts.
-                if event.name == crate::erasure::DONE {
-                    def.event == event.name
+                // Explicit cleanup follows stored data even after a grant ends.
+                // Wildcard scripts keep their grant check and skip replay only.
+                if def.event == event.name {
+                    erasure || ctx.may_use(def.name)
                 } else {
-                    (def.event == event.name || def.event == "*") && ctx.may_use(def.name)
+                    def.event == "*" && !restored && ctx.may_use(def.name)
                 }
             })
             // And one that already succeeded is not asked twice.

@@ -604,6 +604,42 @@ async fn a_restored_erasure_reaches_personal_fields_and_the_report_once() {
              purpose = 'Lift safety', retention_until = time::now() + 30d;")
         .bind(("person", id.to_owned())).bind(("file",report.id.clone()))
         .await.unwrap().check().unwrap();
+    let script = call(
+        &fixture,
+        &owner,
+        "scripts.propose",
+        serde_json::json!({
+            "name":"On erasure", "text":"1 + 1", "grants":""
+        }),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "scripts.approve",
+        serde_json::json!({
+            "id":script["id"],"digest":script["digest"]
+        }),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "scripts.subscribe",
+        serde_json::json!({
+            "id":script["id"],"event":erasure::DONE
+        }),
+    )
+    .await;
+    async fn runs(handle: &xlarge_platform::db::Handle) -> Vec<String> {
+        handle
+            .conn()
+            .query("SELECT VALUE ended FROM script_run")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap()
+    }
     let before = tenant::export(db, store, "acme").await.unwrap();
     handle
         .conn()
@@ -630,6 +666,21 @@ async fn a_restored_erasure_reaches_personal_fields_and_the_report_once() {
     let pending = tenant::export(db, store, "acme").await.unwrap();
     call(&fixture, &owner, "events.drain", serde_json::json!({})).await;
     assert!(store.get(&report.key).await.is_err());
+    assert_eq!(runs(&handle).await, ["ok"]);
+    let log = call(&fixture, &owner, "erasure.log", serde_json::json!({})).await;
+    let fields = log["rows"][0]["fields"].as_array().unwrap();
+    assert_eq!(
+        fields
+            .iter()
+            .filter(|field| *field == "custom_fields")
+            .count(),
+        1
+    );
+    assert!(
+        !fields
+            .iter()
+            .any(|field| field.as_str().unwrap().starts_with("custom:"))
+    );
     let original: Vec<serde_json::Value> = handle
         .conn()
         .query("SELECT * FROM erasure_log")
@@ -698,21 +749,13 @@ async fn a_restored_erasure_reaches_personal_fields_and_the_report_once() {
                 })
             },
         });
-        listeners.push(event::SubscriberDef {
-            name: "events.catch_all",
-            event: "*",
-            summary: "No scripts for erasures",
-            handler: |_, event| {
-                Box::pin(async move {
-                    assert_ne!(event.name, erasure::DONE);
-                    Ok(())
-                })
-            },
-        });
         for _ in 0..2 {
             let pass = event::drain(&ctx, back, &listeners, "test").await.unwrap();
             assert_eq!(pass.failed, 0);
         }
+        // An ordinary event still pending in the takeout retains its subscribers.
+        let expected = if key == "waiting" { vec!["ok"] } else { vec![] };
+        assert_eq!(runs(back).await, expected, "{key}");
         assert_eq!(CALLS.swap(0, Ordering::Relaxed), 1);
         assert!(store.get(&restored.key).await.is_err());
         let state: Option<String> = back
@@ -723,5 +766,78 @@ async fn a_restored_erasure_reaches_personal_fields_and_the_report_once() {
             .take(0)
             .unwrap();
         assert_eq!(state.as_deref(), Some("expired"));
+    }
+}
+
+#[tokio::test]
+async fn erasures_drain_before_and_after_restore_without_inspection() {
+    use crate::walk_helpers::ready_with_modules;
+    use xlarge_platform::event;
+    let modules = ["partners".into(), "departments".into(), "employees".into()];
+    let fixture = ready_with_modules(None, Some(&modules)).await;
+    let owner = fixture.owner().await;
+    let manager = fixture.joins(Role::Manager).await;
+    let partner = a_person_as_a_customer(&fixture, &owner).await;
+    let employee = call(
+        &fixture,
+        &owner,
+        "employees.create",
+        serde_json::json!({"name":"Ada Lovelace"}),
+    )
+    .await;
+    let db = &fixture.db;
+    let store = &fixture.files;
+    let dump = tenant::export(db, store, "acme").await.unwrap();
+    for (kind, person) in [("partner", partner), ("employees", employee)] {
+        call(
+            &fixture,
+            &owner,
+            "erasure.ask",
+            serde_json::json!({
+                "id":person["id"], "kind":kind, "reason":"asked"
+            }),
+        )
+        .await;
+        let step = waiting_step(&fixture, &manager).await;
+        call(
+            &fixture,
+            &manager,
+            "approvals.decide",
+            serde_json::json!({
+                "step":step,"decision":"approved"
+            }),
+        )
+        .await;
+    }
+    for key in ["acme", "restored"] {
+        if key == "restored" {
+            crate::restore(db, store, key, "Restored", &dump, "test")
+                .await
+                .unwrap();
+        }
+        let ctx = Ctx::system(db, store, key).await.unwrap();
+        let handle = ctx.handle();
+        let exists: Option<bool> = handle
+            .conn()
+            .query("RETURN schema::table::exists('inspection_report')")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(exists, Some(false), "{key}");
+        let pending = event::pending(handle).await.unwrap();
+        assert_eq!(
+            pending.iter().filter(|e| e.name == "erasure.done").count(),
+            2,
+            "{key}"
+        );
+        let pass = event::drain(&ctx, handle, &crate::modules::subscribers(), "test")
+            .await
+            .unwrap();
+        assert_eq!(
+            (pass.failed, pass.abandoned, pass.waiting),
+            (0, 0, 0),
+            "{key}: {pass:?}"
+        );
     }
 }

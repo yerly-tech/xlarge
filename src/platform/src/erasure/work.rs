@@ -121,7 +121,9 @@ impl Catalog {
     /// as the caller's log write. Catalog names cannot contain a colon, so
     /// custom keys can travel in the existing fields list through sweep and
     /// store moves. An older copy contributes no keys of its own.
-    pub(super) fn apply_one(&self) -> String {
+    pub(super) fn apply_one(&self, restored: bool) -> String {
+        // Keep the original payload for live subscribers.
+        let marker = if restored { ", restored: true" } else { "" };
         format!(
             "LET $label = 'Erased #' + <string> $n;
 {erase}    LET $own = array::union(
@@ -136,7 +138,7 @@ impl Catalog {
             WHERE kind = $t.table AND record = $t.id
     }};
     CREATE type::record('_outbox', rand::ulid()) SET
-        name = '{DONE}', payload = {{ entry: $entry }}, at = time::now(),
+        name = '{DONE}', payload = {{ entry: $entry{marker} }}, at = time::now(),
         attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
         script_depth = $script_depth;
 ",
@@ -161,7 +163,7 @@ impl Catalog {
         requested_by = $asker, decided_by = $decider, controller = $input.controller;
 }};
 ",
-            apply = self.apply_one()
+            apply = self.apply_one(false)
         )
     }
 }
@@ -200,7 +202,9 @@ pub(super) fn catalog() -> crate::error::Result<&'static Catalog> {
 /// no rows only if the workspace never reached the version that defined it.
 /// Keep the check and the read in one statement. The answer comes back
 /// already checked, so no caller can miss a read that failed.
-pub(super) async fn read_table(
+/// The read must be built from trusted SQL. Pass record identifiers and
+/// other input through `binds`.
+pub async fn read_table(
     handle: &crate::db::Handle,
     table: &str,
     module: &str,

@@ -374,7 +374,7 @@ RETURN IF record::exists(type::record('erasure_log', $entry)) {{ false }} ELSE {
     UPSERT erasure_counter:only SET last = math::max([last ?? 0, $n]);
     true
 }};",
-        apply = catalog.apply_one()
+        apply = catalog.apply_one(true)
     );
     let mut reapplied = 0;
     for copy in &copies {
