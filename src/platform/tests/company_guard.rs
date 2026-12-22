@@ -365,20 +365,20 @@ const EXCEPTIONS: &[Exception] = &[
                  draft_values, which takes it from write_company",
     },
     Exception {
-        file: "invoice/src/collections.rs",
+        file: "invoice/src/collections/payments.rs",
         item: "PAYMENT_RECORDED",
         reason: "the bank module runs this statement inside its own transaction. \
                  The invoice was already read through get, which is company-filtered. \
                  Binding $xl_open here would break that caller, and this lane does not own bank",
     },
     Exception {
-        file: "invoice/src/collections.rs",
+        file: "invoice/src/collections/payments.rs",
         item: "PAYMENT_VOIDED",
         reason: "the same statement the bank runs for a void. The payment's invoice was \
                  already refused when this request cannot see it",
     },
     Exception {
-        file: "invoice/src/collections.rs",
+        file: "invoice/src/collections/payments.rs",
         item: "PAYMENT_REFUNDED",
         reason: "the same statement the payment's refund runs inside its own \
                  transaction. The payment was already read through payment, which \

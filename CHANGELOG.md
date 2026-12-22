@@ -453,6 +453,7 @@ it is published.
 - A workspace brought forward from an older build gives the rows it already held the default of every field added since, once (`xlarge_platform::schema`, `defaults`). SurrealDB writes a `DEFAULT` only when a row is created, and on 3.3.5 an `UPDATE` of a row lacking a typed field is refused: a bce99de workspace started on v0.1.0-core.4 lost every customer from `partners.list` (`relation`), and its next save of one failed. The fill keeps each table's guards (`version` moves, `READONLY` returns, a row a guard keeps stays as it was and is counted), touches no field already defined as `option<…>`, is recorded in `_default_filled` so a large table is read once and a fill stopped half way finishes at the next boot, and leaves a field the file backfills itself to the file, whose statements on rows now run after it. `main_walks::old_rows` applies the bce99de schema (`src/apps/server/tests/fixtures/bce99de`), writes a row in every table, boots this build and fails on an old row without a field's default, saying what to write.
 - The upgrade of such a workspace no longer stops on its own backfills: inspection's three one-field backfills, campaigns' `readers` backfill without its `version` move, manufacturing's company for a state log (now let through its append-only guard once), an issued invoice's new fields and lines (let through their freeze once with the defaults they meant), and weighbridge's gram conversion (`NONE * 1000` for a ticket with one weight, and its old `READONLY` kilograms).
 - Products written before stock was enabled survive the upgrade with their moves: stock's guards treat absent lot and serial tracking as `false`, so the default fill no longer looks like a tracking change, both fields are filled and the product can still be renamed.
+- Held journal entries reject excess decimal places, and new deferral shares use the books' currency precision.
 - A nightly recycle rule names only a datetime field the table really stores.
   A text field, a missing one and an optional one are refused when the rule is
   saved, and a row whose date is NONE is open, not old: SurrealDB orders NONE
@@ -752,6 +753,6 @@ first told the customer the wrong thing (invariant 859).
 - A first count made while a stocktake closes now either raises an approval request for the difference or tells the counter the stocktake has closed.
 - The ERP import dry run now flags supplier-only partners, invalid or duplicate invoice numbers, future payments and totals that disagree with the workspace’s tax and rounding settings before loading open invoices.
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
-- Held journal entries reject excess decimal places, and new deferral shares use the books' currency precision.
+- `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
