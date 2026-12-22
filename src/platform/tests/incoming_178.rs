@@ -129,6 +129,10 @@ fn landers() {
         // writes it, so a test counts the tickets the workspace holds.
         incoming::land_tickets_with(Arc::new(|ctx: Ctx, arrived: Arrived| {
             Box::pin(async move {
+                // A letter the helpdesk refuses for what it says.
+                if arrived.subject == "Cannot be a ticket" {
+                    return Err(AppError::new("helpdesk.say_the_title").on_field("title"));
+                }
                 this_test()
                     .lock()
                     .expect("tickets")
@@ -173,6 +177,11 @@ impl Ready {
 }
 
 async fn ready() -> Result<Ready> {
+    ready_with(Store::in_memory()).await
+}
+
+/// The same workspace, its files kept in the store given.
+async fn ready_with(files: Store) -> Result<Ready> {
     no_network();
     second_step::serve(second_step::Served {
         key: || Some(&*KEY),
@@ -197,7 +206,6 @@ async fn ready() -> Result<Ready> {
     }
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
-    let files = Store::in_memory();
     let mut sessions = Vec::new();
     for (email, role) in [
         ("owner@acme.com", Role::Owner),
@@ -1490,4 +1498,253 @@ async fn a_mailbox_read_stops_at_its_total() -> Result<()> {
     assert_eq!(nightly.largest, 8_000_000);
     assert!(nightly.messages > 0 && nightly.bytes >= nightly.largest);
     Ok(())
+}
+
+/// A JPEG cut off half way: its second segment says it is longer than what
+/// is left of the file.
+const CUT_JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBg==";
+/// A small PDF that is kept as it is.
+const GOOD_PDF: &str = "JVBERi0xLjQKJSBhIHNtYWxsIGdvb2QgZmlsZQolJUVPRgo=";
+
+/// A letter with two files: a picture cut off half way, then a good PDF.
+fn with_a_cut_picture(from: &str, to: &str, id: &str, subject: &str) -> String {
+    format!(
+        "From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=bound\r\n\r\n--bound\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe photo and the offer.\r\n--bound\r\nContent-Type: image/jpeg; name=\"photo.jpg\"\r\nContent-Disposition: attachment; filename=\"photo.jpg\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{CUT_JPEG}\r\n--bound\r\nContent-Type: application/pdf; name=\"offer.pdf\"\r\nContent-Disposition: attachment; filename=\"offer.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{GOOD_PDF}\r\n--bound--\r\n"
+    )
+}
+
+/// The names of the files on one record, sorted.
+async fn names_on(ready: &Ready, about: &str) -> Result<Vec<String>> {
+    let mut names: Vec<String> = xlarge_platform::files::about(ready.owner.handle(), about)
+        .await?
+        .into_iter()
+        .map(|file| file.name)
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// The words of the file of this name on one record.
+async fn words_of(ready: &Ready, about: &str, name: &str) -> Result<String> {
+    let found = xlarge_platform::files::about(ready.owner.handle(), about)
+        .await?
+        .into_iter()
+        .find(|file| file.name == name)
+        .ok_or_else(|| AppError::not_found("files.not_found"))?;
+    let (_, bytes) =
+        xlarge_platform::files::read(ready.owner.handle(), ready.owner.files(), &found.id).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// What `mail.fetch` answered, by field.
+async fn fetched(ready: &Ready) -> Result<serde_json::Value> {
+    ready
+        .call(&ready.owner, "mail.fetch", serde_json::json!({}))
+        .await
+}
+
+/// A letter whose picture cannot be kept lands with its other files, and a
+/// note named after the picture says, in the workspace's language, what was
+/// left out. The letter after it lands in the same read, and a second read
+/// adds nothing.
+#[tokio::test]
+async fn a_picture_that_cannot_be_kept_leaves_a_note_and_the_letters_after_it_land() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        xlarge_platform::language::set_workspace(&ready.owner, Some("de")).await?;
+        let port = a_mailbox(vec![
+            with_a_cut_picture(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "cut-1@example.com",
+                "A photo and an offer",
+            ),
+            letter(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "cut-2@example.com",
+                "After the photo",
+                "Please call.",
+            ),
+        ])
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "sales", "target": "lead" }),
+            )
+            .await?;
+
+        let first = fetched(&ready).await?;
+        assert_eq!(first["landed"], 2, "{first}");
+        assert_eq!(first["failed"], 0, "{first}");
+        assert_eq!(handed().0, ["A photo and an offer", "After the photo"]);
+        assert_eq!(
+            names_on(&ready, "crm_lead:L1").await?,
+            ["offer.pdf", "photo.jpg.txt"]
+        );
+        let note = words_of(&ready, "crm_lead:L1", "photo.jpg.txt").await?;
+        let sentence = xlarge_platform::i18n::say("de", "files.picture_unreadable", &[]);
+        assert!(note.contains(&sentence), "{note}");
+        assert!(note.contains("photo.jpg"), "{note}");
+        assert!(
+            words_of(&ready, "crm_lead:L1", "offer.pdf")
+                .await?
+                .starts_with("%PDF-1.4")
+        );
+
+        let second = fetched(&ready).await?;
+        assert_eq!(
+            (&second["landed"], &second["skipped"]),
+            (&0.into(), &2.into()),
+            "{second}"
+        );
+        assert_eq!(
+            names_on(&ready, "crm_lead:L1").await?,
+            ["offer.pdf", "photo.jpg.txt"]
+        );
+        assert_eq!(count(&ready, "attachment").await?, 2);
+        Ok(())
+    })
+    .await
+}
+
+/// A letter refused for what it says is counted and the read goes on: the
+/// letter after it lands, and a later read tries the refused one again.
+#[tokio::test]
+async fn a_letter_refused_for_a_reason_of_its_own_does_not_end_the_read() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let port = a_mailbox(vec![
+            letter(
+                "Cem <cem@example.com>",
+                "help@acme.test",
+                "own-1@example.com",
+                "Cannot be a ticket",
+                "Words.",
+            ),
+            letter(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "own-2@example.com",
+                "After the refused one",
+                "Please call.",
+            ),
+        ])
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        for (local, target) in [("help", "ticket"), ("sales", "lead")] {
+            ready
+                .call(
+                    &ready.manager,
+                    "mail.set_alias",
+                    serde_json::json!({ "local": local, "target": target }),
+                )
+                .await?;
+        }
+
+        let first = fetched(&ready).await?;
+        assert_eq!(
+            (&first["landed"], &first["failed"]),
+            (&1.into(), &1.into()),
+            "{first}"
+        );
+        assert_eq!(handed().0, ["After the refused one"]);
+        let again = fetched(&ready).await?;
+        assert_eq!(
+            (&again["landed"], &again["skipped"], &again["failed"]),
+            (&0.into(), &1.into(), &1.into()),
+            "{again}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// A store that cannot take a file ends the read and gives the letter back;
+/// the next read lands it, with its note, its other file and the letter after
+/// it, each once.
+#[tokio::test]
+async fn a_store_that_fails_once_lands_the_letter_on_the_next_read_with_nothing_twice() -> Result<()>
+{
+    landing(async {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/incoming-refused-store")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::folder(&root)?;
+        // A file where the workspace's folder must go: every write fails.
+        std::fs::write(root.join("tenants"), b"in the way").expect("in the way");
+        let ready = ready_with(store).await?;
+        let port = a_mailbox(vec![
+            with_a_cut_picture(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "store-1@example.com",
+                "Kept on the second read",
+            ),
+            letter(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "store-2@example.com",
+                "After the full store",
+                "Please call.",
+            ),
+        ])
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "sales", "target": "lead" }),
+            )
+            .await?;
+
+        let refused = fetched(&ready).await.expect_err("the store took nothing");
+        assert_eq!(refused.code, "files.not_written");
+        assert_eq!(count(&ready, "attachment").await?, 0);
+        std::fs::remove_file(root.join("tenants")).expect("out of the way");
+
+        let next = fetched(&ready).await?;
+        assert_eq!(next["landed"], 2, "{next}");
+        assert_eq!(
+            handed().0,
+            ["Kept on the second read", "After the full store"],
+            "a lead was opened twice"
+        );
+        assert_eq!(
+            names_on(&ready, "crm_lead:L1").await?,
+            ["offer.pdf", "photo.jpg.txt"]
+        );
+        let again = fetched(&ready).await?;
+        assert_eq!(again["skipped"], 2, "{again}");
+        assert_eq!(count(&ready, "attachment").await?, 2);
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    })
+    .await
 }

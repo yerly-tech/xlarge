@@ -100,6 +100,15 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
     }
 }
 
+/// Whether an error `land_one` answered belongs to that letter: refused for
+/// what it says or where it was sent, so the letters after it are read on and
+/// it is tried again at a later read. An error of the database or the file
+/// store (a 5xx, a busy or conflicting write, a limit) would fail every
+/// letter after it the same way, so it ends the read.
+pub(super) fn the_letters_own(err: &AppError) -> bool {
+    err.status < 500 && err.status != 429 && err.code != "db.conflict"
+}
+
 /// The work of one claimed letter: its record, unless an earlier read wrote
 /// it, and then its files. Each step is written as it is done, so a later
 /// read starts where this one stopped.
@@ -456,8 +465,10 @@ async fn keep_files(ctx: &Ctx, about: &str, message: &mail_parser::Message<'_>) 
         let Some((name, content_type, bytes)) = part_bytes(part) else {
             continue;
         };
-        // A file an earlier read of this letter kept is not kept twice.
-        files::attach_once(
+        // A file an earlier read of this letter kept is not kept twice. A
+        // file refused for what it is leaves a note in its place and does
+        // not stop the letter.
+        files::attach_once_or_note(
             ctx.handle(),
             ctx.files(),
             ctx.tenant(),

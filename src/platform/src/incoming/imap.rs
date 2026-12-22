@@ -10,7 +10,7 @@ use crate::context::Ctx;
 use crate::error::{AppError, Result};
 
 use super::fence::{Fence, Fenced};
-use super::landing::{One, land_one};
+use super::landing::{One, land_one, the_letters_own};
 use super::letter::clean_id;
 use super::settings::{Mailbox, password, place_of, row, security_of};
 use super::state::{already_among, held_among, remember, waiting_for_an_app};
@@ -40,6 +40,10 @@ pub struct Fetched {
     /// reader can tell on its own whether landing them is right. Never
     /// fetched until the owner decides.
     pub held: i64,
+    /// Not landed: refused for a reason of its own, such as what it says or
+    /// the address it came to. The letters after it are read on, and a later
+    /// read tries it again.
+    pub failed: i64,
 }
 
 /// What one read of the mailbox may take. A message is fetched alone, one
@@ -362,12 +366,19 @@ where
                 continue;
             };
             taken = taken.saturating_add(body.len());
-            match land_one(ctx, &body, limits.largest).await? {
-                One::Landed => fetched.landed += 1,
-                One::Skipped => fetched.skipped += 1,
-                One::Unmatched => fetched.unmatched += 1,
-                One::Waiting => fetched.waiting += 1,
-                One::Held => fetched.held += 1,
+            match land_one(ctx, &body, limits.largest).await {
+                Ok(One::Landed) => fetched.landed += 1,
+                Ok(One::Skipped) => fetched.skipped += 1,
+                Ok(One::Unmatched) => fetched.unmatched += 1,
+                Ok(One::Waiting) => fetched.waiting += 1,
+                Ok(One::Held) => fetched.held += 1,
+                // One letter's own refusal does not stop the ones after it.
+                // Neither its sender nor its subject is written down.
+                Err(err) if the_letters_own(&err) => {
+                    tracing::warn!(code = %err.code, number = one.number, "a letter was not landed; the read goes on");
+                    fetched.failed += 1;
+                }
+                Err(err) => return Err(err),
             }
         }
     }

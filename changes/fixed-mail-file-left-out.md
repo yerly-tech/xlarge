@@ -1,0 +1,1 @@
+- An incoming mail with a file that cannot be kept, such as a photo cut off half way, now lands with its other files and a short text note in that file's place, and one mail that cannot be filed no longer stops the mails after it in the same read.
