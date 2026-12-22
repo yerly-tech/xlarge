@@ -428,9 +428,9 @@ async fn a_payment_reports_what_it_still_holds_after_a_refund() {
              void_reason = 'Full refund', version += 1;",
         )
         .await
-        .unwrap()
+        .expect("create a legacy void")
         .check()
-        .unwrap();
+        .expect("the legacy void is stored");
     let of = |answer: &serde_json::Value, field: &str| {
         let row = &answer["rows"][0];
         let value = &row[field];
@@ -480,7 +480,7 @@ async fn a_payment_reports_what_it_still_holds_after_a_refund() {
     .await;
     let old = all["rows"]
         .as_array()
-        .unwrap()
+        .expect("payment totals by method")
         .iter()
         .find(|r| r["method"] == "card")
         .expect("voided card payment");
