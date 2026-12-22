@@ -110,11 +110,14 @@ struct Found {
 }
 
 impl Found {
-    fn current(&self, fingerprint: &str) -> bool {
+    fn matches_definition(&self, fingerprint: &str) -> bool {
         self.kept_fingerprint.as_deref() == Some(fingerprint)
             && self.shown.is_some()
             && (self.kept_shown.is_none() || self.kept_shown == self.shown)
-            && self.status.as_deref() == Some("ready")
+    }
+
+    fn current(&self, fingerprint: &str) -> bool {
+        self.matches_definition(fingerprint) && self.status.as_deref() == Some("ready")
     }
 }
 
@@ -252,7 +255,10 @@ pub(crate) async fn build_behind(handle: &Handle, indexes: Vec<IndexStatement>) 
             Ok(()) => mark(handle, &index, false),
             Err(err) if err.code == "db.index_watch_ended" => mark(handle, &index, false),
             Err(err) => {
-                if matches!(err.code.as_str(), "db.index_failed" | "db.index_stalled") {
+                if matches!(
+                    err.code.as_str(),
+                    "db.index_failed" | "db.index_stalled" | "db.index_changed"
+                ) {
                     mark(handle, &index, true);
                 }
                 tracing::error!(database = handle.database(), table = index.table.as_str(),
@@ -295,19 +301,26 @@ impl Progress {
 async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
     let wanted = fingerprint(index);
     start(handle, index, &wanted).await?;
+    // A competing server can replace the index after our atomic start.
+    // Bound replacements, never the duration of the requested build.
+    let mut retries = 2;
     let mut progress = Progress::new(Instant::now());
     loop {
         let live = found(handle, index).await?;
-        if live.current(&wanted) {
-            return Ok(());
-        }
         match live.status.as_deref() {
+            None | Some("aborted") => return Err(AppError::internal("db.index_watch_ended")),
+            _ if !live.matches_definition(&wanted) => {
+                if retries == 0 {
+                    return Err(AppError::internal("db.index_changed"));
+                }
+                retries -= 1;
+                start(handle, index, &wanted).await?;
+                progress = Progress::new(Instant::now());
+            }
+            Some("ready") => return Ok(()),
             Some("error") => {
                 return Err(AppError::internal("db.index_failed")
                     .with("reason", live.reason.unwrap_or_default()));
-            }
-            None | Some("ready" | "aborted") => {
-                return Err(AppError::internal("db.index_watch_ended"));
             }
             _ => {
                 if progress.stalled(Instant::now(), live.counters) {
@@ -356,7 +369,7 @@ fn start_statement(index: &IndexStatement) -> String {
             LET $shown = (INFO FOR TABLE {table}).indexes[$name];
             LET $state = IF $shown != NONE {{ (INFO FOR INDEX {name} ON {table}).building.status }};
             IF $shown = NONE OR $state IN ['error', 'aborted'] OR
-               ($state = 'ready' AND $shown != $expected AND
+               ($shown != $expected AND
                    ($key.fingerprint != $wanted OR $key.shown != $shown)) {{
                 {statement} CONCURRENTLY;
                 UPSERT $key SET fingerprint = $wanted, shown = (INFO FOR TABLE {table}).indexes[$name];

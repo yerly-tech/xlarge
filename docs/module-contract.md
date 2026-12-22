@@ -281,9 +281,12 @@ The server records the version and fingerprint of each schema or extension
 when its last index is `ready` and any storage format rebuild has succeeded.
 If a build fails or the watch stops, the next start retries the file.
 Servers check the live definition and start a build in one database statement.
-Other servers follow the same build. There is no limit on total build time.
+Servers requesting the same definition follow one build. A different definition
+replaces even a running build. If another writer replaces the requested index
+during the watch, the server retries twice before reporting a conflict through
+`/health`. There is no limit on total build time.
 A watch reports a stall after 30 minutes without a row scanned or an update
-applied. A later start checks the database again and follows any running build.
+applied. A later start checks the live definition again.
 Once definitions, backfills and constraints are in place, features such as
 automation can use them while ordinary indexes build. A restore starts at
 version zero and its source version only informs one-time migrations.
