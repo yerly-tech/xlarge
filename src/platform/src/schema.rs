@@ -969,7 +969,7 @@ mod tests {
                 &handle,
                 &module,
                 version,
-                "DEFINE TABLE OVERWRITE newer SCHEMALESS;",
+                "DEFINE TABLE OVERWRITE newer SCHEMALESS PERMISSIONS FOR select FULL;",
             )
             .await?;
             record_applied(&handle, Some(&before), late.current()).await?;
