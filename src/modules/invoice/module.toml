@@ -344,8 +344,8 @@ quantities = [
   # What a line came to when its invoice was issued: net, VAT and withholding,
   # kept so an issued invoice reads one amount everywhere.
   "invoice_line.issued_net", "invoice_line.issued_vat", "invoice_line.issued_withheld",
-  # A price note's net. Its VAT is the original line's rate, worked out, not stored.
-  "invoice_note_line.net",
+  # A price note keeps the net and withheld VAT. VAT uses the original line's rate.
+  "invoice_note_line.net", "invoice_note_line.withheld",
   # The cash-rounding plug stored on an issued invoice (spec 178).
   "invoice.rounding",
   # What an invoice, a payment, a return and a price note come to in the
@@ -354,7 +354,7 @@ quantities = [
   "invoice.base_net", "invoice.base_vat", "invoice.base_owed",
   "invoice_payment.base_settled", "invoice_payment.base_cash", "invoice_payment.cash_rate",
   "invoice_return.base_settled", "invoice_return.base_vat", "invoice_return.base_withheld",
-  "invoice_note.base_settled", "invoice_note.base_gross", "invoice_note.base_vat",
+  "invoice_note.base_settled", "invoice_note.base_gross", "invoice_note.base_vat", "invoice_note.base_withheld",
   # A payment term's early discount, and the installments copied onto an
   # invoice or kept on the term (spec 178). Amounts are worked out.
   "invoice.payment_discount_percent", "invoice.payment_discount_days",
