@@ -23,3 +23,5 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 - Eine Überweisung behält die IBAN, mit der sie vorbereitet wurde. Eine neue IBAN zeigen nur Überweisungen, die nach der Freigabe vorbereitet werden.
 - **Gebührenprofil** ist das Buchungsprofil, das die Gebühr des Anbieters tragen wird. Bis dieses Profil ein Konto nennt, bleibt die Gebühr unverbucht.
 - Die Erstattung einer Rechnungszahlung wird an dem Tag erfasst, an dem Sie das Geld zurückgeben, zum Kurs dieses Tages; die Zahlung selbst bleibt, wie sie war. Eine Zahlung in einer anderen Währung als ihre Rechnung lässt sich hier nicht erstatten, denn umgerechnet wird nicht.
+
+Wurde die Erfassung einer Zahlung unterbrochen, schließt eine Erstattung sie zuerst ab. Falls das fehlschlägt, gleichen Sie die Zahlung vor dem nächsten Versuch mit der Rechnung ab.

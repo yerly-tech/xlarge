@@ -23,3 +23,5 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 - A transfer keeps the IBAN it was prepared with. A new IBAN shows only on transfers prepared after the change is approved.
 - **Fee profile** is the posting profile that will carry the provider's fee. Until that profile names an account, the fee is kept and not posted.
 - A refund of an invoice's payment is recorded on the day you give the money back, at that day's rate, and the payment itself stays as it was. A payment taken in another currency than its invoice's cannot be refunded here, because nothing is converted.
+
+If recording a payment was interrupted, a refund first finishes recording it. If that fails, reconcile the payment with the invoice before trying again.

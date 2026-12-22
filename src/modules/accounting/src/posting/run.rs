@@ -39,9 +39,31 @@ pub struct Refused {
 
 /// Every document the ledger posts: what invoice issued, was paid and came
 /// back, and what goods cost and were worth as they moved (spec 079).
-pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<ToPost>> {
+pub(crate) async fn documents(
+    ctx: &Ctx,
+    profiles: &HashMap<String, Profile>,
+) -> Result<Vec<ToPost>> {
     let mut documents =
         xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
+    // Use the same profile snapshot and fiscal mapping for the principal
+    // and its difference. Both payments and refunds use the debit line,
+    // even though the refund posts its principal with the opposite sign.
+    let mut cash = HashMap::new();
+    for doc in &documents {
+        if doc.profile.starts_with("payment.")
+            && let Some((_, id)) = doc.document.split_once(':')
+            && let Some(line) = profiles
+                .get(&doc.profile)
+                .and_then(|p| p.lines.iter().find(|l| l.side == "debit"))
+        {
+            cash.insert(format!("fx:{id}"), line.account.clone());
+        }
+    }
+    for doc in &mut documents {
+        if let Some(account) = cash.remove(&doc.document) {
+            doc.account = Some(account);
+        }
+    }
     documents.extend(crate::intake::to_post(ctx).await?);
     Ok(documents)
 }
@@ -60,12 +82,12 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
     let by = "posting";
     let today = ctx.today().to_string();
     crate::intake::collect_pending(ctx).await?;
-    let documents = documents(ctx).await?;
     let profiles: HashMap<String, Profile> = profiles(handle)
         .await?
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
+    let documents = documents(ctx, &profiles).await?;
     let mut drafter = Drafter::new(handle).await?;
     let sides = drafter.sides();
     let places = crate::intake::places(ctx).await?;

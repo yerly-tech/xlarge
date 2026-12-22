@@ -1,3 +1,7 @@
+-- invoice, schema version 37: a void holds zero. Keep the signed rounding
+-- differences of settled invoices, each with its own source and day.
+-- Existing invoices gain no adjustment.
+--
 -- invoice, schema version 36: a refund of a payment is a row of its own
 -- (`invoice_refund`), with its day, its rate and what it comes to in the
 -- workspace's own currency. The payment's row is only ever voided, and not
@@ -562,6 +566,16 @@ DEFINE FIELD OVERWRITE customer_country ON invoice TYPE string DEFAULT 'TR'
     ASSERT string::matches($value, '^[A-Z]{2}$');
 DEFINE FIELD OVERWRITE customer_e_invoice ON invoice TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE cancelled_on ON invoice TYPE option<string>;
+-- Only a settlement with a rounding difference adds an entry. Its signed
+-- debit to receivables and its date survive reopening and later settlement.
+DEFINE FIELD OVERWRITE settlement_fx ON invoice TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE settlement_fx.*.source ON invoice TYPE string;
+DEFINE FIELD OVERWRITE settlement_fx.*.day ON invoice TYPE string;
+DEFINE FIELD OVERWRITE settlement_fx.*.minor ON invoice TYPE int ASSERT $value != 0;
+DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON TABLE invoice
+    WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
+         AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
+    THEN { THROW '{"code":"invoice.frozen","field":"state"}' };
 DEFINE FIELD OVERWRITE created_by ON invoice TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE created_at ON invoice TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON invoice TYPE int DEFAULT 1;
@@ -919,14 +933,15 @@ DEFINE FIELD OVERWRITE base_settled ON invoice_payment TYPE option<int>;
 DEFINE FIELD OVERWRITE base_cash ON invoice_payment TYPE option<int>;
 DEFINE FIELD OVERWRITE cash_rate ON invoice_payment TYPE option<decimal>;
 -- What was given back of it, and what it still holds: worked out from its
--- refunds each time it is read, never stored (schema version 36). Whether it
--- was voided is asked apart.
+-- refunds each time it is read, never stored (schema version 36). It
+-- holds nothing once voided, including payments voided before refunds had rows.
 DEFINE FIELD OVERWRITE refunded ON invoice_payment TYPE decimal COMPUTED {
     LET $payment = $this.id;
     RETURN <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
 };
 DEFINE FIELD OVERWRITE held ON invoice_payment TYPE decimal COMPUTED {
     LET $payment = $this.id;
+    IF $this.voided_at != NONE { RETURN 0dec };
     RETURN $this.amount
         - <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
 };

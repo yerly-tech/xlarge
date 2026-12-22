@@ -104,7 +104,9 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
         .expect_err("no euro account is named");
     assert_eq!(unnamed.code, "payment.iban_currency");
 
-    let opened = engine::begin(&owner, "transfer", "invoice", "inv-1", 1500, "try").await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    let invoice = books::one_invoice(&db, "acme", &owner, &handle).await?;
+    let opened = engine::begin(&owner, "transfer", "invoice", &invoice.id, 1500, "try").await?;
     assert_eq!(opened.state, "pending");
     assert_eq!(opened.fee_kurus, 0);
     let page = engine::notice(&owner, &opened.id).await?;
@@ -211,7 +213,9 @@ async fn a_person_confirms_a_transfer_and_records_a_refund_through_the_door() ->
     let db = Db::in_memory().await?;
     let owner = workspace(&db, "door").await?;
     settings::save(&owner, save("transfer", 0, Some("TRY"), Some(TRY_IBAN))).await?;
-    let opened = engine::begin(&owner, "transfer", "invoice", "inv-door", 1500, "TRY").await?;
+    let handle = db.tenant(&TenantId::parse("door")?).await?;
+    let invoice = books::one_invoice(&db, "door", &owner, &handle).await?;
+    let opened = engine::begin(&owner, "transfer", "invoice", &invoice.id, 1500, "TRY").await?;
     assert_eq!(opened.state, "pending");
 
     let mut registry = Registry::new();

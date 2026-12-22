@@ -417,6 +417,20 @@ async fn a_payment_reports_what_it_still_holds_after_a_refund() {
         .expect("the refund")
         .check()
         .expect("the refund holds");
+    // The old full-refund path voided the receipt without a refund row.
+    handle
+        .conn()
+        .query(
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
+         CREATE invoice_payment:old SET invoice = invoice:a, paid_on = '2026-09-15',
+             amount = 13dec, method = 'card', created_by = $owner;
+         UPDATE invoice_payment:old SET voided_at = time::now(), voided_by = $owner,
+             void_reason = 'Full refund', version += 1;",
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
     let of = |answer: &serde_json::Value, field: &str| {
         let row = &answer["rows"][0];
         let value = &row[field];
@@ -454,6 +468,26 @@ async fn a_payment_reports_what_it_still_holds_after_a_refund() {
     .await;
     assert_eq!(sums["count"], 1, "{sums}");
     assert_eq!(of(&sums, "sum_amount"), rust_decimal::Decimal::from(150));
+    let all = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source":"payments","group_by":"method",
+            "measures":[{"fn":"sum","field":"amount"}]
+        }),
+    )
+    .await;
+    let old = all["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["method"] == "card")
+        .expect("voided card payment");
+    assert_eq!(
+        of(&serde_json::json!({"rows":[old]}), "sum_amount"),
+        rust_decimal::Decimal::ZERO
+    );
 }
 
 async fn check_payment_filter(op: &str, value: serde_json::Value) {

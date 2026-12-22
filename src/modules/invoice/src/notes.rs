@@ -576,7 +576,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         // What is owed and what 120 holds stay whole numbers with the note,
         // or it is refused by name before it is written.
         let gross = standing.convert(adding)?;
-        standing.debited(crate::allocation::minor(adding, places)?, gross)?;
+
         (None, Some(gross))
     } else {
         let settles = crate::allocation::minor(adding, places)?;
@@ -665,6 +665,15 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let take = series::taking(&key, &period, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
     let id = ids::new_id();
+    let fx = match base_gross {
+        Some(gross) => standing.settlement_fx(
+            crate::allocation::plus(standing.owed, crate::allocation::minor(adding, places)?)?,
+            crate::allocation::plus(standing.base, gross)?,
+            format!("note:{id}"),
+            &on,
+        )?,
+        None => serde_json::json!([]),
+    };
     let lines: Vec<serde_json::Value> = prepared
         .iter()
         .map(|line| serde_json::json!({ "id": line.id, "net": line.net }))
@@ -675,21 +684,21 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // number is taken and before any cap is asked of what was read.
     let written = if debit && origin.is_some() {
         handle.guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1, settlement_fx = array::concat(settlement_fx ?? [], $fx)
                  WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
              {take} {DEBIT_WITH_ORIGIN} {NOTE_LINES}"
         ))
     } else if debit {
         handle.guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1, settlement_fx = array::concat(settlement_fx ?? [], $fx)
                  WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
              {take} {DEBIT_HEAD} {NOTE_LINES}"
         ))
     } else {
         handle.guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1, settlement_fx = array::concat(settlement_fx ?? [], $fx)
                  WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
              {take} {CREDIT_HEAD} {NOTE_LINES}"
@@ -699,6 +708,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     written
         .bind("xl_open", open)
         .bind("xl_companies", companies)
+        .bind("fx", fx)
         .bind("seen", standing.version)
         .bind("base_settled", base_settled)
         .bind("base_gross", base_gross)

@@ -354,6 +354,10 @@ async fn a_prepared_transfer_keeps_its_iban_and_a_change_waits_for_a_yes() -> Re
 /// person of the first company cannot name the second company's account.
 #[tokio::test]
 async fn each_company_names_its_own_transfer_iban() -> Result<()> {
+    companies().await.map(|_| ())
+}
+
+async fn companies() -> Result<(Ctx, Ctx, String)> {
     let space = workspace("walls").await?;
     let registry = registry();
     let home_invoice =
@@ -413,7 +417,7 @@ async fn each_company_names_its_own_transfer_iban() -> Result<()> {
         .await
         .expect_err("not the operator's company");
     assert_eq!(refused.code, "payment.iban_currency");
-    Ok(())
+    Ok((operator, south, south_transfer))
 }
 
 /// A workspace from before schema version 9: one lira IBAN with no company,
@@ -474,5 +478,48 @@ async fn a_transfer_prepared_before_the_copy_keeps_the_iban_it_showed() -> Resul
         .await?
         .check();
     assert!(moved.is_err(), "the copy on a prepared transfer moved");
+    Ok(())
+}
+
+#[tokio::test]
+async fn south_refunds_stay_out_of_home_posting() -> Result<()> {
+    let (operator, south, id) = companies().await?;
+    let done = engine::confirm(&south, &id).await?;
+    assert_eq!(done.amount_kurus, 60000);
+    engine::refund(&south, &id, 1700).await?;
+    let ours = xlarge_module_invoice::posting::refunds_to_post(south.handle()).await?;
+    assert_eq!(ours.len(), 1);
+    assert_eq!(ours[0].gross, rust_decimal::Decimal::from(-17));
+    assert!(
+        xlarge_module_invoice::posting::refunds_to_post(operator.handle())
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn south_refund_requires_access_before_and_after_linking() -> Result<()> {
+    let (operator, south, id) = companies().await?;
+    engine::stop_once_for_test(&id, engine::Stop::AfterFee);
+    assert_eq!(
+        engine::confirm(&south, &id).await.unwrap_err().code,
+        "payment.stale"
+    );
+    for linked in [false, true] {
+        if linked {
+            assert_eq!(engine::confirm(&south, &id).await?.refunded_kurus, 0);
+        }
+        let err = registry()
+            .call(
+                &operator,
+                "payment.refund",
+                json!({"id":id,"amountKurus":1700}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "invoice.no_such_invoice");
+    }
+    assert_eq!(engine::confirm(&south, &id).await?.refunded_kurus, 0);
     Ok(())
 }

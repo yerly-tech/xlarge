@@ -122,11 +122,14 @@ name it (spec 020).
   row is never changed or deleted (`invoice.refund_kept`), and a payment with
   one cannot be voided (`invoice.payment_has_refunds`), by a bank line undone
   either. The cash is the amount at the refund day's rate, half up, and a
-  currency with no rate for the day is refused by name. Two cases differ: at
-  the invoice's own rate the cash is what the receivable gets back, so there
-  is no difference; and the refund that gives back the last of a payment at
-  the rate the payment came in at takes what is left of its cash, so the
-  account ends at nought. The posting run posts `refund:<id>` under the
+  currency with no rate for the day is refused by name. The last refund
+  at the payment's rate returns the remaining cash, including when the
+  invoice used that rate too. Otherwise a refund at the invoice rate equals
+  the share restored to receivables. A voided payment holds zero, including
+  one voided by a full refund before the upgrade. Schema 37 also keeps any
+  rounding difference when a debit note, cancellation or void settles the
+  invoice. The difference clears 120 against 646 or 656 on that day's books.
+  The posting run posts `refund:<id>` under the
   payment's own profile (`payment.<method>`) with its amounts below nought,
   and `fx:<refund id>` for its own exchange difference, both on the refund's
   day. A payment an older build's refund lowered keeps the amount it was left

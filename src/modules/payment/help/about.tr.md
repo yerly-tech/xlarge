@@ -23,3 +23,5 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 - Bir havale hazırlandığı IBAN'ı korur. Yeni IBAN yalnızca değişiklik onaylandıktan sonra hazırlanan havalelerde görünür.
 - **Komisyon profili**, sağlayıcının komisyonunu taşıyacak kayıt profilidir. O profil bir hesap adlandırana kadar komisyon saklanır ve kaydedilmez.
 - Bir fatura ödemesinin iadesi, parayı geri verdiğiniz güne ve o günün kuruyla kaydedilir; ödemenin kendisi olduğu gibi kalır. Faturasından başka bir para birimiyle alınan ödeme buradan iade edilemez, çünkü çevrim yapılmaz.
+
+Ödeme kaydı yarım kaldıysa iade önce kaydı tamamlar. Kayıt tamamlanamazsa yeniden denemeden önce ödemeyi faturayla eşleştirin.

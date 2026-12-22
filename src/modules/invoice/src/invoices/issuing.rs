@@ -373,17 +373,22 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     // The other company's draft is cancelled first. A posted bill stays, and
     // the warning rides on the answer. A failed cancel leaves this invoice
     // issued, so the cancel can be retried (spec 189).
+    let standing = crate::allocation::standing(handle, &whole, None).await?;
+    let today = ctx.today().to_string();
+    let fx = standing.settlement_fx(0, 0, format!("cancel:{}", found.id), &today)?;
     let warning = crate::intercompany::on_cancelled(handle, &found.id).await?;
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "UPDATE type::record('invoice', $id) SET state = 'cancelled', cancelled_on = $today,
-                 version = version + 1 WHERE {READ_IN};",
+            "LET $moved = (UPDATE type::record('invoice', $id) SET state = 'cancelled', cancelled_on = $today,
+                 settlement_fx = array::concat(settlement_fx ?? [], $fx),
+                 version = version + 1 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
         ))
         .bind("id", found.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
-        .bind("today", ctx.today().to_string())
+        .bind("fx",fx).bind("seen",standing.version).bind("today", today)
         .run()
         .await?;
     let mut invoice = get(handle, &found.id).await?;

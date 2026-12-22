@@ -58,6 +58,10 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
 
 /// The same workspace, its invoice of `price` dollars.
 pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> {
+    world_in(db, price, rate, "USD").await
+}
+
+pub(crate) async fn world_in(db: &Db, price: &str, rate: &str, code: &str) -> Result<World> {
     let key = "acme";
     tenant::create(
         db,
@@ -82,8 +86,9 @@ pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> 
         .conn()
         .query(
             "CREATE bank_account SET name = 'Dollar', bank = 'Demo Bank', iban = $iban,
-                 currency = 'USD', ledger_account = '102';",
+                 currency = $code, ledger_account = '102';",
         )
+        .bind(("code", code.to_string()))
         .bind(("iban", USD_IBAN))
         .await?
         .check()?;
@@ -104,7 +109,7 @@ pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> 
         (
             "transfer",
             Some(USD_IBAN.to_string()),
-            Some("USD".to_string()),
+            Some(code.to_string()),
         ),
         ("demo", None, None),
     ] {
@@ -124,12 +129,22 @@ pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> 
         )
         .await?;
     }
+    if code != "USD" {
+        xlarge_module_currency::migrate(&handle).await?;
+        xlarge_module_currency::actions::seed(&handle).await?;
+        handle
+            .conn()
+            .query("UPDATE currency SET in_use = true, version += 1 WHERE code = $code")
+            .bind(("code", code.to_string()))
+            .await?
+            .check()?;
+    }
     let invoice = books::an_invoice(
         db,
         key,
         &owner,
         &handle,
-        (Some("USD"), price, "KDV0", Some(rate)),
+        (Some(code), price, "KDV0", Some(rate)),
     )
     .await?;
     xlarge_module_accounting::migrate(&handle).await?;
@@ -161,7 +176,7 @@ pub(crate) async fn usd_rate_today(world: &World, rate: &str) -> Result<()> {
 pub(crate) struct Row {
     pub(crate) state: String,
     pub(crate) invoice_payment: Option<String>,
-    unrecorded: Option<String>,
+    pub(crate) unrecorded: Option<String>,
 }
 
 pub(crate) async fn row(handle: &Handle, transaction: &str) -> Result<Row> {

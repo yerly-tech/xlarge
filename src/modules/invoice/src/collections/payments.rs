@@ -51,7 +51,9 @@ pub async fn record_payment(ctx: &Ctx, input: NewPayment) -> Result<Payment> {
             .await
         {
             Ok(_) => return payment(handle, &write.id).await,
-            Err(err) if err.code == "invoice.stale" && tries < 3 => continue,
+            Err(err) if matches!(err.code.as_str(), "invoice.stale" | "db.busy") && tries < 3 => {
+                continue;
+            }
             Err(err) => return Err(err),
         }
     }
@@ -200,8 +202,11 @@ pub(crate) const PAYMENT_VOIDED: &str =
          WHERE ($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)
          RETURN VALUE id);
      IF array::len($voided) = 0 { THROW '{\"code\":\"invoice.no_such_payment\",\"field\":\"id\"}' };
-     UPDATE type::record('invoice', $voided_payment.invoice) SET version = version + 1
-         WHERE ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies);";
+     LET $moved = (UPDATE type::record('invoice', $voided_payment.invoice) SET version = version + 1,
+         settlement_fx = array::concat(settlement_fx ?? [], $voided_payment.fx)
+         WHERE version = $voided_payment.seen AND ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies)
+         RETURN VALUE id);
+     IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };";
 
 /// A voiding checked and written down, not yet run: the values
 /// `PAYMENT_VOIDED` reads (spec 071).
@@ -220,7 +225,17 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     }
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
+    let invoice = crate::invoices::get(handle, &found.invoice).await?;
+    let standing =
+        crate::allocation::standing_except(handle, &invoice, None, Some(&found.id)).await?;
+    let fx = standing.settlement_fx(
+        standing.owed,
+        standing.base,
+        format!("void_payment:{}", found.id),
+        &ctx.today().to_string(),
+    )?;
     Ok(serde_json::json!({
+        "seen":standing.version,"fx":fx,
         "id": found.id,
         "invoice": found.invoice,
         "by": ctx.principal().user,
@@ -266,16 +281,20 @@ struct Refundable {
 }
 
 async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT paid_on, amount, held, voided_at = NONE AS live,
                     base_settled, base_cash, cash_rate,
                     (SELECT VALUE base_cash FROM invoice_refund
-                         WHERE payment = type::record('invoice_payment', $id)) AS given
-             FROM type::record('invoice_payment', $id)",
-        )
+                         WHERE payment = type::record('invoice_payment', $id) AND {wall}) AS given
+             FROM type::record('invoice_payment', $id) WHERE {wall}",
+            wall = super::THROUGH_INVOICE
+        ))
         .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Option<Refundable> = response.take(0).map_err(AppError::from)?;
@@ -285,11 +304,10 @@ async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
 /// A refund checked and written down, not yet run: the values
 /// `REFUND_RECORDED` reads as `$invoice_refund`. It is dated today. What it
 /// puts back on the receivable is the allocation rule moved back by its
-/// amount. The cash that left is the amount at today's rate, half up, but for
-/// two cases: at the invoice's own rate it is what 120 gets back, so there is
-/// no exchange difference; and the refund that gives back the last of a
-/// payment at the rate that payment came in at takes what is left of its
-/// cash, so the bank ends at nought.
+/// amount. The last refund at the payment's rate takes all its remaining
+/// cash, even if that rate is also the invoice's. Otherwise the invoice's
+/// rate returns the allocated share, and other rates convert the refund
+/// independently. Any gap between cash and the share is realised FX.
 pub(crate) async fn refund_write(
     ctx: &Ctx,
     id: &str,
@@ -316,9 +334,7 @@ pub(crate) async fn refund_write(
         (settled, None)
     } else {
         let rate = rate_of(handle, &row.currency, &refunded_on).await?;
-        let cash = if row.rate == Some(rate) {
-            settled
-        } else {
+        let remainder = if amount == paid.held {
             let (_, brought, came_at) = crate::posting::payment_in_base(
                 handle,
                 &crate::posting::Received {
@@ -333,14 +349,17 @@ pub(crate) async fn refund_write(
                 standing.base_places,
             )
             .await?;
-            if amount == paid.held && came_at == Some(rate) {
-                paid.given.iter().try_fold(brought, |left, given| {
+            if came_at == Some(rate) {
+                Some(paid.given.iter().try_fold(brought, |left, given| {
                     crate::allocation::minus(left, *given)
-                })?
+                })?)
             } else {
-                crate::allocation::converted(amount, Some(rate), standing.base_places)?
+                None
             }
+        } else {
+            None
         };
+        let cash = standing.refund_cash(amount, rate, settled, remainder)?;
         (cash, Some(rate))
     };
     Ok(serde_json::json!({
