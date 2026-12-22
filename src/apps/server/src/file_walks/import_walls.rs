@@ -343,6 +343,107 @@ async fn a_job_from_before_is_read_by_its_claim() {
 }
 
 #[tokio::test]
+async fn cancelling_a_schema_108_job_keeps_its_company() {
+    release_old_claim("imports.cancel").await;
+}
+
+#[tokio::test]
+async fn refusing_every_row_of_a_schema_108_job_keeps_its_company() {
+    release_old_claim("imports.commit").await;
+}
+
+async fn release_old_claim(action: &str) {
+    use xlarge_platform::files::{self, NewAttachment, Retention};
+
+    let server = ready().await;
+    let (the, north, _) = companies(&server).await;
+    // One row failed the check. The other waits for an account lookup
+    // that will fail at commit. Schema 108 kept north only in the claim.
+    let rows =
+        "account,day,amount,description\nMain,bad,5,Invalid date\nMissing,2026-09-30,100,EFT\n";
+    let source = files::attach(
+        north.handle(),
+        north.files(),
+        north.tenant(),
+        &north.principal().user,
+        NewAttachment {
+            name: "old.csv",
+            content_type: "text/csv",
+            bytes: rows.as_bytes().to_vec(),
+            about: None,
+            retention: Retention::Scratch,
+        },
+    )
+    .await
+    .unwrap();
+    let machine = server.db.tenant_as_server(&server.tenant).await.unwrap();
+    machine
+        .conn()
+        .query(
+            "CREATE import_job:old SET action = 'bank.add_line', file_name = 'old.csv',
+             file = type::record('attachment', $file), checksum = $checksum,
+             mapping = { account: 'account', day: 'day', amount: 'amount', description: 'description' },
+             encoding = 'utf-8', started_by = type::record('app_user', $by),
+             partial = true, language = 'en', ignored = [],
+             claim = 'bank.add_line:' + $checksum + ':north';
+         CREATE import_row:['old', 2] SET job = import_job:old, n = 2, state = 'failed',
+             code = 'imports.not_a_day', field = 'day';
+         CREATE import_row:['old', 3] SET job = import_job:old, n = 3, state = 'waiting';"
+        )
+        .bind(("file", source.id.clone()))
+        .bind(("checksum", source.checksum))
+        .bind(("by", north.principal().user.clone()))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+
+    let cannot_reassign = async || {
+        machine
+            .conn()
+            .query("UPDATE import_job:old SET companies = ['the']")
+            .await
+            .unwrap()
+            .check()
+            .expect_err("the company is fixed");
+    };
+    cannot_reassign().await;
+    let asking = json!({"job":"old"});
+    assert_eq!(listed(&north).await, ["old"]);
+    not_found(call(&the, action, json!({"id":"old"})).await);
+    not_found(call(&the, "imports.rejected", asking.clone()).await);
+    let result = call(&north, action, json!({"id":"old"})).await.unwrap();
+    let cancelled = action == "imports.cancel";
+    assert_eq!(result["cancelled"], cancelled);
+    assert_eq!(result["failed"], if cancelled { 1 } else { 2 });
+    let file = result["rejectedFile"].as_str().unwrap();
+    not_found(call(&the, action, json!({"id":"old"})).await);
+    not_found(call(&the, "imports.rejected", asking.clone()).await);
+    let download = call(&north, "imports.rejected", asking).await.unwrap();
+    assert_eq!(download["printed"]["file"], file);
+    assert_eq!(listed(&north).await, ["old"]);
+    assert_eq!(
+        call(&north, "files.get", json!({"id":source.id}))
+            .await
+            .unwrap_err()
+            .code,
+        "files.not_found"
+    );
+    call(&north, "files.get", json!({"id":file})).await.unwrap();
+    let (_, bytes) = files::read(north.handle(), north.files(), file)
+        .await
+        .unwrap();
+    let rows = String::from_utf8(bytes).unwrap();
+    assert!(rows.contains("Invalid date"));
+    assert_eq!(rows.contains("EFT"), !cancelled);
+    assert_eq!(
+        north.files().get(&source.key).await.unwrap_err().code,
+        "files.not_found"
+    );
+    cannot_reassign().await;
+}
+
+#[tokio::test]
 async fn one_company_sees_every_import_as_before() {
     let server = ready().await;
     let owner = server.owner().await;
@@ -433,7 +534,7 @@ async fn searching_by_file_or_action_only_finds_visible_jobs() {
     let own = start(&the, STATEMENT).await.unwrap();
     start(&north, STATEMENT).await.unwrap();
     for query in ["pasted-", "bank.add_line"] {
-        let page = call(&the, "imports.list", json!({"query":query, "limit":1}))
+        let page = call(&the, "imports.list", json!({"query":query, "limit":2}))
             .await
             .unwrap();
         assert_eq!(page["rows"].as_array().unwrap().len(), 1, "{page}");
@@ -472,6 +573,12 @@ async fn a_source_without_a_company_hands_back_its_rows_in_the_first_company() {
         .await
         .unwrap();
     let file = done["rejectedFile"].as_str().expect("a refused row");
+    // An ordinary attachment also defaults to the first company. Only the
+    // wall requires permission to read imports.
+    let (returned, _) = xlarge_platform::files::read(the.handle(), the.files(), file)
+        .await
+        .unwrap();
+    assert_eq!(returned.read_permission.as_deref(), Some("imports.read"));
     call(&the, "files.get", json!({"id":file})).await.unwrap();
     assert_eq!(
         call(&north, "files.get", json!({"id":file}))
