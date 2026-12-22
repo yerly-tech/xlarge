@@ -547,7 +547,7 @@ export function createSurface(
       return false;
     }
     const { response, body } = read;
-    retry.finish(response.ok ? "landed" : attemptOf(response.status));
+    retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
 
     // No session, or one the server no longer honours. Whatever was being
     // asked for is remembered, so that signing in lands where the person was
@@ -1029,7 +1029,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = await response.json();
-      retry.finish(response.ok ? "landed" : attemptOf(response.status));
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
       settled = true;
       if (response.status === 401) {
         setToken(null);
@@ -1072,7 +1072,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = (await response.json()) as Record<string, unknown>;
-      retry.finish(response.ok ? "landed" : attemptOf(response.status));
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();

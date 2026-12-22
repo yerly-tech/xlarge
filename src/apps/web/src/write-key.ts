@@ -12,9 +12,10 @@
 export type Attempt = "landed" | "refused" | "uncertain";
 
 /** A 2xx landed. A busy answer, a limit, or a 5xx may have landed on the
- *  way. Any other status is a refusal, and the door gives the key back. */
-export function attemptOf(status: number): Attempt {
+ *  way. An in-flight conflict also leaves the original write unresolved. */
+export function attemptOf(status: number, code?: string): Attempt {
   if (status >= 200 && status < 300) return "landed";
+  if (status === 409 && code === "once.in_flight") return "uncertain";
   if (status === 408 || status === 429 || status === 503 || status >= 500) return "uncertain";
   return "refused";
 }
