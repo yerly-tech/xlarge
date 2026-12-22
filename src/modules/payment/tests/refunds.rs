@@ -659,10 +659,11 @@ async fn a_payment_given_back_at_its_own_rate_leaves_the_bank_at_zero() -> Resul
     Ok(())
 }
 
-/// A refund at the invoice's own rate has no difference, whatever the
-/// payment came in at, and the next payment closes 120 to nought.
+/// The invoice rate differs from the receipt rate. Cash rounds to 138.20
+/// independently of the 138.19 restored to 120. The next payment closes 120.
 #[tokio::test]
-async fn a_refund_at_the_invoice_s_rate_has_no_difference_and_120_closes_again() -> Result<()> {
+async fn a_refund_at_the_invoice_s_rate_converts_independently_and_120_closes_again() -> Result<()>
+{
     let paid = paid("10", "41.5", 333, "42").await?;
     let world = &paid.world;
     let pay = async |amount: &str| {
@@ -684,12 +685,16 @@ async fn a_refund_at_the_invoice_s_rate_has_no_difference_and_120_closes_again()
     usd_rate_today(world, "41.5").await?;
     engine::refund(&world.owner, &paid.transaction, 333).await?;
     let ran = twice(world).await?;
-    assert_eq!((ran.posted, ran.reversed), (1, 0), "no difference: {ran:?}");
+    assert_eq!((ran.posted, ran.reversed), (2, 0), "{ran:?}");
     let own = refunds_of(&world.handle, &paid.payment).await?;
     // 415.00 less R(415.00 x 667 / 1000) = 276.81.
     assert_eq!(
         net(&world.handle, &format!("refund:{}", own[0])).await?,
         on(&[("102", "-138.19"), ("120", "138.19")])
+    );
+    assert_eq!(
+        net(&world.handle, &format!("fx:{}", own[0])).await?,
+        on(&[("102", "-0.01"), ("656", "0.01")])
     );
     pay("3.33").await?;
     twice(world).await?;
@@ -1024,7 +1029,7 @@ async fn cancel(world: &World) -> Result<()> {
     Ok(())
 }
 
-async fn interrupted(provider: &str) -> Result<(World, String)> {
+async fn pending(provider: &str) -> Result<(World, String)> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
@@ -1040,6 +1045,11 @@ async fn interrupted(provider: &str) -> Result<(World, String)> {
     )
     .await?
     .id;
+    Ok((world, id))
+}
+
+async fn interrupted(provider: &str) -> Result<(World, String)> {
+    let (world, id) = pending(provider).await?;
     engine::stop_once_for_test(&id, engine::Stop::AfterFee);
     let result = if provider == "transfer" {
         engine::confirm(&world.owner, &id).await
@@ -1123,7 +1133,19 @@ async fn interrupted_transfer_checks_currency_before_recording() -> Result<()> {
 #[tokio::test]
 async fn interrupted_transfer_that_cannot_be_recorded_stays_untouched() -> Result<()> {
     let (w, id) = interrupted("transfer").await?;
-    cancel(&w).await?;
+    // A balance remains, but the transfer exceeds it. It could still fit
+    // after a correction, so it must not bypass the invoice.
+    collections::record_payment(
+        &w.owner,
+        NewPayment {
+            id: w.invoice.clone(),
+            paid_on: w.owner.today().to_string(),
+            amount: d("1"),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
     for legacy in [false, true] {
         if legacy {
             statement(
@@ -1463,3 +1485,81 @@ async fn interrupted_busy_refund_retries_only_the_guarded_write_and_only_three_t
 }
 
 mod sequences;
+
+async fn refused_transfer(cancelled: bool) -> Result<()> {
+    let (w, id) = pending("transfer").await?;
+    let reason = if cancelled {
+        cancel(&w).await?;
+        "invoice.not_issued"
+    } else {
+        collections::record_payment(
+            &w.owner,
+            NewPayment {
+                id: w.invoice.clone(),
+                paid_on: w.owner.today().to_string(),
+                amount: d("17"),
+                method: "cash".into(),
+                reference: None,
+            },
+        )
+        .await?;
+        "invoice.pays_more_than_open"
+    };
+    let done = engine::confirm(&w.owner, &id).await?;
+    assert_eq!(done.state, "done");
+    assert_eq!(done.unrecorded.as_deref(), Some(reason));
+    let before = shown(&w).await?;
+    let refunded = engine::refund(&w.owner, &id, 1700).await?;
+    assert_eq!(refunded.state, "refunded");
+    assert_eq!(refunded.refunded_kurus, 1700);
+    let _ = engine::confirm(&w.owner, &id).await;
+    assert!(row(&w.handle, &id).await?.invoice_payment.is_none());
+    assert_eq!(shown(&w).await?, before);
+    let mut response = w
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice_refund")
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<String> = response.take(0).map_err(AppError::from)?;
+    assert!(rows.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_refund_after_cancellation() -> Result<()> {
+    refused_transfer(true).await
+}
+
+#[tokio::test]
+async fn review_refund_after_cash_payment() -> Result<()> {
+    refused_transfer(false).await
+}
+
+#[tokio::test]
+async fn review_refund_order_keeps_the_same_bank_and_loss() -> Result<()> {
+    let mut balances = Vec::new();
+    for refunds in [[(9000, "40"), (1000, "30")], [(1000, "30"), (9000, "40")]] {
+        let paid = paid("100", "30", 10000, "30").await?;
+        let w = &paid.world;
+        twice(w).await?;
+        for ((amount, rate), day) in refunds
+            .into_iter()
+            .zip(["2026-11-21T09:00:00Z", "2026-11-22T09:00:00Z"])
+        {
+            at(w, day);
+            usd_rate_today(w, rate).await?;
+            engine::refund(&w.owner, &paid.transaction, amount).await?;
+            twice(w).await?;
+        }
+        let journal = books(&w.handle).await?;
+        let balance = |account: &str| journal.get(account).copied().unwrap_or_default();
+        balances.push((
+            balance("102"),
+            balance("120"),
+            balance("656") + balance("646"),
+        ));
+    }
+    assert_eq!(balances, vec![(d("-900"), d("3000"), d("900")); 2]);
+    Ok(())
+}

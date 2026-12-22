@@ -275,8 +275,13 @@ struct Refundable {
     base_settled: Option<i64>,
     base_cash: Option<i64>,
     cash_rate: Option<Decimal>,
-    /// The cash of each refund it already has.
-    given: Vec<i64>,
+    given: Vec<PreviousRefund>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct PreviousRefund {
+    amount: Decimal,
+    cash_rate: Option<Decimal>,
 }
 
 async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
@@ -287,7 +292,7 @@ async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
         .query(format!(
             "SELECT paid_on, amount, held, voided_at = NONE AS live,
                     base_settled, base_cash, cash_rate,
-                    (SELECT VALUE base_cash FROM invoice_refund
+                    (SELECT amount, cash_rate FROM invoice_refund
                          WHERE payment = type::record('invoice_payment', $id) AND {THROUGH_INVOICE}) AS given
              FROM type::record('invoice_payment', $id) WHERE {THROUGH_INVOICE}",
         ))
@@ -303,10 +308,8 @@ async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
 /// A refund checked and written down, not yet run: the values
 /// `REFUND_RECORDED` reads as `$invoice_refund`. It is dated today. What it
 /// puts back on the receivable is the allocation rule moved back by its
-/// amount. The last refund at the payment's original rate takes all its
-/// remaining cash, even when that rate is also the invoice rate. Otherwise
-/// the invoice rate returns the receivable share exactly and another rate
-/// converts the refund on its own, half up.
+/// amount. Refunds at the payment rate share its cash cumulatively.
+/// A different rate converts only this refund, even at the invoice rate.
 pub(crate) async fn refund_write(
     ctx: &Ctx,
     id: &str,
@@ -327,34 +330,41 @@ pub(crate) async fn refund_write(
     let row = &invoice.row;
     let places = u32::try_from(row.places).unwrap_or(2);
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
-    let settled = standing.gives_back(crate::allocation::minor(amount, places)?)?;
+    let back = crate::allocation::minor(amount, places)?;
+    let settled = standing.gives_back(back)?;
     let refunded_on = ctx.today().to_string();
-    let (cash, cash_rate) = if row.currency.eq_ignore_ascii_case(&row.base_currency) {
-        (settled, None)
+    let cash_rate = if row.currency.eq_ignore_ascii_case(&row.base_currency) {
+        None
     } else {
-        let rate = rate_of(handle, &row.currency, &refunded_on).await?;
-        let remainder = if amount == paid.held {
-            let (_, brought, came_at) = crate::posting::payment_in_base(
-                handle,
-                &crate::posting::Received {
-                    amount: paid.amount,
-                    paid_on: &paid.paid_on,
-                    rate: row.rate,
-                    currency: &row.currency,
-                    base_currency: &row.base_currency,
-                    stored: paid.base_settled.zip(paid.base_cash),
-                    cash_rate: paid.cash_rate,
-                },
-                standing.base_places,
-            )
-            .await?;
-            (came_at == Some(rate)).then_some(brought)
-        } else {
-            None
-        };
-        let cash = standing.refund_cash(amount, rate, settled, remainder, &paid.given)?;
-        (cash, Some(rate))
+        Some(rate_of(handle, &row.currency, &refunded_on).await?)
     };
+    let (_, brought, came_at) = crate::posting::payment_in_base(
+        handle,
+        &crate::posting::Received {
+            amount: paid.amount,
+            paid_on: &paid.paid_on,
+            rate: row.rate,
+            currency: &row.currency,
+            base_currency: &row.base_currency,
+            stored: paid.base_settled.zip(paid.base_cash),
+            cash_rate: paid.cash_rate,
+        },
+        standing.base_places,
+    )
+    .await?;
+    let receipt = crate::allocation::Receipt {
+        amount: crate::allocation::minor(paid.amount, places)?,
+        cash: brought,
+        rate: came_at,
+        returned_at_rate: paid
+            .given
+            .iter()
+            .filter(|refund| refund.cash_rate == came_at)
+            .try_fold(0, |sum, refund| {
+                crate::allocation::plus(sum, crate::allocation::minor(refund.amount, places)?)
+            })?,
+    };
+    let cash = receipt.refund_cash(back, places, cash_rate, standing.base_places)?;
     Ok(serde_json::json!({
         "id": ids::new_id(),
         "invoice": row.id,

@@ -327,11 +327,12 @@ fn a_provider_payment_whose_recording_fails_stays_visibly_unrecorded() -> Result
 /// `paid_at`: the rates differ by half a kurus on the whole, so the payment
 /// posts a one-kurus gain. A part refund of `refund` cents the same day is a
 /// document of its own: the payment keeps its entries and its kurus of gain,
-/// and the refund, whose cash is what 120 gets back, has no difference.
+/// and the refund has its own difference if its share of cash differs from 120.
 async fn a_part_refund_keeps_the_payment_s_gain(
     issued_at: &str,
     paid_at: &str,
     refund: i64,
+    loss: bool,
 ) -> Result<()> {
     let db = Db::in_memory().await?;
     let world = world(&db, issued_at).await?;
@@ -361,28 +362,39 @@ async fn a_part_refund_keeps_the_payment_s_gain(
     let refunded = engine::refund(&world.owner, &opened.id, refund).await?;
     assert_eq!(refunded.state, "partly_refunded");
     let ran = twice(&world).await?;
-    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    assert_eq!(
+        (ran.posted, ran.reversed),
+        (if loss { 2 } else { 1 }, 0),
+        "{ran:?}"
+    );
     assert_eq!(net(&world.handle, &fx).await?, gain, "the gain stays");
     let own = crate::refunds::refunds_of(&world.handle, &payment).await?;
     assert_eq!(own.len(), 1);
     assert_eq!(
         net(&world.handle, &format!("fx:{}", own[0])).await?,
-        BTreeMap::new()
+        if loss {
+            BTreeMap::from([
+                ("102".to_string(), d("-0.01")),
+                ("656".to_string(), d("0.01")),
+            ])
+        } else {
+            BTreeMap::new()
+        }
     );
     Ok(())
 }
 
 #[tokio::test]
 async fn a_part_refund_of_800_dollars_keeps_the_one_kurus_gain() -> Result<()> {
-    // 800 at 30.000011 is 24,000.01, and so is what 120 gets back:
-    // 30,000.01 less 6,000.00.
-    a_part_refund_keeps_the_payment_s_gain("30.000006", "30.000011", 80_000).await
+    // 80% of the 30,000.02 received rounds to 24,000.02.
+    // 120 gets back 30,000.01 less 6,000.00, a kurus less.
+    a_part_refund_keeps_the_payment_s_gain("30.000006", "30.000011", 80_000, true).await
 }
 
 #[tokio::test]
 async fn a_part_refund_of_400_dollars_at_30_keeps_the_one_kurus_gain() -> Result<()> {
     // 400 at 30.000005 is 12,000.002: what 120 gets back.
-    a_part_refund_keeps_the_payment_s_gain("30", "30.000005", 40_000).await
+    a_part_refund_keeps_the_payment_s_gain("30", "30.000005", 40_000, false).await
 }
 
 /// The dollar's rate on a day, typed today.

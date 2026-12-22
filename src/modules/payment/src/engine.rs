@@ -325,10 +325,10 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
 /// its minor units are not the invoice's, and nothing is converted here.
 pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
-    // Read the link first. If delivery links the payment between reads
-    // we either see its version or re-enter the idempotent finish path.
-    let row = settled(ctx.handle(), id).await?;
-    let mut attempt = load(ctx.handle(), &row.id).await?;
+    // Take the version before checking the link. A delivery attaching a
+    // payment afterwards invalidates a transaction-only refund.
+    let mut attempt = load(ctx.handle(), id).await?;
+    let row = settled(ctx.handle(), &attempt.id).await?;
     let invoice = if row.document_kind == "invoice" {
         let invoice =
             xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &row.document_id)
@@ -348,27 +348,48 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     }
     let still = attempt.amount_kurus - attempt.refunded_kurus;
     let given = provider_for(&attempt.provider)?.give_back(still, asked_kurus)?;
+    let mut refused = None;
     let paid = if let Some(invoice) = invoice {
         let payment = match row.invoice_payment.filter(|id| !id.is_empty()) {
-            Some(payment) => payment,
+            Some(payment) => Some(payment),
+            None if attempt.refunded_kurus != 0 => {
+                // Only continue an unlinked refund with a known refusal.
+                // A later correction must never attach the gross payment.
+                refused = match attempt.unrecorded.as_deref() {
+                    Some(code @ ("invoice.not_issued" | "invoice.pays_more_than_open")) => {
+                        Some(code)
+                    }
+                    _ => return Err(unrecorded()),
+                };
+                None
+            }
+            None if invoice.cancelled
+                || (invoice.issued && invoice.open <= rust_decimal::Decimal::ZERO) =>
+            {
+                // There is no receivable for this money. Preserve the reason
+                // across partial refunds even if the invoice later reopens.
+                refused = Some(if invoice.cancelled {
+                    "invoice.not_issued"
+                } else {
+                    "invoice.pays_more_than_open"
+                });
+                None
+            }
             None => {
-                // Older unlinked refunds have no reliable dates or rates.
-                // Attaching the gross now would overstate the receipt.
-                if attempt.refunded_kurus != 0 || attempt.state != "done" {
-                    return Err(unrecorded());
-                }
                 attempt = finish_for(ctx, &attempt.id, Finish::Refund).await?;
                 if attempt.state != "done" || attempt.refunded_kurus != 0 {
                     return Err(AppError::conflict("payment.stale").on_field("version"));
                 }
-                settled(ctx.handle(), &attempt.id)
-                    .await?
-                    .invoice_payment
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(unrecorded)?
+                Some(
+                    settled(ctx.handle(), &attempt.id)
+                        .await?
+                        .invoice_payment
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(unrecorded)?,
+                )
             }
         };
-        Some((payment, invoice.places))
+        payment.map(|id| (id, invoice.places))
     } else {
         None
     };
@@ -391,7 +412,7 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         // in a test. The write adds inside the database and keeps the version
         // this read saw, so the second sum cannot replace the first.
         overlap().await;
-        match write_the_refund(ctx, &attempt, given, written).await {
+        match write_the_refund(ctx, &attempt, given, written, refused).await {
             Ok(()) => return load(ctx.handle(), &attempt.id).await,
             Err(err) if matches!(err.code.as_str(), "invoice.stale" | "db.busy") && tries < 3 => {
                 continue;
@@ -408,6 +429,7 @@ async fn write_the_refund(
     attempt: &Attempt,
     given: i64,
     written: Option<xlarge_module_invoice::published::Written>,
+    refused: Option<&str>,
 ) -> Result<()> {
     stopped(&attempt.id, Stop::RefundBusy)?;
     let (open, companies) = xlarge_platform::company::bound(ctx.handle());
@@ -415,6 +437,7 @@ async fn write_the_refund(
         "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
              state = IF (refunded_kurus + $given) = amount_kurus
                  THEN 'refunded' ELSE 'partly_refunded' END,
+             unrecorded = $unrecorded ?? NONE,
              refunded_kurus = refunded_kurus + $given,
              version = version + 1
          WHERE version = $version
@@ -429,6 +452,14 @@ async fn write_the_refund(
         .guarded(body)
         .bind("id", attempt.id.clone())
         .bind("given", given)
+        .bind(
+            "unrecorded",
+            if given == attempt.amount_kurus - attempt.refunded_kurus {
+                None
+            } else {
+                refused.map(str::to_owned)
+            },
+        )
         .bind("version", attempt.version)
         .bind("xl_open", open)
         .bind("xl_companies", companies);

@@ -52,7 +52,8 @@ struct Payment {
     held: i64,
     settled: i64,
     cash: i64,
-    given: Vec<i64>,
+    amount: i64,
+    given: i64,
 }
 
 fn exercise(
@@ -99,7 +100,8 @@ fn exercise(
                     held,
                     settled: principal,
                     cash,
-                    given: Vec::new(),
+                    amount: held,
+                    given: 0,
                 });
             }
             Part | Last if !payments.is_empty() => {
@@ -111,21 +113,21 @@ fn exercise(
                 };
                 principal = -invoice.gives_back(back)?;
                 invoice.settled -= back;
+                let receipt = Receipt {
+                    amount: p.amount,
+                    cash: p.cash,
+                    rate: Some(paid_at),
+                    returned_at_rate: p.amount - p.held,
+                };
+                cash = -receipt.refund_cash(back, places, Some(paid_at), invoice.base_places)?;
                 p.held -= back;
-                cash = -invoice.refund_cash(
-                    amount(back, places),
-                    paid_at,
-                    -principal,
-                    (p.held == 0).then_some(p.cash),
-                    &p.given,
-                )?;
-                p.given.push(-cash);
+                p.given -= cash;
                 if p.held == 0 {
-                    assert_eq!(p.given.iter().sum::<i64>(), p.cash);
+                    assert_eq!(p.given, p.cash);
                     payments.pop();
                 }
             }
-            VoidPayment if payments.last().is_some_and(|p| p.given.is_empty()) => {
+            VoidPayment if payments.last().is_some_and(|p| p.held == p.amount) => {
                 let p = payments.pop().expect("voidable");
                 principal = -p.settled;
                 invoice.settled -= p.held;
@@ -207,10 +209,7 @@ fn exercise(
             }
             assert_eq!(
                 posted.iter().map(|line| line.cash).sum::<i64>(),
-                payments
-                    .iter()
-                    .map(|p| p.cash - p.given.iter().sum::<i64>())
-                    .sum::<i64>()
+                payments.iter().map(|p| p.cash - p.given).sum::<i64>()
             );
         }
         if cancelled {
@@ -227,6 +226,66 @@ proptest! {
         for (places,rate,delta) in [(2,Decimal::new(415,1),Decimal::ONE),(0,Decimal::new(255,3),Decimal::new(1,2)),(3,Decimal::new(135,0),Decimal::new(2,0))] {
             for paid_at in [rate,rate+delta] {
                 exercise(&steps,places,rate,paid_at,total).expect("small amounts");
+            }
+        }
+    }
+}
+
+// Compare the ending cash, receivable and net exchange difference after
+// posting the same refunds in two orders.
+fn balances(refunds: &[(i64, Decimal)], places: u32, paid_at: Decimal) -> Result<[i64; 3]> {
+    let total = refunds.iter().map(|r| r.0).sum::<i64>();
+    let brought = converted(amount(total, places), Some(paid_at), 2)?;
+    let mut invoice = Standing {
+        version: 1,
+        rate: Some(paid_at),
+        base_places: 2,
+        owed: total,
+        base: brought,
+        settled: total,
+        taken: brought,
+    };
+    let mut receipt = Receipt {
+        amount: total,
+        cash: brought,
+        rate: Some(paid_at),
+        returned_at_rate: 0,
+    };
+    let mut bank = brought;
+    for &(back, rate) in refunds {
+        let principal = invoice.gives_back(back)?;
+        invoice.settled -= back;
+        invoice.taken -= principal;
+        bank -= receipt.refund_cash(back, places, Some(rate), invoice.base_places)?;
+        if rate == paid_at {
+            receipt.returned_at_rate += back;
+        }
+    }
+    Ok([bank, invoice.base - invoice.taken, invoice.taken - bank])
+}
+
+proptest! {
+    #[test]
+    fn permuting_refunds_preserves_balances(parts in prop::collection::vec((1i64..10000, any::<bool>(), any::<u16>()), 2..15)) {
+        for (places, paid_at) in [(2, Decimal::new(415,1)), (0, Decimal::new(255,3)), (3, Decimal::new(135,0))] {
+            for mixed in [true, false] {
+                let mut order = parts.clone();
+                let run = |order: &[(i64, bool, u16)]| {
+                    let refunds: Vec<_> = order.iter().map(|&(back, other, _)| {
+                        (back, if mixed && other { paid_at + Decimal::ONE } else { paid_at })
+                    }).collect();
+                    balances(&refunds, places, paid_at).expect("small amounts")
+                };
+                let first = run(&order);
+                order.sort_by_key(|part| part.2);
+                let second = run(&order);
+                let one_rate = !mixed || order.iter().all(|part| part.1 == order[0].1);
+                for (a, b) in first.into_iter().zip(second) {
+                    prop_assert!(a.abs_diff(b) <= u64::from(!one_rate));
+                }
+                if !mixed {
+                    prop_assert_eq!(first[0], 0);
+                }
             }
         }
     }

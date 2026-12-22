@@ -83,6 +83,35 @@ pub(crate) fn share(base: i64, settled: i64, owed: i64) -> Result<i64> {
     i64::try_from(half_up).map_err(|_| too_large())
 }
 
+/// Refunds at the receipt rate share the actual cash the payment brought.
+/// Round the cumulative share at each end so splits telescope exactly.
+/// Other rates convert independently and never enter this running total.
+pub(crate) struct Receipt {
+    pub amount: i64,
+    pub cash: i64,
+    pub rate: Option<Decimal>,
+    pub returned_at_rate: i64,
+}
+
+impl Receipt {
+    pub(crate) fn refund_cash(
+        &self,
+        back: i64,
+        places: u32,
+        rate: Option<Decimal>,
+        base_places: u32,
+    ) -> Result<i64> {
+        if rate != self.rate {
+            return converted(amount(back, places), rate, base_places);
+        }
+        let before = self.returned_at_rate;
+        minus(
+            share(self.cash, plus(before, back)?, self.amount)?,
+            share(self.cash, before, self.amount)?,
+        )
+    }
+}
+
 /// One invoice as its settling documents stand, read for a document about
 /// to be recorded against it.
 #[derive(Debug, Clone)]
@@ -117,25 +146,6 @@ impl Standing {
     /// 120: the same share, moved the other way.
     pub(crate) fn gives_back(&self, back: i64) -> Result<i64> {
         minus(0, self.takes(minus(0, back)?)?)
-    }
-
-    /// A final refund at the original payment rate owns the remaining
-    /// cash, including any rounding from the previous refunds.
-    pub(crate) fn refund_cash(
-        &self,
-        amount: Decimal,
-        rate: Decimal,
-        settled: i64,
-        original: Option<i64>,
-        given: &[i64],
-    ) -> Result<i64> {
-        match original {
-            Some(brought) => given
-                .iter()
-                .try_fold(brought, |left, given| minus(left, *given)),
-            None if self.rate == Some(rate) => Ok(settled),
-            None => converted(amount, Some(rate), self.base_places),
-        }
     }
 
     /// A debit or cancellation moves what is owed, a void removes a

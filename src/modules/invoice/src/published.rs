@@ -539,6 +539,7 @@ pub struct InvoiceToPay {
     pub places: i64,
     pub open: Decimal,
     pub issued: bool,
+    pub cancelled: bool,
 }
 
 /// The invoice a pay link would collect, or the error a missing one already
@@ -551,6 +552,7 @@ pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
         places: invoice.row.places,
         open: invoice.open,
         issued: invoice.issued,
+        cancelled: invoice.row.state == "cancelled",
     })
 }
 

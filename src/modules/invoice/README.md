@@ -122,9 +122,10 @@ name it (spec 020).
   row is never changed or deleted (`invoice.refund_kept`), and a payment with
   one cannot be voided (`invoice.payment_has_refunds`), by a bank line undone
   either. The cash is the amount at the refund day's rate, half up, and a
-  currency with no rate for the day is refused by name. The last refund at
-  the payment rate takes all remaining cash, even at the invoice rate.
-  Otherwise a refund at the invoice rate equals its receivable share. The posting run posts `refund:<id>` under the
+  currency with no rate for the day is refused by name. Refunds at the payment rate
+  take the change in the rounded share of the payment's cash for the total
+  returned at that rate. Refunds at other rates convert independently.
+  The posting run posts `refund:<id>` under the
   payment's own profile (`payment.<method>`) with its amounts below nought,
   and `fx:<refund id>` for its own exchange difference, both on the refund's
   day. A payment an older build's refund lowered keeps the amount it was left

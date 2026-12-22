@@ -128,7 +128,21 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
     assert_eq!(still.state, "pending");
     assert_eq!(still.version, opened.version);
 
+    // The transfer arrived after cancellation. Giving it back must still
+    // work, even in parts, without creating an invoice payment.
+    let row = xlarge_module_invoice::invoices::get(&handle, &invoice.id)
+        .await?
+        .row;
+    xlarge_module_invoice::invoices::cancel(
+        &owner,
+        xlarge_module_invoice::model::At {
+            id: row.id,
+            version: row.version,
+        },
+    )
+    .await?;
     let done = engine::confirm(&owner, &opened.id).await?;
+    assert_eq!(done.unrecorded.as_deref(), Some("invoice.not_issued"));
     assert_eq!(done.state, "done");
     assert_eq!(done.fee_kurus, 0);
     assert_eq!(done.amount_kurus, 1500);
@@ -143,6 +157,15 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
         .await
         .expect_err("above what is still taken");
     assert_eq!(over.code, "payment.refund_state");
+    let _ = engine::confirm(&owner, &opened.id).await;
+    let returned = engine::refund(&owner, &opened.id, 1100).await?;
+    assert_eq!(returned.state, "refunded");
+    assert!(
+        xlarge_module_invoice::invoices::get(&handle, &invoice.id)
+            .await?
+            .payments
+            .is_empty()
+    );
 
     let euro = settings::save(
         &owner,
