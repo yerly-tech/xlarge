@@ -337,6 +337,8 @@ impl PersonalDecl {
 #[derive(Debug, Clone, Deserialize)]
 pub struct KeepsDecl {
     pub table: String,
+    /// First module schema version defining this table. Defaults to the first.
+    pub since_schema: Option<u32>,
     /// The field linking each row to the person it keeps: `partner`.
     pub link: String,
     /// The day the row counts from: `issued_on`.
