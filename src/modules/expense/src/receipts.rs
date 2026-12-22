@@ -107,7 +107,7 @@ pub async fn read_with(ctx: &Ctx, provider: &dyn Provider, reading: Reading) -> 
     claims::write_line(
         ctx,
         Writing {
-            claim: was.id.clone(),
+            claim: &was,
             day: found
                 .day
                 .unwrap_or_else(|| ctx.today().date.format("%Y-%m-%d").to_string()),
