@@ -3770,7 +3770,6 @@ fn acid_on(line: &str, qty: &str) -> Receiving {
 /// Two people receive three of a line of five at the same moment: three
 /// arrive on the shelf, in the books and on the order, and the one who came
 /// second is told the line has no more to give.
-// invariant 327
 #[tokio::test]
 async fn two_receipts_at_once_never_take_more_than_the_line() -> Result<()> {
     let world = ready().await?;
@@ -3862,7 +3861,6 @@ async fn a_receipt_cannot_be_deleted_or_changed() -> Result<()> {
 /// A receipt stopped after its goods were moved and before it was written
 /// leaves nothing behind: no goods on the shelf, nothing owed to the books,
 /// and the order as it was. Received again, the goods arrive once.
-// invariant 327
 #[tokio::test]
 async fn a_receipt_stopped_half_way_moves_no_goods() -> Result<()> {
     let world = ready().await?;

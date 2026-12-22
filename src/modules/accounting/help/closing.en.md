@@ -20,6 +20,7 @@ Issued invoices, payments and returns are posted to the ledger every night. When
 - Only the owner closes and reopens a month; the reason for reopening stays on the record.
 - A lock exception opens only its named ledger for that person until the chosen day. A single-ledger adjustment needs only that ledger's grant; an ordinary base pair needs a grant for both VUK and TFRS/IFRS.
 - Posting again never posts a document twice. A posted invoice that is cancelled is reversed.
-- A document whose day falls in a closed month is not posted; it waits as a finding on the check. Reopen the month, or ask the accountant.
+- When a posted document changes or is undone after its month closed (a partial refund, a voided payment), its reversal and its new amount are written together on the day of the posting run; the closed month stays as it was. If the run's own month is closed too, nothing is written and the document waits.
+- A document never posted whose day falls in a closed month is not posted; it waits as a finding on the check. Reopen the month, or ask the accountant.
 - A profile change applies to postings from then on; entries already written stay. The owner or a manager changes profiles.
 - The ledger is checked twice a day; when errors are found, the owner and the accountant are told.

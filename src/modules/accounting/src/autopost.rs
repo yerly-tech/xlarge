@@ -17,7 +17,6 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
-use xlarge_platform::money::Rounding;
 use xlarge_platform::wire::tidy;
 
 use crate::ledger::{self, Draft, DraftLine};
@@ -142,9 +141,15 @@ pub async fn hold_simple(ctx: &Ctx, input: SimpleEntry) -> Result<Held> {
     if day.as_str() <= ctx.today().to_string().as_str() {
         return Err(AppError::new("accounting.hold_is_for_a_future_day").on_field("day"));
     }
-    let amount = Rounding::HalfUp.apply(input.amount, 2);
+    let amount = input.amount;
     if amount <= Decimal::ZERO {
         return Err(AppError::new("accounting.amount_below_zero").on_field("amount"));
+    }
+    let places = crate::intake::places(ctx).await?;
+    if amount.scale() > places && amount.normalize().scale() > places {
+        return Err(AppError::new("accounting.amount_places")
+            .with("places", places.to_string())
+            .on_field("amount"));
     }
     let partner = tidy(input.partner);
     if let Some(partner) = &partner

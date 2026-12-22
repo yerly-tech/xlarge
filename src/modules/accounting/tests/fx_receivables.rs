@@ -10,11 +10,13 @@
 
 use rust_decimal::Decimal;
 use serde_json::json;
+use xlarge_module_accounting::model::{Closing, Reopening};
 use xlarge_module_accounting::{ledger, posting};
 use xlarge_module_invoice::model::{
     Invoice, Issuing, NewInvoice, NewLine, NewPayment, NewReturn, NewReturnLine, Voiding,
 };
 use xlarge_module_invoice::{collections, invoices, notes, published};
+use xlarge_platform::clock::Clock;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::posting::{World, an_invoice, d, posted, ready};
@@ -1239,5 +1241,158 @@ async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Resu
         findings.iter().all(|found| found.document != document),
         "{findings:?}"
     );
+    Ok(())
+}
+
+/// Every entry of both ledgers as (day, ledger), sorted.
+async fn written(world: &World) -> Result<Vec<(String, String)>> {
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE [day, ledger ?? 'VUK'] FROM journal_entry")
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<Vec<String>> = response.take(0).map_err(AppError::from)?;
+    let mut out: Vec<(String, String)> = rows
+        .into_iter()
+        .map(|row| (row[0].clone(), row[1].clone()))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// A legacy dollar payment whose exchange gain of one kurus stands, posted
+/// on 30 September: the invoice and the payment's document.
+async fn a_legacy_gain(world: &World) -> Result<(Invoice, String)> {
+    usd_rate(world, "2026-09-30", "41.501").await?;
+    let invoice = usd_invoice(world, ("1", "10", "KDV0"), "41.5").await?;
+    let paid = pay(world, &invoice.row.id, "10").await?;
+    as_an_older_build_wrote_them(world).await?;
+    twice(world).await?;
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        gained("0.01")
+    );
+    Ok((invoice, paid))
+}
+
+// T8: the run's own month is closed: a document that has to change writes
+// nothing and waits, as many runs as it takes; reopened, the reversal and
+// the replacement are written together.
+#[tokio::test]
+async fn a_change_waits_whole_while_the_run_month_is_closed() -> Result<()> {
+    let world = ready().await?;
+    let (invoice, paid) = a_legacy_gain(&world).await?;
+    ledger::close(
+        &world.ctx,
+        Closing {
+            id: "2026-09".into(),
+        },
+    )
+    .await?;
+    usd_rate(&world, "2026-09-30", "41.499").await?;
+    let before = written(&world).await?;
+    for _ in 0..2 {
+        let ran = posting::run(&world.ctx).await?;
+        assert_eq!(
+            (ran.posted, ran.reversed, ran.waiting),
+            (0, 0, 1),
+            "{ran:?}"
+        );
+        assert_eq!(written(&world).await?, before, "nothing is written");
+    }
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        gained("0.01")
+    );
+    ledger::reopen(
+        &world.ctx,
+        Reopening {
+            id: "2026-09".into(),
+            reopen_reason: "A rate typed wrong".into(),
+        },
+    )
+    .await?;
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 1), "{ran:?}");
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        lost("0.01")
+    );
+    let mut grown = before.clone();
+    for ledger in ["TFRS_IFRS", "VUK", "TFRS_IFRS", "VUK"] {
+        grown.push(("2026-09-30".to_string(), ledger.to_string()));
+    }
+    grown.sort();
+    assert_eq!(written(&world).await?, grown);
+    closed_at_zero(&world, &invoice.row.id).await?;
+    Ok(())
+}
+
+// T14: a one-kurus gain that becomes a one-kurus loss after its month
+// closed is reposted: the reversal and the loss both on the run's day, in
+// both ledgers; September keeps what it had.
+#[tokio::test]
+async fn a_gain_that_turns_into_a_loss_after_its_month_closed_is_reposted_on_the_run_day()
+-> Result<()> {
+    let world = ready().await?;
+    let (invoice, paid) = a_legacy_gain(&world).await?;
+    ledger::close(
+        &world.ctx,
+        Closing {
+            id: "2026-09".into(),
+        },
+    )
+    .await?;
+    world
+        .ctx
+        .db()
+        .set_clock(Clock::fixed("2026-10-05T09:00:00Z").expect("October"));
+    usd_rate(&world, "2026-09-30", "41.499").await?;
+    let before = written(&world).await?;
+    let ran = twice(&world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (1, 1, 0),
+        "{ran:?}"
+    );
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        lost("0.01")
+    );
+    let mut grown = before.clone();
+    for ledger in ["TFRS_IFRS", "VUK", "TFRS_IFRS", "VUK"] {
+        grown.push(("2026-10-05".to_string(), ledger.to_string()));
+    }
+    grown.sort();
+    assert_eq!(written(&world).await?, grown);
+    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    assert_eq!((books.gain, books.loss), (d("0"), d("0.01")));
+    Ok(())
+}
+
+// Runs started together over one changed document: every one ends well, and
+// the books hold one reversal and one replacement in each ledger.
+#[tokio::test]
+async fn runs_at_once_change_a_document_once() -> Result<()> {
+    let world = ready().await?;
+    let (invoice, paid) = a_legacy_gain(&world).await?;
+    usd_rate(&world, "2026-09-30", "41.499").await?;
+    let before = written(&world).await?.len();
+    let run = || posting::run(&world.ctx);
+    let (a, b, c, d_) = tokio::join!(run(), run(), run(), run());
+    let (mut posted_now, mut reversed_now) = (0, 0);
+    for ran in [a?, b?, c?, d_?] {
+        assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+        posted_now += ran.posted;
+        reversed_now += ran.reversed;
+    }
+    assert_eq!((posted_now, reversed_now), (1, 1));
+    assert_eq!(written(&world).await?.len(), before + 4);
+    assert_eq!(
+        posted(&world.handle, &format!("fx:{paid}")).await?,
+        lost("0.01")
+    );
+    closed_at_zero(&world, &invoice.row.id).await?;
     Ok(())
 }

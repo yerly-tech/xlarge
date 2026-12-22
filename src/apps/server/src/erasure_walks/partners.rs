@@ -558,3 +558,286 @@ async fn restore_after_erasure(moving: bool) {
     let last: Option<i64> = response.take(3).expect("the counter");
     assert_eq!(last, Some(1), "the next erasure is #2");
 }
+
+#[tokio::test]
+async fn a_restored_erasure_reaches_personal_fields_and_the_report_once() {
+    use xlarge_platform::{entitlement, erasure, event};
+    let fixture = ready().await;
+    let owner = fixture.owner().await;
+    let manager = fixture.joins(Role::Manager).await;
+    let person = a_person_as_a_customer(&fixture, &owner).await;
+    let id = person["id"].as_str().unwrap();
+    let db = &fixture.db;
+    let store = &fixture.files;
+    let handle = db.tenant(&fixture.tenant).await.unwrap();
+    let report = files::attach(
+        &handle,
+        store,
+        &fixture.tenant,
+        "owner",
+        NewAttachment {
+            name: "report.pdf",
+            content_type: "application/pdf",
+            bytes: b"%PDF Ayse".to_vec(),
+            about: Some("inspection:visit".into()),
+            retention: Retention::Regulated,
+        },
+    )
+    .await
+    .unwrap();
+    handle.conn().query(
+        "CREATE custom_field:private SET kind = 'partner', key = 'contact', label = 'Contact', type = 'text', personal = true;
+         CREATE custom_field:later SET kind = 'partner', key = 'note', label = 'Note', type = 'text';
+         CREATE custom_field:ordinary SET kind = 'partner', key = 'zone', label = 'Zone', type = 'text';
+         CREATE custom_value:customer SET kind = 'partner', record = $person,
+             values = { contact: 'Ayse', note: 'Yilmaz', zone: 'North' };
+         CREATE inspection_region:n SET name = 'North', name_key = 'north';
+         CREATE inspection_scheme:s SET name = 'Safety', name_key = 'safety';
+         CREATE inspection_template:t SET name = 'Lift', name_key = 'lift';
+         CREATE inspection:visit SET code = 'V1', partner = type::record('partner', $person),
+             item = 'Lift', region = inspection_region:n, scheme = inspection_scheme:s,
+             template = inspection_template:t, planned_on = '2026-01-01',
+             state = 'done', conclusion = 'Fit for use';
+         CREATE inspection_report:issued SET inspection = inspection:visit, number = 'R1',
+             revision = 0, file = $file, digest = 'digest', issued_by = app_user:owner,
+             partner_name = 'Ayse', retention_state = 'active',
+             purpose = 'Lift safety', retention_until = time::now() + 30d;")
+        .bind(("person", id.to_owned())).bind(("file",report.id.clone()))
+        .await.unwrap().check().unwrap();
+    let script = call(
+        &fixture,
+        &owner,
+        "scripts.propose",
+        serde_json::json!({
+            "name":"On erasure", "text":"1 + 1", "grants":""
+        }),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "scripts.approve",
+        serde_json::json!({
+            "id":script["id"],"digest":script["digest"]
+        }),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "scripts.subscribe",
+        serde_json::json!({
+            "id":script["id"],"event":erasure::DONE
+        }),
+    )
+    .await;
+    async fn runs(handle: &xlarge_platform::db::Handle) -> Vec<String> {
+        handle
+            .conn()
+            .query("SELECT VALUE ended FROM script_run")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap()
+    }
+    let before = tenant::export(db, store, "acme").await.unwrap();
+    handle
+        .conn()
+        .query("UPDATE custom_field:later SET personal = true, version += 1")
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    call(
+        &fixture,
+        &owner,
+        "erasure.ask",
+        serde_json::json!({"id":id,"reason":"asked"}),
+    )
+    .await;
+    let step = waiting_step(&fixture, &manager).await;
+    call(
+        &fixture,
+        &manager,
+        "approvals.decide",
+        serde_json::json!({"step":step,"decision":"approved"}),
+    )
+    .await;
+    let pending = tenant::export(db, store, "acme").await.unwrap();
+    call(&fixture, &owner, "events.drain", serde_json::json!({})).await;
+    assert!(store.get(&report.key).await.is_err());
+    assert_eq!(runs(&handle).await, ["ok"]);
+    let log = call(&fixture, &owner, "erasure.log", serde_json::json!({})).await;
+    let fields = log["rows"][0]["fields"].as_array().unwrap();
+    assert_eq!(
+        fields
+            .iter()
+            .filter(|field| *field == "custom_fields")
+            .count(),
+        1
+    );
+    assert!(
+        !fields
+            .iter()
+            .any(|field| field.as_str().unwrap().starts_with("custom:"))
+    );
+    let original: Vec<serde_json::Value> = handle
+        .conn()
+        .query("SELECT * FROM erasure_log")
+        .await
+        .unwrap()
+        .take(0)
+        .unwrap();
+    assert_eq!(original.len(), 1);
+    for (key, dump) in [("older", &before), ("waiting", &pending)] {
+        crate::restore(db, store, key, key, dump, "test")
+            .await
+            .unwrap();
+        entitlement::revoke(db, key, "inspection").await.unwrap();
+        let ctx = Ctx::system(db, store, key).await.unwrap();
+        assert!(!ctx.may_use("inspection.erases_reports"));
+        let back = ctx.handle();
+        let restored = files::get(back, &report.id).await.unwrap();
+        assert!(store.get(&restored.key).await.is_ok());
+        let origin = tenant::origin(std::io::Cursor::new(dump.as_bytes())).unwrap();
+        erasure::reapply(
+            db,
+            back,
+            store,
+            crate::modules::personal().unwrap(),
+            "acme",
+            origin.taken_at,
+        )
+        .await
+        .unwrap();
+        let mut rows = back
+            .conn()
+            .query(
+                "SELECT * FROM erasure_log;
+             SELECT VALUE payload.entry FROM _outbox WHERE name = 'erasure.done';
+             SELECT values, version FROM ONLY custom_value:customer;
+             SELECT VALUE last FROM ONLY erasure_counter:only;",
+            )
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+        assert_eq!(rows.take::<Vec<serde_json::Value>>(0).unwrap(), original);
+        let announcements: Vec<String> = rows.take(1).unwrap();
+        assert_eq!(announcements.len(), 1);
+        let entry = erasure::entry(back, &announcements[0])
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.record, id);
+        assert_eq!(
+            rows.take::<Option<serde_json::Value>>(2).unwrap().unwrap(),
+            serde_json::json!({"values":{"zone":"North"},"version":2})
+        );
+        assert_eq!(rows.take::<Option<i64>>(3).unwrap(), Some(1));
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let mut listeners = crate::modules::subscribers();
+        listeners.push(event::SubscriberDef {
+            name: "inspection.count",
+            event: erasure::DONE,
+            summary: "Count deliveries even without a grant",
+            handler: |_, _| {
+                Box::pin(async {
+                    CALLS.fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                })
+            },
+        });
+        for _ in 0..2 {
+            let pass = event::drain(&ctx, back, &listeners, "test").await.unwrap();
+            assert_eq!(pass.failed, 0);
+        }
+        // An ordinary event still pending in the takeout retains its subscribers.
+        let expected = if key == "waiting" { vec!["ok"] } else { vec![] };
+        assert_eq!(runs(back).await, expected, "{key}");
+        assert_eq!(CALLS.swap(0, Ordering::Relaxed), 1);
+        assert!(store.get(&restored.key).await.is_err());
+        let state: Option<String> = back
+            .conn()
+            .query("SELECT VALUE retention_state FROM ONLY inspection_report:issued")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(state.as_deref(), Some("expired"));
+    }
+}
+
+#[tokio::test]
+async fn erasures_drain_before_and_after_restore_without_inspection() {
+    use crate::walk_helpers::ready_with_modules;
+    use xlarge_platform::event;
+    let modules = ["partners".into(), "departments".into(), "employees".into()];
+    let fixture = ready_with_modules(None, Some(&modules)).await;
+    let owner = fixture.owner().await;
+    let manager = fixture.joins(Role::Manager).await;
+    let partner = a_person_as_a_customer(&fixture, &owner).await;
+    let employee = call(
+        &fixture,
+        &owner,
+        "employees.create",
+        serde_json::json!({"name":"Ada Lovelace"}),
+    )
+    .await;
+    let db = &fixture.db;
+    let store = &fixture.files;
+    let dump = tenant::export(db, store, "acme").await.unwrap();
+    for (kind, person) in [("partner", partner), ("employees", employee)] {
+        call(
+            &fixture,
+            &owner,
+            "erasure.ask",
+            serde_json::json!({
+                "id":person["id"], "kind":kind, "reason":"asked"
+            }),
+        )
+        .await;
+        let step = waiting_step(&fixture, &manager).await;
+        call(
+            &fixture,
+            &manager,
+            "approvals.decide",
+            serde_json::json!({
+                "step":step,"decision":"approved"
+            }),
+        )
+        .await;
+    }
+    for key in ["acme", "restored"] {
+        if key == "restored" {
+            crate::restore(db, store, key, "Restored", &dump, "test")
+                .await
+                .unwrap();
+        }
+        let ctx = Ctx::system(db, store, key).await.unwrap();
+        let handle = ctx.handle();
+        let exists: Option<bool> = handle
+            .conn()
+            .query("RETURN schema::table::exists('inspection_report')")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(exists, Some(false), "{key}");
+        let pending = event::pending(handle).await.unwrap();
+        assert_eq!(
+            pending.iter().filter(|e| e.name == "erasure.done").count(),
+            2,
+            "{key}"
+        );
+        let pass = event::drain(&ctx, handle, &crate::modules::subscribers(), "test")
+            .await
+            .unwrap();
+        assert_eq!(
+            (pass.failed, pass.abandoned, pass.waiting),
+            (0, 0, 0),
+            "{key}: {pass:?}"
+        );
+    }
+}

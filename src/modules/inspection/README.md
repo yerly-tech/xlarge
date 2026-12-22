@@ -31,6 +31,7 @@ report. A photo is a file on one item.
 - A photo is an image kept under the regulated retention. Anything else is refused. The bytes are not stripped of a kind this module did not receive as a picture.
 - Issuing draws one page — the checklist, the photos, the conclusion — and stores the file with its digest, name snapshots and retention policy. The file starts as scratch and becomes regulated with `inspection.read` in the report's write; a refused write removes it, so a lost race leaves no regulated orphan. An amendment inherits the current policy, draws a second page that names the first number and the reason, and consumes the next number in the same write, so a refused write puts the number back.
 - The nightly retention sweep expires due files and restores ordinary inspection readers when a hold ends before retention. The `erasure.done` subscriber applies the same rules after an approved erasure; repeating either pass changes nothing more.
+- Restore repeats erasures made since the takeout. A legal hold placed after the takeout is missing from the restored workspace, so a repeated erasure can expire that report. Place those holds again. Keep the takeout file until you have checked the holds because it still contains the report.
 - The assignment (the card, the account, the item, the region, the scheme, the number, the state) is published for a later edition. This edition keeps no independence type.
 
 ## Screens

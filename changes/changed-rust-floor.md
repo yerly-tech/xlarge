@@ -1,0 +1,1 @@
+- Building from source now requires Rust 1.98 or newer (`mail-parser` 1.0.6).

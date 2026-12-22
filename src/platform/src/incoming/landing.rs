@@ -394,9 +394,26 @@ async fn reply_on(ctx: &Ctx, channel: &str, letter: &Arrived) -> Result<String> 
     Ok(message)
 }
 
+/// The parts of a letter that are files. Since 1.0 `attachments()` follows
+/// RFC 8621 and leaves out a picture shown between the paragraphs of a
+/// `multipart/mixed` letter. A sender that writes no `Content-Disposition:
+/// attachment` still sent a file, so every part that is not text counts too.
+fn file_parts<'m>(
+    message: &'m mail_parser::Message<'_>,
+) -> impl Iterator<Item = mail_parser::MessagePart<'m>> {
+    // The root's own parts: a forwarded letter keeps its files to itself.
+    message.root().parts().filter(|part| {
+        part.is_attachment()
+            || matches!(
+                part.kind(),
+                mail_parser::PartKind::Binary | mail_parser::PartKind::InlineBinary
+            )
+    })
+}
+
 fn incoming_files(message: &mail_parser::Message<'_>) -> Vec<IncomingFile> {
     let mut files = Vec::new();
-    for part in message.attachments() {
+    for part in file_parts(message) {
         let Some((name, content_type, bytes)) = part_bytes(part) else {
             continue;
         };
@@ -423,23 +440,39 @@ fn file_name(raw: &str) -> String {
     }
 }
 
-fn part_bytes(part: &mail_parser::MessagePart<'_>) -> Option<(String, String, Vec<u8>)> {
-    use mail_parser::MimeHeaders;
+/// The body as it was written, when it is base64 with a character that is not
+/// base64 in it. The parser skips that character; when it stood in for a good
+/// one, every bit after it moves, so the decoded bytes are another file. A
+/// damaged quoted-printable escape moves nothing and is decoded as usual.
+fn damaged_base64<'m>(part: &mail_parser::MessagePart<'m>) -> Option<&'m [u8]> {
+    let damaged = part.encoding() == mail_parser::Encoding::Base64
+        && part
+            .decoded_checked()
+            .1
+            .contains(mail_parser::DecodeProblems::MALFORMED_TRANSFER_ENCODING);
+    damaged.then(|| part.raw_body())
+}
+
+fn part_bytes(part: mail_parser::MessagePart<'_>) -> Option<(String, String, Vec<u8>)> {
     let name = file_name(part.attachment_name().unwrap_or("attachment"));
     let content_type = part
         .content_type()
-        .map(|kind| match kind.c_subtype.as_deref() {
-            Some(sub) => format!("{}/{}", kind.c_type, sub),
-            None => kind.c_type.to_string(),
+        .map(|kind| match kind.subtype() {
+            Some(sub) => format!("{}/{}", kind.ctype(), sub),
+            None => kind.ctype().to_string(),
         })
         .unwrap_or_else(|| "application/octet-stream".to_string());
     let content_type: String = content_type.chars().take(200).collect();
-    let bytes = match &part.body {
-        mail_parser::PartType::Text(text) | mail_parser::PartType::Html(text) => {
-            text.as_bytes().to_vec()
-        }
-        mail_parser::PartType::Binary(bytes) | mail_parser::PartType::InlineBinary(bytes) => {
-            bytes.to_vec()
+    let bytes = match part.kind() {
+        mail_parser::PartKind::Text | mail_parser::PartKind::Html => match damaged_base64(&part) {
+            Some(written) => written.to_vec(),
+            None => part.text()?.into_owned().into_bytes(),
+        },
+        mail_parser::PartKind::Binary | mail_parser::PartKind::InlineBinary => {
+            match damaged_base64(&part) {
+                Some(written) => written.to_vec(),
+                None => part.decoded().into_owned(),
+            }
         }
         _ => return None,
     };
@@ -452,7 +485,7 @@ fn part_bytes(part: &mail_parser::MessagePart<'_>) -> Option<(String, String, Ve
 
 async fn keep_files(ctx: &Ctx, about: &str, message: &mail_parser::Message<'_>) -> Result<()> {
     files::names_a_record(about)?;
-    for part in message.attachments() {
+    for part in file_parts(message) {
         let Some((name, content_type, bytes)) = part_bytes(part) else {
             continue;
         };
@@ -761,5 +794,177 @@ mod proof {
             ),
             "results the sender wrote below the server's prove nothing"
         );
+    }
+}
+
+#[cfg(test)]
+mod parsing {
+    use super::{incoming_files, letter_of};
+
+    #[test]
+    fn html_only_body_separates_blocks_and_handles_quoted_attributes() {
+        let raw = concat!(
+            "From: Ada <ada@example.com>\r\n",
+            "Subject:\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/alternative; boundary=\"alt\"\r\n",
+            "\r\n",
+            "--alt\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<style>.x { display:none; }<br></style>",
+            "<div><b>Hello</b> world</div>",
+            "<div><img alt=\"a > b\">Next</div>",
+            "<table><tr><td>One</td><td>Two</td></tr></table>",
+        );
+        let message = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .expect("unclosed html alternative parses");
+        let letter = letter_of(&message, "html-1@example.com".into(), raw.as_bytes());
+        assert_eq!(letter.subject, "");
+        assert_eq!(letter.body, "Hello world\nNext\nOne Two");
+    }
+
+    #[test]
+    fn iso_8859_9_uses_windows_1254_and_adjacent_encoded_words_join() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"From: Ada <ada@example.com>\r\n\
+              Subject: =?utf-8?q?=C5?= =?utf-8?q?=9F?=\r\n\
+              MIME-Version: 1.0\r\n\
+              Content-Type: text/plain; charset=iso-8859-9\r\n\
+              \r\n",
+        );
+        // 0x80 is the euro sign in Windows-1254 (C1 control in strict ISO-8859-9);
+        // 0xFE is U+015F (Latin small letter s with cedilla).
+        raw.extend_from_slice(&[0x80, b'1', b'0', b' ', 0xfe]);
+        let message = mail_parser::MessageParser::default()
+            .parse(&raw)
+            .expect("message");
+        let letter = letter_of(&message, "tr-1@example.com".into(), &raw);
+        assert_eq!(letter.subject, "\u{015f}");
+        assert_eq!(letter.body, "\u{20ac}10 \u{015f}");
+    }
+
+    #[test]
+    fn every_file_of_a_letter_is_kept_and_a_nested_letter_is_skipped() {
+        // Explicit base64 attachment (unpadded quantum), RFC 2231
+        // folded filename, inline image in multipart/related (kept), inline
+        // image in multipart/mixed (kept, though RFC 8621 lists it as body), and
+        // nested message/rfc822 (skipped by part_bytes).
+        let raw = concat!(
+            "From: Ada <ada@example.com>\r\n",
+            "Subject: Files\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"mix\"\r\n",
+            "\r\n",
+            "--mix\r\n",
+            "Content-Type: multipart/related; boundary=\"rel\"\r\n",
+            "\r\n",
+            "--rel\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p>See <img src=\"cid:logo\"></p>\r\n",
+            "--rel\r\n",
+            "Content-Type: image/png; name=\"logo.png\"\r\n",
+            "Content-ID: <logo>\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "\r\n",
+            "iVBORw\r\n",
+            "--rel--\r\n",
+            "--mix\r\n",
+            "Content-Type: image/jpeg; name=\"inline-mixed.jpg\"\r\n",
+            "Content-Disposition: inline; filename=\"inline-mixed.jpg\"\r\n",
+            "\r\n",
+            "jpegbytes\r\n",
+            "--mix\r\n",
+            "Content-Type: application/pdf\r\n",
+            "Content-Disposition: attachment;\r\n",
+            " filename*0*=utf-8''rep;\r\n",
+            " filename*1*=ort.pdf\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "\r\n",
+            "JVBERi0xLjQK\r\n",
+            "--mix\r\n",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            "Content-Disposition: inline;\r\n",
+            " filename=\r\n",
+            " \"named.txt\"\r\n",
+            "\r\n",
+            "hello\r\n",
+            "--mix\r\n",
+            "Content-Type: message/rfc822\r\n",
+            "\r\n",
+            "From: Bob <bob@example.com>\r\n",
+            "Subject: Forwarded\r\n",
+            "Content-Type: multipart/mixed; boundary=\"inner\"\r\n",
+            "\r\n",
+            "--inner\r\n",
+            "Content-Type: text/plain\r\n",
+            "\r\n",
+            "Inner text.\r\n",
+            "--inner\r\n",
+            "Content-Type: text/plain\r\n",
+            "Content-Disposition: attachment; filename=\"inner.txt\"\r\n",
+            "\r\n",
+            "inner\r\n",
+            "--inner--\r\n",
+            "--mix--\r\n",
+        );
+        let message = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .expect("multipart message");
+        let files = incoming_files(&message);
+        let summary: Vec<(&str, &str, &[u8])> = files
+            .iter()
+            .map(|f| (f.name.as_str(), f.content_type.as_str(), f.bytes.as_slice()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("logo.png", "image/png", &b"\x89PNG"[..]),
+                ("inline-mixed.jpg", "image/jpeg", &b"jpegbytes"[..]),
+                ("report.pdf", "application/pdf", &b"%PDF-1.4\n"[..]),
+                ("named.txt", "text/plain", &b"hello"[..]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_damaged_base64_file_is_kept_as_it_was_written() {
+        let kept = |kind: &str, encoding: &str, body: &str| {
+            let raw = format!(
+                "From: Ada <ada@example.com>\r\nMIME-Version: 1.0\r\n\
+                 Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
+                 --mix\r\nContent-Type: {kind}\r\n\
+                 Content-Disposition: attachment; filename=\"a.bin\"\r\n\
+                 Content-Transfer-Encoding: {encoding}\r\n\r\n{body}\r\n--mix--\r\n"
+            );
+            let message = mail_parser::MessageParser::default()
+                .parse(raw.as_bytes())
+                .expect("message");
+            let mut files = incoming_files(&message);
+            assert_eq!(files.len(), 1, "{kind} {encoding} {body}");
+            files.remove(0).bytes
+        };
+        for kind in ["application/pdf", "text/csv; charset=utf-8"] {
+            // One character replaced, and a body that is not base64 at all.
+            for body in ["SGVs!G8gd29ybGQh", "***###"] {
+                assert_eq!(kept(kind, "base64", body), body.as_bytes(), "{kind}");
+            }
+            // Not damaged: no padding, and padded pieces one after another.
+            assert_eq!(kept(kind, "base64", "SGVsbG8"), b"Hello", "{kind}");
+            assert_eq!(
+                kept(kind, "base64", "SGVsbG8=\r\nIHdvcmxk"),
+                b"Hello world",
+                "{kind}"
+            );
+            // A damaged escape leaves the good ones decoded.
+            assert_eq!(
+                kept(kind, "quoted-printable", "a=C3=A9b=ZZc"),
+                "a\u{e9}b=ZZc".as_bytes(),
+                "{kind}"
+            );
+        }
     }
 }

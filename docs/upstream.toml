@@ -18,17 +18,18 @@ source = "github:rust-lang/rust"
 # 1.99.1 (released 2026-10-15) is three fixes and no language change: a
 # missing `wcslen` on UEFI and embedded targets, a miscompilation of an
 # FFI `bool` return on x86_64, and an rpath for `libLLVM` in rust-lld on
-# macOS. The floor stays 1.97.1. `rust-toolchain.toml` stays `stable`.
+# macOS. The floor stayed 1.97.1 then. `rust-toolchain.toml` stays `stable`.
 # 1.100.0 since 2026-11-18 (released 2026-11-12): the never type is stable,
 # custom allocators are stable, and a lint against repeated #[repr(..)]; the
 # workspace is edition 2024, so the never-type fallback had already moved.
-# Lint and the whole suite pass on it with no change. The floor stays 1.97.1.
+# Lint and the whole suite pass on it with no change. The floor stayed 1.97.1 then.
 # 1.100.1 since 2026-12-04 (released 2026-11-27): one library regression fix,
 # a backport to the unstable const Iterator that stopped some types being seen
-# as implementing Iterator. No language or compiler change; the floor stays
-# 1.97.1, and the workspace is built and tested on it.
+# as implementing Iterator. No language or compiler change, and the
+# workspace is built and tested on it. The floor is 1.98 since 2026-12-22, for
+# mail-parser 1.0.6.
 pin = "1.100.1"
-why = "the whole product is one Rust binary; deploy/Dockerfile names this exact toolchain (rust-toolchain.toml deliberately says `stable` and is kept out of the image by .dockerignore), and Cargo.toml separately declares 1.97.1 as the floor every dependency stands on"
+why = "the whole product is one Rust binary; deploy/Dockerfile names this exact toolchain (rust-toolchain.toml deliberately says `stable` and is kept out of the image by .dockerignore), and Cargo.toml separately declares 1.98 as the floor every dependency stands on"
 check = "whether the release notes hold anything this product should know, and whether any dependency now needs a newer toolchain than we declare — then move deploy/Dockerfile's FROM and the version in .github/actions/rust/action.yml, which CI installs and holds with RUSTUP_TOOLCHAIN (and Cargo.toml's rust-version if the floor rises)"
 
 [[watch]]
@@ -473,7 +474,12 @@ check = "whether Client::login, select and fetch of BODY.PEEK[] still return the
 [[watch]]
 name = "mail-parser"
 source = "crates:mail-parser"
-pin = "0.11.9"
+# Moved from 0.11.9 to 1.0.6 on 2026-12-22: read-only view API, lazy body
+# decoding, RFC 8621 parseStructure attachment classification, encodify-backed
+# transfer/RFC 2047 decoding, and default header limits (max_headers,
+# max_header_size, max_header_values). Requires Rust 1.98, which moved the
+# workspace floor from 1.97.1 to 1.98.
+pin = "1.0.6"
 pinned_in = "src/platform/Cargo.toml"
 why = "an incoming message is read for its sender, subject, body and attachments (spec 178; decided 2026-11-13: mail-parser 0.11)"
 check = "whether MessageParser::parse still yields from, to, subject, message_id, body_text and attachments; the pin is exact and `default-features = false` in Cargo.toml"

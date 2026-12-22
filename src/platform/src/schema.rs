@@ -91,6 +91,8 @@ struct StoredVersion {
     #[surreal(flatten)]
     applied: AppliedVersion,
     index_format: Option<i64>,
+    // Only on a restore's version-zero row. Replacing it after apply clears this hint.
+    restored_from: Option<u32>,
 }
 
 impl AppliedVersion {
@@ -98,6 +100,7 @@ impl AppliedVersion {
         StoredVersion {
             applied: self,
             index_format: Some(4),
+            restored_from: None,
         }
     }
 }
@@ -452,21 +455,32 @@ fn keeps_its_order(kind: String) -> bool {
 /// applied and its recompute runs, exactly as for a server upgrading in place.
 /// The record of which old rows were given a new field's default goes too.
 pub async fn carried_before(handle: &Handle, modules: &[String]) -> Result<()> {
+    carried_versions(handle, modules.iter().cloned().map(|name| (name, None))).await
+}
+
+/// As [`carried_before`], with the takeout's numbers kept separately for
+/// one-time migrations. Only [`migration_version`] may use them.
+pub async fn carried_versions(
+    handle: &Handle,
+    modules: impl IntoIterator<Item = (String, Option<u32>)>,
+) -> Result<()> {
     ensure_version_table(handle).await?;
     // What the takeout says it filled is its word too: every field is looked
     // at again over the rows it brought.
     defaults::forget(handle).await?;
-    for module in modules {
-        let record = AppliedVersion {
+    for (module, restored_from) in modules {
+        let mut record = AppliedVersion {
             module: module.clone(),
             version: 0,
             applied_at: chrono::Utc::now(),
             fingerprint: None,
-        };
+        }
+        .current();
+        record.restored_from = restored_from;
         let _: Option<AppliedVersion> = handle
             .conn()
             .upsert((VERSION_TABLE, module.as_str()))
-            .content(record.current())
+            .content(record)
             .await
             .map_err(AppError::from)?;
     }
@@ -562,13 +576,30 @@ fn decimals_at(value: &serde_json::Value, path: &[&str], found: &mut Vec<rust_de
 /// schema has been applied to yet carries none, rather than refusing to be
 /// asked (spec 010: a module asks before it applies its own).
 pub async fn current_version(handle: &Handle, module: &str) -> Result<Option<u32>> {
+    Ok(stored_version(handle, module)
+        .await?
+        .map(|row| row.applied.version))
+}
+
+/// What the workspace had reached before a one-time migration. A takeout
+/// cannot speak for a newer build. An unknown version keeps the restore's
+/// zero, while an absent row still means a new module.
+pub async fn migration_version(handle: &Handle, module: &str, build: u32) -> Result<Option<u32>> {
+    Ok(stored_version(handle, module).await?.map(|row| {
+        row.restored_from
+            .filter(|&version| row.applied.version == 0 && version <= build)
+            .unwrap_or(row.applied.version)
+    }))
+}
+
+async fn stored_version(handle: &Handle, module: &str) -> Result<Option<StoredVersion>> {
     ensure_version_table(handle).await?;
     let found: Option<StoredVersion> = handle
         .conn()
         .select((VERSION_TABLE, module))
         .await
         .map_err(AppError::from)?;
-    Ok(found.map(|row| row.applied.version))
+    Ok(found)
 }
 
 async fn ensure_version_table(handle: &Handle) -> Result<()> {
@@ -579,6 +610,7 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS module ON {VERSION_TABLE} TYPE string;
              DEFINE FIELD IF NOT EXISTS version ON {VERSION_TABLE} TYPE int;
              DEFINE FIELD IF NOT EXISTS applied_at ON {VERSION_TABLE} TYPE datetime;
+             DEFINE FIELD IF NOT EXISTS restored_from ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;"
         ),

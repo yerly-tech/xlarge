@@ -1,6 +1,4 @@
-# A customer's report for one of their own samples: what three people signed,
-# and the same page as a PDF. Opened **about** a sample from the customer's
-# list; a sample that is not theirs is not found.
+# The report for a sample opened from the customer’s own list.
 
 surface = "customer_portal.report"
 title = "customer_portal.title.report"
@@ -18,8 +16,16 @@ type = "Card"
 title = "customer_portal.title.report"
 
 [[components]]
+id = "waiting"
+type = "Text"
+parent = "root"
+code = "customer_portal.no_report_yet"
+when = "/lines/0/noReportYet"
+
+[[components]]
 id = "download"
 type = "Button"
+unless = "/lines/0/noReportYet"
 parent = "root"
 label = "customer_portal.action.download"
 action = "export:customer_portal.report?shape=pdf"
@@ -28,6 +34,7 @@ variant = "primary"
 [[components]]
 id = "table"
 type = "Table"
+unless = "/lines/0/noReportYet"
 parent = "root"
 rows = "/lines"
 
@@ -48,20 +55,24 @@ label = "customer_portal.field.partner"
 
 [[components.columns]]
 field = "parameter"
+omit_if_absent = true
 label = "customer_portal.field.parameter"
 grow = true
 
 [[components.columns]]
 field = "value"
+omit_if_absent = true
 label = "customer_portal.field.value"
 format = "decimal"
 
 [[components.columns]]
 field = "unit"
+omit_if_absent = true
 label = "customer_portal.field.unit"
 
 [[components.columns]]
 field = "verdict"
+omit_if_absent = true
 label = "customer_portal.field.verdict"
 enum_prefix = "customer_portal.verdict."
 tones = { in_spec = "success", warning = "warning", out_of_spec = "danger", no_spec = "neutral" }

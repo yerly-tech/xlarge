@@ -1,0 +1,1 @@
+- Pull requests now put changelog entries in separate files under `changes/` so they can merge without conflicts over the same lines. At release time, `just changelog-fold` collects them in `CHANGELOG.md`.

@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use super::catalog::{Catalog, Day};
-use super::work::{DEFAULT_YEARS, MOST_PER_REQUEST, Reason, SUBJECT, Target, ask, catalog, taken};
+use super::work::{
+    DEFAULT_YEARS, MOST_PER_REQUEST, Reason, SUBJECT, Target, ask, catalog, read_table, taken,
+};
 
 /// Copy every log entry this workspace has to the server's own namespace,
 /// where a restore of this workspace reads it, and remove the bytes of every
@@ -258,15 +260,18 @@ pub async fn due(ctx: &crate::context::Ctx, catalog: &Catalog) -> crate::error::
         // was read, and is a plain word; the day itself travels as a value.
         let (table, field) = (&personal.table, &day.field);
         let day = day_of(day);
-        let mut response = handle
-            .conn()
-            .query(format!(
+        let mut response = read_table(
+            handle,
+            table,
+            &personal.module,
+            personal.since_schema,
+            format!(
                 "SELECT VALUE record::id(id) FROM {table}
                      WHERE {field} != NONE AND {day} < $cutoff"
-            ))
-            .bind(("cutoff", cutoff.clone()))
-            .await
-            .map_err(AppError::from)?;
+            ),
+            vec![("cutoff", serde_json::json!(cutoff))],
+        )
+        .await?;
         let mut candidates: BTreeSet<String> = response
             .take::<Vec<String>>(0)
             .map_err(AppError::from)?
@@ -279,15 +284,18 @@ pub async fn due(ctx: &crate::context::Ctx, catalog: &Catalog) -> crate::error::
         {
             let (link, table, field) = (&keeps.link.field, &keeps.table, &keeps.day.field);
             let day = day_of(&keeps.day);
-            let mut response = handle
-                .conn()
-                .query(format!(
+            let mut response = read_table(
+                handle,
+                table,
+                &keeps.module,
+                keeps.since_schema,
+                format!(
                     "SELECT VALUE record::id({link}) FROM {table}
                          WHERE {link} != NONE AND {field} != NONE AND {day} >= $cutoff"
-                ))
-                .bind(("cutoff", cutoff.clone()))
-                .await
-                .map_err(AppError::from)?;
+                ),
+                vec![("cutoff", serde_json::json!(cutoff))],
+            )
+            .await?;
             for held in response.take::<Vec<String>>(0).map_err(AppError::from)? {
                 candidates.remove(&held);
             }
@@ -351,35 +359,37 @@ pub async fn reapply(
         .map_err(AppError::from)?;
     let copies: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
     let body = format!(
-        "LET $t = {{ table: $copy.kind, id: $copy.record }};
-LET $label = 'Erased #' + <string> $copy.number;
-{erase}IF !record::exists(type::record('erasure_log', $copy.entry)) {{
-    CREATE type::record('erasure_log', $copy.entry) SET
+        "LET $entry = $copy.entry;
+RETURN IF record::exists(type::record('erasure_log', $entry)) {{ false }} ELSE {{
+    LET $t = {{ table: $copy.kind, id: $copy.record, fields: $copy.fields }};
+    LET $n = $copy.number;
+    LET $script_depth = 0;
+{apply}    CREATE type::record('erasure_log', $entry) SET
         number = $copy.number, at = <datetime> $copy.at, kind = $copy.kind,
         record = $copy.record, fields = $copy.fields, reason = $copy.reason,
         request = $copy.request ?? NONE,
         requested_by = type::record('app_user', $copy.requested_by),
         decided_by = type::record('app_user', $copy.decided_by),
         controller = $copy.controller;
-}};
-UPSERT erasure_counter:only SET last = math::max([last ?? 0, $copy.number]);
-",
-        erase = catalog.erase_one()
+    UPSERT erasure_counter:only SET last = math::max([last ?? 0, $n]);
+    true
+}};",
+        apply = catalog.apply_one(true)
     );
+    let mut reapplied = 0;
     for copy in &copies {
-        handle
+        let mut committed = handle
             .guarded(body.clone())
             .bind("copy", copy)
             .run()
             .await?;
+        if committed.answer::<Option<bool>>()? == Some(true) {
+            reapplied += 1;
+        }
     }
     remove_marked(handle, store).await?;
-    if !copies.is_empty() {
-        tracing::info!(
-            from,
-            reapplied = copies.len(),
-            "erasures re-applied to a restore"
-        );
+    if reapplied > 0 {
+        tracing::info!(from, reapplied, "erasures re-applied to a restore");
     }
-    Ok(copies.len())
+    Ok(reapplied)
 }

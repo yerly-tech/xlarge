@@ -1,0 +1,1 @@
+- Restoring a workspace now clears personal custom fields and expires inspection reports for people erased since the takeout, subject to legal holds recorded in the takeout.

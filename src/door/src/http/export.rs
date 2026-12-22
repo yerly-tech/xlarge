@@ -88,6 +88,7 @@ pub async fn export_a_draft(
         to: None,
         table: None,
         paper: None,
+        extra: Default::default(),
     };
     exported(&api, &headers, &surface, query, Some(asked.draft)).await
 }
@@ -245,6 +246,7 @@ fn opened_as_a_page(opened: &xlarge_platform::shared::Shared) -> ExportQuery {
         to: None,
         table: None,
         paper: None,
+        extra: Default::default(),
     }
 }
 
@@ -327,6 +329,7 @@ pub fn draw_scheduled_reports(api: &Api) {
                 to: None,
                 table: None,
                 paper: None,
+                extra: Default::default(),
             };
             let response = exported_as(&api, ctx, &asked.surface, query, None)
                 .await
@@ -390,6 +393,9 @@ pub struct ExportQuery {
     /// `a4` (the default) or `roll`, an 80 mm till receipt (spec 088).
     #[serde(default)]
     pub(super) paper: Option<String>,
+    /// A portal download refuses extra selectors, including file ids and paths.
+    #[serde(flatten)]
+    pub(super) extra: std::collections::BTreeMap<String, String>,
 }
 
 /// What a draft to draw carries (spec 038): the query string's three, and

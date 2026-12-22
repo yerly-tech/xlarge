@@ -900,7 +900,24 @@ pub(crate) async fn drawn_for(
         if path.is_empty() || path.contains('/') {
             continue;
         }
-        if let Some((action, input)) = asked_by.get(path)
+        // A vertical can supply result columns that another leaves out.
+        // A present field with an empty value still has a column.
+        let request = asked_by.get(path);
+        if let Some(rows) = data.get(path).and_then(|value| value.as_array())
+            && let Some(columns) = component
+                .properties
+                .get_mut("columns")
+                .and_then(|v| v.as_array_mut())
+        {
+            columns.retain(|column| {
+                column.get("omit_if_absent").and_then(|v| v.as_bool()) != Some(true)
+                    || column
+                        .get("field")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|field| rows.iter().any(|row| row.get(field).is_some()))
+            });
+        }
+        if let Some((action, input)) = request
             && let Some(input) = toml_of(input)
         {
             component

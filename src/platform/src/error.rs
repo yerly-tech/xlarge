@@ -376,6 +376,9 @@ fn extract_thrown(text: &str) -> Option<AppError> {
     if parsed.code.is_empty() {
         return None;
     }
+    if parsed.code == "erasure.missing_table" {
+        return Some(AppError::internal(parsed.code));
+    }
     if parsed.status == 0 {
         parsed.status = 400;
     }

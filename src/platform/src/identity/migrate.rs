@@ -14,7 +14,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     // carried identity — an upgrade, or a restore that put the version row
     // back first — is left with no default row, and no row is advanced, so
     // shipping this does not flip a menu anybody already uses.
-    let previous = crate::schema::current_version(handle, "identity").await?;
+    let previous = crate::schema::migration_version(handle, "identity", SCHEMA_VERSION).await?;
     let born = previous.is_none();
     // Version 87: a session remembers when it last proved it is still the
     // person — a password or an app code — and a sensitive act more than ten

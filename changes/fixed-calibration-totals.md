@@ -1,0 +1,1 @@
+- The calibration overview and status figures now count every active programme, including those beyond the first 10,000, and looking up many instruments at once no longer takes hours in a large workspace.

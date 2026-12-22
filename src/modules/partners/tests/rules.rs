@@ -804,7 +804,6 @@ async fn the_partner_record_keeps_no_balance_of_its_own() -> Result<()> {
     Ok(())
 }
 
-// invariant 505, invariant 509
 #[tokio::test]
 async fn an_update_that_omits_a_field_says_so_rather_than_clearing_it() -> Result<()> {
     // The previous system wrote every column from the payload, so an edit that
