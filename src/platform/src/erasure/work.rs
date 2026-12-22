@@ -186,16 +186,19 @@ pub(super) fn catalog() -> crate::error::Result<&'static Catalog> {
 
 /// Read even a disabled module's remaining data. An absent table contributes
 /// no rows only if the workspace never reached the version that defined it.
-/// Keep the check and the read in one statement.
-pub(super) fn read_table<'a>(
-    handle: &'a crate::db::Handle,
+/// Keep the check and the read in one statement. The answer comes back
+/// already checked, so no caller can miss a read that failed.
+pub(super) async fn read_table(
+    handle: &crate::db::Handle,
     table: &str,
     module: &str,
     since: u32,
     read: String,
-) -> surrealdb::method::Query<'a, surrealdb::engine::any::Any> {
+    binds: Vec<(&'static str, serde_json::Value)>,
+) -> crate::error::Result<surrealdb::IndexedResults> {
+    use crate::error::AppError;
     use crate::schema::VERSION_TABLE;
-    handle
+    let mut query = handle
         .conn()
         .query(format!(
             "IF schema::table::exists($table) {{
@@ -206,7 +209,12 @@ pub(super) fn read_table<'a>(
         ))
         .bind(("table", table.to_string()))
         .bind(("module", module.to_string()))
-        .bind(("since", since))
+        .bind(("since", since));
+    for bind in binds {
+        query = query.bind(bind);
+    }
+    let answer = query.await.map_err(AppError::from)?;
+    answer.check().map_err(AppError::from)
 }
 
 /// Which table an id is a row of, among those a request may name.
@@ -253,16 +261,17 @@ pub(super) async fn which<'c>(
                      record::exists(type::record($table, $id))
                  }}"
             ),
+            vec![
+                ("id", serde_json::json!(id)),
+                (
+                    "tagged",
+                    serde_json::json!(crate::company::TAGGED.contains(&personal.table.as_str())),
+                ),
+                ("xl_open", serde_json::json!(open)),
+                ("xl_companies", serde_json::json!(companies)),
+            ],
         )
-        .bind(("id", id.to_string()))
-        .bind((
-            "tagged",
-            crate::company::TAGGED.contains(&personal.table.as_str()),
-        ))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
-        .await
-        .map_err(AppError::from)?;
+        .await?;
         let exists: Option<bool> = response.take(0).map_err(AppError::from)?;
         if exists == Some(true) {
             found.push(personal);

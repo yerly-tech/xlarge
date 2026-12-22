@@ -269,10 +269,9 @@ pub async fn due(ctx: &crate::context::Ctx, catalog: &Catalog) -> crate::error::
                 "SELECT VALUE record::id(id) FROM {table}
                      WHERE {field} != NONE AND {day} < $cutoff"
             ),
+            vec![("cutoff", serde_json::json!(cutoff))],
         )
-        .bind(("cutoff", cutoff.clone()))
-        .await
-        .map_err(AppError::from)?;
+        .await?;
         let mut candidates: BTreeSet<String> = response
             .take::<Vec<String>>(0)
             .map_err(AppError::from)?
@@ -294,10 +293,9 @@ pub async fn due(ctx: &crate::context::Ctx, catalog: &Catalog) -> crate::error::
                     "SELECT VALUE record::id({link}) FROM {table}
                          WHERE {link} != NONE AND {field} != NONE AND {day} >= $cutoff"
                 ),
+                vec![("cutoff", serde_json::json!(cutoff))],
             )
-            .bind(("cutoff", cutoff.clone()))
-            .await
-            .map_err(AppError::from)?;
+            .await?;
             for held in response.take::<Vec<String>>(0).map_err(AppError::from)? {
                 candidates.remove(&held);
             }
