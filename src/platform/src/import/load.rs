@@ -240,6 +240,9 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
                           ORDER BY id LIMIT 1);
              UPDATE $job SET file = NONE,
+                 companies = IF companies = NONE AND claim != NONE
+                     AND array::len(string::split(claim, ':')) = 3
+                     THEN [array::last(string::split(claim, ':'))] ELSE companies END,
                  claim = IF array::len($made) = 0 THEN NONE ELSE claim END;
              DELETE type::record('import_claim', [$job.action, $job.checksum]);",
         )
@@ -433,6 +436,9 @@ pub async fn cancel(ctx: &Ctx, input: ById) -> Result<Job> {
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
                           ORDER BY id LIMIT 1);
              UPDATE $job SET cancelled = true,
+                 companies = IF companies = NONE AND claim != NONE
+                     AND array::len(string::split(claim, ':')) = 3
+                     THEN [array::last(string::split(claim, ':'))] ELSE companies END,
                  claim = IF array::len($made) = 0 THEN NONE ELSE claim END;
              UPDATE import_row SET state = 'dropped', code = 'imports.cancelled'
              WHERE job = $job AND state = 'waiting';

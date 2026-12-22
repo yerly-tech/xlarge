@@ -1317,7 +1317,7 @@ DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
 -- and handle the job: a person sees it when they may read every one. Empty for
 -- shared records, which belong to no company. NONE on a job from before, which
 -- is read by its claim (src/platform/src/import/job.rs, `SEEN`).
-DEFINE FIELD OVERWRITE companies ON import_job TYPE option<array<string>> READONLY;
+DEFINE FIELD OVERWRITE companies ON import_job TYPE option<array<string>>;
 -- The file's headers that fed no field, kept with the job and shown where it
 -- is listed, so a column that was not read is not a value silently lost.
 DEFINE FIELD OVERWRITE ignored ON import_job TYPE option<array<string>> READONLY;
@@ -1332,6 +1332,14 @@ DEFINE EVENT OVERWRITE import_job_keeps_what_it_was ON TABLE import_job
         };
         IF $before.cancelled = true AND $after.cancelled = false {
             THROW '{"code":"imports.cancelled","field":"cancelled"}'
+        };
+        -- A legacy job may copy its company from the original claim once.
+        IF $before.companies != $after.companies AND !(
+            $before.companies = NONE AND $before.claim != NONE
+            AND array::len(string::split($before.claim, ':')) = 3
+            AND $after.companies = [array::last(string::split($before.claim, ':'))]
+        ) {
+            THROW '{"code":"imports.kept","field":"companies"}'
         };
         IF $before.claim = NONE AND $after.claim != NONE {
             THROW '{"code":"imports.already_loaded","field":"file"}'

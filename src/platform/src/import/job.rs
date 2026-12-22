@@ -132,8 +132,8 @@ pub struct JobRow {
 /// job from before that names them in its claim while it still holds one
 /// (`action:checksum:company`): that company. Any other job from before is
 /// every company's when its action is not a shared one, so only somebody who
-/// may read them all sees it. Read, not written by an upgrade: the field is
-/// READONLY, and a read has nothing to run twice.
+/// may read them all sees it. Cancel and finish save the company from a
+/// single-company claim before they release it.
 pub(super) const SEEN: &str = "($xl_open = true OR array::len(array::complement(\
      companies ?? (IF claim != NONE AND array::len(string::split(claim, ':')) = 3 \
          THEN [array::last(string::split(claim, ':'))] \
