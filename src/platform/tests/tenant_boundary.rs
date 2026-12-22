@@ -1387,7 +1387,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/index_build.rs",
-        "index.text",
+        "start_statement(index)",
         "the complete DEFINE INDEX statement from a compiled schema file, \
          split by surql::overwritten_indexes, with no request values (spec 139)",
     ),

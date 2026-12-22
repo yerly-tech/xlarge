@@ -270,7 +270,7 @@ the same definition included, so a file sent whole rebuilt every index in it
 (spec 139). The platform takes a file's `DEFINE INDEX OVERWRITE` statements out
 and sends each after the rest, only when its fingerprint (table, name, the
 statement with its spaces folded) differs, SurrealDB no longer shows the same
-definition, or its build is not `ready`. Write one index to a statement with
+definition, or its build failed. Write one index to a statement with
 plain names; a quoted name is sent every time, as before. A new or changed
 ordinary index on a workspace in use builds `CONCURRENTLY` behind a server that
 answers. A `UNIQUE` one is always built before the server answers, because 3.3.4 lets a
@@ -280,12 +280,10 @@ comment inside it included, rebuilds it; re-indenting does not.
 The server records the version and fingerprint of each schema or extension
 when its last index is `ready` and any storage format rebuild has succeeded.
 If a build fails or the watch stops, the next start retries the file.
-Processes coordinate through a lease for each table and index in the workspace.
-The owner renews every five seconds. After 30 seconds without renewal a
-waiting process can take over. It checks the stored fingerprint and live
-definition again before building. To limit competing table scans, each
-process still runs one background build at a time. The five-minute schema
-budget bounds each turn, including time spent waiting for another process.
+Servers check the live definition and start a build in one database statement.
+Other servers follow the same build. There is no limit on total build time.
+A watch reports a stall after 30 minutes without a row scanned or an update
+applied. A later start checks the database again and follows any running build.
 Once definitions, backfills and constraints are in place, features such as
 automation can use them while ordinary indexes build. A restore starts at
 version zero and its source version only informs one-time migrations.
