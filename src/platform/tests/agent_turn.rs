@@ -801,7 +801,16 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
             "book.find",
             serde_json::json!({ "words": "Mira" }),
         )),
-        handing_back("book.burn", "person"),
+        Box::new(|asked| {
+            let person = the_reference(asked);
+            Reply::calling(
+                "book.burn",
+                serde_json::json!({
+                    "person": person, "text": "call back",
+                    "lines": [{ "person": person, "text": person }],
+                }),
+            )
+        }),
         fixed(Reply::saying("It waits for you.")),
     ]);
     let answered = turn::ask(&ready.registry, &ready.owner, &provider, "burn it", HELPER).await?;
@@ -813,6 +822,12 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
         xlarge_platform::registry::PERSONAL
     );
     assert_eq!(waiting.input["text"], "call back");
+    assert_eq!(waiting.input["lines"][0]["person"], ID);
+    assert_eq!(waiting.preview["lines"]["value"][0]["person"], NAME);
+    assert_eq!(
+        waiting.preview["lines"]["value"][0]["text"],
+        xlarge_platform::registry::PERSONAL
+    );
     assert!(!provider.sent()[2].contains(NAME));
     assert_eq!(
         waiting.input["person"], ID,

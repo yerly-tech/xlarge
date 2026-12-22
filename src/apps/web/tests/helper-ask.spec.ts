@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, signIn } from "./session";
+import { labels, openEntry, signIn, unique } from "./session";
 
 // YerlyBot answering in words (spec 036), where the workspace has a model:
 // the owner points it at the walks' model in the building, and a question is
@@ -50,21 +50,25 @@ for (const [width, height, name] of [
   });
 }
 
-test("review a waiting step by keyboard, cancel, retry a refusal and send once", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const token = await signIn(page);
-  const text = await labels(page);
+async function enableAsking(page: Page, token: string) {
   if (!(await act(page, token, "agents.model", {})).model) {
     await act(page, token, "agents.set_model", {
       place: "local", endpoint: "walk-model", model: "walk-model",
     });
   }
+}
+
+test("review a waiting step by keyboard, cancel, retry a refusal and send once", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const token = await signIn(page);
+  const text = await labels(page);
+  await enableAsking(page, token);
   const input = { paidOn: "2026-12-22", amount: "1234.50", partner: "partner:7", phone: "private", extra: "x".repeat(80) };
   const step = {
     action: "invoice.record_payment", outcome: "waiting", input,
     preview: {
       paidOn: { label: "invoice.field.paid_on", value: input.paidOn, format: "date" },
-      amount: { label: "invoice.field.amount", value: input.amount, format: "money" },
+      amount: { label: "invoice.field.amount", value: input.amount, format: "decimal" },
       partner: { label: "sales.field.partner", value: "Acme" },
       phone: { value: "[masked]" },
     },
@@ -92,7 +96,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(card).toContainText(text("invoice.field.paid_on"));
   await expect(card).toContainText("22.12.2026");
   await expect(card).toContainText("Acme");
-  await expect(card).toContainText("1.234,50");
+  await expect(card.getByText("1.234,50", { exact: true })).toBeVisible();
   await expect(card).toContainText("extra");
   await expect(card).toContainText(input.extra);
   await expect(card).not.toContainText("private");
@@ -112,4 +116,123 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(bubble).toContainText(text("agents.outcome.taken"));
   await expect(card).toHaveCount(0);
   expect(writes).toEqual([input, input]);
+});
+
+for (const source of ["bubble", "form"] as const) {
+  test(`a lost answer and an in-flight retry create one partner from the ${source}`, async ({ page }) => {
+    const token = await signIn(page);
+    const text = await labels(page);
+    const name = `Retry ${unique()}`;
+    const keys: (string | null)[] = [];
+    const step = { action: "partners.create", outcome: "waiting", input: { name, kind: "customer" } };
+    await page.route("**/api/v1/action", async (route) => {
+      const request = route.request();
+      const { action } = request.postDataJSON();
+      const called = typeof action === "string" ? action : action.name;
+      if (called === "agents.ask" || called === "help.ask") {
+        return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
+      }
+      if (called !== step.action) return route.continue();
+      keys.push(await request.headerValue("idempotency-key"));
+      // Drop only the answer. The first and third writes reach the real
+      // server. Supply the middle response to reproduce the race reliably.
+      if (keys.length === 1) {
+        const first = await route.fetch();
+        expect(first.ok()).toBeTruthy();
+        return route.abort();
+      }
+      if (keys.length === 2) {
+        return route.fulfill({ status: 409, json: { code: "once.in_flight" } });
+      }
+      return route.continue();
+    });
+
+    if (source === "bubble") {
+      await enableAsking(page, token);
+      await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+      const bubble = page.getByRole("dialog", { name: text("helper.title") });
+      await bubble.getByRole("textbox", { name: text("helper.ask") }).fill(name);
+      await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+    } else {
+      await openEntry(page, text("partners.nav.partners"));
+      await page.getByRole("button", { name: text("partners.action.create") }).click();
+      await page.getByLabel(text("partners.field.name")).fill(name);
+    }
+    const submit = page.getByRole("button", {
+      name: text(source === "bubble" ? "action.yes_go_ahead" : "action.save"), exact: true,
+    });
+    await submit.click();
+    await expect(page.getByText(text("shell.failed"), { exact: true })).toBeVisible();
+    await submit.click();
+    await expect(page.getByText(text("once.in_flight"), { exact: true })).toBeVisible();
+    await submit.click();
+    if (source === "bubble") {
+      await expect(page.getByText(text("agents.outcome.taken"), { exact: true })).toBeVisible();
+    } else {
+      await expect(page.getByRole("cell", { name, exact: true }).first()).toBeVisible();
+    }
+    const { rows } = await act(page, token, "partners.list", { query: name });
+    expect(keys[0]).toBeTruthy();
+    expect.soft(keys).toEqual([keys[0], keys[0], keys[0]]);
+    expect(rows.filter((row: { name: string }) => row.name === name)).toHaveLength(1);
+  });
+}
+
+test("the first waiting card keeps focus and shows each journal line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const token = await signIn(page);
+  const text = await labels(page);
+  await enableAsking(page, token);
+  const lines = [
+    { account: "account:7", debit: "1234.50", note: "private" },
+    { account: "account:8", credit: "1234.50" },
+  ];
+  const step = {
+    action: "accounting.add_entry", outcome: "waiting",
+    input: { lines, day: "2026-12-22", sendCopy: true, is_final: false },
+    preview: {
+      lines: {
+        value: [
+          { account: "Cash", debit: "1234.50", note: "[personal]" },
+          { account: "Savings", credit: "1234.50" },
+        ],
+        columns: {
+          account: { label: "accounting.field.account" },
+          debit: { label: "accounting.field.debit", format: "money" },
+          credit: { label: "accounting.field.credit", format: "money" },
+        },
+      },
+    },
+  };
+  await page.route("**/api/v1/action", (route) => {
+    const { action } = route.request().postDataJSON();
+    if (action !== "agents.ask" && action !== "help.ask") return route.continue();
+    return route.fulfill({ json: { covered: true, used: [], steps: [step, step] } });
+  });
+  await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+  const bubble = page.getByRole("dialog", { name: text("helper.title") });
+  await bubble.getByRole("textbox", { name: text("helper.ask") }).fill("record entries");
+  await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+  const cards = bubble.getByRole("alertdialog");
+  await expect(cards).toHaveCount(2);
+  const first = cards.first();
+  await expect.soft(first).toBeFocused();
+  const rows = first.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText(text("accounting.field.account"));
+  await expect(rows.first()).toContainText("Cash");
+  await expect(rows.first()).toContainText(text("accounting.field.debit"));
+  await expect(rows.first()).toContainText(text("agents.step.hidden"));
+  await expect(rows.last()).toContainText(text("accounting.field.credit"));
+  await expect(rows.last()).toContainText("Savings");
+  await expect(first.getByText("₺1.234,50", { exact: true })).toHaveCount(2);
+  await expect(first).not.toContainText("private");
+  await expect(first).not.toContainText("account:7");
+  await expect(first).toContainText(text("accounting.field.day"));
+  await expect(first).toContainText("22.12.2026");
+  await expect(first).toContainText("Send copy");
+  await expect(first).toContainText("Is final");
+  await expect(first).toContainText(text("agents.step.yes"));
+  await expect(first).toContainText(text("agents.step.no"));
+  expect(await first.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
