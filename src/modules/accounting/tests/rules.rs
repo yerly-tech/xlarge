@@ -898,7 +898,7 @@ async fn write_backdated(conn: &Handle, by: &str, created_at: &str) -> Result<()
         .query(
             "LET $cash = (SELECT VALUE id FROM account WHERE code = '100')[0];
              LET $equity = (SELECT VALUE id FROM account WHERE code = '500')[0];
-             CREATE journal_entry SET number = 'BACKDATED-1', day = '2026-02-15',
+             CREATE journal_entry SET number = 'BACKDATED-' + $created_at, day = '2026-02-15',
                  period = '2026-02', description = 'Copied entry', source = 'manual',
                  journal = 'general', company = type::record('company', 'the'),
                  lines = [
@@ -913,6 +913,69 @@ async fn write_backdated(conn: &Handle, by: &str, created_at: &str) -> Result<()
         .and_then(|response| response.check())
         .map(|_| ())
         .map_err(AppError::from)
+}
+
+#[tokio::test]
+async fn a_clock_step_back_during_a_live_grant_still_posts() -> Result<()> {
+    let world = with_both_grants("Europe/Istanbul", "2026-12-10", "2026-12-10T10:00:05Z").await?;
+    ledger::add_entry(&world.accountant, late_entry()).await?;
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-10T10:00:04Z").expect("one second earlier"));
+    ledger::add_entry(&world.accountant, late_entry()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_writers_can_commit_in_reverse_stamp_order_during_a_grant() -> Result<()> {
+    let world = with_both_grants("Europe/Istanbul", "2026-12-10", "2026-12-10T10:00:04Z").await?;
+    let first = world.handle.own_session().await?;
+    let second = world.handle.own_session().await?;
+    let by = &world.accountant.principal().user;
+    // Hold the first writer after stamping, without relying on a sleep.
+    let earlier = first.now().to_rfc3339();
+    let pending = write_backdated(&first, by, &earlier);
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-10T10:00:05Z").expect("a second later"));
+    write_backdated(&second, by, &second.now().to_rfc3339()).await?;
+    pending.await?;
+    let rows: Vec<String> = first
+        .conn()
+        .query("SELECT VALUE <string> created_at FROM journal_entry ORDER BY created_at")
+        .await?
+        .take(0)?;
+    assert_eq!(rows, ["2026-12-10T10:00:04Z", "2026-12-10T10:00:05Z"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_newest_journal_instant_is_a_point_read() -> Result<()> {
+    let world = ready().await?;
+    // Explain the actual lookup in the event, including its bound key.
+    let lookup = xlarge_module_accounting::SCHEMA
+        .split_once("LET $newest = (")
+        .expect("journal lookup")
+        .1
+        .split_once(")[0];")
+        .expect("one instant")
+        .0;
+    let plan: Vec<serde_json::Value> = world
+        .handle
+        .conn()
+        .query(format!("{lookup} EXPLAIN"))
+        .bind(("scope", vec!["the", "VUK", "general"]))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let plan = serde_json::json!(plan).to_string();
+    assert!(
+        !plan.contains("TableScan")
+            && plan.contains("type::record('journal_watermark', ['the', 'VUK', 'general'])"),
+        "{plan}"
+    );
+    Ok(())
 }
 
 /// A month closed, a grant for one person that ended at Istanbul midnight
@@ -973,10 +1036,7 @@ async fn an_expired_grant(world: &World) -> Result<String> {
     Ok(by.into_iter().next().expect("the entry's writer"))
 }
 
-/// Only the server's clock stamps `journal_entry.created_at`. A write on the
-/// editor connection that copies an instant from before the newest entry of
-/// its journal is refused in a closed month, so a copied stamp cannot reopen
-/// a grant that has run out (#219).
+/// A later entry in an open month already carried this journal past expiry.
 #[tokio::test]
 async fn a_closed_month_refuses_a_backdated_editor_write() -> Result<()> {
     let world = ready().await?;

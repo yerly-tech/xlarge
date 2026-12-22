@@ -659,15 +659,13 @@ the database may stamp it. An instant your own Rust decides comes from
 `Clock::now()`, never `Utc::now()`. A *day* is rule 15's business and always
 `LocalDay`.
 
-**Only `handle.now()` stamps `journal_entry.created_at`.** The ledger's writers
-bind the server's clock, so the closed-month guard judges a lock exception at
-the instant the entry carries when it is written on the editor connection, and
-at the database's own time on a record session. No code copies a
-`created_at` from another row or from outside (an import, a duplicate-entry
-action): such an entry gets a fresh `handle.now()` like any other. As a
-backstop, the schema refuses an entry for a closed month whose editor-stamped
-`created_at` is earlier than the newest entry already in the same journal,
-company and ledger, so a copied instant cannot reopen a grant that has ended.
+**Only `handle.now()` stamps `journal_entry.created_at`.** Each writer reads
+the clock once per transaction attempt and shares that instant across both
+ledgers. Imports and duplicates get a fresh stamp too. For editor writes the
+closed-month guard checks the grant at the later of that stamp and the newest
+stamp in the same company, ledger and journal. Writers can commit out of order
+while a grant holds, and a clock step back cannot reopen an expired grant once
+the journal has moved on. Record sessions use the database's own time.
 
 **What the macro expects.** `modules_in_this_build!` needs each crate to expose
 `manifest()`, `SCHEMA`, `SURFACES` of any length, `dictionary(&str)`,
