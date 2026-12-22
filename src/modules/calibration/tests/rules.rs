@@ -897,6 +897,48 @@ async fn a_list_reads_every_instrument_once() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn totals_count_every_active_programme() -> Result<()> {
+    let handle = ready().await?;
+    // Equal-width numbers put the only overdue programme last in id order.
+    handle
+        .conn()
+        .query(
+            "FOR $n IN 10000..=20000 {
+                 LET $code = 'BAL-' + type::string($n);
+                 CREATE type::record('equipment', $code) SET code = $code, name = $code;
+                 CREATE type::record('calibration', $code) SET
+                     equipment = type::record('equipment', $code),
+                     interval_days = 30, created_by = app_user:system;
+             }",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let on_day = "2026-09-18";
+    record(
+        &handle,
+        json!({"equipment": "BAL-20000", "calibratedOn": "2026-08-01", "outcome": "pass"}),
+        on_day,
+    )
+    .await?;
+
+    let figures = actions::figures(&handle, on_day).await?;
+    let total: u64 = figures["byStatus"]
+        .as_array()
+        .expect("points")
+        .iter()
+        .map(|point| point["value"].as_u64().expect("count"))
+        .sum();
+    let today = on_day.parse().expect("a day");
+    let period = xlarge_platform::clock::Period::handed(&json!({}), "this_month", today)?;
+    let overview = actions::overview(&handle, today, &period).await?;
+    assert_eq!(total, 10_001);
+    assert_eq!(overview["overdue"], 1);
+    Ok(())
+}
+
 /// An instrument put away is archived on the due list and in the counts, the
 /// way the list already says, and it is not counted as still due.
 #[tokio::test]

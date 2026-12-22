@@ -55,16 +55,16 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             }
             _ => false,
         };
+        // The day the run would write it on: a change to something posted
+        // (undone, moved, or reversed and never replaced) on the run's day,
+        // a document never posted on its own.
         let (day, kind) = match (&standing, wanted) {
+            (None, true) if posting::times_posted(handle, &document.document).await? > 0 => {
+                (ctx.today().to_string(), "not_posted")
+            }
             (None, true) => (document.day.clone(), "not_posted"),
             (Some(_), true) if differs => (ctx.today().to_string(), "amount_differs"),
-            (Some(_), false) => (
-                document
-                    .undone_on
-                    .clone()
-                    .unwrap_or_else(|| ctx.today().to_string()),
-                "not_reversed",
-            ),
+            (Some(_), false) => (ctx.today().to_string(), "not_reversed"),
             _ => continue,
         };
         // A document whose month is closed is not posted until somebody

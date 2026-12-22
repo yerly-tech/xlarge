@@ -9,7 +9,7 @@ an AI agent.
 cargo install xlarge
 ```
 
-This builds the command from source. It needs Rust 1.97.1 or newer and a C
+This builds the command from source. It needs Rust 1.98 or newer and a C
 compiler.
 
 ```sh

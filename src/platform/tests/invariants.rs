@@ -13,8 +13,9 @@
 //! - a rule this edition owes that no module has claimed and nobody has parked
 //! - a module that does not say what it does with the rules on its tables
 //! - a rule claimed as held with no test that tries to break it
+//! - a `// invariant <n>` marker that belongs to no test
 //!
-//! The last one is the point of the rest. A rule is not kept by being listed.
+//! The one before the last is the point of the rest. A rule is not kept by being listed.
 //!
 //! `just module check` runs this with `--nocapture`, which also prints each
 //! module's split.
@@ -667,6 +668,140 @@ fn markers_under(dir: &std::path::Path) -> BTreeSet<u32> {
         }
     }
     found
+}
+
+/// The lines (from 1) whose `// invariant <n>` marker belongs to no test. A
+/// marker belongs to a test when it stands in the comments and attributes right
+/// above it, or inside its body. rustfmt closes a function at the indentation
+/// it opened it with, and that line ends the body here.
+fn markers_of_no_test(body: &str) -> Vec<usize> {
+    let lines: Vec<&str> = body.lines().collect();
+    let heads_an_item = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("//") || line.starts_with("#[")
+    };
+    let mut owned = vec![false; lines.len()];
+    for (at, line) in lines.iter().enumerate() {
+        let attribute = line.trim_start();
+        if !["#[test]", "#[tokio::test]", "#[tokio::test("]
+            .iter()
+            .any(|test| attribute.starts_with(test))
+        {
+            continue;
+        }
+        let first = (0..at)
+            .rev()
+            .take_while(|&above| heads_an_item(lines[above]))
+            .last()
+            .unwrap_or(at);
+        let head = (at..lines.len())
+            .find(|&below| !lines[below].trim().is_empty() && !heads_an_item(lines[below]))
+            .unwrap_or(at);
+        let indent = &lines[head][..lines[head].len() - lines[head].trim_start().len()];
+        let close = format!("{indent}}}");
+        // `fn empty() {}` opens and closes on one line.
+        let last = if lines[head].ends_with('}') {
+            head
+        } else {
+            (head..lines.len())
+                .find(|&below| lines[below] == close)
+                .unwrap_or(head)
+        };
+        owned[first..=last].fill(true);
+    }
+    lines
+        .iter()
+        .zip(owned)
+        .enumerate()
+        .filter(|(_, (line, owned))| line.trim().starts_with("// invariant ") && !owned)
+        .map(|(at, _)| at + 1)
+        .collect()
+}
+
+#[test]
+fn a_marker_belongs_to_the_test_it_stands_on_or_in() {
+    // The sample is indented so that none of its braces ends this test early,
+    // and `@` stands for the marker's words so that no number in it counts as
+    // a rule the platform's tests hold.
+    let body = "
+    @ 1
+    #[tokio::test(flavor = \"multi_thread\")]
+    @ 2
+    async fn marked_above() {
+        if true {
+            @ 3
+        }
+    }
+
+    @ 4
+
+    #[test]
+
+    fn a_blank_line_above() {}
+    @ 5
+
+    @ 6
+    fn a_helper() {
+        @ 7
+    }
+
+    mod inner {
+        /// What it tries.
+        @ 8
+        #[test]
+        fn indented() {
+            @ 9
+        }
+        @ 10
+    }
+"
+    .replace('@', "// invariant");
+    let refused: Vec<&str> = markers_of_no_test(&body)
+        .into_iter()
+        .filter_map(|line| body.lines().nth(line - 1))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            "// invariant 4",
+            "// invariant 5",
+            "// invariant 6",
+            "// invariant 7",
+            "// invariant 10"
+        ]
+    );
+}
+
+#[test]
+fn every_rule_marker_belongs_to_a_test() {
+    let root = root();
+    let mut read = 0;
+    let mut stray: Vec<String> = Vec::new();
+    for folder in [
+        "src/modules",
+        "src/platform",
+        "src/apps/server",
+        "docs/examples",
+    ] {
+        for path in walk_rs(&root.join(folder)) {
+            let Ok(body) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            read += 1;
+            let shown = path.strip_prefix(&root).unwrap_or(&path).display();
+            for line in markers_of_no_test(&body) {
+                stray.push(format!("{shown}:{line}"));
+            }
+        }
+    }
+    assert!(read > 0, "no Rust file was read under {}", root.display());
+    assert!(
+        stray.is_empty(),
+        "a `// invariant <n>` marker that belongs to no test:\n{}\n\n\
+         Put it right above the test that tries to break the rule, or inside that test's body.",
+        stray.join("\n")
+    );
 }
 
 /// The phases that are over. A rule may not wait for one of them: it is held
