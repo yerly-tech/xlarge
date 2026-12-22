@@ -109,25 +109,7 @@ async fn shop_in(currency: &str) -> Result<Shop> {
         )
         .await?;
     }
-    xlarge_module_stock::published::receive(
-        &handle,
-        &owner.principal().user,
-        xlarge_module_stock::published::Receiving {
-            sku: "A".into(),
-            lot: None,
-            produced_on: None,
-            expires_on: None,
-            to: "STOCK".into(),
-            qty: d("20"),
-            unit: None,
-            value: d("200"),
-            reference: "R-1".into(),
-            rate: None,
-            variant: None,
-        },
-        "2026-10-13",
-    )
-    .await?;
+    receive_a(&handle, &owner, "20", "200", "R-1").await?;
     let painter = xlarge_module_partners::actions::create(
         &handle,
         serde_json::from_value(json!({ "name": "Painter Ltd", "kind": "supplier" }))
@@ -154,6 +136,34 @@ async fn shop_in(currency: &str) -> Result<Shop> {
         painter: painter.id,
         bill: bill.row.id,
     })
+}
+
+async fn receive_a(
+    handle: &Handle,
+    owner: &Ctx,
+    qty: &str,
+    value: &str,
+    reference: &str,
+) -> Result<()> {
+    xlarge_module_stock::published::receive(
+        handle,
+        &owner.principal().user,
+        xlarge_module_stock::published::Receiving {
+            sku: "A".into(),
+            lot: None,
+            produced_on: None,
+            expires_on: None,
+            to: "STOCK".into(),
+            qty: d(qty),
+            unit: None,
+            value: d(value),
+            reference: reference.into(),
+            rate: None,
+            variant: None,
+        },
+        "2026-10-13",
+    )
+    .await
 }
 
 fn at(order: &Order) -> At {
@@ -1032,4 +1042,79 @@ async fn fee_currency_places_kwd() -> Result<()> {
 #[tokio::test]
 async fn fee_currency_places_try() -> Result<()> {
     fee_currency_places("TRY", "4.56", "64.56").await
+}
+
+/// Two units at 250 / 30 each leave a repeating material cost. Adding the
+/// fee to that cost can discard a digit, so subtraction cannot recover it.
+async fn repeating_average(currency: &str, fee: &str) -> Result<()> {
+    let shop = shop_in(currency).await?;
+    receive_a(&shop.handle, &shop.owner, "10", "50", "R-2").await?;
+    let draft = order_with_fee(&shop, "1", fee).await?;
+    let sent = orders::send(&shop.owner, at(&draft)).await?;
+    let received = orders::receive(&shop.owner, at(&sent)).await?;
+    let posted = books_due(&shop.handle)
+        .await?
+        .into_iter()
+        .find(|entry| entry.kind == books::kind::SUBCONTRACT_FEE)
+        .expect("posted fee")
+        .amount;
+    assert_eq!(posted, d(fee));
+    let current = orders::order(&shop.owner, &received.row.id).await?;
+    let mut response = shop
+        .handle
+        .conn()
+        .query("SELECT VALUE posted_fee ?? 0dec FROM subcontract_order")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let stored: Vec<Decimal> = response.take(0).map_err(AppError::from)?;
+
+    // Recreate a version 3 receipt with no recorded fee.
+    shop.handle
+        .conn()
+        .query(
+            "REMOVE EVENT subcontract_order_done_is_final ON TABLE subcontract_order;
+             UPDATE subcontract_order SET posted_fee = NONE, version += 1 WHERE posted_fee != NONE;
+             REMOVE FIELD IF EXISTS posted_fee ON subcontract_order;
+             UPDATE _schema_version:subcontracting SET version = 3, fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    assert!(xlarge_module_subcontracting::migrate(&shop.handle).await?);
+    let old = orders::order(&shop.owner, &received.row.id).await?;
+    assert_eq!(
+        [
+            received.fee_total.to_string(),
+            current.fee_total.to_string(),
+            old.fee_total.to_string()
+        ],
+        [fee, fee, fee]
+    );
+    assert_eq!(stored, vec![posted]);
+    assert_eq!(json!(current)["feeTotal"], fee);
+    assert_eq!(json!(old)["feeTotal"], fee);
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeating_average_jpy() -> Result<()> {
+    repeating_average("JPY", "65").await
+}
+
+#[tokio::test]
+async fn repeating_average_try() -> Result<()> {
+    repeating_average("TRY", "65").await
+}
+
+#[tokio::test]
+async fn repeating_average_kwd() -> Result<()> {
+    repeating_average("KWD", "65.125").await
+}
+
+#[tokio::test]
+async fn repeating_average_whole_fee_has_no_trailing_zeros() -> Result<()> {
+    repeating_average("TRY", "5").await
 }

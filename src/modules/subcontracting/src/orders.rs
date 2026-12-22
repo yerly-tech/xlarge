@@ -97,7 +97,7 @@ const SUB_FIELDS: &str = "record::id(id) AS id, record::id(partner) AS partner, 
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, record::id(subcontractor) AS subcontractor, \
      record::id(subcontractor.partner) AS partner, subcontractor.partner.name AS partner_name, \
      subcontractor.place AS place, bill, sku, qty, fee, shelf, note, state, parts, materials, \
-     worth, lot, sent_on, received_on, purchase_order, created_at, version";
+     worth, posted_fee, lot, sent_on, received_on, purchase_order, created_at, version";
 
 const STALE: &str = "{\"code\":\"subcontracting.stale\",\"field\":\"version\"}";
 
@@ -298,9 +298,15 @@ async fn components(handle: &Handle, bill: &str, qty: Decimal) -> Result<Vec<Sen
 }
 
 async fn fee_total(ctx: &Ctx, row: &OrderRow) -> Result<Decimal> {
-    // Receipt fixed both values in the same write as the books entry.
+    if let Some(fee) = row.posted_fee {
+        return Ok(fee);
+    }
+    // Before version 4, adding the fee to a repeating average could lose
+    // a digit. Four places cover every supported currency.
     if let (Some(worth), Some(materials)) = (row.worth, row.materials) {
-        return Ok(worth - materials);
+        return Ok((worth - materials)
+            .round_dp_with_strategy(4, RoundingStrategy::MidpointAwayFromZero)
+            .normalize());
     }
     let places =
         xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
@@ -800,7 +806,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         .guarded(format!(
             "LET $moved = (UPDATE type::record('subcontract_order', $id) SET state = 'received',
                  materials = <decimal> $materials, worth = <decimal> $worth, lot = $lot ?? NONE,
-                 received_on = $books_day, version = version + 1
+                 posted_fee = <decimal> $fee, received_on = $books_day, version = version + 1
                  WHERE version = $version AND state = 'receiving' RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
              LET $books_amount = <decimal> $fee;
