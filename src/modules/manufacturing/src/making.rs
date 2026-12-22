@@ -64,16 +64,18 @@ fn not_now() -> AppError {
     AppError::new("manufacturing.not_now").on_field("state")
 }
 
-fn at_places(amount: Decimal, places: u32) -> Decimal {
-    let mut rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
-    rounded.rescale(places);
-    rounded
+/// Stock's moving average can be finer than a currency's smallest unit.
+fn pad_places(mut amount: Decimal, places: u32) -> Decimal {
+    if amount.scale() < places {
+        amount.rescale(places);
+    }
+    amount
 }
 
 /// What each by-product takes of an order's cost, and what the finished
 /// goods keep. A share is a percentage of the cost. Each line is cut down
 /// to a whole currency unit at the given precision. The finished goods
-/// keep the remainder (spec 178).
+/// keep the exact remainder, including fractional material costs (spec 178).
 pub fn cost_shares(total: Decimal, lines: &[Byproduct], places: u32) -> (Vec<Decimal>, Decimal) {
     let mut taken = Decimal::ZERO;
     let values = lines
@@ -86,7 +88,7 @@ pub fn cost_shares(total: Decimal, lines: &[Byproduct], places: u32) -> (Vec<Dec
             value
         })
         .collect();
-    (values, at_places(total - taken, places))
+    (values, pad_places(total - taken, places))
 }
 
 /// A line's quantity once its scrap percentage is allowed for.

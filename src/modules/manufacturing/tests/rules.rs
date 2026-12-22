@@ -2582,7 +2582,13 @@ async fn production_currency_places(
     let done = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
     assert_eq!(shown.operations_cost, d(conversion), "{currency}");
     assert_eq!(done.row.materials, Some(d("24")), "{currency}");
-    assert_eq!(done.row.places, Some(d(conversion).scale()));
+    let places = d(conversion).scale();
+    assert_eq!(done.row.places, Some(places));
+    let list = making::orders(&world.handle, Page::default(), Default::default()).await?;
+    for row in [&done.row, &list.rows[0]] {
+        assert_eq!(row.materials.expect("materials").scale(), places);
+        assert_eq!(row.conversion.expect("conversion").scale(), places);
+    }
     assert_eq!(done.row.conversion, Some(d(conversion)), "{currency}");
     assert_eq!(done.operations_cost, d(conversion), "{currency}");
     let due = due_for(&world.handle, &format!("mfg_order:{}", order.id)).await?;
@@ -2672,4 +2678,149 @@ async fn legacy_currency_places_survive_upgrade_and_unbuild() -> Result<()> {
     assert_eq!(reversed.len(), 1);
     assert_eq!(xlarge_platform::books::read(&reversed[0])?.amount, posted);
     Ok(())
+}
+
+/// One kg of PART per kit. FILL costs two currency units per minute.
+async fn make_kit(
+    world: &mut World,
+    minutes: Decimal,
+    shares: &[(&str, Decimal)],
+) -> Result<OrderRow> {
+    use xlarge_module_manufacturing::model::{NewBill, NewByproduct, NewPart, NewStep};
+    let handle = &world.handle;
+    let bill = making::add_bill(
+        handle,
+        NewBill {
+            product: "KIT".into(),
+            name: "Single kit".into(),
+            yields: None,
+            kind: None,
+        },
+    )
+    .await?;
+    let mut bill = making::add_part(
+        handle,
+        NewPart {
+            id: bill.id,
+            version: bill.version,
+            product: "PART".into(),
+            qty: Decimal::ONE,
+            scrap_pct: Decimal::ZERO,
+        },
+    )
+    .await?;
+    for &(sku, share) in shares {
+        bill = making::add_byproduct(
+            handle,
+            NewByproduct {
+                id: bill.row.id,
+                version: bill.row.version,
+                product: sku.into(),
+                qty: Decimal::ONE,
+                share,
+            },
+        )
+        .await?;
+    }
+    world.bill = making::add_step(
+        handle,
+        NewStep {
+            id: bill.row.id,
+            version: bill.row.version,
+            name: "Fill".into(),
+            centre: "FILL".into(),
+            minutes,
+            instruction: None,
+            depends_on: None,
+            alternative: None,
+        },
+    )
+    .await?
+    .row;
+    let order = started(world, "1").await?;
+    Ok(
+        making::complete(&world.owner, completing(&order, None, "0"))
+            .await?
+            .row,
+    )
+}
+
+async fn value(world: &World, sku: &str) -> Result<Decimal> {
+    Ok(xlarge_module_stock::actions::cost(&world.handle, sku)
+        .await?
+        .on_hand_value)
+}
+
+#[tokio::test]
+async fn fractional_jpy_materials_survive_completion_and_readback() -> Result<()> {
+    let mut world = ready_in("JPY").await?;
+    product(&world.handle, "PART", "KG", false).await?;
+    product(&world.handle, "OFFCUT", "KG", false).await?;
+    receive(
+        &world.handle,
+        &world.owner.principal().user,
+        "PART",
+        None,
+        None,
+        "4",
+        "10",
+    )
+    .await?;
+    let (_, before) = worth_and_153(&world).await?;
+    let done = make_kit(&mut world, d("30"), &[("OFFCUT", d("33.33"))]).await?;
+    let (_, after) = worth_and_153(&world).await?;
+    let part = value(&world, "PART").await?;
+    let side = value(&world, "OFFCUT").await?;
+    let goods = value(&world, "KIT").await?;
+    let shown = making::order(&world.owner, &done.id).await?;
+    let list = making::orders(&world.handle, Page::default(), Default::default()).await?;
+    assert_eq!(
+        (
+            part,
+            side,
+            goods,
+            shown.row.materials,
+            list.rows[0].materials
+        ),
+        (d("7.5"), d("20"), d("42.5"), Some(d("2.5")), Some(d("2.5")))
+    );
+    assert_eq!(after - before, d("60"));
+    assert_eq!(part + side + goods - d("10"), after - before);
+    Ok(())
+}
+
+#[test]
+fn production_conserves_value_across_currency_precisions() {
+    // Fixed seed for reproducible costs, operation times and two valid shares.
+    let mut seed = 318_u64;
+    let mut sample = |limit: i64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        i64::from((seed >> 32) as u32) % limit
+    };
+    let mut step: xlarge_module_manufacturing::model::CopiedStep = serde_json::from_value(json!({
+        "name": "Fill", "centre": "FILL", "centreName": "Filling", "rate": "120", "minutes": "0"
+    }))
+    .expect("an operation");
+    for (currency, places) in [("TRY", 2), ("JPY", 0), ("KWD", 3)] {
+        for case in 0..1024 {
+            let scale = case % 7;
+            let materials = Decimal::new(1 + sample(100 * 10_i64.pow(scale)), scale);
+            step.minutes = Decimal::new(sample(600_001), 4);
+            let conversion = making::operations_cost(std::slice::from_ref(&step), places);
+            let posted = (step.minutes * d("2")).round_dp_with_strategy(
+                places,
+                rust_decimal::RoundingStrategy::MidpointAwayFromZero,
+            );
+            let first = sample(10_001);
+            let mut shares = [line("0"), line("0")];
+            shares[0].share = Decimal::new(first, 2);
+            shares[1].share = Decimal::new(sample(10_001 - first), 2);
+            let total = materials + conversion;
+            let (values, goods) = making::cost_shares(total, &shares, places);
+            assert!(values.iter().all(|value| value.scale() == places));
+            let outputs = goods + values.iter().sum::<Decimal>();
+            assert_eq!(outputs, total, "{currency} case {case}");
+            assert_eq!(outputs - materials, posted, "{currency} case {case}");
+        }
+    }
 }

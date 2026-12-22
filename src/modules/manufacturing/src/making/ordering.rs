@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
@@ -16,7 +16,7 @@ use crate::model::{
 };
 
 use super::boms::all_centres;
-use super::{ORDER_FIELDS, SERIES, a_day, at_places, bill_row, not_now, stale};
+use super::{ORDER_FIELDS, SERIES, a_day, bill_row, not_now, pad_places, stale};
 
 // ─────────────────────────────── orders ──────────────────────────────
 
@@ -34,29 +34,34 @@ pub async fn order_row(handle: &Handle, id: &str) -> Result<OrderRow> {
         .map_err(AppError::from)?;
     let row: Option<OrderRow> = response.take(0).map_err(AppError::from)?;
     let mut row = row.ok_or_else(|| AppError::not_found("manufacturing.no_such_order"))?;
+    pad_costs(&mut row);
+    Ok(row)
+}
+
+fn pad_costs(row: &mut OrderRow) {
     // Restore the scale the database drops, including on pre-version-12 orders.
     let places = row.places.unwrap_or(2);
-    row.materials = row.materials.map(|value| at_places(value, places));
-    row.conversion = row.conversion.map(|value| at_places(value, places));
-    Ok(row)
+    row.materials = row.materials.map(|value| pad_places(value, places));
+    row.conversion = row.conversion.map(|value| pad_places(value, places));
 }
 
 /// What the operations add: Σ minutes × rate ÷ 60, in the workspace currency. An
 /// operation done counts the minutes it really took, one skipped none, one
 /// never recorded its planned ones (spec 093).
 pub fn operations_cost(steps: &[CopiedStep], places: u32) -> Decimal {
-    at_places(
-        steps
-            .iter()
-            .map(|step| {
-                let minutes = match step.state.as_str() {
-                    "done" => step.taken.unwrap_or(step.minutes),
-                    "skipped" => Decimal::ZERO,
-                    _ => step.minutes,
-                };
-                minutes * step.rate / Decimal::from(60)
-            })
-            .sum(),
+    let total: Decimal = steps
+        .iter()
+        .map(|step| {
+            let minutes = match step.state.as_str() {
+                "done" => step.taken.unwrap_or(step.minutes),
+                "skipped" => Decimal::ZERO,
+                _ => step.minutes,
+            };
+            minutes * step.rate / Decimal::from(60)
+        })
+        .sum();
+    pad_places(
+        total.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero),
         places,
     )
 }
@@ -336,7 +341,7 @@ pub async fn orders(handle: &Handle, page: Page, filter: OrderFilter) -> Result<
     if page.searched().is_some() {
         conditions.push("(fn::fold_key(code) CONTAINS fn::fold_key($query) OR fn::fold_key(sku) CONTAINS fn::fold_key($query))");
     }
-    xlarge_platform::page::read_editor(
+    let mut orders = xlarge_platform::page::read_editor(
         handle,
         xlarge_platform::page::Source {
             table: "mfg_order",
@@ -350,7 +355,11 @@ pub async fn orders(handle: &Handle, page: Page, filter: OrderFilter) -> Result<
         binds,
         |row: &OrderRow| Cursor::by_id(row.id.clone()),
     )
-    .await
+    .await?;
+    for row in &mut orders.rows {
+        pad_costs(row);
+    }
+    Ok(orders)
 }
 
 async fn the_series(handle: &Handle, key: &str) -> Result<()> {

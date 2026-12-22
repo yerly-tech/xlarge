@@ -52,8 +52,10 @@ what they cost, and the books told what the operations added.
 - A finished order puts each by-product onto the order's shelf. Its value
   is its share of the components' cost plus the operations' cost, cut down
   to the smallest unit of the workspace currency. The finished goods keep
-  the remainder (spec 178). The order records the decimal places used for
-  its costs. Orders completed before schema 12 keep two places.
+  the exact remainder, including fractions from moving-average costs (spec 178).
+  The order records the precision used for conversion. Reading costs pads
+  missing decimal places without rounding finer values. Orders completed
+  before schema 12 use two places for padding.
 - Completing (305, 318) asks for a batch where the shelf holds the component
   in batches, before anything moves (1128); then three whole writes: the
   order out of progress at the version read (eight at once leave one); each
