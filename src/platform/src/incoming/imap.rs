@@ -238,10 +238,16 @@ async fn upgrade(
         .map_err(down)
 }
 
+enum KeySource {
+    MessageId,
+    Uid,
+    DateAndSize,
+}
+
 /// One message as the read's list names it: its number in the folder, the
 /// size the server says it has, and what it is remembered by.
 struct Listed {
-    without_id: bool,
+    source: KeySource,
     number: u32,
     size: Option<u32>,
     key: String,
@@ -377,7 +383,7 @@ where
                 continue;
             };
             taken = taken.saturating_add(body.len());
-            let listing = one.without_id.then_some(one.key.as_str());
+            let listing = matches!(one.source, KeySource::Uid).then_some(one.key.as_str());
             match land_one(ctx, &body, limits.largest, listing).await? {
                 One::Landed => fetched.landed += 1,
                 One::Skipped => fetched.skipped += 1,
@@ -386,7 +392,9 @@ where
                 One::Held => fetched.held += 1,
                 One::Failed => {
                     fetched.failed += 1;
-                    held.insert(one.key);
+                    if !matches!(one.source, KeySource::DateAndSize) {
+                        held.insert(one.key);
+                    }
                 }
             }
         }
@@ -425,22 +433,24 @@ where
             .header()
             .and_then(|header| mail_parser::MessageParser::default().parse_headers(header))
             .and_then(|header| clean_id(&header));
-        let without_id = key.is_none();
-        let key = key.unwrap_or_else(|| {
-            if let Some(uid) = item.uid {
-                return format!("listed-{scope}-{uid}");
-            }
-            format!(
-                "listed-{scope}-{}-{}-{}",
-                item.message,
-                item.internal_date()
-                    .map(|date| date.to_rfc3339())
-                    .unwrap_or_default(),
-                item.size.unwrap_or(0)
-            )
-        });
+        // Sequence numbers can be reassigned after an expunge. Without a
+        // UID only the digest of the fetched body identifies the letter.
+        let (key, source) = match (key, item.uid) {
+            (Some(id), _) => (id, KeySource::MessageId),
+            (None, Some(uid)) => (format!("listed-{scope}-{uid}"), KeySource::Uid),
+            (None, None) => (
+                format!(
+                    "listed-{}-{}",
+                    item.internal_date()
+                        .map(|date| date.to_rfc3339())
+                        .unwrap_or_default(),
+                    item.size.unwrap_or(0)
+                ),
+                KeySource::DateAndSize,
+            ),
+        };
         listed.entry(item.message).or_insert(Listed {
-            without_id,
+            source,
             number: item.message,
             size: item.size,
             key,

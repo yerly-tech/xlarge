@@ -284,6 +284,8 @@ struct Heard {
     auth: Arc<Mutex<Vec<String>>>,
     commands: Arc<Mutex<Vec<String>>>,
     connections: Arc<AtomicUsize>,
+    uid_validity: Arc<AtomicUsize>,
+    expunged: Arc<AtomicUsize>,
 }
 
 impl Heard {
@@ -322,7 +324,12 @@ async fn a_mailbox_holding(held: Vec<Held>, heard: Heard) -> u16 {
             let held = held.clone();
             let heard = heard.clone();
             tokio::spawn(async move {
-                speak(socket, &held, &heard).await;
+                speak(
+                    socket,
+                    &held[heard.expunged.load(Ordering::SeqCst)..],
+                    &heard,
+                )
+                .await;
             });
         }
     });
@@ -396,8 +403,9 @@ async fn speak(mut socket: tokio::net::TcpStream, held: &[Held], heard: &Heard) 
                     .await;
             } else if upper.contains(" SELECT ") {
                 let count = held.len();
+                let validity = heard.uid_validity.load(Ordering::SeqCst).max(1);
                 let body = format!(
-                    "* FLAGS (\\Seen)\r\n* {count} EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 1] UIDs valid\r\n* OK [UIDNEXT {}] Predicted next UID\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
+                    "* FLAGS (\\Seen)\r\n* {count} EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY {validity}] UIDs valid\r\n* OK [UIDNEXT {}] Predicted next UID\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
                     count + 1
                 );
                 let _ = socket.write_all(body.as_bytes()).await;
@@ -406,13 +414,18 @@ async fn speak(mut socket: tokio::net::TcpStream, held: &[Held], heard: &Heard) 
                 for id in numbers(set, held.len()) {
                     let one = &held[id - 1];
                     let len = one.text.len();
+                    let uid = if heard.uid_validity.load(Ordering::SeqCst) > 0 {
+                        format!("UID {id} ")
+                    } else {
+                        String::new()
+                    };
                     let response = if upper.contains("RFC822.SIZE") {
                         let header = match message_id_in(&one.text) {
                             Some(found) => format!("Message-ID: {found}\r\n\r\n"),
                             None => "\r\n".to_string(),
                         };
                         format!(
-                            "* {id} FETCH (RFC822.SIZE {} INTERNALDATE \"14-Nov-2026 08:00:00 +0000\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{header})\r\n",
+                            "* {id} FETCH ({uid}RFC822.SIZE {} INTERNALDATE \"14-Nov-2026 08:00:00 +0000\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{header})\r\n",
                             one.claimed.unwrap_or(len),
                             header.len()
                         )
@@ -1866,18 +1879,57 @@ async fn an_unknown_error_ends_the_read_and_returns_the_claim() -> Result<()> {
 }
 
 #[tokio::test]
+async fn expunge_without_a_uid_does_not_hide_the_next_letter() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let without_id = |subject| {
+            let mut mail = from_ada("help@acme.test", "missing", subject);
+            mail.text = mail.text.replace("Message-ID: <missing>\r\n", "");
+            mail
+        };
+        let bad = without_id("Cannot be a ticket");
+        let good = without_id("Please open ticket");
+        assert_eq!(bad.text.len(), good.text.len());
+        let heard = refusing_mailbox(&ready, vec![bad, good]).await?;
+        let limits = incoming::ReadLimits {
+            messages: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            incoming::fetch_within(&ready.owner, &limits).await?.failed,
+            1
+        );
+        heard.expunged.store(1, Ordering::SeqCst);
+        assert_eq!(fetched(&ready).await?["landed"], 1);
+        assert_eq!(heard.bodies_asked(), ["1", "1"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn a_refusal_without_a_message_id_also_skips_the_body() -> Result<()> {
     landing(async {
         let ready = ready().await?;
         let mut letter = from_ada("help@acme.test", "missing", "Cannot be a ticket");
         letter.text = letter.text.replace("Message-ID: <missing>\r\n", "");
         let heard = refusing_mailbox(&ready, vec![letter]).await?;
+        heard.uid_validity.store(1, Ordering::SeqCst);
         assert_eq!(fetched(&ready).await?["failed"], 1);
+        assert_eq!(fetched(&ready).await?["held"], 1);
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        heard.uid_validity.store(2, Ordering::SeqCst);
+        assert_eq!(fetched(&ready).await?["held"], 1);
         assert_eq!(fetched(&ready).await?["held"], 1);
         let id = &waiting_letters(&ready).await?[0].0;
         decide(&ready, id, "leave").await?;
         assert_eq!(fetched(&ready).await?["skipped"], 1);
-        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(heard.bodies_asked(), ["1", "1"]);
+        heard.uid_validity.store(3, Ordering::SeqCst);
+        for _ in 0..2 {
+            assert_eq!(fetched(&ready).await?["skipped"], 1);
+        }
+        assert_eq!(heard.bodies_asked(), ["1", "1", "1"]);
         Ok(())
     })
     .await

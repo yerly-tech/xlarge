@@ -45,8 +45,14 @@ pub(super) async fn land_one(
         return Ok(One::Unmatched);
     };
     let message_id = message_id_of(&message, bytes);
+    let seen = async |id: &str, outcome| {
+        if let Some(listing) = listing {
+            super::state::refresh_listing(ctx.handle(), id, listing).await?;
+        }
+        Ok(outcome)
+    };
     if already(ctx.handle(), &message_id).await? {
-        return Ok(One::Skipped);
+        return seen(&message_id, One::Skipped).await;
     }
     let mut letter = letter_of(&message, message_id, bytes);
     let aliases = aliases(ctx.handle()).await?;
@@ -59,10 +65,10 @@ pub(super) async fn land_one(
         // workspace has no more: it waits for the owner, and is not fetched
         // again at every read.
         if hold_gone(ctx.handle(), ctx.now(), &letter.message_id).await? {
-            return Ok(One::Held);
+            return seen(&letter.message_id, One::Held).await;
         }
         if !remember(ctx.handle(), &letter.message_id, None, None, "none").await? {
-            return Ok(One::Skipped);
+            return seen(&letter.message_id, One::Skipped).await;
         }
         return Ok(One::Unmatched);
     };
@@ -84,8 +90,8 @@ pub(super) async fn land_one(
     .await?
     {
         Claim::Mine(claimed) => claimed,
-        Claim::Held | Claim::Done => return Ok(One::Skipped),
-        Claim::Review => return Ok(One::Held),
+        Claim::Held | Claim::Done => return seen(&letter.message_id, One::Skipped).await,
+        Claim::Review => return seen(&letter.message_id, One::Held).await,
     };
     letter.record = claimed.record.clone();
     let outcome = match land_claimed(ctx, alias, &letter, &message, &claimed).await {
@@ -129,6 +135,7 @@ fn the_letters_own(err: &AppError) -> bool {
             | "mail.alias_needs_opening"
             | "mail.incoming_no_lander"
             | "mail.incoming_no_address"
+            | "field.not_an_email"
             | "talk.no_such_channel"
             | "identity.not_in_company"
             | "files.about_names_its_record"

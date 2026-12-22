@@ -384,12 +384,7 @@ async fn speak_many(mut socket: tokio::net::TcpStream, messages: &[String]) {
     }
 }
 
-/// An application whose photo cannot be kept still makes an applicant: the
-/// CV is kept and is their CV, a note named after the photo says what was
-/// left out, and the application after it lands in the same read. A second
-/// read adds nothing.
-#[tokio::test]
-async fn an_application_with_a_photo_that_cannot_be_kept_lands_with_its_cv() -> Result<()> {
+async fn applications(messages: impl FnOnce(&str) -> Vec<String>) -> Result<(Ctx, String)> {
     second_step::serve(second_step::Served {
         key: seal,
         everybody: || false,
@@ -412,19 +407,7 @@ async fn an_application_with_a_photo_that_cannot_be_kept_lands_with_its_cv() -> 
     .await?;
     let local = opening.row.alias.clone().expect("the opening's address");
     let to = format!("{local}@acme.test");
-    let port = a_mailbox_of(vec![
-        with_a_cut_photo(
-            "Ada Lovelace <ada@example.com>",
-            &to,
-            "cut-apply-1@example.com",
-        ),
-        plain(
-            "Bea Brown <bea@example.com>",
-            &to,
-            "cut-apply-2@example.com",
-        ),
-    ])
-    .await;
+    let port = a_mailbox_of(messages(&to)).await;
     incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
     incoming::set(
         mia.handle(),
@@ -441,9 +424,51 @@ async fn an_application_with_a_photo_that_cannot_be_kept_lands_with_its_cv() -> 
     )
     .await?;
 
+    Ok((mia, opening.row.id))
+}
+
+#[tokio::test]
+async fn a_bad_address_waits_while_the_next_application_lands() -> Result<()> {
+    let (mia, opening) = applications(|to| {
+        vec![
+            plain("Ada <bad@host..com>", to, "bad@example.com"),
+            plain("Bea <bea@example.com>", to, "good@example.com"),
+        ]
+    })
+    .await?;
+    let read = incoming::fetch(&mia).await?;
+    assert_eq!((read.failed, read.landed), (1, 1));
+    let shown = hiring::opening(&mia, &opening, None).await?;
+    assert_eq!(shown.applicants.len(), 1);
+    assert_eq!(shown.applicants[0].name, "Bea");
+    let mut found = mia.handle().conn().query(
+        "SELECT VALUE refusal FROM mail_fetched WHERE message_id = 'bad@example.com' AND done = false AND review = 'refused' AND claim = NONE"
+    ).await?;
+    let codes: Vec<String> = found.take(0)?;
+    assert_eq!(codes, ["recruitment.not_an_email"]);
+    Ok(())
+}
+
+/// An application whose photo cannot be kept still makes an applicant: the
+/// CV is kept and is their CV, a note named after the photo says what was
+/// left out, and the application after it lands in the same read. A second
+/// read adds nothing.
+#[tokio::test]
+async fn an_application_with_a_photo_that_cannot_be_kept_lands_with_its_cv() -> Result<()> {
+    let (mia, opening) = applications(|to| {
+        vec![
+            with_a_cut_photo(
+                "Ada Lovelace <ada@example.com>",
+                to,
+                "cut-apply-1@example.com",
+            ),
+            plain("Bea Brown <bea@example.com>", to, "cut-apply-2@example.com"),
+        ]
+    })
+    .await?;
     let fetched = incoming::fetch(&mia).await?;
     assert_eq!(fetched.landed, 2, "{fetched:?}");
-    let shown = hiring::opening(&mia, &opening.row.id, None).await?;
+    let shown = hiring::opening(&mia, &opening, None).await?;
     assert_eq!(shown.applicants.len(), 2, "{shown:?}");
     let ada = shown
         .applicants
@@ -473,7 +498,7 @@ async fn an_application_with_a_photo_that_cannot_be_kept_lands_with_its_cv() -> 
         ["cv.pdf", "photo.jpg.txt"]
     );
     assert_eq!(
-        hiring::opening(&mia, &opening.row.id, None)
+        hiring::opening(&mia, &opening, None)
             .await?
             .applicants
             .len(),

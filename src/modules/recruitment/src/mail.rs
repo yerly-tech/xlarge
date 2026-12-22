@@ -78,11 +78,14 @@ pub async fn land(ctx: &Ctx, mail: OpeningMail) -> Result<String> {
         return Err(AppError::new("recruitment.opening_closed").on_field("opening"));
     }
     let email = mail.arrived.from_address.trim();
-    if email.is_empty()
-        || email.len() > 254
-        || email.contains(char::is_whitespace)
-        || !email.contains('@')
-    {
+    // Ask the applicant field's own predicate before storing any files.
+    let mut check = handle
+        .conn()
+        .query("RETURN string::len($email) <= 254 AND string::is_email($email)")
+        .bind(("email", email.to_string()))
+        .await?;
+    let valid: Option<bool> = check.take(0)?;
+    if !valid.ok_or_else(|| AppError::internal("db.unexpected"))? {
         return Err(AppError::new("recruitment.not_an_email").on_field("email"));
     }
     let name = name_of(&mail.arrived);

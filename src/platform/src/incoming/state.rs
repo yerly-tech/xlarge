@@ -117,6 +117,26 @@ pub(super) async fn waiting_for_an_app(ctx: &Ctx, ids: Vec<String>) -> Result<Ha
         .collect())
 }
 
+/// After UIDVALIDITY changes the digest still finds the same letter.
+/// Remember its new UID without disturbing a review or a concurrent claim.
+pub(super) async fn refresh_listing(
+    handle: &Handle,
+    message_id: &str,
+    listing: &str,
+) -> Result<()> {
+    handle
+        .guarded(
+            "UPDATE mail_fetched SET listing = $listing WHERE message_id = $id
+             AND ((done ?? true) = true OR review IN $held);",
+        )
+        .bind("id", message_id)
+        .bind("listing", listing)
+        .bind("held", held_states())
+        .run()
+        .await?;
+    Ok(())
+}
+
 /// Whether this message is done: landed, filed nowhere, or unreadable. A
 /// letter still waiting is not: the claim decides who takes it.
 pub(super) async fn already(handle: &Handle, message_id: &str) -> Result<bool> {
