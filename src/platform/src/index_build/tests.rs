@@ -110,7 +110,8 @@ async fn a_deleted_workspace_does_not_leave_health_degraded() -> Result<()> {
         drop(turn);
         Result::Ok(())
     };
-    let (outcome, deleted) = tokio::join!(biased; build_behind(&handle, pending), delete);
+    let (outcome, deleted) =
+        tokio::join!(biased; build_behind(&handle, "sample", 2, pending), delete);
     deleted?;
     assert!(!in_error().iter().any(|key| key.starts_with("t_discarded.")));
     assert!(outcome.is_err(), "a deleted file must not be recorded");
@@ -240,7 +241,7 @@ async fn old_build_finishes_between_send_and_start() -> Result<()> {
     })
     .await
     .expect("old build ready")?;
-    build_behind(&handle, pending).await?;
+    build_behind(&handle, "sample", 2, pending).await?;
     changed(&handle, &index).await
 }
 
@@ -252,7 +253,10 @@ async fn two_starts_replace_the_old_build_once() -> Result<()> {
         DEFINE FIELD stamp ON _index_fingerprint TYPE uuid VALUE rand::uuid();
         DEFINE EVENT count_start ON _index_fingerprint WHEN true THEN { CREATE starts; };";
     handle.conn().query(count).await?.check()?;
-    tokio::try_join!(watch(&handle, &index), watch(&peer, &index))?;
+    tokio::try_join!(
+        watch(&handle, "sample", 3, &index),
+        watch(&peer, "sample", 3, &index)
+    )?;
     changed(&handle, &index).await?;
     let starts: Option<i64> = handle
         .conn()
@@ -314,4 +318,76 @@ async fn a_different_ready_definition_during_the_watch_is_replaced() -> Result<(
     command.await?;
     assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
     changed(&handle, &index).await
+}
+
+#[tokio::test]
+async fn a_queued_older_file_cannot_replace_a_recorded_index() -> Result<()> {
+    let (handle, index) = populated("rolling").await?;
+    let first = "DEFINE INDEX OVERWRITE by_a ON sample FIELDS n;";
+    let by_a = crate::surql::overwritten_indexes(first).1.remove(0);
+    let turn = TURN.lock().await;
+    schema::apply(&handle, "sample", 2, &format!("{first}\n{FILE}")).await?;
+    let newer = format!(
+        "{CHANGED}\n-- recompute\nDEFINE TABLE sent SCHEMALESS PERMISSIONS FOR select FULL;"
+    );
+    let command = schema::one_shot(schema::apply(&handle, "sample", 3, &newer));
+    // Recompute follows send. Queue the command behind by_a, then hold the
+    // next turn until version 3 is recorded. The older by_n runs last.
+    let pause = async {
+        let sent = "RETURN schema::table::exists('sent')";
+        while handle.conn().query(sent).await?.take::<Option<bool>>(0)? != Some(true) {
+            tokio::task::yield_now().await;
+        }
+        drop(turn);
+        while found(&handle, &by_a).await?.status.is_none() {
+            tokio::task::yield_now().await;
+        }
+        Result::Ok(TURN.lock().await)
+    };
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (_, pause) = tokio::try_join!(biased; command, pause)?;
+        assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+        drop(pause);
+        let _finished = TURN.lock().await;
+        changed(&handle, &index).await?;
+        assert!(in_error().iter().any(|key| key == "t_rolling.sample.by_n"));
+        Result::Ok(())
+    })
+    .await
+    .expect("both versions finished")
+}
+
+#[tokio::test]
+async fn newer_definitions_between_send_and_start_block_the_old_build() -> Result<()> {
+    let handle = sample("advanced").await?;
+    let indexes = crate::surql::overwritten_indexes(FILE).1;
+    let pending = send(&handle, &indexes, true).await?;
+    handle
+        .conn()
+        .query("UPDATE _schema_version:sample SET definitions_version = 3")
+        .await?
+        .check()?;
+    let error = build_behind(&handle, "sample", 2, pending)
+        .await
+        .expect_err("obsolete build");
+    assert_eq!(error.code, "db.index_superseded");
+    assert!(found(&handle, &indexes[0]).await?.shown.is_none());
+    assert!(in_error().iter().any(|key| key == "t_advanced.sample.by_n"));
+    Ok(())
+}
+
+#[test]
+fn an_aborted_competing_definition_is_replaced() -> Result<()> {
+    let live = Found {
+        shown: Some(FILE.into()),
+        kept_fingerprint: Some("other".into()),
+        status: Some("aborted".into()),
+        ..Found::default()
+    };
+    assert!(live.needs_restart("wanted")?);
+    assert_eq!(
+        live.needs_restart("other").unwrap_err().code,
+        "db.index_watch_ended"
+    );
+    Ok(())
 }

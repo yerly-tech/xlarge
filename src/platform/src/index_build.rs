@@ -116,6 +116,16 @@ impl Found {
             && (self.kept_shown.is_none() || self.kept_shown == self.shown)
     }
 
+    fn needs_restart(&self, wanted: &str) -> Result<bool> {
+        if self.shown.is_some() && !self.matches_definition(wanted) {
+            return Ok(true);
+        }
+        if self.shown.is_none() || matches!(self.status.as_deref(), None | Some("aborted")) {
+            return Err(AppError::internal("db.index_watch_ended"));
+        }
+        Ok(false)
+    }
+
     fn current(&self, fingerprint: &str) -> bool {
         self.matches_definition(fingerprint) && self.status.as_deref() == Some("ready")
     }
@@ -246,21 +256,31 @@ static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Try every index even after a failure. A command waits for the entire
 /// file and the server still reports every failed index through /health.
-pub(crate) async fn build_behind(handle: &Handle, indexes: Vec<IndexStatement>) -> Result<()> {
+pub(crate) async fn build_behind(
+    handle: &Handle,
+    module: &str,
+    version: u32,
+    indexes: Vec<IndexStatement>,
+) -> Result<()> {
     let mut result = Ok(());
     for index in indexes {
         let _turn = TURN.lock().await;
-        let outcome = watch(handle, &index).await;
+        let outcome = watch(handle, module, version, &index).await;
         match &outcome {
             Ok(()) => mark(handle, &index, false),
-            Err(err) if err.code == "db.index_watch_ended" => mark(handle, &index, false),
             Err(err) => {
-                if matches!(
-                    err.code.as_str(),
-                    "db.index_failed" | "db.index_stalled" | "db.index_changed"
-                ) {
-                    mark(handle, &index, true);
-                }
+                // Deleting a workspace or table cancels its watch.
+                let gone = match handle
+                    .conn()
+                    .query("RETURN schema::table::exists($table)")
+                    .bind(("table", index.table.clone()))
+                    .await
+                    .and_then(|mut result| result.take::<Option<bool>>(0))
+                {
+                    Ok(exists) => exists == Some(false),
+                    Err(error) => error.is_not_found(),
+                };
+                mark(handle, &index, !gone);
                 tracing::error!(database = handle.database(), table = index.table.as_str(),
                     index = index.name.as_str(), error = %err, "could not finish index");
             }
@@ -298,9 +318,9 @@ impl Progress {
     }
 }
 
-async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
+async fn watch(handle: &Handle, module: &str, version: u32, index: &IndexStatement) -> Result<()> {
     let wanted = fingerprint(index);
-    start(handle, index, &wanted).await?;
+    start(handle, module, version, index, &wanted).await?;
     // A competing server can replace the index after our atomic start.
     // Bound replacements, never the duration of the requested build.
     let mut retries = 2;
@@ -308,13 +328,12 @@ async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
     loop {
         let live = found(handle, index).await?;
         match live.status.as_deref() {
-            None | Some("aborted") => return Err(AppError::internal("db.index_watch_ended")),
-            _ if !live.matches_definition(&wanted) => {
+            _ if live.needs_restart(&wanted)? => {
                 if retries == 0 {
                     return Err(AppError::internal("db.index_changed"));
                 }
                 retries -= 1;
-                start(handle, index, &wanted).await?;
+                start(handle, module, version, index, &wanted).await?;
                 progress = Progress::new(Instant::now());
             }
             Some("ready") => return Ok(()),
@@ -334,11 +353,19 @@ async fn watch(handle: &Handle, index: &IndexStatement) -> Result<()> {
 
 /// Check and define in one database statement. A racing server rechecks on
 /// conflict. The fingerprint identifies the definition, never its readiness.
-async fn start(handle: &Handle, index: &IndexStatement, wanted: &str) -> Result<()> {
+async fn start(
+    handle: &Handle,
+    module: &str,
+    version: u32,
+    index: &IndexStatement,
+    wanted: &str,
+) -> Result<()> {
     crate::db::again_on_conflict(|| async {
-        handle
+        let mut response = handle
             .conn()
             .query(start_statement(index))
+            .bind(("module", module.to_owned()))
+            .bind(("version", version))
             .bind(("table", index.table.clone()))
             .bind(("name", index.name.clone()))
             .bind(("wanted", wanted.to_owned()))
@@ -348,7 +375,6 @@ async fn start(handle: &Handle, index: &IndexStatement, wanted: &str) -> Result<
             ))
             .await
             .and_then(|response| response.check())
-            .map(|_| ())
             .map_err(|err| {
                 let refused = err.is_query() || err.is_validation() || err.is_not_allowed();
                 let mapped = AppError::from(err);
@@ -357,7 +383,11 @@ async fn start(handle: &Handle, index: &IndexStatement, wanted: &str) -> Result<
                 } else {
                     mapped
                 }
-            })
+            })?;
+        if response.take::<Option<bool>>(0)? == Some(false) {
+            return Err(AppError::internal("db.index_superseded").with("module", module));
+        }
+        Ok(())
     })
     .await
 }
@@ -365,6 +395,10 @@ async fn start(handle: &Handle, index: &IndexStatement, wanted: &str) -> Result<
 fn start_statement(index: &IndexStatement) -> String {
     format!(
         "IF schema::table::exists($table) AND schema::table::exists('{FINGERPRINT_TABLE}') {{
+            LET $row = type::record('{versions}', $module);
+            IF ($row.version ?? 0) > $version OR ($row.definitions_version ?? 0) > $version {{
+                RETURN false;
+            }};
             LET $key = type::record('{FINGERPRINT_TABLE}', [$table, $name]);
             LET $shown = (INFO FOR TABLE {table}).indexes[$name];
             LET $state = IF $shown != NONE {{ (INFO FOR INDEX {name} ON {table}).building.status }};
@@ -376,7 +410,9 @@ fn start_statement(index: &IndexStatement) -> String {
             }} ELSE IF $shown = $expected AND ($key.fingerprint != $wanted OR $key.shown != $shown) {{
                 UPSERT $key SET fingerprint = $wanted, shown = $shown;
             }};
+            RETURN true;
         }};",
+        versions = crate::schema::VERSION_TABLE,
         table = index.table, name = index.name, statement = index.text,
     )
 }

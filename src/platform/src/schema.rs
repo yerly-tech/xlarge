@@ -710,7 +710,7 @@ async fn finish(
             "Waiting for {} background index build(s) for {module}",
             pending.len()
         );
-        crate::index_build::build_behind(handle, pending).await?;
+        crate::index_build::build_behind(handle, module, version, pending).await?;
         return complete(handle, found, record, surql).await;
     }
 
@@ -724,7 +724,7 @@ async fn finish(
     let handle = handle.clone();
     let surql = surql.to_owned();
     tokio::spawn(async move {
-        if crate::index_build::build_behind(&handle, pending)
+        if crate::index_build::build_behind(&handle, &record.module, version, pending)
             .await
             .is_ok()
             && let Err(err) = complete(&handle, found, record, &surql).await

@@ -99,6 +99,7 @@
 "db.duplicate" = "Dieser Datensatz existiert bereits."
 "db.conflict" = "Jemand anderes hat dies im selben Moment geändert. Bitte versuchen Sie es erneut."
 "db.busy" = "Viele arbeiten gerade gleichzeitig daran. Es wurde nichts geändert; versuchen Sie es gleich noch einmal."
+"db.index_superseded" = "Eine neuere Schemaversion für {module} hat den Aufbau dieses Index verhindert."
 "db.index_changed" = "Die Indexdefinition hat sich während des Aufbaus wiederholt geändert."
 "db.index_failed" = "Die Datenbank konnte den Index nicht erstellen."
 "db.index_stalled" = "Die Erstellung des Index ist seit 30 Minuten nicht vorangekommen."
