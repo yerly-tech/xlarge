@@ -1,27 +1,70 @@
-//! Check every prefix at the allocation boundary. The integration tests
-//! replay the rounding cases against both ledgers and compare stored rows.
+//! Vary document order, currencies, rates and posting boundaries without
+//! building a database for every prefix. The integration cases in payment
+//! run the same movements through the journal and compare the stored lines.
 use super::*;
 use proptest::prelude::*;
 
-#[derive(Default)]
-struct Receipt {
-    held: i64,
-    left: i64,
-    taken: i64,
-    rate: Decimal,
-    refunded: bool,
-    same_rate: bool,
+#[derive(Clone, Copy, Debug)]
+enum Action {
+    Payment,
+    Part,
+    Last,
+    Return,
+    Credit,
+    Debit,
+    VoidPayment,
+    VoidReturn,
+    Cancel,
 }
 
-// Signed debits to 120, cash (one subaccount per receipt), revenue and FX.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Entry(i64, usize, i64, i64, i64);
+fn actions() -> impl Strategy<Value = Vec<(Action, bool)>> {
+    use Action::*;
+    prop::collection::vec(
+        (
+            prop::sample::select(vec![
+                Payment,
+                Part,
+                Last,
+                Return,
+                Credit,
+                Debit,
+                VoidPayment,
+                VoidReturn,
+                Cancel,
+            ]),
+            any::<bool>(),
+        ),
+        1..40,
+    )
+}
 
-fn walk(places: u32, rate: Decimal, total: i64, steps: &[(u8, u8, bool, bool)]) -> Result<()> {
-    let money = |n| amount(n, places);
-    let base = converted(money(total), Some(rate), 2)?;
-    let mut s = Standing {
-        version: 0,
+// One row of the journal in minor units, debit positive. The cash of
+// each payment is checked independently, even after another one arrives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Movement {
+    receivable: i64,
+    cash: i64,
+    other: i64,
+}
+
+#[derive(Debug)]
+struct Payment {
+    held: i64,
+    settled: i64,
+    cash: i64,
+    given: Vec<i64>,
+}
+
+fn exercise(
+    steps: &[(Action, bool)],
+    places: u32,
+    rate: Decimal,
+    paid_at: Decimal,
+    total: i64,
+) -> Result<()> {
+    let base = converted(amount(total, places), Some(rate), 2)?;
+    let mut invoice = Standing {
+        version: 1,
         rate: Some(rate),
         base_places: 2,
         owed: total,
@@ -29,134 +72,146 @@ fn walk(places: u32, rate: Decimal, total: i64, steps: &[(u8, u8, bool, bool)]) 
         settled: 0,
         taken: 0,
     };
-    let mut receipts = Vec::<Receipt>::new();
-    let mut returns = Vec::new();
-    let mut credit = 0;
-    let mut entries = vec![Entry(base, 0, 0, -base, 0)];
+    let mut movements = vec![Movement {
+        receivable: base,
+        cash: 0,
+        other: -base,
+    }];
     let mut posted = Vec::new();
-    for &(op, n, different, post) in steps {
-        let n = i64::from(n) + 1;
-        let today = if different {
-            rate + Decimal::new(1, 2)
-        } else {
-            rate
-        };
+    let mut payments: Vec<Payment> = Vec::new();
+    let mut returns = Vec::new();
+    let mut credits = 0;
+    for (index, &(action, post)) in steps.iter().enumerate() {
+        use Action::*;
+        let open = invoice.owed - invoice.settled;
         let mut cancelled = false;
-        match op {
-            0 if s.owed > s.settled => {
-                let paid = n.min(s.owed - s.settled);
-                let taken = s.takes(paid)?;
-                let gain = converted(money(paid), Some(today - rate), 2)?;
-                receipts.push(Receipt {
-                    held: paid,
-                    left: taken + gain,
-                    taken,
-                    rate: today,
-                    same_rate: true,
-                    refunded: false,
+        let mut cash = 0;
+        let mut principal = 0;
+        let mut change = 0;
+        let mut charge = 0;
+        match action {
+            Payment if open > 0 => {
+                let held = (open - 1).max(1);
+                principal = invoice.takes(held)?;
+                cash = principal + converted(amount(held, places), Some(paid_at - rate), 2)?;
+                invoice.settled += held;
+                payments.push(self::Payment {
+                    held,
+                    settled: principal,
+                    cash,
+                    given: Vec::new(),
                 });
-                entries.push(Entry(-taken, receipts.len(), taken + gain, 0, -gain));
-                s.settled += paid;
-                s.taken += taken;
             }
-            1 | 2 | 3 if !receipts.is_empty() => {
-                let id = n as usize % receipts.len();
-                let p = &mut receipts[id];
+            Part | Last if !payments.is_empty() => {
+                let p = payments.last_mut().expect("a payment");
+                let back = if matches!(action, Last) {
+                    p.held
+                } else {
+                    (p.held / 2).max(1)
+                };
+                principal = -invoice.gives_back(back)?;
+                invoice.settled -= back;
+                p.held -= back;
+                cash = -invoice.refund_cash(
+                    amount(back, places),
+                    paid_at,
+                    -principal,
+                    (p.held == 0).then_some(p.cash),
+                    &p.given,
+                )?;
+                p.given.push(-cash);
                 if p.held == 0 {
-                    continue;
-                }
-                if op == 3 && !p.refunded {
-                    entries.push(Entry(p.taken, id + 1, -p.left, 0, p.left - p.taken));
-                    s.settled -= p.held;
-                    s.taken -= p.taken;
-                    p.held = 0;
-                    p.left = 0;
-                } else {
-                    let back = if op == 1 { n.min(p.held) } else { p.held };
-                    let at = if op == 2 { p.rate } else { today };
-                    let restored = s.gives_back(back)?;
-                    let cash = s.refund_cash(
-                        money(back),
-                        at,
-                        restored,
-                        (back == p.held && at == p.rate).then_some(p.left),
-                    )?;
-                    p.held -= back;
-                    p.left -= cash;
-                    p.refunded = true;
-                    p.same_rate &= at == p.rate;
-                    s.settled -= back;
-                    s.taken -= restored;
-                    entries.push(Entry(restored, id + 1, -cash, 0, cash - restored));
+                    assert_eq!(p.given.iter().sum::<i64>(), p.cash);
+                    payments.pop();
                 }
             }
-            4 | 5 => {
-                let limit = if op == 4 {
-                    total - credit
+            VoidPayment if payments.last().is_some_and(|p| p.given.is_empty()) => {
+                let p = payments.pop().expect("voidable");
+                principal = -p.settled;
+                invoice.settled -= p.held;
+                cash = -p.cash;
+            }
+            Return | Credit
+                if matches!(action, Return) && returns.is_empty()
+                    || matches!(action, Credit) && credits < total =>
+            {
+                let units = if matches!(action, Return) {
+                    total / 2
                 } else {
-                    total - returns.iter().map(|(n, _)| *n).sum::<i64>()
+                    1
                 };
-                let part = n.min(limit);
-                if part == 0 {
-                    continue;
-                }
-                let taken = s.takes(part)?;
-                if op == 4 {
-                    credit += part;
+                principal = invoice.takes(units)?;
+                invoice.settled += units;
+                if matches!(action, Return) {
+                    returns.push((units, principal));
                 } else {
-                    returns.push((part, taken));
+                    credits += units;
                 }
-                s.settled += part;
-                s.taken += taken;
-                entries.push(Entry(-taken, 0, 0, taken, 0));
             }
-            6 => {
-                let more = s.convert(money(n))?;
-                s.owed += n;
-                s.base += more;
-                entries.push(Entry(more, 0, 0, -more, 0));
+            VoidReturn if !returns.is_empty() => {
+                let (units, taken) = returns.pop().expect("return");
+                invoice.settled -= units;
+                principal = -taken;
             }
-            7 => {
-                let Some((part, taken)) = returns.pop() else {
-                    continue;
-                };
-                s.settled -= part;
-                s.taken -= taken;
-                entries.push(Entry(taken, 0, 0, -taken, 0));
+            Debit => {
+                change = 1;
+                charge = invoice.convert(amount(1, places))?;
             }
-            8 if s.settled == 0 && s.owed == total => {
-                entries.push(Entry(-base, 0, 0, base, 0));
-                s.owed = 0;
-                s.base = 0;
+            Cancel
+                if payments.is_empty()
+                    && returns.is_empty()
+                    && credits == 0
+                    && invoice.owed == total =>
+            {
+                change = -total;
+                charge = -base;
                 cancelled = true;
             }
-            _ => continue,
+            _ => {}
         }
-        if matches!(op, 3 | 6 | 7 | 8) {
-            let fx = s.settled_difference(s.owed, s.base)?;
-            s.taken -= fx;
-            if fx != 0 {
-                entries.push(Entry(fx, 0, 0, 0, -fx));
-            }
+        invoice.taken += principal;
+        let differences = invoice.closing_fx(change, charge, String::new(), "2026-11-20")?;
+        if !matches!(action, Debit | Cancel | VoidReturn | VoidPayment) {
+            assert!(differences.is_empty());
         }
-        if post || cancelled || s.owed == s.settled {
-            assert!(entries.starts_with(&posted));
-            posted.extend_from_slice(&entries[posted.len()..]);
-            let mut cash = vec![0; receipts.len() + 1];
-            let mut customer = 0;
-            for &Entry(ar, id, bank, revenue, fx) in &posted {
-                assert_eq!(ar + bank + revenue + fx, 0);
-                cash[id] += bank;
-                customer += ar;
+        invoice.owed += change;
+        invoice.base += charge;
+        let fx = differences
+            .first()
+            .and_then(|row| row["amount"].as_i64())
+            .unwrap_or_default();
+        invoice.taken -= fx;
+        let receivable = charge - principal;
+        movements.push(Movement {
+            receivable,
+            cash,
+            other: principal - charge - cash,
+        });
+        if fx != 0 {
+            movements.push(Movement {
+                receivable: fx,
+                cash: 0,
+                other: -fx,
+            });
+        }
+        if post || cancelled || index + 1 == steps.len() {
+            assert!(movements.starts_with(&posted));
+            posted.clone_from(&movements);
+            assert!(
+                posted
+                    .iter()
+                    .all(|line| line.cash + line.receivable + line.other == 0)
+            );
+            if invoice.owed == invoice.settled {
+                assert_eq!(posted.iter().map(|line| line.receivable).sum::<i64>(), 0);
             }
-            if s.owed == s.settled {
-                assert_eq!(customer, 0);
-            }
-            for (p, balance) in receipts.iter().zip(&cash[1..]) {
-                if p.held == 0 && p.same_rate {
-                    assert_eq!(*balance, 0);
-                }
-            }
+            assert_eq!(
+                posted.iter().map(|line| line.cash).sum::<i64>(),
+                payments
+                    .iter()
+                    .map(|p| p.cash - p.given.iter().sum::<i64>())
+                    .sum::<i64>()
+            );
         }
         if cancelled {
             break;
@@ -166,14 +221,13 @@ fn walk(places: u32, rate: Decimal, total: i64, steps: &[(u8, u8, bool, bool)]) 
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(512))]
+    #![proptest_config(ProptestConfig { cases: 1024, .. ProptestConfig::default() })]
     #[test]
-    fn settled_receivables_and_fully_returned_cash_clear(
-        total in 2i64..40,
-        steps in prop::collection::vec((0u8..9,0u8..15,any::<bool>(),any::<bool>()),8..48)
-    ){
-        for (places,rate) in [(2,Decimal::new(415,1)),(0,Decimal::new(255,3)),(3,Decimal::new(135,0))]{
-            walk(places,rate,total,&steps).unwrap();
+    fn settlement_and_cash_survive_every_posting_boundary(steps in actions(),total in 2i64..50) {
+        for (places,rate,delta) in [(2,Decimal::new(415,1),Decimal::ONE),(0,Decimal::new(255,3),Decimal::new(1,2)),(3,Decimal::new(135,0),Decimal::new(2,0))] {
+            for paid_at in [rate,rate+delta] {
+                exercise(&steps,places,rate,paid_at,total).expect("small amounts");
+            }
         }
     }
 }

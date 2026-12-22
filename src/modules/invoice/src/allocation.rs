@@ -119,45 +119,46 @@ impl Standing {
         minus(0, self.takes(minus(0, back)?)?)
     }
 
-    /// The last refund at the receipt rate exhausts that receipt's cash.
-    /// At the invoice rate any other refund returns its allocated share.
+    /// A final refund at the original payment rate owns the remaining
+    /// cash, including any rounding from the previous refunds.
     pub(crate) fn refund_cash(
         &self,
         amount: Decimal,
         rate: Decimal,
-        share: i64,
-        remainder: Option<i64>,
+        settled: i64,
+        original: Option<i64>,
+        given: &[i64],
     ) -> Result<i64> {
-        match remainder {
-            Some(left) => Ok(left),
-            None if self.rate == Some(rate) => Ok(share),
+        match original {
+            Some(brought) => given
+                .iter()
+                .try_fold(brought, |left, given| minus(left, *given)),
+            None if self.rate == Some(rate) => Ok(settled),
             None => converted(amount, Some(rate), self.base_places),
         }
     }
 
-    fn settled_difference(&self, owed: i64, base: i64) -> Result<i64> {
-        if self.settled == owed {
-            minus(self.taken, base)
-        } else {
-            Ok(0)
-        }
-    }
-
-    /// After a change to what is owed (or removal of a settlement),
-    /// a settled invoice must have zero on 120. Preserve the principal
-    /// and record only the signed debit needed to clear that account.
-    pub(crate) fn settlement_fx(
+    /// A debit or cancellation moves what is owed, a void removes a
+    /// settlement. In each case, if nothing is open or in credit afterwards,
+    /// 120 must be zero. A positive difference debits 120 against a gain.
+    /// Record it once with the movement, never infer it at posting time.
+    pub(crate) fn closing_fx(
         &self,
-        owed: i64,
-        base: i64,
-        source: String,
+        change: i64,
+        base_change: i64,
+        document: String,
         day: &str,
-    ) -> Result<serde_json::Value> {
-        let minor = self.settled_difference(owed, base)?;
-        if minor == 0 {
-            return Ok(serde_json::json!([]));
+    ) -> Result<Vec<serde_json::Value>> {
+        let owed = plus(self.owed, change)?;
+        let base = plus(self.base, base_change)?;
+        if owed != self.settled || base == self.taken {
+            return Ok(Vec::new());
         }
-        Ok(serde_json::json!([{"source":source,"day":day,"minor":minor}]))
+        Ok(vec![serde_json::json!({
+            "document": document,
+            "day": day,
+            "amount": minus(self.taken, base)?,
+        })])
     }
 
     /// An amount of the invoice's currency at its rate, on its own.
@@ -166,16 +167,9 @@ impl Standing {
     }
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
-pub(crate) struct Difference {
-    pub source: String,
-    pub day: String,
-    pub minor: i64,
-}
-
 #[derive(Deserialize, SurrealValue)]
 struct InvoiceStored {
-    settlement_fx: Option<Vec<Difference>>,
+    differences: Vec<i64>,
     base_owed: Option<i64>,
 }
 
@@ -262,38 +256,29 @@ pub(crate) fn legacy_return(back: &Returned, rate: Option<Decimal>, places: u32)
 }
 
 /// The invoice as its settling documents stand, leaving out `except`: the
-/// return being worked out again as a line is added to it.
+/// payment or return being voided, or a return being recomputed.
 pub(crate) async fn standing(
     handle: &Handle,
     invoice: &Invoice,
     except: Option<&str>,
-) -> Result<Standing> {
-    standing_except(handle, invoice, except, None).await
-}
-
-pub(crate) async fn standing_except(
-    handle: &Handle,
-    invoice: &Invoice,
-    except: Option<&str>,
-    void_payment: Option<&str>,
 ) -> Result<Standing> {
     let row = &invoice.row;
     let places = u32::try_from(row.places).unwrap_or(2);
     let base_places = crate::invoices::places_of(handle, &row.base_currency).await?;
     let rate = row.rate;
     let (open, companies) = company::bound(handle);
-    let mut response = handle
+    let mut invoice_response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT base_owed, settlement_fx FROM type::record('invoice', $id) WHERE {READ_IN};"
+            "SELECT base_owed, settlement_fx.amount ?? [] AS differences
+             FROM type::record('invoice', $id) WHERE {READ_IN}"
         ))
         .bind(("id", row.id.clone()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies.clone()))
-        .await
-        .map_err(AppError::from)?;
-    let stored: Option<InvoiceStored> = response.take(0).map_err(AppError::from)?;
+        .await?;
+    let stored: Option<InvoiceStored> = invoice_response.take(0)?;
     let mut response = handle
         .conn()
         .query(format!(
@@ -356,11 +341,13 @@ pub(crate) async fn standing_except(
             taken = plus(taken, lira)?;
         }
     }
-    for adjustment in stored.and_then(|row| row.settlement_fx).unwrap_or_default() {
-        taken = minus(taken, adjustment.minor)?;
+    if let Some(stored) = stored {
+        for difference in stored.differences {
+            taken = minus(taken, difference)?;
+        }
     }
     for payment in payments {
-        if Some(payment.id.as_str()) == void_payment {
+        if except == Some(payment.id.as_str()) {
             continue;
         }
         settled = plus(settled, minor(payment.amount, places)?)?;

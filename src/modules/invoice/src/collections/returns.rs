@@ -311,9 +311,9 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
     let standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
-    let fx = standing.settlement_fx(
-        standing.owed,
-        standing.base,
+    let differences = standing.closing_fx(
+        0,
+        0,
         format!("void_return:{}", found.id),
         &ctx.today().to_string(),
     )?;
@@ -326,16 +326,18 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
                  WHERE {THROUGH_INVOICE} RETURN VALUE id);
              IF array::len($voided) = 0 {{ THROW '{{\"code\":\"invoice.no_such_return\",\"field\":\"id\"}}' }};
              LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1,
-                 settlement_fx = array::concat(settlement_fx ?? [], $fx)
+                 settlement_fx = array::concat(settlement_fx ?? [], $differences)
                  WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
         ))
         .bind("id", found.id.clone())
+        .bind("seen", standing.version)
+        .bind("differences", differences)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("invoice", found.invoice.clone())
         .bind("by", ctx.principal().user.clone())
-        .bind("seen",standing.version).bind("fx",fx).bind("reason",reason)
+        .bind("reason", reason)
         .run()
         .await?;
     get_return(handle, &found.id).await

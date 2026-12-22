@@ -932,7 +932,6 @@ async fn a_refund_a_payment_overtook_is_worked_out_again() -> Result<()> {
     let world = &paid.world;
     let _hold = Hold;
     engine::overlap_for_test(true);
-    engine::stop_once_for_test(&paid.transaction, engine::Stop::RefundBusy);
     for _ in 0..5 {
         let (refunded, landed) = tokio::join!(
             engine::refund(&world.owner, &paid.transaction, 7),
@@ -959,319 +958,508 @@ async fn a_refund_a_payment_overtook_is_worked_out_again() -> Result<()> {
     Ok(())
 }
 
-async fn cancel_sale(w: &World) -> Result<()> {
-    let row = invoices::get(&w.handle, &w.invoice).await?.row;
+use xlarge_module_invoice::{
+    model::{NewReturn, NewReturnLine},
+    notes,
+};
+
+async fn note(world: &World, net: Decimal, debit: bool) -> Result<String> {
+    let input = notes::NewNote {
+        invoice: world.invoice.clone(),
+        id: None,
+        lines: vec![notes::NewNoteLine { position: 1, net }],
+        note: None,
+        day: None,
+        credit_note: None,
+    };
+    let note = if debit {
+        notes::debit_note(&world.owner, input).await?
+    } else {
+        notes::credit_note(&world.owner, input).await?
+    };
+    Ok(note.id)
+}
+
+async fn returned(world: &World, qty: &str) -> Result<Voiding> {
+    let back = collections::start_return(
+        &world.owner,
+        NewReturn {
+            id: world.invoice.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: world.owner.today().to_string(),
+            note: None,
+        },
+    )
+    .await?;
+    let id = back.row.id;
+    collections::add_return_line(
+        &world.owner,
+        NewReturnLine {
+            id: id.clone(),
+            position: 1,
+            qty: d(qty),
+        },
+    )
+    .await?;
+    Ok(voiding(
+        &id,
+        collections::get_return(&world.handle, &id)
+            .await?
+            .row
+            .version,
+    ))
+}
+
+async fn cancel(world: &World) -> Result<()> {
+    let row = invoices::get(&world.handle, &world.invoice).await?.row;
     invoices::cancel(
-        &w.owner,
+        &world.owner,
         At {
             id: row.id,
             version: row.version,
         },
     )
     .await?;
-
     Ok(())
 }
 
-async fn price_note(w: &World, debit: bool, net: Decimal) -> Result<String> {
-    use xlarge_module_invoice::notes;
-    let input =
-        serde_json::from_value(json!({"invoice":w.invoice,"lines":[{"position":1,"net":net}]}))
-            .unwrap();
-    let note = if debit {
-        notes::debit_note(&w.owner, input).await?
-    } else {
-        notes::credit_note(&w.owner, input).await?
-    };
-
-    Ok(note.id)
-}
-
-async fn send_back(w: &World, qty: Decimal) -> Result<String> {
-    use xlarge_module_invoice::model::{NewReturn, NewReturnLine};
-    let back = collections::start_return(
-        &w.owner,
-        NewReturn {
-            id: w.invoice.clone(),
-            document_kind: "return_form".into(),
-            document_number: None,
-            document_on: w.owner.today().to_string(),
-            note: None,
-        },
-    )
-    .await?;
-    collections::add_return_line(
-        &w.owner,
-        NewReturnLine {
-            id: back.row.id.clone(),
-            position: 1,
-            qty,
-        },
-    )
-    .await?;
-
-    Ok(back.row.id)
-}
-
-async fn give(p: &Paid, minor: i64) -> Result<()> {
-    engine::refund(&p.world.owner, &p.transaction, minor).await?;
-    twice(&p.world).await?;
-    Ok(())
-}
-
-#[test]
-fn configured_card_cash_carries_the_difference() -> Result<()> {
-    let _hold = crate::pay::hold_demo_script();
-    engine::clear_script();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(configured_card())
-}
-
-async fn configured_card() -> Result<()> {
+async fn interrupted(provider: &str) -> Result<(World, String)> {
     let db = Db::in_memory()
         .await?
-        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").unwrap());
-    let w = world_of(&db, "10", "41.50").await?;
-    posting::update_profile(
-        &w.owner,
-        posting::ProfileChange {
-            id: "payment.card".into(),
-            position: 1,
-            version: None,
-            account: "108".into(),
-        },
+        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
+    let world = world_of(&db, "17", "41.50").await?;
+    usd_rate_today(&world, "41.50").await?;
+    let id = engine::begin(
+        &world.owner,
+        provider,
+        "invoice",
+        &world.invoice,
+        1700,
+        "USD",
     )
-    .await?;
-    usd_rate_today(&w, "41.50").await?;
-    let tx = engine::begin(&w.owner, "demo", "invoice", &w.invoice, 1000, "USD").await?;
-    engine::collect(&w.owner, &tx.id).await?;
-    twice(&w).await?;
-    close(&w, "2026-11").await?;
-    at(&w, "2026-12-10T09:00:00Z");
-    usd_rate_today(&w, "42").await?;
-    engine::refund(&w.owner, &tx.id, 1000).await?;
-    twice(&w).await?;
-    cancel_sale(&w).await?;
-    twice(&w).await?;
-    assert_eq!(books(&w.handle).await?, on(&[("108", "-5"), ("656", "5")]));
-    Ok(())
-}
-
-#[tokio::test]
-async fn equal_rates_last_refund_takes_the_cash_left() -> Result<()> {
-    let p = paid("0.04", "41.50", 3, "41.50").await?;
-    let w = &p.world;
-    twice(w).await?;
-    give(&p, 2).await?;
-    price_note(w, false, d("0.01")).await?;
-    twice(w).await?;
-    give(&p, 1).await?;
-    send_back(w, d("0.75")).await?;
-    twice(w).await?;
-    assert_eq!(open(w).await?, Decimal::ZERO);
-    let balances = books(&w.handle).await?;
-    assert!(
-        !balances.contains_key("102") && !balances.contains_key("120"),
-        "{balances:?}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn cancelled_sale_clears_the_last_kurus() -> Result<()> {
-    let p = paid("0.02", "41.50", 1, "42.50").await?;
-    let w = &p.world;
-    twice(w).await?;
-    let id = send_back(w, d("0.5")).await?;
-    twice(w).await?;
-    give(&p, 1).await?;
-    let back = collections::get_return(&w.handle, &id).await?;
-    collections::void_return(&w.owner, voiding(&id, back.row.version)).await?;
-    twice(w).await?;
-    at(w, "2026-12-10T09:00:00Z");
-    cancel_sale(w).await?;
-    twice(w).await?;
-    let balances = books(&w.handle).await?;
-    assert!(
-        !balances.contains_key("120") && !balances.contains_key("102"),
-        "{balances:?}"
-    );
-    assert_eq!(balances.values().copied().sum::<Decimal>(), Decimal::ZERO);
-    let fx = entries(&w.handle, &format!("fx:cancel:{}", w.invoice)).await?;
-    assert_eq!(fx.len(), 1);
-    assert_eq!(fx[0].1, "2026-12-10");
-    Ok(())
-}
-
-#[tokio::test]
-async fn settling_debit_clears_the_last_kurus() -> Result<()> {
-    let p = paid("0.02", "41.30", 2, "42.30").await?;
-    let w = &p.world;
-    twice(w).await?;
-    price_note(w, false, d("0.02")).await?;
-    twice(w).await?;
-    give(&p, 1).await?;
-    at(w, "2026-12-10T09:00:00Z");
-    let id = price_note(w, true, d("0.01")).await?;
-    twice(w).await?;
-    assert_eq!(open(w).await?, Decimal::ZERO);
-    assert!(!books(&w.handle).await?.contains_key("120"));
-    let fx = entries(&w.handle, &format!("fx:note:{id}")).await?;
-    assert_eq!(fx.len(), 1);
-    assert_eq!(fx[0].1, "2026-12-10");
-    Ok(())
-}
-
-#[tokio::test]
-async fn old_void_contributes_zero_to_unfiltered_amount() -> Result<()> {
-    for posted in [true, false] {
-        let p = paid("17", "41.5", 1300, "41.5").await?;
-        let w = &p.world;
-        if posted {
-            twice(w).await?;
-        }
-        let payment = collections::payment(&w.handle, &p.payment).await?;
-        collections::void_payment(&w.owner, voiding(&p.payment, payment.version)).await?;
-        twice(w).await?;
-        assert_eq!(open(w).await?, d("17"));
-        assert!(refunds_of(&w.handle, &p.payment).await?.is_empty());
-        let mut result = w
-            .handle
-            .conn()
-            .query("SELECT VALUE math::sum(held) FROM invoice_payment GROUP ALL")
-            .await?;
-        let sums: Vec<Decimal> = result.take(0)?;
-        assert_eq!(sums, vec![Decimal::ZERO]);
-    }
-    Ok(())
-}
-
-async fn interrupted(provider: &str, currency: &str) -> Result<(World, String)> {
-    let db = Db::in_memory().await?;
-    let w = world_of(&db, "17", "41.5").await?;
-    usd_rate_today(&w, "41.5").await?;
-    let tx = engine::begin(&w.owner, provider, "invoice", &w.invoice, 1700, currency).await?;
-    engine::stop_once_for_test(&tx.id, engine::Stop::AfterFee);
-    let stopped = if provider == "transfer" {
-        engine::confirm(&w.owner, &tx.id).await
+    .await?
+    .id;
+    engine::stop_once_for_test(&id, engine::Stop::AfterFee);
+    let result = if provider == "transfer" {
+        engine::confirm(&world.owner, &id).await
     } else {
-        engine::collect(&w.owner, &tx.id).await
+        engine::collect(&world.owner, &id).await
     };
-    assert_eq!(stopped.unwrap_err().code, "payment.stale");
-    assert!(row(&w.handle, &tx.id).await?.invoice_payment.is_none());
-    Ok((w, tx.id))
-}
-
-async fn net_payment(w: &World, id: &str) -> Result<()> {
-    let tx = row(&w.handle, id).await?;
-    let payment = tx.invoice_payment.expect("settlement recorded");
-    assert_eq!(refunds_of(&w.handle, &payment).await?.len(), 1);
-    let invoice = invoices::get(&w.handle, &w.invoice).await?;
-    assert_eq!(invoice.payments.len(), 1);
-    assert_eq!(invoice.open, d("4.25"));
-    Ok(())
+    assert_eq!(result.expect_err("refused").code, "payment.stale");
+    assert!(row(&world.handle, &id).await?.invoice_payment.is_none());
+    Ok((world, id))
 }
 
 #[tokio::test]
-async fn interrupted_transfer_settles_before_refund() -> Result<()> {
-    let (w, id) = interrupted("transfer", "USD").await?;
+async fn interrupted_transfer_records_both_sides_before_retry() -> Result<()> {
+    let (w, id) = interrupted("transfer").await?;
     engine::refund(&w.owner, &id, 425).await?;
     let _ = engine::confirm(&w.owner, &id).await;
-    net_payment(&w, &id).await
-}
-
-#[tokio::test]
-async fn interrupted_transfer_without_room_is_unchanged() -> Result<()> {
-    let (w, id) = interrupted("transfer", "USD").await?;
-    collections::record_payment(
-        &w.owner,
-        NewPayment {
-            id: w.invoice.clone(),
-            paid_on: w.owner.today().to_string(),
-            amount: d("1"),
-            method: "transfer".into(),
-            reference: None,
-        },
-    )
-    .await?;
-    let err = engine::refund(&w.owner, &id, 425).await.unwrap_err();
-    assert_eq!(err.code, "payment.refund_unrecorded");
-    let tx = row(&w.handle, &id).await?;
-    assert_eq!(tx.state, "done");
-    assert!(tx.invoice_payment.is_none() && tx.unrecorded.is_none());
-    assert_eq!(open(&w).await?, d("16"));
+    assert_eq!(open(&w).await?, d("4.25"));
+    assert_eq!(
+        invoices::get(&w.handle, &w.invoice).await?.payments.len(),
+        1
+    );
+    let payment = row(&w.handle, &id)
+        .await?
+        .invoice_payment
+        .expect("recorded payment");
+    assert_eq!(refunds_of(&w.handle, &payment).await?.len(), 1);
     Ok(())
 }
 
 #[test]
-fn interrupted_demo_checks_currency() -> Result<()> {
+fn interrupted_demo_redelivery_races_a_refund() -> Result<()> {
     let _hold = crate::pay::hold_demo_script();
-    engine::clear_script();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap()
-        .block_on(async {
-            let (w, id) = interrupted("demo", "EUR").await?;
-            assert_eq!(
-                engine::refund(&w.owner, &id, 425).await.unwrap_err().code,
-                "payment.refund_currency"
-            );
-            assert_eq!(open(&w).await?, d("17"));
-            Ok(())
-        })
+        .expect("runtime")
+        .block_on(interrupted_demo_redelivery_races_a_refund_case())
 }
 
-#[test]
-fn interrupted_demo_races_redelivery() -> Result<()> {
-    let _hold = crate::pay::hold_demo_script();
-    engine::clear_script();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let (w, id) = interrupted("demo", "USD").await?;
-            let (refund, finish) = tokio::join!(
-                engine::refund(&w.owner, &id, 425),
-                engine::collect(&w.owner, &id)
-            );
-            finish?;
-            refund?;
-            net_payment(&w, &id).await
-        })
+async fn interrupted_demo_redelivery_races_a_refund_case() -> Result<()> {
+    let (w, id) = interrupted("demo").await?;
+    let (finish, refund) = tokio::join!(
+        engine::collect(&w.owner, &id),
+        engine::refund(&w.owner, &id, 425)
+    );
+    finish?;
+    refund?;
+    let payment = row(&w.handle, &id)
+        .await?
+        .invoice_payment
+        .expect("recorded payment");
+    assert_eq!(refunds_of(&w.handle, &payment).await?.len(), 1);
+    assert_eq!(open(&w).await?, d("4.25"));
+    assert_eq!(
+        invoices::get(&w.handle, &w.invoice).await?.payments.len(),
+        1
+    );
+    Ok(())
 }
-
-#[path = "refunds/sequences.rs"]
-mod sequences;
 
 #[tokio::test]
-async fn old_unlinked_partial_refund_requires_reconciliation() -> Result<()> {
-    let (w, id) = interrupted("transfer", "USD").await?;
+async fn interrupted_transfer_checks_currency_before_recording() -> Result<()> {
+    let (w, id) = interrupted("transfer").await?;
     statement(
         &w.handle,
-        "OPTION IMPORT;
-        UPDATE type::record('payment_transaction',$id)
-        SET refunded_kurus = 425, state = 'partly_refunded', version += 1;",
+        "UPDATE type::record('payment_transaction',$id) SET currency = 'EUR', version += 1",
         &id,
     )
     .await?;
     assert_eq!(
-        engine::refund(&w.owner, &id, 425).await.unwrap_err().code,
-        "payment.refund_unrecorded"
+        engine::refund(&w.owner, &id, 425)
+            .await
+            .expect_err("refused")
+            .code,
+        "payment.refund_currency"
     );
-    let mut response = w
-        .handle
-        .conn()
-        .query("SELECT VALUE refunded_kurus FROM ONLY type::record('payment_transaction',$id)")
-        .bind(("id", id.clone()))
-        .await?;
-    let kept: Option<i64> = response.take(0)?;
-    assert_eq!(kept, Some(425));
-    assert!(row(&w.handle, &id).await?.invoice_payment.is_none());
     assert_eq!(open(&w).await?, d("17"));
     Ok(())
 }
+
+#[tokio::test]
+async fn interrupted_transfer_that_cannot_be_recorded_stays_untouched() -> Result<()> {
+    let (w, id) = interrupted("transfer").await?;
+    cancel(&w).await?;
+    for legacy in [false, true] {
+        if legacy {
+            statement(
+                &w.handle,
+                "UPDATE type::record('payment_transaction', $id) SET
+                     state = 'partly_refunded', refunded_kurus = 425, version += 1",
+                &id,
+            )
+            .await?;
+        }
+        let before = transaction_snapshot(&w, &id).await?;
+        assert_eq!(
+            engine::refund(&w.owner, &id, 425)
+                .await
+                .expect_err("refused")
+                .code,
+            "payment.refund_unrecorded"
+        );
+        assert_eq!(before, transaction_snapshot(&w, &id).await?);
+        assert!(row(&w.handle, &id).await?.invoice_payment.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sale_cancelled_after_voiding_the_return_clears_receivable_and_fx() -> Result<()> {
+    let p = paid("0.02", "41.50", 1, "42.50").await?;
+    let w = &p.world;
+    twice(w).await?;
+    let back = returned(w, "0.5").await?;
+    twice(w).await?;
+    engine::refund(&w.owner, &p.transaction, 1).await?;
+    twice(w).await?;
+    collections::void_return(&w.owner, back).await?;
+    twice(w).await?;
+    at(w, "2026-12-10T09:00:00Z");
+    cancel(w).await?;
+    at(w, "2026-12-11T09:00:00Z");
+    twice(w).await?;
+    let b = books(&w.handle).await?;
+    assert!(!b.contains_key("120") && !b.contains_key("102"), "{b:?}");
+    assert_eq!(b["646"] + b["656"], Decimal::ZERO);
+    assert_eq!(
+        entries(&w.handle, &format!("fx:cancel:{}", w.invoice)).await?[0].1,
+        "2026-12-10"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn final_debit_clears_the_last_kurus_once() -> Result<()> {
+    let p = paid("0.02", "41.30", 2, "42.30").await?;
+    let w = &p.world;
+    twice(w).await?;
+    note(w, d("0.02"), false).await?;
+    twice(w).await?;
+    engine::refund(&w.owner, &p.transaction, 1).await?;
+    twice(w).await?;
+    let id = note(w, d("0.01"), true).await?;
+    at(w, "2026-12-11T09:00:00Z");
+    twice(w).await?;
+    assert_eq!(open(w).await?, Decimal::ZERO);
+    assert!(!books(&w.handle).await?.contains_key("120"));
+    assert_eq!(
+        entries(&w.handle, &format!("fx:note:{id}")).await?[0].1,
+        "2026-11-20"
+    );
+    note(w, d("0.01"), true).await?;
+    twice(w).await?;
+    assert_eq!(books(&w.handle).await?["120"], d("0.41"));
+    Ok(())
+}
+
+#[test]
+fn configured_card_account_carries_the_difference_across_close() -> Result<()> {
+    let _hold = crate::pay::hold_demo_script();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(configured_card_account_carries_the_difference_across_close_case())
+}
+
+async fn configured_card_account_carries_the_difference_across_close_case() -> Result<()> {
+    for rate in ["41.50", "41.75"] {
+        let db = Db::in_memory()
+            .await?
+            .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
+        let w = world_of(&db, "10", "41.50").await?;
+        posting::update_profile(
+            &w.owner,
+            posting::ProfileChange {
+                id: "payment.card".into(),
+                position: 1,
+                account: "108".into(),
+                version: None,
+            },
+        )
+        .await?;
+        usd_rate_today(&w, rate).await?;
+        twice(&w).await?;
+        let id = engine::begin(&w.owner, "demo", "invoice", &w.invoice, 1000, "USD")
+            .await?
+            .id;
+        engine::collect(&w.owner, &id).await?;
+        twice(&w).await?;
+        let received = d(rate) * d("10");
+        assert_eq!(books(&w.handle).await?["108"], received);
+        close(&w, "2026-11").await?;
+        at(&w, "2026-12-10T09:00:00Z");
+        usd_rate_today(&w, "42").await?;
+        engine::refund(&w.owner, &id, 1000).await?;
+        twice(&w).await?;
+        cancel(&w).await?;
+        twice(&w).await?;
+        let b = books(&w.handle).await?;
+        assert_eq!(b.get("108"), Some(&(received - d("420"))), "{b:?}");
+        assert!(!b.contains_key("102"));
+        assert_eq!(b["656"], d("5"));
+    }
+    Ok(())
+}
+
+async fn transaction_snapshot(w: &World, id: &str) -> Result<serde_json::Value> {
+    let mut response = w
+        .handle
+        .conn()
+        .query(
+            "SELECT state, version, refunded_kurus, invoice_payment, unrecorded, fee_posted
+                FROM ONLY type::record('payment_transaction', $id)",
+        )
+        .bind(("id", id.to_string()))
+        .await?;
+    Ok(response
+        .take::<Option<serde_json::Value>>(0)?
+        .expect("the transaction"))
+}
+
+#[tokio::test]
+async fn legacy_void_reports_zero_with_or_without_an_earlier_posting() -> Result<()> {
+    use xlarge_platform::reportable::{Catalog, SourceSchema};
+    let manifest =
+        xlarge_platform::ModuleManifest::parse(include_str!("../../invoice/module.toml"))
+            .expect("invoice report source");
+    let catalog = Catalog::read(&[SourceSchema {
+        manifest: &manifest,
+        schema: vec![
+            include_str!("../../invoice/schema.surql"),
+            include_str!("../../invoice/extends.surql"),
+        ],
+    }])
+    .expect("invoice report source");
+    for posted in [false, true] {
+        let p = paid("17", "41.50", 1300, "41.50").await?;
+        let w = &p.world;
+        if posted {
+            twice(w).await?;
+        }
+        // Restore the shape of a full refund written by schema 35, with
+        // no computed fields. Reinstall the current definitions over it.
+        statement(
+            &w.handle,
+            "REMOVE FIELD held ON invoice_payment;
+             REMOVE FIELD refunded ON invoice_payment;
+             UPDATE _schema_version:invoice SET version = 35;
+             UPDATE type::record('invoice_payment', $id) SET voided_at = time::now(),
+                 voided_by = created_by, void_reason = 'Refund', version += 1;
+             UPDATE payment_transaction SET state = 'refunded', refunded_kurus = amount_kurus,
+                 version += 1;",
+            &p.payment,
+        )
+        .await?;
+        xlarge_module_invoice::migrate(&w.handle).await?;
+        twice(w).await?;
+        assert_eq!(open(w).await?, d("17"));
+        assert!(refunds_of(&w.handle, &p.payment).await?.is_empty());
+        let plan = catalog.plan(
+            w.owner.role(),
+            &|_| true,
+            &w.owner.today(),
+            json!({"source":"payments","measures":[{"fn":"sum","field":"amount"}]}),
+        )?;
+        let result = plan.run(&w.owner).await?;
+        assert_eq!(
+            d(&result[0]["sum_amount"].to_string().replace('"', "")),
+            Decimal::ZERO
+        );
+    }
+    Ok(())
+}
+
+// Generate valid interleavings of a credit and return with partial and final
+// refunds. Each prefix can be posted independently. Keep the journal lines
+// already seen, including those of entries subsequently reversed.
+#[derive(Default)]
+struct Journal(BTreeMap<String, serde_json::Value>);
+
+impl Journal {
+    async fn check(&mut self, w: &World, returned_all: bool) -> Result<()> {
+        twice(w).await?;
+        let mut response = w
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM journal_entry")
+            .await?;
+        let ids: Vec<String> = response.take(0)?;
+        assert!(self.0.keys().all(|id| ids.contains(id)));
+        for id in ids {
+            let entry = ledger::entry(&w.handle, &id).await?;
+            assert_eq!(entry.debit, entry.credit);
+            let original = json!([entry.day, entry.posting, entry.lines]);
+            if let Some(previous) = self.0.insert(id, original.clone()) {
+                assert_eq!(previous, original);
+            }
+        }
+        let invoice = invoices::get(&w.handle, &w.invoice).await?;
+        let b = books(&w.handle).await?;
+        if invoice.row.state == "cancelled" || (invoice.open.is_zero() && invoice.credit.is_zero())
+        {
+            assert!(!b.contains_key("120"), "{b:?}");
+        }
+        if returned_all {
+            assert!(!b.contains_key("102"), "{b:?}");
+        }
+        Ok(())
+    }
+}
+
+async fn last_refund(currency: &str, places: u32, rate: &str) -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("November"));
+    let unit = Decimal::new(1, places);
+    let w = crate::fx::in_currency(&db, &(unit * d("4")).to_string(), rate, currency).await?;
+    crate::fx::rate_today(&w, currency, rate).await?;
+    let mut journal = Journal::default();
+    journal.check(&w, false).await?;
+    let payment = engine::begin(&w.owner, "transfer", "invoice", &w.invoice, 3, currency)
+        .await?
+        .id;
+    engine::confirm(&w.owner, &payment).await?;
+    journal.check(&w, false).await?;
+    engine::refund(&w.owner, &payment, 2).await?;
+    journal.check(&w, false).await?;
+    note(&w, unit, false).await?;
+    journal.check(&w, false).await?;
+    engine::refund(&w.owner, &payment, 1).await?;
+    journal.check(&w, true).await?;
+    returned(&w, "0.75").await?;
+    journal.check(&w, true).await
+}
+
+#[tokio::test]
+async fn settlement_properties_last_refund_usd() -> Result<()> {
+    last_refund("USD", 2, "41.50").await
+}
+#[tokio::test]
+async fn settlement_properties_last_refund_jpy() -> Result<()> {
+    last_refund("JPY", 0, "0.255").await
+}
+#[tokio::test]
+async fn settlement_properties_last_refund_kwd() -> Result<()> {
+    last_refund("KWD", 3, "135").await
+}
+
+#[tokio::test]
+async fn settlement_properties_with_two_payments_and_a_void() -> Result<()> {
+    for void in [true, false] {
+        let p = paid("0.02", "41.50", 1, "41.50").await?;
+        let w = &p.world;
+        let mut journal = Journal::default();
+        journal.check(w, false).await?;
+        usd_rate_today(w, "42.50").await?;
+        let second = collections::record_payment(
+            &w.owner,
+            NewPayment {
+                id: w.invoice.clone(),
+                paid_on: w.owner.today().to_string(),
+                amount: d("0.01"),
+                method: "cash".into(),
+                reference: None,
+            },
+        )
+        .await?;
+        journal.check(w, false).await?;
+        if void {
+            note(w, d("0.01"), false).await?;
+            journal.check(w, false).await?;
+            collections::void_payment(&w.owner, voiding(&second.id, second.version)).await?;
+            journal.check(w, false).await?;
+        } else {
+            usd_rate_today(w, "41.50").await?;
+            engine::refund(&w.owner, &p.transaction, 1).await?;
+            journal.check(w, true).await?;
+            usd_rate_today(w, "42.50").await?;
+            let written = published::payment_refunded(&w.owner, &second.id, d("0.01")).await?;
+            w.handle
+                .guarded(written.statement)
+                .bind("xl_open", true)
+                .bind("xl_companies", json!([]))
+                .bind(written.bind, written.values)
+                .run()
+                .await?;
+            journal.check(w, true).await?;
+            cancel(w).await?;
+            journal.check(w, true).await?;
+            let b = books(&w.handle).await?;
+            assert!(!b.contains_key("100"), "{b:?}");
+            assert_eq!(
+                b.get("646").copied().unwrap_or_default()
+                    + b.get("656").copied().unwrap_or_default(),
+                Decimal::ZERO
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_busy_refund_retries_only_the_guarded_write_and_only_three_times() -> Result<()>
+{
+    let p = paid("10", "41.5", 333, "42").await?;
+    for attempts in [3, 2] {
+        for _ in 0..attempts {
+            engine::stop_once_for_test(&p.transaction, engine::Stop::RefundBusy);
+        }
+        let result = engine::refund(&p.world.owner, &p.transaction, 7).await;
+        if attempts == 3 {
+            assert_eq!(result.expect_err("refused").code, "db.busy");
+            assert!(refunds_of(&p.world.handle, &p.payment).await?.is_empty());
+        } else {
+            assert_eq!(result?.refunded_kurus, 7);
+            assert_eq!(refunds_of(&p.world.handle, &p.payment).await?.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+mod sequences;

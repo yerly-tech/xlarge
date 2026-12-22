@@ -346,8 +346,7 @@ pub(crate) async fn the_series(handle: &Handle, key: &str) -> Result<()> {
     .map(|_| ())
 }
 
-/// Cancel an issued invoice before it is sent: only its state moves, and its
-/// number stays (397, 398).
+/// Cancel an issued invoice before it is sent, keeping its number (397, 398).
 pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     let handle = ctx.handle();
     let whole = get(handle, &at.id).await?;
@@ -370,25 +369,32 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     if crate::notes::stands_against(handle, &found.id).await? {
         return Err(AppError::new("invoice.has_a_price_note").on_field("state"));
     }
+    let today = ctx.today().to_string();
+    let standing = crate::allocation::standing(handle, &whole, None).await?;
+    let differences = standing.closing_fx(
+        crate::allocation::minus(0, standing.owed)?,
+        crate::allocation::minus(0, standing.base)?,
+        format!("cancel:{}", found.id),
+        &today,
+    )?;
     // The other company's draft is cancelled first. A posted bill stays, and
     // the warning rides on the answer. A failed cancel leaves this invoice
     // issued, so the cancel can be retried (spec 189).
-    let standing = crate::allocation::standing(handle, &whole, None).await?;
-    let today = ctx.today().to_string();
-    let fx = standing.settlement_fx(0, 0, format!("cancel:{}", found.id), &today)?;
     let warning = crate::intercompany::on_cancelled(handle, &found.id).await?;
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('invoice', $id) SET state = 'cancelled', cancelled_on = $today,
-                 settlement_fx = array::concat(settlement_fx ?? [], $fx),
+                 settlement_fx = array::concat(settlement_fx ?? [], $differences),
                  version = version + 1 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
         ))
         .bind("id", found.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
-        .bind("fx",fx).bind("seen",standing.version).bind("today", today)
+        .bind("today", today)
+        .bind("seen", standing.version)
+        .bind("differences", differences)
         .run()
         .await?;
     let mut invoice = get(handle, &found.id).await?;

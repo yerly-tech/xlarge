@@ -16,51 +16,6 @@ enum Step {
     Cancel,
 }
 
-#[derive(Default)]
-struct Journal(BTreeMap<String, String>);
-
-impl Journal {
-    async fn check(&mut self, w: &World, cleared: bool) -> Result<()> {
-        let run = posting::run(&w.owner).await?;
-        assert!(run.refused.is_empty() && run.waiting == 0, "{run:?}");
-        let mut query = w
-            .handle
-            .conn()
-            .query(
-                "SELECT record::id(id) AS id, <string> $this AS snapshot,
-                    math::sum(lines.debit) - math::sum(lines.credit) AS balance
-             FROM journal_entry",
-            )
-            .await?;
-        #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
-        struct Posted {
-            id: String,
-            snapshot: String,
-            balance: Decimal,
-        }
-        let rows: Vec<Posted> = query.take(0)?;
-        let mut now = BTreeMap::new();
-        for entry in rows {
-            assert_eq!(entry.balance, Decimal::ZERO);
-            now.insert(entry.id, entry.snapshot);
-        }
-        for (id, old) in &self.0 {
-            assert_eq!(now.get(id), Some(old), "entry {id} changed");
-        }
-        self.0 = now;
-        let invoice = invoices::get(&w.handle, &w.invoice).await?;
-        let balances = books(&w.handle).await?;
-        if invoice.row.state == "cancelled" || (invoice.open.is_zero() && invoice.credit.is_zero())
-        {
-            assert!(!balances.contains_key("120"), "{balances:?}");
-        }
-        if cleared {
-            assert!(!balances.contains_key("102"), "{balances:?}");
-        }
-        Ok(())
-    }
-}
-
 async fn sequence(
     code: &str,
     places: u32,
@@ -73,7 +28,7 @@ async fn sequence(
         .await?
         .with_clock(Clock::fixed("2026-11-20T09:00:00Z").unwrap());
     let units = |n| Decimal::new(n, places);
-    let w = crate::fx::world_in(&db, &units(4).to_string(), rate, code).await?;
+    let w = crate::fx::in_currency(&db, &units(4).to_string(), rate, code).await?;
     let today = w.owner.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &w.handle,
@@ -105,13 +60,13 @@ async fn sequence(
                 cleared = true;
             }
             Step::Credit => {
-                price_note(&w, false, units(1)).await?;
+                note(&w, units(1), false).await?;
             }
             Step::Debit => {
-                price_note(&w, true, units(1)).await?;
+                note(&w, units(1), true).await?;
             }
             Step::Return => {
-                back = send_back(&w, d("0.75")).await?;
+                back = returned(&w, "0.75").await?.id;
             }
             Step::VoidReturn => {
                 let version = collections::get_return(&w.handle, &back).await?.row.version;
@@ -136,7 +91,7 @@ async fn sequence(
                 collections::void_payment(&w.owner, voiding(&other, version)).await?;
             }
             Step::Cancel => {
-                cancel_sale(&w).await?;
+                cancel(&w).await?;
             }
         }
         if mask & (1 << index) != 0 {

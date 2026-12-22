@@ -45,23 +45,27 @@ pub(crate) async fn documents(
 ) -> Result<Vec<ToPost>> {
     let mut documents =
         xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
-    // Use the same profile snapshot and fiscal mapping for the principal
-    // and its difference. Both payments and refunds use the debit line,
-    // even though the refund posts its principal with the opposite sign.
-    let mut cash = HashMap::new();
-    for doc in &documents {
-        if doc.profile.starts_with("payment.")
-            && let Some((_, id)) = doc.document.split_once(':')
-            && let Some(line) = profiles
-                .get(&doc.profile)
-                .and_then(|p| p.lines.iter().find(|l| l.side == "debit"))
-        {
-            cash.insert(format!("fx:{id}"), line.account.clone());
-        }
-    }
+    // Principal and difference share a profile snapshot. Resolve the
+    // debit line before fiscal-position mapping, just as draft does for
+    // the payment. A refund uses the same profile with negative amounts.
+    let cash: HashMap<_, _> = documents
+        .iter()
+        .filter_map(|doc| {
+            let id = doc
+                .document
+                .strip_prefix("payment:")
+                .or_else(|| doc.document.strip_prefix("refund:"))?;
+            let line = profiles
+                .get(&doc.profile)?
+                .lines
+                .iter()
+                .find(|line| line.side == "debit" && line.amount == "gross")?;
+            Some((format!("fx:{id}"), line.account.clone()))
+        })
+        .collect();
     for doc in &mut documents {
-        if let Some(account) = cash.remove(&doc.document) {
-            doc.account = Some(account);
+        if let Some(account) = cash.get(&doc.document) {
+            doc.account = Some(account.clone());
         }
     }
     documents.extend(crate::intake::to_post(ctx).await?);

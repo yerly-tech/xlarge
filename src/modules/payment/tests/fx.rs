@@ -58,10 +58,10 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
 
 /// The same workspace, its invoice of `price` dollars.
 pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> {
-    world_in(db, price, rate, "USD").await
+    in_currency(db, price, rate, "USD").await
 }
 
-pub(crate) async fn world_in(db: &Db, price: &str, rate: &str, code: &str) -> Result<World> {
+pub(crate) async fn in_currency(db: &Db, price: &str, rate: &str, currency: &str) -> Result<World> {
     let key = "acme";
     tenant::create(
         db,
@@ -86,10 +86,10 @@ pub(crate) async fn world_in(db: &Db, price: &str, rate: &str, code: &str) -> Re
         .conn()
         .query(
             "CREATE bank_account SET name = 'Dollar', bank = 'Demo Bank', iban = $iban,
-                 currency = $code, ledger_account = '102';",
+                 currency = $currency, ledger_account = '102';",
         )
-        .bind(("code", code.to_string()))
         .bind(("iban", USD_IBAN))
+        .bind(("currency", currency.to_owned()))
         .await?
         .check()?;
     identity::create_user(
@@ -109,7 +109,7 @@ pub(crate) async fn world_in(db: &Db, price: &str, rate: &str, code: &str) -> Re
         (
             "transfer",
             Some(USD_IBAN.to_string()),
-            Some(code.to_string()),
+            Some(currency.to_string()),
         ),
         ("demo", None, None),
     ] {
@@ -129,22 +129,12 @@ pub(crate) async fn world_in(db: &Db, price: &str, rate: &str, code: &str) -> Re
         )
         .await?;
     }
-    if code != "USD" {
-        xlarge_module_currency::migrate(&handle).await?;
-        xlarge_module_currency::actions::seed(&handle).await?;
-        handle
-            .conn()
-            .query("UPDATE currency SET in_use = true, version += 1 WHERE code = $code")
-            .bind(("code", code.to_string()))
-            .await?
-            .check()?;
-    }
     let invoice = books::an_invoice(
         db,
         key,
         &owner,
         &handle,
-        (Some(code), price, "KDV0", Some(rate)),
+        (Some(currency), price, "KDV0", Some(rate)),
     )
     .await?;
     xlarge_module_accounting::migrate(&handle).await?;
@@ -159,10 +149,14 @@ pub(crate) async fn world_in(db: &Db, price: &str, rate: &str, code: &str) -> Re
 
 /// The dollar's rate today, as the currency screen types it.
 pub(crate) async fn usd_rate_today(world: &World, rate: &str) -> Result<()> {
+    rate_today(world, "USD", rate).await
+}
+
+pub(crate) async fn rate_today(world: &World, currency: &str, rate: &str) -> Result<()> {
     let today = world.owner.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &world.handle,
-        serde_json::from_value(json!({ "currency": "USD", "day": today, "rate": rate }))
+        serde_json::from_value(json!({ "currency": currency, "day": today, "rate": rate }))
             .expect("a rate"),
         "TRY",
         &today,
@@ -176,7 +170,7 @@ pub(crate) async fn usd_rate_today(world: &World, rate: &str) -> Result<()> {
 pub(crate) struct Row {
     pub(crate) state: String,
     pub(crate) invoice_payment: Option<String>,
-    pub(crate) unrecorded: Option<String>,
+    unrecorded: Option<String>,
 }
 
 pub(crate) async fn row(handle: &Handle, transaction: &str) -> Result<Row> {

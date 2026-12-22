@@ -23,7 +23,7 @@
 "payment.stale" = "Someone else changed this while you were editing it."
 "payment.cannot_move" = "A payment cannot move that way."
 "payment.refund_state" = "The amount given back does not match the payment's state."
-"payment.refund_unrecorded" = "Reconcile this payment with the invoice before recording another refund."
+"payment.refund_unrecorded" = "The invoice payment is missing. Reconcile the payment with the invoice before recording a refund."
 "payment.refund_currency" = "This payment was taken in {taken} and its invoice is in {currency}. A refund is not converted, so it cannot be recorded here."
 "payment.unknown_provider" = "That is not a payment provider."
 "payment.demo_live" = "Demo can be turned on only while the workspace is on a trial."

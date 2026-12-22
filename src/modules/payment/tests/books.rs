@@ -56,6 +56,14 @@ pub async fn an_invoice(
     xlarge_module_tax::actions::seed(handle).await?;
     xlarge_module_currency::migrate(handle).await?;
     xlarge_module_currency::actions::seed(handle).await?;
+    if let Some(code @ ("JPY" | "KWD")) = currency {
+        handle
+            .conn()
+            .query("UPDATE currency SET in_use = true, version += 1 WHERE code = $code")
+            .bind(("code", code.to_owned()))
+            .await?
+            .check()?;
+    }
     xlarge_module_products::migrate(handle).await?;
     xlarge_module_sales::migrate(handle).await?;
     xlarge_module_sales::extend(handle).await?;

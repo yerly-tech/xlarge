@@ -104,6 +104,13 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
         .expect_err("no euro account is named");
     assert_eq!(unnamed.code, "payment.iban_currency");
 
+    let missing = engine::begin(&owner, "transfer", "invoice", "inv-1", 1500, "try").await?;
+    engine::confirm(&owner, &missing.id).await?;
+    let refused = engine::refund(&owner, &missing.id, 400)
+        .await
+        .expect_err("the invoice must exist before a refund");
+    assert_eq!(refused.code, "invoice.no_such_invoice");
+
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     let invoice = books::one_invoice(&db, "acme", &owner, &handle).await?;
     let opened = engine::begin(&owner, "transfer", "invoice", &invoice.id, 1500, "try").await?;

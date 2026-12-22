@@ -507,6 +507,7 @@ mod book_company {
         for (email, name, role) in [
             ("owner@example.com", "Owner", Role::Owner),
             ("seller@example.com", "Seller", Role::Manager),
+            ("operator@example.com", "Operator", Role::Operator),
         ] {
             identity::create_user(
                 &handle,
@@ -537,17 +538,32 @@ mod book_company {
         identity::add_company_member(&handle, "south", &seller.id).await?;
         let south = open(&db, &handle, "seller@example.com").await?;
         let south_invoice = issue(&south, &customer).await?;
-        crate::collections::record_payment(
+        let payment = crate::collections::record_payment(
             &south,
             NewPayment {
                 id: south_invoice.clone(),
                 paid_on: "2026-09-30".into(),
-                amount: d("10"),
+                amount: d("17"),
                 method: "transfer".into(),
                 reference: None,
             },
         )
         .await?;
+        let written = crate::published::payment_refunded(&south, &payment.id, d("17")).await?;
+        let (all, companies) = xlarge_platform::company::bound(south.handle());
+        south
+            .handle()
+            .guarded(written.statement)
+            .bind(written.bind, written.values)
+            .bind("xl_open", all)
+            .bind("xl_companies", companies)
+            .run()
+            .await?;
+        let operator = identity::get_user(&handle, "operator@example.com").await?;
+        identity::add_company_member(&handle, "the", &operator.id).await?;
+        let operator = open(&db, &handle, "operator@example.com").await?;
+        assert_eq!(crate::posting::refunds(south.handle()).await?.len(), 1);
+        assert!(crate::posting::refunds(operator.handle()).await?.is_empty());
         let back = crate::collections::start_return(
             &south,
             NewReturn {
