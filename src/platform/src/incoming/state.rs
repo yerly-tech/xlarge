@@ -255,7 +255,7 @@ pub(super) const CLAIM_FOR: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 /// record an earlier read already landed it on.
 #[derive(Debug, Clone)]
 pub(crate) struct Claimed {
-    pub(super) token: String,
+    token: String,
     pub(crate) record: String,
     pub(crate) target: String,
     pub(crate) landed: Option<String>,
@@ -402,7 +402,7 @@ pub(crate) async fn finish(handle: &Handle, message_id: &str) -> Result<()> {
 pub(super) async fn refuse(
     handle: &Handle,
     message_id: &str,
-    token: &str,
+    claimed: &Claimed,
     code: &str,
     listing: Option<&str>,
 ) -> Result<()> {
@@ -414,7 +414,7 @@ pub(super) async fn refuse(
          RETURN VALUE message_id;",
         )
         .bind("message_id", message_id)
-        .bind("claim", token)
+        .bind("claim", &claimed.token)
         .bind("code", code)
         .bind("listing", listing)
         .run()
@@ -428,13 +428,14 @@ pub(super) async fn refuse(
 
 /// Give back a claim whose work failed, so the next read takes the letter
 /// again at once, with the record id and the landing it already has.
-pub(crate) async fn release(handle: &Handle, message_id: &str) -> Result<()> {
+pub(crate) async fn release(handle: &Handle, message_id: &str, claimed: &Claimed) -> Result<()> {
     handle
         .guarded(
             "UPDATE mail_fetched SET claim = NONE, claimed_at = NONE
-                 WHERE message_id = $message_id AND done = false;",
+                 WHERE message_id = $message_id AND claim = $claim AND done = false;",
         )
-        .bind("message_id", message_id.to_string())
+        .bind("message_id", message_id)
+        .bind("claim", &claimed.token)
         .run()
         .await?;
     Ok(())

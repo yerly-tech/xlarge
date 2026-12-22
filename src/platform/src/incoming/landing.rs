@@ -69,7 +69,7 @@ pub(super) async fn land_one(
     // The claim is written before the lander runs. The unique index on
     // `message_id` lets one reader through; the other skips and does not open
     // a second lead. The letter waits until its record and its files are
-    // written: a lander or a file that fails gives the claim back, and a
+    // written: a shared failure gives the claim back, and a
     // reader stopped mid-way leaves a claim that grows old and is taken again.
     // A waiting letter whose address lands somewhere else now is not taken:
     // it waits for the owner.
@@ -88,33 +88,33 @@ pub(super) async fn land_one(
         Claim::Review => return Ok(One::Held),
     };
     letter.record = claimed.record.clone();
-    match land_claimed(ctx, alias, &letter, &message, &claimed).await {
-        Ok(()) => {
-            finish(ctx.handle(), &letter.message_id).await?;
-            Ok(One::Landed)
-        }
-        Err(err) if the_letters_own(&err) => {
-            super::state::refuse(
-                ctx.handle(),
-                &letter.message_id,
-                &claimed.token,
-                &err.code,
-                listing,
-            )
-            .await?;
+    let outcome = match land_claimed(ctx, alias, &letter, &message, &claimed).await {
+        Ok(()) => finish(ctx.handle(), &letter.message_id)
+            .await
+            .map(|()| One::Landed),
+        Err(err) if the_letters_own(&err) => super::state::refuse(
+            ctx.handle(),
+            &letter.message_id,
+            &claimed,
+            &err.code,
+            listing,
+        )
+        .await
+        .map(|()| {
             tracing::warn!(code = %err.code, "a letter waits for the owner");
-            Ok(One::Failed)
-        }
+            One::Failed
+        }),
+        Err(err) => Err(err),
+    };
+    // A failed finish or review write also gives the letter back.
+    match outcome {
+        Ok(one) => Ok(one),
         Err(err) => {
-            release(ctx.handle(), &letter.message_id).await?;
-            // One closed app does not stop the letters after this one.
-            if matches!(
-                err.code.as_str(),
-                "entitlement.not_enabled" | "entitlement.read_only"
-            ) {
-                return Ok(One::Waiting);
+            release(ctx.handle(), &letter.message_id, &claimed).await?;
+            match err.code.as_str() {
+                "entitlement.not_enabled" | "entitlement.read_only" => Ok(One::Waiting),
+                _ => Err(err),
             }
-            Err(err)
         }
     }
 }
@@ -682,7 +682,7 @@ mod claim {
         assert_eq!(opened, 1, "one message was landed more than once");
         assert_eq!(calls("race-1@example.com"), 1, "the lead was opened twice");
 
-        // A lander that fails gives the claim back. The next read opens the lead.
+        // A write conflict gives the claim back. The next read opens the lead.
         let retry = letter_named("retry-1@example.com");
         let refused = match land_one(&ctx, &retry, LARGEST, None).await {
             Err(err) => err,

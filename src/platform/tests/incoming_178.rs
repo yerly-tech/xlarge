@@ -1787,6 +1787,43 @@ async fn refused_letters_wait_for_the_owner_to_retry_or_leave() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_failed_review_write_returns_the_claim_and_ends_the_read() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "write@example.com", "Cannot be a ticket"),
+                from_ada("sales@acme.test", "after@example.com", "Good"),
+            ],
+        )
+        .await?;
+        let handle = ready.owner.handle();
+        handle
+            .conn()
+            .query(
+                "DEFINE EVENT refuse_review ON TABLE mail_fetched
+            WHEN $after.review = 'refused' THEN { THROW 'write failed' };",
+            )
+            .await?
+            .check()?;
+        assert!(fetched(&ready).await.is_err());
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(waiting_letters(&ready).await?[0].1, "");
+        handle
+            .conn()
+            .query("REMOVE EVENT refuse_review ON TABLE mail_fetched")
+            .await?
+            .check()?;
+        let again = fetched(&ready).await?;
+        assert_eq!(again["failed"], 1);
+        assert_eq!(again["landed"], 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn a_stale_write_ends_the_read_without_review() -> Result<()> {
     landing(async {
         let ready = ready().await?;

@@ -267,7 +267,7 @@ pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<La
             Ok(landed)
         }
         Err(err) => {
-            let _ = incoming::release(ctx.handle(), &letter.message_id).await;
+            let _ = incoming::release(ctx.handle(), &letter.message_id, &claimed).await;
             Err(err)
         }
     }
