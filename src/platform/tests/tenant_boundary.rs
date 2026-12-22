@@ -118,6 +118,19 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "modules/accounting/src/ledger/journal.rs",
+        "entry.sql",
+        "the journal entry's own `format!` in `prepare`, which splices only the \
+         series' `taking` statements (a key checked by `series::taking`); every \
+         value of the entry is bound",
+    ),
+    (
+        "modules/accounting/src/ledger/journal.rs",
+        "first.sql",
+        "the same `prepare` body as `entry.sql`, for the first of two entries \
+         written together; the second's values are bound under their own names",
+    ),
+    (
         "platform/src/audit.rs",
         "statement",
         "the chain's own `CREATE` (its `FIELDS` const), alone or inside one of          two fixed transactions that also close the open write, chosen by          `Closing`; every value is bound (ADR 0011)",
@@ -285,6 +298,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the day (spec 178)",
     ),
     (
+        "modules/calibration/src/actions/overview.rs",
+        "cursor",
+        "one of two literals in `for_each_active`: the comparison with the last \
+         id read, or an empty string on the first chunk. The id is bound as \
+         `$after`",
+    ),
+    (
         "modules/campaigns/src/sending/consent.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
@@ -369,25 +389,25 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          `SERIES` constant and the period `series::period_now`'s (spec 158)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/payments.rs",
         "PAYMENT_RECORDED",
         "a `const &str` of this file: a payment's CREATE and its invoice's \
          version, every value read from the bound `$invoice_payment` (spec 071)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/payments.rs",
         "PAYMENT_VOIDED",
         "a `const &str` of this file: a payment voided and its invoice's version, \
          every value read from the bound `$voided_payment` (spec 071)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/returns.rs",
         "body",
         "a return's CREATE, a string literal three lines above it in the same \
          function, put after the number is taken or bound (spec 026)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/returns.rs",
         "take",
         "`series::taking(...)` for an expense voucher's or a return form's number: \
          the key is one of two constants `series_of` picks by kind, and the period \

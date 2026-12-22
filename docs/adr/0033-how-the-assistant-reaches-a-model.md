@@ -21,6 +21,10 @@ it should not.
 - **The model is behind a trait of our own** (`agents::provider::Provider`).
   rig handles Chat Completions for OpenAI-compatible endpoints. The Anthropic
   shape trials the official `anthropic` 0.2.0 Messages client with only rustls.
+  We pin `anthropic-version` to `2023-06-01` to preserve the Messages
+  contract used before the SDK switch. We have not verified the SDK's
+  `2026-10-21` default through a gateway. Wire strips all `x-stainless-*`
+  headers so providers never receive the server's platform diagnostics.
   Tests use scripted providers or a stand-in network.
 - **Both clients use our transport.** The SDK's retries and redirects are
   disabled. Both clients send through

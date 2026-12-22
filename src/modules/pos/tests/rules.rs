@@ -43,6 +43,10 @@ async fn person(db: &Db, handle: &Handle, email: &str, role: Role) -> Result<Ctx
 }
 
 pub(crate) async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+pub(crate) async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
@@ -52,7 +56,7 @@ pub(crate) async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -1829,11 +1833,11 @@ async fn a_price_rule_is_what_the_till_charges() -> Result<()> {
     .await?;
     let line = &sale.row.lines[0];
     assert_eq!(
-        xlarge_module_sales::published::kurus_of(line.price).expect("price"),
+        xlarge_module_sales::published::kurus_of(line.price, 2).expect("price"),
         5_000
     );
     assert_eq!(
-        xlarge_module_sales::published::kurus_of(line.list_price).expect("list"),
+        xlarge_module_sales::published::kurus_of(line.list_price, 2).expect("list"),
         10_000
     );
 
@@ -1850,7 +1854,7 @@ async fn a_price_rule_is_what_the_till_charges() -> Result<()> {
     )
     .await?;
     assert_eq!(
-        xlarge_module_sales::published::kurus_of(walk.row.lines[0].price).expect("walk-in"),
+        xlarge_module_sales::published::kurus_of(walk.row.lines[0].price, 2).expect("walk-in"),
         8_000
     );
 
@@ -1882,7 +1886,7 @@ async fn a_price_rule_is_what_the_till_charges() -> Result<()> {
     )
     .await?;
     assert_eq!(
-        xlarge_module_sales::published::kurus_of(allowed.row.lines[0].price).expect("owner"),
+        xlarge_module_sales::published::kurus_of(allowed.row.lines[0].price, 2).expect("owner"),
         4_000
     );
     Ok(())

@@ -197,7 +197,6 @@ async fn a_ticket_type_is_the_organiser_s_and_obeys_its_own_numbers() -> Result<
     Ok(())
 }
 
-// invariant 1019
 #[tokio::test]
 async fn another_workspace_sees_none_of_these_tickets() -> Result<()> {
     let db = fresh().await?;

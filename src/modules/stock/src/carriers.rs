@@ -3,7 +3,7 @@
 //! A carrier names a service product. Charging one on a draft order adds one
 //! shipping line. With no price rule the line takes that product's list price.
 //! A rule — fixed, by weight band, by amount band, or free over an amount —
-//! is the line's price, in whole kuruş, and it is worked out again while the
+//! is the line's price, in hundredths, and it is worked out again while the
 //! order is still a draft (spec 178, A35). Booking a delivery goes through
 //! [`DomesticCarrier`]. This build has one client, [`FakeDomestic`], and it
 //! never opens a connection.
@@ -81,8 +81,8 @@ pub struct Charge {
 }
 
 /// One step of a carrier's delivery rule. `from_value` is grams for a weight
-/// band and whole kuruş for an amount band or a free-over threshold. The fee
-/// is whole kuruş.
+/// band and hundredths for an amount band or a free-over threshold. The fee
+/// is hundredths.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Band {
@@ -349,19 +349,26 @@ pub async fn charge(ctx: &Ctx, input: Charge) -> Result<ShippingLine> {
 
 const MOST_BANDS: usize = 20;
 
-/// The fee for one measure, in whole kuruş. `bands` are `(from, fee)` of one
+/// The fee for one measure, in hundredths. `bands` are `(from, fee)` of one
 /// kind, and a weight or amount rule includes a band that starts at nothing,
 /// so a small order still has a price.
-pub(crate) fn fee_kurus(kind: &str, bands: &[(i64, i64)], measure: i64) -> Result<i64> {
+pub(crate) fn fee_kurus(kind: &str, bands: &[(i64, i64)], measure: Decimal) -> Result<i64> {
     let Some(&(first_from, first_fee)) = bands.first() else {
         return Err(AppError::new("stock.delivery_rule").on_field("bands"));
     };
     match kind {
         "fixed" => Ok(first_fee),
-        "free" => Ok(if measure >= first_from { 0 } else { first_fee }),
+        "free" => Ok(if measure >= Decimal::new(first_from, 2) {
+            0
+        } else {
+            first_fee
+        }),
         "weight" | "amount" => bands
             .iter()
-            .filter(|(from, _)| *from <= measure)
+            .filter(|(from, _)| {
+                let scale = if kind == "weight" { 0 } else { 2 };
+                Decimal::new(*from, scale) <= measure
+            })
             .max_by_key(|(from, _)| *from)
             .map(|(_, fee)| *fee)
             .ok_or_else(|| AppError::new("stock.delivery_rule").on_field("bands")),
@@ -369,8 +376,8 @@ pub(crate) fn fee_kurus(kind: &str, bands: &[(i64, i64)], measure: i64) -> Resul
     }
 }
 
-/// Whole kuruş as the currency's major units. A kuruş is a hundredth of a lira.
-fn lira_of(kurus: i64) -> Decimal {
+/// Stored carrier fees are hundredths in every currency.
+fn from_hundredths(kurus: i64) -> Decimal {
     Decimal::new(kurus, 2)
 }
 
@@ -507,34 +514,41 @@ async fn rule_price(
         .iter()
         .map(|band| (band.from_value, band.fee_kurus))
         .collect();
+    let currency = xlarge_module_sales::published::order_currency(handle, order)
+        .await?
+        .unwrap_or_default();
+    let places = xlarge_module_sales::published::places_of(handle, &currency).await?;
     let lines = xlarge_module_sales::published::line_prices(handle, order).await?;
     let measure = match kind.as_str() {
-        "weight" => weight_grams(handle, &lines, skip).await?,
-        "fixed" => 0,
-        _ => goods_kurus(&lines, skip)?,
+        "weight" => Decimal::from(weight_grams(handle, &lines, skip).await?),
+        "fixed" => Decimal::ZERO,
+        _ => goods_amount(&lines, skip, places)?,
     };
-    Ok(Some(lira_of(fee_kurus(&kind, &pairs, measure)?)))
+    let fee = from_hundredths(fee_kurus(&kind, &pairs, measure)?);
+    Ok(Some(
+        xlarge_platform::money::Rounding::HalfUp.apply(fee, places),
+    ))
 }
 
-fn goods_kurus(
+fn goods_amount(
     lines: &[xlarge_module_sales::published::OrderLineMeasure],
     skip: &str,
-) -> Result<i64> {
-    let mut total = 0_i64;
+    places: u32,
+) -> Result<Decimal> {
+    let mut total = Decimal::ZERO;
     for line in lines {
         if line.id == skip {
             continue;
         }
-        // Two places: a kuruş is a hundredth of a lira (`cost::kurus_of`).
         let (net, _) = xlarge_module_sales::published::line_amounts(
             line.qty,
             line.unit_price,
             line.discount,
             line.vat_rate,
-            2,
+            places,
         )?;
         total = total
-            .checked_add(xlarge_module_sales::published::kurus_of(net)?)
+            .checked_add(net)
             .ok_or_else(|| AppError::new("formula.overflow"))?;
     }
     Ok(total)
@@ -717,18 +731,36 @@ mod tests {
     #[test]
     fn a_rule_picks_the_band_the_order_has_reached() {
         let weight = [(0, 1000), (5000, 3500)];
-        assert_eq!(fee_kurus("fixed", &[(0, 1500)], 0).expect("a fee"), 1500);
-        assert_eq!(fee_kurus("weight", &weight, 4000).expect("a fee"), 1000);
-        assert_eq!(fee_kurus("weight", &weight, 5000).expect("a fee"), 3500);
-        let amount = [(0, 2000), (5000, 500)];
-        assert_eq!(fee_kurus("amount", &amount, 4999).expect("a fee"), 2000);
-        assert_eq!(fee_kurus("amount", &amount, 5000).expect("a fee"), 500);
         assert_eq!(
-            fee_kurus("free", &[(3000, 4000)], 2999).expect("a fee"),
+            fee_kurus("fixed", &[(0, 1500)], Decimal::new(0, 0)).expect("a fee"),
+            1500
+        );
+        assert_eq!(
+            fee_kurus("weight", &weight, Decimal::new(4000, 0)).expect("a fee"),
+            1000
+        );
+        assert_eq!(
+            fee_kurus("weight", &weight, Decimal::new(5000, 0)).expect("a fee"),
+            3500
+        );
+        let amount = [(0, 2000), (5000, 500)];
+        assert_eq!(
+            fee_kurus("amount", &amount, Decimal::new(4999, 2)).expect("a fee"),
+            2000
+        );
+        assert_eq!(
+            fee_kurus("amount", &amount, Decimal::new(5000, 2)).expect("a fee"),
+            500
+        );
+        assert_eq!(
+            fee_kurus("free", &[(3000, 4000)], Decimal::new(2999, 2)).expect("a fee"),
             4000
         );
-        assert_eq!(fee_kurus("free", &[(3000, 4000)], 3000).expect("a fee"), 0);
-        assert_eq!(super::lira_of(1500).to_string(), "15.00");
-        assert_eq!(super::lira_of(0).to_string(), "0.00");
+        assert_eq!(
+            fee_kurus("free", &[(3000, 4000)], Decimal::new(3000, 2)).expect("a fee"),
+            0
+        );
+        assert_eq!(super::from_hundredths(1500).to_string(), "15.00");
+        assert_eq!(super::from_hundredths(0).to_string(), "0.00");
     }
 }

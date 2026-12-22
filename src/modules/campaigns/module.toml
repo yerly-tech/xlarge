@@ -58,16 +58,19 @@ of = "partner"
 # A list member's address and name are that person's too.
 [[personal]]
 table = "mailing_list_member"
+since_schema = 3
 fields = ["address", "name", "partner"]
 of = "partner"
 
 # A bounce names the address that bounced, and why the mail server said so.
 [[personal]]
 table = "campaign_bounce"
+since_schema = 3
 fields = ["address", "why"]
 
 [[personal]]
 table = "address_bounce"
+since_schema = 3
 fields = ["address", "why"]
 
 # Erasure removes the address and partner at once and records withdrawal. The
@@ -83,6 +86,7 @@ of = "partner"
 # An SMS campaign's number is that person's too.
 [[personal]]
 table = "sms_campaign_recipient"
+since_schema = 4
 fields = ["phone", "name"]
 
 # The digest, registry reference, status and dates remain as the minimum
@@ -90,6 +94,7 @@ fields = ["phone", "name"]
 # the same three-year withdrawal period as e-mail consent.
 [[personal]]
 table = "iys_evidence"
+since_schema = 7
 fields = ["phone"]
 
 # What another module may read of these rows through a link, as

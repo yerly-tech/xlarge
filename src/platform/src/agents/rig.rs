@@ -129,6 +129,12 @@ impl Wire {
             })
             .collect();
         self.with_our_headers(&mut headers);
+        // SDK diagnostics include the server's OS, architecture and Rust version.
+        headers.retain(|(name, _)| {
+            !name
+                .get(.."x-stainless-".len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-stainless-"))
+        });
         let method = parts.method.as_str();
         let url = &parts.uri.to_string();
         let body = body.to_vec();

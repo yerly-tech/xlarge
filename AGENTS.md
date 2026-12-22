@@ -43,7 +43,8 @@ Humans: read CONTRIBUTING.md. This file is the short version for coding agents.
   naming the test. Specs are the company's private design notes and stay out of the public export
   (`scripts/check-export-links.sh` says why): an exported file names a spec by number or says what it decided,
   never links to it.
-- Decisions: `docs/adr/`. Module rules: `docs/module-contract.md`. Changes: `CHANGELOG.md`, newest section first
+- Decisions: `docs/adr/`. Module rules: `docs/module-contract.md`. Changes: one file per change in `changes/`.
+  At release time, `just changelog-fold` updates the newest section of `CHANGELOG.md`
   (`[0.1.0] - unreleased` until `v0.1.0` is cut, `[Unreleased]` after it).
 - A change that alters what `docs/` describes updates `docs/` in the same commit.
 

@@ -63,6 +63,7 @@ kept_from = "updated_at"
 
 [[personal]]
 table = "partner_bank"
+since_schema = 5
 fields = ["iban", "holder", "bic"]
 of = "partner"
 

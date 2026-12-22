@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 52 |
+| Schema version | 53 |
 
 ## What it holds
 
@@ -308,7 +308,7 @@ copy of the vehicle's at planning time.
 A **carrier** (`stock_carrier`) names a service product. Charging it on a
 draft order adds one shipping line. With no price rule the line takes that
 product's list price. A rule (`stock_carrier_band`, spec 178, A35) is a
-fixed fee, weight bands in grams, amount bands in whole kuruş, or free over
+fixed fee, weight bands in grams, fees and amount bands in hundredths, or free over
 an amount: that fee is the line, written once, and it is worked out again
 when the order's lines change before confirmation. A list price in another
 currency is refused rather than converted. The delivery note records the

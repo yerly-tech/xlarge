@@ -109,7 +109,7 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// before the version 2 guard is built.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    if schema::current_version(handle, &manifest.key)
+    if schema::migration_version(handle, &manifest.key, manifest.schema_version)
         .await?
         .is_some_and(|version| version < 2)
     {

@@ -36,6 +36,8 @@ pub struct Personal {
     /// The module that declared it.
     pub module: String,
     pub table: String,
+    /// Earliest applied schema that must contain this table.
+    pub since_schema: u32,
     /// Each personal field, and what it becomes.
     pub fields: Vec<(String, Becomes)>,
     /// Whether the row carries an optimistic `version`, which an erasure moves
@@ -56,6 +58,7 @@ pub struct Personal {
 #[derive(Debug, Clone)]
 pub struct Keeps {
     pub module: String,
+    pub since_schema: u32,
     pub table: String,
     pub link: Link,
     pub day: Day,
@@ -73,6 +76,16 @@ pub struct Catalog {
 pub struct Source<'a> {
     pub manifest: &'a ModuleManifest,
     pub schema: Vec<&'a str>,
+}
+
+fn first_version(declared: Option<u32>, at: &str, current: u32, wrong: &mut Vec<String>) -> u32 {
+    let version = declared.unwrap_or(1);
+    if !(1..=current).contains(&version) {
+        wrong.push(format!(
+            "{at} has since_schema {version} outside 1..={current}"
+        ));
+    }
+    version
 }
 
 impl Catalog {
@@ -141,6 +154,12 @@ impl Catalog {
             let module = &source.manifest.key;
             for decl in &source.manifest.personal {
                 let at = format!("{module}: [[personal]] {}", decl.table);
+                let since_schema = first_version(
+                    decl.since_schema,
+                    &at,
+                    source.manifest.schema_version,
+                    &mut wrong,
+                );
                 if !seen.insert(decl.table.clone()) {
                     wrong.push(format!(
                         "{at} is declared twice; one table, one declaration"
@@ -207,6 +226,7 @@ impl Catalog {
                 catalog.personal.push(Personal {
                     module: module.clone(),
                     table: decl.table.clone(),
+                    since_schema,
                     fields,
                     versioned: type_of(&decl.table, "version").is_some(),
                     of,
@@ -226,6 +246,12 @@ impl Catalog {
             }
             for decl in &source.manifest.keeps {
                 let at = format!("{module}: [[keeps]] {}", decl.table);
+                let since_schema = first_version(
+                    decl.since_schema,
+                    &at,
+                    source.manifest.schema_version,
+                    &mut wrong,
+                );
                 if owner.get(&decl.table) != Some(module) {
                     wrong.push(format!(
                         "{at} names a table {module} does not define; a module declares only \
@@ -242,6 +268,7 @@ impl Catalog {
                 let day = type_of(&decl.table, &decl.day).and_then(|ty| day(&decl.day, ty));
                 match (link, day) {
                     (Some(link), Some(day)) => catalog.keeps.push(Keeps {
+                        since_schema,
                         module: module.clone(),
                         table: decl.table.clone(),
                         link,

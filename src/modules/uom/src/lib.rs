@@ -72,7 +72,7 @@ const SYMBOLS_FROM: u32 = 3;
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    let before = schema::current_version(handle, &manifest.key).await?;
+    let before = schema::migration_version(handle, &manifest.key, manifest.schema_version).await?;
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await?;
     // `apply` stores the version before the symbol pass. A pass that dies is
     // still `owed` on its own row, and the next boot finishes it even though

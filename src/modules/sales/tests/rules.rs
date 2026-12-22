@@ -27,6 +27,10 @@ pub(super) struct World {
 }
 
 async fn ready_on(at: &str) -> Result<World> {
+    ready_in(at, "TRY").await
+}
+
+pub(super) async fn ready_in(at: &str, currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed(at).expect("an instant"));
@@ -36,7 +40,7 @@ async fn ready_on(at: &str) -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )

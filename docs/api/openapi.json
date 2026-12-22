@@ -7389,7 +7389,7 @@
     {
       "name": "invoice.product_margins",
       "module": "invoice",
-      "summary": "Sold, cost, margin and what was bought, by product over a period, in whole kuruş",
+      "summary": "Sold, cost, margin and what was bought, by product over a period, in whole minor units",
       "permission": "invoice.read",
       "kind": "read",
       "confirm": false

@@ -211,10 +211,12 @@ pub async fn erase_for(ctx: &Ctx, kind: &str, record: &str) -> Result<usize> {
     if !matches!(kind, "partner" | "employees" | "inspection_report") {
         return Ok(0);
     }
-    let mut response = ctx
-        .handle()
-        .conn()
-        .query(format!(
+    let mut response = xlarge_platform::erasure::read_table(
+        ctx.handle(),
+        "inspection_report",
+        "inspection",
+        1,
+        format!(
             "SELECT {REPORT_FIELDS} FROM inspection_report
              WHERE (retention_state ?? 'legacy') != 'expired'
                AND (($kind = 'partner'
@@ -223,11 +225,10 @@ pub async fn erase_for(ctx: &Ctx, kind: &str, record: &str) -> Result<usize> {
                         AND inspection.inspector = type::record('employees', $record))
                     OR ($kind = 'inspection_report'
                         AND id = type::record('inspection_report', $record)))"
-        ))
-        .bind(("kind", kind.to_string()))
-        .bind(("record", record.to_string()))
-        .await
-        .map_err(AppError::from)?;
+        ),
+        vec![("kind", kind.into()), ("record", record.into())],
+    )
+    .await?;
     let rows: Vec<ReportRow> = response.take(0).map_err(AppError::from)?;
     let mut changed = 0;
     for row in rows {

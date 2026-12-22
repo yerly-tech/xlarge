@@ -7,9 +7,6 @@ use crate::model::Programme;
 use super::PROGRAMME_FIELDS;
 use super::gate::with_lock_status;
 
-/// What the lock says today of every instrument under control, counted by
-/// its word (spec 038): the first screen's donut, in the order the list's
-/// tones run from good to bad. A word nobody has is left out.
 /// How far ahead the management overview looks for calibrations falling due
 /// (spec 038): a month, the time it takes to book an outside laboratory.
 pub const DUE_SOON_DAYS: i64 = 30;
@@ -28,30 +25,20 @@ pub async fn overview(
 
     let on_day = today.to_string();
     let horizon = (today + chrono::Duration::days(DUE_SOON_DAYS)).to_string();
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT {PROGRAMME_FIELDS} FROM calibration WHERE state = 'active' ORDER BY id LIMIT 10000"
-        ))
-        .await
-        .map_err(AppError::from)?;
-    let mut rows: Vec<Programme> = response.take(0).map_err(AppError::from)?;
-    with_lock_status(handle, &mut rows, &on_day).await?;
     let (mut overdue, mut due_soon) = (0u64, 0u64);
-    for row in &rows {
-        match row.status.as_str() {
-            "overdue" => overdue += 1,
-            "in_date"
-                if row
-                    .due_on
-                    .as_deref()
-                    .is_some_and(|due| due <= horizon.as_str()) =>
-            {
-                due_soon += 1;
-            }
-            _ => {}
+    for_each_active(handle, &on_day, |row| match row.status.as_str() {
+        "overdue" => overdue += 1,
+        "in_date"
+            if row
+                .due_on
+                .as_deref()
+                .is_some_and(|due| due <= horizon.as_str()) =>
+        {
+            due_soon += 1;
         }
-    }
+        _ => {}
+    })
+    .await?;
     let mut response = handle
         .conn()
         .query(
@@ -84,16 +71,10 @@ pub async fn overview(
     }))
 }
 
+/// What the lock says today of every instrument under control, counted by
+/// its word (spec 038): the first screen's donut, in the order the list's
+/// tones run from good to bad. A word nobody has is left out.
 pub async fn figures(handle: &Handle, on_day: &str) -> Result<serde_json::Value> {
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT {PROGRAMME_FIELDS} FROM calibration WHERE state = 'active' ORDER BY id LIMIT 10000"
-        ))
-        .await
-        .map_err(AppError::from)?;
-    let mut rows: Vec<Programme> = response.take(0).map_err(AppError::from)?;
-    with_lock_status(handle, &mut rows, on_day).await?;
     let order = [
         "in_date",
         "not_yet_valid",
@@ -106,9 +87,10 @@ pub async fn figures(handle: &Handle, on_day: &str) -> Result<serde_json::Value>
         "retired",
     ];
     let mut counted = std::collections::BTreeMap::<String, u64>::new();
-    for row in &rows {
-        *counted.entry(row.status.clone()).or_default() += 1;
-    }
+    for_each_active(handle, on_day, |row| {
+        *counted.entry(row.status).or_default() += 1;
+    })
+    .await?;
     let mut points: Vec<serde_json::Value> = order
         .iter()
         .filter_map(|word| {
@@ -124,4 +106,42 @@ pub async fn figures(handle: &Handle, on_day: &str) -> Result<serde_json::Value>
             .map(|(word, count)| serde_json::json!({ "label": word, "value": count })),
     );
     Ok(serde_json::json!({ "byStatus": points }))
+}
+
+async fn for_each_active(
+    handle: &Handle,
+    on_day: &str,
+    mut visit: impl FnMut(Programme),
+) -> Result<()> {
+    const CHUNK: usize = 4_000;
+    let mut after = None;
+    loop {
+        let cursor = if after.is_some() {
+            "AND id > type::record('calibration', $after)"
+        } else {
+            ""
+        };
+        let mut response = handle
+            .conn()
+            .query(format!(
+                "SELECT {PROGRAMME_FIELDS} FROM calibration
+                 WHERE state = 'active' {cursor} ORDER BY id LIMIT {CHUNK}"
+            ))
+            .bind(("after", after))
+            .await
+            .map_err(AppError::from)?;
+        let mut rows: Vec<Programme> = response.take(0).map_err(AppError::from)?;
+        let Some(last) = rows.last() else {
+            return Ok(());
+        };
+        after = Some(last.id.clone());
+        let finished = rows.len() < CHUNK;
+        with_lock_status(handle, &mut rows, on_day).await?;
+        for row in rows {
+            visit(row);
+        }
+        if finished {
+            return Ok(());
+        }
+    }
 }

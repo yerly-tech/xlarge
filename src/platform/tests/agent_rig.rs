@@ -577,3 +577,37 @@ async fn openai_on_the_pinned_client_does_not_negotiate_compression() {
     assert!(headers.contains("\r\nauthorization: bearer local\r\n"));
     assert!(!headers.contains("\r\naccept-encoding:"));
 }
+
+#[path = "../../http_settings.rs"]
+mod http_settings;
+
+#[tokio::test]
+async fn anthropic_http_settings_and_a_malformed_success() {
+    use agents::rig::{RigProvider, Wire};
+
+    let headers = http_settings::check(async |base| {
+        let provider = RigProvider::new(
+            Shape::Anthropic,
+            Wire::inside(Egress::real(), &base),
+            &base,
+            None,
+            "claude",
+        );
+        let err = agents::look_at(&provider, "Read receipts", "Read", "image/png", b"abc")
+            .await
+            .unwrap_err();
+        if base.starts_with("http://") {
+            assert_eq!(err.code, "agents.provider_failed");
+            assert_eq!(err.params["kind"], "response");
+        }
+    })
+    .await;
+    if let Some(headers) = headers {
+        assert!(headers.starts_with("post /v1/messages http/1.1\r\n"));
+        assert!(!headers.contains("\r\nx-stainless-"), "{headers}");
+        assert!(
+            headers.contains("\r\nanthropic-version: 2023-06-01\r\n"),
+            "{headers}"
+        );
+    }
+}

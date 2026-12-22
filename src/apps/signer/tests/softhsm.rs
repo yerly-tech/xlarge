@@ -245,6 +245,8 @@ fn client() -> reqwest::Client {
     // No idle connection left behind, so stopping the signer does not wait
     // on a keep-alive the test has already finished with.
     reqwest::Client::builder()
+        .no_proxy()
+        .no_gzip()
         .pool_max_idle_per_host(0)
         .build()
         .expect("a client")
@@ -495,4 +497,15 @@ async fn the_local_signer_against_softhsm() {
             .any(|window| window == made.pkcs8),
         "the private key is not in the file"
     );
+}
+
+#[path = "../../../http_settings.rs"]
+mod http_settings;
+
+#[tokio::test]
+async fn http_settings_are_explicit() {
+    http_settings::check(async |url| {
+        let _ = client().get(url).send().await;
+    })
+    .await;
 }

@@ -24,6 +24,9 @@ impl xlarge_door::Product for Books {
     fn mount(&self) -> Option<&xlarge_door::mount::Mount> {
         Some(&self.mount)
     }
+    fn bring_up<'a>(&'a self, handle: &'a Handle) -> xlarge_door::BoxFuture<'a, Result<usize>> {
+        Box::pin(self.mount.migrate_all(handle))
+    }
     fn surfaces(&self) -> Vec<(&'static str, &'static str)> {
         self.mount.surfaces()
     }

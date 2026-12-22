@@ -44,6 +44,8 @@ impl RigProvider {
         // Wire owns the deadline and the destination. Never retry a model call.
         let builder = Client::builder()
             .base_url(&self.base_url)
+            // Keep the Messages contract used by existing gateways (ADR 0033).
+            .default_header("anthropic-version", "2023-06-01")
             .http_client(self.wire.clone())
             .max_retries(0)
             .max_redirects(0)

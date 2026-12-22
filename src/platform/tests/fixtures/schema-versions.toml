@@ -269,8 +269,8 @@ extends_sha256 = "31822969b04df050f983ef303a28c04b37492346f64bc1a2d16897cb0f2db9
 
 [[module]]
 key = "products"
-schema_version = 10
-schema_sha256 = "b8c53acdbe4699f0ad40e53a269788844ac384eeb0f699ee106928906ef84510"
+schema_version = 11
+schema_sha256 = "52f363be718723e253bba0d3edd7fa606f001bf5516cc7c1fb68106fceedf15d"
 extends_sha256 = "a9947541784363c25fe41da03f229773d51612ff5882af67913f2e2f8a233593"
 
 [[module]]
@@ -323,8 +323,8 @@ extends_sha256 = "c0481db9b1949242b1a6a40bdaed0c9fb14abb4e8f9db7a7603534657731c6
 
 [[module]]
 key = "sales"
-schema_version = 20
-schema_sha256 = "76efc81f9911b3303542eb981beae9d8c7425608fc861f0d6ab95657bd1cde1a"
+schema_version = 21
+schema_sha256 = "98099d436bc77cc52228ab8df07d406a927deb19d7e35a7165b2b4f2c4612f85"
 extends_sha256 = "385c20264557c942951b5fea9b4e95d20918582864af5a9d6d379c4fa1eec287"
 
 [[module]]
@@ -341,8 +341,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 52
-schema_sha256 = "deb96b21811346664d74218d89b379cebb5900f3232f6740a319f58c32958c5f"
+schema_version = 53
+schema_sha256 = "9f5d267a2a98d978c72bc327f165e749257ce6d5b8b06f415b4749aa5ebb2cc7"
 extends_sha256 = "6cc0d9248b0043f118f767c78c6d7d2cbda81e21f6a5b0bc573470342d789465"
 
 [[module]]

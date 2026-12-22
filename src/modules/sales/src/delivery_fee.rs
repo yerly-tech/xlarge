@@ -15,7 +15,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
 /// The shipping line and the unit price the rule now comes to, in the order's
-/// currency. The rule itself is whole kuruş.
+/// currency. The rule itself stores hundredths.
 #[derive(Debug, Clone)]
 pub struct DeliveryPrice {
     pub line: String,

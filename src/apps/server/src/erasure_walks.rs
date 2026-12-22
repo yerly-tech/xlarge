@@ -95,3 +95,11 @@ async fn everything(fixture: &Fixture, table: &str) -> String {
     let rows: Vec<serde_json::Value> = response.take(0).expect("rows");
     serde_json::to_string(&rows).expect("text")
 }
+
+async fn server(fixture: &Fixture) -> xlarge_platform::db::Handle {
+    fixture
+        .db
+        .tenant_as_server(&fixture.tenant)
+        .await
+        .expect("server")
+}

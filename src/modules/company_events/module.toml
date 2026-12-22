@@ -97,12 +97,14 @@ quantities = [
 # record of the sale is (spec 188).
 [[personal]]
 table = "event_registration"
+since_schema = 3
 fields = ["name", "email", "company"]
 kept_from = "registered_at"
 
 # An attendee's name on an answer goes when that registration is erased.
 [[personal]]
 table = "event_question_answer"
+since_schema = 13
 fields = ["attendee"]
 of = "registration"
 kept_from = "answered_at"
@@ -110,12 +112,14 @@ kept_from = "answered_at"
 # The exhibitor who booked a booth (spec 190).
 [[personal]]
 table = "event_booth_booking"
+since_schema = 16
 fields = ["name", "email"]
 kept_from = "booked_at"
 
 # Who was counted at a session's quiz, after the session (spec 190).
 [[personal]]
 table = "event_session_attendance"
+since_schema = 19
 fields = ["name", "email"]
 kept_from = "counted_at"
 
