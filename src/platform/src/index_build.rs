@@ -275,9 +275,10 @@ pub(crate) async fn build_behind(
                     .query("RETURN schema::table::exists($table)")
                     .bind(("table", index.table.clone()))
                     .await
-                    .and_then(|mut result| result.take::<Option<bool>>(0))
+                    .and_then(|mut result| result.take(0))
                 {
-                    Ok(exists) => exists == Some(false),
+                    Ok(Some(false)) => true,
+                    Ok(_) => false,
                     Err(error) => error.is_not_found(),
                 };
                 mark(handle, &index, !gone);

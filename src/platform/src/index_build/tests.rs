@@ -69,7 +69,7 @@ async fn two_applies_queued_behind_the_same_turn_build_once() -> Result<()> {
     // before the first one is allowed to build it.
     let release = async {
         let count = "RETURN count(SELECT * FROM sent)";
-        while handle.conn().query(count).await?.take::<Option<i64>>(0)? != Some(2) {
+        while !matches!(handle.conn().query(count).await?.take(0)?, Some(2_i64)) {
             tokio::task::yield_now().await;
         }
         drop(turn);
@@ -335,7 +335,7 @@ async fn a_queued_older_file_cannot_replace_a_recorded_index() -> Result<()> {
     // next turn until version 3 is recorded. The older by_n runs last.
     let pause = async {
         let sent = "RETURN schema::table::exists('sent')";
-        while handle.conn().query(sent).await?.take::<Option<bool>>(0)? != Some(true) {
+        while !matches!(handle.conn().query(sent).await?.take(0)?, Some(true)) {
             tokio::task::yield_now().await;
         }
         drop(turn);
