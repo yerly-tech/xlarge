@@ -78,7 +78,13 @@ impl Handle {
                 params: serde_json::json!({ "user": user }),
             })
             .await
-            .map_err(AppError::from)?;
+            .map_err(|err| {
+                if sign_in::storage_unavailable(&err) {
+                    AppError::busy("db.unreachable")
+                } else {
+                    AppError::from(err)
+                }
+            })?;
         session
             .conn()
             .use_ns(&self.namespace)

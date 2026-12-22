@@ -298,6 +298,11 @@ Existing database settings are left alone. Takeouts omit the database
 definition because the destination controls those settings. Storage
 conversion remains disabled.
 
+If the store is unavailable during database sign-in, the server reports
+`db.unreachable` (HTTP 503). This applies to server, workspace, alert reader
+and company sessions. Only a refused workspace or alert reader sign-in
+triggers the pool to define the users again and retry once.
+
 The 4.1.4 release includes the fixes introduced in 4.0.0. We retain the
 application safeguards below. The reachability assessment describes the
 previous 3.3.5 deployment as of 2026-12-04.

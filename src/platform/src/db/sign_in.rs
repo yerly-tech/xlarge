@@ -122,6 +122,10 @@ pub(super) async fn sign_in(
         ),
     };
     signed.map_err(|err| {
+        let failure = credential_error(&err);
+        if failure.code != "db.refused_sign_in" {
+            return failure;
+        }
         match signing_in {
             SigningIn::Server(_) => {
                 tracing::error!(
@@ -151,6 +155,55 @@ pub(super) async fn sign_in(
                 );
             }
         }
-        AppError::internal("db.refused_sign_in")
+        failure
     })
+}
+
+/// SurrealDB 4.1.3 sends retryable storage failures as Connection and
+/// non-retryable ones as Internal. A missing access method is also Internal,
+/// so the kind alone cannot distinguish an outage from a missing reader.
+pub(super) fn storage_unavailable(err: &surrealdb::Error) -> bool {
+    std::iter::successors(Some(err), |cause| cause.cause()).any(|cause| {
+        cause.is_connection() || cause.message() == "The storage engine is temporarily unavailable"
+    })
+}
+
+/// Only db.refused_sign_in sends the pool down the user repair path.
+pub(super) fn credential_error(err: &surrealdb::Error) -> AppError {
+    if storage_unavailable(err) {
+        tracing::error!(
+            kind = err.kind_str(),
+            code = "db.unreachable",
+            "database unavailable during sign-in"
+        );
+        AppError::busy("db.unreachable")
+    } else {
+        AppError::internal("db.refused_sign_in")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use surrealdb::Error;
+
+    #[test]
+    fn a_storage_failure_does_not_trigger_user_repair() {
+        let message = "The storage engine is temporarily unavailable";
+        for err in [
+            Error::connection(message.into(), None),
+            Error::internal(message.into()),
+            Error::internal("sign-in".into()).with_cause(Error::internal(message.into())),
+        ] {
+            let failure = credential_error(&err);
+            assert_eq!(failure.code, "db.unreachable");
+            assert_eq!(failure.status, 503);
+        }
+        for err in [
+            Error::not_allowed("There was a problem with authentication".into(), None),
+            Error::internal("The access method does not exist".into()),
+        ] {
+            assert_eq!(credential_error(&err).code, "db.refused_sign_in");
+        }
+    }
 }
