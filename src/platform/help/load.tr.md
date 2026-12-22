@@ -19,4 +19,5 @@ Müşteri, ürün gibi kayıtları tek tek girmek yerine bir CSV dosyasından, b
 - **Bu yükleme** ekranı yüklenen, bekleyen ve reddedilen satırları ve her reddin nedenini gösterir.
 - Reddedilen satırları düzeltip yeniden yükleyebilirsiniz; yüklenenler ikinci kez yazılmaz.
 - Aynı banka ekstresi her şirkete bir kez yüklenebilir. Birden çok şirkete üyeyseniz yüklemeniz hepsi için sayılır. Müşteri gibi ortak kayıtları içeren bir dosya çalışma alanına bir kez yüklenir.
-- **Yüklenemeyen satırları dosya olarak geri ver** seçeneğini işaretleyip dilini seçin: yükleme bitince **Yüklenemeyen satırları indir**, onları her birinin nedeniyle geri verir; düzeltip yeniden yükleyebilirsiniz.
+- Bir yüklemeyi yalnızca kayıtların yüklendiği tüm şirketlere üye olanlar görebilir ve sürdürebilir. Ortak kayıtları yükleme yetkisi olan herkes bu yüklemeleri görebilir. Yüklemeyi sürdürmek için kaynak dosyaya da erişebilmeniz gerekir. Erişiminiz yoksa dosyanın artık bulunmadığını belirten bir ileti görürsünüz.
+- **Yüklenemeyen satırları dosya olarak geri ver** seçeneğini işaretleyip dilini seçin: yükleme bitince **Yüklenemeyen satırları indir**, onları her birinin nedeniyle geri verir; düzeltip yeniden yükleyebilirsiniz. Ortak kayıtlarda da reddedilen satırları yalnızca kaynak dosyanın ait olduğu şirketin üyeleri indirebilir.
