@@ -3,7 +3,9 @@
 //! An alias per record kind creates a record: a lead, a ticket, or an
 //! applicant. A reply is matched only by a signed token in the address or
 //! in a header, never by who sent it. Attachments are kept as files and,
-//! when the host has said so, as documents. A letter past [`LARGEST`] is
+//! when the host has said so, as documents. A file refused for what it is
+//! (`files::REFUSED_FOR_WHAT_IT_IS`) is left out, and a note named after it
+//! says so on the record; the letter still lands. A letter past [`LARGEST`] is
 //! refused before it is read. A sender past [`PER_HOUR`] in one hour is
 //! refused. The platform does not know the modules that own the records:
 //! the host wires those landers, and the document keeper, once (ADR 0050).
@@ -265,7 +267,7 @@ pub async fn receive(ctx: &Ctx, inbound: &dyn Inbound, body: &[u8]) -> Result<La
             Ok(landed)
         }
         Err(err) => {
-            let _ = incoming::release(ctx.handle(), &letter.message_id).await;
+            let _ = incoming::release(ctx.handle(), &letter.message_id, &claimed).await;
             Err(err)
         }
     }
@@ -707,8 +709,10 @@ async fn keep_all(ctx: &Ctx, about: &str, files: &[Attached]) -> Result<()> {
     files::names_a_record(about)?;
     let mut attached = Vec::new();
     for file in files {
-        // A file an earlier delivery of this letter kept is not kept twice.
-        let (kept, _) = files::attach_once(
+        // A file an earlier delivery of this letter kept is not kept twice. A
+        // file refused for what it is leaves a note in its place and does not
+        // stop the letter.
+        let kept = files::attach_once_or_note(
             ctx.handle(),
             ctx.files(),
             ctx.tenant(),
@@ -722,8 +726,12 @@ async fn keep_all(ctx: &Ctx, about: &str, files: &[Attached]) -> Result<()> {
             },
         )
         .await?;
+        // The note says what was left out of the record; it is no document.
+        if kept.left_out.is_some() {
+            continue;
+        }
         attached.push(KeptFile {
-            attachment: kept.id,
+            attachment: kept.attachment.id,
             name: file.name.clone(),
             about: about.to_string(),
         });

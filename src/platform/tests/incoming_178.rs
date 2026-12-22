@@ -129,6 +129,22 @@ fn landers() {
         // writes it, so a test counts the tickets the workspace holds.
         incoming::land_tickets_with(Arc::new(|ctx: Ctx, arrived: Arrived| {
             Box::pin(async move {
+                // A letter the helpdesk refuses for what it says.
+                if arrived.subject == "Cannot be a ticket" {
+                    return Err(AppError::new("mail.incoming_no_lander"));
+                }
+                if arrived.subject == "Other company" {
+                    return Err(AppError::forbidden("identity.not_in_company"));
+                }
+                if arrived.subject == "Taken" {
+                    return Err(AppError::conflict("partners.code_taken"));
+                }
+                if arrived.subject == "Unknown" {
+                    return Err(AppError::new("unknown"));
+                }
+                if arrived.subject == "Stale" {
+                    return Err(AppError::conflict("partners.stale"));
+                }
                 this_test()
                     .lock()
                     .expect("tickets")
@@ -173,6 +189,11 @@ impl Ready {
 }
 
 async fn ready() -> Result<Ready> {
+    ready_with(Store::in_memory()).await
+}
+
+/// The same workspace, its files kept in the store given.
+async fn ready_with(files: Store) -> Result<Ready> {
     no_network();
     second_step::serve(second_step::Served {
         key: || Some(&*KEY),
@@ -197,7 +218,6 @@ async fn ready() -> Result<Ready> {
     }
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
-    let files = Store::in_memory();
     let mut sessions = Vec::new();
     for (email, role) in [
         ("owner@acme.com", Role::Owner),
@@ -264,6 +284,8 @@ struct Heard {
     auth: Arc<Mutex<Vec<String>>>,
     commands: Arc<Mutex<Vec<String>>>,
     connections: Arc<AtomicUsize>,
+    uid_validity: Arc<AtomicUsize>,
+    expunged: Arc<AtomicUsize>,
 }
 
 impl Heard {
@@ -302,7 +324,12 @@ async fn a_mailbox_holding(held: Vec<Held>, heard: Heard) -> u16 {
             let held = held.clone();
             let heard = heard.clone();
             tokio::spawn(async move {
-                speak(socket, &held, &heard).await;
+                speak(
+                    socket,
+                    &held[heard.expunged.load(Ordering::SeqCst)..],
+                    &heard,
+                )
+                .await;
             });
         }
     });
@@ -376,8 +403,9 @@ async fn speak(mut socket: tokio::net::TcpStream, held: &[Held], heard: &Heard) 
                     .await;
             } else if upper.contains(" SELECT ") {
                 let count = held.len();
+                let validity = heard.uid_validity.load(Ordering::SeqCst).max(1);
                 let body = format!(
-                    "* FLAGS (\\Seen)\r\n* {count} EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 1] UIDs valid\r\n* OK [UIDNEXT {}] Predicted next UID\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
+                    "* FLAGS (\\Seen)\r\n* {count} EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY {validity}] UIDs valid\r\n* OK [UIDNEXT {}] Predicted next UID\r\n{tag} OK [READ-WRITE] SELECT completed\r\n",
                     count + 1
                 );
                 let _ = socket.write_all(body.as_bytes()).await;
@@ -386,13 +414,18 @@ async fn speak(mut socket: tokio::net::TcpStream, held: &[Held], heard: &Heard) 
                 for id in numbers(set, held.len()) {
                     let one = &held[id - 1];
                     let len = one.text.len();
+                    let uid = if heard.uid_validity.load(Ordering::SeqCst) > 0 {
+                        format!("UID {id} ")
+                    } else {
+                        String::new()
+                    };
                     let response = if upper.contains("RFC822.SIZE") {
                         let header = match message_id_in(&one.text) {
                             Some(found) => format!("Message-ID: {found}\r\n\r\n"),
                             None => "\r\n".to_string(),
                         };
                         format!(
-                            "* {id} FETCH (RFC822.SIZE {} INTERNALDATE \"14-Nov-2026 08:00:00 +0000\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{header})\r\n",
+                            "* {id} FETCH ({uid}RFC822.SIZE {} INTERNALDATE \"14-Nov-2026 08:00:00 +0000\" BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{header})\r\n",
                             one.claimed.unwrap_or(len),
                             header.len()
                         )
@@ -1545,4 +1578,432 @@ async fn a_mailbox_read_stops_at_its_total() -> Result<()> {
     assert_eq!(nightly.largest, 8_000_000);
     assert!(nightly.messages > 0 && nightly.bytes >= nightly.largest);
     Ok(())
+}
+
+/// A JPEG cut off half way: its second segment says it is longer than what
+/// is left of the file.
+const CUT_JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBg==";
+/// A small PDF that is kept as it is.
+const GOOD_PDF: &str = "JVBERi0xLjQKJSBhIHNtYWxsIGdvb2QgZmlsZQolJUVPRgo=";
+
+/// A letter with two files: a picture cut off half way, then a good PDF.
+fn with_a_cut_picture(from: &str, to: &str, id: &str, subject: &str) -> String {
+    format!(
+        "From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=bound\r\n\r\n--bound\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe photo and the offer.\r\n--bound\r\nContent-Type: image/jpeg; name=\"photo.jpg\"\r\nContent-Disposition: attachment; filename=\"photo.jpg\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{CUT_JPEG}\r\n--bound\r\nContent-Type: application/pdf; name=\"offer.pdf\"\r\nContent-Disposition: attachment; filename=\"offer.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{GOOD_PDF}\r\n--bound--\r\n"
+    )
+}
+
+/// The names of the files on one record, sorted.
+async fn names_on(ready: &Ready, about: &str) -> Result<Vec<String>> {
+    let mut names: Vec<String> = xlarge_platform::files::about(ready.owner.handle(), about)
+        .await?
+        .into_iter()
+        .map(|file| file.name)
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// The words of the file of this name on one record.
+async fn words_of(ready: &Ready, about: &str, name: &str) -> Result<String> {
+    let found = xlarge_platform::files::about(ready.owner.handle(), about)
+        .await?
+        .into_iter()
+        .find(|file| file.name == name)
+        .ok_or_else(|| AppError::not_found("files.not_found"))?;
+    let (_, bytes) =
+        xlarge_platform::files::read(ready.owner.handle(), ready.owner.files(), &found.id).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// What `mail.fetch` answered, by field.
+async fn fetched(ready: &Ready) -> Result<serde_json::Value> {
+    ready
+        .call(&ready.owner, "mail.fetch", serde_json::json!({}))
+        .await
+}
+
+/// A letter whose picture cannot be kept lands with its other files, and a
+/// note named after the picture says, in the workspace's language, what was
+/// left out. The letter after it lands in the same read, and a second read
+/// adds nothing.
+#[tokio::test]
+async fn a_picture_that_cannot_be_kept_leaves_a_note_and_the_letters_after_it_land() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        xlarge_platform::language::set_workspace(&ready.owner, Some("de")).await?;
+        let port = a_mailbox(vec![
+            with_a_cut_picture(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "cut-1@example.com",
+                "A photo and an offer",
+            ),
+            letter(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "cut-2@example.com",
+                "After the photo",
+                "Please call.",
+            ),
+        ])
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "sales", "target": "lead" }),
+            )
+            .await?;
+
+        let first = fetched(&ready).await?;
+        assert_eq!(first["landed"], 2, "{first}");
+        assert_eq!(first["failed"], 0, "{first}");
+        assert_eq!(handed().0, ["A photo and an offer", "After the photo"]);
+        assert_eq!(
+            names_on(&ready, "crm_lead:L1").await?,
+            ["offer.pdf", "photo.jpg.txt"]
+        );
+        let note = words_of(&ready, "crm_lead:L1", "photo.jpg.txt").await?;
+        let sentence = xlarge_platform::i18n::say("de", "files.picture_unreadable", &[]);
+        assert!(note.contains(&sentence), "{note}");
+        assert!(note.contains("photo.jpg"), "{note}");
+        assert!(
+            words_of(&ready, "crm_lead:L1", "offer.pdf")
+                .await?
+                .starts_with("%PDF-1.4")
+        );
+
+        let second = fetched(&ready).await?;
+        assert_eq!(
+            (&second["landed"], &second["skipped"]),
+            (&0.into(), &2.into()),
+            "{second}"
+        );
+        assert_eq!(
+            names_on(&ready, "crm_lead:L1").await?,
+            ["offer.pdf", "photo.jpg.txt"]
+        );
+        assert_eq!(count(&ready, "attachment").await?, 2);
+        Ok(())
+    })
+    .await
+}
+
+fn from_ada(to: &str, id: &str, subject: &str) -> Held {
+    Held::plain(letter("Ada <ada@example.com>", to, id, subject, "Words."))
+}
+
+async fn refusing_mailbox(ready: &Ready, letters: Vec<Held>) -> Result<Heard> {
+    let heard = Heard::default();
+    let port = a_mailbox_holding(letters, heard.clone()).await;
+    incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+    ready
+        .call(
+            &ready.owner,
+            "mail.set_box",
+            a_box("127.0.0.1", port, "none"),
+        )
+        .await?;
+    for (local, target) in [("help", "ticket"), ("sales", "lead")] {
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": local, "target": target }),
+            )
+            .await?;
+    }
+    Ok(heard)
+}
+
+#[tokio::test]
+async fn refused_letters_do_not_spend_the_next_reads_budget() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "one@example.com", "Cannot be a ticket"),
+                from_ada("help@acme.test", "two@example.com", "Taken"),
+                from_ada("help@acme.test", "three@example.com", "Other company"),
+                from_ada("sales@acme.test", "four@example.com", "Good"),
+            ],
+        )
+        .await?;
+        let limits = incoming::ReadLimits {
+            messages: 2,
+            ..Default::default()
+        };
+        let first = incoming::fetch_within(&ready.owner, &limits).await?;
+        assert_eq!(first.failed, 2);
+        let second = incoming::fetch_within(&ready.owner, &limits).await?;
+        assert_eq!((second.held, second.failed, second.landed), (2, 1, 1));
+        assert_eq!(handed().0, ["Good"]);
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3", "4"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refused_letters_wait_for_the_owner_to_retry_or_leave() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        xlarge_platform::language::set_workspace(&ready.owner, Some("de")).await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "one@example.com", "Cannot be a ticket"),
+                from_ada("help@acme.test", "two@example.com", "Cannot be a ticket"),
+                from_ada("sales@acme.test", "three@example.com", "Good"),
+            ],
+        )
+        .await?;
+        let first = fetched(&ready).await?;
+        assert_eq!(first["failed"], 2);
+        assert_eq!(first["landed"], 1);
+        let listed = ready
+            .call(&ready.owner, "mail.waiting", serde_json::json!({}))
+            .await?;
+        assert_eq!(listed["items"][0]["review"], "refused");
+        assert_eq!(
+            listed["items"][0]["refusal"],
+            xlarge_platform::i18n::say("de", "mail.incoming_no_lander", &[])
+        );
+        assert_eq!(fetched(&ready).await?["held"], 2);
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3"]);
+        decide(&ready, "one@example.com", "leave").await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({"local":"help","target":"lead"}),
+            )
+            .await?;
+        decide(&ready, "two@example.com", "land").await?;
+        assert_eq!(fetched(&ready).await?["landed"], 1);
+        assert_eq!(fetched(&ready).await?["skipped"], 3);
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3", "2"]);
+        assert!(waiting_letters(&ready).await?.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_failed_review_write_returns_the_claim_and_ends_the_read() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "write@example.com", "Cannot be a ticket"),
+                from_ada("sales@acme.test", "after@example.com", "Good"),
+            ],
+        )
+        .await?;
+        let handle = ready.owner.handle();
+        handle
+            .conn()
+            .query(
+                "DEFINE EVENT refuse_review ON TABLE mail_fetched
+            WHEN $after.review = 'refused' THEN { THROW 'write failed' };",
+            )
+            .await?
+            .check()?;
+        assert!(fetched(&ready).await.is_err());
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(waiting_letters(&ready).await?[0].1, "");
+        handle
+            .conn()
+            .query("REMOVE EVENT refuse_review ON TABLE mail_fetched")
+            .await?
+            .check()?;
+        let again = fetched(&ready).await?;
+        assert_eq!(again["failed"], 1);
+        assert_eq!(again["landed"], 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_stale_write_ends_the_read_without_review() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "stale@example.com", "Stale"),
+                from_ada("sales@acme.test", "later@example.com", "Good"),
+            ],
+        )
+        .await?;
+        assert_eq!(fetched(&ready).await.unwrap_err().code, "partners.stale");
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(waiting_letters(&ready).await?[0].1, "");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_unknown_error_ends_the_read_and_returns_the_claim() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![from_ada(
+                "help@acme.test",
+                "unexpected@example.com",
+                "Unknown",
+            )],
+        )
+        .await?;
+        for _ in 0..2 {
+            assert_eq!(fetched(&ready).await.unwrap_err().code, "unknown");
+        }
+        assert_eq!(heard.bodies_asked(), ["1", "1"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn expunge_without_a_uid_does_not_hide_the_next_letter() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let without_id = |subject| {
+            let mut mail = from_ada("help@acme.test", "missing", subject);
+            mail.text = mail.text.replace("Message-ID: <missing>\r\n", "");
+            mail
+        };
+        let bad = without_id("Cannot be a ticket");
+        let good = without_id("Please open ticket");
+        assert_eq!(bad.text.len(), good.text.len());
+        let heard = refusing_mailbox(&ready, vec![bad, good]).await?;
+        let limits = incoming::ReadLimits {
+            messages: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            incoming::fetch_within(&ready.owner, &limits).await?.failed,
+            1
+        );
+        heard.expunged.store(1, Ordering::SeqCst);
+        assert_eq!(fetched(&ready).await?["landed"], 1);
+        assert_eq!(heard.bodies_asked(), ["1", "1"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_refusal_without_a_message_id_also_skips_the_body() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let mut letter = from_ada("help@acme.test", "missing", "Cannot be a ticket");
+        letter.text = letter.text.replace("Message-ID: <missing>\r\n", "");
+        let heard = refusing_mailbox(&ready, vec![letter]).await?;
+        heard.uid_validity.store(1, Ordering::SeqCst);
+        assert_eq!(fetched(&ready).await?["failed"], 1);
+        assert_eq!(fetched(&ready).await?["held"], 1);
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        heard.uid_validity.store(2, Ordering::SeqCst);
+        assert_eq!(fetched(&ready).await?["held"], 1);
+        assert_eq!(fetched(&ready).await?["held"], 1);
+        let id = &waiting_letters(&ready).await?[0].0;
+        decide(&ready, id, "leave").await?;
+        assert_eq!(fetched(&ready).await?["skipped"], 1);
+        assert_eq!(heard.bodies_asked(), ["1", "1"]);
+        heard.uid_validity.store(3, Ordering::SeqCst);
+        for _ in 0..2 {
+            assert_eq!(fetched(&ready).await?["skipped"], 1);
+        }
+        assert_eq!(heard.bodies_asked(), ["1", "1", "1"]);
+        Ok(())
+    })
+    .await
+}
+
+/// A store that cannot take a file ends the read and gives the letter back;
+/// the next read lands it, with its note, its other file and the letter after
+/// it, each once.
+#[tokio::test]
+async fn a_store_that_fails_once_lands_the_letter_on_the_next_read_with_nothing_twice() -> Result<()>
+{
+    landing(async {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/incoming-refused-store")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::folder(&root)?;
+        // A file where the workspace's folder must go: every write fails.
+        std::fs::write(root.join("tenants"), b"in the way").expect("in the way");
+        let ready = ready_with(store).await?;
+        let port = a_mailbox(vec![
+            with_a_cut_picture(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "store-1@example.com",
+                "Kept on the second read",
+            ),
+            letter(
+                "Ada <ada@example.com>",
+                "sales@acme.test",
+                "store-2@example.com",
+                "After the full store",
+                "Please call.",
+            ),
+        ])
+        .await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        ready
+            .call(
+                &ready.owner,
+                "mail.set_box",
+                a_box("127.0.0.1", port, "none"),
+            )
+            .await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": "sales", "target": "lead" }),
+            )
+            .await?;
+
+        let refused = fetched(&ready).await.expect_err("the store took nothing");
+        assert_eq!(refused.code, "files.not_written");
+        assert_eq!(waiting_letters(&ready).await?[0].1, "");
+        assert_eq!(count(&ready, "attachment").await?, 0);
+        std::fs::remove_file(root.join("tenants")).expect("out of the way");
+
+        let next = fetched(&ready).await?;
+        assert_eq!(next["landed"], 2, "{next}");
+        assert_eq!(
+            handed().0,
+            ["Kept on the second read", "After the full store"],
+            "a lead was opened twice"
+        );
+        assert_eq!(
+            names_on(&ready, "crm_lead:L1").await?,
+            ["offer.pdf", "photo.jpg.txt"]
+        );
+        let again = fetched(&ready).await?;
+        assert_eq!(again["skipped"], 2, "{again}");
+        assert_eq!(count(&ready, "attachment").await?, 2);
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    })
+    .await
 }

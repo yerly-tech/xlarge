@@ -108,3 +108,27 @@ pub async fn open_opening(ctx: &Ctx, mail: OpeningMail) -> Result<String> {
         .ok_or_else(|| AppError::new("mail.incoming_no_lander"))?;
     lander(ctx.clone(), mail).await
 }
+
+/// Module refusals live in their own dictionaries. The host knows which
+/// modules it mounted, just as it knows their landers.
+type Dictionary = fn(&str) -> &'static str;
+static WORDS: OnceLock<fn(&str) -> Dictionary> = OnceLock::new();
+
+pub fn refusal_words_with(words: fn(&str) -> Dictionary) {
+    let _ = WORDS.set(words);
+}
+
+pub(super) fn refusal_sentence(language: Option<&str>, code: &str) -> String {
+    let dictionary = WORDS
+        .get()
+        .map_or(crate::i18n::dictionary as Dictionary, |words| words(code));
+    let sentence = |code| match language {
+        Some(tag) => crate::i18n::say_from(dictionary, tag, code, &[]),
+        None => crate::i18n::in_every_language_from(dictionary, code, &[]),
+    };
+    let said = sentence(code);
+    if said.lines().next() == Some(code) {
+        return crate::i18n::say(language.unwrap_or("en"), "mail.review_refused", &[]);
+    }
+    said
+}

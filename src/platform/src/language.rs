@@ -118,6 +118,18 @@ pub async fn set_own(ctx: &Ctx, asked: Option<&str>) -> Result<Option<String>> {
     Ok(language)
 }
 
+/// The workspace's language, or none when it chose none: what the machine
+/// writes in when nobody in particular reads it.
+pub async fn of_workspace(handle: &crate::db::Handle) -> Result<Option<String>> {
+    let mut response = handle
+        .conn()
+        .query("RETURN type::record('workspace_setting', $row).language;")
+        .bind(("row", SETTINGS_ROW))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
 /// Set or clear the workspace's language. The owner's: the action's
 /// permission says so, and this writes the one settings row.
 pub async fn set_workspace(ctx: &Ctx, asked: Option<&str>) -> Result<Option<String>> {

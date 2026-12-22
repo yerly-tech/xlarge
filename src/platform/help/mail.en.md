@@ -23,5 +23,7 @@ Every mail the workspace sends to somebody outside it is listed here, newest fir
 - Sign-in codes and invitations are not listed here: they go at once.
 - A letter that arrives at an alias whose app is switched off or read-only is not filed: it waits in the mailbox and is filed when the app is open again.
 - If an alias changes while a letter waits, the owner can approve it for the next read. If the letter already created a record, its files go on that record. The owner can still leave the letter while it waits, even if no read reaches it again.
+- A file on a letter that cannot be kept as it is, such as a photo cut off half way, is left out: the letter is filed with its other files, and in that file's place there is a short text file with the same name and `.txt` added, saying why it was left out. The file itself is not kept.
+- A letter refused because of its contents or address waits in the owner’s list of waiting letters with the reason. The owner can leave it or approve another try on the next read.
 - A mail belongs to one company: the company of the record it is about, or else the company its sender was working in. A manager of some of the companies sees, corrects and sends only those companies' mail; the owner sees every company's.
 - Each company of the workspace has its own reply address. A manager sets it only for a company they belong to, never for another one; a mail goes with the address of the company it belongs to.
