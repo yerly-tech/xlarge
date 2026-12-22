@@ -354,28 +354,25 @@ pub(super) fn hang(
     Ok(def)
 }
 
-/// The fields of this screen's dialog forms (spec 150, B). A form that is
-/// not a dialog is not here: the laboratory enters a result on a screen
-/// about a booked test, and that form cannot be filled by a draft. The
-/// filter form on the appointment list is not a dialog either.
-fn draft_fields(def: &xlarge_catalog::SurfaceDef) -> Vec<xlarge_platform::registry::DraftField> {
-    let forms: Vec<(&str, &str)> = def
+#[derive(Default)]
+struct FormFields {
+    drafts: Vec<xlarge_platform::registry::DraftField>,
+    reviews: std::collections::BTreeMap<(String, String), (String, String)>,
+}
+
+/// Every submitting form can supply review labels. Only dialog forms
+/// may be filled by a draft (spec 150, B).
+fn form_fields(def: &xlarge_catalog::SurfaceDef) -> FormFields {
+    let forms: Vec<_> = def
         .components
         .iter()
         .filter(|component| component.component_type == xlarge_catalog::component::FORM)
-        .filter(|component| {
-            component
-                .properties
-                .get("dialog")
-                .and_then(toml::Value::as_bool)
-                == Some(true)
-        })
         .filter_map(|component| {
             let submit = component.properties.get("submit")?.as_str()?;
-            Some((component.id.as_str(), submit))
+            Some((component, submit))
         })
         .collect();
-    let mut fields = Vec::new();
+    let mut fields = FormFields::default();
     for component in &def.components {
         if component.component_type != xlarge_catalog::component::FIELD {
             continue;
@@ -383,7 +380,7 @@ fn draft_fields(def: &xlarge_catalog::SurfaceDef) -> Vec<xlarge_platform::regist
         let Some(parent) = component.parent.as_deref() else {
             continue;
         };
-        let Some((form, submit)) = forms.iter().find(|(id, _)| *id == parent) else {
+        let Some((form, submit)) = forms.iter().find(|(form, _)| form.id == parent) else {
             continue;
         };
         let Some(field) = component
@@ -401,10 +398,22 @@ fn draft_fields(def: &xlarge_catalog::SurfaceDef) -> Vec<xlarge_platform::regist
             .get("input")
             .and_then(toml::Value::as_str)
             .unwrap_or("text");
-        fields.push(xlarge_platform::registry::DraftField {
+        let label = component
+            .properties
+            .get("label")
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default();
+        fields.reviews.insert(
+            (submit.to_string(), field.to_string()),
+            (label.to_string(), input.to_string()),
+        );
+        if form.properties.get("dialog").and_then(toml::Value::as_bool) != Some(true) {
+            continue;
+        }
+        fields.drafts.push(xlarge_platform::registry::DraftField {
             field: field.to_string(),
             input: input.to_string(),
-            form: (*form).to_string(),
+            form: form.id.clone(),
             submit: (*submit).to_string(),
         });
     }
@@ -452,6 +461,7 @@ pub(super) fn screen_facts(
     registry: &Registry,
 ) -> Result<Vec<xlarge_platform::registry::ScreenFact>> {
     let mut facts = Vec::new();
+    let mut money = std::collections::BTreeSet::new();
     for (_, text) in surfaces() {
         let def = xlarge_catalog::SurfaceDef::parse(text).map_err(|err| {
             tracing::error!(error = %err, "a screen is invalid");
@@ -492,47 +502,18 @@ pub(super) fn screen_facts(
             });
         let needs_record = def.about.is_some() || def.reads.iter().any(|read| read.about.is_some());
         let module = def.surface.split('.').next().unwrap_or("").to_string();
-        let draft_fields = draft_fields(&def);
-        let mut review_fields = std::collections::BTreeMap::new();
-        for field in &def.components {
-            if field.component_type != xlarge_catalog::component::FIELD {
-                continue;
+        let fields = form_fields(&def);
+        for column in def
+            .components
+            .iter()
+            .filter_map(|component| component.properties.get("columns")?.as_array())
+            .flatten()
+        {
+            if column.get("format").and_then(toml::Value::as_str) == Some("money")
+                && let Some(label) = column.get("label").and_then(toml::Value::as_str)
+            {
+                money.insert(label.to_string());
             }
-            let Some(form) = def
-                .components
-                .iter()
-                .find(|form| Some(&form.id) == field.parent.as_ref())
-            else {
-                continue;
-            };
-            let Some(action) = form.properties.get("submit").and_then(toml::Value::as_str) else {
-                continue;
-            };
-            let word = |key: &str| {
-                field
-                    .properties
-                    .get(key)
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or_default()
-            };
-            let key = word("field");
-            // A decimal box also accepts quantities. Use the screen's
-            // display column to distinguish a monetary amount.
-            let money = word("input") == "decimal"
-                && def
-                    .components
-                    .iter()
-                    .filter_map(|c| c.properties.get("columns")?.as_array())
-                    .flatten()
-                    .any(|column| {
-                        column.get("label").and_then(toml::Value::as_str) == Some(word("label"))
-                            && column.get("format").and_then(toml::Value::as_str) == Some("money")
-                    });
-            let format = if money { "money" } else { word("input") };
-            review_fields.insert(
-                (action.to_string(), key.to_string()),
-                (word("label").to_string(), format.to_string()),
-            );
         }
         let components = def
             .components
@@ -564,10 +545,19 @@ pub(super) fn screen_facts(
             submits,
             needs_record,
             open_fields: def.open.into_iter().map(|open| open.field).collect(),
-            draft_fields,
-            review_fields,
+            draft_fields: fields.drafts,
+            review_fields: fields.reviews,
             components,
         });
+    }
+    // Decimal boxes also accept quantities. A monetary field can have
+    // its display column on another screen with the same dictionary key.
+    for screen in &mut facts {
+        for (label, format) in screen.review_fields.values_mut() {
+            if format == "decimal" && money.contains(label) {
+                *format = "money".to_string();
+            }
+        }
     }
     Ok(facts)
 }

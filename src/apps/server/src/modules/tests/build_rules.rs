@@ -604,6 +604,12 @@ fn assistant_reviews_use_the_submitting_forms_words_and_formats() {
             "date",
         ),
         (
+            "accounting.add_simple_entry",
+            "amount",
+            "accounting.field.amount",
+            "money",
+        ),
+        (
             "invoice.record_payment",
             "amount",
             "invoice.field.amount",

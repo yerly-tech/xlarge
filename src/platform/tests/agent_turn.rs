@@ -107,7 +107,7 @@ fn book() -> Vec<ActionDef> {
             confirm: true,
             script_safe: false,
             summary: "Throw the book away",
-            personal: &[],
+            personal: &["text"],
             handler: |_, _| {
                 Box::pin(async {
                     BURNED.store(true, Ordering::SeqCst);
@@ -808,6 +808,12 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
     let waiting = &answered.steps[1];
     assert!(matches!(waiting.outcome, Outcome::Waiting), "{waiting:?}");
     assert_eq!(waiting.preview["person"]["value"], NAME);
+    assert_eq!(
+        waiting.preview["text"]["value"],
+        xlarge_platform::registry::PERSONAL
+    );
+    assert_eq!(waiting.input["text"], "call back");
+    assert!(!provider.sent()[2].contains(NAME));
     assert_eq!(
         waiting.input["person"], ID,
         "the person sees the record itself"
