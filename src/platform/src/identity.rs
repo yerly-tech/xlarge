@@ -185,7 +185,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 107 remembers the last claimed mail route separately from the target
 /// of a record already written (`mail_fetched.alias_target`).
 /// 108 serialises starts of the same import file through `import_claim`.
-pub const SCHEMA_VERSION: u32 = 108;
+/// 110 holds a refused letter for the owner and remembers why.
+pub const SCHEMA_VERSION: u32 = 110;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

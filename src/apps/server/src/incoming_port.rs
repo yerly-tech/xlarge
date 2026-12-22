@@ -12,6 +12,13 @@ use xlarge_platform::incoming::{Arrived, OpeningMail};
 
 /// The host calls this from `registry`, once, when it mounts the modules.
 pub fn wire() {
+    xlarge_platform::incoming::refusal_words_with(|code| match code.split('.').next() {
+        Some("partners") => xlarge_module_partners::dictionary,
+        Some("helpdesk") => xlarge_module_helpdesk::dictionary,
+        Some("crm") => xlarge_module_crm::dictionary,
+        Some("recruitment") => xlarge_module_recruitment::dictionary,
+        _ => xlarge_platform::i18n::dictionary,
+    });
     xlarge_platform::incoming::land_leads_with(Arc::new(|ctx, arrived| {
         Box::pin(async move { land_lead(&ctx, arrived).await })
     }));
@@ -100,10 +107,24 @@ pub async fn land_ticket(ctx: &Ctx, arrived: Arrived) -> Result<String> {
         return Err(AppError::new("mail.incoming_no_address"));
     }
     let company = xlarge_platform::company::write_company(ctx.handle(), None)?;
+    let id = if arrived.record.is_empty() {
+        xlarge_platform::ids::new_id()
+    } else {
+        arrived.record.clone()
+    };
+    // Until the ticket is written there is no ticket linking this new
+    // customer to the company. Only this claim in this company may reuse it.
+    let customer = format!("{id}-{company}");
     let partner =
         match xlarge_module_helpdesk::desk::partner_for_mail(ctx.handle(), &email, &company).await?
         {
             Some(id) => id,
+            None if xlarge_module_partners::published::by_id(ctx.handle(), &customer)
+                .await?
+                .is_some() =>
+            {
+                customer
+            }
             None => {
                 let name = arrived
                     .from_name
@@ -111,8 +132,9 @@ pub async fn land_ticket(ctx: &Ctx, arrived: Arrived) -> Result<String> {
                     .map(|name| cut(name, 200))
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| cut(&email, 200));
-                xlarge_module_partners::actions::create(
+                xlarge_module_partners::actions::create_under(
                     ctx.handle(),
+                    customer,
                     xlarge_module_partners::model::NewPartner {
                         code: None,
                         name,
@@ -153,11 +175,6 @@ pub async fn land_ticket(ctx: &Ctx, arrived: Arrived) -> Result<String> {
     let body = {
         let body = cut(&arrived.body, 8000);
         (!body.is_empty()).then_some(body)
-    };
-    let id = if arrived.record.is_empty() {
-        xlarge_platform::ids::new_id()
-    } else {
-        arrived.record.clone()
     };
     xlarge_module_helpdesk::desk::create_from_mail(
         ctx,
@@ -254,6 +271,11 @@ mod tests {
         )
         .await
         .expect("a tenant");
+        for app in ["partners", "helpdesk"] {
+            entitlement::grant(&db, "acme", app, None, None)
+                .await
+                .expect("granted");
+        }
         let handle = db
             .tenant(&TenantId::parse("acme").expect("the key"))
             .await
@@ -673,6 +695,59 @@ mod tests {
         format!(
             "From: Ada <ada@example.com>\r\nTo: {to}@acme.test\r\nSubject: A press\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease call.\r\n"
         )
+    }
+
+    #[tokio::test]
+    async fn retrying_a_ticket_reuses_the_partner_created_before_the_write_failed() -> Result<()> {
+        use xlarge_platform::incoming;
+        crate::walk_helpers::no_network();
+        crate::modules::install();
+        wire();
+        let ctx = owner().await;
+        let handle = ctx.handle();
+        incoming::set_alias(
+            handle,
+            incoming::AliasSetting {
+                local: "help".into(),
+                target: "ticket".into(),
+                record: None,
+            },
+        )
+        .await?;
+        let port = a_mailbox(vec![mailed("help", "retry@example.com")]).await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        incoming::set(
+            handle,
+            incoming::BoxSetting {
+                host: "127.0.0.1".into(),
+                port: serde_json::json!(port),
+                security: "none".into(),
+                account: "inbox@acme.test".into(),
+                password: Some("a mailbox password".into()),
+                auth: None,
+                folder: None,
+                version: None,
+            },
+        )
+        .await?;
+        handle.conn().query("CREATE company:south SET name = 'South';
+            DEFINE EVENT refuse ON TABLE ticket WHEN $event = 'CREATE' THEN { THROW 'write failed' };")
+            .await?.check()?;
+        let first = incoming::fetch(&ctx).await;
+        let customers =
+            || xlarge_module_partners::published::ids_for_email(handle, "ada@example.com");
+        let created = customers().await?;
+        assert_eq!(created.len(), 1, "{first:?}");
+        assert!(first.is_err(), "{first:?}");
+        handle
+            .conn()
+            .query("REMOVE EVENT refuse ON TABLE ticket")
+            .await?
+            .check()?;
+        let read = incoming::fetch(&ctx).await?;
+        assert_eq!(read.landed, 1);
+        assert_eq!(customers().await?, created);
+        Ok(())
     }
 
     /// The night's read goes past a letter whose app is closed: the letter

@@ -10,7 +10,7 @@ use crate::context::Ctx;
 use crate::error::{AppError, Result};
 
 use super::fence::{Fence, Fenced};
-use super::landing::{One, land_one, the_letters_own};
+use super::landing::{One, land_one};
 use super::letter::clean_id;
 use super::settings::{Mailbox, password, place_of, row, security_of};
 use super::state::{already_among, held_among, remember, waiting_for_an_app};
@@ -41,8 +41,8 @@ pub struct Fetched {
     /// fetched until the owner decides.
     pub held: i64,
     /// Not landed: refused for a reason of its own, such as what it says or
-    /// the address it came to. The letters after it are read on, and a later
-    /// read tries it again.
+    /// the address it came to. Later reads count it as held until
+    /// the owner decides.
     pub failed: i64,
 }
 
@@ -241,6 +241,7 @@ async fn upgrade(
 /// One message as the read's list names it: its number in the folder, the
 /// size the server says it has, and what it is remembered by.
 struct Listed {
+    without_id: bool,
     number: u32,
     size: Option<u32>,
     key: String,
@@ -296,7 +297,17 @@ where
                 .saturating_mul(LISTED_EACH)
                 .saturating_add(TALK),
         );
-        let listed = within(list(&mut session, first, selected.exists)).await?;
+        let scope = crate::identity::digest_of(&format!(
+            "{:?}",
+            (
+                &mailbox.host,
+                mailbox.port,
+                &mailbox.account,
+                &mailbox.folder,
+                selected.uid_validity
+            )
+        ));
+        let listed = within(list(&mut session, first, selected.exists, &scope)).await?;
         let known = already_among(
             ctx.handle(),
             listed.iter().map(|one| one.key.clone()).collect(),
@@ -304,7 +315,7 @@ where
         .await?;
         let closed =
             waiting_for_an_app(ctx, listed.iter().map(|one| one.key.clone()).collect()).await?;
-        let held = held_among(
+        let mut held = held_among(
             ctx.handle(),
             listed.iter().map(|one| one.key.clone()).collect(),
         )
@@ -366,19 +377,17 @@ where
                 continue;
             };
             taken = taken.saturating_add(body.len());
-            match land_one(ctx, &body, limits.largest).await {
-                Ok(One::Landed) => fetched.landed += 1,
-                Ok(One::Skipped) => fetched.skipped += 1,
-                Ok(One::Unmatched) => fetched.unmatched += 1,
-                Ok(One::Waiting) => fetched.waiting += 1,
-                Ok(One::Held) => fetched.held += 1,
-                // One letter's own refusal does not stop the ones after it.
-                // Neither its sender nor its subject is written down.
-                Err(err) if the_letters_own(&err) => {
-                    tracing::warn!(code = %err.code, number = one.number, "a letter was not landed; the read goes on");
+            let listing = one.without_id.then_some(one.key.as_str());
+            match land_one(ctx, &body, limits.largest, listing).await? {
+                One::Landed => fetched.landed += 1,
+                One::Skipped => fetched.skipped += 1,
+                One::Unmatched => fetched.unmatched += 1,
+                One::Waiting => fetched.waiting += 1,
+                One::Held => fetched.held += 1,
+                One::Failed => {
                     fetched.failed += 1;
+                    held.insert(one.key);
                 }
-                Err(err) => return Err(err),
             }
         }
     }
@@ -389,14 +398,19 @@ where
 
 /// The messages from `first` to `last`, by number, size and `Message-ID`:
 /// never a body.
-async fn list<S>(session: &mut async_imap::Session<S>, first: u32, last: u32) -> Result<Vec<Listed>>
+async fn list<S>(
+    session: &mut async_imap::Session<S>,
+    first: u32,
+    last: u32,
+    scope: &str,
+) -> Result<Vec<Listed>>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
     let mut items = session
         .fetch(
             format!("{first}:{last}"),
-            "(RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])",
+            "(RFC822.SIZE UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])",
         )
         .await
         .map_err(down)?;
@@ -410,17 +424,23 @@ where
         let key = item
             .header()
             .and_then(|header| mail_parser::MessageParser::default().parse_headers(header))
-            .and_then(|header| clean_id(&header))
-            .unwrap_or_else(|| {
-                format!(
-                    "listed-{}-{}",
-                    item.internal_date()
-                        .map(|date| date.to_rfc3339())
-                        .unwrap_or_default(),
-                    item.size.unwrap_or(0)
-                )
-            });
+            .and_then(|header| clean_id(&header));
+        let without_id = key.is_none();
+        let key = key.unwrap_or_else(|| {
+            if let Some(uid) = item.uid {
+                return format!("listed-{scope}-{uid}");
+            }
+            format!(
+                "listed-{scope}-{}-{}-{}",
+                item.message,
+                item.internal_date()
+                    .map(|date| date.to_rfc3339())
+                    .unwrap_or_default(),
+                item.size.unwrap_or(0)
+            )
+        });
         listed.entry(item.message).or_insert(Listed {
+            without_id,
             number: item.message,
             size: item.size,
             key,

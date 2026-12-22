@@ -131,7 +131,19 @@ fn landers() {
             Box::pin(async move {
                 // A letter the helpdesk refuses for what it says.
                 if arrived.subject == "Cannot be a ticket" {
-                    return Err(AppError::new("helpdesk.say_the_title").on_field("title"));
+                    return Err(AppError::new("mail.incoming_no_lander"));
+                }
+                if arrived.subject == "Other company" {
+                    return Err(AppError::forbidden("identity.not_in_company"));
+                }
+                if arrived.subject == "Taken" {
+                    return Err(AppError::conflict("partners.code_taken"));
+                }
+                if arrived.subject == "Unknown" {
+                    return Err(AppError::new("unknown"));
+                }
+                if arrived.subject == "Stale" {
+                    return Err(AppError::conflict("partners.stale"));
                 }
                 this_test()
                     .lock()
@@ -1618,60 +1630,162 @@ async fn a_picture_that_cannot_be_kept_leaves_a_note_and_the_letters_after_it_la
     .await
 }
 
-/// A letter refused for what it says is counted and the read goes on: the
-/// letter after it lands, and a later read tries the refused one again.
-#[tokio::test]
-async fn a_letter_refused_for_a_reason_of_its_own_does_not_end_the_read() -> Result<()> {
-    landing(async {
-        let ready = ready().await?;
-        let port = a_mailbox(vec![
-            letter(
-                "Cem <cem@example.com>",
-                "help@acme.test",
-                "own-1@example.com",
-                "Cannot be a ticket",
-                "Words.",
-            ),
-            letter(
-                "Ada <ada@example.com>",
-                "sales@acme.test",
-                "own-2@example.com",
-                "After the refused one",
-                "Please call.",
-            ),
-        ])
-        .await;
-        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+fn from_ada(to: &str, id: &str, subject: &str) -> Held {
+    Held::plain(letter("Ada <ada@example.com>", to, id, subject, "Words."))
+}
+
+async fn refusing_mailbox(ready: &Ready, letters: Vec<Held>) -> Result<Heard> {
+    let heard = Heard::default();
+    let port = a_mailbox_holding(letters, heard.clone()).await;
+    incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+    ready
+        .call(
+            &ready.owner,
+            "mail.set_box",
+            a_box("127.0.0.1", port, "none"),
+        )
+        .await?;
+    for (local, target) in [("help", "ticket"), ("sales", "lead")] {
         ready
             .call(
-                &ready.owner,
-                "mail.set_box",
-                a_box("127.0.0.1", port, "none"),
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({ "local": local, "target": target }),
             )
             .await?;
-        for (local, target) in [("help", "ticket"), ("sales", "lead")] {
-            ready
-                .call(
-                    &ready.manager,
-                    "mail.set_alias",
-                    serde_json::json!({ "local": local, "target": target }),
-                )
-                .await?;
-        }
+    }
+    Ok(heard)
+}
 
+#[tokio::test]
+async fn refused_letters_do_not_spend_the_next_reads_budget() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "one@example.com", "Cannot be a ticket"),
+                from_ada("help@acme.test", "two@example.com", "Taken"),
+                from_ada("help@acme.test", "three@example.com", "Other company"),
+                from_ada("sales@acme.test", "four@example.com", "Good"),
+            ],
+        )
+        .await?;
+        let limits = incoming::ReadLimits {
+            messages: 2,
+            ..Default::default()
+        };
+        let first = incoming::fetch_within(&ready.owner, &limits).await?;
+        assert_eq!(first.failed, 2);
+        let second = incoming::fetch_within(&ready.owner, &limits).await?;
+        assert_eq!((second.held, second.failed, second.landed), (2, 1, 1));
+        assert_eq!(handed().0, ["Good"]);
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3", "4"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refused_letters_wait_for_the_owner_to_retry_or_leave() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        xlarge_platform::language::set_workspace(&ready.owner, Some("de")).await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "one@example.com", "Cannot be a ticket"),
+                from_ada("help@acme.test", "two@example.com", "Cannot be a ticket"),
+                from_ada("sales@acme.test", "three@example.com", "Good"),
+            ],
+        )
+        .await?;
         let first = fetched(&ready).await?;
+        assert_eq!(first["failed"], 2);
+        assert_eq!(first["landed"], 1);
+        let listed = ready
+            .call(&ready.owner, "mail.waiting", serde_json::json!({}))
+            .await?;
+        assert_eq!(listed["items"][0]["review"], "refused");
         assert_eq!(
-            (&first["landed"], &first["failed"]),
-            (&1.into(), &1.into()),
-            "{first}"
+            listed["items"][0]["refusal"],
+            xlarge_platform::i18n::say("de", "mail.incoming_no_lander", &[])
         );
-        assert_eq!(handed().0, ["After the refused one"]);
-        let again = fetched(&ready).await?;
-        assert_eq!(
-            (&again["landed"], &again["skipped"], &again["failed"]),
-            (&0.into(), &1.into(), &1.into()),
-            "{again}"
-        );
+        assert_eq!(fetched(&ready).await?["held"], 2);
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3"]);
+        decide(&ready, "one@example.com", "leave").await?;
+        ready
+            .call(
+                &ready.manager,
+                "mail.set_alias",
+                serde_json::json!({"local":"help","target":"lead"}),
+            )
+            .await?;
+        decide(&ready, "two@example.com", "land").await?;
+        assert_eq!(fetched(&ready).await?["landed"], 1);
+        assert_eq!(fetched(&ready).await?["skipped"], 3);
+        assert_eq!(heard.bodies_asked(), ["1", "2", "3", "2"]);
+        assert!(waiting_letters(&ready).await?.is_empty());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_stale_write_ends_the_read_without_review() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![
+                from_ada("help@acme.test", "stale@example.com", "Stale"),
+                from_ada("sales@acme.test", "later@example.com", "Good"),
+            ],
+        )
+        .await?;
+        assert_eq!(fetched(&ready).await.unwrap_err().code, "partners.stale");
+        assert_eq!(heard.bodies_asked(), ["1"]);
+        assert_eq!(waiting_letters(&ready).await?[0].1, "");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_unknown_error_ends_the_read_and_returns_the_claim() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let heard = refusing_mailbox(
+            &ready,
+            vec![from_ada(
+                "help@acme.test",
+                "unexpected@example.com",
+                "Unknown",
+            )],
+        )
+        .await?;
+        for _ in 0..2 {
+            assert_eq!(fetched(&ready).await.unwrap_err().code, "unknown");
+        }
+        assert_eq!(heard.bodies_asked(), ["1", "1"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_refusal_without_a_message_id_also_skips_the_body() -> Result<()> {
+    landing(async {
+        let ready = ready().await?;
+        let mut letter = from_ada("help@acme.test", "missing", "Cannot be a ticket");
+        letter.text = letter.text.replace("Message-ID: <missing>\r\n", "");
+        let heard = refusing_mailbox(&ready, vec![letter]).await?;
+        assert_eq!(fetched(&ready).await?["failed"], 1);
+        assert_eq!(fetched(&ready).await?["held"], 1);
+        let id = &waiting_letters(&ready).await?[0].0;
+        decide(&ready, id, "leave").await?;
+        assert_eq!(fetched(&ready).await?["skipped"], 1);
+        assert_eq!(heard.bodies_asked(), ["1"]);
         Ok(())
     })
     .await
@@ -1726,6 +1840,7 @@ async fn a_store_that_fails_once_lands_the_letter_on_the_next_read_with_nothing_
 
         let refused = fetched(&ready).await.expect_err("the store took nothing");
         assert_eq!(refused.code, "files.not_written");
+        assert_eq!(waiting_letters(&ready).await?[0].1, "");
         assert_eq!(count(&ready, "attachment").await?, 0);
         std::fs::remove_file(root.join("tenants")).expect("out of the way");
 
