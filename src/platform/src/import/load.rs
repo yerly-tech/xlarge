@@ -10,8 +10,8 @@ use crate::page::{Cursor, Listing, SortKey, Source};
 use crate::report::defused;
 
 use super::job::{
-    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, PROBLEM_FIELDS, Problem, Stored, counted,
-    job, stored,
+    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, PROBLEM_FIELDS, Problem, SEEN, Stored,
+    counted, job, seen_binds, stored,
 };
 use super::reading::{parse, parse_with};
 use super::value::row_input;
@@ -240,6 +240,9 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
                           ORDER BY id LIMIT 1);
              UPDATE $job SET file = NONE,
+                 companies = IF companies = NONE AND claim != NONE
+                     AND array::len(string::split(claim, ':')) = 3
+                     THEN [array::last(string::split(claim, ':'))] ELSE companies END,
                  claim = IF array::len($made) = 0 THEN NONE ELSE claim END;
              DELETE type::record('import_claim', [$job.action, $job.checksum]);",
         )
@@ -341,11 +344,28 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
     let bytes = writer
         .into_inner()
         .map_err(|_| AppError::internal("imports.rejected_not_written"))?;
+    // Kept where the file it is cut from was kept, so the same people see
+    // it: not the company the person who finished the job is working in.
+    let source_company: Vec<String> = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(company) FROM type::record('attachment', $file)
+             WHERE company != NONE",
+        )
+        .bind(("file", file.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let company = source_company
+        .first()
+        .map(String::as_str)
+        .unwrap_or(crate::identity::DEFAULT_COMPANY);
     let stem = attachment
         .name
         .rsplit_once('.')
         .map_or(attachment.name.as_str(), |(stem, _)| stem);
-    let rejected = crate::files::attach(
+    let rejected = crate::files::attach_walled(
         handle,
         ctx.files(),
         ctx.tenant(),
@@ -357,6 +377,10 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
             about: None,
             retention: crate::files::Retention::Scratch,
         },
+        Some(crate::files::Wall {
+            company,
+            read_permission: "imports.read",
+        }),
     )
     .await?;
     handle
@@ -412,6 +436,9 @@ pub async fn cancel(ctx: &Ctx, input: ById) -> Result<Job> {
                           WHERE job = $job AND state IN ['done', 'sent', 'unknown']
                           ORDER BY id LIMIT 1);
              UPDATE $job SET cancelled = true,
+                 companies = IF companies = NONE AND claim != NONE
+                     AND array::len(string::split(claim, ':')) = 3
+                     THEN [array::last(string::split(claim, ':'))] ELSE companies END,
                  claim = IF array::len($made) = 0 THEN NONE ELSE claim END;
              UPDATE import_row SET state = 'dropped', code = 'imports.cancelled'
              WHERE job = $job AND state = 'waiting';
@@ -428,13 +455,22 @@ pub async fn list(handle: &Handle, asking: &Asking) -> Result<serde_json::Value>
     let page = asking.page();
     // By the file's name or by what it loaded, `partners`: the history is
     // searched like every other list (spec 010).
+    // A job this request may not see is left out of the page, of the pages
+    // after it, and of the search.
     let filter: &[&str] = if page.searched().is_some() {
-        &["fn::fold_key(file_name) CONTAINS fn::fold_key($query) \
-           OR fn::fold_key(action) CONTAINS fn::fold_key($query)"]
+        &[
+            "fn::fold_key(file_name) CONTAINS fn::fold_key($query) \
+             OR fn::fold_key(action) CONTAINS fn::fold_key($query)",
+            SEEN,
+        ]
     } else {
-        &[]
+        &[SEEN]
     };
-    let page: Listing<JobRow> = crate::page::read(
+    let mut binds = page.query_binds();
+    binds.extend(seen_binds(handle).await?);
+    // On the editor connection: the row names who started it, and a company
+    // session does not read people.
+    let page: Listing<JobRow> = crate::page::read_editor(
         handle,
         Source {
             table: "import_job",
@@ -445,7 +481,7 @@ pub async fn list(handle: &Handle, asking: &Asking) -> Result<serde_json::Value>
             filter,
         },
         &page,
-        page.query_binds(),
+        binds,
         |job: &JobRow| Cursor::by_id(job.id.clone()),
     )
     .await?;

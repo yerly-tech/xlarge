@@ -3,6 +3,7 @@
 
 mod exports;
 mod files;
+mod import_walls;
 mod imports;
 mod media;
 mod portal_issued_report;
