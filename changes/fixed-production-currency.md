@@ -1,0 +1,1 @@
+- Production conversion costs, by-product shares, subcontracting fees and expense VAT use the currency’s decimal places. Finished goods keep the exact remainder of material and conversion costs. Received subcontract orders show the posted fee even after a currency change.

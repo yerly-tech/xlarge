@@ -15,7 +15,7 @@ use xlarge_platform::books::{self, Due};
 use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
-use xlarge_platform::error::Result;
+use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::page::Page;
@@ -25,14 +25,14 @@ fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+async fn workspace(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -90,10 +90,14 @@ struct Shop {
 /// A painter who is a supplier; 20 of A on the shelf at 10.00 each; a bill
 /// making one KIT from 2 of A.
 async fn shop() -> Result<Shop> {
+    shop_in("TRY").await
+}
+
+async fn shop_in(currency: &str) -> Result<Shop> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace(&db, "acme", currency).await?;
     let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
     for sku in ["KIT", "A"] {
         xlarge_module_products::actions::create(
@@ -105,25 +109,7 @@ async fn shop() -> Result<Shop> {
         )
         .await?;
     }
-    xlarge_module_stock::published::receive(
-        &handle,
-        &owner.principal().user,
-        xlarge_module_stock::published::Receiving {
-            sku: "A".into(),
-            lot: None,
-            produced_on: None,
-            expires_on: None,
-            to: "STOCK".into(),
-            qty: d("20"),
-            unit: None,
-            value: d("200"),
-            reference: "R-1".into(),
-            rate: None,
-            variant: None,
-        },
-        "2026-10-13",
-    )
-    .await?;
+    receive_a(&handle, &owner, "20", "200", "R-1").await?;
     let painter = xlarge_module_partners::actions::create(
         &handle,
         serde_json::from_value(json!({ "name": "Painter Ltd", "kind": "supplier" }))
@@ -150,6 +136,34 @@ async fn shop() -> Result<Shop> {
         painter: painter.id,
         bill: bill.row.id,
     })
+}
+
+async fn receive_a(
+    handle: &Handle,
+    owner: &Ctx,
+    qty: &str,
+    value: &str,
+    reference: &str,
+) -> Result<()> {
+    xlarge_module_stock::published::receive(
+        handle,
+        &owner.principal().user,
+        xlarge_module_stock::published::Receiving {
+            sku: "A".into(),
+            lot: None,
+            produced_on: None,
+            expires_on: None,
+            to: "STOCK".into(),
+            qty: d(qty),
+            unit: None,
+            value: d(value),
+            reference: reference.into(),
+            rate: None,
+            variant: None,
+        },
+        "2026-10-13",
+    )
+    .await
 }
 
 fn at(order: &Order) -> At {
@@ -315,6 +329,10 @@ async fn a_subcontractor_is_revised_at_the_version_read() -> Result<()> {
 }
 
 async fn an_order(shop: &Shop, qty: &str) -> Result<Order> {
+    order_with_fee(shop, qty, "5.00").await
+}
+
+async fn order_with_fee(shop: &Shop, qty: &str, fee: &str) -> Result<Order> {
     let painter = orders::register(
         &shop.owner,
         NewSubcontractor {
@@ -331,7 +349,7 @@ async fn an_order(shop: &Shop, qty: &str) -> Result<Order> {
             subcontractor: painter.id,
             bill: shop.bill.clone(),
             qty: d(qty),
-            fee: d("5.00"),
+            fee: d(fee),
             shelf: None,
             note: None,
         },
@@ -829,7 +847,7 @@ async fn a_customers_portal_session_never_sees_a_subcontractors_orders() -> Resu
 async fn one_workspaces_subcontractors_are_another_workspaces_never() -> Result<()> {
     let shop = shop().await?;
     let order = an_order(&shop, "10").await?;
-    let other = workspace(&shop.db, "globex").await?;
+    let other = workspace(&shop.db, "globex", "TRY").await?;
     let _ = other;
     let stranger = person(&shop.db, "globex", "sam@example.com", Role::Owner).await?;
     assert!(
@@ -961,4 +979,142 @@ async fn the_lists_turn_the_page_and_a_search_still_finds_the_later_row() -> Res
     assert_ne!(portal_page.rows[0].row.id, portal_next.rows[0].row.id);
     assert!(portal_next.next_cursor.is_none());
     Ok(())
+}
+
+/// Three fees of 1.5215 reach a half-unit tie at three places.
+async fn fee_currency_places(currency: &str, fee: &str, worth: &str) -> Result<()> {
+    let shop = shop_in(currency).await?;
+    let order = order_with_fee(&shop, "3", "1.5215").await?;
+    let sent = orders::send(&shop.owner, at(&order)).await?;
+    let received = orders::receive(&shop.owner, at(&sent)).await?;
+    assert_eq!(received.row.worth, Some(d(worth)), "{currency}");
+    let due: Vec<Due> = books_due(&shop.handle)
+        .await?
+        .into_iter()
+        .filter(|one| one.kind == books::kind::SUBCONTRACT_FEE)
+        .collect();
+    assert_eq!(due.len(), 1, "{currency}: {due:?}");
+    assert_eq!(due[0].amount, d(fee), "{currency}");
+    let stock = xlarge_module_stock::actions::cost(&shop.handle, "KIT").await?;
+    assert_eq!(stock.on_hand_value, d("60") + due[0].amount);
+    let draft = order_with_fee(&shop, "3", "1.5215").await?;
+    let (changed, preview) = if currency == "JPY" {
+        ("KWD", "4.565")
+    } else {
+        ("JPY", "5")
+    };
+    shop.db
+        .platform()
+        .await?
+        .conn()
+        .query("UPDATE tenant:acme SET base_currency = $currency, version += 1")
+        .bind(("currency", changed))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let kept = orders::order(&shop.owner, &received.row.id).await?;
+    assert_eq!(
+        [
+            order.fee_total,
+            sent.fee_total,
+            received.fee_total,
+            kept.fee_total
+        ],
+        [due[0].amount; 4],
+        "{currency}"
+    );
+    let draft = orders::order(&shop.owner, &draft.row.id).await?;
+    assert_eq!(draft.fee_total, d(preview));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fee_currency_places_jpy() -> Result<()> {
+    fee_currency_places("JPY", "5", "65").await
+}
+
+#[tokio::test]
+async fn fee_currency_places_kwd() -> Result<()> {
+    fee_currency_places("KWD", "4.565", "64.565").await
+}
+
+#[tokio::test]
+async fn fee_currency_places_try() -> Result<()> {
+    fee_currency_places("TRY", "4.56", "64.56").await
+}
+
+/// Two units at 250 / 30 each leave a repeating material cost. Adding the
+/// fee to that cost can discard a digit, so subtraction cannot recover it.
+async fn repeating_average(currency: &str, fee: &str) -> Result<()> {
+    let shop = shop_in(currency).await?;
+    receive_a(&shop.handle, &shop.owner, "10", "50", "R-2").await?;
+    let draft = order_with_fee(&shop, "1", fee).await?;
+    let sent = orders::send(&shop.owner, at(&draft)).await?;
+    let received = orders::receive(&shop.owner, at(&sent)).await?;
+    let posted = books_due(&shop.handle)
+        .await?
+        .into_iter()
+        .find(|entry| entry.kind == books::kind::SUBCONTRACT_FEE)
+        .expect("posted fee")
+        .amount;
+    assert_eq!(posted, d(fee));
+    let current = orders::order(&shop.owner, &received.row.id).await?;
+    let mut response = shop
+        .handle
+        .conn()
+        .query("SELECT VALUE posted_fee ?? 0dec FROM subcontract_order")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let stored: Vec<Decimal> = response.take(0).map_err(AppError::from)?;
+
+    // Recreate a version 3 receipt with no recorded fee.
+    shop.handle
+        .conn()
+        .query(
+            "REMOVE EVENT subcontract_order_done_is_final ON TABLE subcontract_order;
+             UPDATE subcontract_order SET posted_fee = NONE, version += 1 WHERE posted_fee != NONE;
+             REMOVE FIELD IF EXISTS posted_fee ON subcontract_order;
+             UPDATE _schema_version:subcontracting SET version = 3, fingerprint = NONE;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    assert!(xlarge_module_subcontracting::migrate(&shop.handle).await?);
+    let old = orders::order(&shop.owner, &received.row.id).await?;
+    assert_eq!(
+        [
+            received.fee_total.to_string(),
+            current.fee_total.to_string(),
+            old.fee_total.to_string()
+        ],
+        [fee, fee, fee]
+    );
+    assert_eq!(stored, vec![posted]);
+    assert_eq!(json!(current)["feeTotal"], fee);
+    assert_eq!(json!(old)["feeTotal"], fee);
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeating_average_jpy() -> Result<()> {
+    repeating_average("JPY", "65").await
+}
+
+#[tokio::test]
+async fn repeating_average_try() -> Result<()> {
+    repeating_average("TRY", "65").await
+}
+
+#[tokio::test]
+async fn repeating_average_kwd() -> Result<()> {
+    repeating_average("KWD", "65.125").await
+}
+
+#[tokio::test]
+async fn repeating_average_whole_fee_has_no_trailing_zeros() -> Result<()> {
+    repeating_average("TRY", "5").await
 }
