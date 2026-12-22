@@ -422,11 +422,11 @@ pub async fn update(ctx: &Ctx, change: ClaimChange) -> Result<Claim> {
     claim(ctx, &was.id).await
 }
 
-/// What a line's gross is made of at a rate: its VAT, rounded to the cent,
+/// What a line's gross is made of at a rate: its VAT, rounded in the claim currency,
 /// and the net that is left.
-pub fn split(gross: Decimal, rate: Decimal) -> (Decimal, Decimal) {
+pub fn split(gross: Decimal, rate: Decimal, places: u32) -> (Decimal, Decimal) {
     let vat = (gross * rate / (Decimal::ONE_HUNDRED + rate))
-        .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+        .round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     (gross - vat, vat)
 }
 
@@ -461,8 +461,8 @@ async fn a_receipt(handle: &Handle, file: Option<String>) -> Result<Option<(Stri
 
 /// A line written on a draft, and the claim's row written with it, so a
 /// submit at the same moment meets it there.
-pub(crate) struct Writing {
-    pub claim: String,
+pub(crate) struct Writing<'a> {
+    pub claim: &'a ClaimRow,
     pub day: String,
     pub category: String,
     pub gross: Decimal,
@@ -472,7 +472,7 @@ pub(crate) struct Writing {
     pub read: bool,
 }
 
-pub(crate) async fn write_line(ctx: &Ctx, writing: Writing) -> Result<String> {
+pub(crate) async fn write_line(ctx: &Ctx, writing: Writing<'_>) -> Result<String> {
     let handle = ctx.handle();
     if writing.gross <= Decimal::ZERO {
         return Err(AppError::new("expense.gross_positive").on_field("gross"));
@@ -481,7 +481,8 @@ pub(crate) async fn write_line(ctx: &Ctx, writing: Writing) -> Result<String> {
         Some((code, rate)) => (Some(code), rate),
         None => (None, Decimal::ZERO),
     };
-    let (net, vat) = split(writing.gross, rate);
+    let places = xlarge_module_sales::published::places_of(handle, &writing.claim.currency).await?;
+    let (net, vat) = split(writing.gross, rate, places);
     let id = ids::new_id();
     let (open, companies) = company::bound(handle);
     handle
@@ -499,7 +500,7 @@ pub(crate) async fn write_line(ctx: &Ctx, writing: Writing) -> Result<String> {
         ))
         .bind("xl_open", open)
         .bind("xl_companies", companies)
-        .bind("claim", &writing.claim)
+        .bind("claim", &writing.claim.id)
         .bind("id", &id)
         .bind("day", writing.day)
         .bind("category", writing.category)
@@ -537,7 +538,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Claim> {
     write_line(
         ctx,
         Writing {
-            claim: was.id.clone(),
+            claim: &was,
             day,
             category,
             gross: input.gross,
@@ -634,7 +635,8 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<Line> {
         Some((code, rate)) => (Some(code), rate),
         None => (None, Decimal::ZERO),
     };
-    let (net, vat) = split(gross, rate);
+    let places = xlarge_module_sales::published::places_of(handle, &of.currency).await?;
+    let (net, vat) = split(gross, rate, places);
     let file = match change.file {
         Some(file) => a_receipt(handle, Some(file)).await?,
         None => was.file.clone().zip(was.file_name.clone()),
