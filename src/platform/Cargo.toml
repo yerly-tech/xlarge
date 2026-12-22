@@ -95,9 +95,9 @@ ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls"
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
 # Incoming mail over IMAP (spec 178). Decided 2026-11-13:
 # async-imap, default features off, runtime-tokio, over this workspace's
-# rustls. mail-parser 0.11 reads the message. Both pins are exact.
+# rustls. mail-parser 1.0 reads the message. Both pins are exact.
 async-imap = { version = "=0.12.0", default-features = false, features = ["runtime-tokio"] }
-mail-parser = { version = "=0.11.9", default-features = false }
+mail-parser = { version = "=1.0.6", default-features = false }
 # Already in the lock through lettre. Named here so the mailbox can speak TLS
 # with the same rustls. Not a second TLS stack.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["tls12", "aws_lc_rs"] }

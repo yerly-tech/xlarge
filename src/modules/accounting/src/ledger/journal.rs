@@ -138,6 +138,57 @@ pub(super) async fn ensure_postable_in(
 /// Its checks are the database's; the ones here only say them sooner and on the
 /// right field. The answer remains the VUK id for existing callers.
 pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<String> {
+    let entry = prepare(handle, by, draft).await?;
+    let _one_at_a_time = series::hold(handle).await;
+    let mut transaction = handle.guarded(entry.sql);
+    for (key, value) in entry.binds {
+        transaction = transaction.bind(key, value);
+    }
+    transaction.bind("by", by.to_string()).run().await?;
+    Ok(entry.id)
+}
+
+/// Two logical entries, a reversal and the entry that replaces it, written to
+/// both ledgers in one transaction: if either ledger refuses either entry,
+/// nothing is written and no number is taken. The second entry's values are
+/// bound under their own names and set over the first's before its
+/// statements run. The answer is the VUK id of each.
+pub(crate) async fn write_together(
+    handle: &Handle,
+    by: &str,
+    first: Draft,
+    second: Draft,
+) -> Result<(String, String)> {
+    let first = prepare(handle, by, first).await?;
+    let second = prepare(handle, by, second).await?;
+    let _one_at_a_time = series::hold(handle).await;
+    let mut transaction = handle.guarded(first.sql);
+    for (key, value) in first.binds {
+        transaction = transaction.bind(key, value);
+    }
+    let own = second
+        .binds
+        .iter()
+        .map(|(key, _)| format!("LET ${key} = $second_{key}"))
+        .collect::<Vec<_>>()
+        .join(";\n");
+    transaction = transaction.and(own).and(second.sql);
+    for (key, value) in second.binds {
+        transaction = transaction.bind(format!("second_{key}"), value);
+    }
+    transaction.bind("by", by.to_string()).run().await?;
+    Ok((first.id, second.id))
+}
+
+/// One entry's statements and the values they read, checked and numbered
+/// but not yet run.
+struct Prepared {
+    id: String,
+    sql: String,
+    binds: Vec<(&'static str, serde_json::Value)>,
+}
+
+async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
     // Every entry in the books is written here: a post to the ledger.
     xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
     let debit: Decimal = draft.lines.iter().map(|line| line.debit).sum();
@@ -164,12 +215,10 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
     let mirror_key = the_series(handle, &journal, &company, LedgerKind::TfrsIfrs, year).await?;
     let take = series::taking(&key, &draft.day[..4], "number")?;
     let mirror_take = series::taking(&mirror_key, &draft.day[..4], "mirror_number")?;
-    let _one_at_a_time = series::hold(handle).await;
     let id = ids::new_id();
     let mirror_id = ids::new_id();
     let seal_amount = debit.normalize().to_string();
-    handle
-        .guarded(format!(
+    let sql = format!(
             "{take}
              LET $seal_previous = (SELECT VALUE seal FROM journal_entry
                  WHERE journal = $journal
@@ -222,41 +271,40 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
                  document = $document ?? NONE, lines = $written, created_by = $by,
                  created_at = $created_at, seal = $mirror_seal,
                  seal_previous = $mirror_seal_previous;"
-        ))
-        .bind("company", company)
-        .bind("seal_amount", seal_amount)
-        .bind("id", id.clone())
-        .bind("mirror_id", mirror_id)
-        .bind("day", draft.day)
-        .bind("period", period)
-        .bind("description", draft.description)
-        .bind("source", draft.source)
-        .bind("journal", journal)
-        .bind("posting", draft.posting)
-        .bind("reverses", draft.reverses)
-        .bind("document", draft.document)
-        .bind(
-            "lines",
-            draft
-                .lines
-                .iter()
-                .map(|line| {
-                    serde_json::json!({
-                        "account": line.account,
-                        "partner": line.partner,
-                        "debit": line.debit.to_string(),
-                        "credit": line.credit.to_string(),
-                        "note": line.note,
-                        "analytic": line.analytic.iter().map(|part| serde_json::json!({
-                            "account": part.account,
-                            "kurus": part.kurus,
-                        })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect::<Vec<_>>(),
-        )
-        .bind("by", by.to_string())
-        .run()
-        .await?;
-    Ok(id)
+        );
+    let lines = draft
+        .lines
+        .iter()
+        .map(|line| {
+            serde_json::json!({
+                "account": line.account,
+                "partner": line.partner,
+                "debit": line.debit.to_string(),
+                "credit": line.credit.to_string(),
+                "note": line.note,
+                "analytic": line.analytic.iter().map(|part| serde_json::json!({
+                    "account": part.account,
+                    "kurus": part.kurus,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let binds = vec![
+        ("company", serde_json::json!(company)),
+        ("seal_amount", serde_json::json!(seal_amount)),
+        ("id", serde_json::json!(id)),
+        ("mirror_id", serde_json::json!(mirror_id)),
+        ("day", serde_json::json!(draft.day)),
+        ("period", serde_json::json!(period)),
+        ("description", serde_json::json!(draft.description)),
+        ("source", serde_json::json!(draft.source)),
+        ("journal", serde_json::json!(journal)),
+        ("posting", serde_json::json!(draft.posting)),
+        ("reverses", serde_json::json!(draft.reverses)),
+        ("document", serde_json::json!(draft.document)),
+        ("lines", serde_json::json!(lines)),
+    ];
+    // Without its last semicolon, so a second entry can follow it.
+    let sql = sql.trim_end().trim_end_matches(';').to_string();
+    Ok(Prepared { id, sql, binds })
 }
