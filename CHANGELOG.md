@@ -115,6 +115,7 @@ it is published.
 
 - The English and Turkish READMEs open with a global headline, link straight to `https://xl.yerly.app`, carry the Ratatui badge and add an Acknowledgements section; the self-host drill's default previous build is now `7bf65e6`, the first published commit.
 - The community core is FSL-1.1-ALv2, the Functional Source License with the Apache 2.0 future licence: `LICENSE` is its text, `LICENSES/Apache-2.0.txt` the future licence's, the workspace and fixtures say `FSL-1.1-ALv2`, `deny.toml` allows it for our own crates, `NOTICE` names the SurrealDB Business Source License limit, and `TRADEMARKS.md` says what the names Yerly XL and Yerly permit. Contributions are accepted under the Yerly XL CLA (`CLA.md`, `CLA-corporate.md`), recorded in `.github/cla-signers.txt`; the pull request template asks for it instead of a sign-off (ADR 0029, amended 2026-12-13).
+- The server's admin commands are split into smaller files by subject, with the same command names and behaviour.
 - The README opens with what the product is, why, its modules and its status; the Turkish README says the same.
 - Split the SurrealQL scanner, schema helpers, alert rule checks and takeout checks into separate files without changing their behaviour.
 - The import module's screen is called Import from another ERP (Başka bir ERP'den içe aktarma, Import aus einem anderen ERP), and its help describes the formats it reads.
@@ -135,6 +136,7 @@ it is published.
 - The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.2
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
+- The report module in `xlarge-platform` is split into submodules under `src/platform/src/report/`, each under 800 lines, with no behaviour change.
 - Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
 - Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
 - The XML-RPC door code is split into submodules under `src/door/src/xmlrpc/`, each under 800 lines, with no behavior change.
@@ -760,5 +762,7 @@ first told the customer the wrong thing (invariant 859).
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
 - `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 - Restoring a workspace keeps cleared unit symbols empty and still offers tours to people who haven’t seen them.
+
+- Harbor's backup and restore code is split into submodules under `src/harbor/src/backup/`, each under 800 lines, with no behavior change.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0
