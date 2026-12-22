@@ -285,6 +285,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the day (spec 178)",
     ),
     (
+        "modules/calibration/src/actions/overview.rs",
+        "cursor",
+        "one of two literals in `for_each_active`: the comparison with the last \
+         id read, or an empty string on the first chunk. The id is bound as \
+         `$after`",
+    ),
+    (
         "modules/campaigns/src/sending/consent.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
