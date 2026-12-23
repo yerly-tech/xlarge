@@ -68,6 +68,7 @@ mod document;
 mod lending;
 mod policies;
 mod redact;
+mod spoken;
 mod unchanged;
 
 pub use crate::gate::Gate;
@@ -205,6 +206,10 @@ struct Tables {
     /// The approval class of each gated write, as the manifests' `[gates]`
     /// say (spec 211 §3). An action not here is `Gate::None`.
     gates: BTreeMap<&'static str, Gate>,
+    spoken: BTreeMap<&'static str, crate::manifest::SpokenDecl>,
+    spoken_phrases: BTreeMap<&'static str, Vec<spoken::Phrase>>,
+    inputs: BTreeMap<String, BTreeSet<String>>,
+    lists: BTreeSet<String>,
     /// The tables an automation rule may name (spec 178), as the manifests'
     /// `[[automation]]` entries say. One not here is closed to rules.
     rule_tables: BTreeMap<String, crate::automation::OpenTable>,

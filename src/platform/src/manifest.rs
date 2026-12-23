@@ -7,6 +7,9 @@
 
 use serde::Deserialize;
 
+mod spoken;
+pub use spoken::{SpokenDecl, SpokenField};
+
 use crate::error::{AppError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -124,6 +127,9 @@ pub struct ModuleManifest {
     /// walks every registered action against them.
     #[serde(default)]
     pub gates: GatesDecl,
+    /// Actions a person may ask for in words (ADR 0051).
+    #[serde(default)]
+    pub spoken: Vec<SpokenDecl>,
 }
 
 /// The approval classes of a module's writes (spec 211 §3): what moves
@@ -473,7 +479,8 @@ impl ModuleManifest {
     pub fn parse(toml_text: &str) -> Result<Self> {
         let manifest: Self = toml::from_str(toml_text).map_err(|err| {
             tracing::error!(error = %err, "invalid module.toml");
-            AppError::internal("module.manifest_invalid")
+            spoken::kind_error(toml_text)
+                .unwrap_or_else(|| AppError::internal("module.manifest_invalid"))
         })?;
         manifest.key_is_usable()?;
         manifest.special_is_known()?;

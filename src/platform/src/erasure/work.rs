@@ -87,7 +87,7 @@ impl Catalog {
         FOR $with IN (SELECT VALUE id FROM {related} WHERE {link} = type::record('{table}', $t.id)) {{
             UPDATE $with SET {};
         }};
-    }} ELSE IF (type::record('{versions}', '{module}').version ?? 0) >= {since} {{
+    }} ELSE IF math::max([type::record('{versions}', '{module}').version ?? 0, type::record('{versions}', '{module}').definitions_version ?? 0]) >= {since} {{
         {MISSING_TABLE}
     }};\n",
                     sets(with),
@@ -219,7 +219,7 @@ pub async fn read_table(
         .query(format!(
             "IF schema::table::exists($table) {{
              {read}
-         }} ELSE IF (type::record('{VERSION_TABLE}', $module).version ?? 0) >= $since {{
+         }} ELSE IF math::max([type::record('{VERSION_TABLE}', $module).version ?? 0, type::record('{VERSION_TABLE}', $module).definitions_version ?? 0]) >= $since {{
              {MISSING_TABLE}
          }} ELSE {{ [] }}"
         ))

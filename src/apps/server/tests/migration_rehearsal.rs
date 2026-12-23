@@ -1411,14 +1411,18 @@ fn print_counts(label: &str, snap: &Snap) {
     }
 }
 
-fn schema_apply(binary: &Path, db: &str, files: &Path) -> usize {
-    let text = run_text(
+fn schema_apply_output(binary: &Path, db: &str, files: &Path) -> String {
+    run_text(
         xl_command(binary)
             .args(["--db", db, "--files"])
             .arg(files)
             .args(["admin", "schema", "apply", "--tenant", TENANT]),
         "schema apply",
-    );
+    )
+}
+
+fn schema_apply(binary: &Path, db: &str, files: &Path) -> usize {
+    let text = schema_apply_output(binary, db, files);
     eprintln!("{text}");
     text.lines()
         .find_map(|line| {
@@ -1574,6 +1578,103 @@ fn server_answers_lists(base: &str, token: &str) {
         failed.is_empty(),
         "a list did not answer:\n{}",
         failed.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "needs the pinned SurrealDB server and the xlarge-server binary"]
+fn two_schema_processes_finish_one_background_upgrade() {
+    race_upgrade(false);
+}
+
+#[test]
+#[ignore = "needs the pinned SurrealDB server and the xlarge-server binary"]
+fn two_servers_starting_together_finish_one_background_upgrade() {
+    race_upgrade(true);
+}
+
+fn race_upgrade(serve: bool) {
+    let root = repo_root();
+    let head = head_binary(&root);
+    let files = root.join(if serve {
+        "target/rehearsal-servers"
+    } else {
+        "target/rehearsal-index"
+    });
+    fs::create_dir_all(&files).expect("files");
+    let port = free_port();
+    let db = format!("ws://127.0.0.1:{port}");
+    let _server = spawn_logged(
+        Command::new(surreal_bin()).args([
+            "start",
+            "--user",
+            "root",
+            "--pass",
+            DB_PASSWORD,
+            "--bind",
+            &format!("127.0.0.1:{port}"),
+            "memory",
+        ]),
+        &files.join("surreal.log"),
+    );
+    wait_tcp(port, "surreal");
+    run_inherit(
+        xl_command(&head)
+            .args(["--db", &db, "--files"])
+            .arg(&files)
+            .args(["admin", "tenant", "create", "--tenant", TENANT]),
+        "create",
+    );
+    let sql = |statement| sql_ok(&surreal_sql(port, statement)).expect("sql").clone();
+    let record = "SELECT version, fingerprint FROM _schema_version WHERE module = 'identity'";
+    let expected = sql(record);
+    assert_eq!(expected.as_array().expect("rows").len(), 1);
+    // Make even identical fingerprint writes observable across processes.
+    sql("DEFINE TABLE completed SCHEMALESS");
+    sql("DEFINE FIELD stamp ON _index_fingerprint TYPE uuid VALUE rand::uuid()");
+    sql("DEFINE EVENT count_build ON _index_fingerprint
+        WHEN $after.id = _index_fingerprint:['audit','audit_action'] AND $after.shown != NONE
+        THEN { CREATE completed; }");
+    sql("REMOVE INDEX audit_action ON audit");
+    sql("UPDATE _schema_version:identity SET fingerprint = NONE");
+    let mut servers = Vec::new();
+    if serve {
+        let other = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve the second port");
+        let ports = [
+            free_port(),
+            other.local_addr().expect("reserved port").port(),
+        ];
+        drop(other);
+        for port in ports {
+            servers.push(spawn_logged(
+                xl_command(&head)
+                    .args(["--db", &db, "--files"])
+                    .arg(&files)
+                    .args(["serve", "--tenant", TENANT, "--port", &port.to_string()]),
+                &files.join(format!("server-{port}.log")),
+            ));
+        }
+        for port in ports {
+            wait_tcp(port, "server");
+        }
+        let start = Instant::now();
+        while sql(record) != expected {
+            assert!(start.elapsed() < xlarge_platform::db::TEST_BUDGET);
+            thread::sleep(Duration::from_millis(50));
+        }
+    } else {
+        thread::scope(|scope| {
+            let other = scope.spawn(|| schema_apply_output(&head, &db, &files));
+            let here = schema_apply_output(&head, &db, &files);
+            let both = here + &other.join().expect("second process");
+            assert!(both.contains("Waiting for 1 background index"), "{both}");
+        });
+    }
+    assert_eq!(sql("RETURN count(SELECT * FROM completed)"), 1);
+    assert_eq!(sql(record), expected);
+    assert_eq!(
+        sql("INFO FOR INDEX audit_action ON audit")["building"]["status"],
+        "ready"
     );
 }
 
@@ -1748,16 +1849,8 @@ fn rehearsal_from_e6df71c0() {
     issues.extend(company_sql_issues(surreal_port, &business));
     assert!(issues.is_empty(), "migration:\n{}", issues.join("\n"));
 
-    // A module with an ordinary index records its schema only once that index
-    // is ready. A short command returns while a build is still going, so the
-    // next command can still report schemas (index_build). The rows are
-    // already written, and this second pass must not change one of them.
-    let again = schema_apply(&head, &db_url, &files);
-    eprintln!("schema apply pass 2 applied {again}");
-    assert!(
-        again <= applied,
-        "the second apply wrote more schemas ({again}) than the first ({applied})"
-    );
+    // The first command waits through the last version write.
+    assert_eq!(schema_apply(&head, &db_url, &files), 0);
     let second = snapshot(surreal_port);
     let drift = identical_issues(&after, &second);
     assert!(drift.is_empty(), "not idempotent:\n{}", drift.join("\n"));

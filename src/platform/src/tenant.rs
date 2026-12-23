@@ -1306,6 +1306,7 @@ pub async fn delete(db: &Db, store: &crate::files::Store, key: &str) -> Result<T
         .check()
         .map_err(AppError::from)?;
     drop(handle);
+    crate::index_build::forget(&id.database());
     db.forget(&id.database()).await;
     let gone = set_state(db, key, State::Deleted).await?;
     tracing::warn!(

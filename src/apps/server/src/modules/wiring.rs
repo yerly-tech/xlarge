@@ -423,7 +423,11 @@ macro_rules! wiring_in_this_build {
             registry.declare_product_text(product_text());
             // The screens a turn may open (spec 150), once every action is in
             // so a query's permission can be read.
-            registry.declare_screens(screen_facts(&registry, scripts)?)?;
+            screens::declare(&mut registry, surfaces(), scripts)?;
+            // A spoken action needs both its approval class and its screen.
+            for manifest in std::iter::once(xlarge_platform::manifest()?).chain(manifests()?) {
+                registry.declare_spoken(&manifest)?;
+            }
             // Written guides (spec 150, part D), once the screens they name
             // are in. A bad highlight stops the boot.
             let guides = guide_files()?;

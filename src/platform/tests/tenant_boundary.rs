@@ -1387,6 +1387,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/index_build.rs",
+        "start_statement(index)",
+        "the complete DEFINE INDEX statement from a compiled schema file, \
+         split by surql::overwritten_indexes, with no request values (spec 139)",
+    ),
+    (
+        "platform/src/index_build.rs",
         "questions(index)",
         "`INFO FOR TABLE` and `INFO FOR INDEX` over an index of a schema file \
          compiled into the program (spec 139); `surql::overwritten_indexes` \
@@ -1491,6 +1497,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          field names and its own fixed SurrealQL; every value from the caller, \
          including the limit and each filter, is a bound parameter (spec 148, \
          part D)",
+    ),
+    (
+        "platform/src/schema.rs",
+        "checks",
+        "fixed INFO statements over compiled schema names that surql::defined_indexes \
+         limits to ASCII identifiers. The expected definitions are bound",
     ),
     (
         "platform/src/schema.rs",
