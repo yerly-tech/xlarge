@@ -705,26 +705,40 @@ async fn finish(
     if pending.is_empty() {
         return complete(handle, found, record, surql).await;
     }
+    // Only upgrades queue indexes. Both commands and servers must publish
+    // before taking a turn, even when the file needs several turns.
+    let previous = found.as_ref().ok_or_else(|| AppError::busy("db.busy"))?;
+    let mut ready = previous.clone();
+    ready.definitions_version = Some(version);
+    if !record_applied(handle, Some(previous), ready).await? {
+        // A different file may have finished while we were applying ours.
+        // Never turn a lost race into a fresh extension revision.
+        if let Some(now) = stored_version(handle, module).await? {
+            if now.defined() > version
+                || (now.applied.version == version && now.applied.fingerprint == record.fingerprint)
+            {
+                return Ok(());
+            }
+            if now.applied.version == version {
+                return Err(AppError::internal("db.index_superseded").with("module", module));
+            }
+        }
+        // Retry the whole apply against the new baseline.
+        return Err(AppError::busy("db.busy"));
+    }
     if ONE_SHOT.try_with(|_| ()).is_ok() {
         eprintln!(
             "Waiting for {} background index build(s) for {module}",
             pending.len()
         );
-        crate::index_build::build_behind(handle, module, version, pending).await?;
+        crate::index_build::build_behind(handle, &record, pending).await?;
         return complete(handle, found, record, surql).await;
     }
 
-    // Background builds only occur on upgrades. Keep the previous applied
-    // version, fingerprint and migration hint intact until the last build.
-    if let Some(previous) = &found {
-        let mut ready = previous.clone();
-        ready.definitions_version = Some(version);
-        record_applied(handle, Some(previous), ready).await?;
-    }
     let handle = handle.clone();
     let surql = surql.to_owned();
     tokio::spawn(async move {
-        if crate::index_build::build_behind(&handle, &record.module, version, pending)
+        if crate::index_build::build_behind(&handle, &record, pending)
             .await
             .is_ok()
             && let Err(err) = complete(&handle, found, record, &surql).await
@@ -745,7 +759,8 @@ async fn complete(
         rebuild_indexes(handle, surql).await?;
     }
     record.applied_at = chrono::Utc::now();
-    record_applied(handle, found.as_ref(), record.current()).await
+    record_applied(handle, found.as_ref(), record.current()).await?;
+    Ok(())
 }
 
 /// Compare and write in one statement. A retry still compares against the
@@ -754,18 +769,21 @@ async fn record_applied(
     handle: &Handle,
     before: Option<&StoredVersion>,
     record: StoredVersion,
-) -> Result<()> {
+) -> Result<bool> {
     crate::db::again_on_conflict_for(crate::db::SCHEMA_RETRY_FOR, || async {
-        handle
+        let mut response = handle
             .conn()
             .query(
                 "LET $key = type::record('_schema_version', $module);
              IF $before = NONE {
-                 IF !record::exists($key) { CREATE $key CONTENT $row; };
+                 IF record::exists($key) { RETURN false; };
+                 CREATE $key CONTENT $row;
+                 RETURN true;
              } ELSE {
-                 UPDATE $key CONTENT $row WHERE version = $before.version
+                 LET $written = (UPDATE $key CONTENT $row WHERE version = $before.version
                      AND fingerprint = $before.fingerprint AND applied_at = $before.applied_at
-                     AND (definitions_version ?? 0) <= ($row.definitions_version ?? $row.version);
+                     AND (definitions_version ?? 0) <= ($row.definitions_version ?? $row.version));
+                 RETURN count($written) > 0;
              };",
             )
             .bind(("module", record.applied.module.clone()))
@@ -773,7 +791,7 @@ async fn record_applied(
             .bind(("row", record.clone()))
             .await?
             .check()?;
-        Ok(())
+        Ok(matches!(response.take(1)?, Some(true)))
     })
     .await
 }

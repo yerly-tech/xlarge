@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 
 use crate::db::Handle;
 use crate::error::{AppError, Result};
+use crate::schema::AppliedVersion;
 use crate::surql::IndexStatement;
 
 /// Where each index's fingerprint is kept, in every workspace's database.
@@ -258,14 +259,16 @@ static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// file and the server still reports every failed index through /health.
 pub(crate) async fn build_behind(
     handle: &Handle,
-    module: &str,
-    version: u32,
+    file: &AppliedVersion,
     indexes: Vec<IndexStatement>,
 ) -> Result<()> {
     let mut result = Ok(());
     for index in indexes {
-        let _turn = TURN.lock().await;
-        let outcome = watch(handle, module, version, &index).await;
+        let turn = &TURN;
+        #[cfg(test)]
+        let turn = tests::PROCESS_TURN.try_with(|turn| *turn).unwrap_or(turn);
+        let _turn = turn.lock().await;
+        let outcome = watch(handle, file, &index).await;
         match &outcome {
             Ok(()) => mark(handle, &index, false),
             Err(err) => {
@@ -319,9 +322,9 @@ impl Progress {
     }
 }
 
-async fn watch(handle: &Handle, module: &str, version: u32, index: &IndexStatement) -> Result<()> {
+async fn watch(handle: &Handle, file: &AppliedVersion, index: &IndexStatement) -> Result<()> {
     let wanted = fingerprint(index);
-    start(handle, module, version, index, &wanted).await?;
+    start(handle, file, index, &wanted).await?;
     // A competing server can replace the index after our atomic start.
     // Bound replacements, never the duration of the requested build.
     let mut retries = 2;
@@ -334,7 +337,7 @@ async fn watch(handle: &Handle, module: &str, version: u32, index: &IndexStateme
                     return Err(AppError::internal("db.index_changed"));
                 }
                 retries -= 1;
-                start(handle, module, version, index, &wanted).await?;
+                start(handle, file, index, &wanted).await?;
                 progress = Progress::new(Instant::now());
             }
             Some("ready") => return Ok(()),
@@ -353,11 +356,11 @@ async fn watch(handle: &Handle, module: &str, version: u32, index: &IndexStateme
 }
 
 /// Check and define in one database statement. A racing server rechecks on
-/// conflict. The fingerprint identifies the definition, never its readiness.
+/// conflict. Equal numbers can name different extension files. Once another
+/// file finishes and clears the marker, its recorded fingerprint wins.
 async fn start(
     handle: &Handle,
-    module: &str,
-    version: u32,
+    file: &AppliedVersion,
     index: &IndexStatement,
     wanted: &str,
 ) -> Result<()> {
@@ -365,8 +368,9 @@ async fn start(
         let mut response = handle
             .conn()
             .query(start_statement(index))
-            .bind(("module", module.to_owned()))
-            .bind(("version", version))
+            .bind(("module", file.module.clone()))
+            .bind(("version", file.version))
+            .bind(("file", file.fingerprint.clone()))
             .bind(("table", index.table.clone()))
             .bind(("name", index.name.clone()))
             .bind(("wanted", wanted.to_owned()))
@@ -386,7 +390,7 @@ async fn start(
                 }
             })?;
         if response.take::<Option<bool>>(0)? == Some(false) {
-            return Err(AppError::internal("db.index_superseded").with("module", module));
+            return Err(AppError::internal("db.index_superseded").with("module", &file.module));
         }
         Ok(())
     })
@@ -397,7 +401,8 @@ fn start_statement(index: &IndexStatement) -> String {
     format!(
         "IF schema::table::exists($table) AND schema::table::exists('{FINGERPRINT_TABLE}') {{
             LET $row = type::record('{versions}', $module);
-            IF ($row.version ?? 0) > $version OR ($row.definitions_version ?? 0) > $version {{
+            IF ($row.version ?? 0) > $version OR ($row.definitions_version ?? 0) > $version OR
+               ($row.version = $version AND $row.definitions_version = NONE AND $row.fingerprint != $file) {{
                 RETURN false;
             }};
             LET $key = type::record('{FINGERPRINT_TABLE}', [$table, $name]);

@@ -438,5 +438,14 @@ async fn a_one_shot_failure_names_the_index_and_finishes_its_siblings() -> Resul
     assert!(error.to_string().contains("ib_note.ib_bad"), "{error}");
     assert_eq!(building(&handle, "ib_good", "ib_note").await?.0, "ready");
     assert_eq!(schema::current_version(&handle, "notes").await?, Some(1));
+    assert_eq!(
+        schema::definitions_version(&handle, "notes").await?,
+        Some(2)
+    );
+    assert!(!schema::apply(&handle, "notes", 1, NOTES).await?);
+    let fixed = changed.replace("seen INVALID", "seen");
+    assert!(schema::one_shot(schema::apply(&handle, "notes", 2, &fixed)).await?);
+    assert_eq!(building(&handle, "ib_bad", "ib_note").await?.0, "ready");
+    assert_eq!(schema::current_version(&handle, "notes").await?, Some(2));
     Ok(())
 }

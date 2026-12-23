@@ -39,6 +39,15 @@ async fn only_finished_definitions_count_while_an_index_waits() -> Result<()> {
     Ok(())
 }
 
+fn revision(version: u32) -> AppliedVersion {
+    AppliedVersion {
+        module: "sample".into(),
+        version,
+        fingerprint: None,
+        applied_at: chrono::Utc::now(),
+    }
+}
+
 const FILE: &str = "DEFINE INDEX OVERWRITE by_n ON sample FIELDS n;";
 
 async fn sample(name: &str) -> Result<Handle> {
@@ -110,8 +119,8 @@ async fn a_deleted_workspace_does_not_leave_health_degraded() -> Result<()> {
         drop(turn);
         Result::Ok(())
     };
-    let (outcome, deleted) =
-        tokio::join!(biased; build_behind(&handle, "sample", 2, pending), delete);
+    let file = revision(2);
+    let (outcome, deleted) = tokio::join!(biased; build_behind(&handle, &file, pending), delete);
     deleted?;
     assert!(!in_error().iter().any(|key| key.starts_with("t_discarded.")));
     assert!(outcome.is_err(), "a deleted file must not be recorded");
@@ -241,7 +250,7 @@ async fn old_build_finishes_between_send_and_start() -> Result<()> {
     })
     .await
     .expect("old build ready")?;
-    build_behind(&handle, "sample", 2, pending).await?;
+    build_behind(&handle, &revision(2), pending).await?;
     changed(&handle, &index).await
 }
 
@@ -253,10 +262,8 @@ async fn two_starts_replace_the_old_build_once() -> Result<()> {
         DEFINE FIELD stamp ON _index_fingerprint TYPE uuid VALUE rand::uuid();
         DEFINE EVENT count_start ON _index_fingerprint WHEN true THEN { CREATE starts; };";
     handle.conn().query(count).await?.check()?;
-    tokio::try_join!(
-        watch(&handle, "sample", 3, &index),
-        watch(&peer, "sample", 3, &index)
-    )?;
+    let file = revision(3);
+    tokio::try_join!(watch(&handle, &file, &index), watch(&peer, &file, &index))?;
     changed(&handle, &index).await?;
     let starts: Option<i64> = handle
         .conn()
@@ -367,7 +374,7 @@ async fn newer_definitions_between_send_and_start_block_the_old_build() -> Resul
         .query("UPDATE _schema_version:sample SET definitions_version = 3")
         .await?
         .check()?;
-    let error = build_behind(&handle, "sample", 2, pending)
+    let error = build_behind(&handle, &revision(2), pending)
         .await
         .expect_err("obsolete build");
     assert_eq!(error.code, "db.index_superseded");
@@ -390,4 +397,139 @@ fn an_aborted_competing_definition_is_replaced() -> Result<()> {
         "db.index_watch_ended"
     );
     Ok(())
+}
+
+tokio::task_local! {
+    pub(super) static PROCESS_TURN: &'static tokio::sync::Mutex<()>;
+}
+
+const SECOND: &str = "DEFINE INDEX OVERWRITE by_c ON sample FIELDS m;";
+
+async fn wait_for_start(handle: &Handle, index: &IndexStatement) -> Result<()> {
+    let wanted = fingerprint(index);
+    while found(handle, index).await?.kept_fingerprint.as_ref() != Some(&wanted) {
+        tokio::task::yield_now().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_newer_command_protects_its_first_index_until_the_last_is_ready() -> Result<()> {
+    let (handle, index) = populated("interleaved").await?;
+    let first = "DEFINE INDEX OVERWRITE by_a ON sample FIELDS n;";
+    let by_a = crate::surql::overwritten_indexes(first).1.remove(0);
+    let old = format!("{first}\n{FILE}\nDEFINE INDEX OVERWRITE by_z ON sample FIELDS n;");
+    let new = format!("{CHANGED}\n{SECOND}");
+    tokio::time::timeout(TEST_BUDGET, async {
+        schema::apply(&handle, "sample", 2, &old).await?;
+        // Join the FIFO behind by_a. The older by_n gets its turn between
+        // the command's by_n and by_c, before version 3 can be recorded.
+        wait_for_start(&handle, &by_a).await?;
+        schema::one_shot(schema::apply(&handle, "sample", 3, &new)).await?;
+        let _done = TURN.lock().await;
+        assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+        changed(&handle, &index).await?;
+        assert!(in_error().contains(&"t_interleaved.sample.by_n".to_owned()));
+        Result::Ok(())
+    })
+    .await
+    .expect("both queues finished")
+}
+
+#[tokio::test]
+async fn a_newer_command_precedes_an_older_queue_in_another_process() -> Result<()> {
+    static OTHER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let (handle, index) = populated("processes").await?;
+    let peer = handle.own_session().await?;
+    let turn = TURN.lock().await;
+    schema::apply(&handle, "sample", 2, FILE).await?;
+    let command = PROCESS_TURN.scope(
+        &OTHER,
+        schema::one_shot(schema::apply(&peer, "sample", 3, CHANGED)),
+    );
+    let older = async {
+        wait_for_start(&handle, &index).await?;
+        drop(turn);
+        let _done = TURN.lock().await;
+        Result::Ok(())
+    };
+    tokio::time::timeout(TEST_BUDGET, async { tokio::try_join!(command, older) })
+        .await
+        .expect("both processes finished")?;
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+    changed(&handle, &index).await
+}
+
+#[tokio::test]
+async fn a_killed_command_can_resume_while_an_older_server_serves() -> Result<()> {
+    let (handle, index) = populated("killed").await?;
+    schema::carried_versions(&handle, [("sample".into(), Some(1))]).await?;
+    let new = format!("{CHANGED}\n{SECOND}");
+    {
+        let command = schema::one_shot(schema::apply(&handle, "sample", 3, &new));
+        tokio::pin!(command);
+        tokio::select! {
+            result = &mut command => panic!("command finished early: {result:?}"),
+            result = tokio::time::timeout(TEST_BUDGET, wait_for_start(&handle, &index)) => result.expect("first build started")?,
+        }
+    }
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(0));
+    assert_eq!(
+        schema::migration_version(&handle, "sample", 3).await?,
+        Some(1)
+    );
+    assert!(!schema::apply(&handle, "sample", 2, FILE).await?);
+    let rows: Option<i64> = handle
+        .conn()
+        .query("RETURN count(SELECT * FROM sample)")
+        .await?
+        .take(0)?;
+    assert_eq!(rows, Some(30000));
+    assert_eq!(
+        schema::definitions_version(&handle, "sample").await?,
+        Some(3)
+    );
+    assert!(schema::one_shot(schema::apply(&handle, "sample", 3, &new)).await?);
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+    changed(&handle, &index).await?;
+    changed(
+        &handle,
+        &crate::surql::overwritten_indexes(SECOND).1.remove(0),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_command_rechecks_the_row_when_publication_loses_a_race() -> Result<()> {
+    let handle = sample("publication").await?;
+    // Another file finishes after the initial read, before we publish.
+    let file = format!(
+        "{CHANGED}\n-- recompute\nUPDATE _schema_version:sample SET version = 2 WHERE version = 1;"
+    );
+    schema::one_shot(schema::apply(&handle, "sample", 3, &file)).await?;
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_extension_queue_cannot_replace_another_file_recorded_at_the_same_number() -> Result<()>
+{
+    static OTHER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let handle = sample("equal").await?;
+    let turn = TURN.lock().await;
+    schema::apply_when_changed(&handle, "sample", FILE).await?;
+    PROCESS_TURN
+        .scope(
+            &OTHER,
+            schema::one_shot(schema::apply_when_changed(&handle, "sample", CHANGED)),
+        )
+        .await?;
+    assert_eq!(schema::current_version(&handle, "sample").await?, Some(2));
+    drop(turn);
+    let _done = TURN.lock().await;
+    changed(
+        &handle,
+        &crate::surql::overwritten_indexes(CHANGED).1.remove(0),
+    )
+    .await
 }
