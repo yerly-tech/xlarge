@@ -19,7 +19,7 @@ chrono = { version = "0.4", features = ["serde"] }
 rust_decimal = { version = "1", features = ["serde-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-surrealdb = { version = "4.1.2", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
+surrealdb = { version = "4.1.4", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
 xlarge = { package = "xlarge-server", path = "../../../src/apps/server" }
 xlarge-platform = { path = "../../../src/platform" }
 

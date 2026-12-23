@@ -127,6 +127,10 @@ DEFINE FIELD OVERWRITE seal_previous ON journal_entry TYPE option<string> READON
 -- Present only inside one backfill transaction. Ordinary record sessions cannot
 -- write this table, and a failed transaction rolls the marker back with its work.
 DEFINE TABLE OVERWRITE ledger_backfill_active SCHEMAFULL PERMISSIONS FOR select FULL;
+-- One high-water mark per company, ledger and journal. Only the entry
+-- event and the upgrade write it, never a record session directly.
+DEFINE TABLE OVERWRITE journal_watermark SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE newest ON journal_watermark TYPE datetime;
 DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entry
     WHEN $event = "CREATE"
     THEN {
@@ -161,13 +165,26 @@ DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entr
         IF !record::exists(type::record('ledger_backfill_active', 'write')) {
             UPSERT type::record('fiscal_period_key', $after.period) SET at = time::now();
         };
+        -- Open months count too. A mirror carries its original stamp, so
+        -- repairing an older one cannot move the journal backwards.
+        LET $scope = [record::id($after.company ?? company:the),
+                      $after.ledger ?? 'VUK', $after.journal ?? 'general'];
+        LET $newest = (SELECT VALUE newest FROM type::record('journal_watermark', $scope))[0];
+        LET $at = time::max([$newest ?? $after.created_at, $after.created_at]);
+        IF $newest = NONE OR $at > $newest {
+            UPSERT type::record('journal_watermark', $scope) SET newest = $at;
+        };
         -- A closed month still refuses a posting, unless the owner granted
         -- this writer a lock exception for this month that has not run out
         -- (spec 196). The person is the user id stored on the entry.
         IF (SELECT VALUE state FROM type::record('fiscal_period', $after.period))[0] = 'closed'
             AND !record::exists(type::record('ledger_backfill_active', 'write')) {
+            -- Editor writes may commit out of stamp order. Check the later
+            -- instant so a clock step back cannot reopen an expired grant.
+            -- A record session cannot choose its own check time.
+            LET $check_at = IF $auth = NONE { $at } ELSE { time::now() };
             LET $excuse = (SELECT VALUE id FROM period_exception
-                WHERE period = $after.period AND person = $after.created_by AND until > time::now()
+                WHERE period = $after.period AND person = $after.created_by AND until > $check_at
                   AND (ledger ?? 'VUK') = ($after.ledger ?? 'VUK')
                 LIMIT 1)[0];
             IF $excuse = NONE {
@@ -824,3 +841,14 @@ DEFINE INDEX OVERWRITE accrual_source_once ON accrual_line
 DEFINE EVENT OVERWRITE accrual_line_is_kept ON TABLE accrual_line
     WHEN $event = 'UPDATE' OR $event = 'DELETE'
     THEN { THROW '{"code":"accounting.accrual_line_is_kept"}' };
+
+-- recompute
+-- Seed once on upgrade without modifying history. Legacy groups with
+-- missing fields can map to the same key as an explicit default.
+FOR $row IN (SELECT company, ledger, journal, time::max(created_at) AS latest
+             FROM journal_entry GROUP BY company, ledger, journal) {
+    LET $scope = [record::id($row.company ?? company:the),
+                  $row.ledger ?? 'VUK', $row.journal ?? 'general'];
+    UPSERT type::record('journal_watermark', $scope)
+        SET newest = time::max([newest ?? $row.latest, $row.latest]);
+};

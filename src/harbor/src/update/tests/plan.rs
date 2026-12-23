@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_compose_file_that_does_not_open_the_3x_store_is_not_moved_by_guess() {
-        let (request, _key, folder) = prepared_with("move-unknown", false, Some("4.1.2"));
+        let (request, _key, folder) = prepared_with("move-unknown", false, Some("4.1.4"));
         let compose = folder.join("install").join("compose.yml");
         let text = std::fs::read_to_string(&compose).expect("compose");
         std::fs::write(&compose, text.replace("xlarge.db", "elsewhere.db")).expect("write");

@@ -60,7 +60,7 @@ serde_path_to_error = { workspace = true }
 sha2 = { workspace = true }
 surrealdb = { workspace = true }
 # Compare parsed field definitions with the live catalogue before overwriting.
-surrealdb-expr = { version = "=4.1.2", default-features = false }
+surrealdb-expr = { version = "=4.1.4", default-features = false }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 # The local device bridge of spec 192, group H: JSON over a localhost

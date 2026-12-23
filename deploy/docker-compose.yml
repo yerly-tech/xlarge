@@ -14,7 +14,7 @@ name: xlarge
 
 services:
   database:
-    image: surrealdb/surrealdb:v4.1.2@sha256:434464f9ec632a1ee250638f5b32e191b83f2636801918092aeaf33e5bc09e42
+    image: surrealdb/surrealdb:v4.1.4@sha256:ab0fa8023d09a54dab91f1b5cadbfe30f943f8f14694e734aa3cc49e30aee037
     # Imported every time the database starts, so it is idempotent: it
     # defines (or overwrites) the namespace user the server uses, from a file
     # the operator controls. This is the root user's only long-term job.
