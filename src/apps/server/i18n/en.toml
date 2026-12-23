@@ -236,6 +236,7 @@
 "eval.no_workspace" = "A question names a kind with no seeded workspace."
 "eval.out_unwritable" = "The evaluation's output could not be written."
 "eval.record_missing" = "A seeded record the question names is not in the workspace."
+"eval.inputs" = "The evaluation could not record the original inputs."
 "eval.unreadable" = "The evaluation set could not be read."
 "eval.unwritable" = "The evaluation's answer could not be written as JSON."
 "eval.bad_budget" = "The budget is not a dollar amount such as 1.25."
