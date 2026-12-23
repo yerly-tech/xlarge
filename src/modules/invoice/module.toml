@@ -339,6 +339,7 @@ quantities = [
   # holds, both worked out; a refund's amount; a return's version and what came back.
   "invoice_payment.amount", "invoice_payment.version",
   "invoice_payment.refunded", "invoice_payment.held", "invoice_refund.amount", "invoice_return.version",
+  "invoice_return_line.allocation_version", "invoice_note_line.allocation_version",
   "invoice_return_line.qty", "invoice_return_line.net", "invoice_return_line.vat", "invoice_return_line.withheld", "invoice.total",
   # What a line charged: its place, how much, at what price, discount and VAT.
   # The fraction copied onto the line, and the fraction the empty table holds (spec 163).

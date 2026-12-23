@@ -1,6 +1,7 @@
 -- invoice, schema version 38: keep allocated net and taxes on return lines,
 -- VAT and withholding on price note lines and base withholding on notes.
--- Missing amounts retain the previous pricing rules.
+-- The invoice version orders reversals even when a return was opened
+-- before its lines were added. Missing amounts retain the previous rules.
 --
 -- invoice, schema version 37: keep dated settlement differences on the
 -- invoice. A voided payment holds zero, including a legacy full refund.
@@ -1127,6 +1128,25 @@ DEFINE EVENT OVERWRITE invoice_return_is_only_voided ON TABLE invoice_return
                OR $after.base_withheld != $before.base_withheld {
                 THROW '{"code":"invoice.return_kept"}'
             };
+            -- A later reversal used this row's amounts. Older rows predate
+            -- version stamps, so compare their document creation times.
+            LET $parts = SELECT line, allocation_version FROM invoice_return_line
+                WHERE document = $before.id;
+            FOR $part IN $parts {
+                LET $later_returns = SELECT VALUE id FROM invoice_return_line
+                    WHERE line = $part.line AND document != $before.id AND document.voided_at = NONE
+                      AND ((allocation_version ?? -1) > ($part.allocation_version ?? -1)
+                        OR (allocation_version = NONE AND $part.allocation_version = NONE
+                            AND document.created_at > $before.created_at)) LIMIT 1;
+                LET $later_credits = SELECT VALUE id FROM invoice_note_line
+                    WHERE line = $part.line AND document.direction = 'credit'
+                      AND ((allocation_version ?? -1) > ($part.allocation_version ?? -1)
+                        OR (allocation_version = NONE AND $part.allocation_version = NONE
+                            AND document.created_at > $before.created_at)) LIMIT 1;
+                IF array::len($later_returns) > 0 OR array::len($later_credits) > 0 {
+                    THROW '{"code":"invoice.return_has_later_reversal","field":"id"}'
+                };
+            };
         };
     };
 
@@ -1138,6 +1158,7 @@ DEFINE FIELD OVERWRITE document ON invoice_return_line TYPE record<invoice_retur
 DEFINE FIELD OVERWRITE invoice ON invoice_return_line TYPE record<invoice> READONLY;
 DEFINE FIELD OVERWRITE line ON invoice_return_line TYPE record<invoice_line> READONLY
     ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE allocation_version ON invoice_return_line TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE qty ON invoice_return_line TYPE decimal READONLY ASSERT $value > 0dec;
 DEFINE FIELD OVERWRITE net ON invoice_return_line TYPE option<decimal> READONLY
     ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
@@ -1266,6 +1287,7 @@ DEFINE FIELD OVERWRITE document ON invoice_note_line TYPE record<invoice_note>
 DEFINE FIELD OVERWRITE invoice ON invoice_note_line TYPE record<invoice>;
 DEFINE FIELD OVERWRITE line ON invoice_note_line TYPE record<invoice_line>
     ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE allocation_version ON invoice_note_line TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE net ON invoice_note_line TYPE decimal ASSERT $value > 0dec;
 -- NONE on notes issued before version 38. The code and fraction live on
 -- the immutable invoice line. Only new notes carry them.
@@ -1281,10 +1303,7 @@ DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_not
         IF $after.line.invoice != $after.invoice OR $after.invoice != $after.document.invoice {
             THROW '{"code":"invoice.no_such_line","field":"line"}'
         };
-        -- The cap is the original lines' gross plus the cash-rounding plug,
-        -- not what is still open and not what a goods return already took
-        -- off. Earlier credit notes count; a debit note does not raise the
-        -- cap. A negative plug shrinks the cap.
+        -- Keep the cash-rounding limit as well as the line's remaining net.
         IF $after.document.direction = 'credit' {
             LET $invoice = $after.invoice;
             LET $places = $invoice.places ?? 2;
@@ -1361,6 +1380,17 @@ DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_not
                 WHERE invoice = $after.invoice AND document.direction = 'credit');
             IF $credited > $gross {
                 THROW '{"code":"invoice.credit_exceeds_invoice","field":"net"}'
+            };
+            -- The action also checks older invoices without frozen line amounts.
+            IF $after.line.issued_net != NONE {
+                LET $price_net = <decimal> math::sum(SELECT VALUE net FROM invoice_note_line
+                    WHERE line = $after.line AND document.direction = 'credit');
+                LET $returned_net = <decimal> math::sum(SELECT VALUE
+                    net ?? fn::money_half_up(line.issued_net * (qty / line.qty), $places)
+                    FROM invoice_return_line WHERE line = $after.line AND document.voided_at = NONE);
+                IF $price_net + $returned_net > $after.line.issued_net {
+                    THROW '{"code":"invoice.credit_exceeds_line","field":"net"}'
+                };
             };
         };
     };

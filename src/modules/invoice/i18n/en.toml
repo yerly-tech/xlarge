@@ -309,6 +309,8 @@
 "invoice.mail.body" = "Invoice {number} is attached."
 "invoice.mail_not_queued" = "The invoice was not queued."
 "invoice.mail_not_marked" = "The sent mark was not written."
+"invoice.credit_exceeds_line" = "The credit exceeds the net remaining on this invoice line."
+"invoice.return_has_later_reversal" = "A later return or price credit still applies to this line."
 "invoice.credit_exceeds_invoice" = "This is more than the invoice's total less earlier price notes."
 "invoice.note_needs_a_line" = "A price note needs a line."
 "invoice.note_kept" = "A price note is never changed or deleted."

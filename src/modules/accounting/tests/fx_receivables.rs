@@ -2049,7 +2049,11 @@ async fn refund_payment(world: &World, payment: &str, amount: &str) -> Result<()
 #[tokio::test]
 async fn withheld_credits_and_refunds_settle_in_either_order() -> Result<()> {
     let world = closing_world("TRY").await?;
-    let cases = [("55", "50", false), ("110", "100", false), ("55", "50", true)];
+    let cases = [
+        ("55", "50", false),
+        ("110", "100", false),
+        ("55", "50", true),
+    ];
     for (refund, net, credit_first) in cases {
         let sale = issue_withheld(&world, "TRY", None, &[("1", "100")]).await?;
         let id = &sale.row.id;
@@ -2079,23 +2083,26 @@ async fn closing_parts_goods_after_an_excess_price_credit() -> Result<()> {
     let sale = issue_withheld(&world, "TRY", None, &[("1", "100"), ("1", "100")]).await?;
     let id = &sale.row.id;
     // Restore a credit written when only the invoice-wide cap applied.
-    world.handle.conn().query(
-        "OPTION IMPORT;
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT;
          CREATE invoice_note:old SET invoice = type::record('invoice',$sale),
          partner = type::record('partner',$partner), direction = 'credit',
          number = 'EAR2026000000009', profile = 'earsiv', issued_on = '2026-09-30',
          base_settled = 16500, base_vat = 3000, base_withheld = 1500, created_by = app_user:owner;
          CREATE invoice_note_line SET document = invoice_note:old,
          invoice = type::record('invoice',$sale), line = type::record('invoice_line',$line),
-         net = 150dec, vat = 30dec, withheld = 15dec;"
-    )
-    .bind(("sale", id.clone()))
-    .bind(("partner", world.customer.clone()))
-    .bind(("line", sale.lines[0].row.id.clone()))
-    .await
-    .map_err(AppError::from)?
-    .check()
-    .map_err(AppError::from)?;
+         net = 150dec, vat = 30dec, withheld = 15dec;",
+        )
+        .bind(("sale", id.clone()))
+        .bind(("partner", world.customer.clone()))
+        .bind(("line", sale.lines[0].row.id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
     twice(&world).await?;
     let entry = standing(&world, "note:old").await?;
     assert!(entry.is_some());

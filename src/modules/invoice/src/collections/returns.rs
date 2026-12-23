@@ -259,8 +259,8 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .cloned()
         .unwrap_or_default();
     let finish = input.qty == line.left || prior.net + line_net >= source.net;
-    // A credit past one line's value has already reversed part of the
-    // invoice's other lines. Include this return's other rows in the limit.
+    // Legacy credits could exceed one line. Keep the invoice limits too,
+    // counting this return's other rows.
     let take = |part: Decimal, on_line: Decimal, on_invoice: Decimal| {
         let left = on_line.min(on_invoice).max(Decimal::ZERO);
         if finish { left } else { part.min(left) }
@@ -301,7 +301,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
                             AND position = $position)[0];
              CREATE invoice_return_line SET document = type::record('invoice_return', $id),
                  invoice = type::record('invoice', $invoice), line = $line,
-                 qty = type::decimal($qty), net = type::decimal($net),
+                 allocation_version = $seen, qty = type::decimal($qty), net = type::decimal($net),
                  vat = type::decimal($vat), withheld = type::decimal($withheld);
              UPDATE type::record('invoice_return', $id) SET base_settled = $base_settled,
                  base_vat = $base_vat, base_withheld = $base_withheld

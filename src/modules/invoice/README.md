@@ -176,8 +176,9 @@ name it (spec 020).
 - **Price credit notes** (`invoice_note`, `invoice_note_line`, spec 178): a
   discount or a price difference against an issued sale, linked to that
   invoice. Each line is a net amount plus VAT at the original line's rate.
-  There is no quantity, so stock does not move. The note's total may not
-  pass the original invoice's rounded total less earlier credit notes. Issued,
+  There is no quantity, so stock does not move. Each credit line is limited to
+  its original net less earlier credits and live returns on that line.
+  The rounded invoice total less earlier credits also limits the gross. Issued,
   it takes the next number of the original invoice's series. Nothing on it
   changes and it is never deleted. Posting reverses the revenue (600, or
   601 on an export), output VAT (391) and any VAT withheld. Each line
@@ -188,8 +189,7 @@ name it (spec 020).
   From schema 38 each credit takes the tax on the cumulative net of
   its line less the tax already reversed by credits and live returns.
   At the exact line net, the credit takes the remaining VAT and
-  withholding. Beyond it, the line's fraction applies to the cumulative
-  VAT because the gross cap covers the whole invoice. Base amounts use the same difference
+  withholding. Base amounts use the same difference
   on converted totals, as the invoice converts each tax once.
   The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
   It names the original invoice in BillingReference and writes quantity 1 because
@@ -240,8 +240,11 @@ name it (spec 020).
   rows keep their quantity-based amounts where a field is absent.
   The last live quantity or the return that exhausts the line alongside
   price credits takes the remainder. Each amount is limited to what is
-  left on both the line and invoice. Goods returned after an excess price
-  credit on their line therefore count towards quantity with zero value.
+  left on both the line and invoice. Older credits that exceeded their
+  line keep their entries. A return cannot be voided while a later live
+  return or price credit depends on any of its lines. The invoice version
+  when each line was added determines the order. For two older rows the
+  document creation times determine it.
 - **Withholding** (`invoice_withholding`, spec 163): a line may name a code
   from the table, and the fraction of that line's VAT the customer withholds.
   The fraction is copied onto the line, so a later change to the table does

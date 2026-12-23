@@ -2,11 +2,10 @@
 //! the amount, or a debit, which raises it.
 //!
 //! Not a goods return: each line is a net amount plus VAT at the original
-//! line's rate. There is no quantity, so stock does not move. A credit
-//! note's gross may not pass the original invoice's line total less earlier
-//! credit notes — not what is still open, and not what a goods return
-//! already took off. A debit note does not raise that cap, and it has no
-//! cap of its own. Posting a credit reverses the revenue and the output
+//! line's rate. There is no quantity, so stock does not move. Each credit
+//! is limited to the line net left after live returns and earlier credits.
+//! The rounded invoice gross remains a second limit. Debits have no cap
+//! and do not enlarge either limit. Credits reverse revenue, output
 //! VAT and withholding. A debit adds them. The customer owes the gross
 //! less any VAT withheld.
 
@@ -188,9 +187,14 @@ fn credit_taxes(
     prior: Option<&crate::allocation::Returned>,
 ) -> Result<(Decimal, Decimal)> {
     let before = prior.cloned().unwrap_or_default();
+    let left = (line.net - before.net).max(Decimal::ZERO);
+    if net > left {
+        return Err(AppError::new("invoice.credit_exceeds_line")
+            .with("position", line.row.position.to_string())
+            .with("left", left.normalize().to_string())
+            .on_field("net"));
+    }
     let total = before.net + net;
-    // The gross cap is invoice-wide. Past this line's face value its
-    // withholding fraction still applies to the entire cumulative VAT.
     let (vat, held) = if total == line.net {
         (line.vat, line.withheld)
     } else {
@@ -469,6 +473,7 @@ const NOTE_LINES: &str = "
             document = type::record('invoice_note', $id),
             invoice = type::record('invoice', $invoice),
             line = type::record('invoice_line', $line.id),
+            allocation_version = $seen,
             net = type::decimal($line.net), vat = type::decimal($line.vat), withheld = type::decimal($line.withheld);
     };";
 
@@ -601,15 +606,12 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     };
     let payable = crate::allocation::minor(adding - withheld, places)?;
     let (base_settled, base_gross) = if debit {
-        // What is owed and what 120 holds stay whole numbers with the note,
-        // or it is refused by name before it is written.
         (None, Some(standing.convert(adding)?))
     } else {
         (Some(standing.takes(payable)?), None)
     };
-    // The cap is the rounded total: the lines' gross plus the cash-rounding
-    // plug. A goods return does not shrink it, what was already paid does
-    // not either, and a debit does not raise it. Only a credit is held to it.
+    // A negative cash-rounding plug can make the invoice's gross limit
+    // tighter than the sum of the individual lines.
     if !debit {
         let cap = invoice.gross;
         let earlier = standing.credits.price_gross;
