@@ -2,7 +2,7 @@
 //! what the import, the calendar, the guides and `screen.open` read from them.
 
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::registry::Registry;
+use xlarge_platform::registry::{Registry, ReviewField};
 
 use super::{dictionary, manifests, surfaces};
 
@@ -357,7 +357,7 @@ pub(super) fn hang(
 #[derive(Default)]
 struct FormFields {
     drafts: Vec<xlarge_platform::registry::DraftField>,
-    reviews: std::collections::BTreeMap<(String, String), (String, String)>,
+    reviews: std::collections::BTreeMap<(String, String), ReviewField>,
 }
 
 /// Every submitting form can supply review labels. Only dialog forms
@@ -393,7 +393,14 @@ fn form_fields(def: &xlarge_catalog::SurfaceDef) -> FormFields {
                     .unwrap_or("record");
                 fields.reviews.insert(
                     (action.to_string(), format!("{}.{key}", component.id)),
-                    (label.to_string(), format.to_string()),
+                    ReviewField {
+                        label: label.to_string(),
+                        format: format.to_string(),
+                        lookup: column
+                            .get("review_lookup")
+                            .and_then(toml::Value::as_str)
+                            .map(str::to_owned),
+                    },
                 );
             }
         }
@@ -428,7 +435,11 @@ fn form_fields(def: &xlarge_catalog::SurfaceDef) -> FormFields {
             .unwrap_or_default();
         fields.reviews.insert(
             (submit.to_string(), field.to_string()),
-            (label.to_string(), input.to_string()),
+            ReviewField {
+                label: label.to_string(),
+                format: input.to_string(),
+                lookup: None,
+            },
         );
         if form.properties.get("dialog").and_then(toml::Value::as_bool) != Some(true) {
             continue;
@@ -525,6 +536,15 @@ pub(super) fn screen_facts(
         let needs_record = def.about.is_some() || def.reads.iter().any(|read| read.about.is_some());
         let module = def.surface.split('.').next().unwrap_or("").to_string();
         let fields = form_fields(&def);
+        for lookup in fields
+            .reviews
+            .values()
+            .filter_map(|field| field.lookup.as_deref())
+        {
+            if registry.get(lookup)?.kind != xlarge_platform::registry::ActionKind::Read {
+                return Err(AppError::internal("surface.invalid").with("surface", &def.surface));
+            }
+        }
         let components = def
             .components
             .iter()

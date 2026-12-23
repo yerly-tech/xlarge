@@ -639,9 +639,15 @@ fn assistant_reviews_use_the_submitting_forms_words_and_formats() {
             .screens()
             .find_map(|screen| screen.review_fields.get(&lookup));
         assert_eq!(
-            field,
-            Some(&(label.to_string(), format.to_string())),
+            field.map(|field| (field.label.as_str(), field.format.as_str())),
+            Some((label, format)),
             "{action} {key}"
         );
+        if key == "lines.account" {
+            assert_eq!(
+                field.and_then(|field| field.lookup.as_deref()),
+                Some("accounting.account")
+            );
+        }
     }
 }

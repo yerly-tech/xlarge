@@ -23,9 +23,9 @@ import { Icon } from "./icons";
 import { ACCENT, accentOf, toneOf, type Tone } from "./look";
 import { headers } from "./session";
 import { toServer } from "./door";
-import { request } from "./request";
+import { isRead, request } from "./request";
 import { language, loadWholeWords, t } from "./i18n";
-import { confirmation, fieldsOf, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
+import { confirmation, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
 import { fromKurus } from "./figures";
@@ -518,7 +518,9 @@ function Steps(props: Props): JSX.Element {
                               </>
                             }
                           >
-                            <Badge tone="success">{props.ctx.t("agents.outcome.taken")}</Badge>
+                            <span tabindex="-1" ref={(element) => queueMicrotask(() => element.focus())}>
+                              <Badge tone="success">{props.ctx.t("agents.outcome.taken")}</Badge>
+                            </span>
                           </Show>
                         </Show>
                         <Show when={step.opens}>
@@ -555,6 +557,31 @@ function Steps(props: Props): JSX.Element {
   );
 }
 
+/** Only read the declared name as the signed-in person. A masked value
+ *  never reaches this lookup, and an unavailable name leaves the code. */
+function ReviewName(props: { lookup: string; code: string }): JSX.Element {
+  const [name, setName] = createSignal(props.code);
+  createEffect(
+    () => ({ action: props.lookup, code: props.code }),
+    ({ action, code }) => {
+      if (!isRead(action)) return;
+      const controller = new AbortController();
+      void request(toServer("/api/v1/action"), {
+        method: "POST",
+        headers: headers(),
+        signal: controller.signal,
+        body: JSON.stringify({ surfaceId: "", action, context: { code } }),
+      }).then(async (response) => {
+        if (!response.ok) return;
+        const record = await response.json();
+        if (typeof record?.name === "string" && record.name) setName(record.name);
+      }).catch(() => {});
+      return () => controller.abort();
+    },
+  );
+  return <span>{name()}</span>;
+}
+
 /** Both places where a person takes a waiting step use the same card. */
 export function StepReview(props: {
   step: ReviewStep;
@@ -565,6 +592,14 @@ export function StepReview(props: {
   const card = props.card;
   const description = createUniqueId();
   const previous = document.activeElement;
+  let submitted = false;
+  const focusAnswer = (answer: HTMLElement) => {
+    if (!submitted || props.onClose) return;
+    queueMicrotask(() => {
+      const next = answer.parentElement?.querySelector<HTMLElement>("[data-waiting-step]");
+      (next ?? answer).focus();
+    });
+  };
   const restoreFocus = () => {
     if (previous instanceof HTMLElement) queueMicrotask(() => previous.focus());
   };
@@ -584,8 +619,9 @@ export function StepReview(props: {
     const fallback = label(`${props.step.action.split(".")[0]}.field.${snake}`, readable);
     return code && code !== key ? label(code, fallback) : fallback;
   };
-  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>): JSX.Element => {
+  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string): JSX.Element => {
     if (value === "[personal]" || value === "[masked]" || value === "[redacted]") return t("agents.step.hidden");
+    if (typeof value === "string" && lookup) return <ReviewName lookup={lookup} code={value} />;
     if (typeof value === "boolean") return t(value ? "agents.step.yes" : "agents.step.no");
     if (Array.isArray(value)) {
       if (!value.length) return "[]";
@@ -596,7 +632,7 @@ export function StepReview(props: {
       );
     }
     if (value && typeof value === "object") {
-      const entries = Object.entries(value);
+      const entries = presentFields(value);
       if (!entries.length) return "{}";
       return (
         <dl class="grid min-w-0 gap-1">
@@ -604,24 +640,25 @@ export function StepReview(props: {
             {([key, item]) => (
               <div class="min-w-0">
                 <dt class="font-semibold">{fieldLabel(key, columns?.[key]?.label)}</dt>
-                <dd>{display(item, columns?.[key]?.format)}</dd>
+                <dd>{display(item, columns?.[key]?.format, undefined, columns?.[key]?.lookup)}</dd>
               </div>
             )}
           </For>
         </dl>
       );
     }
-    if (value === null || value === "") return JSON.stringify(value);
+    if (value == null || value === "") return "";
     const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
     return shown(value, format || (date ? "date" : ""), props.step.input.currency) || String(value);
   };
   return (
     <Show when={card.state() !== "cancelled"}>
-      <Show when={card.state() !== "taken"} fallback={<p>{t("agents.outcome.taken")}</p>}>
+      <Show when={card.state() !== "taken"} fallback={<p tabindex="-1" ref={focusAnswer}>{t("agents.outcome.taken")}</p>}>
         <div
           role="alertdialog"
           aria-label={t("action.confirm")}
           aria-describedby={description}
+          data-waiting-step={props.step.outcome === "waiting" ? "" : undefined}
           tabindex="-1"
           ref={(element) => {
             if (props.focusOnMount !== false) queueMicrotask(() => element.focus());
@@ -653,6 +690,7 @@ export function StepReview(props: {
             class="xl-button xl-button-danger"
             aria-disabled={busy() ? "true" : "false"}
             onClick={async () => {
+              submitted = true;
               if (await card.take()) props.onClose?.(true);
               if (props.step.outcome !== "waiting") restoreFocus();
             }}

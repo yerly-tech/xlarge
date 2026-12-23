@@ -198,7 +198,7 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   ];
   const step = {
     action: "accounting.add_entry", outcome: "waiting",
-    input: { lines, description: "Journal review", day: null, sendCopy: true, is_final: false },
+    input: { lines, description: "Journal review", day: null, postedOn: "2026-12-22", sendCopy: true, is_final: false },
     preview: {
       lines: {
         value: [{ ...lines[0], note: "[personal]" }, lines[1]],
@@ -222,11 +222,8 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   const cards = bubble.getByRole("alertdialog");
   await expect(cards).toHaveCount(2);
   const first = cards.first();
-  await expect.soft(first).toBeFocused();
-  const yes = (card: typeof first) => card.getByRole("button", { name: text("action.yes_go_ahead") });
-  await yes(first).press("Enter");
-  await expect(cards).toHaveCount(1);
-  await expect.soft(cards.first()).toBeFocused();
+  await expect(first).toBeFocused();
+  const yes = first.getByRole("button", { name: text("action.yes_go_ahead") });
   await expect(first).toContainText(text("accounting.field.lines"));
   const rows = first.getByRole("listitem");
   await expect(rows).toHaveCount(2);
@@ -242,12 +239,16 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   await expect(first).not.toContainText("null");
   await expect(first).not.toContainText(text("accounting.field.day"));
   await expect(rows.first()).not.toContainText(text("accounting.field.credit"));
+  await expect(first).toContainText("22.12.2026");
   await expect(first).toContainText("Send copy");
   await expect(first).toContainText("Is final");
   await expect(first).toContainText(text("agents.step.yes"));
   await expect(first).toContainText(text("agents.step.no"));
   expect(await first.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await yes(cards.first()).press("Enter");
+  await yes.press("Enter");
+  await expect(cards).toHaveCount(1);
+  await expect(first).toBeFocused();
+  await yes.press("Enter");
   await expect(cards).toHaveCount(0);
   await expect(bubble.getByText(text("agents.outcome.taken"), { exact: true }).last()).toBeFocused();
 });

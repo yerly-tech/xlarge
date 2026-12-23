@@ -47,6 +47,7 @@ label = "accounting.field.code"
 [[components.columns]]
 field = "accountName"
 review_field = "account"
+review_lookup = "accounting.account"
 label = "accounting.field.account"
 grow = true
 

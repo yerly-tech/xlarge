@@ -167,19 +167,18 @@ impl References {
         for (key, value) in values {
             fields.insert(key, serde_json::json!({ "value": value }));
         }
-        for ((action, path), (label, format)) in
-            registry.screens().flat_map(|screen| &screen.review_fields)
+        for ((action, path), review) in registry.screens().flat_map(|screen| &screen.review_fields)
         {
             if action != def.name {
                 continue;
             }
             if let Some(field) = fields.get_mut(path) {
-                field["label"] = label.clone().into();
-                field["format"] = format.clone().into();
+                field["label"] = review.label.clone().into();
+                field["format"] = review.format.clone().into();
             } else if let Some((key, column)) = path.split_once('.')
                 && let Some(field) = fields.get_mut(key)
             {
-                field["columns"][column] = serde_json::json!({"label": label, "format": format});
+                field["columns"][column] = serde_json::json!(review);
             }
         }
         fields

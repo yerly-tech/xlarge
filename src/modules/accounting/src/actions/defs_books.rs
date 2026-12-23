@@ -24,10 +24,19 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "One account of the chart",
+            summary: "One account of the chart by id or code",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    if input.get("id").is_none()
+                        && let Some(code) = input["code"].as_str()
+                    {
+                        let account =
+                            ledger::by_code(ctx.handle(), code).await?.ok_or_else(|| {
+                                AppError::not_found("accounting.no_such_account").with("code", code)
+                            })?;
+                        return out(&account);
+                    }
                     let at: ById = read(input)?;
                     out(&ledger::account(ctx.handle(), &at.id).await?)
                 })

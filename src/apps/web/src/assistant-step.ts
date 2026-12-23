@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { AppError } from "./protocol";
 
-export type ReviewColumn = { label?: string; format?: string };
+export type ReviewColumn = { label?: string; format?: string; lookup?: string };
 
 export type ReviewStep = {
   action: string;
@@ -18,10 +18,14 @@ export type SendStep = (
   refused?: (error: AppError) => void,
 ) => Promise<boolean>;
 
+export function presentFields(input: object): [string, unknown][] {
+  return Object.entries(input).filter(([, value]) => value != null && value !== "");
+}
+
 // The input determines which fields are present. A missing screen label
 // must never make a field disappear, and a masked value stays masked.
 export function fieldsOf(step: ReviewStep) {
-  return Object.entries(step.input).map(([key, raw]) => {
+  return presentFields(step.input).map(([key, raw]) => {
     const field = step.preview?.[key];
     return {
       key,
