@@ -388,6 +388,16 @@ pub(super) fn guide_files() -> Result<Vec<xlarge_platform::agents::guide::Guide>
     Ok(guides)
 }
 
+/// Only disabled scripts may lack their query in the main server.
+pub(super) fn declare(
+    registry: &mut xlarge_platform::registry::Registry,
+    surfaces: Vec<(&str, &str)>,
+) -> Result<()> {
+    xlarge_door::screens::declare(registry, surfaces, |id| {
+        !xlarge_scripts::offered() && id.starts_with("scripts.")
+    })
+}
+
 /// One screen definition, by name.
 pub fn surface(name: &str) -> Result<&'static str> {
     surfaces()

@@ -418,9 +418,7 @@ macro_rules! wiring_in_this_build {
             registry.declare_product_text(product_text());
             // The screens a turn may open (spec 150), once every action is in
             // so a query's permission can be read.
-            xlarge_door::screens::declare(&mut registry, surfaces(), |id| {
-                !xlarge_scripts::offered() && id.starts_with("scripts.")
-            })?;
+            screens::declare(&mut registry, surfaces())?;
             // A spoken action needs both its approval class and its screen.
             for manifest in std::iter::once(xlarge_platform::manifest()?).chain(manifests()?) {
                 registry.declare_spoken(&manifest)?;

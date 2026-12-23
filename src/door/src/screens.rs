@@ -62,8 +62,8 @@ fn draft_fields(
     fields
 }
 
-/// Every screen, as `screen.open` needs it (spec 150). A query that names an
-/// action this build does not have stops the boot.
+/// Register screens a turn can open. Only the host may allow a screen to
+/// be omitted when its primary query action is missing.
 pub fn declare(
     registry: &mut Registry,
     surfaces: Vec<(&str, &str)>,
@@ -78,10 +78,6 @@ pub fn declare(
         let permission = match &def.query {
             Some(query) => match registry.get(&query.action) {
                 Ok(action) => Some(action.permission.to_string()),
-                // Scripts stay out of the registry until the server offers
-                // them. Their screens are still compiled in; the menu already
-                // hides them. A missing action on any other screen stops the
-                // boot.
                 Err(err) if err.code == "action.unknown" && optional(&def.surface) => {
                     continue;
                 }

@@ -76,6 +76,12 @@ and invoice depends on sales and products; products depends on uom. Purchase
 is not in the set. `src/console/Cargo.toml` names those ten module crates at
 the same rev as `xlarge-platform` and `xlarge-door`.
 
+A mounted screen may rely on a query action supplied by its host. If the
+product lacks that action, the mount logs the module and screen once and
+omits the screen from those a turn may open. A `[[spoken]]` declaration
+that names the missing action or unavailable screen still stops startup.
+The main server requires every screen's query except for disabled scripts.
+
 `Product::mount` answers that set on the company edition (`books_mounted`) and
 answers none on the games edition. The company edition names `Muhasebe` in
 `Product::groups` (`COMPANY_GROUPS`). The door asks `books.see` after the role
