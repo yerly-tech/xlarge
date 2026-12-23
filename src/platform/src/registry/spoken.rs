@@ -7,6 +7,13 @@ use crate::error::{AppError, Result};
 use crate::i18n::LANGUAGES;
 use crate::manifest::{ModuleManifest, SpokenDecl, SpokenField};
 
+#[derive(Debug, Clone)]
+pub(super) struct Phrase {
+    action: &'static str,
+    original: String,
+    shape: String,
+}
+
 fn owner(action: &str) -> &str {
     let module = module_of(action);
     if is_platform(module) {
@@ -107,34 +114,33 @@ impl Registry {
             }
         }
 
-        let phrases = checked_phrases(entry)?;
-        for (lang, shape) in &phrases {
-            if let Some((_, other)) = self
-                .tables
-                .spoken_phrases
-                .get(lang)
-                .and_then(|known| known.iter().find(|(pattern, _)| overlaps(pattern, shape)))
-            {
+        let phrases = checked_phrases(entry, action)?;
+        for (lang, phrase) in &phrases {
+            if let Some(other) = self.tables.spoken_phrases.get(lang).and_then(|known| {
+                known
+                    .iter()
+                    .find(|other| overlaps(&other.shape, &phrase.shape))
+            }) {
                 return Err(AppError::internal("registry.spoken_ambiguous")
                     .with("language", lang)
-                    .with("phrase", shape)
-                    .with("other", other));
+                    .with("phrase", &phrase.original)
+                    .with("other", other.action)
+                    .with("other_phrase", &other.original));
             }
         }
         let tables = self.tables_mut();
-        for (lang, shape) in phrases {
-            tables
-                .spoken_phrases
-                .entry(lang)
-                .or_default()
-                .push((shape, action));
+        for (lang, phrase) in phrases {
+            tables.spoken_phrases.entry(lang).or_default().push(phrase);
         }
         tables.spoken.insert(action, entry.clone());
         Ok(())
     }
 }
 
-fn checked_phrases(entry: &SpokenDecl) -> Result<Vec<(&'static str, String)>> {
+fn checked_phrases(
+    entry: &SpokenDecl,
+    action: &'static str,
+) -> Result<Vec<(&'static str, Phrase)>> {
     for lang in entry.phrases.keys() {
         if !LANGUAGES.contains(&lang.as_str()) {
             return Err(
@@ -155,7 +161,14 @@ fn checked_phrases(entry: &SpokenDecl) -> Result<Vec<(&'static str, String)>> {
         for phrase in phrases {
             let shape = phrase_shape(entry, phrase, &mut used)
                 .map_err(|error| error.with("language", lang).with("phrase", phrase))?;
-            keys.push((lang, normal_form(lang, &shape)));
+            keys.push((
+                lang,
+                Phrase {
+                    action,
+                    original: phrase.clone(),
+                    shape: normal_form(lang, &shape),
+                },
+            ));
         }
         for field in entry.fields.keys() {
             if !used.contains(field.as_str()) {
@@ -212,19 +225,117 @@ fn normal_form(lang: &str, shape: &str) -> String {
         .join(" ")
 }
 
-/// A placeholder may span several words. Only incompatible fixed beginnings
-/// or endings prove two patterns disjoint. Ignore any words between holes.
+/// Can the two patterns consume the same whole sentence? Each step matches
+/// one literal character or starts a nonempty placeholder. A placeholder
+/// may continue across a space, but cannot start or finish on one.
 fn overlaps(a: &str, b: &str) -> bool {
-    fn edges(pattern: &str) -> (&str, &str) {
-        let start = pattern.split_once("{}").map_or(pattern, |(start, _)| start);
-        let end = pattern.rsplit_once("{}").map_or(pattern, |(_, end)| end);
-        (start, end)
+    fn first(pattern: &str) -> (&str, &str) {
+        if let Some(rest) = pattern.strip_prefix("{}") {
+            ("{}", rest)
+        } else {
+            pattern.split_at(pattern.chars().next().expect("nonempty pattern").len_utf8())
+        }
     }
-    if !a.contains("{}") && !b.contains("{}") {
-        return a == b;
+
+    // Each pair of remaining lengths identifies one pair of suffixes.
+    // Each step shortens at least one suffix.
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![(a, b)];
+    while let Some((left, right)) = pending.pop() {
+        if left == right {
+            return true;
+        }
+        if left.is_empty() || right.is_empty() || !seen.insert((left.len(), right.len())) {
+            continue;
+        }
+        let (x, xs) = first(left);
+        let (y, ys) = first(right);
+        if x == y || (x == "{}" && y != " ") || (y == "{}" && x != " ") {
+            pending.push((xs, ys));
+        }
+        if x == "{}" && y != " " {
+            pending.push((left, ys.trim_start()));
+        }
+        if y == "{}" && x != " " {
+            pending.push((xs.trim_start(), right));
+        }
     }
-    let (left, right) = edges(a);
-    let (other_left, other_right) = edges(b);
-    (left.starts_with(other_left) || other_left.starts_with(left))
-        && (right.ends_with(other_right) || other_right.ends_with(right))
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normal_form, overlaps};
+
+    #[test]
+    fn only_complete_sentences_shared_by_two_phrases_collide() {
+        // turkish-on-purpose: test Turkish placement, case and composed letters.
+        for (lang, pattern, distinct, shared) in [
+            ("en", "show leads of {}", "show leads", "show leads of Ada"),
+            (
+                "en",
+                "show orders awaiting {}",
+                "show orders",
+                "show orders awaiting payment",
+            ),
+            ("en", "{} orders", "orders", "last week's orders"),
+            (
+                "en",
+                "show {} orders",
+                "show orders",
+                "show last week's orders",
+            ),
+            (
+                "tr",
+                "{} adayları göster",
+                "adayları göster",
+                "YENİ ADAYLARI GÖSTER",
+            ),
+            (
+                "tr",
+                "bugün {} göster",
+                "bugün göster",
+                "bugün yeni adayları göster",
+            ),
+            (
+                "tr",
+                "müşteriyi bul {}",
+                "müşteriyi bul",
+                "müşteriyi bul Ada",
+            ),
+            (
+                "de",
+                "{} Aufträge anzeigen",
+                "Aufträge anzeigen",
+                "Offene Aufträge anzeigen",
+            ),
+            (
+                "de",
+                "Zeige {} Aufträge",
+                "Zeige Aufträge",
+                "Zeige alle offenen Aufträge",
+            ),
+            ("de", "Suche nach {}", "Suche", "Suche nach Ada"),
+        ] {
+            let pattern = normal_form(lang, pattern);
+            for (literal, expected) in [(distinct, false), (shared, true)] {
+                let literal = normal_form(lang, literal);
+                assert_eq!(
+                    overlaps(&literal, &pattern),
+                    expected,
+                    "{literal} / {pattern}"
+                );
+                assert_eq!(
+                    overlaps(&pattern, &literal),
+                    expected,
+                    "{pattern} / {literal}"
+                );
+            }
+        }
+        assert!(overlaps("show {}", "{} orders"));
+        assert!(overlaps("show {} orders", "show open {}"));
+        assert!(!overlaps("show {} orders", "show {} invoices"));
+        assert!(!overlaps("show {} for {}", "show open orders today"));
+        assert!(overlaps("show {} for {}", "show open orders for Ada"));
+    }
 }

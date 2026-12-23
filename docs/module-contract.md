@@ -1004,8 +1004,8 @@ other language. Each phrase needs words outside its placeholders. Each
 `{name}` must occur at most once per phrase and refer to a declared input
 field. Use every field at least once in each language. Two actions must be
 distinguishable after Unicode composition, lowercasing and whitespace
-normalisation. A placeholder can span several words. Give such phrases
-distinct fixed beginnings or endings (ADR 0051).
+normalisation. A placeholder takes one or more words. A whole sentence
+must match at most one action (ADR 0051).
 
 Use `fields = {}` for no inputs. Use `"text"` or `"record:module.list"`
 for a field. The registry knows the fields submitted by forms, the

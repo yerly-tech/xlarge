@@ -207,7 +207,7 @@ struct Tables {
     /// say (spec 211 §3). An action not here is `Gate::None`.
     gates: BTreeMap<&'static str, Gate>,
     spoken: BTreeMap<&'static str, crate::manifest::SpokenDecl>,
-    spoken_phrases: BTreeMap<&'static str, Vec<(String, &'static str)>>,
+    spoken_phrases: BTreeMap<&'static str, Vec<spoken::Phrase>>,
     inputs: BTreeMap<String, BTreeSet<String>>,
     lists: BTreeSet<String>,
     /// The tables an automation rule may name (spec 178), as the manifests'

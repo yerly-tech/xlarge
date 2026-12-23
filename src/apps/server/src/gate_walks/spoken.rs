@@ -150,7 +150,14 @@ fn two_actions_cannot_share_a_phrase_in_one_language() {
         ("tr".into(), vec!["{id} ARA".into()]),
     ]
     .into();
-    refused(&build, other, "ambiguous");
+    let error = build
+        .declare_spoken(&other)
+        .expect_err("same Turkish phrase");
+    assert_eq!(error.code, "registry.spoken_ambiguous");
+    assert_eq!(error.params["action"], "crm.lead");
+    assert_eq!(error.params["phrase"], "{id} ARA");
+    assert_eq!(error.params["other"], "partners.list");
+    assert_eq!(error.params["other_phrase"], "{query} ara");
 }
 
 #[test]
