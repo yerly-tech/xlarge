@@ -222,6 +222,7 @@ async fn as_an_older_build_wrote_them(world: &World) -> Result<()> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
+    xlarge_module_invoice::migrate(&world.handle).await?;
     Ok(())
 }
 
@@ -1276,9 +1277,12 @@ async fn a_legacy_gain(world: &World) -> Result<(Invoice, String)> {
 // at 41.499 changes both the principal and the sign of the one-kurus FX.
 async fn lower_receipt(world: &World, paid: &str) -> Result<()> {
     world.handle.conn().query(
-        "OPTION IMPORT; UPDATE type::record('invoice_payment', $id) SET amount = 6dec, version += 1;"
+        "OPTION IMPORT; UPDATE type::record('invoice_payment', $id) SET amount = 6dec, version += 1,
+         base_settled = NONE, base_cash = NONE, cash_rate = NONE;"
     ).bind(("id", paid.to_string())).await?.check()?;
-    usd_rate(world, "2026-09-30", "41.499").await
+    usd_rate(world, "2026-09-30", "41.499").await?;
+    xlarge_module_invoice::migrate(&world.handle).await?;
+    Ok(())
 }
 
 async fn four_open(world: &World, invoice: &str) -> Result<Books> {

@@ -926,8 +926,8 @@ DEFINE FIELD OVERWRITE version ON invoice_payment TYPE int DEFAULT 1;
 -- last cent takes the last kurus; what arrived, that share and what the rate
 -- of the payment day makes on the amount against the invoice's rate; and that
 -- rate. The posting run reads them; what arrived less what was taken is the
--- exchange difference, none when the two rates are equal. A payment an older build
--- recorded, or one its part refund lowered, has none and is posted as before.
+-- exchange difference, none when the two rates are equal. Migration freezes both
+-- conversions on older payments at their remaining amount.
 DEFINE FIELD OVERWRITE base_settled ON invoice_payment TYPE option<int>;
 DEFINE FIELD OVERWRITE base_cash ON invoice_payment TYPE option<int>;
 DEFINE FIELD OVERWRITE cash_rate ON invoice_payment TYPE option<decimal>;
@@ -961,7 +961,13 @@ DEFINE EVENT OVERWRITE invoice_payment_is_kept ON TABLE invoice_payment
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"invoice.payment_kept"}' };
 DEFINE EVENT OVERWRITE invoice_payment_is_only_voided ON TABLE invoice_payment
-    WHEN $event = "UPDATE"
+    -- The upgrade may fill missing conversions once, even on a voided row.
+    WHEN $event = "UPDATE" AND !(
+        $before.base_settled = NONE AND $before.base_cash = NONE AND $before.cash_rate = NONE
+        AND $after.base_settled != NONE AND $after.base_cash != NONE
+        AND $after.amount = $before.amount AND $after.version = $before.version
+        AND $after.voided_at = $before.voided_at AND $after.voided_by = $before.voided_by
+        AND $after.void_reason = $before.void_reason)
     THEN {
         IF $after.version != $before.version + 1 {
             THROW '{"code":"invoice.stale","field":"version"}'

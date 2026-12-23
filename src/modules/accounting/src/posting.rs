@@ -49,8 +49,3 @@ pub(crate) struct PostedLine {
     pub debit: Decimal,
     pub credit: Decimal,
 }
-
-/// Connect invoice to the standing entries for receipts without stored amounts.
-pub fn wire_receipts() {
-    xlarge_module_invoice::published::wire_receipts(standing::receipt);
-}

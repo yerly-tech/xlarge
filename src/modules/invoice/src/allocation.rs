@@ -11,8 +11,7 @@
 //! moves C from C0 to C1 takes A = R½(B·C1/F) − S0 off 120, where S0 is what
 //! the other live settling documents of the invoice took. When C1 = F, A is
 //! B − S0, so 120 ends at exactly nought. A refund moves C down, and its A is
-//! below nought: what 120 gets back. A row an older build wrote has no
-//! stored amount; it counts at the formula it was posted with.
+//! below nought: what 120 gets back. Older rows count at the formula they were posted with.
 //!
 //! The recording action reads this and writes its row in the transaction that
 //! moves the invoice's version from the one read here, so two writers never
@@ -112,6 +111,63 @@ impl Receipt {
     }
 }
 
+/// Freeze main's two independent conversions on upgrade or restore. Each
+/// update is atomic and skips amounts already saved by another writer.
+pub(crate) async fn freeze_payments(handle: &Handle) -> Result<()> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Old {
+        id: String,
+        amount: Decimal,
+        paid_on: String,
+        currency: String,
+        base: String,
+        rate: Option<Decimal>,
+    }
+    let (open, companies) = company::bound(handle);
+    loop {
+        let rows: Vec<Old> = handle
+            .conn()
+            .query(format!(
+                "SELECT record::id(id) AS id, amount, paid_on, invoice.currency AS currency,
+                    invoice.base_currency AS base, invoice.rate AS rate
+             FROM invoice_payment WHERE base_settled = NONE AND {THROUGH_INVOICE}
+             ORDER BY paid_on, id LIMIT 256"
+            ))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies.clone()))
+            .await?
+            .take(0)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        for row in rows {
+            let places = crate::invoices::places_of(handle, &row.base).await?;
+            let rate = if row.currency.eq_ignore_ascii_case(&row.base) {
+                row.rate
+            } else {
+                xlarge_module_currency::published::rate_on(handle, &row.currency, &row.paid_on)
+                    .await?
+                    .map(|day| day.rate)
+                    .or(row.rate)
+            };
+            handle
+                .conn()
+                .query(
+                    "UPDATE type::record('invoice_payment', $id) SET
+                    base_settled = $settled, base_cash = $cash, cash_rate = $rate ?? NONE
+                 WHERE base_settled = NONE AND amount = $amount;",
+                )
+                .bind(("id", row.id))
+                .bind(("amount", row.amount))
+                .bind(("settled", converted(row.amount, row.rate, places)?))
+                .bind(("cash", converted(row.amount, rate, places)?))
+                .bind(("rate", rate))
+                .await?
+                .check()?;
+        }
+    }
+}
+
 /// One invoice as its settling documents stand, read for a document about
 /// to be recorded against it.
 #[derive(Debug, Clone)]
@@ -187,7 +243,7 @@ struct InvoiceStored {
 struct PaymentStored {
     id: String,
     amount: Decimal,
-    base_settled: Option<i64>,
+    base_settled: i64,
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -361,13 +417,7 @@ pub(crate) async fn standing(
             continue;
         }
         settled = plus(settled, minor(payment.amount, places)?)?;
-        taken = plus(
-            taken,
-            match payment.base_settled {
-                Some(stored) => stored,
-                None => converted(payment.amount, rate, base_places)?,
-            },
-        )?;
+        taken = plus(taken, payment.base_settled)?;
     }
     // A payment with a refund is never voided, so each of these is of one
     // counted above.

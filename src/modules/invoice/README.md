@@ -153,10 +153,15 @@ name it (spec 020).
   transaction that moves the invoice's version from the one it was read at:
   a document recorded in between refuses it as stale, and `record_payment`
   works it out again. The posting run only reads these, so a later document
-  or a rate typed later moves nothing posted. Rows an older build recorded
-  have none. For those payments, accounting supplies the standing principal
-  and cash including the exchange difference. Only an unposted or lowered
-  payment still awaiting correction uses the rate of its day. The version is moved, and the stale refusal
+  or a rate typed later moves nothing posted.
+  On upgrade or restore, payments missing amounts keep the independent
+  conversions of their remaining amount at the invoice and payment-day
+  rates, using the invoice rate if the payment day has none.
+  In `upgraded_payment_split_cash`, USD 3.33 at 41.50 then 41.80 settles TRY
+  138.20 and returns TRY 139.19 after upgrade or one kurus more for a new
+  payment because new payments round the exchange difference separately.
+  Imported invoices use the workspace currency, so cash equals settlement.
+  The version is moved, and the stale refusal
   thrown, ahead of the row it guards, and an invoice's version is read before
   a return's lines, so two lines added to one return at once cannot share a
   reading. A share can come out below nought (payments an older build

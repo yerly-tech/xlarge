@@ -119,27 +119,3 @@ pub(crate) async fn times_posted(handle: &Handle, document: &str) -> Result<usiz
     let counted: Option<serde_json::Value> = response.take(0).map_err(AppError::from)?;
     Ok(counted.and_then(|row| row["n"].as_u64()).unwrap_or(0) as usize)
 }
-
-/// Read both standing entries under the same company boundary. The signed
-/// movement on the receipt account adds a gain or subtracts a loss.
-pub(super) fn receipt<'a>(
-    handle: &'a Handle,
-    id: &'a str,
-) -> xlarge_module_invoice::published::ReceiptAmounts<'a> {
-    Box::pin(async move {
-        let Some(payment) = standing(handle, &format!("payment:{id}")).await? else {
-            return Ok(None);
-        };
-        let Some(debit) = payment.lines.iter().find(|line| line.debit > Decimal::ZERO) else {
-            return Ok(None);
-        };
-        let difference = standing(handle, &format!("fx:{id}"))
-            .await?
-            .into_iter()
-            .flat_map(|entry| entry.lines)
-            .filter(|line| line.account == debit.account)
-            .map(|line| line.debit - line.credit)
-            .sum::<Decimal>();
-        Ok(Some((payment.gross, payment.gross + difference)))
-    })
-}

@@ -4,7 +4,6 @@
 
 /// The host calls this from `registry`, once, when it mounts the modules.
 pub fn wire() {
-    xlarge_module_accounting::posting::wire_receipts();
     xlarge_module_invoice::purchases::wire(&xlarge_module_purchase::bought::RECEIPTS);
     xlarge_module_invoice::intercompany::wire(&xlarge_module_purchase::intercompany::BILLS);
     xlarge_module_accounting::autopost::wire(&xlarge_module_purchase::bill_hold::HELD);

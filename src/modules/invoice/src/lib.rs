@@ -229,6 +229,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     // when the schema changed. Partners may not be migrated yet; then this
     // does nothing and [`extend`] writes the partner.
     company_partner::ensure_all(handle).await?;
+    allocation::freeze_payments(handle).await?;
     Ok(applied)
 }
 

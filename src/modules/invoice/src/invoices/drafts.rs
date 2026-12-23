@@ -485,7 +485,8 @@ async fn write_brought(
              IF <decimal>$paid > 0dec {{
                  CREATE type::record('invoice_payment', $payment) SET
                      invoice = type::record('invoice', $id), paid_on = $paid_on,
-                     amount = type::decimal($amount), method = 'other',
+                     amount = type::decimal($paid), method = 'other',
+                     base_settled = $minor, base_cash = $minor,
                      created_by = type::record('app_user', $by);
                  UPDATE type::record('invoice', $id) SET version = version + 1
                  WHERE {READ_IN};
@@ -500,7 +501,7 @@ async fn write_brought(
         .bind("payment", payment)
         .bind("paid_on", written_on.to_string())
         .bind("paid", paid.normalize().to_string())
-        .bind("amount", paid.normalize().to_string())
+        .bind("minor", crate::allocation::minor(paid, places)?)
         .bind("by", ctx.principal().user.clone())
         .run()
         .await?;

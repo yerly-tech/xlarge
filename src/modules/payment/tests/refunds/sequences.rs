@@ -24,12 +24,9 @@ async fn sequence(
     steps: &[Step],
     mask: u16,
 ) -> Result<()> {
-    let db = Db::in_memory()
-        .await?
-        .with_clock(Clock::fixed("2026-11-20T09:00:00Z").expect("a fixed posting day"));
+    let db = november().await?;
     let units = |n| Decimal::new(n, places);
     let w = crate::fx::in_currency(&db, &units(4).to_string(), rate, code).await?;
-    let today = w.owner.today().to_string();
     crate::fx::rate_today(&w, code, paid_at).await?;
     let mut journal = Journal::default();
     let mut tx = String::new();
@@ -66,18 +63,9 @@ async fn sequence(
                 collections::void_return(&w.owner, voiding(&back, version)).await?;
             }
             Step::Other => {
-                other = collections::record_payment(
-                    &w.owner,
-                    NewPayment {
-                        id: w.invoice.clone(),
-                        paid_on: today.clone(),
-                        method: "cash".into(),
-                        amount: units(1),
-                        reference: None,
-                    },
-                )
-                .await?
-                .id;
+                other = collections::record_payment(&w.owner, payment_input(&w, "cash", units(1)))
+                    .await?
+                    .id;
             }
             Step::VoidOther => {
                 let version = collections::payment(&w.handle, &other).await?.version;
@@ -138,4 +126,30 @@ async fn two_payments_void_and_cancel() -> Result<()> {
         0xaa,
     )
     .await
+}
+
+async fn last_refund(currency: &str, places: u32, rate: &str) -> Result<()> {
+    use Step::*;
+    sequence(
+        currency,
+        places,
+        rate,
+        rate,
+        &[Pay, Part, Credit, Last, Return],
+        u16::MAX,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn settlement_properties_last_refund_usd() -> Result<()> {
+    last_refund("USD", 2, "41.50").await
+}
+#[tokio::test]
+async fn settlement_properties_last_refund_jpy() -> Result<()> {
+    last_refund("JPY", 0, "0.255").await
+}
+#[tokio::test]
+async fn settlement_properties_last_refund_kwd() -> Result<()> {
+    last_refund("KWD", 3, "135").await
 }

@@ -268,12 +268,10 @@ pub(crate) const REFUND_RECORDED: &str =
 /// what its refunds took of that.
 #[derive(Deserialize, SurrealValue)]
 struct Refundable {
-    paid_on: String,
     amount: Decimal,
     held: Decimal,
     live: bool,
-    base_settled: Option<i64>,
-    base_cash: Option<i64>,
+    base_cash: i64,
     cash_rate: Option<Decimal>,
     given: Vec<PreviousRefund>,
 }
@@ -290,8 +288,7 @@ async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT paid_on, amount, held, voided_at = NONE AS live,
-                    base_settled, base_cash, cash_rate,
+            "SELECT amount, held, voided_at = NONE AS live, base_cash, cash_rate,
                     (SELECT amount, cash_rate FROM invoice_refund
                          WHERE payment = type::record('invoice_payment', $id) AND {THROUGH_INVOICE}) AS given
              FROM type::record('invoice_payment', $id) WHERE {THROUGH_INVOICE}",
@@ -338,29 +335,14 @@ pub(crate) async fn refund_write(
     } else {
         Some(rate_of(handle, &row.currency, &refunded_on).await?)
     };
-    let (_, brought, came_at) = crate::posting::payment_in_base(
-        handle,
-        &crate::posting::Received {
-            id: &of.id,
-            amount: paid.amount,
-            paid_on: &paid.paid_on,
-            rate: row.rate,
-            currency: &row.currency,
-            base_currency: &row.base_currency,
-            stored: paid.base_settled.zip(paid.base_cash),
-            cash_rate: paid.cash_rate,
-        },
-        standing.base_places,
-    )
-    .await?;
     let receipt = crate::allocation::Receipt {
         amount: crate::allocation::minor(paid.amount, places)?,
-        cash: brought,
-        rate: came_at,
+        cash: paid.base_cash,
+        rate: paid.cash_rate,
         returned_at_rate: paid
             .given
             .iter()
-            .filter(|refund| refund.cash_rate == came_at)
+            .filter(|refund| refund.cash_rate == paid.cash_rate)
             .try_fold(0, |sum, refund| {
                 crate::allocation::plus(sum, crate::allocation::minor(refund.amount, places)?)
             })?,

@@ -62,6 +62,16 @@ pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> 
 }
 
 pub(crate) async fn in_currency(db: &Db, price: &str, rate: &str, currency: &str) -> Result<World> {
+    with_base(db, price, rate, currency, "TRY").await
+}
+
+pub(crate) async fn with_base(
+    db: &Db,
+    price: &str,
+    rate: &str,
+    currency: &str,
+    base: &str,
+) -> Result<World> {
     let key = "acme";
     tenant::create(
         db,
@@ -69,7 +79,7 @@ pub(crate) async fn in_currency(db: &Db, price: &str, rate: &str, currency: &str
             key: key.into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(base.into()),
             state: None,
         },
     )
@@ -189,13 +199,20 @@ pub(crate) async fn row(handle: &Handle, transaction: &str) -> Result<Row> {
 
 /// Every debit and credit the books hold for one document, by account code.
 pub(crate) async fn net(handle: &Handle, document: &str) -> Result<BTreeMap<String, Decimal>> {
+    journal_net(handle, Some(document)).await
+}
+
+pub(crate) async fn journal_net(
+    handle: &Handle,
+    document: Option<&str>,
+) -> Result<BTreeMap<String, Decimal>> {
     let mut response = handle
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM journal_entry
-             WHERE document = $document AND (ledger ?? 'VUK') = 'VUK'",
+             WHERE (($document ?? NONE) = NONE OR document = $document) AND (ledger ?? 'VUK') = 'VUK'",
         )
-        .bind(("document", document.to_string()))
+        .bind(("document", document.map(str::to_owned)))
         .await
         .map_err(AppError::from)?;
     let ids: Vec<String> = response.take(0).map_err(AppError::from)?;

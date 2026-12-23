@@ -102,7 +102,7 @@ pub async fn number_of(handle: &Handle, id: &str) -> Result<Option<String>> {
     Ok(crate::invoices::get(handle, id).await?.row.number)
 }
 
-pub use crate::posting::{ReceiptAmounts, Sold, ToPost, wire_receipts};
+pub use crate::posting::{Sold, ToPost};
 
 /// What was sold between two days, line by line, in the workspace's currency,
 /// returns below nought: what a profit by product and customer is read from

@@ -259,7 +259,6 @@ async fn chart_if_the_country_has_not_chosen(handle: &Handle) -> Result<usize> {
 
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
-    posting::wire_receipts();
     let manifest = manifest()?;
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA)
         .await

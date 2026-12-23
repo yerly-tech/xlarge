@@ -220,84 +220,16 @@ struct Paid {
     id: String,
     partner: String,
     paid_on: String,
-    amount: Decimal,
     method: String,
     reference: Option<String>,
     invoice_number: Option<String>,
     invoice: String,
     voided_at: Option<String>,
-    rate: Option<Decimal>,
     currency: String,
     base_currency: String,
     company: String,
-    /// What it took off 120 and what arrived, stored when it was recorded.
-    base_settled: Option<i64>,
-    base_cash: Option<i64>,
-}
-
-/// A payment's amounts as they were recorded, for what it comes to in the
-/// workspace's currency.
-pub(crate) struct Received<'a> {
-    pub id: &'a str,
-    pub amount: Decimal,
-    pub paid_on: &'a str,
-    /// The invoice's rate and the two currencies.
-    pub rate: Option<Decimal>,
-    pub currency: &'a str,
-    pub base_currency: &'a str,
-    /// What it took off 120 and what arrived, when it stored them.
-    pub stored: Option<(i64, i64)>,
-    /// The rate its money arrived at, stored with them.
-    pub cash_rate: Option<Decimal>,
-}
-
-/// Accounting supplies the standing principal and net cash of an older
-/// receipt. Invoice owns this question and never reads the journal.
-pub type ReceiptAmounts<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<Option<(Decimal, Decimal)>>> + Send + 'a>,
->;
-type Lookup = for<'a> fn(&'a Handle, &'a str) -> ReceiptAmounts<'a>;
-static POSTED: std::sync::OnceLock<Lookup> = std::sync::OnceLock::new();
-
-pub fn wire_receipts(lookup: Lookup) {
-    let _ = POSTED.set(lookup);
-}
-
-/// Stored amounts come first. An older payment uses its standing entries
-/// unless a legacy refund lowered the amount since the principal was posted.
-pub(crate) async fn payment_in_base(
-    handle: &Handle,
-    paid: &Received<'_>,
-    places: u32,
-) -> Result<(i64, i64, Option<Decimal>)> {
-    if let Some((settled, cash)) = paid.stored {
-        return Ok((settled, cash, paid.cash_rate));
-    }
-    let settled = crate::allocation::converted(paid.amount, paid.rate, places)?;
-    if let Some(lookup) = POSTED.get()
-        && let Some((principal, cash)) = lookup(handle, paid.id).await?
-        && crate::allocation::minor(principal, places)? == settled
-    {
-        let rate = if paid.currency.eq_ignore_ascii_case(paid.base_currency) {
-            None
-        } else {
-            cash.checked_div(paid.amount)
-        };
-        return Ok((settled, crate::allocation::minor(cash, places)?, rate));
-    }
-    let came_at = if paid.currency.eq_ignore_ascii_case(paid.base_currency) {
-        paid.rate
-    } else {
-        xlarge_module_currency::published::rate_on(handle, paid.currency, paid.paid_on)
-            .await?
-            .map(|found| found.rate)
-            .or(paid.rate)
-    };
-    Ok((
-        settled,
-        crate::allocation::converted(paid.amount, came_at, places)?,
-        came_at,
-    ))
+    base_settled: i64,
+    base_cash: i64,
 }
 
 /// The realised difference of a payment or a refund, as its own document: a
@@ -533,10 +465,10 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, paid_on,
-                    amount, method, reference, invoice.number AS invoice_number,
+                    method, reference, invoice.number AS invoice_number,
                     record::id(invoice) AS invoice,
                     IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at,
-                    invoice.rate AS rate, invoice.currency AS currency,
+                    invoice.currency AS currency,
                     invoice.base_currency AS base_currency,
                     record::id(invoice.company ?? type::record('company', 'the')) AS company,
                     base_settled, base_cash
@@ -553,22 +485,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             continue;
         }
         let places = places_of(&payment.base_currency).await?;
-        let (settled, cash, _) = payment_in_base(
-            handle,
-            &Received {
-                id: &payment.id,
-                amount: payment.amount,
-                paid_on: &payment.paid_on,
-                rate: payment.rate,
-                currency: &payment.currency,
-                base_currency: &payment.base_currency,
-                stored: payment.base_settled.zip(payment.base_cash),
-                cash_rate: None,
-            },
-            places,
-        )
-        .await?;
-        let invoice_base = amount(settled, places);
+        let invoice_base = amount(payment.base_settled, places);
         let reference = payment
             .reference
             .clone()
@@ -602,7 +519,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         // currency it is reported even at nought: a part refund an older build
         // recorded can leave it there, and the run then reverses the one it
         // posted before instead of leaving a kurus of gain standing alone.
-        let difference = amount(cash, places) - invoice_base;
+        let difference = amount(payment.base_cash, places) - invoice_base;
         let fx = (!difference.is_zero()
             || !payment
                 .currency
