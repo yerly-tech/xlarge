@@ -76,6 +76,12 @@ and invoice depends on sales and products; products depends on uom. Purchase
 is not in the set. `src/console/Cargo.toml` names those ten module crates at
 the same rev as `xlarge-platform` and `xlarge-door`.
 
+A mounted screen may rely on a query action supplied by its host. If the
+product lacks that action, the mount logs the module and screen once and
+omits the screen from those a turn may open. A `[[spoken]]` declaration
+that names the missing action or unavailable screen still stops startup.
+The main server requires every screen's query except for disabled scripts.
+
 `Product::mount` answers that set on the company edition (`books_mounted`) and
 answers none on the games edition. The company edition names `Muhasebe` in
 `Product::groups` (`COMPANY_GROUPS`). The door asks `books.see` after the role
@@ -999,6 +1005,40 @@ A module that adds such a line of its
 own calls `reached` there. `gate_walks::every_write_an_agent_calls_is_a_proposal_or_moves_nothing`
 calls every write of the build as an agent and finds nothing posted, paid,
 spent, sent or published.
+
+**Actions a person may ask for in words** (ADR 0051). Add one optional
+`[[spoken]]` table per action in `module.toml`. For example,
+
+```toml
+# turkish-on-purpose: the example needs a phrase in each supported language.
+[[spoken]]
+action = "partners.get"
+screen = "partners.partner"
+phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunden {id} öffnen"] }
+fields = { id = "record:partners.list" }
+```
+
+Use an existing screen and the module's own action. Gated actions, actions
+requiring confirmation or renewed sign-in, and writes without `script_safe`
+stop the build. The list grants no rights.
+
+Give each language in `i18n::LANGUAGES` at least one phrase and use no
+other language. Each phrase needs words outside its placeholders. Each
+`{name}` must occur at most once per phrase and refer to a declared input
+field. Use every field at least once in each language. Two actions must be
+distinguishable after Unicode composition, lowercasing and whitespace
+normalisation. A placeholder takes one or more words. A whole sentence
+must match at most one action (ADR 0051).
+
+Use `fields = {}` for no inputs. Use `"text"` or `"record:module.list"`
+for a field. The registry knows the fields submitted by forms, the
+subject of a screen query and `query` for a searchable table. A field
+that no screen sends to that action stops startup, including when no
+inputs are known. A record source must be a read used as a paged screen
+query without a subject, owned by this module or one in `depends_on`.
+It must require no fresh sign-in. The person's permissions still apply.
+Both the server and mounted products check the declarations at startup
+and list them through `Registry::spoken()`.
 
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of

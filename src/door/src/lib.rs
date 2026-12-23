@@ -34,6 +34,7 @@ pub mod mount;
 pub mod rate;
 pub mod restore;
 pub mod schedules;
+pub mod screens;
 pub mod second_step;
 pub mod shell;
 pub mod workspaces;

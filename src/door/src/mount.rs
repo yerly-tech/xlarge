@@ -8,7 +8,7 @@
 //! actions on top and never edits a module.
 
 use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use xlarge_platform::approval::EffectDef;
 use xlarge_platform::context::Ctx;
@@ -49,6 +49,8 @@ pub struct Mount {
     /// the dependency rule honest without putting a sales screen in the books.
     carried: Vec<Module>,
     keys: HashSet<String>,
+    // A product can rebuild its registry for each request. Warn once per screen.
+    unavailable: Mutex<HashSet<String>>,
     gate: Option<&'static str>,
     group_as: Option<&'static str>,
 }
@@ -87,6 +89,7 @@ impl Mount {
             modules,
             carried,
             keys,
+            unavailable: Mutex::default(),
             gate: None,
             group_as: None,
         })
@@ -176,6 +179,30 @@ impl Mount {
         // is installed. A registry built before `install` gets the rest.
         if crate::installed() {
             registry.add(xlarge_platform::approval::definitions(effects()))?;
+        }
+        let manifests = self.manifests()?;
+        for manifest in &manifests {
+            registry.gate_actions(&manifest.key, &manifest.gates)?;
+        }
+        // Some queries are supplied by the host. Omit their screens when
+        // absent, before checking the promises made by spoken declarations.
+        crate::screens::declare(registry, self.surfaces(), |screen| {
+            let first = self
+                .unavailable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(screen.to_owned());
+            if first {
+                tracing::warn!(
+                    module = %xlarge_platform::entitlement::module_of(screen),
+                    %screen,
+                    "omitting mounted screen because its query action is unavailable"
+                );
+            }
+            true
+        })?;
+        for manifest in &manifests {
+            registry.declare_spoken(manifest)?;
         }
         Ok(())
     }

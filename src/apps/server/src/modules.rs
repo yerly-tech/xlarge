@@ -23,9 +23,7 @@ pub(crate) use bring_up::{key_now, move_renamed_grants};
 use declared::declared_in_this_build;
 pub use own_text::product_text;
 pub use product::XlargeProduct;
-use screens::{
-    WORKSPACE_HELP, WORKSPACE_SURFACES, guide_files, screen_facts, screens_in_this_build,
-};
+use screens::{WORKSPACE_HELP, WORKSPACE_SURFACES, guide_files, screens_in_this_build};
 pub use screens::{calendar_entries, filled, import_targets, own_field_kinds, surface};
 use wiring::wiring_in_this_build;
 use words::{

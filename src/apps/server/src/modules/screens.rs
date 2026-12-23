@@ -2,7 +2,6 @@
 //! what the import, the calendar, the guides and `screen.open` read from them.
 
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::registry::Registry;
 
 use super::{dictionary, manifests, surfaces};
 
@@ -354,63 +353,6 @@ pub(super) fn hang(
     Ok(def)
 }
 
-/// The fields of this screen's dialog forms (spec 150, B). A form that is
-/// not a dialog is not here: the laboratory enters a result on a screen
-/// about a booked test, and that form cannot be filled by a draft. The
-/// filter form on the appointment list is not a dialog either.
-fn draft_fields(def: &xlarge_catalog::SurfaceDef) -> Vec<xlarge_platform::registry::DraftField> {
-    let forms: Vec<(&str, &str)> = def
-        .components
-        .iter()
-        .filter(|component| component.component_type == xlarge_catalog::component::FORM)
-        .filter(|component| {
-            component
-                .properties
-                .get("dialog")
-                .and_then(toml::Value::as_bool)
-                == Some(true)
-        })
-        .filter_map(|component| {
-            let submit = component.properties.get("submit")?.as_str()?;
-            Some((component.id.as_str(), submit))
-        })
-        .collect();
-    let mut fields = Vec::new();
-    for component in &def.components {
-        if component.component_type != xlarge_catalog::component::FIELD {
-            continue;
-        }
-        let Some(parent) = component.parent.as_deref() else {
-            continue;
-        };
-        let Some((form, submit)) = forms.iter().find(|(id, _)| *id == parent) else {
-            continue;
-        };
-        let Some(field) = component
-            .properties
-            .get("field")
-            .and_then(toml::Value::as_str)
-        else {
-            continue;
-        };
-        if field.is_empty() {
-            continue;
-        }
-        let input = component
-            .properties
-            .get("input")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("text");
-        fields.push(xlarge_platform::registry::DraftField {
-            field: field.to_string(),
-            input: input.to_string(),
-            form: (*form).to_string(),
-            submit: (*submit).to_string(),
-        });
-    }
-    fields
-}
-
 /// The written guides this build ships (spec 150, part D). Each sentence is
 /// a dictionary code in tr, en and de. A missing word stops the boot.
 pub(super) fn guide_files() -> Result<Vec<xlarge_platform::agents::guide::Guide>> {
@@ -446,89 +388,15 @@ pub(super) fn guide_files() -> Result<Vec<xlarge_platform::agents::guide::Guide>
     Ok(guides)
 }
 
-/// Every screen, as `screen.open` needs it (spec 150). A query that names an
-/// action this build does not have stops the boot.
-pub(super) fn screen_facts(
-    registry: &Registry,
+/// Only disabled scripts may lack their query in the main server.
+pub(super) fn declare(
+    registry: &mut xlarge_platform::registry::Registry,
+    surfaces: Vec<(&str, &str)>,
     scripts: bool,
-) -> Result<Vec<xlarge_platform::registry::ScreenFact>> {
-    let mut facts = Vec::new();
-    for (_, text) in surfaces() {
-        let def = xlarge_catalog::SurfaceDef::parse(text).map_err(|err| {
-            tracing::error!(error = %err, "a screen is invalid");
-            AppError::internal("surface.invalid")
-        })?;
-        let permission = match &def.query {
-            Some(query) => match registry.get(&query.action) {
-                Ok(action) => Some(action.permission.to_string()),
-                // Scripts stay out of the registry until the server offers
-                // them. Their screens are still compiled in; the menu already
-                // hides them. A missing action on any other screen stops the
-                // boot.
-                Err(err)
-                    if err.code == "action.unknown"
-                        && !scripts
-                        && def.surface.starts_with("scripts.") =>
-                {
-                    continue;
-                }
-                Err(err) => return Err(err),
-            },
-            None => None,
-        };
-        let submits: Vec<String> = def
-            .components
-            .iter()
-            .filter_map(|component| component.properties.get("submit"))
-            .filter_map(|submit| submit.as_str())
-            .map(str::to_string)
-            .collect();
-        let only_writes = def.query.is_none()
-            && def.reads.is_empty()
-            && !submits.is_empty()
-            && submits.iter().all(|action| {
-                registry
-                    .get(action)
-                    .is_ok_and(|def| def.kind == xlarge_platform::registry::ActionKind::Write)
-            });
-        let needs_record = def.about.is_some() || def.reads.iter().any(|read| read.about.is_some());
-        let module = def.surface.split('.').next().unwrap_or("").to_string();
-        let draft_fields = draft_fields(&def);
-        let components = def
-            .components
-            .iter()
-            .map(|component| xlarge_platform::registry::ComponentFact {
-                id: component.id.clone(),
-                kind: component.component_type.clone(),
-                parent: component.parent.clone(),
-                submit: component
-                    .properties
-                    .get("submit")
-                    .and_then(toml::Value::as_str)
-                    .map(str::to_string),
-                dialog: component
-                    .properties
-                    .get("dialog")
-                    .and_then(toml::Value::as_bool)
-                    .unwrap_or(false),
-            })
-            .collect();
-        facts.push(xlarge_platform::registry::ScreenFact {
-            id: def.surface,
-            title: def.title,
-            module,
-            permission,
-            has_query: def.query.is_some(),
-            reads: !def.reads.is_empty(),
-            only_writes,
-            submits,
-            needs_record,
-            open_fields: def.open.into_iter().map(|open| open.field).collect(),
-            draft_fields,
-            components,
-        });
-    }
-    Ok(facts)
+) -> Result<()> {
+    xlarge_door::screens::declare(registry, surfaces, |id| {
+        !scripts && id.starts_with("scripts.")
+    })
 }
 
 /// One screen definition, by name.
