@@ -1,4 +1,4 @@
-//! Application safeguards retained after the SurrealDB 4.1.2 upgrade.
+//! Application safeguards retained after the SurrealDB 4.1.4 upgrade.
 
 use rust_decimal::Decimal;
 use xlarge_platform::db::{Db, TenantId};

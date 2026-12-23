@@ -78,7 +78,7 @@ impl Handle {
                 params: serde_json::json!({ "user": user }),
             })
             .await
-            .map_err(AppError::from)?;
+            .map_err(|err| sign_in::session_error(&err))?;
         session
             .conn()
             .use_ns(&self.namespace)

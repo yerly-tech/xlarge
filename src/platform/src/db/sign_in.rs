@@ -66,6 +66,31 @@ pub(super) async fn open(
     Ok(conn)
 }
 
+/// Both pool paths redefine users on db.refused_sign_in. SurrealDB 4.1.3
+/// reports storage failures as Connection or Internal, depending on whether
+/// the operation can be retried. A missing record access method also comes
+/// back as Internal, with no structured detail (iam::Error::AccessNotFound).
+pub(super) fn sign_in_error(err: &surrealdb::Error) -> AppError {
+    if err.is_not_allowed()
+        || err.is_not_found()
+        || (err.is_internal() && err.message() == "The access method does not exist")
+    {
+        AppError::internal("db.refused_sign_in")
+    } else {
+        session_error(err)
+    }
+}
+
+/// Company sessions have no password to repair. Preserve their normal
+/// database errors and report the same outages as the pooled connections.
+pub(super) fn session_error(err: &surrealdb::Error) -> AppError {
+    if err.is_connection() || err.is_internal() {
+        AppError::busy("db.unreachable")
+    } else {
+        crate::error::from_database_error(err)
+    }
+}
+
 /// Sign `conn` in as `signing_in`. A refusal is `db.refused_sign_in` and
 /// nothing else: the log says who, and never which half of the credentials
 /// was wrong. A workspace user or the alert reader being refused is ordinary
@@ -122,6 +147,16 @@ pub(super) async fn sign_in(
         ),
     };
     signed.map_err(|err| {
+        let failure = sign_in_error(&err);
+        if failure.code != "db.refused_sign_in" {
+            tracing::error!(
+                %endpoint,
+                kind = err.kind_str(),
+                code = %failure.code,
+                "database sign-in failed"
+            );
+            return failure;
+        }
         match signing_in {
             SigningIn::Server(_) => {
                 tracing::error!(
@@ -151,6 +186,6 @@ pub(super) async fn sign_in(
                 );
             }
         }
-        AppError::internal("db.refused_sign_in")
+        failure
     })
 }

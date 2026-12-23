@@ -4,7 +4,7 @@
 //!
 //! SurrealDB 4.1 refuses to open a store a 3.x release last wrote unless an
 //! experimental flag rewrites it in place, after which no 3.x release opens it
-//! again (surrealdb-core 4.1.2, `Datastore::refuse_upgrade_from_3x`). So the
+//! again (surrealdb-core 4.1.4, `Datastore::refuse_upgrade_from_3x`). So the
 //! move is export and import, and harbor's update does the same: the backup it
 //! takes on 3.3.5 before the swap is the takeout this walk restores.
 //!
