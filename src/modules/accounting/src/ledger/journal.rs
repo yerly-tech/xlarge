@@ -144,7 +144,10 @@ pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<Str
     for (key, value) in entry.binds {
         transaction = transaction.bind(key, value);
     }
-    transaction.bind("by", by.to_string()).run().await?;
+    transaction
+        .bind("by", by.to_string())
+        .run_with_now("created_at")
+        .await?;
     Ok(entry.id)
 }
 
@@ -176,7 +179,10 @@ pub(crate) async fn write_together(
     for (key, value) in second.binds {
         transaction = transaction.bind(format!("second_{key}"), value);
     }
-    transaction.bind("by", by.to_string()).run().await?;
+    transaction
+        .bind("by", by.to_string())
+        .run_with_now("created_at")
+        .await?;
     Ok((first.id, second.id))
 }
 
@@ -238,7 +244,6 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
                      account: <string> $part.account, kurus: <int> $part.kurus
                  }}) END
              }});
-             LET $created_at = time::now();
              CREATE type::record('journal_entry', $id) SET ledger = 'VUK',
                  number = $number, day = $day,
                  period = $period, description = $description, source = $source,
@@ -248,7 +253,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
                  reverses = IF ($reverses ?? NONE) = NONE THEN NONE
                             ELSE type::record('journal_entry', $reverses) END,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = $created_at, seal = $seal, seal_previous = $seal_previous;
+                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;
              {mirror_take}
              LET $mirror_seal_previous = (SELECT VALUE seal FROM journal_entry
                  WHERE journal = $journal
@@ -269,7 +274,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
                  company = type::record('company', $company),
                  posting = $posting ?? NONE, reverses = $mirror_reverses,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = $created_at, seal = $mirror_seal,
+                 created_at = <datetime> $created_at, seal = $mirror_seal,
                  seal_previous = $mirror_seal_previous;"
         );
     let lines = draft

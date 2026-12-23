@@ -75,6 +75,9 @@ pub struct OrderRow {
     pub parts: Vec<SentPart>,
     pub materials: Option<Decimal>,
     pub worth: Option<Decimal>,
+    /// Exposed through feeTotal, which also covers open and legacy orders.
+    #[serde(skip_serializing)]
+    pub(crate) posted_fee: Option<Decimal>,
     pub lot: Option<String>,
     pub sent_on: Option<String>,
     pub received_on: Option<String>,

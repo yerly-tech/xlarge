@@ -2,7 +2,7 @@ key = "manufacturing"
 name = "Manufacturing"
 group = "daily_work"
 edition = "community"
-schema_version = 11
+schema_version = 12
 # Goods made of products, off and onto stock's places.
 depends_on = ["products", "stock"]
 # The conversion cost is an entry where the workspace keeps its books, read
@@ -178,6 +178,7 @@ quantities = [
   "mfg_order.copied_steps.*.taken",
   # What completing wrote.
   "mfg_order.scrap", "mfg_order.produced", "mfg_order.materials", "mfg_order.conversion",
+  "mfg_order.places",
   "mfg_unbuild.qty", "mfg_unbuild.returned.*.qty",
   # The shop floor (spec 116): what the runs made and scrapped.
   "mfg_order.runs_good", "mfg_order.runs_scrap", "mfg_run.good", "mfg_run.scrap.*.qty",

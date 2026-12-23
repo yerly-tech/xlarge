@@ -23,5 +23,7 @@ asks = ["müşteri raporu aldı mı", "e-posta neden gitmedi", "e-postayı yenid
 - Giriş kodları ve davetler burada listelenmez: hemen giderler.
 - Uygulaması kapalı ya da yalnızca okunur olan bir takma ada gelen e-posta kaydedilmez: posta kutusunda bekler, uygulama yeniden açılınca kaydedilir.
 - Bir e-posta beklerken takma adın hedefi değişirse sahip e-postayı bir sonraki okuma için onaylayabilir. E-posta daha önce bir kayıt oluşturduysa ekleri o kayda eklenir. Sahip, e-posta hâlâ bekliyorsa onaydan sonra da işlemekten vazgeçebilir.
+- Gelen bir e-postadaki bir dosya olduğu gibi saklanamıyorsa (örneğin yarıda kesilmiş bir fotoğraf) dışarıda bırakılır: e-posta diğer ekleriyle kaydedilir ve o dosyanın yerinde, aynı adın sonuna `.txt` eklenmiş, neden dışarıda bırakıldığını söyleyen kısa bir metin dosyası olur. Dosyanın kendisi saklanmaz.
+- İçeriği veya adresi nedeniyle kaydedilemeyen e-posta, gerekçesiyle birlikte çalışma alanı sahibinin bekleyen e-postalar listesinde görünür. Sahip, e-postayı işlemekten vazgeçebilir veya bir sonraki okumada yeniden denenmesini onaylayabilir.
 - Her e-posta bir şirketindir: hakkında olduğu kaydın şirketinin, yoksa gönderenin o an çalıştığı şirketin. Yalnızca bazı şirketlerin yöneticisi, sadece o şirketlerin e-postalarını görür, düzeltir ve gönderir; sahip her şirketinkini görür.
 - Çalışma alanındaki her şirketin kendi cevap adresi vardır. Bir yönetici bu adresi yalnız üyesi olduğu şirket için ayarlar, başka bir şirket için asla; her e-posta, ait olduğu şirketin adresiyle gider.

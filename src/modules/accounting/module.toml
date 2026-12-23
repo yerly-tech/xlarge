@@ -2,7 +2,7 @@ key = "accounting"
 name = "Accounting"
 group = "commercial"
 edition = "community"
-schema_version = 35
+schema_version = 38
 # A journal line may name a partner; a tax rate names its ledger account; the
 # posting run reads what invoice issued, was paid and came back, and rounds
 # what goods cost to the places of the workspace's currency. What stock and

@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
+use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company::READ_IN;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -143,12 +144,13 @@ pub(super) async fn exception_open(
         .conn()
         .query(
             "SELECT VALUE period FROM period_exception
-             WHERE period = $period AND person = $person AND until > time::now()
+             WHERE period = $period AND person = $person AND until > <datetime> $now
                AND (ledger ?? 'VUK') = $ledger
              ORDER BY id LIMIT 1",
         )
         .bind(("period", period.to_string()))
         .bind(("person", person.to_string()))
+        .bind(("now", handle.now().to_rfc3339()))
         .bind(("ledger", ledger.as_str().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -209,14 +211,12 @@ pub async fn grant_exception(ctx: &Ctx, input: ExceptionGrant) -> Result<Excepti
     let day = a_day(input.until.trim(), "until")?;
     let chosen = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")
         .map_err(|_| AppError::new("accounting.bad_day").on_field("until"))?;
-    // Holds through the chosen date: the instant is the start of the next day, UTC.
-    let end = chosen
-        .succ_opt()
-        .ok_or_else(|| AppError::new("accounting.bad_day").on_field("until"))?
-        .and_hms_opt(0, 0, 0)
-        .ok_or_else(|| AppError::new("accounting.bad_day").on_field("until"))?;
-    let until = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(end, chrono::Utc);
-    if until <= chrono::Utc::now() {
+    let until = LocalDay {
+        date: chosen,
+        timezone: ctx.timezone().to_owned(),
+    }
+    .ends_at();
+    if until <= ctx.now() {
         return Err(AppError::new("accounting.exception_until_passed").on_field("until"));
     }
     let named = input.person.trim();

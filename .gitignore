@@ -66,6 +66,8 @@ history.txt
 
 # Files a development server keeps. A real one is told where to put them.
 files/
+# A source module may be named files; the rule above is for the store.
+!**/src/files/
 
 # Copies of workspaces. They hold everything those workspaces have.
 backups/

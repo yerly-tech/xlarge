@@ -330,7 +330,7 @@ fn colons_tight(text: &str) -> String {
 ///
 /// The later entries are not named in the spec's list. A secret-shaped field
 /// on each one is why they are here.
-pub const PRIVATE: [&str; 66] = [
+pub const PRIVATE: [&str; 70] = [
     "app_user",
     "session",
     "login_code",
@@ -369,7 +369,14 @@ pub const PRIVATE: [&str; 66] = [
     "audit",
     // A write the chain has not yet recorded (ADR 0011): who, and which action.
     "audit_open",
+    // The database tracks the newest journal stamp for lock exceptions.
+    // No person or alert rule reads it.
+    "journal_watermark",
     "notification",
+    // An import can span companies. Only the importer checks the whole set.
+    "import_claim",
+    "import_job",
+    "import_row",
     "alert_rule",
     "job",
     "alert_reader",

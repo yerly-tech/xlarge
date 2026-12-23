@@ -47,7 +47,7 @@ const ORDER_FIELDS: &str = "record::id(id) AS id, record::id(company ?? company:
          depends_on: $s.depends_on ?? NONE, alternative: $s.alternative ?? NONE, \
          state: $s.state ?? 'planned', taken: $s.taken, \
          by: fn::who($s.by) }) AS copied_steps, scrap, produced, IF operator = NONE THEN NONE ELSE operator.email END AS operator, \
-     team, lot, materials, conversion, done_at, runs_good ?? 0dec AS runs_good, \
+     team, lot, materials, conversion, places, done_at, runs_good ?? 0dec AS runs_good, \
      runs_scrap ?? 0dec AS runs_scrap, version";
 
 fn today(ctx: &Ctx) -> String {
@@ -64,30 +64,31 @@ fn not_now() -> AppError {
     AppError::new("manufacturing.not_now").on_field("state")
 }
 
-fn at_two(amount: Decimal) -> Decimal {
-    let mut rounded = amount.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    rounded.rescale(2);
-    rounded
+/// Stock's moving average can be finer than a currency's smallest unit.
+fn pad_places(mut amount: Decimal, places: u32) -> Decimal {
+    if amount.scale() < places {
+        amount.rescale(places);
+    }
+    amount
 }
 
-// turkish-on-purpose: "kuruş" names the lira's cent; the doc comment moved unchanged from before the split
 /// What each by-product takes of an order's cost, and what the finished
 /// goods keep. A share is a percentage of the cost. Each line is cut down
-/// to the cent, a whole kuruş; the finished goods keep the rest, so the
-/// cents add back up to the cost (spec 178).
-pub fn cost_shares(total: Decimal, lines: &[Byproduct]) -> (Vec<Decimal>, Decimal) {
+/// to a whole currency unit at the given precision. The finished goods
+/// keep the exact remainder, including fractional material costs (spec 178).
+pub fn cost_shares(total: Decimal, lines: &[Byproduct], places: u32) -> (Vec<Decimal>, Decimal) {
     let mut taken = Decimal::ZERO;
     let values = lines
         .iter()
         .map(|line| {
             let mut value = (total * line.share / Decimal::from(100))
-                .round_dp_with_strategy(2, RoundingStrategy::ToZero);
-            value.rescale(2);
+                .round_dp_with_strategy(places, RoundingStrategy::ToZero);
+            value.rescale(places);
             taken += value;
             value
         })
         .collect();
-    (values, at_two(total - taken))
+    (values, pad_places(total - taken, places))
 }
 
 /// A line's quantity once its scrap percentage is allowed for.

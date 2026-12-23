@@ -18,7 +18,7 @@ Kesilen faturalar, tahsilatlar ve iadeler her gece deftere kaydedilir. Ay bitti�
 
 ## Bilmeniz gerekenler
 - Ayı yalnızca sahip kapatır ve yeniden açar; yeniden açmanın nedeni kayıtta kalır.
-- Kilit istisnası seçilen güne kadar yalnız adı yazan kişiye ve deftere izin verir. Tek defterli düzeltme yalnız kendi defterinin istisnasını ister; olağan temel çifti kapalı ayda hem VUK hem TFRS/UFRS istisnasını ister.
+- Kilit istisnası yalnız adı yazan kişiye ve deftere izin verir. İstisna, çalışma alanının saat diliminde seçilen günün sonundaki gece yarısına kadar geçerlidir. Tek defterli düzeltme yalnız kendi defterinin istisnasını ister; olağan temel çifti kapalı ayda hem VUK hem TFRS/UFRS istisnasını ister.
 - Kaydetmeyi yeniden çalıştırmak bir belgeyi ikinci kez kaydetmez. Kaydedilmiş bir fatura iptal edilirse ters kaydı yazılır.
 - Kaydedilmiş bir belge ayı kapandıktan sonra değişir ya da geri alınırsa (kısmi iade, iptal edilen tahsilat), ters kaydı ile yeni tutarı birlikte, kaydın çalıştığı gün yazılır; kapanan ayın kayıtları aynı kalır. Kaydın çalıştığı ay da kapalıysa hiçbir şey yazılmaz ve belge bekler.
 - Hiç kaydedilmemiş ve günü kapalı bir aya düşen belge kaydedilmez; denetimde bulgu olarak bekler. Ayı yeniden açın ya da mali müşavire sorun.
