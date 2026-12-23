@@ -985,7 +985,7 @@ spent, sent or published.
 [[spoken]]
 action = "partners.get"
 screen = "partners.partner"
-phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunde {id} öffnen"] }
+phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunden {id} öffnen"] }
 fields = { id = "record:partners.list" }
 ```
 
@@ -996,14 +996,20 @@ stop the build. The list grants no rights.
 Give each language in `i18n::LANGUAGES` at least one phrase and use no
 other language. Each phrase needs words outside its placeholders. Each
 `{name}` must occur at most once per phrase and refer to a declared input
-field. Use every field at least once in each language. Two actions cannot
-share a phrase in one language, ignoring case and placeholder names.
+field. Use every field at least once in each language. Two actions must be
+distinguishable after Unicode composition, lowercasing and whitespace
+normalisation. A placeholder can span several words. Give such phrases
+distinct fixed beginnings or endings (ADR 0051).
 
-Use `fields = {}` for no inputs. A field takes `"text"`, `"number"`,
-`"date"`, a choice such as `{ enum = ["low", "high"] }`, or `"record:module.list"`.
-The last names a read that lists records, owned by this module or one in
-`depends_on`. The registry checks declarations at startup and lists them
-through `Registry::spoken()`.
+Use `fields = {}` for no inputs. Use `"text"` or `"record:module.list"`
+for a field. The registry knows the fields submitted by forms, the
+subject of a screen query and `query` for a searchable table. A field
+that no screen sends to that action stops startup, including when no
+inputs are known. A record source must be a read used as a paged screen
+query without a subject, owned by this module or one in `depends_on`.
+It must require no fresh sign-in. The person's permissions still apply.
+Both the server and mounted products check the declarations at startup
+and list them through `Registry::spoken()`.
 
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of

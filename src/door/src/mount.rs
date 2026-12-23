@@ -177,6 +177,14 @@ impl Mount {
         if crate::installed() {
             registry.add(xlarge_platform::approval::definitions(effects()))?;
         }
+        let manifests = self.manifests()?;
+        for manifest in &manifests {
+            registry.gate_actions(&manifest.key, &manifest.gates)?;
+        }
+        crate::screens::declare(registry, self.surfaces(), |_| false)?;
+        for manifest in &manifests {
+            registry.declare_spoken(manifest)?;
+        }
         Ok(())
     }
 

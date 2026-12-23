@@ -180,6 +180,7 @@ chrono-tz = "0.10"
 # (measured on icu_decimal 2.4.0, icu_datetime 2.4.0, icu_experimental 0.7.0,
 # icu_plurals 2.4.0).
 icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_provider = { version = "2.4.0", default-features = false }
 icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }

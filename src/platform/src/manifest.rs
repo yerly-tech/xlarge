@@ -479,7 +479,8 @@ impl ModuleManifest {
     pub fn parse(toml_text: &str) -> Result<Self> {
         let manifest: Self = toml::from_str(toml_text).map_err(|err| {
             tracing::error!(error = %err, "invalid module.toml");
-            AppError::internal("module.manifest_invalid")
+            spoken::kind_error(toml_text)
+                .unwrap_or_else(|| AppError::internal("module.manifest_invalid"))
         })?;
         manifest.key_is_usable()?;
         manifest.special_is_known()?;

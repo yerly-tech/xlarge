@@ -145,7 +145,7 @@ fn two_actions_cannot_share_a_phrase_in_one_language() {
     entry.fields.insert("id".into(), field);
     // turkish-on-purpose: the same Turkish phrase with a different placeholder.
     entry.phrases = [
-        ("en".into(), vec!["show {id}".into()]),
+        ("en".into(), vec!["inspect {id}".into()]),
         ("de".into(), vec!["Zeige {id}".into()]),
         ("tr".into(), vec!["{id} ARA".into()]),
     ]
@@ -175,4 +175,70 @@ fn every_spoken_action_in_the_build_is_allowed() {
             "{action}"
         );
     }
+}
+
+#[test]
+fn matching_a_placeholder_does_not_make_it_an_action_input() {
+    let build = crate::modules::registry().unwrap();
+    let mut manifest = example();
+    manifest.key = "products".into();
+    let entry = &mut manifest.spoken[0];
+    entry.action = "products.create".into();
+    entry.screen = "products.form".into();
+    let kind = entry.fields.remove("query").unwrap();
+    entry.fields.insert("nmae".into(), kind);
+    for phrase in entry.phrases.values_mut().flatten() {
+        *phrase = phrase.replace("query", "nmae");
+    }
+    refused(&build, manifest, "unknown_input");
+}
+
+#[test]
+fn spacing_composition_and_wildcards_cannot_hide_a_collision() {
+    let build = crate::modules::registry().unwrap();
+    // turkish-on-purpose: decomposed letters and Turkish casing of both forms of I.
+    for (lang, phrase) in [
+        ("en", "show  leads"),
+        ("en", "show leads "),
+        ("en", "show {query}"),
+        ("en", "open {query}"),
+        ("tr", "ADAYLARI GO\u{308}STER"),
+        ("tr", "{query} MU\u{308}S\u{327}TERİSİNİ AC\u{327}"),
+    ] {
+        let mut manifest = example();
+        let entry = &mut manifest.spoken[0];
+        if !phrase.contains('{') {
+            entry.fields.clear();
+            for words in entry.phrases.values_mut() {
+                *words = vec!["browse records".into()];
+            }
+        }
+        entry.phrases.insert(lang.into(), vec![phrase.into()]);
+        refused(&build, manifest, "ambiguous");
+    }
+}
+
+#[test]
+fn a_record_source_must_list_records_without_step_up() {
+    let build = crate::modules::registry().unwrap();
+    for (read, reason) in [
+        ("partners.get", "record_not_list"),
+        ("workspace.takeout_file", "record_step_up"),
+    ] {
+        let mut manifest = example();
+        manifest.depends_on.push("platform".into());
+        manifest.spoken[0].fields.insert(
+            "query".into(),
+            xlarge_platform::manifest::SpokenField::Record(read.into()),
+        );
+        refused(&build, manifest, reason);
+    }
+}
+
+#[test]
+fn no_known_inputs_means_no_spoken_fields() {
+    let build = crate::modules::registry().unwrap();
+    let mut manifest = example();
+    manifest.spoken[0].action = "partners.by_email".into();
+    refused(&build, manifest, "inputs_unknown");
 }

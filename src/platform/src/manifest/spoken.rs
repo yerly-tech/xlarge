@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::error::AppError;
 use serde::{Deserialize, Deserializer, de::Error};
 
 /// One action a module offers in words, and the screen that goes with it.
@@ -17,38 +18,39 @@ pub struct SpokenDecl {
 pub enum SpokenField {
     Record(String),
     Text,
-    Number,
-    Date,
-    Enum(Vec<String>),
 }
 
 impl<'de> Deserialize<'de> for SpokenField {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged, deny_unknown_fields)]
-        enum Field {
-            Kind(String),
-            Choices { r#enum: Vec<String> },
+        let kind = String::deserialize(deserializer)?;
+        match kind.as_str() {
+            "text" => Ok(Self::Text),
+            _ => kind
+                .strip_prefix("record:")
+                .map(|read| Self::Record(read.into()))
+                .ok_or_else(|| D::Error::custom("unknown spoken field kind")),
         }
+    }
+}
 
-        match Field::deserialize(deserializer)? {
-            Field::Kind(kind) => match kind.as_str() {
-                "text" => Ok(Self::Text),
-                "number" => Ok(Self::Number),
-                "date" => Ok(Self::Date),
-                _ => kind
-                    .strip_prefix("record:")
-                    .map(|read| Self::Record(read.into()))
-                    .ok_or_else(|| D::Error::custom(format!("unknown spoken kind {kind}"))),
-            },
-            Field::Choices { r#enum: words } => {
-                if words.is_empty() || words.iter().any(|word| word.trim().is_empty()) {
-                    return Err(D::Error::custom("a spoken enum needs nonempty words"));
-                }
-                Ok(Self::Enum(words))
+/// On a failed decode the field deserializer has no access to the enclosing
+/// action. Read its context only on that error path.
+pub(super) fn kind_error(text: &str) -> Option<AppError> {
+    let manifest: toml::Table = toml::from_str(text).ok()?;
+    let module = manifest.get("key")?.as_str()?;
+    for entry in manifest.get("spoken")?.as_array()? {
+        for (name, value) in entry.get("fields")?.as_table()? {
+            if value.clone().try_into::<SpokenField>().is_err() {
+                return Some(
+                    AppError::internal("module.spoken_kind_unknown")
+                        .with("module", module)
+                        .with("action", entry.get("action")?.as_str()?)
+                        .with("field", name),
+                );
             }
         }
     }
+    None
 }
 
 #[cfg(test)]
@@ -56,7 +58,7 @@ mod tests {
     use crate::manifest::ModuleManifest;
 
     #[test]
-    fn spoken_fields_have_known_kinds_and_enums_have_words() {
+    fn unknown_kinds_name_the_module_and_action() {
         let parse = |fields: &str, extra: &str| {
             ModuleManifest::parse(&format!(
                 r#"
@@ -74,15 +76,18 @@ fields = {{ {fields} }}
 "#
             ))
         };
-        let valid = r#"state = { enum = ["open", "won"] }, query = "text", count = "number", start = "date", id = "record:crm.leads""#;
-        assert_eq!(parse(valid, "").unwrap().spoken[0].fields.len(), 5);
+        let valid = r#"query = "text", id = "record:crm.leads""#;
+        assert_eq!(parse(valid, "").unwrap().spoken[0].fields.len(), 2);
         for invalid in [
             r#"id = "word""#,
-            r#"state = "enum""#,
-            "state = { enum = [] }",
-            r#"state = { enum = [" "] }"#,
+            r#"count = "number""#,
+            r#"start = "date""#,
+            r#"state = { enum = ["won"] }"#,
         ] {
-            assert!(parse(invalid, "").is_err(), "{invalid}");
+            let err = parse(invalid, "").unwrap_err();
+            assert_eq!(err.code, "module.spoken_kind_unknown");
+            assert_eq!(err.params["module"], "crm");
+            assert_eq!(err.params["action"], "crm.leads");
         }
         assert!(parse(valid, "extra = true").is_err());
     }

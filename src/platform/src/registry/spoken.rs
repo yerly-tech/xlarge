@@ -17,6 +17,20 @@ fn owner(action: &str) -> &str {
 }
 
 impl Registry {
+    /// A field a screen sends to this action, independent of its spoken declaration.
+    pub fn declare_input(&mut self, action: &str, field: &str) {
+        self.tables_mut()
+            .inputs
+            .entry(action.into())
+            .or_default()
+            .insert(field.into());
+    }
+
+    /// A screen asks this action for a page of records without a parent id.
+    pub fn declare_list(&mut self, action: &str) {
+        self.tables_mut().lists.insert(action.into());
+    }
+
     /// Every declaration, in action order. Listing an action grants no rights.
     pub fn spoken(&self) -> impl Iterator<Item = &SpokenDecl> {
         self.tables.spoken.values()
@@ -61,11 +75,27 @@ impl Registry {
                 AppError::internal("registry.spoken_unknown_screen").with("screen", &entry.screen)
             );
         }
-        for field in entry.fields.values() {
+        for (name, field) in &entry.fields {
+            let inputs = self.tables.inputs.get(action).ok_or_else(|| {
+                AppError::internal("registry.spoken_inputs_unknown").with("field", name)
+            })?;
+            if !inputs.contains(name) {
+                return Err(AppError::internal("registry.spoken_unknown_input").with("field", name));
+            }
             if let SpokenField::Record(read) = field {
                 if !self.get(read).is_ok_and(|def| def.kind == ActionKind::Read) {
                     return Err(
                         AppError::internal("registry.spoken_record_not_read").with("read", read)
+                    );
+                }
+                if crate::identity::needs_step_up(read) {
+                    return Err(
+                        AppError::internal("registry.spoken_record_step_up").with("read", read)
+                    );
+                }
+                if !self.tables.lists.contains(read) {
+                    return Err(
+                        AppError::internal("registry.spoken_record_not_list").with("read", read)
                     );
                 }
                 let module = owner(read);
@@ -78,18 +108,27 @@ impl Registry {
         }
 
         let phrases = checked_phrases(entry)?;
-        for key in &phrases {
-            if let Some(other) = self.tables.spoken_phrases.get(key) {
+        for (lang, shape) in &phrases {
+            if let Some((_, other)) = self
+                .tables
+                .spoken_phrases
+                .get(lang)
+                .and_then(|known| known.iter().find(|(pattern, _)| overlaps(pattern, shape)))
+            {
                 return Err(AppError::internal("registry.spoken_ambiguous")
-                    .with("language", key.0)
-                    .with("phrase", &key.1)
+                    .with("language", lang)
+                    .with("phrase", shape)
                     .with("other", other));
             }
         }
         let tables = self.tables_mut();
-        tables
-            .spoken_phrases
-            .extend(phrases.into_iter().map(|key| (key, action)));
+        for (lang, shape) in phrases {
+            tables
+                .spoken_phrases
+                .entry(lang)
+                .or_default()
+                .push((shape, action));
+        }
         tables.spoken.insert(action, entry.clone());
         Ok(())
     }
@@ -116,7 +155,7 @@ fn checked_phrases(entry: &SpokenDecl) -> Result<Vec<(&'static str, String)>> {
         for phrase in phrases {
             let shape = phrase_shape(entry, phrase, &mut used)
                 .map_err(|error| error.with("language", lang).with("phrase", phrase))?;
-            keys.push((lang, crate::help::lowered(lang, &shape)));
+            keys.push((lang, normal_form(lang, &shape)));
         }
         for field in entry.fields.keys() {
             if !used.contains(field.as_str()) {
@@ -162,4 +201,30 @@ fn phrase_shape<'a>(
     }
     used.extend(seen);
     Ok(shape)
+}
+
+fn normal_form(lang: &str, shape: &str) -> String {
+    let nfc = icu_normalizer::ComposingNormalizer::new_nfc();
+    let lower = crate::help::lowered(lang, &nfc.normalize(shape));
+    nfc.normalize(&lower)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A placeholder may span several words. Only incompatible fixed beginnings
+/// or endings prove two patterns disjoint. Ignore any words between holes.
+fn overlaps(a: &str, b: &str) -> bool {
+    fn edges(pattern: &str) -> (&str, &str) {
+        let start = pattern.split_once("{}").map_or(pattern, |(start, _)| start);
+        let end = pattern.rsplit_once("{}").map_or(pattern, |(_, end)| end);
+        (start, end)
+    }
+    if !a.contains("{}") && !b.contains("{}") {
+        return a == b;
+    }
+    let (left, right) = edges(a);
+    let (other_left, other_right) = edges(b);
+    (left.starts_with(other_left) || other_left.starts_with(left))
+        && (right.ends_with(other_right) || other_right.ends_with(right))
 }

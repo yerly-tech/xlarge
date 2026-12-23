@@ -20,6 +20,15 @@ actions, gated actions, confirmations and actions that require another
 sign-in are out. Only ordinary writes already marked safe for scripts
 qualify. Listing an action grants no permission (ADR 0013).
 
+**One sentence can name only one action.** Within each language, compose
+Unicode letters (NFC), lowercase them using that language's rules, trim
+the ends and collapse whitespace. Two literal phrases must differ.
+A placeholder can take several words. If either phrase has one, require
+the fixed beginnings or the fixed endings to disagree. For example,
+“show {query}” could mean “show leads”. We ignore words between
+placeholders, so a module may need a more distinct verb even where those
+middle words would have told the actions apart.
+
 **The server owns the proposal.** It resolves records under the person's
 permissions and shows the proposed values. If two customers match, the
 person chooses. One press runs one write through the usual action checks.

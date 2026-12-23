@@ -168,7 +168,7 @@ money = ["partners.add_bank", "partners.archive_bank"]
 [[spoken]]
 action = "partners.get"
 screen = "partners.partner"
-phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunde {id} öffnen"] }
+phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunden {id} öffnen"] }
 fields = { id = "record:partners.list" }
 
 # turkish-on-purpose: adding a customer needs a phrase in each language.
