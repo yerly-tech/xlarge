@@ -366,8 +366,11 @@ pub async fn provider_for_person(
 /// continues one (spec 095; a conversation's own screen sends its id).
 #[derive(Debug, Deserialize)]
 pub struct Asking {
+    #[serde(default)]
     pub words: String,
+    #[serde(default)]
     pub rights: String,
+    pub resume: Option<memory::Resume>,
     #[serde(default, alias = "id")]
     pub conversation: Option<String>,
     /// The language the person reads the product in (the client sends `lang`),
@@ -426,7 +429,7 @@ pub async fn ask_in_words(
     // turn directly leaves the count at whatever it noted, or zero.
     open::note_panels(ctx.actor(), asking.panels.unwrap_or(0));
     let words = asking.words.trim();
-    if words.is_empty() {
+    if asking.resume.is_none() && words.is_empty() {
         return Err(AppError::new("agents.no_words").on_field("words"));
     }
     if words.chars().count() > MOST_WORDS {
@@ -440,6 +443,9 @@ pub async fn ask_in_words(
         company::admit(ctx.handle(), ctx.actor()).await?;
     }
     let provider = provider_for_person(ctx.handle(), Some(ctx.actor())).await?;
+    if let Some(resume) = &asking.resume {
+        return memory::resume(registry, ctx, provider.as_ref(), resume).await;
+    }
     memory::converse_choosing(
         registry,
         ctx,

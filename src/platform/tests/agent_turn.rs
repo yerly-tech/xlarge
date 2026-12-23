@@ -208,7 +208,25 @@ async fn ready() -> Result<Ready> {
     let mut registry = Registry::new();
     registry.add(agents::definitions())?;
     registry.add(lending::definitions())?;
-    registry.add(book())?;
+    let mut actions = book();
+    actions.push(ActionDef {
+        name: "book.send",
+        permission: "book.write",
+        kind: ActionKind::Write,
+        confirm: false,
+        script_safe: false,
+        summary: "Send the note",
+        personal: &[],
+        handler: |_, _| Box::pin(async { panic!("sent without a press") }),
+    });
+    registry.add(actions)?;
+    registry.gate_actions(
+        "book",
+        &xlarge_platform::manifest::GatesDecl {
+            outgoing: vec!["book.send".into()],
+            ..Default::default()
+        },
+    )?;
     registry.lendable(
         "book",
         &[],
@@ -304,7 +322,13 @@ impl Ready {
     }
 }
 
-const BOOK: [&str; 4] = ["book.get", "book.find", "book.note", "book.burn"];
+const BOOK: [&str; 5] = [
+    "book.send",
+    "book.get",
+    "book.find",
+    "book.note",
+    "book.burn",
+];
 /// What the book's helper is lent: all of the book.
 const HELPER: &str = "book.helper";
 /// One read, three times an hour.
@@ -377,18 +401,13 @@ async fn at_blind_the_model_is_sent_no_value_a_tool_answered() -> Result<()> {
         HELPER,
     )
     .await?;
-    assert_eq!(answered.words.as_deref(), Some("The note is written."));
+    assert!(answered.words.is_none());
     assert_eq!(answered.steps.len(), 2);
-    let Outcome::Done { answer } = &answered.steps[1].outcome else {
-        panic!("written: {:?}", answered.steps[1]);
-    };
-    assert_eq!(
-        answer["person"], ID,
-        "the reference reached the tool as the id"
-    );
+    assert!(matches!(answered.steps[1].outcome, Outcome::Waiting));
+    assert_eq!(answered.steps[1].input["person"], ID);
 
     let sent = provider.sent();
-    assert_eq!(sent.len(), 3);
+    assert_eq!(sent.len(), 2);
     let everything = sent.join("\n");
     for value in [
         ID,
@@ -454,10 +473,6 @@ async fn a_reference_of_another_run_or_made_up_is_refused() -> Result<()> {
             serde_json::json!({ "person": "@zzzzzz.1" }),
         )),
         fixed(Reply::calling(
-            "book.note",
-            serde_json::json!({ "person": "@1" }),
-        )),
-        fixed(Reply::calling(
             "book.find",
             serde_json::json!({ "words": "Mira" }),
         )),
@@ -467,13 +482,17 @@ async fn a_reference_of_another_run_or_made_up_is_refused() -> Result<()> {
                 serde_json::json!({ "person": made_up(asked, 9) }),
             )
         }),
+        fixed(Reply::calling(
+            "book.note",
+            serde_json::json!({ "person": "@1" }),
+        )),
         fixed(Reply::saying("I could not.")),
     ]);
     let answered = turn::ask(&ready.registry, &ready.owner, &provider, "a note", HELPER).await?;
     let called: Vec<&str> = answered.steps.iter().map(|s| s.action.as_str()).collect();
     assert_eq!(
         called,
-        ["book.get", "book.note", "book.find"],
+        ["book.get", "book.find", "book.note"],
         "{:?}",
         answered.steps
     );
@@ -490,12 +509,9 @@ async fn a_reference_of_another_run_or_made_up_is_refused() -> Result<()> {
     );
     // `@1` is no reference at all: it reaches the tool as the text it is,
     // never as a record.
-    let Outcome::Done { answer } = &answered.steps[1].outcome else {
-        panic!("{:?}", answered.steps[1]);
-    };
-    assert_eq!(answer["person"], "@1");
+    assert_eq!(answered.steps[2].input["person"], "@1");
     assert!(
-        sent[6].contains("agent.unclear_reference"),
+        sent[5].contains("agent.unclear_reference"),
         "a number never given: {}",
         sent[6]
     );
@@ -517,12 +533,21 @@ async fn a_reference_is_in_no_log_line_and_no_chain_entry() -> Result<()> {
         handing_back("book.note", "person"),
         fixed(Reply::saying("Done.")),
     ]);
-    turn::ask(
+    let prepared = turn::ask(
         &ready.registry,
         &ready.operator,
         &provider,
         "a note",
         HELPER,
+    )
+    .await?;
+    let step = &prepared.steps[1];
+    xlarge_platform::once::call(
+        &ready.registry,
+        &ready.operator,
+        &step.action,
+        step.input.clone(),
+        Some("reviewed"),
     )
     .await?;
     let told: serde_json::Value = serde_json::from_str(&provider.sent()[1]).expect("sent");
@@ -701,10 +726,10 @@ fn full_on_a_cloud_model_without_consent_is_blind() {
 }
 
 /// The tools a model is sent are the ones offered that the person may call;
-/// one it asks for anyway is refused to it and never called. Every call it
-/// makes is the person's, marked as an agent's in the chain.
+/// one it asks for anyway is refused. Only a press writes to the chain.
 #[tokio::test]
-async fn a_model_is_sent_only_what_the_person_may_call_and_the_chain_says_an_agent() -> Result<()> {
+async fn a_model_is_sent_only_what_the_person_may_call_and_the_chain_names_the_person_who_pressed()
+-> Result<()> {
     let ready = ready().await?;
     ready.local_model_at("blind").await?;
     let provider = Scripted::new(vec![
@@ -738,7 +763,7 @@ async fn a_model_is_sent_only_what_the_person_may_call_and_the_chain_says_an_age
         Reply::calling("book.note", serde_json::json!({ "person": ID })),
         Reply::saying("Done."),
     ]);
-    turn::ask(
+    let prepared = turn::ask(
         &ready.registry,
         &ready.operator,
         &provider,
@@ -753,9 +778,28 @@ async fn a_model_is_sent_only_what_the_person_may_call_and_the_chain_says_an_age
         .await
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    assert!(rows.is_empty());
+    let step = &prepared.steps[0];
+    for _ in 0..2 {
+        xlarge_platform::once::call(
+            &ready.registry,
+            &ready.operator,
+            &step.action,
+            step.input.clone(),
+            Some("same-press"),
+        )
+        .await?;
+    }
+    let mut found = ready
+        .handle
+        .conn()
+        .query("SELECT actor, kind FROM audit WHERE action = 'book.note'")
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
     assert_eq!(
         rows,
-        vec![serde_json::json!({ "actor": ready.operator.actor(), "kind": "agent" })]
+        vec![serde_json::json!({ "actor": ready.operator.actor(), "kind": "person" })]
     );
     Ok(())
 }
@@ -834,7 +878,7 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
         "the person sees the record itself"
     );
     assert!(!BURNED.load(Ordering::SeqCst), "the handler never ran");
-    assert!(provider.sent()[2].contains("waiting"));
+    assert_eq!(provider.sent().len(), 2);
     Ok(())
 }
 
@@ -1150,6 +1194,33 @@ async fn an_agent_never_confirms_and_never_lends() -> Result<()> {
     let ready = ready().await?;
     ready.lend(&ready.owner, HELPER).await?;
     let agent = ready.agent_of(&ready.owner, HELPER).await?;
+    // An outside lending still runs ordinary writes directly, and proposes
+    // both kinds of gated write for approval.
+    let key = Some("review.0.expired");
+    let person = xlarge_platform::once::call(
+        &ready.registry,
+        &ready.owner,
+        "book.note",
+        serde_json::json!({}),
+        key,
+    )
+    .await
+    .expect_err("expired card");
+    assert_eq!(person.code, "agents.review_ended");
+    let note = xlarge_platform::once::call(
+        &ready.registry,
+        &agent,
+        "book.note",
+        serde_json::json!({}),
+        key,
+    )
+    .await?;
+    assert_eq!(note["id"], "note:first");
+    let gated = ready
+        .registry
+        .call(&agent, "book.send", serde_json::json!({}))
+        .await?;
+    assert_eq!(gated["status"], "waiting_for_approval");
     let proposed = ready
         .registry
         .call(&agent, "book.burn", serde_json::json!({}))
@@ -1219,4 +1290,119 @@ impl std::io::Write for Lines {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn independent_writes_wait_and_only_the_person_writes_to_the_chain() -> Result<()> {
+    let ready = ready().await?;
+    ready.local_model_at("blind").await?;
+    let mut batch = Reply::saying("Already done");
+    for name in ["book.note", "book.send", "book.burn"] {
+        batch
+            .calls
+            .extend(Reply::calling(name, serde_json::json!({"text":"review"})).calls);
+    }
+    let provider = Scripted::new(vec![batch, Reply::saying("Done")]);
+    let answer = turn::ask(&ready.registry, &ready.owner, &provider, "prepare", HELPER).await?;
+    assert_eq!(answer.steps.len(), 3);
+    assert!(answer.words.is_none());
+    for step in &answer.steps {
+        assert!(matches!(step.outcome, Outcome::Waiting));
+        assert_eq!(step.input["text"], "review");
+    }
+    assert_eq!(provider.sent().len(), 1);
+    let mut found = ready
+        .handle
+        .conn()
+        .query("SELECT action FROM audit WHERE action IN ['book.note','book.send','book.burn']")
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    assert!(rows.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resume_needs_every_receipt_and_the_same_live_lending() -> Result<()> {
+    use xlarge_platform::agents::memory;
+    let ready = ready().await?;
+    ready.local_model_at("full").await?;
+    let ctx = &ready.owner;
+    let mut batch = Reply::calling("book.note", serde_json::json!({"text":"first"}));
+    batch
+        .calls
+        .extend(Reply::calling("book.note", serde_json::json!({"text":"second"})).calls);
+    let provider = Scripted::new(vec![batch, Reply::saying("Done")]);
+    let prepared =
+        memory::converse(&ready.registry, ctx, &provider, "two notes", HELPER, None).await?;
+    let review = prepared.resume.as_ref().expect("two cards");
+    assert_eq!(review.keys.len(), 2);
+    assert_ne!(review.keys[0], review.keys[1]);
+    for (step, key) in prepared.steps.iter().zip(&review.keys) {
+        assert!(
+            memory::resume(&ready.registry, ctx, &provider, review)
+                .await
+                .is_err()
+        );
+        xlarge_platform::once::call(
+            &ready.registry,
+            ctx,
+            &step.action,
+            step.input.clone(),
+            Some(key),
+        )
+        .await?;
+    }
+    let lent = lending::live(ctx, HELPER).await?.expect("lent");
+    ready
+        .registry
+        .call(ctx, "agents.take_back", serde_json::json!({"id":lent.id}))
+        .await?;
+    assert_eq!(
+        memory::resume(&ready.registry, ctx, &provider, review)
+            .await
+            .unwrap_err()
+            .code,
+        "agent.not_lent"
+    );
+    assert_eq!(provider.sent().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn presses_do_not_reset_the_step_limit_or_reveal_an_id() -> Result<()> {
+    use xlarge_platform::agents::memory;
+    let ready = ready().await?;
+    ready.local_model_at("full").await?;
+    let ctx = &ready.owner;
+    let provider = Scripted::new(
+        (0..=turn::max_steps())
+            .map(|_| Reply::calling("book.note", serde_json::json!({"text":"note"})))
+            .collect(),
+    );
+    let mut answer =
+        memory::converse(&ready.registry, ctx, &provider, "notes", HELPER, None).await?;
+    for _ in 0..turn::max_steps() {
+        let review = answer.resume.as_ref().expect("review");
+        let step = &answer.steps[0];
+        xlarge_platform::once::call(
+            &ready.registry,
+            ctx,
+            &step.action,
+            step.input.clone(),
+            Some(&review.keys[0]),
+        )
+        .await?;
+        let next = memory::resume(&ready.registry, ctx, &provider, review).await?;
+        assert!(
+            memory::resume(&ready.registry, ctx, &provider, review)
+                .await
+                .is_err()
+        );
+        answer = next;
+    }
+    assert_eq!(answer.stopped.as_deref(), Some("agent.too_many_steps"));
+    assert!(answer.steps.is_empty());
+    assert!(!provider.sent().join(" ").contains("note:first"));
+    Ok(())
 }

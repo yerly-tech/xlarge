@@ -137,7 +137,7 @@ pub async fn dispatch_from(
         let ctx = context_of(&api, &headers).await?;
         let answered =
             xlarge_platform::agents::ask_in_words(&api.registry, &ctx, request.context).await?;
-        return Ok(Json(with_their_screens(answered)).into_response());
+        return Ok(Json(with_their_screens(&api.registry, answered)).into_response());
     }
 
     // A first version of one field (spec 095): answered here too, because the
@@ -289,7 +289,10 @@ fn answer_json(value: serde_json::Value) -> Response {
 /// What a request in words came to, with each record a step made linked to
 /// its own screen: `<module>.<kind>`, about its id, where the product has one
 /// (spec 033). A kind with no screen of that name is not linked.
-fn with_their_screens(answered: xlarge_platform::agents::turn::Answered) -> serde_json::Value {
+fn with_their_screens(
+    registry: &xlarge_platform::registry::Registry,
+    answered: xlarge_platform::agents::turn::Answered,
+) -> serde_json::Value {
     let mut steps: Vec<serde_json::Value> = Vec::new();
     for step in &answered.steps {
         let mut shown = serde_json::to_value(step).unwrap_or(serde_json::Value::Null);
@@ -303,16 +306,17 @@ fn with_their_screens(answered: xlarge_platform::agents::turn::Answered) -> serd
                 });
             }
         }
-        // A quote draft is already saved. The bubble puts that step in front
-        // of the person. The action is not confirm-flagged, and the client
-        // does not name it.
         if matches!(
             step.outcome,
-            xlarge_platform::agents::turn::Outcome::Done { .. }
-        ) && step.action.ends_with("create_quote")
-            && let Some(object) = shown.as_object_mut()
+            xlarge_platform::agents::turn::Outcome::Waiting
+        ) && let Some(subject) = registry.subject_of(&step.action)
         {
-            object.insert("needsConfirm".to_string(), serde_json::Value::Bool(true));
+            let module = xlarge_platform::entitlement::module_of(&step.action);
+            let screen = format!("{module}.{}", subject.kind);
+            if product().surface(&screen).is_ok() {
+                shown["opensAfter"] =
+                    serde_json::json!({"screen":format!("screen:{screen}"),"field":subject.id});
+            }
         }
         steps.push(shown);
     }
@@ -321,6 +325,7 @@ fn with_their_screens(answered: xlarge_platform::agents::turn::Answered) -> serd
         "steps": steps,
         "stopped": answered.stopped,
         "conversation": answered.conversation,
+        "resume": answered.resume,
     });
     // What the model was sent, and what each reference means for the person
     // (spec 148). A choosing card has neither: no model was called.

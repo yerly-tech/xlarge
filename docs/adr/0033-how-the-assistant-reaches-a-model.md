@@ -52,8 +52,7 @@ it should not.
   is answered where the registry is, because every step of it is a call to the
   registry as the person, holding the lending; no agent finds it among its
   tools. The person is shown each step from the answer (the catalog's `Steps`),
-  a link to a record a step made, and an action that asks to be confirmed,
-  left for them to take.
+  a link to a record a step made, and every write left for them to review.
 - **One lending of a set per person, guarded by a write to their slot for
   it** (`lending_slot`), not by reading first (ADR 0014, amended).
 
@@ -77,3 +76,32 @@ who wants more chooses masked or full.
 **The hosted service runs no cloud model** until XL's privacy page and
 agreement say what happens then (spec 033); a model in the building is a
 self-hoster's.
+
+
+## Amendment for issue 334 — one press runs one write
+
+The application prepares every registry write, including an ordinary draft.
+The registry already counts confirmation as a gate. The application now
+decides by kind alone. A separate agent under a lending keeps the registry’s
+existing rules. The person runs the reviewed action in their own session,
+so their press owns the audit entry.
+
+A batch ends at the first reply containing writes. Only independent changes
+belong in that reply. Each gets a distinct retry key derived from the
+conversation, time of the answer, lending and step position. The existing
+one-day receipt outlives the review. A repeat can report completion but
+cannot start another continuation. A dropped connection can leave a pressed
+write running (ADR 0032). The person checks the record in that case.
+
+Only the live card requests another turn, after every press in its batch
+succeeded. The server checks the latest turn of the person's conversation,
+the lending and every settled receipt. It counts steps from the last person
+message, issues fresh references for single records under current authority
+and tells the provider only about completion. A list or report that needs
+its contents again must be read again. The next write gets its own review.
+
+We rejected a background job because it would keep going after the person
+left. A suspended provider request would also hold a workspace turn open
+while someone reads a card. Replaying raw answers or trusting a record id
+from the browser would bypass the current disclosure checks. The existing
+conversation and retry records suffice without storing a new token.

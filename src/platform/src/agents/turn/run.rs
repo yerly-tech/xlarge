@@ -13,7 +13,12 @@ use super::{
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::lending::Lent;
-use crate::registry::Registry;
+use crate::registry::{ActionDef, ActionKind, Registry};
+
+/// Only in the application. Outside callers use the registry directly.
+pub fn waits(def: &ActionDef) -> bool {
+    def.kind == ActionKind::Write
+}
 
 /// Carry out one request in words, under the person's lending of `rights`.
 ///
@@ -96,7 +101,14 @@ pub async fn ask_after(
         rights: rights.to_string(),
     });
     // Loaded modules are this ask's. The next ask starts from the three tools.
-    let mut loaded = BTreeSet::new();
+    let mut loaded: BTreeSet<_> = before
+        .completed
+        .iter()
+        .filter(|step| {
+            step.outcome == "done" && step.action != open::NAME && step.action != load::NAME
+        })
+        .map(|step| crate::entitlement::module_of(&step.action).to_owned())
+        .collect();
     let tools = tools_for_loaded(registry, &agent, set, &loaded);
     // The tool list is this build's own text, never a workspace's value. The
     // provider's wire exempts it too; saying it here keeps a scripted or
@@ -120,6 +132,7 @@ pub async fn ask_after(
                     steps: vec![choosing(candidates)],
                     stopped: None,
                     conversation: None,
+                    resume: None,
                     sent: None,
                     sent_record: None,
                     labels: None,
@@ -135,6 +148,7 @@ pub async fn ask_after(
                 steps: vec![choosing(candidates)],
                 stopped: None,
                 conversation: None,
+                resume: None,
                 sent: None,
                 sent_record: None,
                 labels: None,
@@ -144,6 +158,36 @@ pub async fn ask_after(
     said.push(Said::Person {
         words: sent.clone(),
     });
+    // Reissue references from verified records only. Never replay old inputs,
+    // display values, provider state or an answer from a more permissive level.
+    for step in &before.completed {
+        if step.outcome != "done"
+            || step.action == open::NAME
+            || step.action == load::NAME
+            || step.action == crate::report_run::NAME
+            || crate::similar::is_set(&step.action)
+        {
+            continue;
+        }
+        let def = registry.authorize(&agent, &step.action)?;
+        let answer = serde_json::json!({"id":step.record});
+        let reference = references.keep(def.name, &answer);
+        let call = format!("call_step_{}", said.len());
+        run.allow_call_id(&call);
+        said.push(Said::Model {
+            words: None,
+            calls: vec![Call {
+                id: call.clone(),
+                tool: step.action.clone(),
+                input: serde_json::json!({}),
+                carried: None,
+            }],
+        });
+        said.push(Said::Tool {
+            call,
+            told: told(registry, def, Level::Blind, &answer, &reference),
+        });
+    }
     // The person's own words (after part C) are already the model's: a tool
     // answer that repeats one is not a value the model learned from the tool.
     run.seen(&sent);
@@ -175,9 +219,12 @@ pub async fn ask_after(
     let mut steps = Vec::new();
     // One screen.open per ask (spec 150). A second call, even on a later
     // turn of the same ask, is refused and the first result stays.
-    let mut opened = false;
+    let mut opened = before
+        .completed
+        .iter()
+        .any(|step| step.action == open::NAME);
     let mut sent_record = None;
-    let max_steps = max_steps();
+    let max_steps = max_steps().saturating_sub(before.completed.len());
     // The same call with the same input failing twice ends the ask: retrying
     // a refusal that cannot change spends the person's time and money, and a
     // model that cannot tell why will keep trying (spec 148, test 3).
@@ -216,6 +263,7 @@ pub async fn ask_after(
                 steps,
                 stopped: None,
                 conversation: None,
+                resume: None,
                 sent: Some(sent),
                 sent_record,
                 labels: Some(references.labels()),
@@ -239,6 +287,8 @@ pub async fn ask_after(
             words: reply.words.clone(),
             calls: reply.calls.clone(),
         });
+        // Finish this batch of independent calls only. A dependent call
+        // needs the reference that exists only after a successful press.
         for call in reply.calls {
             if steps.len() >= max_steps {
                 stopped = Some("agent.too_many_steps".into());
@@ -296,6 +346,21 @@ pub async fn ask_after(
                 }
             }
         }
+        if steps
+            .iter()
+            .any(|step| matches!(step.outcome, Outcome::Waiting))
+        {
+            return Ok(Answered {
+                words: None,
+                steps,
+                stopped: None,
+                conversation: None,
+                resume: None,
+                sent: Some(sent),
+                sent_record,
+                labels: Some(references.labels()),
+            });
+        }
     }
     let code = stopped.unwrap_or_else(|| "agent.too_many_turns".into());
     tracing::warn!(
@@ -308,6 +373,7 @@ pub async fn ask_after(
         steps,
         stopped: Some(code),
         conversation: None,
+        resume: None,
         sent: Some(sent),
         sent_record,
         labels: Some(references.labels()),
@@ -414,10 +480,7 @@ async fn one_tool(
         Err(err) => return (None, refused(run, &err)),
     };
     let shown_input = crate::registry::redact(input.clone());
-    // A gated write (spec 211 §3) waits for the person as a confirm does: the
-    // person is here and runs it from their own session. The registry would
-    // keep it as a proposal for an agent under a lending, never run it.
-    if registry.is_gated(def) {
+    if waits(def) {
         let step = Step {
             preview: references.preview(registry, def, &shown_input),
             action: def.name.to_string(),
@@ -428,7 +491,7 @@ async fn one_tool(
             panels: Vec::new(),
             guide: None,
         };
-        let told = serde_json::json!({ "waiting": "the person confirms this themselves" });
+        let told = serde_json::json!({ "waiting": "prepared, awaiting the person’s press" });
         return (Some(step), told);
     }
     match registry.call(agent, def.name, input).await {

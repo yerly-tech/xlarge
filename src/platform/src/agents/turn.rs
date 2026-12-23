@@ -20,10 +20,9 @@
 //! the id or anything worked out from it, and it is in no log line and no
 //! chain entry: the chain holds what the action was given, the id. It is
 //! resolved again at every use with the person's authority, as the registry
-//! holds it then, so it leads to nothing the person may not read. And an
-//! action that asks to be confirmed is never taken by the model, reference or
-//! not: it is put in front of the person, with the record the reference stood
-//! for, and the model is told it waits for them.
+//! holds it then, so it leads to nothing the person may not read. And a
+//! write always waits for the person, who sees the fields with the
+//! referenced record in place.
 
 use std::collections::BTreeMap;
 
@@ -70,7 +69,9 @@ pub const MASKED: &str = "[masked]";
 pub const SHOWN: &str = "You act for one person in a business's records. Do what they ask by \
 calling the tools, one step at a time, and stop when it is done. You are shown what each \
 tool answers, with a reference such as @k3v9qa.1 for it; a field shown as [masked] is \
-withheld from you. When something needs the person, say so in one sentence and stop.";
+withheld from you. Every write waits for the person. Say prepared until it succeeds. \
+Never request a dependent write until the first returns a reference. When something \
+needs the person, say so in one sentence and stop.";
 
 /// How the workspace's model may be shown its records, now: what its owner
 /// set, and blind whatever was set if a cloud model is at *full* with no
@@ -92,7 +93,7 @@ pub enum Outcome {
     Done { answer: serde_json::Value },
     /// Refused, with the code a screen puts in words.
     Refused { code: String },
-    /// An action that asks to be confirmed: not taken, left for the person.
+    /// A prepared write awaiting the person.
     Waiting,
     /// Several records have the name the person used. The model has not been
     /// called; the person chooses one, and the next ask names it (spec 148,
@@ -227,6 +228,8 @@ pub struct Answered {
     /// The conversation this run was kept in (spec 095), when it was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<super::memory::Resume>,
     /// The person's words after part C, exactly as the model was sent them
     /// (spec 148): the conversation keeps this, not the spelling with names
     /// and numbers in it.
@@ -268,6 +271,8 @@ pub enum ReferenceLabel {
 #[derive(Debug, Clone, Default)]
 pub struct Before {
     pub said: Vec<Said>,
+    /// Earlier steps in this request, verified by the conversation owner.
+    pub completed: Vec<super::memory::StepKept>,
     pub workspace: Option<String>,
     /// The records the person chose when a name had several matches (spec 148,
     /// part C). Their ids, from the card the last ask returned.
@@ -298,7 +303,7 @@ pub use told::*;
 pub use tools::*;
 
 pub(crate) use references::is_record_reference;
-pub(crate) use told::masked;
+pub(crate) use told::{id_of, masked};
 #[cfg(test)]
 use {
     super::guard,

@@ -60,7 +60,14 @@ pub fn tools_for_loaded(
         .filter(|def| loaded.contains(crate::entitlement::module_of(def.name)))
         .map(|def| Tool {
             name: def.name.to_string(),
-            summary: def.summary.to_string(),
+            summary: if super::waits(def) {
+                format!(
+                    "Prepare only. Wait for the person to press. {}",
+                    def.summary
+                )
+            } else {
+                def.summary.to_string()
+            },
             input: serde_json::json!({ "type": "object" }),
         })
         .collect();

@@ -82,6 +82,17 @@ pub async fn call(
     if key.is_empty() || key.len() > LONGEST_KEY || !key.chars().all(|c| c.is_ascii_graphic()) {
         return Err(AppError::new("once.bad_key").with("most", LONGEST_KEY));
     }
+    // A stale review must never outlive its retry claim. Ordinary caller
+    // keys retain the rolling one-day policy.
+    if ctx.principal().kind == "person"
+        && let Some(stamp) = key
+            .strip_prefix("review.")
+            .and_then(|tail| tail.split_once('.'))
+            .and_then(|(seconds, _)| seconds.parse::<i64>().ok())
+        && ctx.now().timestamp().abs_diff(stamp) >= 23 * 3600
+    {
+        return Err(AppError::conflict("agents.review_ended"));
+    }
     // Authorised first, so a key is never taken for a call that would be
     // refused at the door.
     registry.authorize(ctx, name)?;
@@ -107,6 +118,26 @@ pub async fn call(
     )
     .await
     .map_err(|_| AppError::internal("shell.failed"))?
+}
+
+/// An assistant continuation needs only the settled record, never the
+/// submitted fields. A missing, refused or unfinished press cannot advance.
+pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Option<String>> {
+    let id = crate::identity::digest_of(&format!("{}\0{key}", ctx.actor()));
+    let mut result = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT written FROM retry_key WHERE id = type::record('retry_key', $id)
+         AND action = $action AND done = true AND at >= time::now() - 1d",
+        )
+        .bind(("id", id))
+        .bind(("action", action.to_owned()))
+        .await
+        .map_err(AppError::from)?;
+    let row: Option<serde_json::Value> = result.take(0).map_err(AppError::from)?;
+    let row = row.ok_or_else(|| AppError::conflict("once.in_flight"))?;
+    Ok(row["written"].as_str().map(str::to_owned))
 }
 
 async fn keyed(
