@@ -1051,6 +1051,16 @@ and byte range. Distinct splits require clarification. A captured value
 is never read as another instruction. Number and date fields remain
 unsupported and fail declaration checks.
 
+`shell.ask` accepts `text` from a signed-in person. A read opens the
+declared screen. For a record, the door pages the declared list as that
+person and compares whole names (or titles), including Turkish apostrophe
+suffixes. Return an `id` and a `name` or `title` per row, and a `code` to
+distinguish namesakes. Only visible rows count. The palette offers up to
+five choices and counts the rest. Missing names are identified by their
+range in the current input. No typed text goes into a screen address.
+A write offers only its empty screen and creates no proposal. A person
+without permission gets the same answer as for an unknown sentence.
+
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of
 personal data:

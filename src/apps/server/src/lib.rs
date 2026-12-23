@@ -18,6 +18,8 @@ mod admin;
 #[cfg(test)]
 mod agent_walks;
 #[cfg(test)]
+mod ask_walks;
+#[cfg(test)]
 mod assets_walks;
 mod auth;
 mod background;
