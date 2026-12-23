@@ -70,9 +70,6 @@ fn shop_actions() -> Vec<ActionDef> {
                     if what == "cut-before" {
                         BEFORE.pause().await;
                     }
-                    if what == "panic-once" {
-                        panic!("shop write panicked");
-                    }
                     let mut written = ctx
                         .handle()
                         .guarded(
@@ -87,6 +84,11 @@ fn shop_actions() -> Vec<ActionDef> {
                         .bind("by", ctx.actor())
                         .run()
                         .await?;
+                    if what == "panic-after" {
+                        use std::sync::atomic::{AtomicBool, Ordering};
+                        static FIRST: AtomicBool = AtomicBool::new(true);
+                        assert!(!FIRST.swap(false, Ordering::Relaxed), "panic after insert");
+                    }
                     if what == "cut-after" {
                         AFTER.pause().await;
                     }
@@ -148,6 +150,12 @@ fn shop_actions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    if input["hold"] == true {
+                        let _running = RUNNING.try_acquire().expect("room for all five waves");
+                        STARTED.add_permits(1);
+                        RELEASE.acquire().await.expect("release").forget();
+                        return Ok(serde_json::json!({}));
+                    }
                     let id = input["id"].as_str().unwrap_or_default();
                     let record = format!("tab:{id}");
                     ctx.handle()
@@ -2141,28 +2149,97 @@ async fn cut_write(cut: &'static Cut, key: &str) {
 }
 
 #[tokio::test]
-async fn once_gives_back_the_key_on_panic() {
+async fn once_keeps_the_key_on_panic_after_an_insert() {
     let shop = a_shop().await;
     let pass = shop.pass("t4", "4444").await;
+    let input = serde_json::json!({"what":"panic-after"});
     let (status, _) = shop
-        .action_once(
-            &pass,
-            "panic",
-            "shop.tab_add",
-            serde_json::json!({"what":"panic-once"}),
-        )
+        .action_once(&pass, "panic", "shop.tab_add", input.clone())
         .await;
     assert_eq!(status, 500);
     let (status, answer) = shop
-        .action_once(
-            &pass,
-            "panic",
-            "shop.tab_add",
-            serde_json::json!({"what":"tea"}),
-        )
+        .action_once(&pass, "panic", "shop.tab_add", input)
         .await;
-    assert_eq!(status, 200, "{answer}");
     assert_eq!(shop.lines_at("t4").await.len(), 1);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["code"], "once.in_flight");
+}
+
+// Only the workspace walk below holds counter writes. The running permit
+// drops on cancellation too, so the count measures live work, not starts.
+static RUNNING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(100);
+static STARTED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+static RELEASE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+
+#[tokio::test]
+async fn workspace_turns_bound_keyed_writes_after_callers_leave() {
+    use xlarge_door::workspaces::{IN_FLIGHT, Served, Turns};
+    use xlarge_platform::db::TEST_BUDGET;
+    let shop = a_shop().await;
+    let token = shop.token("owner@example.com").await;
+    let turns = Turns::default();
+    let permits = turns.of(&shop.tenant, true);
+    let router = xlarge_door::http::router(xlarge_door::http::Api {
+        db: shop.db.clone(),
+        files: shop.store.clone(),
+        registry: Shop.registry().expect("a registry"),
+        served: Served::ByHost {
+            domain: "lab.test".into(),
+        },
+        turns,
+        limits: xlarge_door::Limits::testing(),
+        client_header: None,
+    });
+    let mut counts = Vec::new();
+    // First, an unkeyed control. Then five waves with distinct keys.
+    for wave in 0..=5 {
+        let mut callers = tokio::task::JoinSet::new();
+        for n in 0..20 {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/action")
+                .header("host", "corner.lab.test")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"));
+            if wave > 0 {
+                request = request.header("idempotency-key", format!("held-{wave}-{n}"));
+            }
+            let body = serde_json::json!({
+                "surfaceId": "", "action": "shop.counter_close", "context": { "hold": true }
+            });
+            callers.spawn(
+                router
+                    .clone()
+                    .oneshot(request.body(Body::from(body.to_string())).expect("request")),
+            );
+        }
+        // Each caller either entered the handler or waited out its turn.
+        tokio::time::timeout(TEST_BUDGET, async {
+            for _ in 0..20 {
+                tokio::select! {
+                    start = STARTED.acquire() => start.expect("started").forget(),
+                    result = callers.join_next() => {
+                        let response = result.expect("caller").expect("task").expect("response");
+                        assert_eq!(response.status(), 429);
+                        let body = axum::body::to_bytes(response.into_body(), 4096).await.expect("body");
+                        let error: serde_json::Value = serde_json::from_slice(&body).expect("error");
+                        assert_eq!(error["code"], "workspace.busy");
+                    }
+                }
+            }
+        }).await.expect("all calls accounted for");
+        callers.shutdown().await;
+        counts.push(100 - RUNNING.available_permits());
+    }
+    RELEASE.add_permits(100);
+    tokio::time::timeout(TEST_BUDGET, xlarge_platform::once::drain())
+        .await
+        .expect("settled");
+    assert_eq!(
+        counts,
+        [0, IN_FLIGHT, IN_FLIGHT, IN_FLIGHT, IN_FLIGHT, IN_FLIGHT]
+    );
+    assert_eq!(permits.available_permits(), IN_FLIGHT);
 }
 
 /// A line sent twice with one retry key lands once, and both answers name the
