@@ -97,13 +97,13 @@ fn maud_and_ammonia_are_pinned() {
         "maud 0.27 is pinned exactly in the workspace (spec 179)"
     );
     assert!(
-        manifest.contains("ammonia = { version = \"=4.2.6\" }"),
+        manifest.contains("ammonia = { version = \"=4.2.7\" }"),
         "ammonia 4.2 is pinned exactly in the workspace (spec 179)"
     );
     let upstream = std::fs::read_to_string(root.join("docs/upstream.toml")).expect("upstream.toml");
     let watched: toml::Value = toml::from_str(&upstream).expect("upstream.toml parses");
     let watch = watched["watch"].as_array().expect("watches");
-    for (name, pin) in [("maud", "0.27.0"), ("ammonia", "4.2.6")] {
+    for (name, pin) in [("maud", "0.27.0"), ("ammonia", "4.2.7")] {
         let row = watch
             .iter()
             .find(|entry| entry["name"].as_str() == Some(name))

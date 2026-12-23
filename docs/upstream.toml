@@ -447,7 +447,10 @@ source = "crates:ammonia"
 # CSS functions), neither reachable in this product's default cleaner, and a
 # fix for quadratic parsing time on tables with many foster-parented children.
 # No API change; the pin is still exact.
-pin = "4.2.6"
+# Moved from 4.2.6 to 4.2.7 on 2026-12-23: RUSTSEC-2026-0716, a `javascript:` link let
+# through on MathML's `<set href>`. The default cleaner this product uses allows neither
+# `math` nor `set`, so it was never open here; the advisories check asks for the patch.
+pin = "4.2.7"
 pinned_in = "Cargo.lock"
 why = "rich text is cleaned with it before a field is stored and before it is drawn (spec 178, spec 179)"
 check = "whether the default cleaner still removes a script, an on* attribute and a javascript: link, and whether a `<source srcset>` or a cite attribute now passes the added URL sanitizer; the pin is exact in Cargo.toml"
