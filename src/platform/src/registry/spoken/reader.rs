@@ -74,6 +74,10 @@ fn splits<'a>(
     for token in phrase.split_whitespace() {
         let mut next = vec![Vec::new(); words.len() + 1];
         if let Some(field) = token.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            // Two adjacent slots cannot consume one word or form a new field name.
+            if field.contains(['{', '}']) {
+                return Vec::new();
+            }
             let mut starts = Vec::new();
             for (i, (_, range)) in words.iter().enumerate() {
                 for path in states[i].drain(..).take(2 - starts.len()) {

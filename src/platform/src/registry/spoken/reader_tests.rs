@@ -46,3 +46,9 @@ fn keep_distinct_splits_without_backtracking() {
         Reading::None
     ));
 }
+
+#[test]
+fn two_slots_cannot_become_one_invented_field() {
+    let entry = sample("en", "find {first}{second}");
+    assert!(matches!(read("find Ada", "en", [&entry]), Reading::None));
+}
