@@ -38,7 +38,7 @@ name = "surrealdb"
 # no GitHub tag, release or notes, so a GitHub row said 3.3.0 was current
 # (2026-10-14). The server is released with the crate.
 source = "crates:surrealdb"
-pin = "4.1.2"
+pin = "4.1.4"
 pinned_in = "deploy/docker-compose.yml"
 why = "one database per workspace; the isolation, the live queries and the audit chain all sit on it"
 check = """
@@ -112,6 +112,26 @@ INTO destinations. We compare the requested and live field definitions
 with the exact matching surrealdb-expr parser. Its API is internal. Update
 the exact version in src/platform/Cargo.toml with the driver and rerun
 the upgrade and old-workspace tests. Changed fields still go through DDL.
+Moved both from 4.1.2 to 4.1.4 on 2026-12-22. Compared the published src
+trees of all 26 packages on that version in our locks and seven more in
+their own locks. Only surrealdb-core changed in 4.1.3. All 33 match between
+4.1.3 and 4.1.4. The optional Surrealism runtime and verifier moved from
+0.8.2 to 0.8.4 and remain outside our locks.
+Core now distinguishes storage failures from bad credentials during sign-in
+(see the driver below). It revokes a refresh grant and writes its replacement
+in one transaction. Our record access methods do not issue refresh grants.
+Idle jobs including table migration, index compaction and RPC session cleanup
+can check for work before writing a lease. No store conversion changed.
+Measured on Linux amd64 with the two Docker Hub binaries and SurrealKV.
+The server created a general workspace on 4.1.2. On 4.1.4 and again on
+4.1.2, every table kept its row count (55 rows in 28 platform tables and
+1,003 in 305 workspace tables). On all three runs, index-check.py matched
+two platform and 19 workspace indexes against table scans, row by row.
+Separately, in a COMPATIBILITY 3 database, 4.1.2 wrote item:one with quantity 12
+and a unique SKU index. After shutdown, 4.1.4 read 12 through that index,
+changed it to 14 and read 14. After another shutdown, 4.1.2 reopened the
+same store and read 14 through the index. This checks a patch downgrade
+on that store only. Keep the pre-upgrade backup.
 Open: the memory guard answers 503 with Retry-After. This product's client
 turns surrealdb::Error into the contract from the error's text
 (error::from_database_text) and does not read Retry-After. Not built.
@@ -120,7 +140,7 @@ turns surrealdb::Error into the contract from the error's text
 [[watch]]
 name = "surrealdb-rs"
 source = "crates:surrealdb"
-pin = "4.1.2"
+pin = "4.1.4"
 pinned_in = "Cargo.lock"
 why = "the driver; a session is per connection and that is where two defects have already come from"
 check = """
@@ -129,7 +149,14 @@ still hides inside the response. Also: whether Surreal::begin() has learned to
 abort on a failed statement (issue 6743) — while it has not, the platform's
 Handle::guarded() is the only transaction this product uses, and a contributor
 reaching for the driver's own is reaching for a partial commit.
-The 4.1.2 driver shares object_store 0.14 with this workspace. It uses
+The driver source did not change from 4.1.2 to 4.1.4. Core maps a storage
+failure at sign-in to Connection if retryable and Internal otherwise. Both
+return db.unreachable (503), including on company sessions. Only a refusal
+or missing user or access method should send the pool into user repair.
+Tokio 1.55.0 drops parking_lot from full. No workspace code uses it directly,
+and cargo tree -e features -i tokio shows no request for that feature. Leave
+it off. Other dependencies still use parking_lot independently.
+The 4.1.4 driver shares object_store 0.14 with this workspace. It uses
 jsonwebtoken 11.1.0 alongside the platform’s 12.0.0. Track the WebAssembly-only JWT dependencies in
 docs/advisories.toml.
 """

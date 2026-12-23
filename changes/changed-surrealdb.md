@@ -1,0 +1,1 @@
+- The server now uses SurrealDB 4.1.4 and Tokio 1.55.0. A storage outage during database sign-in returns 503 and leaves workspace users intact.
