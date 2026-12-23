@@ -277,8 +277,11 @@ answers. A `UNIQUE` one is always built before the server answers, because 3.3.4
 duplicate in while one builds in the background. Changing an index's text, a
 comment inside it included, rebuilds it; re-indenting does not.
 
-The server records the version and fingerprint of each schema or extension
-when its last index is `ready` and any storage format rebuild has succeeded.
+After any storage format rebuild, the statement recording a schema or
+extension checks every index against its definition and requires `ready`,
+including unique indexes and those skipped earlier. If the check fails,
+the server or command reapplies the file up to twice. Continued interference
+leaves the file unrecorded and appears in `/health`.
 If a build fails or the watch stops, the next start retries the file.
 Servers check the live definition and start a build in one database statement.
 Servers requesting the same definition follow one build. A different definition

@@ -1500,6 +1500,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/schema.rs",
+        "checks",
+        "fixed INFO statements over compiled schema names that surql::defined_indexes \
+         limits to ASCII identifiers. The expected definitions are bound",
+    ),
+    (
+        "platform/src/schema.rs",
         "definitions",
         "the same file down to its `-- recompute` line, split in `schema.rs`. \
          Still the program's own text; the split only says which half is \

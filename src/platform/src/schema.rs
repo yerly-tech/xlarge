@@ -150,84 +150,50 @@ pub async fn apply_leaving(
     surql: &str,
     by_code: &[(&str, &str)],
 ) -> Result<bool> {
-    // Two callers bringing one workspace forward at once — two servers
-    // starting together, or a server and the command making its workspace —
-    // take turns in this process. The first applies; the second then reads the
-    // version row and finds the work done, rather than colliding with it.
-    // Another process has no such turn, so a collision it reports is waited
-    // out below until its apply is seen or this one is allowed to finish.
-    let _turn = handle.turn().lock().await;
-    let started = Instant::now();
-    let mut attempt = 0;
-    loop {
-        match apply_once(handle, module, version, surql, by_code).await {
-            Err(err)
-                if err.code == "db.busy" && started.elapsed() < crate::db::SCHEMA_RETRY_FOR =>
-            {
-                attempt += 1;
-                tracing::debug!(
-                    module,
-                    attempt,
-                    database = handle.database(),
-                    "another process was applying this schema; waiting"
-                );
-                tokio::time::sleep(crate::db::pause_before(attempt)).await;
-            }
-            other => return other,
-        }
-    }
+    apply_file(handle, module, Some(version), surql, by_code, None).await
 }
 
-async fn apply_once(
+/// An extension counts changes to its own file instead of sharing the
+/// version of the module whose table it extends.
+pub async fn apply_when_changed(handle: &Handle, module: &str, surql: &str) -> Result<bool> {
+    apply_file(handle, module, None, surql, &[], None).await
+}
+
+struct Work {
+    before: Option<StoredVersion>,
+    record: AppliedVersion,
+    pending: Vec<IndexStatement>,
+}
+
+async fn prepare(
     handle: &Handle,
     module: &str,
-    version: u32,
+    number: Option<u32>,
     surql: &str,
     by_code: &[(&str, &str)],
-) -> Result<bool> {
+) -> Result<Option<Work>> {
     ensure_version_table(handle).await?;
-    // Before any module's indexes, so a schema that names the analyzer is
-    // applied to a database that has it. Idempotent and tiny; an old
-    // workspace gets it here even though its own platform schema predates it.
-    define(handle, SEARCH_ANALYZER).await?;
-    // Current means both: the number has been reached, and the text applied is
-    // this text. The number alone was the whole test, and it was a test of
-    // somebody remembering — `products` changed its schema three times and
-    // `stock` several at version 1, so a workspace older than each change ran
-    // the rule it replaced, silently. The file decides now; the number, when
-    // somebody does raise it, still forces a run.
+    if number.is_some() {
+        define(handle, SEARCH_ANALYZER).await?;
+    }
+    let found: Option<StoredVersion> = handle.conn().select((VERSION_TABLE, module)).await?;
     let fingerprint = fingerprint(surql);
-    let found: Option<StoredVersion> = handle
-        .conn()
-        .select((VERSION_TABLE, module))
-        .await
-        .map_err(AppError::from)?;
-    //
-    // A database at a **higher** number than this binary knows is left alone
-    // whatever the text says: an older binary started by accident must not
-    // undo a newer schema. At the **same** number the file decides, and that
-    // has a cost worth saying — a binary rolled back without its number moving
-    // applies its own, older text. That is the older code getting the rules it
-    // was written for, and newer fields stay, because `OVERWRITE` removes
-    // nothing it does not mention; raising the number is still how a change
-    // says "never go back past this".
-    if found.as_ref().is_some_and(|row| row.defined() > version) {
-        return Ok(false);
+    if let Some(row) = &found {
+        if number.is_some_and(|v| row.defined() > v) {
+            return Ok(None);
+        }
+        if number.is_none_or(|v| row.applied.version == v)
+            && row.applied.fingerprint.as_ref() == Some(&fingerprint)
+        {
+            return Ok(row.index_format.is_none().then(|| Work {
+                record: row.applied.clone(),
+                before: found.clone(),
+                pending: vec![],
+            }));
+        }
     }
-    let current = found.as_ref().is_some_and(|row| {
-        row.applied.version == version
-            && row.applied.fingerprint.as_deref() == Some(fingerprint.as_str())
-    });
-    if current {
-        return upgrade_indexes(handle, surql, found).await;
-    }
-    // Whether this database carried the module before. A row here is the only
-    // thing that tells a workspace being born from one being brought forward,
-    // and the recompute below is only ever the second of those.
     let upgrading = found.is_some();
-    let version = found
-        .as_ref()
-        .map_or(version, |row| row.applied.version.max(version));
+    let version = number.unwrap_or_else(|| found.as_ref().map_or(1, |r| r.applied.version + 1));
     // Both halves are this same file — part of the program, read by
     // `include_str!`, never a request — and both are named in the list a query
     // body's contents have to be justified on
@@ -252,23 +218,16 @@ async fn apply_once(
     // recompute's first `UPDATE` was refused for the next one it does not name
     // (`mail_group`'s two backfills, schema 84).
     defaults::tighten(handle, &plan.loose).await?;
-    finish(handle, module, version, fingerprint, surql, found, pending).await?;
-    Ok(true)
-}
-
-/// An unchanged file still needs the storage upgrade. Keep its schema version
-/// and application date, and record completion only after every rebuild succeeds.
-async fn upgrade_indexes(
-    handle: &Handle,
-    surql: &str,
-    found: Option<StoredVersion>,
-) -> Result<bool> {
-    let Some(row) = found.filter(|row| row.index_format.is_none()) else {
-        return Ok(false);
-    };
-    rebuild_indexes(handle, surql).await?;
-    record_applied(handle, Some(&row), row.applied.clone().current()).await?;
-    Ok(true)
+    Ok(Some(Work {
+        before: found,
+        record: AppliedVersion {
+            module: module.into(),
+            version,
+            fingerprint: Some(fingerprint),
+            applied_at: chrono::Utc::now(),
+        },
+        pending,
+    }))
 }
 
 /// 3.x term counts, decimal encodings and datetime ordering can be stale.
@@ -685,206 +644,198 @@ async fn define_unless_empty(handle: &Handle, text: &str) -> Result<()> {
     define(handle, text).await
 }
 
-/// The last step is identical for a module and an extension. Only the
-/// version number differs (an extension counts changes to its own file).
-async fn finish(
+// Only the first pass may hand off work. A repair repeats the whole file,
+// including defaults and recompute, without starting a new retry budget.
+async fn apply_file(
     handle: &Handle,
     module: &str,
-    version: u32,
-    fingerprint: String,
+    number: Option<u32>,
     surql: &str,
-    found: Option<StoredVersion>,
-    pending: Vec<IndexStatement>,
-) -> Result<()> {
-    let record = AppliedVersion {
-        module: module.to_owned(),
-        version,
-        fingerprint: Some(fingerprint),
-        applied_at: chrono::Utc::now(),
-    };
-    if pending.is_empty() {
-        return complete(handle, found, record, surql).await;
-    }
-    // Only upgrades queue indexes. Both commands and servers must publish
-    // before taking a turn, even when the file needs several turns.
-    let previous = found.as_ref().ok_or_else(|| AppError::busy("db.busy"))?;
-    let mut ready = previous.clone();
-    ready.definitions_version = Some(version);
-    if !record_applied(handle, Some(previous), ready).await? {
-        // A different file may have finished while we were applying ours.
-        // Never turn a lost race into a fresh extension revision.
-        if let Some(now) = stored_version(handle, module).await? {
-            if now.defined() > version
-                || (now.applied.version == version && now.applied.fingerprint == record.fingerprint)
-            {
-                return Ok(());
+    by_code: &[(&str, &str)],
+    resume: Option<(Work, u8)>,
+) -> Result<bool> {
+    let background = resume.is_some();
+    let command = ONE_SHOT.try_with(|_| ()).is_ok();
+    let (mut resume, repairs) = resume.unzip();
+    let mut retries = repairs.unwrap_or(2);
+    let started = Instant::now();
+    let mut attempt = 0;
+    loop {
+        let turn = if resume.is_none() {
+            Some(handle.turn().lock().await)
+        } else {
+            None
+        };
+        let mut work = if let Some(work) = resume.take() {
+            work
+        } else {
+            let work = match prepare(handle, module, number, surql, by_code).await {
+                Ok(Some(work)) => work,
+                Ok(None) => return Ok(false),
+                Err(err)
+                    if err.code == "db.busy" && started.elapsed() < crate::db::SCHEMA_RETRY_FOR =>
+                {
+                    attempt += 1;
+                    tokio::time::sleep(crate::db::pause_before(attempt)).await;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            if !work.pending.is_empty() {
+                let mut ready = work
+                    .before
+                    .clone()
+                    .ok_or_else(|| AppError::busy("db.busy"))?;
+                ready.definitions_version = Some(work.record.version);
+                match record_applied(handle, work.before.as_ref(), ready, "")
+                    .await?
+                    .as_str()
+                {
+                    "written" => {}
+                    "newer" => return Ok(false),
+                    _ if retries > 0 => {
+                        retries -= 1;
+                        continue;
+                    }
+                    _ => return Err(contended(handle, module)),
+                }
+                if !background && !command {
+                    spawn(handle, (work, retries), number, surql, by_code);
+                    return Ok(true);
+                }
+                if command {
+                    eprintln!(
+                        "Waiting for {} background index build(s) for {module}",
+                        work.pending.len()
+                    );
+                }
             }
-            if now.applied.version == version {
-                return Err(AppError::internal("db.index_superseded").with("module", module));
-            }
+            work
+        };
+        if background {
+            drop(turn);
         }
-        // Retry the whole apply against the new baseline.
-        return Err(AppError::busy("db.busy"));
+        let file = (module, work.record.version);
+        match crate::index_build::build_behind(handle, file, work.pending).await {
+            Err(e) if e.code == "db.index_superseded" => return Ok(false),
+            result => result?,
+        }
+        if work
+            .before
+            .as_ref()
+            .is_some_and(|r| r.index_format.is_none())
+        {
+            rebuild_indexes(handle, surql).await?;
+        }
+        work.record.applied_at = chrono::Utc::now();
+        let outcome = record_applied(
+            handle,
+            work.before.as_ref(),
+            work.record.current(),
+            split_recompute(surql).0,
+        )
+        .await?;
+        match outcome.as_str() {
+            "written" => {
+                crate::index_build::report(handle, module, false);
+                return Ok(true);
+            }
+            "newer" => return Ok(false),
+            _ if retries > 0 => retries -= 1,
+            "changed" => return Err(contended(handle, module)),
+            name => return Err(changed(handle, name)),
+        }
     }
-    if ONE_SHOT.try_with(|_| ()).is_ok() {
-        eprintln!(
-            "Waiting for {} background index build(s) for {module}",
-            pending.len()
-        );
-        crate::index_build::build_behind(handle, &record, pending).await?;
-        return complete(handle, found, record, surql).await;
-    }
+}
 
+fn contended(handle: &Handle, module: &str) -> AppError {
+    crate::index_build::report(handle, module, true);
+    AppError::busy("db.busy").with("module", module)
+}
+
+fn changed(handle: &Handle, name: &str) -> AppError {
+    crate::index_build::report(handle, name, true);
+    AppError::internal("db.index_changed").with("index", name)
+}
+
+fn spawn(
+    handle: &Handle,
+    resume: (Work, u8),
+    number: Option<u32>,
+    surql: &str,
+    by_code: &[(&str, &str)],
+) {
     let handle = handle.clone();
     let surql = surql.to_owned();
+    let by_code: Vec<_> = by_code
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    let module = resume.0.record.module.clone();
     tokio::spawn(async move {
-        if crate::index_build::build_behind(&handle, &record, pending)
-            .await
-            .is_ok()
-            && let Err(err) = complete(&handle, found, record, &surql).await
+        let fields: Vec<_> = by_code
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        if let Err(err) = apply_file(&handle, &module, number, &surql, &fields, Some(resume)).await
         {
             tracing::error!(database = handle.database(), error = %err, "could not finish schema");
         }
     });
-    Ok(())
 }
 
-async fn complete(
-    handle: &Handle,
-    found: Option<StoredVersion>,
-    mut record: AppliedVersion,
-    surql: &str,
-) -> Result<()> {
-    if found.as_ref().is_some_and(|row| row.index_format.is_none()) {
-        rebuild_indexes(handle, surql).await?;
-    }
-    record.applied_at = chrono::Utc::now();
-    record_applied(handle, found.as_ref(), record.current()).await?;
-    Ok(())
-}
-
-/// Compare and write in one statement. A retry still compares against the
-/// original observation, even for same-version edits and restore resets.
+/// Only identifiers from compiled schema files enter INFO statements. Bind
+/// the canonical definitions, including defaults such as BM25 parameters.
 async fn record_applied(
     handle: &Handle,
     before: Option<&StoredVersion>,
     record: StoredVersion,
-) -> Result<bool> {
-    crate::db::again_on_conflict_for(crate::db::SCHEMA_RETRY_FOR, || async {
-        let mut response = handle
-            .conn()
-            .query(
-                "LET $key = type::record('_schema_version', $module);
-             IF $before = NONE {
-                 IF record::exists($key) { RETURN false; };
-                 CREATE $key CONTENT $row;
-                 RETURN true;
-             } ELSE {
-                 LET $written = (UPDATE $key CONTENT $row WHERE version = $before.version
-                     AND fingerprint = $before.fingerprint AND applied_at = $before.applied_at
-                     AND (definitions_version ?? 0) <= ($row.definitions_version ?? $row.version));
-                 RETURN count($written) > 0;
-             };",
-            )
-            .bind(("module", record.applied.module.clone()))
-            .bind(("before", before.map(|row| row.applied.clone())))
-            .bind(("row", record.clone()))
-            .await?
-            .check()?;
-        Ok(matches!(response.take(1)?, Some(true)))
-    })
-    .await
-}
-
-/// Apply `surql` for `module` whenever the file itself has changed.
-///
-/// `apply` now goes by the file as well as the number, for the reason below
-/// arriving a second time: `schema.surql` edits reached no existing workspace
-/// either, because the number that was meant to carry them was never raised.
-///
-/// The version-number gate was wrong for `extends.surql`, and quietly so. That file had a key of its
-/// own — `<module>__extends` — but not a number of its own: it was applied at
-/// `manifest.schema_version`, the same number as the module's own schema. So a
-/// module that added a field to somebody else's table and left its
-/// `schema_version` alone, which three comments and the contract said it could
-/// do, applied nothing at all on every workspace that already existed. New
-/// workspaces got the field and old ones did not, both reading version 1, with
-/// no error and no log line. The first write that used the field succeeded on
-/// one and stored nothing on the other.
-///
-/// So there is no number here. What decides is the file: a hash of the text
-/// that was applied is kept beside the version, and a file whose hash differs
-/// is applied again. Nobody has to remember to raise anything, which is the
-/// point — the failure above was somebody not remembering, and being told by
-/// the documentation that they did not have to.
-pub async fn apply_when_changed(handle: &Handle, module: &str, surql: &str) -> Result<bool> {
-    // The same turn as `apply`: an addition to somebody else's table is part of
-    // the schema being brought forward, and the second caller sees the first's
-    // fingerprint rather than colliding with it.
-    let _turn = handle.turn().lock().await;
-    let started = Instant::now();
-    let mut attempt = 0;
-    loop {
-        match apply_when_changed_once(handle, module, surql).await {
-            Err(err)
-                if err.code == "db.busy" && started.elapsed() < crate::db::SCHEMA_RETRY_FOR =>
-            {
-                attempt += 1;
-                tracing::debug!(
-                    module,
-                    attempt,
-                    database = handle.database(),
-                    "another process was applying this schema; waiting"
-                );
-                tokio::time::sleep(crate::db::pause_before(attempt)).await;
-            }
-            other => return other,
+    definitions: &str,
+) -> Result<String> {
+    let mut checks = String::new();
+    let mut expected = Vec::new();
+    // A later OVERWRITE in the same file replaces the earlier definition
+    // (calendar_link_remote gained owner_key this way).
+    let mut seen = std::collections::HashSet::new();
+    for statement in crate::surql::statements(definitions).into_iter().rev() {
+        let Some((name, table)) = crate::surql::defined_indexes(&statement).pop() else {
+            continue;
+        };
+        if !seen.insert((table.clone(), name.clone())) {
+            continue;
         }
+        let i = expected.len();
+        expected.push(
+            crate::index_build::canonical(&statement)
+                .ok_or_else(|| changed(handle, &format!("{table}.{name}")))?,
+        );
+        checks.push_str(&format!(
+            "IF (INFO FOR TABLE {table}).indexes['{name}'] != $expected[{i}] OR
+                (INFO FOR INDEX {name} ON {table}).building.status != 'ready' {{
+                RETURN '{table}.{name}';
+             }};"
+        ));
     }
-}
-
-async fn apply_when_changed_once(handle: &Handle, module: &str, surql: &str) -> Result<bool> {
-    ensure_version_table(handle).await?;
-    let fingerprint = fingerprint(surql);
-    let found: Option<StoredVersion> = handle
-        .conn()
-        .select((VERSION_TABLE, module))
-        .await
-        .map_err(AppError::from)?;
-    if found
-        .as_ref()
-        .and_then(|row| row.applied.fingerprint.as_deref())
-        .is_some_and(|already| already == fingerprint)
-    {
-        return upgrade_indexes(handle, surql, found).await;
-    }
-    let upgrading = found.is_some();
-    // The same two halves as `apply`, named the same way.
-    let (definitions, row_statements) = split_recompute(surql);
-    let definitions = &crate::surql::decimals_bounded(definitions);
-    // An empty file is not a reason to send an empty query, which the driver
-    // refuses. Recording the fingerprint is still right: it is how the next
-    // boot knows that nothing has changed.
-    // A field added to somebody else's table is the case `defaults` was
-    // written for as much as a module's own: the owner's rows are already there.
-    let mut plan = defaults::before(handle, definitions, surql, &[]).await?;
-    let pending = define_with_indexes(handle, module, definitions, &mut plan, upgrading).await?;
-    audit_stored_decimals(handle, module, definitions, upgrading).await?;
-    // An addition to somebody else's table can be a computed column too, so it
-    // gets the same half a file that a module's own schema does.
-    recompute(handle, module, row_statements, upgrading).await?;
-    defaults::tighten(handle, &plan.loose).await?;
-    finish(
-        handle,
-        module,
-        found.as_ref().map_or(1, |row| row.applied.version + 1),
-        fingerprint,
-        surql,
-        found,
-        pending,
-    )
-    .await?;
-    Ok(true)
+    crate::db::again_on_conflict_for(crate::db::SCHEMA_RETRY_FOR, || async {
+        let mut response = handle.conn().query(format!(
+            "IF true {{
+                LET $key = type::record('_schema_version', $module);
+                LET $version = $row.definitions_version ?? $row.version;
+                IF ($key.version ?? 0) > $version OR ($key.definitions_version ?? 0) > $version {{ RETURN 'newer'; }};
+                IF $key.version != $before.version OR $key.fingerprint != $before.fingerprint
+                   OR $key.applied_at != $before.applied_at {{ RETURN 'changed'; }};
+                {checks}
+                UPSERT $key CONTENT $row;
+                RETURN 'written';
+            }};"))
+            .bind(("module", record.applied.module.clone()))
+            .bind(("before", before.map(|r| r.applied.clone())))
+            .bind(("row", record.clone()))
+            .bind(("expected", expected.clone()))
+            .await?.check()?;
+        let answer: Option<String> = response.take(0)?;
+        answer.ok_or_else(|| AppError::busy("db.busy"))
+    }).await
 }
 
 /// A file in two halves: the definitions, and the recompute that follows the
@@ -990,7 +941,7 @@ mod tests {
                 "DEFINE TABLE OVERWRITE newer SCHEMALESS PERMISSIONS FOR select FULL;",
             )
             .await?;
-            record_applied(&handle, Some(&before), late.current()).await?;
+            record_applied(&handle, Some(&before), late.current(), "").await?;
             let kept = stored_version(&handle, &module)
                 .await?
                 .expect("second apply");

@@ -30,7 +30,6 @@ use std::time::{Duration, Instant};
 
 use crate::db::Handle;
 use crate::error::{AppError, Result};
-use crate::schema::AppliedVersion;
 use crate::surql::IndexStatement;
 
 /// Where each index's fingerprint is kept, in every workspace's database.
@@ -87,7 +86,11 @@ pub async fn forget_deleted(db: &crate::db::Db) -> Result<()> {
 }
 
 fn mark(handle: &Handle, index: &IndexStatement, broken: bool) {
-    let key = format!("{}.{}.{}", handle.database(), index.table, index.name);
+    report(handle, &format!("{}.{}", index.table, index.name), broken);
+}
+
+pub(crate) fn report(handle: &Handle, name: &str, broken: bool) {
+    let key = format!("{}.{name}", handle.database());
     if let Ok(mut set) = IN_ERROR.lock() {
         if broken {
             set.insert(key);
@@ -160,10 +163,8 @@ pub(crate) async fn send(
     for index in indexes {
         let found = found(handle, index).await?;
         let fingerprint = fingerprint(index);
-        if found.current(&fingerprint) {
-            if found.kept_shown.is_none() {
-                keep(handle, index, &fingerprint, found.shown.as_deref()).await?;
-            }
+        if found.current(&fingerprint) && found.shown.as_deref() == Some(&expected(index)) {
+            mark(handle, index, false);
             continue;
         }
         if found.status.as_deref() == Some("error") {
@@ -180,7 +181,7 @@ pub(crate) async fn send(
         // its index leaves the file unrecorded, so the grant step runs
         // the same definitions and recompute again.
         if index.unique || (found.status.is_none() && empty(handle, &index.table).await) {
-            build_now(handle, index, &fingerprint, &found).await?;
+            build_now(handle, index, &found).await?;
         } else {
             pending.push(index.clone());
         }
@@ -202,16 +203,18 @@ async fn empty(handle: &Handle, table: &str) -> bool {
 
 /// Built before the server answers. A refusal (a duplicate under a UNIQUE
 /// index) stops the boot and names the index.
-async fn build_now(
-    handle: &Handle,
-    index: &IndexStatement,
-    fingerprint: &str,
-    previous: &Found,
-) -> Result<()> {
+async fn build_now(handle: &Handle, index: &IndexStatement, previous: &Found) -> Result<()> {
     let started = std::time::Instant::now();
-    if let Err(err) =
-        crate::db::define_again_on_conflict(handle.conn(), &format!("{};", index.text)).await
-    {
+    // An OVERWRITE can reuse a healthy index. Without its fingerprint,
+    // recheck uniqueness over all rows before trusting it.
+    let mut sql = format!("{};", index.text);
+    if previous.kept_fingerprint.is_none() && previous.shown.as_deref() == Some(&expected(index)) {
+        sql.push_str(&format!(
+            " REBUILD INDEX {} ON {};",
+            index.name, index.table
+        ));
+    }
+    if let Err(err) = crate::db::define_again_on_conflict(handle.conn(), &sql).await {
         mark(handle, index, true);
         tracing::error!(
             database = handle.database(),
@@ -222,21 +225,8 @@ async fn build_now(
         );
         return Err(err.with("index", format!("{}.{}", index.table, index.name)));
     }
-    let shown = found(handle, index).await?.shown;
-    // A 4.x OVERWRITE can reuse a healthy index. If we lost the fingerprint
-    // and the definition did not change, verify uniqueness over all rows again
-    // before trusting the index and recording a new fingerprint.
-    if previous.kept_fingerprint.is_none() && previous.shown.is_some() && previous.shown == shown {
-        let rebuild = format!("REBUILD INDEX {} ON {};", index.name, index.table);
-        crate::db::define_again_on_conflict(handle.conn(), &rebuild)
-            .await
-            .map_err(|err| {
-                mark(handle, index, true);
-                err.with("index", format!("{}.{}", index.table, index.name))
-            })?;
-    }
     mark(handle, index, false);
-    keep(handle, index, fingerprint, shown.as_deref()).await?;
+    keep_all(handle, std::slice::from_ref(index)).await?;
     let rows = rows(handle, &index.table).await;
     tracing::info!(
         database = handle.database(),
@@ -259,7 +249,7 @@ static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// file and the server still reports every failed index through /health.
 pub(crate) async fn build_behind(
     handle: &Handle,
-    file: &AppliedVersion,
+    file: (&str, u32),
     indexes: Vec<IndexStatement>,
 ) -> Result<()> {
     let mut result = Ok(());
@@ -322,7 +312,7 @@ impl Progress {
     }
 }
 
-async fn watch(handle: &Handle, file: &AppliedVersion, index: &IndexStatement) -> Result<()> {
+async fn watch(handle: &Handle, file: (&str, u32), index: &IndexStatement) -> Result<()> {
     let wanted = fingerprint(index);
     start(handle, file, index, &wanted).await?;
     // A competing server can replace the index after our atomic start.
@@ -356,11 +346,11 @@ async fn watch(handle: &Handle, file: &AppliedVersion, index: &IndexStatement) -
 }
 
 /// Check and define in one database statement. A racing server rechecks on
-/// conflict. Equal numbers can name different extension files. Once another
-/// file finishes and clears the marker, its recorded fingerprint wins.
+/// conflict. Only a pending file may change the index. A late watcher
+/// can still adopt an identical build after a peer records the file.
 async fn start(
     handle: &Handle,
-    file: &AppliedVersion,
+    file: (&str, u32),
     index: &IndexStatement,
     wanted: &str,
 ) -> Result<()> {
@@ -368,16 +358,12 @@ async fn start(
         let mut response = handle
             .conn()
             .query(start_statement(index))
-            .bind(("module", file.module.clone()))
-            .bind(("version", file.version))
-            .bind(("file", file.fingerprint.clone()))
+            .bind(("module", file.0.to_owned()))
+            .bind(("version", file.1))
             .bind(("table", index.table.clone()))
             .bind(("name", index.name.clone()))
             .bind(("wanted", wanted.to_owned()))
-            .bind((
-                "expected",
-                index.folded().replacen("INDEX OVERWRITE ", "INDEX ", 1),
-            ))
+            .bind(("expected", expected(index)))
             .await
             .and_then(|response| response.check())
             .map_err(|err| {
@@ -390,7 +376,7 @@ async fn start(
                 }
             })?;
         if response.take::<Option<bool>>(0)? == Some(false) {
-            return Err(AppError::internal("db.index_superseded").with("module", &file.module));
+            return Err(AppError::internal("db.index_superseded").with("module", file.0));
         }
         Ok(())
     })
@@ -401,19 +387,17 @@ fn start_statement(index: &IndexStatement) -> String {
     format!(
         "IF schema::table::exists($table) AND schema::table::exists('{FINGERPRINT_TABLE}') {{
             LET $row = type::record('{versions}', $module);
-            IF ($row.version ?? 0) > $version OR ($row.definitions_version ?? 0) > $version OR
-               ($row.version = $version AND $row.definitions_version = NONE AND $row.fingerprint != $file) {{
-                RETURN false;
-            }};
             LET $key = type::record('{FINGERPRINT_TABLE}', [$table, $name]);
             LET $shown = (INFO FOR TABLE {table}).indexes[$name];
             LET $state = IF $shown != NONE {{ (INFO FOR INDEX {name} ON {table}).building.status }};
+            IF $row.definitions_version != $version OR $row.version > $version {{
+                RETURN $shown = $expected AND $state = 'ready';
+            }};
             IF $shown = NONE OR $state IN ['error', 'aborted'] OR
-               ($shown != $expected AND
-                   ($key.fingerprint != $wanted OR $key.shown != $shown)) {{
+                $shown != $expected {{
                 {statement} CONCURRENTLY;
                 UPSERT $key SET fingerprint = $wanted, shown = (INFO FOR TABLE {table}).indexes[$name];
-            }} ELSE IF $shown = $expected AND ($key.fingerprint != $wanted OR $key.shown != $shown) {{
+            }} ELSE IF $key.fingerprint != $wanted OR $key.shown != $shown {{
                 UPSERT $key SET fingerprint = $wanted, shown = $shown;
             }};
             RETURN true;
@@ -485,46 +469,18 @@ fn questions(index: &IndexStatement) -> String {
     )
 }
 
-async fn keep(
-    handle: &Handle,
-    index: &IndexStatement,
-    fingerprint: &str,
-    shown: Option<&str>,
-) -> Result<()> {
-    let mut row = serde_json::json!({
-        "table": index.table,
-        "name": index.name,
-        "fingerprint": fingerprint,
-    });
-    // Left out rather than null: a JSON null arrives as NULL, which an
-    // `option<string>` refuses, and a missing field reads as NONE.
-    if let Some(shown) = shown {
-        row["shown"] = shown.into();
-    }
-    write(handle, vec![row]).await
-}
-
-/// A workspace being born: every fingerprint in one statement, with no
-/// definition kept beside it. The first boot that sends the file again reads
-/// each `ready` index once and fills it in.
 async fn keep_all(handle: &Handle, indexes: &[IndexStatement]) -> Result<()> {
-    let rows = indexes
+    let rows: Vec<_> = indexes
         .iter()
         .map(|index| {
             serde_json::json!({
                 "table": index.table,
                 "name": index.name,
                 "fingerprint": fingerprint(index),
+                "shown": expected(index),
             })
         })
         .collect();
-    write(handle, rows).await
-}
-
-/// Fingerprint rows written, again if another process was writing them too:
-/// two servers bringing one workspace forward at once write the same rows,
-/// and the last one written says the same thing.
-async fn write(handle: &Handle, rows: Vec<serde_json::Value>) -> Result<()> {
     crate::db::again_on_conflict(|| async {
         handle
             .conn()
@@ -557,6 +513,32 @@ async fn rows(handle: &Handle, table: &str) -> i64 {
         .first()
         .and_then(|row| row.get("count").and_then(serde_json::Value::as_i64))
         .unwrap_or(0)
+}
+
+// Render with the same parser and defaults that INFO FOR TABLE uses.
+fn expected(index: &IndexStatement) -> String {
+    canonical(&index.text).unwrap_or_else(|| index.folded())
+}
+
+pub(crate) fn canonical(text: &str) -> Option<String> {
+    use surrealdb::types::ToSql;
+    use surrealdb_expr::{
+        expr::{
+            Expr,
+            statements::{DefineStatement, define::DefineKind},
+        },
+        parser::{self, TopLevelExpr},
+    };
+    let TopLevelExpr::Expr(Expr::Define(stmt)) = parser::parse(text).ok()?.expressions.pop()?
+    else {
+        return None;
+    };
+    let DefineStatement::Index(mut index) = *stmt else {
+        return None;
+    };
+    index.kind = DefineKind::Default;
+    index.concurrently = false;
+    Some(index.to_sql())
 }
 
 /// The table, the name and the statement with its whitespace folded.
