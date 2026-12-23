@@ -235,7 +235,10 @@ minimum price margins, carrier fees and monetary band thresholds store hundredth
 of a major unit in every currency. Loyalty discounts and payment intents store
 the document currency's minor units. Landed costs and shares use the posting
 currency's minor units at the recorded scale. Older postings without a scale
-keep two places.
+keep two places. A deal's recurring and monthly amounts are the workspace
+currency's minor units, with the places recorded beside them; one without was
+kept at two. A card provider's unit is that provider's own and stays inside
+`payment` (`src/units.rs`).
 
 **Work money out with `fn::money_line_gross`, as the screens do.** A rule in a
 schema, or an alert's query, that asks what a document comes to — never more
