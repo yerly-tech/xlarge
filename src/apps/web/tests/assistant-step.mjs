@@ -55,3 +55,9 @@ test("a refusal leaves the same card available to retry", async () => {
   assert.equal(await card.take(), false);
   assert.equal(await card.take(), true);
 });
+
+test("empty optional fields are omitted without changing the call", () => {
+  const input = { day: null, note: "", active: false, amount: 0 };
+  assert.deepEqual(fieldsOf({ input }).map((field) => field.key), ["active", "amount"]);
+  assert.equal(input.day, null);
+});

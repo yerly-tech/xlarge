@@ -183,21 +183,27 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   const token = await signIn(page);
   const text = await labels(page);
   await enableAsking(page, token);
+  const stamp = unique().slice(-6);
+  const account = async (prefix: string, kind: string) => {
+    const code = prefix + "." + stamp;
+    const name = `Journal ${kind} ${stamp}`;
+    await act(page, token, "accounting.add_account", { code, name, kind });
+    return { code, name };
+  };
+  const debit = await account("120", "asset");
+  const credit = await account("600", "income");
   const lines = [
-    { account: "account:7", debit: "1234.50", note: "private" },
-    { account: "account:8", credit: "1234.50" },
+    { account: debit.code, debit: "1234.50", credit: null, note: "private" },
+    { account: credit.code, credit: "1234.50" },
   ];
   const step = {
     action: "accounting.add_entry", outcome: "waiting",
-    input: { lines, day: "2026-12-22", sendCopy: true, is_final: false },
+    input: { lines, description: "Journal review", day: null, sendCopy: true, is_final: false },
     preview: {
       lines: {
-        value: [
-          { account: "Cash", debit: "1234.50", note: "[personal]" },
-          { account: "Savings", credit: "1234.50" },
-        ],
+        value: [{ ...lines[0], note: "[personal]" }, lines[1]],
         columns: {
-          account: { label: "accounting.field.account" },
+          account: { label: "accounting.field.account", lookup: "accounting.account" },
           debit: { label: "accounting.field.debit", format: "money" },
           credit: { label: "accounting.field.credit", format: "money" },
         },
@@ -217,24 +223,31 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   await expect(cards).toHaveCount(2);
   const first = cards.first();
   await expect.soft(first).toBeFocused();
+  const yes = (card: typeof first) => card.getByRole("button", { name: text("action.yes_go_ahead") });
+  await yes(first).press("Enter");
+  await expect(cards).toHaveCount(1);
+  await expect.soft(cards.first()).toBeFocused();
   await expect(first).toContainText(text("accounting.field.lines"));
   const rows = first.getByRole("listitem");
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText(text("accounting.field.account"));
-  await expect(rows.first()).toContainText("Cash");
+  await expect(rows.first()).toContainText(debit.name);
   await expect(rows.first()).toContainText(text("accounting.field.debit"));
   await expect(rows.first()).toContainText(text("accounting.field.note"));
   await expect(rows.first()).toContainText(text("agents.step.hidden"));
   await expect(rows.last()).toContainText(text("accounting.field.credit"));
-  await expect(rows.last()).toContainText("Savings");
+  await expect(rows.last()).toContainText(credit.name);
   await expect(first.getByText("₺1.234,50", { exact: true })).toHaveCount(2);
   await expect(first).not.toContainText("private");
-  await expect(first).not.toContainText("account:7");
-  await expect(first).toContainText(text("accounting.field.day"));
-  await expect(first).toContainText("22.12.2026");
+  await expect(first).not.toContainText("null");
+  await expect(first).not.toContainText(text("accounting.field.day"));
+  await expect(rows.first()).not.toContainText(text("accounting.field.credit"));
   await expect(first).toContainText("Send copy");
   await expect(first).toContainText("Is final");
   await expect(first).toContainText(text("agents.step.yes"));
   await expect(first).toContainText(text("agents.step.no"));
   expect(await first.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await yes(cards.first()).press("Enter");
+  await expect(cards).toHaveCount(0);
+  await expect(bubble.getByText(text("agents.outcome.taken"), { exact: true }).last()).toBeFocused();
 });

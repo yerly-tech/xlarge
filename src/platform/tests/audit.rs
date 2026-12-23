@@ -1592,3 +1592,43 @@ async fn a_write_that_ended_leaves_nothing_open() -> Result<()> {
     assert!(open.is_empty(), "{open:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn once_returns_a_refused_key_and_replays_a_success_without_an_id() -> Result<()> {
+    use xlarge_platform::once;
+    let (_db, ctx) = signed_in_as(Role::Owner).await?;
+    let mut registry = registry();
+    registry.add([ActionDef {
+        name: "notes.accept",
+        permission: "notes.write",
+        kind: ActionKind::Write,
+        confirm: false,
+        script_safe: false,
+        summary: "Accept a note after validation",
+        personal: &[],
+        handler: |ctx, input| {
+            if input["text"].is_null() {
+                return Box::pin(async {
+                    Err(xlarge_platform::error::AppError::new("field.required"))
+                });
+            }
+            note(ctx, input)
+        },
+    }])?;
+    let send = |input| once::call(&registry, &ctx, "notes.accept", input, Some("same-key"));
+    assert_eq!(
+        send(serde_json::json!({}))
+            .await
+            .expect_err("required")
+            .code,
+        "field.required"
+    );
+    let input = serde_json::json!({"text":"accepted"});
+    send(input.clone()).await?;
+    assert_eq!(
+        send(input).await?,
+        serde_json::json!({"id":null,"repeated":true})
+    );
+    assert_eq!(audit::all(ctx.handle()).await?.len(), 1);
+    Ok(())
+}

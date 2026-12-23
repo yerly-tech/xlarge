@@ -67,6 +67,12 @@ fn shop_actions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let record = input["record"].as_str().unwrap_or_default().to_string();
                     let what = input["what"].as_str().unwrap_or_default().to_string();
+                    if what == "cut-before" {
+                        BEFORE.pause().await;
+                    }
+                    if what == "panic-once" {
+                        panic!("shop write panicked");
+                    }
                     let mut written = ctx
                         .handle()
                         .guarded(
@@ -81,6 +87,9 @@ fn shop_actions() -> Vec<ActionDef> {
                         .bind("by", ctx.actor())
                         .run()
                         .await?;
+                    if what == "cut-after" {
+                        AFTER.pause().await;
+                    }
                     let line: Vec<serde_json::Value> = written.take(1)?;
                     Ok(line.into_iter().next().unwrap_or_default())
                 })
@@ -213,7 +222,7 @@ async fn lines_of(ctx: &Ctx, record: &str) -> Result<serde_json::Value> {
     let mut found = ctx
         .handle()
         .conn()
-        .query("SELECT what, by, at FROM tab_line WHERE tab = type::record($record) ORDER BY at")
+        .query("SELECT record::id(id) AS id, what, by, at FROM tab_line WHERE tab = type::record($record) ORDER BY at")
         .bind(("record", record.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -2046,6 +2055,127 @@ async fn a_screen_that_follows_its_tab_says_what_to_follow() {
         }),
         "{model}"
     );
+}
+
+// Only the disconnect walk uses these two markers in the shop fixture.
+#[derive(Default)]
+struct Cut {
+    paused: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    disconnected: tokio::sync::Notify,
+}
+static BEFORE: std::sync::LazyLock<Cut> = std::sync::LazyLock::new(Cut::default);
+static AFTER: std::sync::LazyLock<Cut> = std::sync::LazyLock::new(Cut::default);
+
+struct SignalOnDrop<'a>(&'a tokio::sync::Notify);
+impl Drop for SignalOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+impl Cut {
+    async fn pause(&self) {
+        self.paused.notify_one();
+        self.release.notified().await;
+    }
+}
+
+#[tokio::test]
+async fn once_finishes_when_the_socket_closes_before_the_write() {
+    cut_write(&BEFORE, "cut-before").await;
+}
+
+#[tokio::test]
+async fn once_finishes_when_the_socket_closes_after_the_write() {
+    cut_write(&AFTER, "cut-after").await;
+}
+
+async fn cut_write(cut: &'static Cut, key: &str) {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::timeout;
+    use xlarge_platform::db::TEST_BUDGET;
+
+    let shop = a_shop().await;
+    let pass = shop.pass("t4", "4444").await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+    let address = listener.local_addr().expect("address");
+    let router = shop.router.clone().layer(axum::middleware::from_fn(
+        move |request, next: axum::middleware::Next| async move {
+            let _connection = SignalOnDrop(&cut.disconnected);
+            next.run(request).await
+        },
+    ));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let input = serde_json::json!({"what":key});
+    let body = serde_json::json!({"surfaceId":"","action":"shop.tab_add","context":input});
+    let request = format!(
+        "POST /api/v1/action HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nAuthorization: Bearer {pass}\r\nIdempotency-Key: {key}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.to_string().len()
+    );
+    let mut socket = TcpStream::connect(address).await.expect("connect");
+    socket.write_all(request.as_bytes()).await.expect("send");
+    timeout(TEST_BUDGET, cut.paused.notified())
+        .await
+        .expect("write started");
+    drop(socket);
+    timeout(TEST_BUDGET, cut.disconnected.notified())
+        .await
+        .expect("handler dropped");
+    cut.release.notify_one();
+    // Wait for settlement without spending the guest's request allowance.
+    timeout(TEST_BUDGET, async {
+        loop {
+            let mut result = shop
+                .handle
+                .conn()
+                .query("SELECT VALUE done FROM retry_key")
+                .await
+                .expect("read keys");
+            let done: Vec<bool> = result.take(0).expect("key state");
+            if done == [true] {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the disconnected write settled");
+    let (status, answer) = shop.action_once(&pass, key, "shop.tab_add", input).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["repeated"], true);
+    let lines = shop.lines_at("t4").await;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["id"], answer["id"]);
+    assert_eq!(lines[0]["what"], key);
+    server.abort();
+}
+
+#[tokio::test]
+async fn once_gives_back_the_key_on_panic() {
+    let shop = a_shop().await;
+    let pass = shop.pass("t4", "4444").await;
+    let (status, _) = shop
+        .action_once(
+            &pass,
+            "panic",
+            "shop.tab_add",
+            serde_json::json!({"what":"panic-once"}),
+        )
+        .await;
+    assert_eq!(status, 500);
+    let (status, answer) = shop
+        .action_once(
+            &pass,
+            "panic",
+            "shop.tab_add",
+            serde_json::json!({"what":"tea"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(shop.lines_at("t4").await.len(), 1);
 }
 
 /// A line sent twice with one retry key lands once, and both answers name the
