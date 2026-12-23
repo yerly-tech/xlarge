@@ -1463,6 +1463,16 @@ async fn issue_withheld(
     rate: Option<&str>,
     lines: &[(&str, &str)],
 ) -> Result<Invoice> {
+    issue_lines(world, currency, rate, lines, lines.len()).await
+}
+
+async fn issue_lines(
+    world: &World,
+    currency: &str,
+    rate: Option<&str>,
+    lines: &[(&str, &str)],
+    withheld_lines: usize,
+) -> Result<Invoice> {
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
@@ -1473,7 +1483,7 @@ async fn issue_withheld(
         },
     )
     .await?;
-    for &(qty, net) in lines {
+    for (index, &(qty, net)) in lines.iter().enumerate() {
         invoices::add_line(
             &world.ctx,
             NewLine {
@@ -1485,7 +1495,7 @@ async fn issue_withheld(
                 unit_price: d(net),
                 discount: None,
                 vat_code: "KDV20".into(),
-                withholding_code: Some("HALF".into()),
+                withholding_code: (index < withheld_lines).then(|| "HALF".into()),
             },
         )
         .await?;
@@ -1877,6 +1887,15 @@ async fn return_units(
     position: i64,
     qty: &str,
 ) -> Result<xlarge_module_invoice::model::ReturnLine> {
+    Ok(return_part(world, id, position, qty).await?.0)
+}
+
+async fn return_part(
+    world: &World,
+    id: &str,
+    position: i64,
+    qty: &str,
+) -> Result<(xlarge_module_invoice::model::ReturnLine, Voiding)> {
     let back = collections::start_return(
         &world.ctx,
         NewReturn {
@@ -1905,7 +1924,14 @@ async fn return_units(
         (read.net, read.vat, read.lines[0].withheld),
         (line.net, line.vat, line.withheld)
     );
-    Ok(line)
+    Ok((
+        line,
+        Voiding {
+            id: read.row.id,
+            version: read.row.version,
+            void_reason: Some("Correction".into()),
+        },
+    ))
 }
 
 async fn check_reversed(world: &World, id: &str) -> Result<()> {
@@ -1938,23 +1964,111 @@ async fn check_reversed(world: &World, id: &str) -> Result<()> {
 }
 
 #[tokio::test]
-async fn closing_parts_credit_past_one_line() -> Result<()> {
+async fn credit_cannot_borrow_net_or_withholding_from_another_line() -> Result<()> {
     let world = closing_world("TRY").await?;
-    for parts in [
-        vec![(1, "150"), (2, "50")],
-        vec![(2, "50"), (1, "150")],
-        vec![(1, "100"), (1, "50"), (2, "50")],
-    ] {
-        let sale = issue_withheld(&world, "TRY", None, &[("1", "100"), ("1", "100")]).await?;
-        let mut amounts = Vec::new();
-        for (position, net) in parts {
-            let note = credit_at(&world, &sale.row.id, position, net).await?;
-            amounts.push((note.vat, note.withheld));
+    let sale = issue_lines(&world, "TRY", None, &[("1", "100"), ("1", "100")], 1).await?;
+    let id = &sale.row.id;
+    assert_eq!(sale.withheld, d("10"));
+    let err = credit_at(&world, id, 1, "150").await.unwrap_err();
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
+    let unchanged = invoices::get(&world.handle, id).await?;
+    assert_eq!(unchanged.row.version, sale.row.version);
+    check_note_balance(&world, id, d("230")).await?;
+    credit_at(&world, id, 1, "50").await?;
+    let err = credit_at(&world, id, 1, "50.01").await.unwrap_err();
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
+    credit_at(&world, id, 2, "100").await?;
+    credit_at(&world, id, 1, "50").await?;
+    check_reversed(&world, id).await
+}
+
+#[tokio::test]
+async fn credit_after_two_units_cannot_take_the_rounding_cent() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_withheld(&world, "TRY", None, &[("3", "33.333")]).await?;
+    let id = &sale.row.id;
+    return_units(&world, id, 1, "2").await?;
+    let before = invoices::get(&world.handle, id).await?;
+    let err = credit_at(&world, id, 1, "33.34").await.unwrap_err();
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
+    let after = invoices::get(&world.handle, id).await?;
+    assert_eq!(after.row.version, before.row.version);
+    credit_at(&world, id, 1, "33.33").await?;
+    check_reversed(&world, id).await
+}
+
+#[tokio::test]
+async fn void_return_waits_for_the_later_zero_return() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_withheld(&world, "TRY", None, &[("3", "33.333")]).await?;
+    let id = &sale.row.id;
+    credit(&world, id, "33.34").await?;
+    let (_, two) = return_part(&world, id, 1, "2").await?;
+    let (zero, one) = return_part(&world, id, 1, "1").await?;
+    assert_eq!(zero.net, Decimal::ZERO);
+    let err = collections::void_return(&world.ctx, two.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invoice.return_has_later_reversal");
+    check_reversed(&world, id).await?;
+    collections::void_return(&world.ctx, one).await?;
+    collections::void_return(&world.ctx, two).await?;
+    check_note_balance(&world, id, d("73.33")).await
+}
+
+#[tokio::test]
+async fn only_a_later_credit_on_the_same_line_blocks_voiding() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_withheld(&world, "TRY", None, &[("3", "33.333"), ("1", "100")]).await?;
+    let id = &sale.row.id;
+    let (_, first) = return_part(&world, id, 1, "1").await?;
+    let (_, second) = return_part(&world, id, 2, "1").await?;
+    credit(&world, id, "66.67").await?;
+    let err = collections::void_return(&world.ctx, first)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invoice.return_has_later_reversal");
+    collections::void_return(&world.ctx, second).await?;
+    check_note_balance(&world, id, d("110")).await
+}
+
+async fn refund_payment(world: &World, payment: &str, amount: &str) -> Result<()> {
+    let write = published::payment_refunded(&world.ctx, payment, d(amount)).await?;
+    let (open, companies) = xlarge_platform::company::bound(&world.handle);
+    world
+        .handle
+        .guarded(write.statement)
+        .bind(write.bind, write.values)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .run()
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn withheld_credits_and_refunds_settle_in_either_order() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let cases = [("55", "50", false), ("110", "100", false), ("55", "50", true)];
+    for (refund, net, credit_first) in cases {
+        let sale = issue_withheld(&world, "TRY", None, &[("1", "100")]).await?;
+        let id = &sale.row.id;
+        let paid = pay(&world, id, "110").await?;
+        twice(&world).await?;
+        if credit_first {
+            credit(&world, id, net).await?;
+        } else {
+            refund_payment(&world, &paid, refund).await?;
         }
-        check_reversed(&world, &sale.row.id).await?;
-        for (vat, held) in amounts {
-            assert_eq!(held, vat / d("2"));
+        twice(&world).await?;
+        if credit_first {
+            refund_payment(&world, &paid, refund).await?;
+        } else {
+            credit(&world, id, net).await?;
         }
+        twice(&world).await?;
+        check_note_balance(&world, id, Decimal::ZERO).await?;
+        closed_at_zero(&world, id).await?;
     }
     Ok(())
 }
@@ -1964,10 +2078,33 @@ async fn closing_parts_goods_after_an_excess_price_credit() -> Result<()> {
     let world = closing_world("TRY").await?;
     let sale = issue_withheld(&world, "TRY", None, &[("1", "100"), ("1", "100")]).await?;
     let id = &sale.row.id;
-    credit_at(&world, id, 1, "150").await?;
+    // Restore a credit written when only the invoice-wide cap applied.
+    world.handle.conn().query(
+        "OPTION IMPORT;
+         CREATE invoice_note:old SET invoice = type::record('invoice',$sale),
+         partner = type::record('partner',$partner), direction = 'credit',
+         number = 'EAR2026000000009', profile = 'earsiv', issued_on = '2026-09-30',
+         base_settled = 16500, base_vat = 3000, base_withheld = 1500, created_by = app_user:owner;
+         CREATE invoice_note_line SET document = invoice_note:old,
+         invoice = type::record('invoice',$sale), line = type::record('invoice_line',$line),
+         net = 150dec, vat = 30dec, withheld = 15dec;"
+    )
+    .bind(("sale", id.clone()))
+    .bind(("partner", world.customer.clone()))
+    .bind(("line", sale.lines[0].row.id.clone()))
+    .await
+    .map_err(AppError::from)?
+    .check()
+    .map_err(AppError::from)?;
+    twice(&world).await?;
+    let entry = standing(&world, "note:old").await?;
+    assert!(entry.is_some());
+    let err = credit_at(&world, id, 1, "0.01").await.unwrap_err();
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
     let first = return_units(&world, id, 1, "1").await?;
     let second = return_units(&world, id, 2, "1").await?;
     check_reversed(&world, id).await?;
+    assert_eq!(standing(&world, "note:old").await?, entry);
     assert_eq!(
         (first.net, first.vat, first.withheld),
         (d("0"), d("0"), d("0"))

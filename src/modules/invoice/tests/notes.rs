@@ -247,7 +247,7 @@ async fn a_price_credit_lowers_what_is_open_and_stops_at_the_invoice() -> Result
     let too_much = notes::credit_note(&world.ctx, credit(&invoice.row.id, "60"))
         .await
         .expect_err("more than what the invoice has left");
-    assert_eq!(too_much.code, "invoice.credit_exceeds_invoice");
+    assert_eq!(too_much.code, "invoice.credit_exceeds_line");
     assert_eq!(
         invoices::get(&world.handle, &invoice.row.id).await?.open,
         d("60.00")
@@ -407,7 +407,7 @@ async fn a_price_debit_raises_what_is_open_and_leaves_the_credit_cap() -> Result
     let too_much = notes::credit_note(&world.ctx, credit(&invoice.row.id, "1"))
         .await
         .expect_err("a debit does not raise the credit cap");
-    assert_eq!(too_much.code, "invoice.credit_exceeds_invoice");
+    assert_eq!(too_much.code, "invoice.credit_exceeds_line");
     Ok(())
 }
 
@@ -569,7 +569,7 @@ async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> R
     assert_eq!((now.open, now.credit), (d("0"), d("0")));
     let err = notes::credit_note(&world.ctx, credit(&sale.row.id, "0.01"))
         .await
-        .expect_err("gross cap");
-    assert_eq!(err.code, "invoice.credit_exceeds_invoice");
+        .expect_err("line cap");
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
     Ok(())
 }
