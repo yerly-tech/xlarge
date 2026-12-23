@@ -436,12 +436,15 @@ async fn a_refund_of_a_payment_an_older_build_recorded_leaves_its_entry_alone() 
         net(&paid.world.handle, &format!("refund:{}", own[0])).await?,
         on(&[("102", "-166"), ("120", "166")])
     );
-    // The rest, at the payment's own rate, takes what is left of its cash.
+    // The USD 4 at 42.50 stays outside the receipt-rate total. Returning
+    // USD 6 at 42 takes 252, leaving 420 - 170 - 252 on the bank.
     usd_rate_today(&paid.world, "42").await?;
     engine::refund(&paid.world.owner, &paid.transaction, 600).await?;
     twice(&paid.world).await?;
     let after = books(&paid.world.handle).await?;
-    assert_eq!(after.get("102"), None, "{after:?}");
+    assert_eq!(after["102"], d("-2"), "{after:?}");
+    assert_eq!(after["646"] + after["656"], d("2"));
+    assert_eq!(payment_entries(&paid).await?, before);
     assert_eq!(after["120"], d("415"));
     Ok(())
 }
