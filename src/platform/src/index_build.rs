@@ -383,6 +383,8 @@ async fn start(
     .await
 }
 
+// SurrealDB skips a same-value update. Clear and restore the pending marker
+// inside this statement so a concurrent version write conflicts with the start.
 fn start_statement(index: &IndexStatement) -> String {
     format!(
         "IF schema::table::exists($table) AND schema::table::exists('{FINGERPRINT_TABLE}') {{
@@ -395,6 +397,8 @@ fn start_statement(index: &IndexStatement) -> String {
             }};
             IF $shown = NONE OR $state IN ['error', 'aborted'] OR
                 $shown != $expected {{
+                UPDATE $row SET definitions_version = NONE RETURN NONE;
+                UPDATE $row SET definitions_version = $version RETURN NONE;
                 {statement} CONCURRENTLY;
                 UPSERT $key SET fingerprint = $wanted, shown = (INFO FOR TABLE {table}).indexes[$name];
             }} ELSE IF $key.fingerprint != $wanted OR $key.shown != $shown {{

@@ -283,6 +283,9 @@ including unique indexes and those skipped earlier. If the check fails,
 the server or command reapplies the file up to twice. Continued interference
 leaves the file unrecorded and appears in `/health`.
 If a build fails or the watch stops, the next start retries the file.
+Use `OVERWRITE` when changing an index. A file cannot be recorded if
+`IF NOT EXISTS` leaves a different definition in place or if the file
+removes an index it defines.
 Servers check the live definition and start a build in one database statement.
 Servers requesting the same definition follow one build. A different definition
 replaces even a running build. If another writer replaces the requested index

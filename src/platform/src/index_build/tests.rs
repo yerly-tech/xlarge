@@ -575,3 +575,75 @@ async fn final_check_reconciles_interleaved_extensions() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_legacy_record_repairs_a_missing_or_wrong_index() -> Result<()> {
+    for (name, change) in [
+        ("missing", "REMOVE INDEX by_n ON sample;"),
+        ("wrong", CHANGED),
+        ("extension", CHANGED),
+    ] {
+        let h = sample(name).await?;
+        command(&h, 3, FILE).await?;
+        let damage = format!("{change} UPDATE _schema_version:sample SET index_format = NONE;");
+        h.conn().query(damage).await?.check()?;
+        if name == "extension" {
+            assert!(schema::one_shot(schema::apply_when_changed(&h, "sample", FILE)).await?);
+        } else {
+            assert!(command(&h, 3, FILE).await?);
+        }
+        assert_eq!(schema::current_version(&h, "sample").await?, Some(3));
+        let index = index_of(FILE);
+        let live = found(&h, &index).await?;
+        assert_eq!(live.shown, Some(expected(&index)));
+        assert_eq!(live.status.as_deref(), Some("ready"));
+        assert!(!command(&h, 3, FILE).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_start_conflicts_with_the_final_version_write() -> Result<()> {
+    // Run the same interleaving against a disposable SurrealKV server.
+    let db = match std::env::var("XLARGE_TEST_SURREALKV_PORT") {
+        Ok(port) => {
+            Db::connect(
+                format!("ws://127.0.0.1:{}", port.parse::<u16>().unwrap()),
+                format!("index_test_{}", std::process::id()),
+            )
+            .await?
+        }
+        Err(_) => Db::in_memory().await?,
+    };
+    let h = db.tenant(&TenantId::parse("overlap")?).await?;
+    let setup = format!("DEFINE TABLE sample SCHEMALESS; CREATE sample SET n = 1; {FILE}");
+    command(&h, 1, &setup).await?;
+    h.conn()
+        .query("UPDATE _schema_version:sample SET definitions_version = 2")
+        .await?
+        .check()?;
+
+    // Hold the old start open across the real version 3 check and write.
+    let index = index_of(CHANGED);
+    let tx = h.conn().clone().begin().await?;
+    let mut start = tx
+        .query(start_statement(&index))
+        .bind(("module", "sample"))
+        .bind(("version", 2))
+        .bind(("table", "sample"))
+        .bind(("name", "by_n"))
+        .bind(("wanted", fingerprint(&index)))
+        .bind(("expected", expected(&index)))
+        .await?
+        .check()?;
+    assert_eq!(start.take::<Option<bool>>(0)?, Some(true));
+    assert!(command(&h, 3, FILE).await?);
+    let conflict = tx.commit().await.expect_err("both writers committed");
+    assert_eq!(AppError::from(conflict).code, "db.conflict");
+    assert_eq!(schema::current_version(&h, "sample").await?, Some(3));
+    assert_eq!(
+        found(&h, &index).await?.shown,
+        Some(expected(&index_of(FILE)))
+    );
+    Ok(())
+}

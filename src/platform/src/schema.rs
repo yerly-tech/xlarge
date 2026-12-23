@@ -171,6 +171,7 @@ async fn prepare(
     number: Option<u32>,
     surql: &str,
     by_code: &[(&str, &str)],
+    repair: bool,
 ) -> Result<Option<Work>> {
     ensure_version_table(handle).await?;
     if number.is_some() {
@@ -178,22 +179,29 @@ async fn prepare(
     }
     let found: Option<StoredVersion> = handle.conn().select((VERSION_TABLE, module)).await?;
     let fingerprint = fingerprint(surql);
-    if let Some(row) = &found {
+    let version = if let Some(row) = &found {
         if number.is_some_and(|v| row.defined() > v) {
             return Ok(None);
         }
         if number.is_none_or(|v| row.applied.version == v)
             && row.applied.fingerprint.as_ref() == Some(&fingerprint)
         {
-            return Ok(row.index_format.is_none().then(|| Work {
-                record: row.applied.clone(),
-                before: found.clone(),
-                pending: vec![],
-            }));
+            if !repair {
+                return Ok(row.index_format.is_none().then(|| Work {
+                    record: row.applied.clone(),
+                    before: found.clone(),
+                    pending: vec![],
+                }));
+            }
+            // Repair the file in full without advancing an unchanged extension.
+            row.applied.version
+        } else {
+            number.unwrap_or_else(|| row.applied.version + 1)
         }
-    }
+    } else {
+        number.unwrap_or(1)
+    };
     let upgrading = found.is_some();
-    let version = number.unwrap_or_else(|| found.as_ref().map_or(1, |r| r.applied.version + 1));
     // Both halves are this same file — part of the program, read by
     // `include_str!`, never a request — and both are named in the list a query
     // body's contents have to be justified on
@@ -658,6 +666,7 @@ async fn apply_file(
     let command = ONE_SHOT.try_with(|_| ()).is_ok();
     let (mut resume, repairs) = resume.unzip();
     let mut retries = repairs.unwrap_or(2);
+    let mut repair = false;
     let started = Instant::now();
     let mut attempt = 0;
     loop {
@@ -669,7 +678,7 @@ async fn apply_file(
         let mut work = if let Some(work) = resume.take() {
             work
         } else {
-            let work = match prepare(handle, module, number, surql, by_code).await {
+            let work = match prepare(handle, module, number, surql, by_code, repair).await {
                 Ok(Some(work)) => work,
                 Ok(None) => return Ok(false),
                 Err(err)
@@ -741,7 +750,10 @@ async fn apply_file(
                 return Ok(true);
             }
             "newer" => return Ok(false),
-            _ if retries > 0 => retries -= 1,
+            _ if retries > 0 => {
+                repair = outcome != "changed";
+                retries -= 1;
+            }
             "changed" => return Err(contended(handle, module)),
             name => return Err(changed(handle, name)),
         }
