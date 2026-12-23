@@ -17,7 +17,7 @@ You record which invoice a payment into the bank settles by matching the stateme
 
 ## Good to know
 - Only money in pays an invoice, and an invoice in another currency is never suggested.
-- A confirmed match writes a payment on the invoice by **Bank transfer**, with the bank's line id. **Undo the match** voids that payment and opens the line again.
+- A confirmed match writes a payment on the invoice by **Bank transfer**, with the bank's line id. **Undo the match** voids that payment and opens the line again. If money was already given back of that payment, the match can no longer be undone.
 - A line whose bank id is already recorded for the account is not added twice.
 - An IBAN with the wrong length or check digits is not kept.
 - With **Match in bulk**, the owner or a manager confirms every suggestion at or above the **Least score** they give.

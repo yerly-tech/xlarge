@@ -23,6 +23,8 @@
 "payment.stale" = "Jemand anderes hat dies geändert, während Sie es bearbeitet haben."
 "payment.cannot_move" = "Eine Zahlung kann nicht so wechseln."
 "payment.refund_state" = "Der zurückgegebene Betrag passt nicht zum Zustand der Zahlung."
+"payment.refund_unrecorded" = "Die Zahlung konnte nicht erfasst werden. Prüfen Sie den offenen Betrag und den Wechselkurs am Zahlungstag und versuchen Sie es erneut. Bei einer früheren Teilerstattung ohne verknüpfte Zahlung wenden Sie sich an die Buchhaltung."
+"payment.refund_currency" = "Diese Zahlung kam in {taken}, ihre Rechnung lautet auf {currency}. Eine Erstattung wird nicht umgerechnet und kann hier deshalb nicht erfasst werden."
 "payment.unknown_provider" = "Das ist kein Zahlungsanbieter."
 "payment.demo_live" = "Demo kann nur eingeschaltet werden, solange der Arbeitsbereich in der Probe ist."
 "payment.no_sealing_key" = "Dieser Server hat keinen Siegel-Schlüssel, daher kann ein Geheimnis nicht aufbewahrt werden."

@@ -6,11 +6,12 @@
 //! Per invoice, F is what is owed in its currency: the gross less the
 //! withheld VAT, the cash-rounding plug and its debit notes. B is the lira
 //! those put on 120, each converted on its own. C is what its live payments,
-//! credit notes and customer returns settle, in its currency. A document that
+//! credit notes and customer returns settle, less what was refunded of the
+//! payments, in its currency. A document that
 //! moves C from C0 to C1 takes A = R½(B·C1/F) − S0 off 120, where S0 is what
 //! the other live settling documents of the invoice took. When C1 = F, A is
-//! B − S0, so 120 ends at exactly nought. A row an older build wrote has no
-//! stored amount; it counts at the formula it was posted with.
+//! B − S0, so 120 ends at exactly nought. A refund moves C down, and its A is
+//! below nought: what 120 gets back. Older rows count at the formula they were posted with.
 //!
 //! The recording action reads this and writes its row in the transaction that
 //! moves the invoice's version from the one read here, so two writers never
@@ -26,6 +27,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
+use crate::collections::THROUGH_INVOICE;
 use crate::model::Invoice;
 
 fn too_large() -> AppError {
@@ -80,6 +82,92 @@ pub(crate) fn share(base: i64, settled: i64, owed: i64) -> Result<i64> {
     i64::try_from(half_up).map_err(|_| too_large())
 }
 
+/// Refunds at the receipt rate share the actual cash the payment brought.
+/// Round the cumulative share at each end so splits telescope exactly.
+/// Other rates convert independently and never enter this running total.
+pub(crate) struct Receipt {
+    pub amount: i64,
+    pub cash: i64,
+    pub rate: Option<Decimal>,
+    pub returned_at_rate: i64,
+}
+
+impl Receipt {
+    pub(crate) fn refund_cash(
+        &self,
+        back: i64,
+        places: u32,
+        rate: Option<Decimal>,
+        base_places: u32,
+    ) -> Result<i64> {
+        if rate != self.rate {
+            return converted(amount(back, places), rate, base_places);
+        }
+        let before = self.returned_at_rate;
+        minus(
+            share(self.cash, plus(before, back)?, self.amount)?,
+            share(self.cash, before, self.amount)?,
+        )
+    }
+}
+
+/// Freeze main's two independent conversions on upgrade or restore. Each
+/// update is atomic and skips amounts already saved by another writer.
+pub(crate) async fn freeze_payments(handle: &Handle) -> Result<()> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Old {
+        id: String,
+        amount: Decimal,
+        paid_on: String,
+        currency: String,
+        base: String,
+        rate: Option<Decimal>,
+    }
+    let (open, companies) = company::bound(handle);
+    loop {
+        let rows: Vec<Old> = handle
+            .conn()
+            .query(format!(
+                "SELECT record::id(id) AS id, amount, paid_on, invoice.currency AS currency,
+                    invoice.base_currency AS base, invoice.rate AS rate
+             FROM invoice_payment WHERE base_settled = NONE AND {THROUGH_INVOICE}
+             ORDER BY paid_on, id LIMIT 256"
+            ))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies.clone()))
+            .await?
+            .take(0)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        for row in rows {
+            let places = crate::invoices::places_of(handle, &row.base).await?;
+            let rate = if row.currency.eq_ignore_ascii_case(&row.base) {
+                row.rate
+            } else {
+                xlarge_module_currency::published::rate_on(handle, &row.currency, &row.paid_on)
+                    .await?
+                    .map(|day| day.rate)
+                    .or(row.rate)
+            };
+            handle
+                .conn()
+                .query(
+                    "UPDATE type::record('invoice_payment', $id) SET
+                    base_settled = $settled, base_cash = $cash, cash_rate = $rate ?? NONE
+                 WHERE base_settled = NONE AND amount = $amount;",
+                )
+                .bind(("id", row.id))
+                .bind(("amount", row.amount))
+                .bind(("settled", converted(row.amount, row.rate, places)?))
+                .bind(("cash", converted(row.amount, rate, places)?))
+                .bind(("rate", rate))
+                .await?
+                .check()?;
+        }
+    }
+}
+
 /// One invoice as its settling documents stand, read for a document about
 /// to be recorded against it.
 #[derive(Debug, Clone)]
@@ -110,13 +198,33 @@ impl Standing {
         )
     }
 
-    /// Whether a debit note of `gross` (in the invoice's minor units) that
-    /// puts `base` on 120 still leaves what is owed and what 120 holds in
-    /// whole numbers: refused by name before it is written, when not.
-    pub(crate) fn debited(&self, gross: i64, base: i64) -> Result<()> {
-        plus(self.owed, gross)?;
-        plus(self.base, base)?;
-        Ok(())
+    /// What a refund of `back` (in the invoice's minor units) puts back on
+    /// 120: the same share, moved the other way.
+    pub(crate) fn gives_back(&self, back: i64) -> Result<i64> {
+        minus(0, self.takes(minus(0, back)?)?)
+    }
+
+    /// A debit or cancellation moves what is owed, a void removes a
+    /// settlement. In each case, if nothing is open or in credit afterwards,
+    /// 120 must be zero. A positive difference debits 120 against a gain.
+    /// Record it once with the movement, never infer it at posting time.
+    pub(crate) fn closing_fx(
+        &self,
+        change: i64,
+        base_change: i64,
+        document: String,
+        day: &str,
+    ) -> Result<Vec<serde_json::Value>> {
+        let owed = plus(self.owed, change)?;
+        let base = plus(self.base, base_change)?;
+        if owed != self.settled || base == self.taken {
+            return Ok(Vec::new());
+        }
+        Ok(vec![serde_json::json!({
+            "document": document,
+            "day": day,
+            "amount": minus(self.taken, base)?,
+        })])
     }
 
     /// An amount of the invoice's currency at its rate, on its own.
@@ -127,13 +235,21 @@ impl Standing {
 
 #[derive(Deserialize, SurrealValue)]
 struct InvoiceStored {
+    differences: Vec<i64>,
     base_owed: Option<i64>,
 }
 
 #[derive(Deserialize, SurrealValue)]
 struct PaymentStored {
+    id: String,
     amount: Decimal,
-    base_settled: Option<i64>,
+    base_settled: i64,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct RefundStored {
+    amount: Decimal,
+    base_settled: i64,
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -206,7 +322,7 @@ pub(crate) fn legacy_return(back: &Returned, rate: Option<Decimal>, places: u32)
 }
 
 /// The invoice as its settling documents stand, leaving out `except`: the
-/// return being worked out again as a line is added to it.
+/// payment or return being voided, or a return being recomputed.
 pub(crate) async fn standing(
     handle: &Handle,
     invoice: &Invoice,
@@ -217,27 +333,39 @@ pub(crate) async fn standing(
     let base_places = crate::invoices::places_of(handle, &row.base_currency).await?;
     let rate = row.rate;
     let (open, companies) = company::bound(handle);
-    let mut response = handle
+    let mut invoice_response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT base_owed FROM type::record('invoice', $id) WHERE {READ_IN};
-             SELECT amount, base_settled FROM invoice_payment
-                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;
+            "SELECT base_owed, settlement_fx.amount ?? [] AS differences
+             FROM type::record('invoice', $id) WHERE {READ_IN}"
+        ))
+        .bind(("id", row.id.clone()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
+        .await?;
+    let stored: Option<InvoiceStored> = invoice_response.take(0)?;
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, amount, base_settled FROM invoice_payment
+                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE AND {THROUGH_INVOICE};
              SELECT record::id(id) AS id, base_settled FROM invoice_return
-                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE;",
+                 WHERE invoice = type::record('invoice', $id) AND voided_at = NONE AND {THROUGH_INVOICE};
+             SELECT amount, base_settled FROM invoice_refund
+                 WHERE invoice = type::record('invoice', $id) AND {THROUGH_INVOICE};",
         ))
         .bind(("id", row.id.clone()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let stored: Option<InvoiceStored> = response.take(0).map_err(AppError::from)?;
-    let payments: Vec<PaymentStored> = response.take(1).map_err(AppError::from)?;
-    let returns: Vec<ReturnStored> = response.take(2).map_err(AppError::from)?;
+    let payments: Vec<PaymentStored> = response.take(0).map_err(AppError::from)?;
+    let returns: Vec<ReturnStored> = response.take(1).map_err(AppError::from)?;
+    let refunds: Vec<RefundStored> = response.take(2).map_err(AppError::from)?;
 
     // B and F: the invoice, its cash-rounding plug, its debit notes.
-    let mut base = match stored.and_then(|found| found.base_owed) {
+    let mut base = match stored.as_ref().and_then(|found| found.base_owed) {
         Some(owed) => owed,
         None => minus(
             plus(
@@ -279,15 +407,23 @@ pub(crate) async fn standing(
             taken = plus(taken, lira)?;
         }
     }
+    if let Some(stored) = stored {
+        for difference in stored.differences {
+            taken = minus(taken, difference)?;
+        }
+    }
     for payment in payments {
+        if except == Some(payment.id.as_str()) {
+            continue;
+        }
         settled = plus(settled, minor(payment.amount, places)?)?;
-        taken = plus(
-            taken,
-            match payment.base_settled {
-                Some(stored) => stored,
-                None => converted(payment.amount, rate, base_places)?,
-            },
-        )?;
+        taken = plus(taken, payment.base_settled)?;
+    }
+    // A payment with a refund is never voided, so each of these is of one
+    // counted above.
+    for refund in refunds {
+        settled = minus(settled, minor(refund.amount, places)?)?;
+        taken = minus(taken, refund.base_settled)?;
     }
     let backs = returned(handle, invoice).await?;
     for back in returns {
@@ -364,3 +500,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod sequences;

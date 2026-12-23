@@ -54,6 +54,8 @@ pub fn overlap_for_test(on: bool) {
 pub enum Stop {
     AfterPayment,
     AfterFee,
+    /// A guarded refund write lost a conflict before committing.
+    RefundBusy,
 }
 
 /// Stops armed by tests, each for one transaction, so tests side by side
@@ -78,6 +80,9 @@ pub(super) fn stopped(id: &str, at: Stop) -> Result<()> {
     {
         Some(found) => {
             stops.remove(found);
+            if at == Stop::RefundBusy {
+                return Err(AppError::busy("db.busy"));
+            }
             // A code the product already answers with, as bank's test stop does.
             Err(AppError::conflict("payment.stale"))
         }

@@ -1,5 +1,7 @@
 //! A refund of a settled invoice payment gives the invoice its open amount
-//! back and reverses what the ledger posted. The invoice
+//! back and is posted as a document of its own; the payment's entry stays. A
+//! payment an older build's refund lowered, or one that was voided, is changed
+//! by the run: its reversal and its replacement together. The invoice
 //! and the ledger are migrated here: the payment the engine recorded is the
 //! one refunded, not a made-up invoice id.
 
@@ -8,7 +10,8 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 use xlarge_module_accounting::model::{Closing, Reversing};
 use xlarge_module_accounting::{check, ledger, posting};
-use xlarge_module_invoice::invoices;
+use xlarge_module_invoice::model::Voiding;
+use xlarge_module_invoice::{collections, invoices};
 use xlarge_module_payment::engine;
 use xlarge_module_payment::model::Save;
 use xlarge_module_payment::settings;
@@ -21,6 +24,7 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant::{self, NewTenant};
 
 use crate::books;
+use crate::refunds::{an_older_build_refunded, refunds_of};
 
 const PASSWORD: &str = "a long enough password";
 const IBAN: &str = "TR330006100519786457841326";
@@ -172,10 +176,18 @@ fn of(lines: &BTreeMap<String, Decimal>, account: &str) -> Decimal {
     lines.get(account).copied().unwrap_or(Decimal::ZERO)
 }
 
-/// Paid 1,200 and refunded 1,200: the invoice is open again and the payment's
-/// 102 and 120 are back.
+/// The one refund of the transaction's payment, as the ledger names it.
+async fn refund_document(handle: &Handle, transaction: &str) -> Result<String> {
+    let payment = invoice_payment(handle, transaction).await?;
+    let rows = refunds_of(handle, &payment).await?;
+    assert_eq!(rows.len(), 1, "one refund, one row");
+    Ok(format!("refund:{}", rows[0]))
+}
+
+/// Paid 1,200 and refunded 1,200: the invoice is open again, the payment is
+/// refunded and not voided, and the refund's entry gives 102 and 120 back.
 #[tokio::test]
-async fn a_full_refund_reopens_the_invoice_and_reverses_the_posting() -> Result<()> {
+async fn a_full_refund_reopens_the_invoice_and_posts_its_own_entry() -> Result<()> {
     let db = Db::in_memory().await?;
     let world = world(&db).await?;
     let transaction = settled(&world).await?;
@@ -197,20 +209,23 @@ async fn a_full_refund_reopens_the_invoice_and_reverses_the_posting() -> Result<
     let reopened = invoices::get(&world.handle, &world.invoice).await?;
     assert_eq!(reopened.open, d("1200.00"));
     assert_eq!(reopened.payment_state, "open");
-    assert!(!reopened.payments[0].live, "the payment is voided");
+    assert!(reopened.payments[0].live, "refunded, not voided");
+    assert_eq!(reopened.payments[0].amount, d("1200.00"));
 
-    let ran = xlarge_module_accounting::posting::run(&world.owner).await?;
-    assert_eq!((ran.posted, ran.reversed), (0, 1), "{ran:?}");
-    let after = net(&world.handle, &document).await?;
-    assert_eq!(of(&after, "102"), Decimal::ZERO);
-    assert_eq!(of(&after, "120"), Decimal::ZERO);
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    assert_eq!(net(&world.handle, &document).await?, before);
+    let refund = refund_document(&world.handle, &transaction).await?;
+    let back = net(&world.handle, &refund).await?;
+    assert_eq!(of(&back, "102"), d("-1200"));
+    assert_eq!(of(&back, "120"), d("1200"));
     Ok(())
 }
 
-/// Paid 1,200 and refunded 400: the invoice is open for 400 and the payment
-/// that stands is 800, so the books post 800.
+/// Paid 1,200 and refunded 400: the invoice is open for 400, the payment
+/// keeps its 1,200 and the refund's own 400 leaves 800 in the books.
 #[tokio::test]
-async fn a_part_refund_leaves_the_invoice_partly_paid_and_reduces_the_posting() -> Result<()> {
+async fn a_part_refund_leaves_the_invoice_partly_paid_and_posts_its_own_entry() -> Result<()> {
     let db = Db::in_memory().await?;
     let world = world(&db).await?;
     let transaction = settled(&world).await?;
@@ -227,13 +242,18 @@ async fn a_part_refund_leaves_the_invoice_partly_paid_and_reduces_the_posting() 
     assert_eq!(reopened.open, d("400.00"));
     assert_eq!(reopened.payment_state, "partly_paid");
     assert!(reopened.payments[0].live);
-    assert_eq!(reopened.payments[0].amount, d("800.00"));
+    assert_eq!(reopened.payments[0].amount, d("1200.00"));
+    assert_eq!(reopened.paid, d("800.00"));
 
-    let ran = xlarge_module_accounting::posting::run(&world.owner).await?;
-    assert_eq!((ran.posted, ran.reversed), (1, 1), "{ran:?}");
-    let after = net(&world.handle, &document).await?;
-    assert_eq!(of(&after, "102"), d("800.00"));
-    assert_eq!(of(&after, "120"), d("-800.00"));
+    let ran = twice(&world).await?;
+    assert_eq!((ran.posted, ran.reversed), (1, 0), "{ran:?}");
+    let refund = refund_document(&world.handle, &transaction).await?;
+    let (kept, back) = (
+        net(&world.handle, &document).await?,
+        net(&world.handle, &refund).await?,
+    );
+    assert_eq!((of(&kept, "102"), of(&back, "102")), (d("1200"), d("-400")));
+    assert_eq!((of(&kept, "120"), of(&back, "120")), (d("-1200"), d("400")));
     Ok(())
 }
 
@@ -315,36 +335,40 @@ async fn paid_in_a_closed_november() -> Result<(World, String, String)> {
 }
 
 /// Paid 1,200 in November and 400 refunded in December, after November
-/// closed: the payment's entry is reversed and posted again at 800, both on
-/// the run's day in both ledgers, and nothing is written into November.
+/// closed: the refund is one entry of its own in both ledgers on its day, the
+/// payment's stays, and nothing is written into November.
 #[tokio::test]
-async fn a_part_refund_after_the_month_closed_reposts_the_payment_on_the_run_day() -> Result<()> {
+async fn a_part_refund_after_the_month_closed_is_posted_on_its_own_day() -> Result<()> {
     let (world, transaction, document) = paid_in_a_closed_november().await?;
     let before = written(&world.handle).await?;
     engine::refund(&world.owner, &transaction, 40_000).await?;
     let ran = twice(&world).await?;
     assert_eq!(
         (ran.posted, ran.reversed, ran.waiting),
-        (1, 1, 0),
+        (1, 0, 0),
         "{ran:?}"
     );
-    let after = net(&world.handle, &document).await?;
-    assert_eq!(of(&after, "102"), d("800.00"));
-    assert_eq!(of(&after, "120"), d("-800.00"));
+    let refund = refund_document(&world.handle, &transaction).await?;
+    let (kept, back) = (
+        net(&world.handle, &document).await?,
+        net(&world.handle, &refund).await?,
+    );
+    assert_eq!(of(&kept, "102") + of(&back, "102"), d("800.00"));
+    assert_eq!(of(&kept, "120") + of(&back, "120"), d("-800.00"));
     assert_eq!(
         invoices::get(&world.handle, &world.invoice).await?.open,
         d("400.00")
     );
     assert_eq!(
         written(&world.handle).await?,
-        grown(&before, pair_on("2026-12-10", 2))
+        grown(&before, pair_on("2026-12-10", 1))
     );
     assert!(check::findings(&world.owner).await?.is_empty());
     Ok(())
 }
 
 /// The run's own month is closed too: nothing is reversed, nothing is
-/// posted, the payment waits and its 1,200 still stands.
+/// posted, the refund waits and the payment's 1,200 still stands.
 #[tokio::test]
 async fn a_part_refund_waits_without_reversing_when_today_is_closed_too() -> Result<()> {
     let (world, transaction, document) = paid_in_a_closed_november().await?;
@@ -372,13 +396,13 @@ async fn a_part_refund_waits_without_reversing_when_today_is_closed_too() -> Res
     Ok(())
 }
 
-/// The replacement refused by the database: its reversal rolls back with
-/// it, and once the refusal is gone the next run writes both.
+/// A payment an older build's refund lowered, its replacement refused by the
+/// database: its reversal rolls back with it, and once the refusal is gone the next run writes both.
 #[tokio::test]
 async fn a_failed_replacement_rolls_back_the_reversal() -> Result<()> {
     let (world, transaction, document) = paid_in_a_closed_november().await?;
     let before = written(&world.handle).await?;
-    engine::refund(&world.owner, &transaction, 40_000).await?;
+    an_older_build_refunded(&world.handle, &transaction, 40_000, d("400")).await?;
     world
         .handle
         .conn()
@@ -427,7 +451,7 @@ async fn a_failed_replacement_rolls_back_the_reversal() -> Result<()> {
 #[tokio::test]
 async fn a_bare_reversal_an_earlier_run_left_is_replaced_on_the_run_day() -> Result<()> {
     let (world, transaction, document) = paid_in_a_closed_november().await?;
-    engine::refund(&world.owner, &transaction, 40_000).await?;
+    an_older_build_refunded(&world.handle, &transaction, 40_000, d("400")).await?;
     let mut response = world
         .handle
         .conn()
@@ -477,7 +501,7 @@ async fn a_bare_reversal_an_earlier_run_left_is_replaced_on_the_run_day() -> Res
     Ok(())
 }
 
-/// Paid and refunded in full in November, after the last run, and November
+/// Paid and voided in November, after the last run, and November
 /// closed before the next: the void is reversed on the run's day in December,
 /// and the check said so before the run.
 #[tokio::test]
@@ -489,7 +513,16 @@ async fn a_void_whose_day_lies_in_a_closed_month_is_reversed_on_the_run_day() ->
     let transaction = settled(&world).await?;
     let payment = invoice_payment(&world.handle, &transaction).await?;
     let document = format!("payment:{payment}");
-    engine::refund(&world.owner, &transaction, 120_000).await?;
+    let version = collections::payment(&world.handle, &payment).await?.version;
+    collections::void_payment(
+        &world.owner,
+        Voiding {
+            id: payment.clone(),
+            version,
+            void_reason: Some("Recorded by mistake".into()),
+        },
+    )
+    .await?;
     // The void stamps the database's own time; put it on 25 November, the
     // day it was made in this story.
     world

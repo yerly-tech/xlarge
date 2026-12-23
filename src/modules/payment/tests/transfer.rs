@@ -104,7 +104,16 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
         .expect_err("no euro account is named");
     assert_eq!(unnamed.code, "payment.iban_currency");
 
-    let opened = engine::begin(&owner, "transfer", "invoice", "inv-1", 1500, "try").await?;
+    let missing = engine::begin(&owner, "transfer", "invoice", "inv-1", 1500, "try").await?;
+    engine::confirm(&owner, &missing.id).await?;
+    let refused = engine::refund(&owner, &missing.id, 400)
+        .await
+        .expect_err("the invoice must exist before a refund");
+    assert_eq!(refused.code, "invoice.no_such_invoice");
+
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    let invoice = books::one_invoice(&db, "acme", &owner, &handle).await?;
+    let opened = engine::begin(&owner, "transfer", "invoice", &invoice.id, 1500, "try").await?;
     assert_eq!(opened.state, "pending");
     assert_eq!(opened.fee_kurus, 0);
     let page = engine::notice(&owner, &opened.id).await?;
@@ -119,7 +128,21 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
     assert_eq!(still.state, "pending");
     assert_eq!(still.version, opened.version);
 
+    // The transfer arrived after cancellation. Giving it back must still
+    // work, even in parts, without creating an invoice payment.
+    let row = xlarge_module_invoice::invoices::get(&handle, &invoice.id)
+        .await?
+        .row;
+    xlarge_module_invoice::invoices::cancel(
+        &owner,
+        xlarge_module_invoice::model::At {
+            id: row.id,
+            version: row.version,
+        },
+    )
+    .await?;
     let done = engine::confirm(&owner, &opened.id).await?;
+    assert_eq!(done.unrecorded.as_deref(), Some("invoice.not_issued"));
     assert_eq!(done.state, "done");
     assert_eq!(done.fee_kurus, 0);
     assert_eq!(done.amount_kurus, 1500);
@@ -134,6 +157,15 @@ async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()
         .await
         .expect_err("above what is still taken");
     assert_eq!(over.code, "payment.refund_state");
+    let _ = engine::confirm(&owner, &opened.id).await;
+    let returned = engine::refund(&owner, &opened.id, 1100).await?;
+    assert_eq!(returned.state, "refunded");
+    assert!(
+        xlarge_module_invoice::invoices::get(&handle, &invoice.id)
+            .await?
+            .payments
+            .is_empty()
+    );
 
     let euro = settings::save(
         &owner,
@@ -211,7 +243,9 @@ async fn a_person_confirms_a_transfer_and_records_a_refund_through_the_door() ->
     let db = Db::in_memory().await?;
     let owner = workspace(&db, "door").await?;
     settings::save(&owner, save("transfer", 0, Some("TRY"), Some(TRY_IBAN))).await?;
-    let opened = engine::begin(&owner, "transfer", "invoice", "inv-door", 1500, "TRY").await?;
+    let handle = db.tenant(&TenantId::parse("door")?).await?;
+    let invoice = books::one_invoice(&db, "door", &owner, &handle).await?;
+    let opened = engine::begin(&owner, "transfer", "invoice", &invoice.id, 1500, "TRY").await?;
     assert_eq!(opened.state, "pending");
 
     let mut registry = Registry::new();

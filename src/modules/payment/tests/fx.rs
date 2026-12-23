@@ -1,9 +1,8 @@
 //! A dollar invoice paid through the engine. A transfer a person confirms on
 //! a day with no dollar rate is refused by name and stays pending. A payment
 //! the provider completed whose recording fails stays visibly waiting to be
-//! reconciled, and is recorded once it can be. A part refund that leaves the
-//! payment's exchange difference at nothing reverses the difference posted
-//! before it: no phantom kurus stays on 646.
+//! reconciled, and is recorded once it can be. A part refund leaves the
+//! payment's own exchange difference where it was and carries its own.
 
 use std::collections::BTreeMap;
 
@@ -26,13 +25,13 @@ use crate::books;
 const PASSWORD: &str = "a long enough password";
 const USD_IBAN: &str = "TR290006400000112345678901";
 
-struct World {
-    handle: Handle,
-    owner: Ctx,
-    invoice: String,
+pub(crate) struct World {
+    pub(crate) handle: Handle,
+    pub(crate) owner: Ctx,
+    pub(crate) invoice: String,
 }
 
-fn d(text: &str) -> Decimal {
+pub(crate) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
@@ -54,6 +53,25 @@ fn trial() -> Draft {
 /// A workspace taking dollars by transfer and by Demo, with one invoice of
 /// 1,000.00 dollars at no VAT, issued at `rate`.
 async fn world(db: &Db, rate: &str) -> Result<World> {
+    world_of(db, "1000", rate).await
+}
+
+/// The same workspace, its invoice of `price` dollars.
+pub(crate) async fn world_of(db: &Db, price: &str, rate: &str) -> Result<World> {
+    in_currency(db, price, rate, "USD").await
+}
+
+pub(crate) async fn in_currency(db: &Db, price: &str, rate: &str, currency: &str) -> Result<World> {
+    with_base(db, price, rate, currency, "TRY").await
+}
+
+pub(crate) async fn with_base(
+    db: &Db,
+    price: &str,
+    rate: &str,
+    currency: &str,
+    base: &str,
+) -> Result<World> {
     let key = "acme";
     tenant::create(
         db,
@@ -61,7 +79,7 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
             key: key.into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(base.into()),
             state: None,
         },
     )
@@ -78,9 +96,10 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
         .conn()
         .query(
             "CREATE bank_account SET name = 'Dollar', bank = 'Demo Bank', iban = $iban,
-                 currency = 'USD', ledger_account = '102';",
+                 currency = $currency, ledger_account = '102';",
         )
         .bind(("iban", USD_IBAN))
+        .bind(("currency", currency.to_owned()))
         .await?
         .check()?;
     identity::create_user(
@@ -100,7 +119,7 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
         (
             "transfer",
             Some(USD_IBAN.to_string()),
-            Some("USD".to_string()),
+            Some(currency.to_string()),
         ),
         ("demo", None, None),
     ] {
@@ -125,7 +144,7 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
         key,
         &owner,
         &handle,
-        (Some("USD"), "1000", "KDV0", Some(rate)),
+        (Some(currency), price, "KDV0", Some(rate)),
     )
     .await?;
     xlarge_module_accounting::migrate(&handle).await?;
@@ -139,11 +158,15 @@ async fn world(db: &Db, rate: &str) -> Result<World> {
 }
 
 /// The dollar's rate today, as the currency screen types it.
-async fn usd_rate_today(world: &World, rate: &str) -> Result<()> {
+pub(crate) async fn usd_rate_today(world: &World, rate: &str) -> Result<()> {
+    rate_today(world, "USD", rate).await
+}
+
+pub(crate) async fn rate_today(world: &World, currency: &str, rate: &str) -> Result<()> {
     let today = world.owner.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &world.handle,
-        serde_json::from_value(json!({ "currency": "USD", "day": today, "rate": rate }))
+        serde_json::from_value(json!({ "currency": currency, "day": today, "rate": rate }))
             .expect("a rate"),
         "TRY",
         &today,
@@ -154,13 +177,13 @@ async fn usd_rate_today(world: &World, rate: &str) -> Result<()> {
 }
 
 #[derive(Debug, serde::Deserialize, surrealdb::types::SurrealValue)]
-struct Row {
-    state: String,
-    invoice_payment: Option<String>,
+pub(crate) struct Row {
+    pub(crate) state: String,
+    pub(crate) invoice_payment: Option<String>,
     unrecorded: Option<String>,
 }
 
-async fn row(handle: &Handle, transaction: &str) -> Result<Row> {
+pub(crate) async fn row(handle: &Handle, transaction: &str) -> Result<Row> {
     let mut response = handle
         .conn()
         .query(
@@ -175,14 +198,21 @@ async fn row(handle: &Handle, transaction: &str) -> Result<Row> {
 }
 
 /// Every debit and credit the books hold for one document, by account code.
-async fn net(handle: &Handle, document: &str) -> Result<BTreeMap<String, Decimal>> {
+pub(crate) async fn net(handle: &Handle, document: &str) -> Result<BTreeMap<String, Decimal>> {
+    journal_net(handle, Some(document)).await
+}
+
+pub(crate) async fn journal_net(
+    handle: &Handle,
+    document: Option<&str>,
+) -> Result<BTreeMap<String, Decimal>> {
     let mut response = handle
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM journal_entry
-             WHERE document = $document AND (ledger ?? 'VUK') = 'VUK'",
+             WHERE (($document ?? NONE) = NONE OR document = $document) AND (ledger ?? 'VUK') = 'VUK'",
         )
-        .bind(("document", document.to_string()))
+        .bind(("document", document.map(str::to_owned)))
         .await
         .map_err(AppError::from)?;
     let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -200,7 +230,7 @@ async fn net(handle: &Handle, document: &str) -> Result<BTreeMap<String, Decimal
 
 /// The run, then a second right after it that posts, reverses and waits for
 /// nothing.
-async fn twice(world: &World) -> Result<xlarge_module_accounting::posting::Ran> {
+pub(crate) async fn twice(world: &World) -> Result<xlarge_module_accounting::posting::Ran> {
     let ran = xlarge_module_accounting::posting::run(&world.owner).await?;
     assert!(ran.refused.is_empty(), "{:?}", ran.refused);
     let again = xlarge_module_accounting::posting::run(&world.owner).await?;
@@ -312,13 +342,14 @@ fn a_provider_payment_whose_recording_fails_stays_visibly_unrecorded() -> Result
 
 /// 1,000.00 dollars issued at `issued_at` and paid by transfer at
 /// `paid_at`: the rates differ by half a kurus on the whole, so the payment
-/// posts a one-kurus gain. A part refund of `refund` cents leaves too little
-/// for the difference to reach a kurus: the gain is reversed, 646 and 656
-/// hold nothing for it, and the second run moves nothing.
-async fn a_part_refund_leaves_no_phantom_kurus(
+/// posts a one-kurus gain. A part refund of `refund` cents the same day is a
+/// document of its own: the payment keeps its entries and its kurus of gain,
+/// and the refund has its own difference if its share of cash differs from 120.
+async fn a_part_refund_keeps_the_payment_s_gain(
     issued_at: &str,
     paid_at: &str,
     refund: i64,
+    loss: bool,
 ) -> Result<()> {
     let db = Db::in_memory().await?;
     let world = world(&db, issued_at).await?;
@@ -339,34 +370,52 @@ async fn a_part_refund_leaves_no_phantom_kurus(
         .expect("the payment recorded");
     twice(&world).await?;
     let fx = format!("fx:{payment}");
-    assert_eq!(
-        net(&world.handle, &fx).await?,
-        BTreeMap::from([
-            ("102".to_string(), d("0.01")),
-            ("646".to_string(), d("-0.01"))
-        ])
-    );
+    let gain = BTreeMap::from([
+        ("102".to_string(), d("0.01")),
+        ("646".to_string(), d("-0.01")),
+    ]);
+    assert_eq!(net(&world.handle, &fx).await?, gain);
 
     let refunded = engine::refund(&world.owner, &opened.id, refund).await?;
     assert_eq!(refunded.state, "partly_refunded");
     let ran = twice(&world).await?;
-    assert_eq!((ran.posted, ran.reversed), (1, 2), "{ran:?}");
-    assert_eq!(net(&world.handle, &fx).await?, BTreeMap::new());
+    assert_eq!(
+        (ran.posted, ran.reversed),
+        (if loss { 2 } else { 1 }, 0),
+        "{ran:?}"
+    );
+    assert_eq!(net(&world.handle, &fx).await?, gain, "the gain stays");
+    let own = crate::refunds::refunds_of(&world.handle, &payment).await?;
+    assert_eq!(own.len(), 1);
+    assert_eq!(
+        net(&world.handle, &format!("fx:{}", own[0])).await?,
+        if loss {
+            BTreeMap::from([
+                ("102".to_string(), d("-0.01")),
+                ("656".to_string(), d("0.01")),
+            ])
+        } else {
+            BTreeMap::new()
+        }
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn a_part_refund_of_800_dollars_reverses_the_one_kurus_gain() -> Result<()> {
-    a_part_refund_leaves_no_phantom_kurus("30.000006", "30.000011", 80_000).await
+async fn a_part_refund_of_800_dollars_keeps_the_one_kurus_gain() -> Result<()> {
+    // 80% of the 30,000.02 received rounds to 24,000.02.
+    // 120 gets back 30,000.01 less 6,000.00, a kurus less.
+    a_part_refund_keeps_the_payment_s_gain("30.000006", "30.000011", 80_000, true).await
 }
 
 #[tokio::test]
-async fn a_part_refund_of_400_dollars_at_30_reverses_the_one_kurus_gain() -> Result<()> {
-    a_part_refund_leaves_no_phantom_kurus("30", "30.000005", 40_000).await
+async fn a_part_refund_of_400_dollars_at_30_keeps_the_one_kurus_gain() -> Result<()> {
+    // 400 at 30.000005 is 12,000.002: what 120 gets back.
+    a_part_refund_keeps_the_payment_s_gain("30", "30.000005", 40_000, false).await
 }
 
 /// The dollar's rate on a day, typed today.
-async fn usd_rate_on(world: &World, day: &str, rate: &str) -> Result<()> {
+pub(crate) async fn usd_rate_on(world: &World, day: &str, rate: &str) -> Result<()> {
     let today = world.owner.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &world.handle,

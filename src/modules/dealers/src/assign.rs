@@ -12,10 +12,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 use serde::Serialize;
 use surrealdb::types::SurrealValue;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Handle, TEST_BUDGET};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::i18n::{fold_key, say_from};
 use xlarge_platform::identity::Principal;
@@ -357,23 +359,40 @@ fn public(row: &Stored) -> Assignment {
     }
 }
 
-/// Tests set this so the first offer pauses after it sees no row and before
-/// it creates one. Two callers then meet. Production leaves it off.
+/// Tests set this so two first offers of one lead have both seen no row
+/// before either creates one. Production leaves it off.
 static OVERLAP: AtomicBool = AtomicBool::new(false);
 
-/// Make the next first offer pause once before it creates the row.
-pub fn overlap_for_test(on: bool) {
-    OVERLAP.store(on, Ordering::SeqCst);
+/// The lead whose first offers meet, and how many of them have seen no row.
+static MEETING: Mutex<Option<(String, usize)>> = Mutex::new(None);
+
+fn meeting() -> MutexGuard<'static, Option<(String, usize)>> {
+    MEETING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-async fn overlap() {
+/// Make the next two first offers of `lead` meet before they create the row,
+/// or stop that with none. Offers of any other lead never wait.
+pub fn overlap_for_test(lead: Option<&str>) {
+    *meeting() = lead.map(|lead| (lead.to_string(), 0));
+    OVERLAP.store(lead.is_some(), Ordering::SeqCst);
+}
+
+/// Wait until the other first offer of `lead` has seen no row either. A
+/// caller left alone goes on when the budget is spent.
+async fn overlap(lead: &str) {
     if !OVERLAP.load(Ordering::SeqCst) {
         return;
     }
-    let mut pending = true;
-    std::future::poll_fn(move |cx| {
-        if pending {
-            pending = false;
+    match meeting().as_mut() {
+        Some((at, seen)) if at == lead => *seen += 1,
+        _ => return,
+    }
+    let until = Instant::now() + TEST_BUDGET;
+    std::future::poll_fn(|cx| {
+        let alone = matches!(&*meeting(), Some((at, seen)) if at == lead && *seen < 2);
+        if alone && Instant::now() < until {
             cx.waker().wake_by_ref();
             std::task::Poll::Pending
         } else {
@@ -395,7 +414,7 @@ async fn write_offer(
     let city = some_text(&place.city);
     let province = some_text(&place.province);
     if stored(handle, lead).await?.is_none() {
-        overlap().await;
+        overlap(lead).await;
         // One statement: create only while the row is still absent. A second
         // first offer finds it, or loses the record id, and is stale.
         let created = handle

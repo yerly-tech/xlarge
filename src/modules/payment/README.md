@@ -19,6 +19,8 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - A transfer keeps the IBAN it was prepared with; an IBAN named later reaches only the transfers prepared after it.
 - A transaction's amount, fee and refund are whole kuruş. The fee is its own column.
 - A refund cannot exceed the amount, and the state has to agree with what was given back.
+- A refund first checks invoice access and currency, even if settlement stopped before recording the payment. An interrupted settlement finishes first. If the invoice was cancelled or the full receipt exceeds its current balance, the refund is recorded on the transaction alone. An older partial refund without a link or a known invoice refusal needs reconciliation (`payment.refund_unrecorded`).
+- A refund of an invoice's payment writes a refund of its own in invoice, in the transaction that moves this one: today's date, today's rate, and the payment there is not touched. An invoice that moved meanwhile is worked out again, up to three times. Money taken in another currency than the invoice's cannot be given back here (`payment.refund_currency`): nothing is converted.
 - Pending may become done or failed. Done may become partly refunded or refunded. A partial refund may become refunded. Failed and refunded do not move.
 - One link, and one transaction, per document.
 - A transfer confirmed for an invoice that cannot record the payment by name (no rate for the day of its currency, an amount past what the books hold) is refused with that error and stays pending.

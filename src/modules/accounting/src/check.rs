@@ -36,12 +36,12 @@ pub struct Finding {
 /// Every finding, errors first, then by day.
 pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
     let handle = ctx.handle();
-    let documents = posting::documents(ctx).await?;
     let profiles: HashMap<String, posting::Profile> = posting::profiles(handle)
         .await?
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
+    let documents = posting::documents(ctx, &profiles).await?;
     let mut drafter = posting::Drafter::new(handle).await?;
     let mut out = Vec::new();
     for document in documents {

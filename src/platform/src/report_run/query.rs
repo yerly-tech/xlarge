@@ -28,7 +28,7 @@ impl Plan {
                         Fn::Min => "math::min",
                         Fn::Max => "math::max",
                     },
-                    field.name
+                    field.sql()
                 ),
                 None => "count()".to_string(),
             };

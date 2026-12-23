@@ -227,6 +227,8 @@ pub struct ReportFieldDecl {
     /// A field reached through a link (`invoice.partner`): the report reads
     /// the path, not a column of this table. Used when the question's word is
     /// the linked record, such as payments grouped by the customer who paid.
+    /// One plain name is another column of this table: a payment's `amount`
+    /// reads its `held`, what is left of it after its refunds.
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]

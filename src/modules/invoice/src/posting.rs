@@ -1,5 +1,5 @@
 //! What the ledger posts of this module (spec 027): every invoice that was
-//! issued, every payment and every customer's return, each with its amounts in
+//! issued, every payment, every refund of one and every customer's return, each with its amounts in
 //! the workspace's own currency at the rate its invoice carries, and whether
 //! it still stands or was undone — cancelled or voided — and on which day.
 //! Our return to a supplier in another currency also carries what its goods
@@ -8,6 +8,9 @@
 //! A payment in another currency also carries the difference between that
 //! rate and the rate of the day it was paid, for the ledger to post once
 //! to the realised gain or loss (spec 178, A8).
+//! A refund of a payment is a document of its own on its own day, the
+//! payment's profile with amounts below nought, and carries its own
+//! difference: the payment's documents never change because of it.
 //! An invoice written from a counter sale is left out, and so is a payment
 //! against it: the sale already posted the revenue, the VAT and the money
 //! (spec 088).
@@ -25,8 +28,8 @@ use xlarge_platform::money::Rounding;
 /// One document, as the ledger posts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToPost {
-    /// `invoice:<id>`, `payment:<id>`, `fx:<id>`, `return:<id>`, `note:<id>`
-    /// or `rounding:<id>`.
+    /// `invoice:<id>`, `payment:<id>`, `refund:<id>`, `fx:<id>` (of a payment
+    /// or a refund), `return:<id>`, `note:<id>` or `rounding:<id>`.
     pub document: String,
     /// Which posting profile: `sale.home`, `sale.abroad`, `return.supplier`,
     /// `payment.<method>`, `return.invoice`, `return.slip`, `credit.price`,
@@ -61,6 +64,8 @@ pub struct ToPost {
     /// The document's own account, which a profile line naming `*` posts to
     /// (spec 113: an expense's category); none for an invoice's documents.
     pub account: Option<String>,
+    /// Principal whose debit account this cash movement or difference follows.
+    pub debit_of: Option<String>,
     /// Its other own account, which a profile line naming `**` posts to
     /// (spec 114: an asset's accumulated depreciation).
     pub contra: Option<String>,
@@ -71,15 +76,6 @@ pub struct ToPost {
 
 /// A child row is kept with its invoice. The child has no company of its own.
 const THROUGH_INVOICE: &str = "($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)";
-
-/// The account a payment's money sits in, the same one its profile names.
-fn cash_account(method: &str) -> &'static str {
-    match method {
-        "transfer" | "card" => "102",
-        "cheque" => "101",
-        _ => "100",
-    }
-}
 
 /// What a document stored, in the workspace's whole minor units, when it was
 /// recorded (the receivables spec, section 2). None on a row an older build
@@ -224,19 +220,82 @@ struct Paid {
     id: String,
     partner: String,
     paid_on: String,
-    amount: Decimal,
     method: String,
     reference: Option<String>,
     invoice_number: Option<String>,
     invoice: String,
     voided_at: Option<String>,
-    rate: Option<Decimal>,
     currency: String,
     base_currency: String,
     company: String,
-    /// What it took off 120 and what arrived, stored when it was recorded.
-    base_settled: Option<i64>,
-    base_cash: Option<i64>,
+    base_settled: i64,
+    base_cash: i64,
+}
+
+/// The realised difference of a payment or a refund, as its own document: a
+/// gain on 646 or a loss on 656. For cash movements accounting resolves
+/// the standing debit account or the profile used for the first posting.
+fn exchange_difference(of: &ToPost, id: &str, difference: Decimal) -> ToPost {
+    let mut gross = difference.abs();
+    gross.rescale(difference.scale());
+    ToPost {
+        document: format!("fx:{id}"),
+        profile: if difference > Decimal::ZERO {
+            "fx.gain"
+        } else {
+            "fx.loss"
+        }
+        .into(),
+        net: Decimal::ZERO,
+        gross,
+        debit_of: of.debit_of.clone().or_else(|| Some(of.document.clone())),
+        vat: Decimal::ZERO,
+        other: Decimal::ZERO,
+        withheld: Decimal::ZERO,
+        ..of.clone()
+    }
+}
+
+#[derive(Deserialize, SurrealValue)]
+pub(crate) struct Refunded {
+    id: String,
+    partner: String,
+    payment: String,
+    refunded_on: String,
+    method: String,
+    reference: Option<String>,
+    invoice_number: Option<String>,
+    invoice: String,
+    base_currency: String,
+    company: String,
+    /// What it put back on 120 and what left, stored when it was recorded.
+    base_settled: i64,
+    base_cash: i64,
+}
+
+/// Use the editor connection with the bound company predicate. On a
+/// record session an invisible parent looks like an invoice with no
+/// company, which falls back to the first company.
+pub(crate) async fn refunds(handle: &Handle) -> Result<Vec<Refunded>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, record::id(payment) AS payment, refunded_on,
+                    payment.method AS method, payment.reference AS reference,
+                    invoice.number AS invoice_number, record::id(invoice) AS invoice,
+                    invoice.base_currency AS base_currency,
+                    record::id(invoice.company ?? type::record('company', 'the')) AS company,
+                    base_settled, base_cash
+             FROM invoice_refund WHERE invoice.brought != true AND {THROUGH_INVOICE}
+             ORDER BY refunded_on, id",
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let refunds: Vec<Refunded> = response.take(0).map_err(AppError::from)?;
+    Ok(refunds)
 }
 
 #[derive(Deserialize, SurrealValue)]
@@ -263,23 +322,34 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     };
 
     let (open, companies) = company::bound(handle);
+    #[derive(Deserialize, SurrealValue)]
+    struct Difference {
+        document: String,
+        day: String,
+        amount: i64,
+    }
+    #[derive(Deserialize, SurrealValue)]
+    struct Issued {
+        id: String,
+        differences: Vec<Difference>,
+    }
     // Invoices that were issued: those standing, and those cancelled since.
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT VALUE record::id(id) FROM invoice
+            "SELECT record::id(id) AS id, settlement_fx ?? [] AS differences, number FROM invoice
              WHERE number != NONE AND brought != true {READ_AND} ORDER BY number"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies.clone()))
         .await
         .map_err(AppError::from)?;
-    let issued: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let issued: Vec<Issued> = response.take(0).map_err(AppError::from)?;
     // What the goods of our returns took off the stock, asked of purchase
     // once, at the first return that needs it.
     let mut sent_back: Option<std::collections::HashMap<String, Decimal>> = None;
-    for id in issued {
+    for Issued { id, differences } in issued {
         // A counter sale already posted the revenue, the VAT and the money
         // (spec 088). Issuing the draft must not post them again.
         if crate::invoices::paid_by_counter_sale(handle, &id).await? {
@@ -315,7 +385,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                 .get(&id)
                 .map_or(net, |value| in_base(*value, None, places))
         };
-        out.push(ToPost {
+        let principal = ToPost {
             document: format!("invoice:{id}"),
             profile: if row.kind == "return" {
                 "return.supplier".into()
@@ -338,9 +408,22 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross: net + vat,
             withheld,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(company.clone()),
-        });
+        };
+        for difference in differences {
+            let mut fx = exchange_difference(
+                &principal,
+                &difference.document,
+                amount(difference.amount, places),
+            );
+            fx.day = difference.day;
+            fx.live = true;
+            fx.undone_on = None;
+            out.push(fx);
+        }
+        out.push(principal);
         // The cash-rounding plug, posted apart so 600 and 391 stay the
         // lines' own amounts (spec 178). A counter sale was skipped above:
         // the till already posted the money.
@@ -368,6 +451,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                     gross: amount,
                     withheld: Decimal::ZERO,
                     account: row.rounding_account.clone(),
+                    debit_of: None,
                     contra: None,
                     company: Some(company.clone()),
                 });
@@ -381,10 +465,10 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, paid_on,
-                    amount, method, reference, invoice.number AS invoice_number,
+                    method, reference, invoice.number AS invoice_number,
                     record::id(invoice) AS invoice,
                     IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at,
-                    invoice.rate AS rate, invoice.currency AS currency,
+                    invoice.currency AS currency,
                     invoice.base_currency AS base_currency,
                     record::id(invoice.company ?? type::record('company', 'the')) AS company,
                     base_settled, base_cash
@@ -401,16 +485,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             continue;
         }
         let places = places_of(&payment.base_currency).await?;
-        // What it took off 120 and what arrived, frozen when it was recorded.
-        // A payment an older build recorded clears 120 at the invoice's rate.
-        let frozen = match (payment.base_settled, payment.base_cash) {
-            (Some(settled), Some(cash)) => Some((amount(settled, places), amount(cash, places))),
-            _ => None,
-        };
-        let invoice_base = match frozen {
-            Some((settled, _)) => settled,
-            None => in_base(payment.amount, payment.rate, places),
-        };
+        let invoice_base = amount(payment.base_settled, places);
         let reference = payment
             .reference
             .clone()
@@ -420,80 +495,79 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             .voided_at
             .as_deref()
             .and_then(|at| day_of(at, timezone));
-        out.push(ToPost {
+        let document = ToPost {
             document: format!("payment:{}", payment.id),
             profile: format!("payment.{}", payment.method),
             day: payment.paid_on.clone(),
             partner: payment.partner.clone(),
-            reference: reference.clone(),
+            reference,
             live: payment.voided_at.is_none(),
-            undone_on: undone.clone(),
+            undone_on: undone,
             net: invoice_base,
             vat: Decimal::ZERO,
             other: Decimal::ZERO,
             gross: invoice_base,
             withheld: Decimal::ZERO,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(payment.company.clone()),
-        });
-        // The money arrived at the rate of the payment day. The payment
-        // above clears the receivable at the invoice's rate. What is left
-        // is the realised difference, posted once as its own document.
-        let cash = match frozen {
-            Some((_, cash)) => cash,
-            None => {
-                let paid_rate = if payment
-                    .currency
-                    .eq_ignore_ascii_case(&payment.base_currency)
-                {
-                    payment.rate
-                } else {
-                    match xlarge_module_currency::published::rate_on(
-                        handle,
-                        &payment.currency,
-                        &payment.paid_on,
-                    )
-                    .await?
-                    {
-                        Some(found) => Some(found.rate),
-                        None => payment.rate,
-                    }
-                };
-                in_base(payment.amount, paid_rate, places)
-            }
         };
-        let difference = cash - invoice_base;
-        // In another currency the difference is reported even at nought: a
-        // part refund can leave it there, and the run then reverses the one
-        // it posted before instead of leaving a kurus of gain standing alone.
-        if difference.is_zero()
-            && payment
+        // The money arrived at the rate of the payment day. The payment
+        // clears the receivable at the invoice's rate. What is left is the
+        // realised difference, posted once as its own document. In another
+        // currency it is reported even at nought: a part refund an older build
+        // recorded can leave it there, and the run then reverses the one it
+        // posted before instead of leaving a kurus of gain standing alone.
+        let difference = amount(payment.base_cash, places) - invoice_base;
+        let fx = (!difference.is_zero()
+            || !payment
                 .currency
-                .eq_ignore_ascii_case(&payment.base_currency)
-        {
+                .eq_ignore_ascii_case(&payment.base_currency))
+        .then(|| exchange_difference(&document, &payment.id, difference));
+        out.push(document);
+        out.extend(fx);
+    }
+
+    // What was given back of them, each on its own day by its payment's
+    // profile, below nought: 120 gets back its share, and what left past
+    // that, or short of it, is the refund's own exchange difference. Both are
+    // read as they were recorded, so nothing typed later moves them.
+    for refund in refunds(handle).await? {
+        if crate::invoices::paid_by_counter_sale(handle, &refund.invoice).await? {
             continue;
         }
-        let gain = difference > Decimal::ZERO;
-        let mut gross = difference.abs();
-        gross.rescale(places);
-        out.push(ToPost {
-            document: format!("fx:{}", payment.id),
-            profile: if gain { "fx.gain" } else { "fx.loss" }.into(),
-            day: payment.paid_on.clone(),
-            partner: payment.partner.clone(),
-            reference,
-            live: payment.voided_at.is_none(),
-            undone_on: undone,
-            net: Decimal::ZERO,
+        let places = places_of(&refund.base_currency).await?;
+        let (back, left) = (
+            amount(refund.base_settled, places),
+            amount(refund.base_cash, places),
+        );
+        let document = ToPost {
+            document: format!("refund:{}", refund.id),
+            profile: format!("payment.{}", refund.method),
+            day: refund.refunded_on,
+            partner: refund.partner,
+            reference: refund
+                .reference
+                .or(refund.invoice_number)
+                .unwrap_or_default(),
+            live: true,
+            undone_on: None,
+            net: -back,
             vat: Decimal::ZERO,
             other: Decimal::ZERO,
-            gross,
+            gross: -back,
             withheld: Decimal::ZERO,
-            account: Some(cash_account(&payment.method).into()),
+            account: None,
+            debit_of: Some(format!("payment:{}", refund.payment)),
             contra: None,
-            company: Some(payment.company.clone()),
-        });
+            company: Some(refund.company),
+        };
+        let difference = back - left;
+        let fx =
+            (!difference.is_zero()).then(|| exchange_difference(&document, &refund.id, difference));
+        out.push(document);
+        out.extend(fx);
     }
 
     // A customer's returns, at their invoice's rate.
@@ -553,6 +627,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross,
             withheld,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(of.company.clone()),
         });
@@ -602,6 +677,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross,
             withheld: Decimal::ZERO,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(company),
         });

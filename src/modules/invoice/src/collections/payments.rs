@@ -1,4 +1,6 @@
 use rust_decimal::Decimal;
+use serde::Deserialize;
+use surrealdb::types::SurrealValue;
 use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -49,7 +51,9 @@ pub async fn record_payment(ctx: &Ctx, input: NewPayment) -> Result<Payment> {
             .await
         {
             Ok(_) => return payment(handle, &write.id).await,
-            Err(err) if err.code == "invoice.stale" && tries < 3 => continue,
+            Err(err) if matches!(err.code.as_str(), "invoice.stale" | "db.busy") && tries < 3 => {
+                continue;
+            }
             Err(err) => return Err(err),
         }
     }
@@ -136,16 +140,11 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
     {
         None
     } else {
-        let found =
-            xlarge_module_currency::published::rate_on(handle, &invoice.row.currency, &paid_on)
-                .await?
-                .ok_or_else(|| {
-                    AppError::new("invoice.no_rate_for_the_day")
-                        .with("currency", &invoice.row.currency)
-                        .with("day", &paid_on)
-                        .on_field("paidOn")
-                })?;
-        Some(found.rate)
+        Some(
+            rate_of(handle, &invoice.row.currency, &paid_on)
+                .await
+                .map_err(|err| err.on_field("paidOn"))?,
+        )
     };
     let difference = match (cash_rate, invoice.row.rate) {
         (Some(paid_at), Some(issued_at)) => crate::allocation::converted(
@@ -176,7 +175,7 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
 }
 
 /// A payment that was a mistake stops counting; the row stays, with who voided
-/// it, when and why.
+/// it, when and why. One with a refund is refused: its money came in.
 pub async fn void_payment(ctx: &Ctx, input: Voiding) -> Result<Payment> {
     let handle = ctx.handle();
     let values = void_write(ctx, input).await?;
@@ -203,8 +202,10 @@ pub(crate) const PAYMENT_VOIDED: &str =
          WHERE ($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)
          RETURN VALUE id);
      IF array::len($voided) = 0 { THROW '{\"code\":\"invoice.no_such_payment\",\"field\":\"id\"}' };
-     UPDATE type::record('invoice', $voided_payment.invoice) SET version = version + 1
-         WHERE ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies);";
+     LET $moved = (UPDATE type::record('invoice', $voided_payment.invoice) SET version = version + 1,
+         settlement_fx = array::concat(settlement_fx ?? [], $voided_payment.differences)
+         WHERE version = $voided_payment.seen AND ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies) RETURN VALUE id);
+     IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };";
 
 /// A voiding checked and written down, not yet run: the values
 /// `PAYMENT_VOIDED` reads (spec 071).
@@ -217,9 +218,23 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     if !found.live {
         return Err(AppError::new("invoice.already_voided").on_field("voidReason"));
     }
+    // Voiding takes back the whole payment; part of it is given back already.
+    if !found.voidable {
+        return Err(AppError::new("invoice.payment_has_refunds").on_field("id"));
+    }
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
+    let invoice = crate::invoices::get(handle, &found.invoice).await?;
+    let standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let differences = standing.closing_fx(
+        0,
+        0,
+        format!("void_payment:{}", found.id),
+        &ctx.today().to_string(),
+    )?;
     Ok(serde_json::json!({
+        "seen": standing.version,
+        "differences": differences,
         "id": found.id,
         "invoice": found.invoice,
         "by": ctx.principal().user,
@@ -227,39 +242,135 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     }))
 }
 
-/// A payment reduced by a part of what was given back: the money the invoice
-/// still holds. The row stays; only its amount and version move. A full
-/// refund voids it instead, as a mistake does (spec 185). The lira stored
-/// when it was recorded no longer say what it holds, so they go, and the
-/// payment is posted as a payment recorded before they were stored.
-pub(crate) const PAYMENT_REFUNDED: &str =
-    "LET $refunded = (UPDATE type::record('invoice_payment', $refunded_payment.id) SET
-         amount = amount - type::decimal($refunded_payment.amount), version = version + 1,
-         base_settled = NONE, base_cash = NONE, cash_rate = NONE
-         WHERE ($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)
-           AND voided_at = NONE AND amount >= type::decimal($refunded_payment.amount)
+/// A refund and its payment's invoice's version, moved from the one the
+/// refund's share of the receivable was worked out at (`seen`): a document
+/// recorded in between refuses it as stale, so two never move the same kurus.
+/// The payment's row is not written. The database refuses a refund past what
+/// the payment holds, or of a voided one (`invoice_refund_within_what_is_held`).
+pub(crate) const REFUND_RECORDED: &str =
+    "LET $moved = (UPDATE type::record('invoice', $invoice_refund.invoice) SET version = version + 1
+         WHERE version = $invoice_refund.seen
+           AND ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies)
          RETURN VALUE id);
-     IF array::len($refunded) = 0 { THROW '{\"code\":\"invoice.no_such_payment\",\"field\":\"id\"}' };
-     UPDATE type::record('invoice', $refunded_payment.invoice) SET version = version + 1
-         WHERE ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies);";
+     IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };
+     CREATE type::record('invoice_refund', $invoice_refund.id) SET
+         invoice = type::record('invoice', $invoice_refund.invoice),
+         payment = type::record('invoice_payment', $invoice_refund.payment),
+         amount = type::decimal($invoice_refund.amount),
+         refunded_on = $invoice_refund.refunded_on,
+         base_settled = $invoice_refund.base_settled,
+         base_cash = $invoice_refund.base_cash,
+         cash_rate = IF ($invoice_refund.cash_rate ?? NONE) = NONE THEN NONE
+             ELSE type::decimal($invoice_refund.cash_rate) END,
+         created_by = type::record('app_user', $invoice_refund.by);";
 
-/// A part refund checked and written down, not yet run: the values
-/// `PAYMENT_REFUNDED` reads. The amount is what the invoice still keeps.
+/// A payment as a refund of it is worked out: what it took and brought, and
+/// what its refunds took of that.
+#[derive(Deserialize, SurrealValue)]
+struct Refundable {
+    amount: Decimal,
+    held: Decimal,
+    live: bool,
+    base_cash: i64,
+    cash_rate: Option<Decimal>,
+    given: Vec<PreviousRefund>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct PreviousRefund {
+    amount: Decimal,
+    cash_rate: Option<Decimal>,
+}
+
+async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
+    let (open, companies) = company::bound(handle);
+    use super::THROUGH_INVOICE;
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT amount, held, voided_at = NONE AS live, base_cash, cash_rate,
+                    (SELECT amount, cash_rate FROM invoice_refund
+                         WHERE payment = type::record('invoice_payment', $id) AND {THROUGH_INVOICE}) AS given
+             FROM type::record('invoice_payment', $id) WHERE {THROUGH_INVOICE}",
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Option<Refundable> = response.take(0).map_err(AppError::from)?;
+    found.ok_or_else(|| AppError::not_found("invoice.no_such_payment").on_field("id"))
+}
+
+/// A refund checked and written down, not yet run: the values
+/// `REFUND_RECORDED` reads as `$invoice_refund`. It is dated today. What it
+/// puts back on the receivable is the allocation rule moved back by its
+/// amount. Refunds at the payment rate share its cash cumulatively.
+/// A different rate converts only this refund, even at the invoice rate.
 pub(crate) async fn refund_write(
     ctx: &Ctx,
     id: &str,
     amount: Decimal,
 ) -> Result<serde_json::Value> {
-    let found = payment(ctx.handle(), id).await?;
-    if !found.live {
+    let handle = ctx.handle();
+    let of = payment(handle, id).await?;
+    // The invoice is read first, its version with it: what moves it after
+    // this refuses the write as stale.
+    let invoice = crate::invoices::get(handle, &of.invoice).await?;
+    let paid = refundable(handle, &of.id).await?;
+    if !paid.live {
         return Err(AppError::new("invoice.already_voided").on_field("voidReason"));
     }
-    if amount <= Decimal::ZERO || amount > found.amount {
+    if amount <= Decimal::ZERO || amount > paid.held {
         return Err(AppError::new("invoice.refund_more_than_payment").on_field("amount"));
     }
+    let row = &invoice.row;
+    let places = u32::try_from(row.places).unwrap_or(2);
+    let standing = crate::allocation::standing(handle, &invoice, None).await?;
+    let back = crate::allocation::minor(amount, places)?;
+    let settled = standing.gives_back(back)?;
+    let refunded_on = ctx.today().to_string();
+    let cash_rate = if row.currency.eq_ignore_ascii_case(&row.base_currency) {
+        None
+    } else {
+        Some(rate_of(handle, &row.currency, &refunded_on).await?)
+    };
+    let receipt = crate::allocation::Receipt {
+        amount: crate::allocation::minor(paid.amount, places)?,
+        cash: paid.base_cash,
+        rate: paid.cash_rate,
+        returned_at_rate: paid
+            .given
+            .iter()
+            .filter(|refund| refund.cash_rate == paid.cash_rate)
+            .try_fold(0, |sum, refund| {
+                crate::allocation::plus(sum, crate::allocation::minor(refund.amount, places)?)
+            })?,
+    };
+    let cash = receipt.refund_cash(back, places, cash_rate, standing.base_places)?;
     Ok(serde_json::json!({
-        "id": found.id,
-        "invoice": found.invoice,
+        "id": ids::new_id(),
+        "invoice": row.id,
+        "payment": of.id,
         "amount": amount.normalize().to_string(),
+        "refunded_on": refunded_on,
+        "base_settled": settled,
+        "base_cash": cash,
+        "cash_rate": cash_rate.map(|rate| rate.normalize().to_string()),
+        "seen": standing.version,
+        "by": ctx.principal().user,
     }))
+}
+
+/// The rate of a day, the latest typed on or before it. None at all is
+/// refused by name: the invoice's rate in its place would hide the difference.
+async fn rate_of(handle: &Handle, currency: &str, day: &str) -> Result<Decimal> {
+    xlarge_module_currency::published::rate_on(handle, currency, day)
+        .await?
+        .map(|found| found.rate)
+        .ok_or_else(|| {
+            AppError::new("invoice.no_rate_for_the_day")
+                .with("currency", currency)
+                .with("day", day)
+        })
 }

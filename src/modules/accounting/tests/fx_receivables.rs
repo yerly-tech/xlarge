@@ -222,6 +222,7 @@ async fn as_an_older_build_wrote_them(world: &World) -> Result<()> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
+    xlarge_module_invoice::migrate(&world.handle).await?;
     Ok(())
 }
 
@@ -996,31 +997,26 @@ async fn a_credit_note_with_a_negative_share_keeps_its_vat() -> Result<()> {
     Ok(())
 }
 
-// A payment an older build recorded works out its exchange difference at
-// the run, from the rate of its day. Retyped, the rate turns a one-kurus
-// gain into a one-kurus loss: the same amount on the other side, so the run
-// compares sides, not only the amount, and posts it again.
+// A later rate correction cannot turn the posted gain into a loss.
 #[tokio::test]
-async fn a_legacy_gain_that_turns_into_a_loss_of_the_same_amount_is_posted_again() -> Result<()> {
+async fn a_legacy_gain_survives_a_rate_correction() -> Result<()> {
     let world = ready().await?;
-    usd_rate(&world, "2026-09-30", "41.501").await?;
-    let invoice = usd_invoice(&world, ("1", "10", "KDV0"), "41.5").await?;
-    let paid = pay(&world, &invoice.row.id, "10").await?;
-    as_an_older_build_wrote_them(&world).await?;
-    twice(&world).await?;
+    let (invoice, paid) = a_legacy_gain(&world).await?;
+    let before = written(&world).await?;
+    usd_rate(&world, "2026-09-30", "41.499").await?;
+    let ran = twice(&world).await?;
+    assert_eq!(
+        (ran.posted, ran.reversed, ran.waiting),
+        (0, 0, 0),
+        "{ran:?}"
+    );
+    assert_eq!(written(&world).await?, before);
     assert_eq!(
         posted(&world.handle, &format!("fx:{paid}")).await?,
         gained("0.01")
     );
-    usd_rate(&world, "2026-09-30", "41.499").await?;
-    let ran = twice(&world).await?;
-    assert_eq!((ran.posted, ran.reversed), (1, 1), "{ran:?}");
-    assert_eq!(
-        posted(&world.handle, &format!("fx:{paid}")).await?,
-        lost("0.01")
-    );
     let books = closed_at_zero(&world, &invoice.row.id).await?;
-    assert_eq!((books.gain, books.loss), (d("0"), d("0.01")));
+    assert_eq!((books.gain, books.loss), (d("0.01"), d("0")));
     Ok(())
 }
 
@@ -1276,6 +1272,29 @@ async fn a_legacy_gain(world: &World) -> Result<(Invoice, String)> {
     Ok((invoice, paid))
 }
 
+// A rate edit alone no longer changes a posted receipt. Simulate an older
+// build returning USD 4 without adjusting the journal. The remaining USD 6
+// at 41.499 changes both the principal and the sign of the one-kurus FX.
+async fn lower_receipt(world: &World, paid: &str) -> Result<()> {
+    world.handle.conn().query(
+        "OPTION IMPORT; UPDATE type::record('invoice_payment', $id) SET amount = 6dec, version += 1,
+         base_settled = NONE, base_cash = NONE, cash_rate = NONE;"
+    ).bind(("id", paid.to_string())).await?.check()?;
+    usd_rate(world, "2026-09-30", "41.499").await?;
+    xlarge_module_invoice::migrate(&world.handle).await?;
+    Ok(())
+}
+
+async fn four_open(world: &World, invoice: &str) -> Result<Books> {
+    let found = invoices::get(&world.handle, invoice).await?;
+    assert_eq!(found.open, d("4"));
+    assert_eq!(found.credit, d("0"));
+    let books = books(world).await?;
+    assert_eq!(books.receivable, d("166"));
+    assert_eq!(books.bank, d("248.99"));
+    Ok(books)
+}
+
 // T8: the run's own month is closed: a document that has to change writes
 // nothing and waits, as many runs as it takes; reopened, the reversal and
 // the replacement are written together.
@@ -1290,13 +1309,13 @@ async fn a_change_waits_whole_while_the_run_month_is_closed() -> Result<()> {
         },
     )
     .await?;
-    usd_rate(&world, "2026-09-30", "41.499").await?;
+    lower_receipt(&world, &paid).await?;
     let before = written(&world).await?;
     for _ in 0..2 {
         let ran = posting::run(&world.ctx).await?;
         assert_eq!(
             (ran.posted, ran.reversed, ran.waiting),
-            (0, 0, 1),
+            (0, 0, 2),
             "{ran:?}"
         );
         assert_eq!(written(&world).await?, before, "nothing is written");
@@ -1309,23 +1328,23 @@ async fn a_change_waits_whole_while_the_run_month_is_closed() -> Result<()> {
         &world.ctx,
         Reopening {
             id: "2026-09".into(),
-            reopen_reason: "A rate typed wrong".into(),
+            reopen_reason: "Correct a lowered receipt".into(),
         },
     )
     .await?;
     let ran = twice(&world).await?;
-    assert_eq!((ran.posted, ran.reversed), (1, 1), "{ran:?}");
+    assert_eq!((ran.posted, ran.reversed), (2, 2), "{ran:?}");
     assert_eq!(
         posted(&world.handle, &format!("fx:{paid}")).await?,
         lost("0.01")
     );
     let mut grown = before.clone();
-    for ledger in ["TFRS_IFRS", "VUK", "TFRS_IFRS", "VUK"] {
+    for ledger in ["TFRS_IFRS", "VUK"].into_iter().cycle().take(8) {
         grown.push(("2026-09-30".to_string(), ledger.to_string()));
     }
     grown.sort();
     assert_eq!(written(&world).await?, grown);
-    closed_at_zero(&world, &invoice.row.id).await?;
+    four_open(&world, &invoice.row.id).await?;
     Ok(())
 }
 
@@ -1348,12 +1367,12 @@ async fn a_gain_that_turns_into_a_loss_after_its_month_closed_is_reposted_on_the
         .ctx
         .db()
         .set_clock(Clock::fixed("2026-10-05T09:00:00Z").expect("October"));
-    usd_rate(&world, "2026-09-30", "41.499").await?;
+    lower_receipt(&world, &paid).await?;
     let before = written(&world).await?;
     let ran = twice(&world).await?;
     assert_eq!(
         (ran.posted, ran.reversed, ran.waiting),
-        (1, 1, 0),
+        (2, 2, 0),
         "{ran:?}"
     );
     assert_eq!(
@@ -1361,23 +1380,23 @@ async fn a_gain_that_turns_into_a_loss_after_its_month_closed_is_reposted_on_the
         lost("0.01")
     );
     let mut grown = before.clone();
-    for ledger in ["TFRS_IFRS", "VUK", "TFRS_IFRS", "VUK"] {
+    for ledger in ["TFRS_IFRS", "VUK"].into_iter().cycle().take(8) {
         grown.push(("2026-10-05".to_string(), ledger.to_string()));
     }
     grown.sort();
     assert_eq!(written(&world).await?, grown);
-    let books = closed_at_zero(&world, &invoice.row.id).await?;
+    let books = four_open(&world, &invoice.row.id).await?;
     assert_eq!((books.gain, books.loss), (d("0"), d("0.01")));
     Ok(())
 }
 
-// Runs started together over one changed document: every one ends well, and
-// the books hold one reversal and one replacement in each ledger.
+// Runs started together over one lowered payment: every one ends well, and
+// the books hold one replacement per document in each ledger.
 #[tokio::test]
 async fn runs_at_once_change_a_document_once() -> Result<()> {
     let world = ready().await?;
     let (invoice, paid) = a_legacy_gain(&world).await?;
-    usd_rate(&world, "2026-09-30", "41.499").await?;
+    lower_receipt(&world, &paid).await?;
     let before = written(&world).await?.len();
     let run = || posting::run(&world.ctx);
     let (a, b, c, d_) = tokio::join!(run(), run(), run(), run());
@@ -1387,12 +1406,12 @@ async fn runs_at_once_change_a_document_once() -> Result<()> {
         posted_now += ran.posted;
         reversed_now += ran.reversed;
     }
-    assert_eq!((posted_now, reversed_now), (1, 1));
-    assert_eq!(written(&world).await?.len(), before + 4);
+    assert_eq!((posted_now, reversed_now), (2, 2));
+    assert_eq!(written(&world).await?.len(), before + 8);
     assert_eq!(
         posted(&world.handle, &format!("fx:{paid}")).await?,
         lost("0.01")
     );
-    closed_at_zero(&world, &invoice.row.id).await?;
+    four_open(&world, &invoice.row.id).await?;
     Ok(())
 }

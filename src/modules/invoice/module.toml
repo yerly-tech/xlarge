@@ -2,7 +2,7 @@ key = "invoice"
 name = "Invoice"
 group = "commercial"
 edition = "community"
-schema_version = 35
+schema_version = 37
 # A customer is a partner, lines are products at a selling VAT rate in a
 # currency the workspace offers, and a draft is written from a sales order.
 depends_on = ["partners", "products", "tax", "currency", "sales"]
@@ -265,8 +265,11 @@ filter = true
 sort = true
 show = true
 
+# What the payment still holds, so a sum of payments is the money kept and not
+# the money that came in and went back.
 [[reportable.fields]]
 name = "amount"
+path = "held"
 kind = "money"
 filter = true
 sort = true
@@ -332,8 +335,10 @@ quantities = [
   # and its version; the identity's version.
   "invoice.rate", "invoice.payment_days", "invoice.version", "invoice_identity.version",
   "invoice_partner.version", "invoice.places",
-  # A payment's amount and version; a return's version and what came back.
-  "invoice_payment.amount", "invoice_payment.version", "invoice_return.version",
+  # A payment's amount and version, what was given back of it and what it still
+  # holds, both worked out; a refund's amount; a return's version and what came back.
+  "invoice_payment.amount", "invoice_payment.version",
+  "invoice_payment.refunded", "invoice_payment.held", "invoice_refund.amount", "invoice_return.version",
   "invoice_return_line.qty", "invoice.total",
   # What a line charged: its place, how much, at what price, discount and VAT.
   # The fraction copied onto the line, and the fraction the empty table holds (spec 163).
@@ -348,11 +353,12 @@ quantities = [
   "invoice_note_line.net",
   # The cash-rounding plug stored on an issued invoice (spec 178).
   "invoice.rounding",
-  # What an invoice, a payment, a return and a price note come to in the
+  # What an invoice, a payment, a refund, a return and a price note come to in the
   # workspace's own currency, in whole minor units, stored when each was
-  # recorded; the rate a payment's money arrived at.
-  "invoice.base_net", "invoice.base_vat", "invoice.base_owed",
+  # recorded; the rate a payment's money arrived at and a refund's left at.
+  "invoice.base_net", "invoice.base_vat", "invoice.base_owed", "invoice.settlement_fx.*.amount",
   "invoice_payment.base_settled", "invoice_payment.base_cash", "invoice_payment.cash_rate",
+  "invoice_refund.base_settled", "invoice_refund.base_cash", "invoice_refund.cash_rate",
   "invoice_return.base_settled", "invoice_return.base_vat", "invoice_return.base_withheld",
   "invoice_note.base_settled", "invoice_note.base_gross", "invoice_note.base_vat",
   # A payment term's early discount, and the installments copied onto an

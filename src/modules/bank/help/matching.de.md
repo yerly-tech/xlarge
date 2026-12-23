@@ -17,7 +17,7 @@ Welche Rechnung ein Zahlungseingang begleicht, halten Sie fest, indem Sie Zeilen
 
 ## Gut zu wissen
 - Nur ein Eingang bezahlt eine Rechnung, und eine Rechnung in anderer Währung wird nie vorgeschlagen.
-- Eine bestätigte Zuordnung erfasst eine Zahlung per **Überweisung** auf der Rechnung, mit der Zeilen-ID der Bank. **Zuordnung aufheben** storniert diese Zahlung und öffnet die Zeile wieder.
+- Eine bestätigte Zuordnung erfasst eine Zahlung per **Überweisung** auf der Rechnung, mit der Zeilen-ID der Bank. **Zuordnung aufheben** storniert diese Zahlung und öffnet die Zeile wieder. Wurde von dieser Zahlung schon etwas erstattet, lässt sich die Zuordnung nicht mehr aufheben.
 - Eine Zeile, deren Bank-ID für das Konto schon erfasst ist, wird nicht doppelt angelegt.
 - Eine IBAN mit falscher Länge oder falschen Prüfziffern wird nicht gespeichert.
 - Mit **Sammelzuordnung** bestätigen Inhaber oder Manager alle Vorschläge ab der angegebenen **Mindestpunktzahl**.

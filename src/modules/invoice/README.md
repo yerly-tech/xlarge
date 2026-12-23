@@ -106,9 +106,35 @@ name it (spec 020).
 - **Payments** (`invoice_payment`, spec 026): money received against an
   issued invoice, in its currency, never more than is still open, never in
   the future. Never deleted: a manager voids a mistake with a reason, and the
-  row stays; a refund from the payment module lowers what the row still holds,
-  and a full one voids it. An invoice something was paid or returned against
-  is not cancelled until that is voided.
+  row stays. An invoice something was paid or returned against is not
+  cancelled until that is voided; a payment given back whole does not stand
+  in the way.
+- **Refunds of a payment** (`invoice_refund`, schema 36): money given back,
+  recorded by the payment module, is a row of its own: the payment, the
+  amount, the day it was recorded, that day's rate, and in the workspace's own
+  currency what it puts back on the receivable (`base_settled`, the
+  allocation rule below moved back) and what left the account (`base_cash`).
+  The payment's row is never touched, and a full refund is a refund row for
+  the whole amount, not a void: the payment shows as refunded. What a payment
+  still holds (`held`) is zero on a void and otherwise its amount less its refunds,
+  and everything that asks what was collected reads it: what is owed, the
+  receivables and their aging, the allocation, the payments report. A refund
+  row is never changed or deleted (`invoice.refund_kept`), and a payment with
+  one cannot be voided (`invoice.payment_has_refunds`), by a bank line undone
+  either. The cash is the amount at the refund day's rate, half up, and a
+  currency with no rate for the day is refused by name. Refunds at the payment rate
+  take the change in the rounded share of the payment's cash for the total
+  returned at that rate. Refunds at other rates convert independently.
+  The posting run posts `refund:<id>` under the
+  payment's own profile (`payment.<method>`) with its amounts below nought,
+  and `fx:<refund id>` for its own exchange difference, both on the refund's
+  day. A payment an older build's refund lowered keeps the amount it was left
+  with and gets no refund rows: later refunds are of that amount.
+- **Closing the receivable** (schema 37). When a debit, cancellation or
+  void leaves neither debt nor credit, its exchange difference clears any
+  remaining minor units on 120. The invoice keeps these dated differences
+  in `settlement_fx`. Later allocations include them and posting uses the
+  original day and document key. Earlier invoices need no backfill.
 - **In the workspace's own currency** (schema 35): an issued invoice stores
   what it comes to in whole minor units (`base_net`, `base_vat`,
   `base_owed`): its gross at its rate, its VAT converted on its own, the net
@@ -127,16 +153,23 @@ name it (spec 020).
   transaction that moves the invoice's version from the one it was read at:
   a document recorded in between refuses it as stale, and `record_payment`
   works it out again. The posting run only reads these, so a later document
-  or a rate typed later moves nothing posted. Rows an older build recorded
-  have none and are posted as before; a part refund clears a payment's, and
-  it is posted as before too. The version is moved, and the stale refusal
+  or a rate typed later moves nothing posted.
+  On upgrade or restore, payments missing amounts keep the independent
+  conversions of their remaining amount at the invoice and payment-day
+  rates, using the invoice rate if the payment day has none.
+  In `upgraded_payment_split_cash`, USD 3.33 at 41.50 then 41.80 settles TRY
+  138.20 and returns TRY 139.19 after upgrade or one kurus more for a new
+  payment because new payments round the exchange difference separately.
+  Imported invoices use the workspace currency, so cash equals settlement.
+  The version is moved, and the stale refusal
   thrown, ahead of the row it guards, and an invoice's version is read before
   a return's lines, so two lines added to one return at once cannot share a
   reading. A share can come out below nought (payments an older build
   recorded took a kuruş each that the invoice put there as less); it is
   stored signed, and the ledger posts it as a correction on the other sides.
   A payment in another currency always reports its exchange difference, at
-  nought too, so a part refund that leaves none reverses the one posted. Sums
+  nought too, so one an older build's part refund left with none reverses the
+  one posted. Sums
   of minor units are checked: one past what an integer holds, a debit note
   included, is refused with `invoice.amount_too_large` before it is written.
 - **Price credit notes** (`invoice_note`, `invoice_note_line`, spec 178): a

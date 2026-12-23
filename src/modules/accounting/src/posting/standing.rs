@@ -20,14 +20,17 @@ impl Posted {
     /// debit of its own beside the gross. An entry written before the profile
     /// had a line for it stands as it was written, so it is right without.
     /// A document at or below nought posts a correction: it is right when the
-    /// entry's debits are what the `drafted` correction debits. With the lines
+    /// entry's debits are what the `drafted` correction debits, or, when its
+    /// lines cannot be drafted now (an account of its was archived since), when
+    /// they are its amount: a refund already posted stays posted. With the lines
     /// drafted, every account the entry and the document both name has to
     /// sit on the same side: the same amount the other way round is wrong.
     pub(crate) fn says(&self, document: &ToPost, drafted: Option<&[DraftLine]>) -> bool {
         let amount = if document.gross <= Decimal::ZERO {
-            drafted.is_some_and(|lines| {
-                self.gross == lines.iter().map(|line| line.debit).sum::<Decimal>()
-            })
+            match drafted {
+                Some(lines) => self.gross == lines.iter().map(|line| line.debit).sum::<Decimal>(),
+                None => !document.gross.is_zero() && self.gross == -document.gross,
+            }
         } else {
             self.gross == document.gross || self.gross == document.gross + loss(document)
         };

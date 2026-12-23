@@ -574,6 +574,12 @@ format = "money"
 currency_field = "currency"
 
 [[components.columns]]
+field = "refunded"
+label = "invoice.field.refunded"
+format = "money"
+currency_field = "currency"
+
+[[components.columns]]
 field = "method"
 label = "invoice.field.method"
 enum_prefix = "invoice.method."
@@ -584,9 +590,9 @@ label = "invoice.field.reference"
 grow = true
 
 [[components.columns]]
-field = "voided_at"
-label = "invoice.field.voided_at"
-format = "datetime"
+field = "state"
+label = "invoice.field.payment_row_state"
+enum_prefix = "invoice.payment_row_state."
 
 # A debit note dated by the person, numbered on its own series. The lines are
 # the sale's (spec 196).
