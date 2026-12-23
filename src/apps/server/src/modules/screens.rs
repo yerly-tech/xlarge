@@ -392,9 +392,10 @@ pub(super) fn guide_files() -> Result<Vec<xlarge_platform::agents::guide::Guide>
 pub(super) fn declare(
     registry: &mut xlarge_platform::registry::Registry,
     surfaces: Vec<(&str, &str)>,
+    scripts: bool,
 ) -> Result<()> {
     xlarge_door::screens::declare(registry, surfaces, |id| {
-        !xlarge_scripts::offered() && id.starts_with("scripts.")
+        !scripts && id.starts_with("scripts.")
     })
 }
 

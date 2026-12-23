@@ -774,7 +774,7 @@ fn a_server_screen_without_its_query_stops_startup() {
     let id = "accounting.accrual_start";
     let screen = surface(id).expect("the accrued orders screen");
     let mut incomplete = xlarge_platform::registry::Registry::new();
-    let err = super::screens::declare(&mut incomplete, vec![(id, screen)])
+    let err = super::screens::declare(&mut incomplete, vec![(id, screen)], true)
         .expect_err("the main server must supply the query");
     assert_eq!(err.code, "action.unknown");
     assert_eq!(err.params["action"], id);
