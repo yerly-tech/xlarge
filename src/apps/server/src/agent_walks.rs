@@ -98,7 +98,7 @@ async fn a_request_in_words_becomes_a_draft_quote() {
     )
     .await;
     let seller = fixture.joins_as("seller@example.com", Role::Operator).await;
-    call(
+    let lending = call(
         &fixture,
         &seller,
         "agents.lend",
@@ -137,31 +137,89 @@ async fn a_request_in_words_becomes_a_draft_quote() {
         ),
         Box::new(|_: &Asked| Reply::saying("The draft quote is ready for you to check.")),
     ]);
-    let answered = turn::ask(
+    use xlarge_platform::agents::memory;
+    let mut answered = memory::converse_choosing(
         &registry,
         &ctx,
         &provider,
         "a quote for Zephyrine: 10 kg Causticvale, 5 kg Acetovale",
         "sales.drafting_quotes",
+        None,
+        &[],
+        None,
     )
     .await
     .expect("asked");
-
-    let done: Vec<&str> = answered
-        .steps
-        .iter()
-        .map(|step| {
-            assert!(
-                matches!(step.outcome, Outcome::Done { .. }),
-                "{}: {:?}",
-                step.action,
-                step.outcome
-            );
-            step.action.as_str()
-        })
-        .collect();
+    let conversation = answered.conversation.clone().expect("kept");
+    let mut made = None;
+    let mut actions = Vec::new();
+    for count in 0..3 {
+        let mut audit = ctx
+            .handle()
+            .conn()
+            .query(
+                "SELECT action FROM audit WHERE action IN ['sales.create_quote', 'sales.add_line']",
+            )
+            .await
+            .expect("chain");
+        let entries: Vec<serde_json::Value> = audit.take(0).expect("entries");
+        assert_eq!(entries.len(), count);
+        let resume = answered.resume.as_ref().expect("review");
+        actions.extend(answered.steps.iter().map(|s| s.action.clone()));
+        let (step, reads) = answered.steps.split_last().expect("prepared");
+        assert!(
+            reads
+                .iter()
+                .all(|s| matches!(s.outcome, Outcome::Done { .. }))
+        );
+        assert_eq!(resume.keys.len(), 1);
+        assert!(matches!(step.outcome, Outcome::Waiting));
+        assert!(answered.words.is_none());
+        let key = resume.keys.last().expect("key");
+        let result = xlarge_platform::once::call(
+            &registry,
+            &ctx,
+            &step.action,
+            step.input.clone(),
+            Some(key),
+        )
+        .await
+        .expect("press");
+        assert_eq!(
+            xlarge_platform::once::call(
+                &registry,
+                &ctx,
+                &step.action,
+                step.input.clone(),
+                Some(key)
+            )
+            .await
+            .expect("repeat")["repeated"],
+            true
+        );
+        if count == 0 {
+            let subject = registry.subject_of(&step.action).expect("subject");
+            assert_eq!(subject.kind, "quote");
+            made = Some(result[subject.id].as_str().expect("quote").to_owned());
+        } else {
+            assert_eq!(step.input["id"], made.as_deref().expect("quote"));
+        }
+        answered = memory::resume(&registry, &ctx, &provider, resume)
+            .await
+            .expect("continued");
+        assert_eq!(
+            answered.conversation.as_deref(),
+            Some(conversation.as_str())
+        );
+    }
+    assert!(answered.resume.is_none());
     assert_eq!(
-        done,
+        answered.words.as_deref(),
+        Some("The draft quote is ready for you to check.")
+    );
+    assert!(answered.steps.is_empty());
+    assert_eq!(
+        actions,
         [
             "partners.list",
             "products.list",
@@ -171,19 +229,15 @@ async fn a_request_in_words_becomes_a_draft_quote() {
             "sales.add_line"
         ]
     );
-    let made = answered.steps[3]
-        .record
-        .as_ref()
-        .expect("the quote it made");
-    assert_eq!(made.kind, "quote");
+    let made = made.expect("the quote it made");
 
     // A draft, with its two lines, made by the sales module and in the chain
-    // as the seller's, by an agent, under the lending.
+    // as the seller's own presses.
     let quote = call(
         &fixture,
         &seller,
         "sales.quote",
-        serde_json::json!({ "id": made.id }),
+        serde_json::json!({ "id": made }),
     )
     .await;
     assert_eq!(quote["state"], "draft", "{quote}");
@@ -192,13 +246,15 @@ async fn a_request_in_words_becomes_a_draft_quote() {
     let handle = ctx.handle();
     let mut chain = handle
         .conn()
-        .query("SELECT kind, lending FROM audit WHERE action = 'sales.create_quote'")
+        .query("SELECT kind, lending FROM audit WHERE action IN ['sales.create_quote','sales.add_line']")
         .await
         .expect("the chain");
     let rows: Vec<serde_json::Value> = chain.take(0).expect("rows");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["kind"], "agent");
-    assert!(rows[0]["lending"].is_string(), "{rows:?}");
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row["kind"], "person");
+        assert!(row["lending"].is_null(), "{row:?}");
+    }
 
     // At blind nothing any tool answered reached the model: not the customer,
     // not a product, not the quote's number.
@@ -207,7 +263,7 @@ async fn a_request_in_words_becomes_a_draft_quote() {
         "Zephyrine Kimya",
         "CAUSTIC-25",
         "Causticvale soda",
-        made.id.as_str(),
+        made.as_str(),
     ] {
         assert!(!sent.contains(value), "{value} was sent");
     }
@@ -218,11 +274,11 @@ async fn a_request_in_words_becomes_a_draft_quote() {
     let refused = registry
         .call(
             &ctx.lent_to_an_agent(xlarge_platform::lending::Lent {
-                id: rows[0]["lending"].as_str().expect("a lending").to_string(),
+                id: lending["id"].as_str().expect("a lending").to_string(),
                 rights: "sales.drafting_quotes".into(),
             }),
             "sales.send",
-            serde_json::json!({ "id": made.id }),
+            serde_json::json!({ "id": made }),
         )
         .await
         .expect_err("not lent");
@@ -301,5 +357,18 @@ async fn a_model_s_words_are_never_logged_whatever_rust_log_says() {
         "canary@example.com",
     ] {
         assert!(!logs.contains(words), "{logs}");
+    }
+}
+
+#[test]
+fn every_registered_write_waits_in_the_application() {
+    let registry = crate::modules::registry().expect("registry");
+    for def in registry.iter() {
+        assert_eq!(
+            turn::waits(def),
+            def.kind == xlarge_platform::registry::ActionKind::Write,
+            "{}",
+            def.name
+        );
     }
 }

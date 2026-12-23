@@ -606,11 +606,9 @@ async fn a_forged_module_is_refused_and_loading_is_per_turn() {
     .expect("a fresh ask");
 }
 
-/// A real run's quote loop, reproduced: a model blind to the input repeats
-/// the same refused call. The second refusal ends the ask, and the harness
-/// keeps the code of every call (spec 148, test 3).
+/// A malformed draft fails on the person's press and ends the request.
 #[tokio::test]
-async fn a_quote_call_that_cannot_succeed_is_stopped_after_two_tries() {
+async fn a_failed_quote_press_stops_before_another_call() {
     use xlarge_platform::agents::provider::{Reply, Scripted};
 
     let db = Db::in_memory().await.expect("a database");
@@ -632,36 +630,21 @@ async fn a_quote_call_that_cannot_succeed_is_stopped_after_two_tries() {
             .collect(),
     );
     // turkish-on-purpose: the question is the person's own words, the thing being measured.
-    let answered = turn::ask_after(
+    let answered = evaluate_ask(
         &registry,
         &workspace.ctx,
         &provider,
         "Kafe Ada için 3 latte teklifi hazırla",
-        RIGHTS,
-        turn::Before::default(),
+        "tr",
+        "sales.create_quote",
     )
     .await
     .expect("an answer");
-    assert_eq!(answered.stopped.as_deref(), Some("agent.repeated_failure"));
-    assert_eq!(answered.steps.len(), 2, "the same refusal ended the ask");
+    assert_eq!(answered.stopped.as_deref(), Some("action.bad_input"));
+    assert_eq!(provider.sent().len(), 1);
     let traces = step_traces(&answered);
-    assert_eq!(traces.len(), 2);
-    assert!(
-        traces
-            .iter()
-            .all(|step| step.tool == "sales.create_quote" && step.outcome == "action.bad_input"),
-        "{traces:?}"
-    );
-    let valid = answered
-        .sent_record
-        .as_ref()
-        .and_then(|sent| sent.calls.first())
-        .and_then(|call| call.told.get("valid"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    assert!(valid.contains("partner"), "{valid}");
-    // The call still runs, and is still refused. It is not on the first
-    // request: that request is the fixed three tools (spec 193).
+    assert_eq!(traces.len(), 1);
+    assert_eq!(traces[0].outcome, "action.bad_input");
     let offered = answered
         .sent_record
         .as_ref()

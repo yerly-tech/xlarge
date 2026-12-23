@@ -238,16 +238,13 @@ pub async fn run(options: &Options, egress: Egress) -> Result<Report> {
         let provider = Metered::new(provider);
         let before_calls = calls.len();
         let started = Instant::now();
-        let asked = turn::ask_after(
+        let asked = evaluate_ask(
             &registry,
             ctx,
             &provider,
             question.asked.as_deref().unwrap_or(&question.question),
-            RIGHTS,
-            turn::Before {
-                language: Some(question.lang.clone()),
-                ..turn::Before::default()
-            },
+            &question.lang,
+            &question.tool,
         )
         .await;
         let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -458,6 +455,81 @@ pub async fn run(options: &Options, egress: Egress) -> Result<Report> {
         canary_leaks,
         answers,
     ))
+}
+
+/// Only the draft fixture grants a simulated press. Score the saved draft,
+/// including a refusal at the press, never the preparation alone.
+async fn evaluate_ask(
+    registry: &Registry,
+    ctx: &Ctx,
+    provider: &dyn Provider,
+    words: &str,
+    lang: &str,
+    expected: &str,
+) -> Result<turn::Answered> {
+    use xlarge_platform::agents::memory;
+    if expected != "sales.create_quote" {
+        return turn::ask_after(
+            registry,
+            ctx,
+            provider,
+            words,
+            RIGHTS,
+            turn::Before {
+                language: Some(lang.into()),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    let mut answer = memory::converse_choosing(
+        registry,
+        ctx,
+        provider,
+        words,
+        RIGHTS,
+        None,
+        &[],
+        Some(lang),
+    )
+    .await?;
+    let Some(review) = answer.resume.as_ref() else {
+        return Ok(answer);
+    };
+    let [key] = review.keys.as_slice() else {
+        return Ok(answer);
+    };
+    let Some(step) = answer
+        .steps
+        .iter_mut()
+        .find(|s| s.action == expected && matches!(s.outcome, turn::Outcome::Waiting))
+    else {
+        return Ok(answer);
+    };
+    match xlarge_platform::once::call(registry, ctx, expected, step.input.clone(), Some(key)).await
+    {
+        Ok(made) => {
+            let quote = registry
+                .call(ctx, "sales.quote", json!({"id":made["id"]}))
+                .await?;
+            if quote["state"] != "draft" {
+                return Err(AppError::new("action.bad_input"));
+            }
+            step.outcome = turn::Outcome::Done { answer: made };
+            let mut next = memory::resume(registry, ctx, provider, review).await?;
+            answer.steps.append(&mut next.steps);
+            next.steps = answer.steps;
+            Ok(next)
+        }
+        Err(error) => {
+            step.outcome = turn::Outcome::Refused {
+                code: error.code.clone(),
+            };
+            answer.stopped = Some(error.code);
+            answer.resume = None;
+            Ok(answer)
+        }
+    }
 }
 
 /// The middle of a run's per-request counts, rounding up when there are two:
