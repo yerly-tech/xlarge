@@ -659,6 +659,14 @@ the database may stamp it. An instant your own Rust decides comes from
 `Clock::now()`, never `Utc::now()`. A *day* is rule 15's business and always
 `LocalDay`.
 
+**Only `handle.now()` stamps `journal_entry.created_at`.** Each writer reads
+the clock once per transaction attempt and shares that instant across both
+ledgers. Imports and duplicates get a fresh stamp too. For editor writes the
+closed-month guard checks the grant at the later of that stamp and the newest
+stamp in the same company, ledger and journal. Writers can commit out of order
+while a grant holds, and a clock step back cannot reopen an expired grant once
+the journal has moved on. Record sessions use the database's own time.
+
 **What the macro expects.** `modules_in_this_build!` needs each crate to expose
 `manifest()`, `SCHEMA`, `SURFACES` of any length, `dictionary(&str)`,
 `migrate(&Handle)`, `seed(&Handle)`, `actions::definitions()` and

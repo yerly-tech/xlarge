@@ -295,7 +295,7 @@ jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["use
 # Enable parse for SurrealQL validation and kv-mem for isolated tests.
 # protocol-http is not a second way to talk to the database: it is the only
 # protocol the driver can take a backup over, and a tenant export is a promise.
-surrealdb = { version = "4.1.2", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
+surrealdb = { version = "4.1.4", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 toml = "1.2.3"

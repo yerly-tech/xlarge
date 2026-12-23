@@ -711,7 +711,7 @@ mod tests {
         app.door = DoorReading {
             reachable: true,
             database: "SurrealDB".into(),
-            version: "4.1.2".into(),
+            version: "4.1.4".into(),
             response_ms: 3,
             uptime_secs: 6 * 86_400 + 4 * 3_600,
             https_host: "xl.ornek-lab.com.tr".into(),
@@ -745,8 +745,9 @@ mod tests {
     fn each_screen_draws_the_approved_lines_and_a_word_with_the_symbol() {
         let mut app = draft();
         let home = drawn(&app);
+        // turkish-on-purpose: verify the Turkish home screen, including the database version.
         for line in [
-            " ✓ iyi     Veritabanı           SurrealDB 4.1.2 · yanıt 3 ms",
+            " ✓ iyi     Veritabanı           SurrealDB 4.1.4 · yanıt 3 ms",
             " ✓ iyi     Sunucu               çalışıyor · 6 gün 4 saat",
             " ✓ iyi     HTTPS                xl.ornek-lab.com.tr · Caddy",
             " ! dikkat  Sertifika            11 gün sonra bitiyor · yenileme denenecek 03:00",
@@ -767,6 +768,7 @@ mod tests {
 
         app.screen = Screen::Logs;
         let logs = drawn(&app);
+        // turkish-on-purpose: verify the translated log title.
         assert!(logs.contains("Kayıtlar"), "{logs}");
         assert!(logs.contains("the server is ready"), "{logs}");
 
@@ -778,6 +780,7 @@ mod tests {
 
         app.screen = Screen::Update;
         let update = drawn(&app);
+        // turkish-on-purpose: verify the translated update and health labels.
         assert!(update.contains("Güncelleme"), "{update}");
         assert!(update.contains("03:00"), "{update}");
         assert!(update.contains("Sağlık kontrolü"), "{update}");
