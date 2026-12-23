@@ -132,9 +132,10 @@ rhai = { version = "=1.27.0", default-features = false, features = ["std", "sync
 # 4.2.5 closes RUSTSEC-2026-0533 (mutation XSS through embedded SVG and
 # MathML); 4.2.6 adds missing URL sanitization for <source srcset> and the
 # cite attributes, resolves URL schemes inside nested CSS functions, and fixes
-# quadratic parsing on foster-parented table children. The patch is a drop-in
-# and surrealdb-runtime's own ammonia unifies on it.
-ammonia = { version = "=4.2.6" }
+# quadratic parsing on foster-parented table children; 4.2.7 closes
+# RUSTSEC-2026-0716 (a `javascript:` link on MathML's <set>). The patch is a
+# drop-in and surrealdb-runtime's own ammonia unifies on it.
+ammonia = { version = "=4.2.7" }
 # Modules are NOT aliased here. A workspace dependency exists to unify a
 # version across crates, and a module inside this repository has no version to
 # unify and exactly one crate that depends on it — the server. The alias was one
