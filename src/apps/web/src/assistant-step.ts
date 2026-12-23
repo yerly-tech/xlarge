@@ -7,15 +7,21 @@ export type ReviewStep = {
   action: string;
   outcome: string;
   input: Record<string, unknown>;
+  opensAfter?: { screen: string; field: string };
   preview?: Record<string, ReviewColumn & { value: unknown; columns?: Record<string, ReviewColumn> }>;
 };
 
+export type ReviewRequest = {
+  key?: string;
+  receive: (result: Record<string, unknown>) => void;
+};
 export type SendStep = (
   action: string,
   context?: unknown,
   after?: string,
   from?: string,
   refused?: (error: AppError) => void,
+  review?: ReviewRequest,
 ) => Promise<boolean>;
 
 export function presentFields(input: object): [string, unknown][] {
@@ -37,8 +43,13 @@ export function fieldsOf(step: ReviewStep) {
   });
 }
 
-export function confirmation(step: ReviewStep, send: SendStep) {
-  const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled">("ready");
+export function confirmation(step: ReviewStep, send: SendStep, review?: {
+  key: string;
+  active: () => boolean;
+  stop: () => void;
+  complete: (body: Record<string, unknown>) => void;
+}) {
+  const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed">("ready");
   const [error, setError] = createSignal<AppError | null>(null);
   // Signal writes are batched in the browser. Close the gate synchronously,
   // including for a second click in the very same event loop turn.
@@ -47,11 +58,13 @@ export function confirmation(step: ReviewStep, send: SendStep) {
     if (!ready) return false;
     ready = false;
     setState("cancelled");
+    review?.stop();
     return true;
   };
   const take = async () => {
     if (!ready) return false;
-    // A saved draft needs only acknowledgement.
+    if (review && !review.active()) { cancel(); return false; }
+    // A completed step has no write left to send.
     if (step.outcome !== "waiting") {
       cancel();
       return false;
@@ -60,11 +73,25 @@ export function confirmation(step: ReviewStep, send: SendStep) {
     setState("sending");
     setError(null);
     try {
-      const ok = await send(step.action, step.input, undefined, "steps", (reason) => setError(reason));
+      let body: Record<string, unknown> = {};
+      const ok = await send(step.action, step.input, undefined, "steps", (reason) => setError(reason),
+        review && { key: review.key, receive: (result) => { body = result; } });
+      if (review) {
+        setState(ok ? "taken" : "failed");
+        if (ok && !body.repeated) review.complete(body);
+        else review.stop();
+        return ok;
+      }
       ready = !ok;
       setState(ok ? "taken" : "ready");
       return ok;
     } catch {
+      if (review) {
+        setError({ code: "shell.failed" });
+        setState("failed");
+        review.stop();
+        return false;
+      }
       ready = true;
       setError({ code: "shell.failed" });
       setState("ready");
@@ -72,4 +99,56 @@ export function confirmation(step: ReviewStep, send: SendStep) {
     }
   };
   return { state, error, take, cancel };
+}
+
+export type Resume = { keys: string[] };
+type Batch = { steps?: ReviewStep[]; resume?: Resume };
+
+// Only the live view that received this batch can continue it. The server
+// independently checks all receipts before it asks for another step.
+export function reviewBatch(
+  answer: Batch, send: SendStep, current: () => boolean,
+  next: (body: Record<string, unknown>) => void,
+) {
+  const waiting = answer.steps?.filter((step) => step.outcome === "waiting") ?? [];
+  const cards = new Map<ReviewStep, ReturnType<typeof confirmation>>();
+  const finished = new Map<ReviewStep, Record<string, unknown>>();
+  const resume = answer.resume;
+  let live = true;
+  const active = () => live && current();
+  const stop = () => {
+    if (!live) return;
+    live = false;
+    for (const card of cards.values()) card.cancel();
+  };
+  function complete(step: ReviewStep, result: Record<string, unknown>) {
+    finished.set(step, result);
+    if (!active() || finished.size !== waiting.length) return;
+    const receive = (body: Record<string, unknown>) => {
+      if (!active()) return;
+      live = false;
+      const previous = (answer.steps ?? []).map((step) => {
+        const made = finished.get(step);
+        if (!made) {
+          // An earlier navigation has already been displayed.
+          return { ...step, open: undefined, panels: undefined, guide: undefined };
+        }
+        const link = step.opensAfter;
+        const id = link && made[link.field];
+        const opens = link && id ? { screen: link.screen, about: { id } } : undefined;
+        return { ...step, outcome: "done", pressed: true, opens };
+      });
+      next({ ...body, steps: [...previous, ...(Array.isArray(body.steps) ? body.steps : [])] });
+    };
+    const failed = (error: AppError) => receive({ stopped: error.code });
+    void send("agents.ask", { resume }, undefined, "steps", failed, { receive })
+      .catch(() => failed({ code: "shell.failed" }));
+  }
+  waiting.forEach((step, index) => {
+    const key = resume?.keys[index];
+    const card = confirmation(step, send, key ? { key, active, stop, complete: (body) => complete(step, body) } : undefined);
+    cards.set(step, card);
+    if (resume && !key) card.cancel();
+  });
+  return { stop, card: (step: ReviewStep) => cards.get(step)! };
 }

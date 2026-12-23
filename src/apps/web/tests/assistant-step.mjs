@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { confirmation, fieldsOf } from "../src/assistant-step.ts";
+import { confirmation, fieldsOf, reviewBatch } from "../src/assistant-step.ts";
 
 const input = { partner: "partner:7", amount: "120.00", paidOn: "2026-12-22", extra: false, phone: "private" };
 const step = {
@@ -61,3 +61,36 @@ test("empty optional fields are omitted without changing the call", () => {
   assert.deepEqual(fieldsOf({ input }).map((field) => field.key), ["active", "amount"]);
   assert.equal(input.day, null);
 });
+
+test("two independent presses resume once and carry no result values", async () => {
+  const other = { ...step };
+  const resume = { keys: ["first", "second"] };
+  const calls = [];
+  const batch = reviewBatch({ steps: [step, other], resume }, async (action, input, _, __, ___, review) => {
+    calls.push([action, input, review.key]);
+    review.receive({ id: "private" });
+    return true;
+  }, () => true, () => {});
+  await batch.card(other).take();
+  assert.deepEqual(calls, [[step.action, input, "second"]]);
+  await batch.card(step).take();
+  assert.deepEqual(calls.slice(1), [[step.action, input, "first"], ["agents.ask", { resume }, undefined]]);
+});
+
+for (const reason of ["closed", "repeated", "failed", "cancelled"]) {
+  test(`${reason} does not continue or rearm the step`, async () => {
+    let calls = 0;
+    const batch = reviewBatch({steps:[step],resume:{keys:["one"]}}, async (_, __, ___, ____, refused, review) => {
+      calls++;
+      if (reason === "failed") { refused({ code: "action.bad_input" }); return false; }
+      if (reason === "closed") batch.stop();
+      review.receive({ repeated: reason === "repeated" });
+      return true;
+    }, () => true, () => assert.fail("continued"));
+    const card = batch.card(step);
+    if (reason === "cancelled") card.cancel();
+    await card.take();
+    await card.take();
+    assert.equal(calls, reason === "cancelled" ? 0 : 1);
+  });
+}

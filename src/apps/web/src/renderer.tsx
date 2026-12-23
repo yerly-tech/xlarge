@@ -21,11 +21,11 @@ import { count, decimal, moment, money, monthDay } from "./workspace";
 import { defaultOf, draftKey, refusals } from "./checks";
 import { Icon } from "./icons";
 import { ACCENT, accentOf, toneOf, type Tone } from "./look";
-import { headers } from "./session";
+import { headers, token } from "./session";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
 import { language, loadWholeWords, t } from "./i18n";
-import { confirmation, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
+import { confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
 import { fromKurus } from "./figures";
@@ -436,11 +436,33 @@ type AgentStep = ReviewStep & {
  *  to take. Drawn by the product from the answer, never by the model. */
 function Steps(props: Props): JSX.Element {
   const p = () => props.component.properties ?? {};
-  const answered = () => props.ctx.answer();
+  type Result = Record<string, unknown>;
+  const [continuation, setContinuation] = createSignal<{ original: unknown; body: Result } | null>(null);
+  const answered = () => {
+    const more = continuation();
+    return more && more.original === props.ctx.answer() ? more.body : props.ctx.answer();
+  };
   const steps = () =>
     (answered()?.[String(p().answer ?? "steps")] as AgentStep[] | undefined) ?? [];
   const [asking, setAsking] = createSignal<AgentStep | null>(null);
   const [taken, setTaken] = createSignal<AgentStep[]>([]);
+  const batch = createMemo(() => {
+    const original = props.ctx.answer();
+    const here = answered();
+    const session = token();
+    if (!here?.resume) return;
+    const group = reviewBatch({ steps: steps(), resume: here.resume as Resume }, props.ctx.send,
+      () => answered() === here && token() === session,
+      (body) => setContinuation({ original, body }));
+    window.addEventListener("pagehide", group.stop);
+    onCleanup(() => {
+      window.removeEventListener("pagehide", group.stop);
+      group.stop();
+    });
+    return group;
+  });
+  const cancelled = (step: AgentStep) => batch()?.card(step)?.state() === "cancelled";
+  const failed = (step: AgentStep) => batch()?.card(step)?.state() === "failed";
   // A write has its words in the chain's dictionary; a read is a look, into
   // the module's own list when its menu names one.
   const named = (action: string) => {
@@ -458,10 +480,11 @@ function Steps(props: Props): JSX.Element {
   // person, or else the last one. Marked by a shape and by aria-current, never
   // by colour alone. Each step's own outcome is the server's.
   const current = () => {
-    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !taken().includes(step));
+    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !taken().includes(step) && !cancelled(step) && !failed(step));
     return waiting >= 0 ? waiting : steps().length - 1;
   };
   const stateOf = (step: AgentStep) =>
+    failed(step) || cancelled(step) ? "refused" :
     step.outcome === "waiting" && taken().includes(step) ? "taken" : step.outcome;
   const MARK: Record<string, string> = { done: "check", taken: "check", refused: "x", waiting: "circle" };
   return (
@@ -501,9 +524,9 @@ function Steps(props: Props): JSX.Element {
                         <Show when={step.outcome === "refused"}>
                           <Badge tone="danger">{props.ctx.t(step.code ?? "agents.outcome.refused")}</Badge>
                         </Show>
-                        <Show when={step.outcome === "waiting"}>
+                        <Show when={step.outcome === "waiting" && !failed(step)}>
                           <Show
-                            when={taken().includes(step)}
+                            when={taken().includes(step) || cancelled(step)}
                             fallback={
                               <>
                                 <Badge tone="warning">{props.ctx.t("agents.outcome.waiting")}</Badge>
@@ -519,7 +542,7 @@ function Steps(props: Props): JSX.Element {
                             }
                           >
                             <span tabindex="-1" ref={(element) => queueMicrotask(() => element.focus())}>
-                              <Badge tone="success">{props.ctx.t("agents.outcome.taken")}</Badge>
+                              <Badge tone={cancelled(step) ? "warning" : "success"}>{props.ctx.t(cancelled(step) ? "agents.outcome.cancelled" : "agents.outcome.taken")}</Badge>
                             </span>
                           </Show>
                         </Show>
@@ -538,7 +561,7 @@ function Steps(props: Props): JSX.Element {
                       <Show when={asking() === step}>
                         <StepReview
                           step={step}
-                          card={confirmation(step, props.ctx.send)}
+                          card={batch()?.card(step) ?? confirmation(step, props.ctx.send)}
                           onClose={(done) => {
                             if (done) setTaken((previous) => [...previous, step]);
                             setAsking((current) => current === step ? null : current);
@@ -652,7 +675,11 @@ export function StepReview(props: {
     return shown(value, format || (date ? "date" : ""), props.step.input.currency) || String(value);
   };
   return (
-    <Show when={card.state() !== "cancelled"}>
+    <Show when={card.state() !== "cancelled"} fallback={<p>{t("agents.outcome.cancelled")}</p>}>
+      <Show when={card.state() !== "failed"} fallback={
+        <p role="alert">{card.error()?.code === "shell.failed" || card.error()?.code === "once.in_flight"
+          ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
+      }>
       <Show when={card.state() !== "taken"} fallback={<p tabindex="-1" ref={focusAnswer}>{t("agents.outcome.taken")}</p>}>
         <div
           role="alertdialog"
@@ -667,7 +694,7 @@ export function StepReview(props: {
         >
           <div id={description} class="w-full min-w-0">
             <p class="xl-confirm-words">
-              {t("action.confirm")} — {label(`audit.action.${props.step.action}`, props.step.action)}
+              {t("agents.outcome.waiting")} — {label(`audit.action.${props.step.action}`, props.step.action)}
             </p>
             <Show when={props.step.outcome === "waiting"}>
               <dl class="grid w-full min-w-0 gap-1">
@@ -710,6 +737,7 @@ export function StepReview(props: {
             {t("action.cancel")}
           </button>
         </div>
+      </Show>
       </Show>
     </Show>
   );

@@ -20,9 +20,9 @@ import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { REFERENCE, wordLabel, type ReferenceLabel } from "./helper_words";
 import { language, t } from "./i18n";
-import { headers } from "./session";
+import { headers, token } from "./session";
 import { Icon } from "./icons";
-import { confirmation, type ReviewStep, type SendStep } from "./assistant-step";
+import { reviewBatch, type Resume, type ReviewStep, type SendStep } from "./assistant-step";
 import { StepReview, TYPING_PAUSE_MS } from "./renderer";
 import { toServer } from "./door";
 import { request } from "./request";
@@ -102,8 +102,7 @@ type Step = ReviewStep & {
   candidates?: Candidate[];
   /** A report's surface, when the tool that answered was `report.run`. */
   answer?: Report;
-  /** Set by the door when a saved draft should be put in front of the person. */
-  needsConfirm?: boolean;
+  pressed?: boolean;
   /** Present when this step opened a screen. The shell draws it. */
   open?: OpenedScreen;
   /** Two or three screens one open drew. The shell holds them side by side. */
@@ -116,6 +115,7 @@ type Answer = {
   text?: string | null;
   used: { id: string; title: string }[];
   steps?: Step[];
+  resume?: Resume;
   /** What the model was sent for this ask (spec 148, part F). */
   sentRecord?: SentRecord | null;
   /** Each reference in the model's words, resolved for the person. */
@@ -271,15 +271,20 @@ export function Helper(props: {
   // next ask so the model gets a reference, never a name.
   const [chosen, setChosen] = createSignal<string[]>([]);
   // Closing the bubble or changing tabs must not re-arm a write.
-  const cards = new WeakMap<Step, ReturnType<typeof confirmation>>();
-  function cardFor(step: Step) {
-    let card = cards.get(step);
-    if (!card) {
-      card = confirmation(step, props.send);
-      cards.set(step, card);
-    }
-    return card;
+  let batch: ReturnType<typeof reviewBatch> | undefined;
+  let generation = 0;
+  function leave() {
+    generation++;
+    batch?.stop();
   }
+  createEffect(() => open() && tab() === "home", (here) => {
+    if (!here) leave();
+  });
+  window.addEventListener("pagehide", leave);
+  onCleanup(() => {
+    window.removeEventListener("pagehide", leave);
+    leave();
+  });
   const [topics, setTopics] = createSignal<Topic[]>([]);
   const [query, setQuery] = createSignal("");
   const [found, setFound] = createSignal<Summary[] | null>(null);
@@ -436,6 +441,7 @@ export function Helper(props: {
   function fromAsk(body: Record<string, unknown>): Answer {
     return {
       covered: true,
+      resume: body.resume as Resume | undefined,
       text: typeof body.words === "string" ? body.words : null,
       used: [],
       steps: Array.isArray(body.steps) ? (body.steps as Step[]) : [],
@@ -455,6 +461,10 @@ export function Helper(props: {
   }
 
   function show(said: Answer): void {
+    const session = token();
+    batch = reviewBatch(said, props.send,
+      () => open() && answer() === said && token() === session,
+      (body) => show(fromAsk(body)));
     setAnswer(said);
     const steps = said.steps ?? [];
     // A later refusal must not hide the panels or the guide the first open drew.
@@ -468,8 +478,8 @@ export function Helper(props: {
       props.onPanels?.(panels.slice(0, 3));
       return;
     }
-    const open = openedScreen(said);
-    if (open) props.onOpened?.(open);
+    const screen = openedScreen(said);
+    if (screen) props.onOpened?.(screen);
   }
 
   /** The lending this question runs under. Read on the ask itself: the list
@@ -507,11 +517,17 @@ export function Helper(props: {
   async function askYerlyBot(typed?: string, rightsHint?: string): Promise<void> {
     const words = (typed ?? question()).trim();
     if (!words || asking()) return;
+    leave();
+    const mine = generation;
     setAsking(true);
     setAnswer(null);
     setFailed(null);
     setChosen([]);
     const rights = await rightsFor(words, rightsHint);
+    if (mine !== generation) {
+      setAsking(false);
+      return;
+    }
     const { ok, body } = rights
       ? await send("agents.ask", {
           words,
@@ -521,6 +537,7 @@ export function Helper(props: {
         })
       : await send("help.ask", { query: words, lang: language() });
     setAsking(false);
+    if (mine !== generation) return;
     if (!ok) {
       // The provider is down, a limit is spent, or the answer made no sense:
       // a plain message, and the two ways forward (spec 148).
@@ -532,15 +549,16 @@ export function Helper(props: {
       show(fromAsk(body));
       return;
     }
-    setAnswer(body as unknown as Answer);
+    show(body as unknown as Answer);
   }
 
   /** A record chosen on the card: the same words run again, and the model is
    *  given that record's reference in place of the name. */
   async function choose(candidate: Candidate): Promise<void> {
     if (asking()) return;
+    const mine = generation;
     const rights = await rightsFor(question());
-    if (!rights || asking()) return;
+    if (!rights || asking() || mine !== generation) return;
     const picked = [...chosen(), candidate.id];
     setChosen(picked);
     setAsking(true);
@@ -553,6 +571,7 @@ export function Helper(props: {
       panels: props.panelCount?.() ?? 0,
     });
     setAsking(false);
+    if (mine !== generation) return;
     if (!ok) {
       const code = typeof body.code === "string" ? body.code : "agents.company_unavailable";
       setFailed(code);
@@ -836,13 +855,15 @@ export function Helper(props: {
                       </For>
                     )}
                   </Show>
-                  <For each={said().steps?.filter((step) => step.outcome === "waiting" || step.needsConfirm)}>
+                  <For each={said().steps?.filter((step) => step.outcome === "waiting" || step.pressed)}>
                     {(step) => (
+                      <Show when={!step.pressed} fallback={<p>{t("agents.outcome.taken")} — {t(`audit.action.${step.action}`)}</p>}>
                       <StepReview
                         step={step}
-                        card={cardFor(step)}
+                        card={batch!.card(step)}
                         focusOnMount={step === said().steps?.find((candidate) => candidate.outcome === "waiting")}
                       />
+                      </Show>
                     )}
                   </For>
                   <Show when={said().sentRecord}>

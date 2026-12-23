@@ -12,11 +12,12 @@ Der **Assistent** erledigt eine Arbeit nach Ihren Worten, etwa "Erstelle ein Ang
 1. Öffnen Sie zuerst **Was ich dem Assistenten geliehen habe** in der Gruppe **Konto**, wählen Sie unter **Was der Assistent darf** einen Satz und drücken Sie **Leihen**.
 2. Öffnen Sie **Assistent** in der Gruppe **Tagesgeschäft**, schreiben Sie Ihr Anliegen in **Was soll er tun?** und drücken Sie **Fragen**.
 3. Jeder Schritt wird aufgelistet; zu einem angelegten Datensatz kommen Sie mit **Öffnen**.
-4. Wenn ein Schritt auf Sie wartet, drücken Sie **Ausführen**, um ihn zu prüfen. In der Sprechblase öffnet sich die Karte direkt. Prüfen Sie die Felder. Mit **Ja, fortfahren** führen Sie den Schritt in Ihrem Namen aus. Mit **Abbrechen** senden Sie nichts. Bei einer Ablehnung bleibt die Karte offen und zeigt den Grund.
+4. Wenn ein Schritt auf Sie wartet, drücken Sie **Ausführen**, um ihn zu prüfen. In der Sprechblase öffnet sich die Karte direkt. Prüfen Sie die Felder. Mit **Ja, fortfahren** führen Sie den Schritt in Ihrem Namen aus. Mit **Abbrechen** senden Sie nichts.
+5. Jede Änderung wartet auf Sie. Nach Ihrer Bestätigung bereitet der Assistent mit dem Ergebnis den nächsten Schritt vor. Bestätigen Sie jeden Schritt einzeln. Abbrechen oder Schließen der Sprechblase beendet die Anfrage. Ausgeführte Änderungen bleiben bestehen. Prüfen Sie nach einem Verbindungsabbruch den Datensatz vor einer neuen Anfrage.
 
 ## Gut zu wissen
 - Der Assistent kann nichts, was Sie nicht könnten; er tut nur, was der geliehene Satz nennt, und nur eine bestimmte Zahl von Aufrufen pro Stunde.
 - **Zurücknehmen** beendet eine Leihe jederzeit, und der Assistent hört sofort auf.
-- Alles, was er tut, steht in Ihrem Namen und mit der Leihe im Prüfprotokoll.
+- Das Prüfprotokoll führt jede bestätigte Änderung unter Ihrem Namen.
 - Eine Automatisierungsregel, die der Assistent schreibt, wartet auf Ihre Freigabe, bevor sie gespeichert wird.
 - Der Assistent kann keinen geplanten Auftrag, der bucht, zahlt oder etwas versendet, sofort laufen lassen; das tut ein Mensch.

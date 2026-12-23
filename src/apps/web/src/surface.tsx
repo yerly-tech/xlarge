@@ -459,6 +459,7 @@ export function createSurface(
     from?: string,
     fromPalette = false,
     refused?: (error: AppError) => void,
+    review?: import("./assistant-step").ReviewRequest,
   ): Promise<boolean> {
     // Every screen asked for is numbered, and a refresh is known by its own
     // number rather than by a flag: a person who pressed back while their
@@ -532,7 +533,9 @@ export function createSurface(
         context: sent,
       },
     };
-    const retry = retryHeaders(action, from, context ?? {});
+    const retry = review
+      ? { headers: review.key ? withRetryKey(headers(), review.key) : headers(), finish: (_attempt: Attempt) => {} }
+      : retryHeaders(action, from, context ?? {});
     const read = await askedBody(() =>
       request(toServer("/api/v1/action"), {
         method: "POST",
@@ -586,7 +589,8 @@ export function createSurface(
         refused(errorOf(body));
         return false;
       }
-      events.acted?.(action);
+      review?.receive((body ?? {}) as Record<string, unknown>);
+      if (action !== "agents.ask") events.acted?.(action);
       return true;
     }
 
@@ -1221,7 +1225,7 @@ export function createSurface(
   const ctx: RenderContext = {
     model,
     dispatch: (action, context, after) => void dispatch(action, context, after),
-    send: (action, context, after, from, refused) => dispatch(action, context, after, from, false, refused),
+    send: (action, context, after, from, refused, review) => dispatch(action, context, after, from, false, refused, review),
     section,
     about: () => about,
     upload,

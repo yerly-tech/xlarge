@@ -95,6 +95,12 @@ for (const [width, height, name] of [
 
     // Each step, done; the model's last words; and the draft, to open.
     const steps = page.getByRole("list", { name: text("agents.steps") }).getByRole("listitem");
+    for (const count of [4, 5, 6]) {
+      await expect(steps).toHaveCount(count, { timeout: 30_000 });
+      await expect(steps.last()).toContainText(text("agents.outcome.waiting"));
+      await steps.last().getByRole("button", { name: text("agents.action.take") }).click();
+      await steps.last().getByRole("button", { name: text("action.yes_go_ahead") }).click();
+    }
     await expect(steps).toHaveCount(6, { timeout: 30_000 });
     await expect(steps.getByText(text("agents.outcome.done"), { exact: true })).toHaveCount(6);
     // Where the run stands (spec 213, 2C): one stage is the current one, said

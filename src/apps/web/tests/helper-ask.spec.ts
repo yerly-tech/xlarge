@@ -252,3 +252,75 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   await expect(cards).toHaveCount(0);
   await expect(bubble.getByText(text("agents.outcome.taken"), { exact: true }).last()).toBeFocused();
 });
+
+for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "session ended", "continue"]) {
+  test(`a prepared write in the bubble — ${leave}`, async ({ page, context }) => {
+    const token = await signIn(page);
+    const text = await labels(page);
+    await enableAsking(page, token);
+    const resume = { conversation: unique(), rights: "sales.drafting_quotes", keys: [unique()] };
+    const step = { action: "sales.create_quote", outcome: "waiting", input: { partner: "customer" } };
+    const writes: string[] = [];
+    let continued = 0;
+    await context.route("**/api/v1/action", async (route) => {
+      const request = route.request();
+      const body = request.postDataJSON();
+      const call = typeof body.action === "string" ? body : body.action;
+      const name = call.name ?? call.action;
+      if (name === "agents.ask" || name === "help.ask") {
+        if (call.context.resume) {
+          continued++;
+          expect(call.context.resume).toEqual(resume);
+          return route.fulfill({ json: { steps: [{ ...step, action: "sales.add_line" }],
+            resume: { ...resume, keys: [unique()] } } });
+        }
+        return route.fulfill({ json: { covered: true, used: [], steps: [step], resume } });
+      }
+      if (!["sales.create_quote", "sales.add_line"].includes(name)) return route.continue();
+      writes.push(name);
+      expect(await request.headerValue("idempotency-key")).toBe(resume.keys[0]);
+      if (leave === "lost answer") return route.abort();
+      if (leave === "session ended") return route.fulfill({ status: 401, json: { code: "auth.required" } });
+      return route.fulfill({ json: { id: "made" } });
+    });
+    await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+    const bubble = page.getByRole("dialog", { name: text("helper.title") });
+    await bubble.getByRole("textbox", { name: text("helper.ask") }).fill("prepare a quote");
+    await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+    const card = bubble.getByRole("alertdialog");
+    await expect(card).toBeVisible();
+    expect(writes).toEqual([]);
+    if (leave === "cancel") {
+      await card.getByRole("button", { name: text("action.cancel") }).click();
+      await expect(bubble).toContainText(text("agents.outcome.cancelled"));
+    } else if (leave === "close") {
+      await page.keyboard.press("Escape");
+      await expect(bubble).toBeHidden();
+      await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+      await expect(bubble).toContainText(text("agents.outcome.cancelled"));
+    } else if (leave === "reload" || leave === "second tab") {
+      const next = leave === "reload" ? page : await context.newPage();
+      if (next === page) await page.reload();
+      else await signIn(next);
+      await expect(next.getByRole("button", { name: text("helper.open"), exact: true })).toBeVisible();
+      await expect(next.locator("[data-waiting-step]")).toHaveCount(0);
+    } else {
+      await card.getByRole("button", { name: text("action.yes_go_ahead") }).evaluate((button) => {
+        (button as HTMLElement).click();
+        (button as HTMLElement).click();
+      });
+      if (leave === "continue") {
+        await expect(bubble).toContainText(text("agents.outcome.taken"));
+        await expect(card).toHaveCount(1);
+        await expect.poll(() => continued).toBe(1);
+      } else if (leave === "lost answer") {
+        await expect(bubble).toContainText(text("agents.outcome.uncertain"));
+      } else {
+        await expect(card).toBeHidden();
+      }
+      expect(writes).toEqual([step.action]);
+    }
+    expect(continued).toBe(leave === "continue" ? 1 : 0);
+    expect(writes.length).toBe(["lost answer", "session ended", "continue"].includes(leave) ? 1 : 0);
+  });
+}
