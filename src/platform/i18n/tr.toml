@@ -983,6 +983,10 @@
 "notify.marked" = "{count} bildirim okundu sayıldı."
 "notify.marked_none" = "Okunmamış bildirim yoktu, hiçbir şey değişmedi."
 "shell.all_notifications" = "Tüm bildirimler"
+"shell.ask_write" = "Henüz yazarak yapılamaz. Boş formu aç"
+"shell.ask_missing" = "Eşleşme yok. Adı kontrol edin"
+"shell.ask_clarify" = "Lütfen daha açık yazın"
+"shell.ask_more" = "{count} tane daha"
 "shell.palette_records" = "Kayıtlar"
 # What the audit log says each write did (spec 008).
 "audit.action.notify.read" = "Bildirim okundu"

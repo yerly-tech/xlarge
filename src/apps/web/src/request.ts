@@ -12,7 +12,7 @@ import { retryAfterMs, LONGEST_WAIT_MS, MOST_TRIES } from "./retry";
 
 /** Read actions known before `shell.describe` has answered. The rest arrive
  *  with its `reads`, so this client never guesses from an action's name. */
-const BOOT_READS = ["shell.describe", "shell.metrics", "shell.overview", "shell.search"];
+const BOOT_READS = ["shell.describe", "shell.metrics", "shell.overview", "shell.search", "shell.ask"];
 
 let reads = new Set<string>(BOOT_READS);
 

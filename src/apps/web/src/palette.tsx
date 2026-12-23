@@ -32,6 +32,7 @@ type Entry = {
   hint: string;
   icon: string;
   starred?: boolean;
+  prompt?: boolean;
   /** A record found on a list: the screen it opens and what that screen is
    *  about, where a screen of the menu is its own key and about nothing. */
   record?: { screen: string; about?: Record<string, unknown> };
@@ -47,10 +48,59 @@ type Found = {
   icon: string;
 };
 
+type Answer =
+  | { kind: "none" | "clarify" }
+  | { kind: "missing"; span: [number, number] }
+  | { kind: "write"; screen: string }
+  | { kind: "open"; screen: string; title: string; record?: string; about: Record<string, unknown> }
+  | {
+      kind: "choose";
+      screen: string;
+      choices: Pick<Found, "title" | "detail" | "about">[];
+      more: number;
+    };
+
+// A sentence can offer navigation only. The server returns no executable action.
+function answers(answer: Answer, text: string): Entry[] {
+  const prompt = (label: string): Entry[] => [
+    { key: "ask", icon: "search", label, hint: "", prompt: true },
+  ];
+  if (answer.kind === "missing") {
+    // The server points into this request without echoing the person's words.
+    const bytes = new TextEncoder().encode(text);
+    const words = new TextDecoder().decode(bytes.slice(...answer.span));
+    return prompt(t("shell.ask_missing") + " “" + words + "”");
+  }
+  if (answer.kind === "clarify") return prompt(t("shell.ask_clarify"));
+  if (!("screen" in answer) || !answer.screen.startsWith("screen:")) return [];
+  const screen = answer.screen;
+  if (answer.kind === "choose") {
+    const more = answer.more > 0 ? t("shell.ask_more", { count: String(answer.more) }) : "";
+    return answer.choices.map((row, index) => ({
+      key: "ask-" + index,
+      label: row.title,
+      hint: [row.detail, index === 0 && more].filter(Boolean).join(" · "),
+      icon: "search",
+      record: { screen, about: row.about },
+    }));
+  }
+  if (answer.kind === "write") {
+    return [{ key: screen, label: t("shell.ask_write"), hint: "", icon: "plus", record: { screen } }];
+  }
+  return [{
+    key: screen,
+    label: answer.record ?? t(answer.title),
+    hint: answer.record ? t(answer.title) : "",
+    icon: "search",
+    record: { screen, about: answer.about },
+  }];
+}
+
 export function createPalette(go: (name: string, about?: Record<string, unknown>) => void) {
   const [open, setOpen] = createSignal(false);
   const [typed, setTyped] = createSignal("");
   const [at, setAt] = createSignal(0);
+  const [answer, setAnswer] = createSignal<Entry[]>([]);
   const [records, setRecords] = createSignal<Entry[]>([]);
   /** The record search failed. Screens stay; "nothing found" would be a lie. */
   const [failed, setFailed] = createSignal<AppError | null>(null);
@@ -70,14 +120,33 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
     // on its way must not cover what was typed next, and the next keystroke
     // is what tries again.
     const mine = (asked += 1);
+    setAnswer([]);
+    setRecords([]);
     if (needle.length < 2 || needle.startsWith("screen:")) {
-      setRecords([]);
       setFailed(null);
       return;
     }
     pause = setTimeout(() => {
       if (mine !== asked) return;
       setFailed(null);
+      void request(toServer("/api/v1/action"), {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ surfaceId: "", action: "shell.ask", context: { text } }),
+      })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const result = (await response.json()) as Answer;
+          if (mine !== asked || !open()) return;
+          const rows = answers(result, text);
+          if (rows.length) {
+            setAnswer(rows);
+            setAt(0);
+          }
+        })
+        .catch(() => {
+          // Ordinary screen and record search remain available.
+        });
       void request(toServer("/api/v1/action"), {
         method: "POST",
         headers: headers(),
@@ -159,11 +228,12 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
     return found;
   });
 
-  /** Screens first, then the records the lists found. */
-  const offered = createMemo(() => [...matching(), ...records()]);
+  /** A recognised sentence precedes the usual screens and records. */
+  const offered = createMemo(() => [...answer(), ...matching(), ...records()]);
 
   function show(): void {
     setTyped("");
+    setAnswer([]);
     setRecords([]);
     setFailed(null);
     setAt(0);
@@ -174,10 +244,19 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
   }
 
   function hide(): void {
+    asked += 1;
+    clearTimeout(pause);
     setOpen(false);
+    setTyped("");
+    setAnswer([]);
+    setRecords([]);
   }
 
   function choose(entry: Entry): void {
+    if (entry.prompt) {
+      field?.focus();
+      return;
+    }
     hide();
     if (entry.record) go(entry.record.screen, entry.record.about);
     else go(entry.key);
@@ -218,7 +297,7 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
       hide();
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      setAt(Math.min(at() + 1, offered().length - 1));
+      setAt(Math.max(0, Math.min(at() + 1, offered().length - 1)));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setAt(Math.max(at() - 1, 0));
@@ -249,6 +328,7 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
             <Icon name="search" class="size-4 text-xl-faint" />
             <input
               ref={(element) => (field = element)}
+              autocomplete="off"
               autofocus
               role="combobox"
               aria-label={t("shell.palette")}
@@ -277,7 +357,7 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
             <For each={offered()}>
               {(entry, index) => (
                 <>
-                  <Show when={entry.record && index() === matching().length}>
+                  <Show when={index() === answer().length + matching().length}>
                     <li
                       role="presentation"
                       class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-xl-faint uppercase"
@@ -288,6 +368,7 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
                   <li
                     role="option"
                     id={`xl-palette-option-${index()}`}
+                    aria-disabled={entry.prompt ? "true" : undefined}
                     aria-selected={index() === at() ? "true" : "false"}
                     class={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-start text-sm text-xl-navy ${
                       index() === at() ? "bg-xl-blue-tint" : ""
@@ -299,7 +380,9 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
                       name={entry.icon}
                       class={`size-4 shrink-0 ${index() === at() ? "text-xl-blue" : "text-xl-muted"}`}
                     />
-                    <span class="flex-1 truncate">{entry.label}</span>
+                    <span class={index() < answer().length ? "min-w-0 flex-1 wrap-anywhere" : "flex-1 truncate"}>
+                      {entry.label}
+                    </span>
                     <Show when={entry.starred}>
                       <Icon name="star" class="size-3.5 shrink-0 fill-current text-xl-warning" />
                     </Show>
