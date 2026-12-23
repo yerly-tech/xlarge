@@ -58,7 +58,7 @@ async function enableAsking(page: Page, token: string) {
   }
 }
 
-test("review a waiting step by keyboard, cancel, retry a refusal and send once", async ({ page }) => {
+test("review a waiting step by keyboard, cancel, retry a refusal and send once", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const token = await signIn(page);
   const text = await labels(page);
@@ -119,7 +119,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
 });
 
 for (const source of ["bubble", "form"] as const) {
-  test(`a lost answer and an in-flight retry create one partner from the ${source}`, async ({ page }) => {
+  test(`a lost answer and an in-flight retry create one partner from the ${source}`, { tag: "@path" }, async ({ page }) => {
     const token = await signIn(page);
     const text = await labels(page);
     const name = `Retry ${unique()}`;
@@ -178,7 +178,7 @@ for (const source of ["bubble", "form"] as const) {
   });
 }
 
-test("the first waiting card keeps focus and shows each journal line", async ({ page }) => {
+test("the first waiting card keeps focus and shows each journal line", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const token = await signIn(page);
   const text = await labels(page);
@@ -254,7 +254,7 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
 });
 
 for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "session ended", "continue"]) {
-  test(`a prepared write in the bubble — ${leave}`, async ({ page, context }) => {
+  test(`a prepared write in the bubble — ${leave}`, { tag: "@path" }, async ({ page, context }) => {
     const token = await signIn(page);
     const text = await labels(page);
     await enableAsking(page, token);

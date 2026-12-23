@@ -102,7 +102,7 @@ for (const lang of ["tr", "en", "de"] as const) {
     [390, 844, "phone"],
     [1440, 900, "desk"],
   ] as const) {
-    test(`blind mode at ${width} in ${lang} (${size})`, async ({ page }) => {
+    test(`blind mode at ${width} in ${lang} (${size})`, { tag: "@path" }, async ({ page }) => {
       test.setTimeout(180_000);
       await page.setViewportSize({ width, height });
       const seen = watch(page);

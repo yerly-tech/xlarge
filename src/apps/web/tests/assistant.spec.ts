@@ -23,7 +23,7 @@ for (const [width, height, name] of [
   [390, 844, "phone"],
   [1280, 800, "desktop"],
 ] as const) {
-  test(`a request in words becomes a draft quote (${name})`, async ({ page }) => {
+  test(`a request in words becomes a draft quote (${name})`, { tag: "@path" }, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height });
     const token = await signIn(page);
@@ -130,7 +130,7 @@ for (const [width, height, name] of [
   });
 }
 
-test("review and take a waiting step on the assistant screen", async ({ page }) => {
+test("review and take a waiting step on the assistant screen", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const token = await signIn(page);
   const text = await labels(page);
