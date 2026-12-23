@@ -119,8 +119,7 @@ async fn every_screen_in_this_build_is_drawable_and_points_at_real_work() {
     // used to live in one module belongs to the build as a whole. The
     // scripts product's screens are compiled in whether or not it is offered,
     // so its actions must be in the registry this test reads.
-    xlarge_scripts::set_offered(true);
-    let actions: Vec<&str> = modules::registry()
+    let actions: Vec<&str> = modules::registry_with_scripts(true)
         .expect("a registry")
         .iter()
         .map(|def| def.name)

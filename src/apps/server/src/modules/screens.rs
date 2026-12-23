@@ -450,6 +450,7 @@ pub(super) fn guide_files() -> Result<Vec<xlarge_platform::agents::guide::Guide>
 /// action this build does not have stops the boot.
 pub(super) fn screen_facts(
     registry: &Registry,
+    scripts: bool,
 ) -> Result<Vec<xlarge_platform::registry::ScreenFact>> {
     let mut facts = Vec::new();
     for (_, text) in surfaces() {
@@ -466,7 +467,7 @@ pub(super) fn screen_facts(
                 // boot.
                 Err(err)
                     if err.code == "action.unknown"
-                        && !xlarge_scripts::offered()
+                        && !scripts
                         && def.surface.starts_with("scripts.") =>
                 {
                     continue;
