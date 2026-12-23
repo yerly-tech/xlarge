@@ -270,13 +270,36 @@ the same definition included, so a file sent whole rebuilt every index in it
 (spec 139). The platform takes a file's `DEFINE INDEX OVERWRITE` statements out
 and sends each after the rest, only when its fingerprint (table, name, the
 statement with its spaces folded) differs, SurrealDB no longer shows the same
-definition, or its build is not `ready`. Write one index to a statement with
+definition, or its build failed. Write one index to a statement with
 plain names; a quoted name is sent every time, as before. A new or changed
 ordinary index on a workspace in use builds `CONCURRENTLY` behind a server that
-answers, and its file is offered again at each boot until it is `ready`; a
-`UNIQUE` one is always built before the server answers, because 3.3.4 lets a
+answers. A `UNIQUE` one is always built before the server answers, because 3.3.4 lets a
 duplicate in while one builds in the background. Changing an index's text, a
 comment inside it included, rebuilds it; re-indenting does not.
+
+After any storage format rebuild, the statement recording a schema or
+extension checks every index against its definition and requires `ready`,
+including unique indexes and those skipped earlier. If the check fails,
+the server or command reapplies the file up to twice. Continued interference
+leaves the file unrecorded and appears in `/health`.
+If a build fails or the watch stops, the next start retries the file.
+Use `OVERWRITE` when changing an index. A file cannot be recorded if
+`IF NOT EXISTS` leaves a different definition in place or if the file
+removes an index it defines.
+Servers check the live definition and start a build in one database statement.
+Servers requesting the same definition follow one build. A different definition
+replaces even a running build. If another writer replaces the requested index
+during the watch, the server retries twice before reporting a conflict through
+`/health`. There is no limit on total build time.
+A watch reports a stall after 30 minutes without a row scanned or an update
+applied. A later start checks the live definition again.
+Once definitions, backfills and constraints are in place, features such as
+automation can use them while ordinary indexes build. A restore starts at
+version zero and its source version only informs one-time migrations.
+
+One-shot commands such as `admin schema apply` and `admin tenant import`
+report how many indexes they are waiting for in each file. They wait through
+the version write and name the table and index if a build fails.
 
 **A hook is narrow on purpose.** It may refuse, it may do something of its own,
 and it may not change what the caller is answered with — an answer that depended

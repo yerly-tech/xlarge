@@ -866,6 +866,14 @@ async fn meaning_retry(address: String, helper: bool) {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Admin(_)) {
+        // Includes registry migrations, tenant imports, grants and demo setup.
+        return xlarge_platform::schema::one_shot(dispatch(cli)).await;
+    }
+    dispatch(cli).await
+}
+
+async fn dispatch(cli: Cli) -> Result<()> {
     // Before anything else is read: a health check needs no database, no
     // files and no secret, and a container asks it every half minute.
     if let Command::Health { port } = &cli.command {

@@ -490,6 +490,7 @@ quantities = [
   # Applied schema and index format, plus the version a restored workspace
   # reached before this build reapplies its definitions.
   "_schema_version.version",
+  "_schema_version.definitions_version",
   "_schema_version.index_format",
   "_schema_version.restored_from",
   # The tier a policy starts at: an adjustment above this much needs that

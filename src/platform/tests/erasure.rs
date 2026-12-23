@@ -201,6 +201,15 @@ async fn a_person_another_module_keeps_is_not_asked_for() -> Result<()> {
     handle.conn().query("REMOVE TABLE visit").await?.check()?;
     xlarge_platform::schema::apply(&handle, "visits", 1, "DEFINE TABLE reception;").await?;
     assert_eq!(erasure::due(&ctx, &catalog).await?.records, 1);
+    handle
+        .conn()
+        .query("UPDATE _schema_version:visits SET definitions_version = 2")
+        .await?
+        .check()?;
+    let error = erasure::due(&ctx, &catalog)
+        .await
+        .expect_err("pending schema already defined visits");
+    assert_eq!(error.code, "erasure.missing_table");
     xlarge_platform::schema::apply(&handle, "visits", 2, "DEFINE TABLE OVERWRITE reception;")
         .await?;
     let error = erasure::due(&ctx, &catalog)
