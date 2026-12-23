@@ -52,5 +52,5 @@ pub(crate) struct PostedLine {
 
 /// Connect invoice to the standing entries for receipts without stored amounts.
 pub fn wire_receipts() {
-    xlarge_module_invoice::posting::wire_receipts(standing::receipt);
+    xlarge_module_invoice::published::wire_receipts(standing::receipt);
 }

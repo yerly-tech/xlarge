@@ -125,7 +125,7 @@ pub(crate) async fn times_posted(handle: &Handle, document: &str) -> Result<usiz
 pub(super) fn receipt<'a>(
     handle: &'a Handle,
     id: &'a str,
-) -> xlarge_module_invoice::posting::ReceiptAmounts<'a> {
+) -> xlarge_module_invoice::published::ReceiptAmounts<'a> {
     Box::pin(async move {
         let Some(payment) = standing(handle, &format!("payment:{id}")).await? else {
             return Ok(None);
