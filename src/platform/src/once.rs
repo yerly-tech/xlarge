@@ -13,9 +13,32 @@
 //! with the table and a guess at a phone number confirm the guess. So the line
 //! drawn is the action: the same key for another action is refused.
 
+use std::sync::LazyLock;
+
+use futures::FutureExt;
+use tracing::Instrument;
+
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::registry::{ActionKind, Registry};
+
+// Register before spawning so shutdown also sees work whose caller went
+// away before the first poll. The server bounds the whole drain.
+static ACTIVE: LazyLock<tokio::sync::watch::Sender<usize>> =
+    LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+struct ActiveWrite;
+impl Drop for ActiveWrite {
+    fn drop(&mut self) {
+        ACTIVE.send_modify(|count| *count -= 1);
+    }
+}
+
+/// Called once the doors have stopped admitting requests.
+pub async fn drain() {
+    let mut active = ACTIVE.subscribe();
+    let _ = active.wait_for(|count| *count == 0).await;
+}
 
 /// The longest key taken. A UUID is 36; room for a client's own scheme.
 pub const LONGEST_KEY: usize = 200;
@@ -53,6 +76,31 @@ pub async fn call(
     registry.authorize(ctx, name)?;
     let id = crate::identity::digest_of(&format!("{}\0{key}", ctx.actor()));
 
+    // Claim inside the task too: the database can commit a claim before
+    // its future delivers the result. Dropping a JoinHandle detaches it.
+    let registry = registry.clone();
+    let ctx = ctx.clone();
+    let name = name.to_owned();
+    ACTIVE.send_modify(|count| *count += 1);
+    let active = ActiveWrite;
+    tokio::spawn(
+        async move {
+            let _active = active;
+            keyed(&registry, &ctx, &name, input, id).await
+        }
+        .in_current_span(),
+    )
+    .await
+    .map_err(|_| AppError::internal("shell.failed"))?
+}
+
+async fn keyed(
+    registry: &Registry,
+    ctx: &Ctx,
+    name: &str,
+    input: serde_json::Value,
+    id: String,
+) -> Result<serde_json::Value> {
     // A key older than a day is no key: it is not cleared here, where two
     // keyed writes at once would collide on the clearing (Yerly, 2026-10-06),
     // but ignored and written over; the door's sweeper clears it.
@@ -83,7 +131,14 @@ pub async fn call(
         return Ok(serde_json::json!({ "id": found["written"], "repeated": true }));
     }
 
-    match registry.call(ctx, name, input).await {
+    let result = std::panic::AssertUnwindSafe(registry.call(ctx, name, input))
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| {
+            tracing::error!(action = name, "keyed write panicked");
+            Err(AppError::internal("shell.failed"))
+        });
+    match result {
         Ok(answer) => {
             let written = answer
                 .get("id")

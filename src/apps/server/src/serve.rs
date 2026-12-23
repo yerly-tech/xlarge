@@ -503,6 +503,7 @@ pub(crate) async fn serve(
         if let Some(pool) = pool {
             let _ = pool.await;
         }
+        xlarge_platform::once::drain().await;
         tracing::info!("stopped");
         Ok(())
     };

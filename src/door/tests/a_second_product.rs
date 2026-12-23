@@ -2109,8 +2109,8 @@ async fn cut_write(cut: &'static Cut, key: &str) {
     ));
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
 
-    let input = serde_json::json!({"what":key});
-    let body = serde_json::json!({"surfaceId":"","action":"shop.tab_add","context":input});
+    let input = serde_json::json!({ "what": key });
+    let body = serde_json::json!({ "surfaceId": "", "action": "shop.tab_add", "context": input });
     let request = format!(
         "POST /api/v1/action HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nAuthorization: Bearer {pass}\r\nIdempotency-Key: {key}\r\nContent-Length: {}\r\n\r\n{body}",
         body.to_string().len()
@@ -2125,24 +2125,11 @@ async fn cut_write(cut: &'static Cut, key: &str) {
         .await
         .expect("handler dropped");
     cut.release.notify_one();
-    // Wait for settlement without spending the guest's request allowance.
-    timeout(TEST_BUDGET, async {
-        loop {
-            let mut result = shop
-                .handle
-                .conn()
-                .query("SELECT VALUE done FROM retry_key")
-                .await
-                .expect("read keys");
-            let done: Vec<bool> = result.take(0).expect("key state");
-            if done == [true] {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the disconnected write settled");
+    // The same drain the server awaits on shutdown must include this
+    // write even though no HTTP handler is waiting for its answer.
+    timeout(TEST_BUDGET, xlarge_platform::once::drain())
+        .await
+        .expect("the disconnected write settled");
     let (status, answer) = shop.action_once(&pass, key, "shop.tab_add", input).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["repeated"], true);
