@@ -326,19 +326,20 @@ async fn a_lead_is_offered_by_country_then_city_then_level_and_load() -> Result<
     Ok(())
 }
 
-/// Two first offers of a lead that has no row yet. One creates it. The other
-/// is `dealers.stale`, not a database error and not a second row.
+/// Two first offers of a lead that has no row yet, and both have seen that
+/// before either writes. One creates it. The other is `dealers.stale`, not
+/// a database error and not a second row.
 #[tokio::test]
 async fn two_first_offers_of_one_lead_leave_one_row() -> Result<()> {
     let world = ready().await?;
     let _dealer = reseller(&world, "TR", "İzmir", "Ege", "gold").await?;
     let lead = fresh();
-    assign::overlap_for_test(true);
+    assign::overlap_for_test(Some(&lead));
     let (left, right) = tokio::join!(
         offer(&world, &lead, "TR", "Izmir", ""),
         offer(&world, &lead, "TR", "Izmir", ""),
     );
-    assign::overlap_for_test(false);
+    assign::overlap_for_test(None);
     let mut won = 0;
     for result in [left, right] {
         match result {
@@ -351,6 +352,13 @@ async fn two_first_offers_of_one_lead_leave_one_row() -> Result<()> {
         }
     }
     assert_eq!(won, 1, "one offer creates the row");
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE version FROM dealer_lead")
+        .await?;
+    let versions: Vec<i64> = response.take(0)?;
+    assert_eq!(versions, [1], "one row is left, as it was created");
     Ok(())
 }
 
