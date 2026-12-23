@@ -586,7 +586,8 @@ mod book_company {
             NewReturnLine {
                 id: back.row.id,
                 position: 1,
-                qty: d("1"),
+                // Leave room for the price credit on the same line below.
+                qty: d("0.5"),
             },
         )
         .await?;
