@@ -7,6 +7,11 @@ macro_rules! wiring_in_this_build {
     ($($module:ident),* $(,)?) => {
         /// Every action in this build, keyed by name.
         pub fn registry() -> Result<Registry> {
+            registry_with_scripts(xlarge_scripts::offered())
+        }
+
+        // Use one decision for both the actions and the screens that query them.
+        pub(crate) fn registry_with_scripts(scripts: bool) -> Result<Registry> {
             install();
             // Sales asks for a unit cost through its own port. Stock answers
             // with the moving average it already keeps (ADR 0050). Named in
@@ -248,7 +253,7 @@ macro_rules! wiring_in_this_build {
                 registry: crate::modules::registry,
                 now: crate::budgets::script_clock(),
             });
-            if xlarge_scripts::offered() {
+            if scripts {
                 registry.add(xlarge_scripts::definitions(xlarge_scripts::Build {
                     registry: crate::modules::registry,
                     now: crate::budgets::script_clock(),
@@ -418,7 +423,7 @@ macro_rules! wiring_in_this_build {
             registry.declare_product_text(product_text());
             // The screens a turn may open (spec 150), once every action is in
             // so a query's permission can be read.
-            registry.declare_screens(screen_facts(&registry)?)?;
+            registry.declare_screens(screen_facts(&registry, scripts)?)?;
             // Written guides (spec 150, part D), once the screens they name
             // are in. A bad highlight stops the boot.
             let guides = guide_files()?;

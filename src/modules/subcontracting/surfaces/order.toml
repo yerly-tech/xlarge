@@ -70,8 +70,8 @@ rows = [
   { field = "shelf", label = "subcontracting.field.shelf" },
   { field = "sentOn", label = "subcontracting.field.sent_on", format = "date" },
   { field = "receivedOn", label = "subcontracting.field.received_on", format = "date" },
-  { field = "materials", label = "subcontracting.field.materials", format = "decimal" },
-  { field = "worth", label = "subcontracting.field.worth", format = "decimal" },
+  { field = "materials", label = "subcontracting.field.materials", format = "money" },
+  { field = "worth", label = "subcontracting.field.worth", format = "money" },
   { field = "purchaseOrder", label = "subcontracting.field.purchase_order" },
   { field = "lot", label = "subcontracting.field.lot" },
 ]

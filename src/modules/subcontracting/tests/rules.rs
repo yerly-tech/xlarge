@@ -1044,6 +1044,41 @@ async fn fee_currency_places_try() -> Result<()> {
     fee_currency_places("TRY", "4.56", "64.56").await
 }
 
+fn check_order_page(order: &Order, currency: &str) {
+    use xlarge_catalog::{ServerMessage, SurfaceDef};
+
+    let page = SurfaceDef::parse(include_str!("../surfaces/order.toml")).expect("order screen");
+    let messages = page.to_messages(json!({"order": order}));
+    let ServerMessage::UpdateComponents { components, .. } = &messages[1] else {
+        panic!("missing order components");
+    };
+    let details = components
+        .iter()
+        .find(|c| c.id == "details")
+        .expect("order details");
+    let rows = details.properties["rows"].as_array().expect("detail rows");
+    let ServerMessage::UpdateDataModel { value, .. } = &messages[2] else {
+        panic!("missing order data");
+    };
+    for (field, amount) in [
+        ("materials", order.row.materials),
+        ("worth", order.row.worth),
+    ] {
+        let amount = amount.expect("received cost");
+        assert!(
+            amount.scale() > 3,
+            "{currency} {field} should retain the repeating average"
+        );
+        assert_eq!(
+            value["order"][field],
+            amount.to_string(),
+            "{currency} {field}"
+        );
+        let row = rows.iter().find(|row| row["field"] == field).expect(field);
+        assert_eq!(row["format"], "money", "{currency} {field}");
+    }
+}
+
 /// Two units at 250 / 30 each leave a repeating material cost. Adding the
 /// fee to that cost can discard a digit, so subtraction cannot recover it.
 async fn repeating_average(currency: &str, fee: &str) -> Result<()> {
@@ -1069,6 +1104,8 @@ async fn repeating_average(currency: &str, fee: &str) -> Result<()> {
         .check()
         .map_err(AppError::from)?;
     let stored: Vec<Decimal> = response.take(0).map_err(AppError::from)?;
+
+    check_order_page(&current, currency);
 
     // Recreate a version 3 receipt with no recorded fee.
     shop.handle
