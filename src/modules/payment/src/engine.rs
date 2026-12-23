@@ -364,9 +364,10 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 None
             }
             None if invoice.cancelled
-                || (invoice.issued && invoice.open <= rust_decimal::Decimal::ZERO) =>
+                || (invoice.issued
+                    && decimal_of(attempt.amount_kurus, invoice.places)? > invoice.open) =>
             {
-                // There is no receivable for this money. Preserve the reason
+                // The invoice cannot take the full receipt. Preserve the reason
                 // across partial refunds even if the invoice later reopens.
                 refused = Some(if invoice.cancelled {
                     "invoice.not_issued"

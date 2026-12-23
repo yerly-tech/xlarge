@@ -1134,41 +1134,78 @@ async fn interrupted_transfer_checks_currency_before_recording() -> Result<()> {
 }
 
 #[tokio::test]
-async fn interrupted_transfer_that_cannot_be_recorded_stays_untouched() -> Result<()> {
+async fn interrupted_transfer_larger_than_the_balance_can_be_returned() -> Result<()> {
     let (w, id) = interrupted("transfer").await?;
-    // A balance remains, but the transfer exceeds it. It could still fit
-    // after a correction, so it must not bypass the invoice.
+    cash_ten(&w).await?;
+    let part = engine::refund(&w.owner, &id, 425).await?;
+    assert_eq!(
+        part.unrecorded.as_deref(),
+        Some("invoice.pays_more_than_open")
+    );
+    assert_eq!(part.refunded_kurus, 425);
+    let _ = engine::confirm(&w.owner, &id).await;
+    assert_eq!(engine::refund(&w.owner, &id, 1275).await?.state, "refunded");
+    assert!(row(&w.handle, &id).await?.invoice_payment.is_none());
+    assert_eq!(open(&w).await?, d("7"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unlinked_partial_refund_without_a_reason_stays_untouched() -> Result<()> {
+    let (w, id) = interrupted("transfer").await?;
+    statement(
+        &w.handle,
+        "UPDATE type::record('payment_transaction', $id) SET
+        state = 'partly_refunded', refunded_kurus = 425, version += 1",
+        &id,
+    )
+    .await?;
+    let before = transaction_snapshot(&w, &id).await?;
+    assert_eq!(
+        engine::refund(&w.owner, &id, 425)
+            .await
+            .expect_err("refused")
+            .code,
+        "payment.refund_unrecorded"
+    );
+    assert_eq!(before, transaction_snapshot(&w, &id).await?);
+    Ok(())
+}
+
+async fn cash_ten(w: &World) -> Result<()> {
     collections::record_payment(
         &w.owner,
         NewPayment {
             id: w.invoice.clone(),
             paid_on: w.owner.today().to_string(),
-            amount: d("1"),
+            amount: d("10"),
             method: "cash".into(),
             reference: None,
         },
     )
     .await?;
-    for legacy in [false, true] {
-        if legacy {
-            statement(
-                &w.handle,
-                "UPDATE type::record('payment_transaction', $id) SET
-                     state = 'partly_refunded', refunded_kurus = 425, version += 1",
-                &id,
-            )
-            .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_transfer_after_cash_or_credit_is_returned_in_full() -> Result<()> {
+    for credit in [false, true] {
+        let (w, id) = pending("transfer").await?;
+        if credit {
+            note(&w, d("5"), false).await?;
+        } else {
+            cash_ten(&w).await?;
         }
-        let before = transaction_snapshot(&w, &id).await?;
+        let before = shown(&w).await?;
+        let done = engine::confirm(&w.owner, &id).await?;
         assert_eq!(
-            engine::refund(&w.owner, &id, 425)
-                .await
-                .expect_err("refused")
-                .code,
-            "payment.refund_unrecorded"
+            done.unrecorded.as_deref(),
+            Some("invoice.pays_more_than_open")
         );
-        assert_eq!(before, transaction_snapshot(&w, &id).await?);
+        assert_eq!(engine::refund(&w.owner, &id, 1700).await?.state, "refunded");
+        let _ = engine::confirm(&w.owner, &id).await;
         assert!(row(&w.handle, &id).await?.invoice_payment.is_none());
+        assert_eq!(shown(&w).await?, before);
     }
     Ok(())
 }
@@ -1564,5 +1601,99 @@ async fn review_refund_order_keeps_the_same_bank_and_loss() -> Result<()> {
         ));
     }
     assert_eq!(balances, vec![(d("-900"), d("3000"), d("900")); 2]);
+    Ok(())
+}
+
+async fn standing_receipt(legacy: bool, first: i64) -> Result<()> {
+    let p = paid("10", "41.50", 1000, "42").await?;
+    let w = &p.world;
+    if legacy {
+        an_older_build_refunded(&w.handle, &p.transaction, 400, d("4")).await?;
+    }
+    twice(w).await?;
+    let before = payment_entries(&p).await?;
+    assert_eq!(before.len(), 2);
+    if first > 0 {
+        engine::refund(&w.owner, &p.transaction, first).await?;
+        twice(w).await?;
+    }
+    close(w, "2026-11").await?;
+    at(w, "2026-12-10T09:00:00Z");
+    if legacy {
+        usd_rate_on(w, "2026-11-20", "43").await?;
+    } else {
+        posting::update_profile(
+            &w.owner,
+            posting::ProfileChange {
+                id: "payment.transfer".into(),
+                position: 1,
+                account: "100".into(),
+                version: None,
+            },
+        )
+        .await?;
+    }
+    usd_rate_today(w, "42").await?;
+    let rest = if legacy { 600 } else { 1000 };
+    engine::refund(&w.owner, &p.transaction, rest - first).await?;
+    let ran = twice(w).await?;
+    assert_eq!(ran.reversed, 0, "{ran:?}");
+    assert_eq!(payment_entries(&p).await?, before);
+    cancel(w).await?;
+    twice(w).await?;
+    let b = books(&w.handle).await?;
+    assert!(!b.contains_key("102") && !b.contains_key("100"), "{b:?}");
+    assert_eq!(b["646"] + b["656"], Decimal::ZERO);
+    Ok(())
+}
+
+#[tokio::test]
+async fn standing_receipt_after_profile_change() -> Result<()> {
+    standing_receipt(false, 0).await
+}
+#[tokio::test]
+async fn standing_receipt_across_profile_change() -> Result<()> {
+    standing_receipt(false, 400).await
+}
+#[tokio::test]
+async fn standing_receipt_after_rate_correction() -> Result<()> {
+    standing_receipt(true, 0).await
+}
+#[tokio::test]
+async fn standing_receipt_across_rate_correction() -> Result<()> {
+    standing_receipt(true, 200).await
+}
+
+#[tokio::test]
+async fn closing_difference_follows_the_issued_receivable() -> Result<()> {
+    let p = paid("0.02", "41.50", 1, "42.50").await?;
+    let w = &p.world;
+    for (id, position) in [
+        ("sale.home", 1),
+        ("payment.transfer", 2),
+        ("return.slip", 3),
+    ] {
+        posting::update_profile(
+            &w.owner,
+            posting::ProfileChange {
+                id: id.into(),
+                position,
+                account: "127".into(),
+                version: None,
+            },
+        )
+        .await?;
+    }
+    twice(w).await?;
+    let back = returned(w, "0.5").await?;
+    twice(w).await?;
+    engine::refund(&w.owner, &p.transaction, 1).await?;
+    twice(w).await?;
+    collections::void_return(&w.owner, back).await?;
+    twice(w).await?;
+    cancel(w).await?;
+    twice(w).await?;
+    let b = books(&w.handle).await?;
+    assert!(!b.contains_key("120") && !b.contains_key("127"), "{b:?}");
     Ok(())
 }

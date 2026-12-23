@@ -64,6 +64,8 @@ pub struct ToPost {
     /// The document's own account, which a profile line naming `*` posts to
     /// (spec 113: an expense's category); none for an invoice's documents.
     pub account: Option<String>,
+    /// Principal whose debit account this cash movement or difference follows.
+    pub debit_of: Option<String>,
     /// Its other own account, which a profile line naming `**` posts to
     /// (spec 114: an asset's accumulated depreciation).
     pub contra: Option<String>,
@@ -236,6 +238,7 @@ struct Paid {
 /// A payment's amounts as they were recorded, for what it comes to in the
 /// workspace's currency.
 pub(crate) struct Received<'a> {
+    pub id: &'a str,
     pub amount: Decimal,
     pub paid_on: &'a str,
     /// The invoice's rate and the two currencies.
@@ -248,10 +251,20 @@ pub(crate) struct Received<'a> {
     pub cash_rate: Option<Decimal>,
 }
 
-/// What a payment took off 120 and what arrived, in whole minor units, and
-/// the rate it arrived at: as it stored them when it was recorded. A payment
-/// an older build recorded clears 120 at the invoice's rate and arrived at the
-/// rate of its day, or the invoice's where that day has none.
+/// Accounting supplies the standing principal and net cash of an older
+/// receipt. Invoice owns this question and never reads the journal.
+pub type ReceiptAmounts<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<(Decimal, Decimal)>>> + Send + 'a>,
+>;
+type Lookup = for<'a> fn(&'a Handle, &'a str) -> ReceiptAmounts<'a>;
+static POSTED: std::sync::OnceLock<Lookup> = std::sync::OnceLock::new();
+
+pub fn wire_receipts(lookup: Lookup) {
+    let _ = POSTED.set(lookup);
+}
+
+/// Stored amounts come first. An older payment uses its standing entries
+/// unless a legacy refund lowered the amount since the principal was posted.
 pub(crate) async fn payment_in_base(
     handle: &Handle,
     paid: &Received<'_>,
@@ -259,6 +272,18 @@ pub(crate) async fn payment_in_base(
 ) -> Result<(i64, i64, Option<Decimal>)> {
     if let Some((settled, cash)) = paid.stored {
         return Ok((settled, cash, paid.cash_rate));
+    }
+    let settled = crate::allocation::converted(paid.amount, paid.rate, places)?;
+    if let Some(lookup) = POSTED.get()
+        && let Some((principal, cash)) = lookup(handle, paid.id).await?
+        && crate::allocation::minor(principal, places)? == settled
+    {
+        let rate = if paid.currency.eq_ignore_ascii_case(paid.base_currency) {
+            None
+        } else {
+            cash.checked_div(paid.amount)
+        };
+        return Ok((settled, crate::allocation::minor(cash, places)?, rate));
     }
     let came_at = if paid.currency.eq_ignore_ascii_case(paid.base_currency) {
         paid.rate
@@ -269,7 +294,7 @@ pub(crate) async fn payment_in_base(
             .or(paid.rate)
     };
     Ok((
-        crate::allocation::converted(paid.amount, paid.rate, places)?,
+        settled,
         crate::allocation::converted(paid.amount, came_at, places)?,
         came_at,
     ))
@@ -277,13 +302,8 @@ pub(crate) async fn payment_in_base(
 
 /// The realised difference of a payment or a refund, as its own document: a
 /// gain on 646 or a loss on 656. For cash movements accounting resolves
-/// the account from the same profile snapshot as the principal.
-fn exchange_difference(
-    of: &ToPost,
-    id: &str,
-    account: Option<String>,
-    difference: Decimal,
-) -> ToPost {
+/// the standing debit account or the profile used for the first posting.
+fn exchange_difference(of: &ToPost, id: &str, difference: Decimal) -> ToPost {
     let mut gross = difference.abs();
     gross.rescale(difference.scale());
     ToPost {
@@ -296,7 +316,7 @@ fn exchange_difference(
         .into(),
         net: Decimal::ZERO,
         gross,
-        account,
+        debit_of: of.debit_of.clone().or_else(|| Some(of.document.clone())),
         vat: Decimal::ZERO,
         other: Decimal::ZERO,
         withheld: Decimal::ZERO,
@@ -308,6 +328,7 @@ fn exchange_difference(
 pub(crate) struct Refunded {
     id: String,
     partner: String,
+    payment: String,
     refunded_on: String,
     method: String,
     reference: Option<String>,
@@ -328,7 +349,7 @@ pub(crate) async fn refunds(handle: &Handle) -> Result<Vec<Refunded>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, refunded_on,
+            "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, record::id(payment) AS payment, refunded_on,
                     payment.method AS method, payment.reference AS reference,
                     invoice.number AS invoice_number, record::id(invoice) AS invoice,
                     invoice.base_currency AS base_currency,
@@ -455,6 +476,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross: net + vat,
             withheld,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(company.clone()),
         };
@@ -462,7 +484,6 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             let mut fx = exchange_difference(
                 &principal,
                 &difference.document,
-                Some("120".into()),
                 amount(difference.amount, places),
             );
             fx.day = difference.day;
@@ -498,6 +519,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                     gross: amount,
                     withheld: Decimal::ZERO,
                     account: row.rounding_account.clone(),
+                    debit_of: None,
                     contra: None,
                     company: Some(company.clone()),
                 });
@@ -534,6 +556,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let (settled, cash, _) = payment_in_base(
             handle,
             &Received {
+                id: &payment.id,
                 amount: payment.amount,
                 paid_on: &payment.paid_on,
                 rate: payment.rate,
@@ -569,6 +592,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross: invoice_base,
             withheld: Decimal::ZERO,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(payment.company.clone()),
         };
@@ -583,7 +607,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             || !payment
                 .currency
                 .eq_ignore_ascii_case(&payment.base_currency))
-        .then(|| exchange_difference(&document, &payment.id, None, difference));
+        .then(|| exchange_difference(&document, &payment.id, difference));
         out.push(document);
         out.extend(fx);
     }
@@ -618,12 +642,13 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross: -back,
             withheld: Decimal::ZERO,
             account: None,
+            debit_of: Some(format!("payment:{}", refund.payment)),
             contra: None,
             company: Some(refund.company),
         };
         let difference = back - left;
-        let fx = (!difference.is_zero())
-            .then(|| exchange_difference(&document, &refund.id, None, difference));
+        let fx =
+            (!difference.is_zero()).then(|| exchange_difference(&document, &refund.id, difference));
         out.push(document);
         out.extend(fx);
     }
@@ -685,6 +710,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross,
             withheld,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(of.company.clone()),
         });
@@ -734,6 +760,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             gross,
             withheld: Decimal::ZERO,
             account: None,
+            debit_of: None,
             contra: None,
             company: Some(company),
         });

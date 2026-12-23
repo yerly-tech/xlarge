@@ -341,6 +341,7 @@ pub(crate) async fn refund_write(
     let (_, brought, came_at) = crate::posting::payment_in_base(
         handle,
         &crate::posting::Received {
+            id: &of.id,
             amount: paid.amount,
             paid_on: &paid.paid_on,
             rate: row.rate,

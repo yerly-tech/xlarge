@@ -95,7 +95,9 @@ the ledger's card on the management overview.
   the day it was given back, under the payment's own profile with its amounts
   below nought, and its exchange difference is its own entry too. The
   payment's entries are never touched by it, so a refund after the month
-  closed leaves that month as it was.
+  closed leaves that month as it was. Refunds and both exchange differences
+  follow the cash account debited by the posted payment, even if the profile
+  changes. A closing difference follows the invoice's receivable account.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on

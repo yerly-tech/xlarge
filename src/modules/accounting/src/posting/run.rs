@@ -45,27 +45,42 @@ pub(crate) async fn documents(
 ) -> Result<Vec<ToPost>> {
     let mut documents =
         xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
-    // Principal and difference share a profile snapshot. Resolve the
-    // debit line before fiscal-position mapping, just as draft does for
-    // the payment. A refund uses the same profile with negative amounts.
-    let cash: HashMap<_, _> = documents
+    // Resolve before posting anything, including a cancellation that will
+    // reverse its invoice. A principal first posted in this run uses the
+    // same profile snapshot as its refunds and exchange differences.
+    let mut debits = HashMap::new();
+    for source in documents.iter().filter_map(|doc| doc.debit_of.as_ref()) {
+        if debits.contains_key(source) {
+            continue;
+        }
+        let debit = standing(ctx.handle(), source).await?.and_then(|entry| {
+            entry
+                .lines
+                .into_iter()
+                .find(|line| line.debit > Decimal::ZERO)
+        });
+        let code = match debit {
+            Some(line) => Some(ledger::account(ctx.handle(), &line.account).await?.code),
+            None => None,
+        };
+        debits.insert(source.clone(), code);
+    }
+    let defaults: HashMap<_, _> = documents
         .iter()
         .filter_map(|doc| {
-            let id = doc
-                .document
-                .strip_prefix("payment:")
-                .or_else(|| doc.document.strip_prefix("refund:"))?;
-            let line = profiles
-                .get(&doc.profile)?
-                .lines
-                .iter()
-                .find(|line| line.side == "debit" && line.amount == "gross")?;
-            Some((format!("fx:{id}"), line.account.clone()))
+            let line = profiles.get(&doc.profile)?.lines.iter().find(|line| {
+                line.side == "debit" && matches!(line.amount.as_str(), "gross" | "owed")
+            })?;
+            Some((doc.document.clone(), line.account.clone()))
         })
         .collect();
     for doc in &mut documents {
-        if let Some(account) = cash.get(&doc.document) {
-            doc.account = Some(account.clone());
+        if let Some(source) = &doc.debit_of {
+            doc.account = debits[source].clone();
+            if doc.account.is_none() {
+                doc.account = defaults.get(source).cloned();
+                doc.debit_of = None;
+            }
         }
     }
     documents.extend(crate::intake::to_post(ctx).await?);
@@ -294,7 +309,17 @@ impl Drafter {
                 OWN_CONTRA => document.contra.clone().unwrap_or_default(),
                 _ => line.account.clone(),
             };
-            let code = account_maps.get(&code).cloned().unwrap_or(code);
+            // A standing entry already includes its fiscal-position mapping.
+            let code = if document.debit_of.is_some()
+                && (line.account == OWN_ACCOUNT
+                    || document.profile.starts_with("payment.")
+                        && line.side == "debit"
+                        && line.amount == "gross")
+            {
+                document.account.clone().unwrap_or_default()
+            } else {
+                account_maps.get(&code).cloned().unwrap_or(code)
+            };
             match self.chart.get(&code) {
                 Some(account) if !account.archived => {
                     let on_debit = (line.side == "debit") != amount.is_sign_negative();

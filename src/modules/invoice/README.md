@@ -154,8 +154,9 @@ name it (spec 020).
   a document recorded in between refuses it as stale, and `record_payment`
   works it out again. The posting run only reads these, so a later document
   or a rate typed later moves nothing posted. Rows an older build recorded
-  have none and are posted as before, a payment an older build's part refund
-  lowered too. The version is moved, and the stale refusal
+  have none. For those payments, accounting supplies the standing principal
+  and cash including the exchange difference. Only an unposted or lowered
+  payment still awaiting correction uses the rate of its day. The version is moved, and the stale refusal
   thrown, ahead of the row it guards, and an invoice's version is read before
   a return's lines, so two lines added to one return at once cannot share a
   reading. A share can come out below nought (payments an older build
