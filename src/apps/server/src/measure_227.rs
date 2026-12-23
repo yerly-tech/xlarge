@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{Datelike, Duration, NaiveDate};
 use serde_json::{Value, json};
 
+use xlarge_platform::agents::memory;
 use xlarge_platform::agents::provider::{Asked, Line, Reply, Said, Scripted};
 use xlarge_platform::agents::turn::{self, Outcome};
 use xlarge_platform::context::Ctx;
@@ -145,18 +146,41 @@ async fn run(registry: &Registry, ctx: &Ctx, words: &str, replies: Vec<Reply>) -
         }));
     }
     let provider = Scripted::answering(lines);
-    let answered = turn::ask_after(
+    let mut answered = memory::converse_choosing(
         registry,
         ctx,
         &provider,
         words,
         RIGHTS,
-        turn::Before {
-            language: Some("en".into()),
-            ..turn::Before::default()
-        },
+        None,
+        &[],
+        Some("en"),
     )
     .await?;
+    // Measure the whole request, including what is sent after each press.
+    let mut steps = Vec::new();
+    while let Some(review) = answered.resume.take() {
+        let mut keys = review.keys.iter();
+        for step in &mut answered.steps {
+            if matches!(step.outcome, Outcome::Waiting) {
+                let key = keys.next().expect("one key per prepared change");
+                let answer = xlarge_platform::once::call(
+                    registry,
+                    ctx,
+                    &step.action,
+                    step.input.clone(),
+                    Some(key),
+                )
+                .await?;
+                step.outcome = Outcome::Done { answer };
+            }
+        }
+        assert!(keys.next().is_none());
+        steps.append(&mut answered.steps);
+        answered = memory::resume(registry, ctx, &provider, &review).await?;
+    }
+    steps.append(&mut answered.steps);
+    answered.steps = steps;
     let requests = recorder.lock().map(|sent| sent.clone()).unwrap_or_default();
     let mut totals = Totals::default();
     for (index, sent) in requests.iter().enumerate() {

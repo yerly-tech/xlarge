@@ -324,7 +324,7 @@ pub async fn run(options: &Options, egress: Egress) -> Result<Report> {
         match asked {
             Ok(answered) => {
                 answer.called = answered.steps.iter().map(|s| s.action.clone()).collect();
-                answer.steps = step_traces(&answered);
+                answer.steps = provider.steps(&answered)?;
                 answer.step_count = answer.steps.len();
                 answer.words = answered.words.clone();
                 answer.labels = answered.labels.clone();
