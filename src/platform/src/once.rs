@@ -13,14 +13,25 @@
 //! with the table and a guess at a phone number confirm the guess. So the line
 //! drawn is the action: the same key for another action is refused.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use futures::FutureExt;
+use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument;
 
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::registry::{ActionKind, Registry};
+
+tokio::task_local! {
+    static TURN: Arc<OwnedSemaphorePermit>;
+}
+
+/// Share the workspace turn with any keyed write the request starts.
+/// The last of the request and the write to finish releases the turn.
+pub async fn with_turn<T>(turn: OwnedSemaphorePermit, request: impl Future<Output = T>) -> T {
+    TURN.scope(Arc::new(turn), request).await
+}
 
 // Register before spawning so shutdown also sees work whose caller went
 // away before the first poll. The server bounds the whole drain.
@@ -48,7 +59,7 @@ pub const LONGEST_KEY: usize = 200;
 /// "repeated": true }`. A read, or a write with no key, is simply called.
 ///
 /// A key is taken before the write and given back if the write is refused, so
-/// a write that failed may be sent again with the same key. One sent again
+/// a refused write may be sent again with the same key. One sent again
 /// while the first is still running is told so (`once.in_flight`).
 pub async fn call(
     registry: &Registry,
@@ -83,9 +94,13 @@ pub async fn call(
     let name = name.to_owned();
     ACTIVE.send_modify(|count| *count += 1);
     let active = ActiveWrite;
+    // Spawned tasks do not inherit task locals. A single-workspace server
+    // and callers outside the door have no turn to carry.
+    let turn = TURN.try_with(Arc::clone).ok();
     tokio::spawn(
         async move {
             let _active = active;
+            let _turn = turn;
             keyed(&registry, &ctx, &name, input, id).await
         }
         .in_current_span(),
@@ -134,10 +149,12 @@ async fn keyed(
     let result = std::panic::AssertUnwindSafe(registry.call(ctx, name, input))
         .catch_unwind()
         .await
-        .unwrap_or_else(|_| {
+        .map_err(|_| {
+            // The action may already have committed. Leave the claim held
+            // and bypass the ordinary refusal path below.
             tracing::error!(action = name, "keyed write panicked");
-            Err(AppError::internal("shell.failed"))
-        });
+            AppError::internal("shell.failed")
+        })?;
     match result {
         Ok(answer) => {
             let written = answer

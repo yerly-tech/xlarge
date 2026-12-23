@@ -120,9 +120,15 @@ new key of at least 128 random bits for every new intent, the same key only
 for the same thing sent again (2026-10-05).
 
 The server runs the claim, the write and settlement in one task. The
-request waits for it. Closing the connection leaves it running. A refusal
-or a panic in the action gives the key back. Graceful shutdown waits for
-these tasks within the same bound as other work (normally 20 seconds).
+request waits for it. Closing the connection leaves the task running.
+Where the door limits concurrent requests per workspace, the task shares
+the request’s turn until it finishes settling the key. Graceful shutdown
+waits for these tasks within the same bound as other work (normally 20 seconds).
+
+An ordinary refusal gives the key back. A panic can happen after the record
+has been written, so the server answers 500 and keeps the key held. A retry
+then gets `once.in_flight` until the key is a day old, just as for a killed
+process.
 
 A process killed after claiming a key, including at the shutdown bound,
 can leave it running whether or not the write landed. The person sees

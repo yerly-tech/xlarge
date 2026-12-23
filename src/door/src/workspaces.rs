@@ -182,7 +182,7 @@ pub async fn one_turn_each(State(api): State<Api>, request: Request, next: Next)
         None => false,
     };
     let turns = api.turns.of(&tenant, signed_in);
-    let Ok(Ok(_turn)) = tokio::time::timeout(WAIT, turns.acquire_owned()).await else {
+    let Ok(Ok(turn)) = tokio::time::timeout(WAIT, turns.acquire_owned()).await else {
         tracing::warn!(
             tenant = tenant.as_str(),
             in_flight = IN_FLIGHT,
@@ -190,7 +190,7 @@ pub async fn one_turn_each(State(api): State<Api>, request: Request, next: Next)
         );
         return ApiError::from(AppError::too_many("workspace.busy")).into_response();
     };
-    next.run(request).await
+    xlarge_platform::once::with_turn(turn, next.run(request)).await
 }
 
 #[cfg(test)]
