@@ -68,7 +68,7 @@ mod document;
 mod lending;
 mod policies;
 mod redact;
-mod spoken;
+pub mod spoken;
 mod unchanged;
 
 pub use crate::gate::Gate;

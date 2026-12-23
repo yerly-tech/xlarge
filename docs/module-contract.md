@@ -80,6 +80,9 @@ A mounted screen may rely on a query action supplied by its host. If the
 product lacks that action, the mount logs the module and screen once and
 omits the screen from those a turn may open. A `[[spoken]]` declaration
 that names the missing action or unavailable screen still stops startup.
+When a mounted screen has its query but a form names an absent host
+action, the screen remains available without that submit control. A
+form-only screen without its host action is omitted.
 The main server requires every screen's query except for disabled scripts.
 
 `Product::mount` answers that set on the company edition (`books_mounted`) and
@@ -1039,6 +1042,14 @@ query without a subject, owned by this module or one in `depends_on`.
 It must require no fresh sign-in. The person's permissions still apply.
 Both the server and mounted products check the declarations at startup
 and list them through `Registry::spoken()`.
+
+The reader matches the whole sentence in the person's language. It accepts
+up to 1,024 UTF-8 bytes, composes Unicode (NFC), lowercases using the
+language's rules and collapses whitespace. Write each placeholder as a
+separate word. It captures one or more words with their original spelling
+and byte range. Distinct splits require clarification. A captured value
+is never read as another instruction. Number and date fields remain
+unsupported and fail declaration checks.
 
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of
