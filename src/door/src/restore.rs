@@ -292,7 +292,7 @@ async fn newer_than_this_build(
     let rows: Vec<serde_json::Value> = handle
         .conn()
         .query(format!(
-            "SELECT module, version FROM {}",
+            "SELECT module, version, definitions_version FROM {}",
             schema::VERSION_TABLE
         ))
         .await
@@ -304,7 +304,10 @@ async fn newer_than_this_build(
         let Some(module) = row["module"].as_str() else {
             continue;
         };
-        let Some(stored) = row["version"].as_u64() else {
+        let Some(stored) = row["version"]
+            .as_u64()
+            .max(row["definitions_version"].as_u64())
+        else {
             continue;
         };
         if let Some(&build) = build_versions.get(module)

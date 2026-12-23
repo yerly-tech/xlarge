@@ -76,6 +76,12 @@ and invoice depends on sales and products; products depends on uom. Purchase
 is not in the set. `src/console/Cargo.toml` names those ten module crates at
 the same rev as `xlarge-platform` and `xlarge-door`.
 
+A mounted screen may rely on a query action supplied by its host. If the
+product lacks that action, the mount logs the module and screen once and
+omits the screen from those a turn may open. A `[[spoken]]` declaration
+that names the missing action or unavailable screen still stops startup.
+The main server requires every screen's query except for disabled scripts.
+
 `Product::mount` answers that set on the company edition (`books_mounted`) and
 answers none on the games edition. The company edition names `Muhasebe` in
 `Product::groups` (`COMPANY_GROUPS`). The door asks `books.see` after the role
@@ -224,6 +230,13 @@ letter into a plain `i` and a combining dot — so a product stored under one ke
 was searched for under another and was simply not found. The platform's schema
 is applied before any module's, so the function is there.
 
+**Declare the unit of every new integer money field.** Variant surcharges,
+minimum price margins, carrier fees and monetary band thresholds store hundredths
+of a major unit in every currency. Loyalty discounts and payment intents store
+the document currency's minor units. Landed costs and shares use the posting
+currency's minor units at the recorded scale. Older postings without a scale
+keep two places.
+
 **Work money out with `fn::money_line_gross`, as the screens do.** A rule in a
 schema, or an alert's query, that asks what a document comes to — never more
 paid than is open, an invoice still owed past its day — reads the platform's
@@ -263,13 +276,36 @@ the same definition included, so a file sent whole rebuilt every index in it
 (spec 139). The platform takes a file's `DEFINE INDEX OVERWRITE` statements out
 and sends each after the rest, only when its fingerprint (table, name, the
 statement with its spaces folded) differs, SurrealDB no longer shows the same
-definition, or its build is not `ready`. Write one index to a statement with
+definition, or its build failed. Write one index to a statement with
 plain names; a quoted name is sent every time, as before. A new or changed
 ordinary index on a workspace in use builds `CONCURRENTLY` behind a server that
-answers, and its file is offered again at each boot until it is `ready`; a
-`UNIQUE` one is always built before the server answers, because 3.3.4 lets a
+answers. A `UNIQUE` one is always built before the server answers, because 3.3.4 lets a
 duplicate in while one builds in the background. Changing an index's text, a
 comment inside it included, rebuilds it; re-indenting does not.
+
+After any storage format rebuild, the statement recording a schema or
+extension checks every index against its definition and requires `ready`,
+including unique indexes and those skipped earlier. If the check fails,
+the server or command reapplies the file up to twice. Continued interference
+leaves the file unrecorded and appears in `/health`.
+If a build fails or the watch stops, the next start retries the file.
+Use `OVERWRITE` when changing an index. A file cannot be recorded if
+`IF NOT EXISTS` leaves a different definition in place or if the file
+removes an index it defines.
+Servers check the live definition and start a build in one database statement.
+Servers requesting the same definition follow one build. A different definition
+replaces even a running build. If another writer replaces the requested index
+during the watch, the server retries twice before reporting a conflict through
+`/health`. There is no limit on total build time.
+A watch reports a stall after 30 minutes without a row scanned or an update
+applied. A later start checks the live definition again.
+Once definitions, backfills and constraints are in place, features such as
+automation can use them while ordinary indexes build. A restore starts at
+version zero and its source version only informs one-time migrations.
+
+One-shot commands such as `admin schema apply` and `admin tenant import`
+report how many indexes they are waiting for in each file. They wait through
+the version write and name the table and index if a build fails.
 
 **A hook is narrow on purpose.** It may refuse, it may do something of its own,
 and it may not change what the caller is answered with — an answer that depended
@@ -407,8 +443,8 @@ tenant.
 | Entitlement | automatic | A module nobody granted cannot be called at all — every path, including an approved request's effect and the module's own alert rules. No row means denied. |
 | Audit | automatic | Every write leaves a hash-linked entry. A handler that wants the before-image calls `ctx.remember(&row)` on its way past. One exception: a pass that changed nothing may say so with `registry::unchanged(answer)`, and then no entry is written — the handler states it, the registry never works it out, and a handler that claims it while also remembering a row is contradicted, recorded and shouted at. |
 | Read policy | `[[read_policies]]` in `module.toml` | Fields of a read's answer a role does not see: the reads, the answer's keys, `hidden_from = ["staff"]`. The registry masks them wherever the read is asked from — a screen, the API, an agent, an export — and a read that showed them to somebody allowed is in the chain when it is the one named `recorded_on` (a record's card, with its `kind` and `id`) or a file taken away; a list is not, and what the chain keeps is that they were shown, never what they were (spec 023). The partners' tax number is the first. |
-| Erasure | `[[personal]]` and `[[keeps]]` in `module.toml` | One path for a person's data, in the platform (spec 030). A module names each table of its own that holds a person and the fields that are theirs: `[[personal]] table = "partner", fields = [...]`. For a table added after version 1, set `since_schema` to the first module schema version that defines it. Erasure checks the workspace’s applied version when a table is absent and stops if the table should exist. Tables still present after a module is switched off remain subject to erasure. Erased, a field that must hold text becomes `Erased #n`, the erasure's number, and an optional one is emptied; nothing else on the row is touched, and a row with a `version` moves by one. `of = "<link field>"` says the fields go when the person that link names is erased (a sample request's contact goes with its customer); `kept_from = "<day or instant>"` gives the table a retention period, which each workspace sets in years and the monthly job reads; `erased_by = "<action>"` names a table erased another way (an account, spec 014). `legal_years = <n>` says the law keeps the rows that long (a health file 15 years after its person left, a consent to commercial messages 3 years after it ended): erasing their person leaves them as they are, a request naming one is refused until its years from `kept_from` have passed (and always where it has none), and the monthly job asks for it once they have. `[[keeps]] table, link, day` says rows of yours keep another module's person while they are kept: the monthly job counts that person's years from the last of them (an invoice keeps its customer). Every field an action marks `personal` must be named by a `[[personal]]` of its module, and every declaration must hold against the schema, or the build fails (`every_personal_declaration_holds`). An owner asks from the record's screen, a second person decides through `approval`, and the run, the log and the files are the platform's: a module writes no erasure code. A record of yours the law keeps keeps its own copy (an issued invoice's customer, a result's analyst), because erasure clears the person, not the copies. |
-| Reports in words | `[[reportable]]` in `module.toml` | The sources `report.run` may read (spec 148, part D). One block per source: `name`, `table`, the field a period applies to (`date`), and `[[reportable.fields]]` with each field's `kind` (`text`, `number`, `money`, `date`, `datetime`, `bool`, `enum`, `ref:<table>`) and which of `filter`, `group`, `sum`, `count`, `sort`, `show` it allows. A field reached through a link names its `path` (`invoice.partner`) and is read through it, so a payment can be grouped by its customer. Nothing undeclared is reachable: the server builds the query from these names with bound values only, and a source's fields are checked against the schema and against `[[personal]]` when the build is read (`every_reportable_declaration_holds`). A field is personal exactly when `[[personal]]` names it; a read policy keeps one from a role. A source answers the reader's companies only: a table with no company of its own that hangs from a company's record names that path in `company.rs` (`THROUGH`), and `company_reads_walks` fails until it does. |
+| Erasure | `[[personal]]` and `[[keeps]]` in `module.toml` | One path for a person's data, in the platform (spec 030). A module names each table of its own that holds a person and the fields that are theirs: `[[personal]] table = "partner", fields = [...]`. For a table added after version 1, set `since_schema` to the first module schema version that defines it. Erasure checks the workspace’s applied version when a table is absent and stops if the table should exist. Tables still present after a module is switched off remain subject to erasure. Erased, a field that must hold text becomes `Erased #n`, the erasure's number, and an optional one is emptied; nothing else on the row is touched, and a row with a `version` moves by one. `of = "<link field>"` says the fields go when the person that link names is erased (a sample request's contact goes with its customer); `kept_from = "<day or instant>"` gives the table a retention period, which each workspace sets in years and the monthly job reads; `erased_by = "<action>"` names a table erased another way (an account, spec 014). `legal_years = <n>` says the law keeps the rows that long (a health file 15 years after its person left, a consent to commercial messages 3 years after it ended): erasing their person leaves them as they are, a request naming one is refused until its years from `kept_from` have passed (and always where it has none), and the monthly job asks for it once they have. `[[keeps]] table, link, day` says rows of yours keep another module's person while they are kept: the monthly job counts that person's years from the last of them (an invoice keeps its customer). `since_schema` on it means the same as on `[[personal]]`: a table that should be there and is not stops the job, so nobody is erased because a reason to keep them could not be read. Every field an action marks `personal` must be named by a `[[personal]]` of its module, and every declaration must hold against the schema, or the build fails (`every_personal_declaration_holds`). An owner asks from the record's screen, a second person decides through `approval`, and the run, the log and the files are the platform's: a module writes no erasure code. A record of yours the law keeps keeps its own copy (an issued invoice's customer, a result's analyst), because erasure clears the person, not the copies. |
+| Reports in words | `[[reportable]]` in `module.toml` | The sources `report.run` may read (spec 148, part D). One block per source: `name`, `table`, the field a period applies to (`date`), and `[[reportable.fields]]` with each field's `kind` (`text`, `number`, `money`, `date`, `datetime`, `bool`, `enum`, `ref:<table>`) and which of `filter`, `group`, `sum`, `count`, `sort`, `show` it allows. A field reached through a link names its `path` (`invoice.partner`) and is read through it, so a payment can be grouped by its customer. A `path` with no dot names another column of the same table, which the field is then read from: a payment's `amount` reads `held`, what it still holds after its refunds. Nothing undeclared is reachable: the server builds the query from these names with bound values only, and a source's fields are checked against the schema and against `[[personal]]` when the build is read (`every_reportable_declaration_holds`). A field is personal exactly when `[[personal]]` names it; a read policy keeps one from a role. A source answers the reader's companies only: a table with no company of its own that hangs from a company's record names that path in `company.rs` (`THROUGH`), and `company_reads_walks` fails until it does. |
 | Automation rules | `[[automation]]` in `module.toml` | The tables an automation rule may name (spec 178). One block per table, saying one way a record's company is told: `company`, the field that holds it or the path through the parent (`company_ref`, `invoice.company`); `shared`, why every company sees every record; or `about`, for a record that names another. `[automation.writes]` names the fields a rule may change and the action that owns each (`stage = "crm.move"`): the rule's write is that action's call, as the rule's author, with its approvals, and it is sent `id`, `version` and the field. A read, an action that asks to be confirmed and one in `[gates]` stop the boot. Anything undeclared is closed to rules, and `rule_tables.rs` walks every declaration against the schema and the company wall. |
 | Numbers | `series` | Invoice numbers and sample codes, with a prefix, a reset policy and a preview. Gapless under load, and the year turns where the tenant is. |
 | Scheduled work | `jobs` | A job is one of your own actions on a schedule, run by whichever server is free, with a lock nobody has to clear. `jobs::ensure` is a **declaration**, re-applied like a schema: the action, its input and its timing are brought up to what this build says, while the workspace keeps when the job is next due, how many times it has run and whether somebody switched it off. A module declares its jobs in `seed()` but **outside** `seed::once`, and the server applies them when the module is granted and again at every boot, for every module that workspace has been given. |
@@ -651,6 +687,14 @@ path can forget one. An instant is absolute and carries no zone, which is why
 the database may stamp it. An instant your own Rust decides comes from
 `Clock::now()`, never `Utc::now()`. A *day* is rule 15's business and always
 `LocalDay`.
+
+**Only `handle.now()` stamps `journal_entry.created_at`.** Each writer reads
+the clock once per transaction attempt and shares that instant across both
+ledgers. Imports and duplicates get a fresh stamp too. For editor writes the
+closed-month guard checks the grant at the later of that stamp and the newest
+stamp in the same company, ledger and journal. Writers can commit out of order
+while a grant holds, and a clock step back cannot reopen an expired grant once
+the journal has moved on. Record sessions use the database's own time.
 
 **What the macro expects.** `modules_in_this_build!` needs each crate to expose
 `manifest()`, `SCHEMA`, `SURFACES` of any length, `dictionary(&str)`,
@@ -961,6 +1005,40 @@ A module that adds such a line of its
 own calls `reached` there. `gate_walks::every_write_an_agent_calls_is_a_proposal_or_moves_nothing`
 calls every write of the build as an agent and finds nothing posted, paid,
 spent, sent or published.
+
+**Actions a person may ask for in words** (ADR 0051). Add one optional
+`[[spoken]]` table per action in `module.toml`. For example,
+
+```toml
+# turkish-on-purpose: the example needs a phrase in each supported language.
+[[spoken]]
+action = "partners.get"
+screen = "partners.partner"
+phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunden {id} öffnen"] }
+fields = { id = "record:partners.list" }
+```
+
+Use an existing screen and the module's own action. Gated actions, actions
+requiring confirmation or renewed sign-in, and writes without `script_safe`
+stop the build. The list grants no rights.
+
+Give each language in `i18n::LANGUAGES` at least one phrase and use no
+other language. Each phrase needs words outside its placeholders. Each
+`{name}` must occur at most once per phrase and refer to a declared input
+field. Use every field at least once in each language. Two actions must be
+distinguishable after Unicode composition, lowercasing and whitespace
+normalisation. A placeholder takes one or more words. A whole sentence
+must match at most one action (ADR 0051).
+
+Use `fields = {}` for no inputs. Use `"text"` or `"record:module.list"`
+for a field. The registry knows the fields submitted by forms, the
+subject of a screen query and `query` for a searchable table. A field
+that no screen sends to that action stops startup, including when no
+inputs are known. A record source must be a read used as a paged screen
+query without a subject, owned by this module or one in `depends_on`.
+It must require no fresh sign-in. The person's permissions still apply.
+Both the server and mounted products check the declarations at startup
+and list them through `Registry::spoken()`.
 
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of

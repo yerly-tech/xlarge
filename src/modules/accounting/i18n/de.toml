@@ -92,6 +92,7 @@
 "accounting.only_adjustment_changes_base" = "Nur eine Ledger-Anpassung darf diese Basisverknüpfung tragen."
 "accounting.adjustment_reversal_same_ledger" = "Eine Anpassung wird nur in ihrem eigenen Ledger und mit Grund storniert."
 "accounting.adjustment_without_company" = "Die Gesellschaft der Anpassung konnte nicht bestimmt werden."
+"accounting.adjustment_not_replaced" = "Eine Anpassung wird storniert und nicht durch eine andere Buchung ersetzt."
 "accounting.amount_out_of_range" = "Die Summe liegt außerhalb des unterstützten Bereichs ganzer kleinster Währungseinheiten."
 "accounting.no_base_currency" = "Die Währung des Arbeitsbereichs ist nicht verfügbar."
 "accounting.bad_currency_places" = "Die Währung des Arbeitsbereichs hat eine ungültige Anzahl von Dezimalstellen."

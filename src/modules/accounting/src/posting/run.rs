@@ -20,7 +20,8 @@ use super::standing::{loss, standing, times_posted, wanted};
 pub struct Ran {
     pub posted: usize,
     pub reversed: usize,
-    /// Documents whose day falls into a closed month.
+    /// Documents never posted whose day falls into a closed month, and
+    /// changes to posted ones while the run's own month is closed.
     pub waiting: usize,
     pub refused: Vec<Refused>,
 }
@@ -38,9 +39,50 @@ pub struct Refused {
 
 /// Every document the ledger posts: what invoice issued, was paid and came
 /// back, and what goods cost and were worth as they moved (spec 079).
-pub(crate) async fn documents(ctx: &Ctx) -> Result<Vec<ToPost>> {
+pub(crate) async fn documents(
+    ctx: &Ctx,
+    profiles: &HashMap<String, Profile>,
+) -> Result<Vec<ToPost>> {
     let mut documents =
         xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
+    // Resolve before posting anything, including a cancellation that will
+    // reverse its invoice. A principal first posted in this run uses the
+    // same profile snapshot as its refunds and exchange differences.
+    let mut debits = HashMap::new();
+    for source in documents.iter().filter_map(|doc| doc.debit_of.as_ref()) {
+        if debits.contains_key(source) {
+            continue;
+        }
+        let debit = standing(ctx.handle(), source).await?.and_then(|entry| {
+            entry
+                .lines
+                .into_iter()
+                .find(|line| line.debit > Decimal::ZERO)
+        });
+        let code = match debit {
+            Some(line) => Some(ledger::account(ctx.handle(), &line.account).await?.code),
+            None => None,
+        };
+        debits.insert(source.clone(), code);
+    }
+    let defaults: HashMap<_, _> = documents
+        .iter()
+        .filter_map(|doc| {
+            let line = profiles.get(&doc.profile)?.lines.iter().find(|line| {
+                line.side == "debit" && matches!(line.amount.as_str(), "gross" | "owed")
+            })?;
+            Some((doc.document.clone(), line.account.clone()))
+        })
+        .collect();
+    for doc in &mut documents {
+        if let Some(source) = &doc.debit_of {
+            doc.account = debits[source].clone();
+            if doc.account.is_none() {
+                doc.account = defaults.get(source).cloned();
+                doc.debit_of = None;
+            }
+        }
+    }
     documents.extend(crate::intake::to_post(ctx).await?);
     Ok(documents)
 }
@@ -59,12 +101,12 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
     let by = "posting";
     let today = ctx.today().to_string();
     crate::intake::collect_pending(ctx).await?;
-    let documents = documents(ctx).await?;
     let profiles: HashMap<String, Profile> = profiles(handle)
         .await?
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
+    let documents = documents(ctx, &profiles).await?;
     let mut drafter = Drafter::new(handle).await?;
     let sides = drafter.sides();
     let places = crate::intake::places(ctx).await?;
@@ -83,23 +125,32 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             {
                 continue;
             }
-            // Undone, or its amount moved: what stands is reversed — on the
-            // day it was undone, or today when it moved.
-            let day = match (&document.undone_on, wanted) {
-                (Some(day), false) => day.clone(),
-                _ => today.clone(),
-            };
-            if ledger::closed(handle, &day[..7]).await? {
+            // Undone, or its amount moved: what stands is changed on the
+            // run's day, whatever day the document has or was undone on, and
+            // only when the reversal and its replacement can both be written.
+            if ledger::closed(handle, &today[..7]).await? {
                 ran.waiting += 1;
                 continue;
             }
-            ledger::reverse_entry(handle, by, &posted.id, &day, None).await?;
-            ran.reversed += 1;
-        }
-        if !wanted {
+            if !wanted {
+                ledger::reverse_entry(handle, by, &posted.id, &today, None).await?;
+                ran.reversed += 1;
+                continue;
+            }
+        } else if !wanted {
             continue;
         }
-        if ledger::closed(handle, &document.day[..7]).await? {
+        let n = times_posted(handle, &document.document).await? + 1;
+        // Posted before: a change, on the run's day, also where an earlier
+        // build reversed it and wrote no replacement because the document's
+        // own month was closed. Never posted: on its own day, which waits
+        // while its month is closed (2026-10-03).
+        let day = if n > 1 {
+            today.clone()
+        } else {
+            document.day.clone()
+        };
+        if ledger::closed(handle, &day[..7]).await? {
             ran.waiting += 1;
             continue;
         }
@@ -120,30 +171,32 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
             }
         };
         crate::analytic::carry(handle, &document.document, places, &sides, &mut lines).await?;
-        let n = times_posted(handle, &document.document).await? + 1;
-        let written = ledger::write(
-            handle,
-            by,
-            Draft {
-                day: document.day.clone(),
-                // The document's own reference. The profile id (`sale.home`) is
-                // a code the profile screen names; writing the code here put
-                // it on the journal as text.
-                description: document.reference.clone(),
-                source: "posting",
-                posting: Some(format!("{}#{n}", document.document)),
-                reverses: None,
-                document: Some(document.document.clone()),
-                journal: journal_of(&document.profile).into(),
-                company: document.company.clone(),
-                lines,
-            },
-        )
-        .await;
+        let draft = Draft {
+            day,
+            // The document's own reference. The profile id (`sale.home`) is
+            // a code the profile screen names; writing the code here put
+            // it on the journal as text.
+            description: document.reference.clone(),
+            source: "posting",
+            posting: Some(format!("{}#{n}", document.document)),
+            reverses: None,
+            document: Some(document.document.clone()),
+            journal: journal_of(&document.profile).into(),
+            company: document.company.clone(),
+            lines,
+        };
+        let written = match &standing {
+            Some(posted) => ledger::replace_entry(handle, by, &posted.id, &today, draft).await,
+            None => ledger::write(handle, by, draft).await,
+        };
         match written {
-            Ok(_) => ran.posted += 1,
+            Ok(_) => {
+                ran.posted += 1;
+                ran.reversed += usize::from(standing.is_some());
+            }
+            // Another run wrote it between this one's reading and its write.
             Err(err)
-                if err.code == "db.duplicate"
+                if says_another_run_wrote(&err.code, standing.is_some())
                     && crate::posting::standing(handle, &document.document)
                         .await?
                         .is_some() => {}
@@ -151,6 +204,15 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         }
     }
     Ok(ran)
+}
+
+/// Whether a refused write can mean that another run wrote the document first.
+/// A run that `replaces` an entry may read it before the other run commits, and
+/// is then told the entry is already reversed. The caller still asks whether an
+/// entry stands: one somebody reversed by hand meanwhile has no replacement,
+/// and that refusal is passed on.
+fn says_another_run_wrote(code: &str, replaces: bool) -> bool {
+    code == "db.duplicate" || (replaces && code == "accounting.already_reversed")
 }
 
 /// The chart, and each partner's fiscal-position account maps asked once, that
@@ -247,7 +309,17 @@ impl Drafter {
                 OWN_CONTRA => document.contra.clone().unwrap_or_default(),
                 _ => line.account.clone(),
             };
-            let code = account_maps.get(&code).cloned().unwrap_or(code);
+            // A standing entry already includes its fiscal-position mapping.
+            let code = if document.debit_of.is_some()
+                && (line.account == OWN_ACCOUNT
+                    || document.profile.starts_with("payment.")
+                        && line.side == "debit"
+                        && line.amount == "gross")
+            {
+                document.account.clone().unwrap_or_default()
+            } else {
+                account_maps.get(&code).cloned().unwrap_or(code)
+            };
             match self.chart.get(&code) {
                 Some(account) if !account.archived => {
                     let on_debit = (line.side == "debit") != amount.is_sign_negative();
@@ -292,5 +364,25 @@ impl Drafter {
             None => None,
         };
         Ok(posted.says(document, drafted.as_deref()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_another_run_wrote;
+
+    #[test]
+    fn a_run_that_lost_the_race_knows_it_from_the_refusal() {
+        for (code, replaces, lost) in [
+            ("db.duplicate", false, true),
+            ("db.duplicate", true, true),
+            ("accounting.already_reversed", true, true),
+            // A first posting reverses nothing, so this is not its race.
+            ("accounting.already_reversed", false, false),
+            ("accounting.period_closed", true, false),
+            ("db.conflict", true, false),
+        ] {
+            assert_eq!(says_another_run_wrote(code, replaces), lost, "{code}");
+        }
     }
 }

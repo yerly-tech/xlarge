@@ -92,3 +92,28 @@ async fn the_mount_migrates_and_sows_both_modules() {
     mount.migrate_all(&handle).await.expect("migrated twice");
     mount.seed(&handle).await.expect("sown again");
 }
+
+#[test]
+fn mounted_actions_have_their_screens_gates_and_spoken_checks() {
+    let mut registry = Registry::new();
+    xlarge_door::mount![xlarge_module_partners]
+        .unwrap()
+        .add_to(&mut registry)
+        .unwrap();
+    assert!(
+        registry
+            .spoken()
+            .any(|entry| entry.action == "partners.get")
+    );
+    assert!(registry.is_gated(registry.get("partners.add_bank").unwrap()));
+
+    let mut modules = xlarge_door::mounted_modules![xlarge_module_partners];
+    modules[0].manifest = || {
+        let mut manifest = xlarge_module_partners::manifest()?;
+        manifest.spoken[0].screen = "partners.absent".into();
+        Ok(manifest)
+    };
+    let mount = xlarge_door::mount::Mount::new(modules, vec![]).unwrap();
+    let err = mount.add_to(&mut Registry::new()).unwrap_err();
+    assert_eq!(err.code, "registry.spoken_unknown_screen");
+}

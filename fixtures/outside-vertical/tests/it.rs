@@ -257,3 +257,25 @@ async fn a_hive_s_page_carries_its_number_and_marks_through_the_report_port() {
     assert_eq!(marks.len(), 1);
     assert!(marks[0].starts_with("38.5 kg"), "{marks:?}");
 }
+
+#[test]
+fn a_vertical_cannot_invent_a_list_input() {
+    prepared();
+    let mut registry = xlarge::modules::registry().unwrap();
+    let mut manifest = apiary_hives::manifest().unwrap();
+    // turkish-on-purpose: the declaration must have all three languages.
+    manifest.spoken.push(xlarge_platform::manifest::SpokenDecl {
+        action: "hives.list".into(),
+        screen: "hives.list".into(),
+        phrases: [
+            ("en".into(), vec!["find hive {nmae}".into()]),
+            ("tr".into(), vec!["kovan ara {nmae}".into()]),
+            ("de".into(), vec!["Bienenstock {nmae} suchen".into()]),
+        ]
+        .into(),
+        fields: [("nmae".into(), xlarge_platform::manifest::SpokenField::Text)].into(),
+    });
+    let err = registry.declare_spoken(&manifest).unwrap_err();
+    assert_eq!(err.code, "registry.spoken_unknown_input");
+    assert_eq!(err.params["action"], "hives.list");
+}

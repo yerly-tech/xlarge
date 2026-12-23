@@ -1,0 +1,1 @@
+- Subcontract orders show material cost and total worth at the currency’s precision. Stored costs retain the full moving average.

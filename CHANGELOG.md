@@ -115,7 +115,9 @@ it is published.
 
 - The English and Turkish READMEs open with a global headline, link straight to `https://xl.yerly.app`, carry the Ratatui badge and add an Acknowledgements section; the self-host drill's default previous build is now `7bf65e6`, the first published commit.
 - The community core is FSL-1.1-ALv2, the Functional Source License with the Apache 2.0 future licence: `LICENSE` is its text, `LICENSES/Apache-2.0.txt` the future licence's, the workspace and fixtures say `FSL-1.1-ALv2`, `deny.toml` allows it for our own crates, `NOTICE` names the SurrealDB Business Source License limit, and `TRADEMARKS.md` says what the names Yerly XL and Yerly permit. Contributions are accepted under the Yerly XL CLA (`CLA.md`, `CLA-corporate.md`), recorded in `.github/cla-signers.txt`; the pull request template asks for it instead of a sign-off (ADR 0029, amended 2026-12-13).
+- The server's admin commands are split into smaller files by subject, with the same command names and behaviour.
 - The README opens with what the product is, why, its modules and its status; the Turkish README says the same.
+- Split the SurrealQL scanner, schema helpers, alert rule checks and takeout checks into separate files without changing their behaviour.
 - The import module's screen is called Import from another ERP (Başka bir ERP'den içe aktarma, Import aus einem anderen ERP), and its help describes the formats it reads.
 - The installer's page is `docs/installer.md` (was `docs/harbor.md`), and the documents call it the installer or `xlarge`.
 - The dependencies move by patch: rig-core 0.47.1 to 0.47.2, webpki-roots
@@ -134,6 +136,7 @@ it is published.
 - The server image builds at Rust 1.100.0, and the stack pins SurrealDB 4.1.2
   (`deploy/Dockerfile`, `docs/upstream.toml`).
 - Harbor is the `xlarge` command; the server is `xlarge-server` (spec 182).
+- The report module in `xlarge-platform` is split into submodules under `src/platform/src/report/`, each under 800 lines, with no behaviour change.
 - Sales orders are split into submodules under `src/modules/sales/src/orders/` (`actions`, `model`, `read`, `state`, `write`), moving code only.
 - Harbor's update code is split into submodules under `src/harbor/src/update/`, each under 800 lines, with no behavior change.
 - The XML-RPC door code is split into submodules under `src/door/src/xmlrpc/`, each under 800 lines, with no behavior change.
@@ -148,9 +151,11 @@ it is published.
 
 ### Fixed
 
+- Lock exceptions granted from now on end at midnight in the workspace's time zone, not 00:00 UTC; grants already stored keep their end (#219). Entries may commit out of order while a grant holds. The database checks editor writes at the later of the entry's stamp and the newest stamp in its company, ledger and journal, so a clock step back cannot reopen an expired grant once the journal has moved on (accounting schema 38).
 - A foreign-currency invoice settled in parts now leaves the customer's receivable at exactly nought in the workspace's currency. Each payment, price credit note and customer return stores, when it is recorded, its share of what the invoice put on 120, so the one that settles the last cent takes the last kuruş (3.33 and 6.67 dollars of a 10.00 invoice at 41.50 take 138.20 and 276.80). A new invoice converts its VAT on its own and puts the rest on revenue (8.33 dollars with 20 percent VAT at 41.50 posts 345.69 and 69.31), and stores what it posts. A payment stores the rate of its day and the cash that arrived; a payment day with no rate at all for the currency is refused, naming the currency and the day, where the invoice's rate was silently used. The posting run reads what was stored, so a rate typed later or a later document moves nothing already posted. Rows recorded before keep the formula they were posted with (invoice schema 35).
 - That foreign-currency settlement also holds when documents race, shares come out below nought, a rate is missing, money is part refunded and amounts are huge. A payment, credit note or return line worked out against an invoice that another document moved meanwhile (two lines added to one return at once, say) is refused as stale before anything is written or any cap is asked, and a payment is worked out again, three times at most. A share below nought, which payments an older build recorded can leave, is posted as a correction: the same amounts on the other sides, the VAT and the withholding kept on theirs; the run compares sides as well as amounts, so a one-kuruş gain that turns into a one-kuruş loss is posted again. A part refund that leaves a payment no exchange difference reverses the one it had, so no kuruş of gain stays on 646. A debit note that would carry the receivable past what the books hold is refused with `invoice.amount_too_large`, and no sum wraps or saturates. A bank transfer confirmed on a day with no rate for its currency is refused with `invoice.no_rate_for_the_day` and stays pending; money a provider took whose invoice payment cannot be recorded names why on its transaction (`unrecorded`) until a later delivery records it, on the day the money was taken and at that day's rate. A customer return whose withholding cancels a share below nought, so that its gross is nought, is posted too (payment schema 12).
 - Changing a cloud model endpoint without entering a new key clears the saved key. Each request reads the endpoint and key together so a concurrent settings change cannot send one provider’s key to another.
+- A posted document that changes or is undone after its month closed, such as a partly refunded or voided payment, is no longer left reversed with nothing in its place: the posting run writes the reversal and the new amount together on its own day in both ledgers, or writes nothing and waits while its own month is closed. A payment an earlier run left reversed only is posted again on the run's day.
 - Two receipts on one purchase order line at the same moment no longer end as "busy" when the first takes what is left. The second is refused as receiving more than was ordered, as it is when the receipts come one after the other.
 - A tax-tag rewrite now records each changed line and its invoice in the audit chain. Each rewrite can change only the tag of its listed lines, once (invoice schema 33, #220).
 - Moving a workspace with a new takeout keeps community modules the owner switched on beyond its kind and leaves switched-off preset modules off after restart. The restore command names any the destination cannot grant.
@@ -276,6 +281,7 @@ it is published.
   again at 23:00 when the clocks go back, and 08:00 stays 08:00 after they
   go forward.
 - An automation schedule with `at_hour` runs at that hour where the workspace is and keeps its local hour across daylight saving, and a date rule reads a stored instant as the workspace day rather than its UTC prefix.
+- Erasure requests and the monthly retention job now work in workspaces where some modules were never switched on. Both stop if a table that should exist is missing, so a lost invoice table cannot shorten a customer's retention period (#243, #280).
 - A read of the assistant's name index is tried again when it fails, so a
   collision or a busy database no longer costs an ask its display names. An ask
   that lost them sends the person's words as they were typed, and a name a tool
@@ -296,6 +302,7 @@ it is published.
   included: the sale line, receipt and loyalty discounts are carried onto the
   draft, so the invoice, receipt, Z report, payment and ledger agree.
 - A refund of a settled invoice payment reopens the invoice and reverses the posting: the payment is lowered by a part or voided in full in the same guarded write, and the posting intake `to_post` reverses what it posted.
+- After a restart, the backup service retries the workspace list for up to ten minutes so a slow database start need not cost a day of backups.
 - A server installed by the guide keeps its root database password and backups
   from other local users, and Harbor creates the first workspace and owner for
   the admin password it prints. Backup folders are mode 0700 and takeouts and
@@ -374,6 +381,7 @@ it is published.
 - A manager of one company sees and changes only the automation rules of people whose companies are all theirs. `automation.rules`, `automation.set` and `automation.remove` looked at no author, so a manager of company A listed every rule, turned off or removed company B's or the owner's, and could turn an owner's rule on again to run with the owner's authority. A rule is now seen and changed by its author, by someone who acts for every company its author is in, and an owner's rule only by an owner; another rule answers `automation.no_such_rule`.
 - An upgrade from before files, approval requests and portal links had a company, and a takeout restore of one, gives each old row its own company again. The default fill wrote `company:the` on them first, so `files::assign_companies`, `approval::assign_companies` and the portal's pass found nothing: another company's pending approvals and files landed in the first, and old portal sessions stayed open. The fill now leaves a field the module's code assigns (`schema::apply_leaving`).
 - A record's history and its talk stay in its company for live chats, calibrations, stock places, counts and transfers. The company wall named `livechat` by a table that does not exist and knew none of the others, so a manager of one company read their history, wrote on them and told people about another company's. A record reached through another is now followed up any number of steps (a count to its place to its warehouse), and `company_reads_walks` walks every kind a write is about: one the wall does not place fails the build unless it is listed as shared on purpose.
+- The customer portal now downloads the latest issued report PDF and shows a message while the sample awaits its first report.
 - An upgraded or restored workspace keeps the 10^15 bound on its decimal
   fields. Giving old rows a new field's default sent some fields
   again as the file wrote them, without the bound, and the file was then
@@ -756,5 +764,7 @@ first told the customer the wrong thing (invariant 859).
 - The incoming mailbox module in `xlarge-platform` is split into submodules under 800 lines each, with no behaviour change.
 - `invoice` splits `collections.rs` into submodules under `collections/` for payments, returns, the receivables book and the salesperson month, each under 800 lines, moving code only.
 - Restoring a workspace keeps cleared unit symbols empty and still offers tours to people who haven’t seen them.
+
+- Harbor's backup and restore code is split into submodules under `src/harbor/src/backup/`, each under 800 lines, with no behavior change.
 
 [0.1.0]: https://github.com/yerly-tech/xlarge/releases/tag/v0.1.0

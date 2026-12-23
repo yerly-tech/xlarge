@@ -35,7 +35,7 @@ pub struct Applied {
 pub async fn apply(handle: &Handle) -> Result<Applied> {
     let mut chart_added = 0;
     let mut chart_total = 0;
-    if xlarge_platform::schema::current_version(handle, "accounting")
+    if xlarge_platform::schema::definitions_version(handle, "accounting")
         .await?
         .is_some()
     {
@@ -48,14 +48,14 @@ pub async fn apply(handle: &Handle) -> Result<Applied> {
         chart_total = loaded.total;
     }
     let mut taxes_added = 0;
-    if xlarge_platform::schema::current_version(handle, "tax")
+    if xlarge_platform::schema::definitions_version(handle, "tax")
         .await?
         .is_some()
     {
         taxes_added = xlarge_module_tax::published::seed_rates(handle).await?;
     }
     let mut exemptions_added = 0;
-    if xlarge_platform::schema::current_version(handle, "country")
+    if xlarge_platform::schema::definitions_version(handle, "country")
         .await?
         .is_some()
     {
@@ -63,7 +63,7 @@ pub async fn apply(handle: &Handle) -> Result<Applied> {
     }
     let mut fiscal = false;
     let mut withholdings_added = 0;
-    if xlarge_platform::schema::current_version(handle, "invoice")
+    if xlarge_platform::schema::definitions_version(handle, "invoice")
         .await?
         .is_some()
     {

@@ -18,6 +18,8 @@ When a customer pays, you record the payment on the invoice it is for. Each invo
 ## Good to know
 - A payment is in the invoice's currency, is never more than is still open, and is never dated in the future.
 - A payment is never changed or deleted. If it was recorded by mistake, the owner or a manager voids it on the payment's screen with **Void the payment**, giving a reason; the record stays.
+- Money given back to the customer is a refund, not a void. It is recorded on its own day and the payment stays as it was: its screen shows what was **Refunded** and what is **Still held**. The invoice is open again by that amount. A payment with a refund can no longer be voided, and a refund is never changed or deleted.
+- A refund in another currency uses the exchange rate of the day it was given back. If that day has no rate, nor any day before it, the refund is refused and the message names the currency and the day.
 - When an invoice is still open past its due day, the managers are told; after thirty days, the owner too.
 - If a customer's return comes to more than they owed, the difference is shown apart under **What we owe customers**.
 - A match confirmed from a bank statement records the payment on the invoice in the same way.

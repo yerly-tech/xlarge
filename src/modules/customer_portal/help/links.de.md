@@ -16,6 +16,7 @@ Sie können einem Kunden einen Link zu einer Seite geben, auf der er seine eigen
 5. Die Tabelle zeigt je Link **Ausgestellt von**, **Ausgestellt**, **Läuft ab**, **Zurückgezogen** und **Zuletzt geöffnet**.
 
 ## Gut zu wissen
+- Mit **Als PDF herunterladen** erhält der Kunde die Originaldatei der zuletzt ausgestellten Berichtsversion. Der Dateiname enthält die Berichtsnummer und den Revisionsstand. Solange noch kein Bericht vorliegt, erscheint auf der Probenseite ein entsprechender Hinweis.
 - Mein Konto listet die Aufträge des Kunden und ob jeder versandt wurde, sowie seine Adressen. Er kann eine Adresse hinzufügen, eine ändern und eine als Standard markieren. Angebote und Rechnungen bleiben auf ihren eigenen Seiten.
 - Ein Link wird nur einmal angezeigt und lässt sich nicht erneut anzeigen. Geht er verloren, stellen Sie einen neuen aus.
 - Ein Kunde hat einen gültigen Link. Ein neuer zieht den alten zurück und schließt jede Seite, die dieser geöffnet hat.

@@ -97,7 +97,7 @@ pub fn definitions() -> Vec<crate::registry::ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: false,
-            summary: "List waiting letters oldest first. An approved letter waits for the next read that reaches it.",
+            summary: "List waiting letters oldest first, with the reason for each refusal. An approved letter waits for the next read that reaches it.",
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(

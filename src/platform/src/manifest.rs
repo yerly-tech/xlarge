@@ -7,6 +7,9 @@
 
 use serde::Deserialize;
 
+mod spoken;
+pub use spoken::{SpokenDecl, SpokenField};
+
 use crate::error::{AppError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -124,6 +127,9 @@ pub struct ModuleManifest {
     /// walks every registered action against them.
     #[serde(default)]
     pub gates: GatesDecl,
+    /// Actions a person may ask for in words (ADR 0051).
+    #[serde(default)]
+    pub spoken: Vec<SpokenDecl>,
 }
 
 /// The approval classes of a module's writes (spec 211 §3): what moves
@@ -221,6 +227,8 @@ pub struct ReportFieldDecl {
     /// A field reached through a link (`invoice.partner`): the report reads
     /// the path, not a column of this table. Used when the question's word is
     /// the linked record, such as payments grouped by the customer who paid.
+    /// One plain name is another column of this table: a payment's `amount`
+    /// reads its `held`, what is left of it after its refunds.
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
@@ -337,6 +345,8 @@ impl PersonalDecl {
 #[derive(Debug, Clone, Deserialize)]
 pub struct KeepsDecl {
     pub table: String,
+    /// First module schema version defining this table. Defaults to the first.
+    pub since_schema: Option<u32>,
     /// The field linking each row to the person it keeps: `partner`.
     pub link: String,
     /// The day the row counts from: `issued_on`.
@@ -471,7 +481,8 @@ impl ModuleManifest {
     pub fn parse(toml_text: &str) -> Result<Self> {
         let manifest: Self = toml::from_str(toml_text).map_err(|err| {
             tracing::error!(error = %err, "invalid module.toml");
-            AppError::internal("module.manifest_invalid")
+            spoken::kind_error(toml_text)
+                .unwrap_or_else(|| AppError::internal("module.manifest_invalid"))
         })?;
         manifest.key_is_usable()?;
         manifest.special_is_known()?;

@@ -3,7 +3,7 @@ name = "Subcontracting"
 # The area it belongs to (docs/module-contract.md, "What the folder holds").
 group = "daily_work"
 edition = "community"
-schema_version = 3
+schema_version = 4
 # A subcontractor is a supplier, its place and the goods are stock's, and an
 # order is made by a bill of manufacturing's. Sending raises a purchase
 # order for the seeded service (spec 178, C27): products owns that service,
@@ -69,6 +69,7 @@ held = [
 quantities = [
   "subcontractor.version", "subcontract_order.qty", "subcontract_order.fee",
   "subcontract_order.parts.*.qty", "subcontract_order.materials", "subcontract_order.worth",
+  "subcontract_order.posted_fee",
   "subcontract_order.version",
   "subcontractor_link.version", "subcontract_return.qty", "subcontract_return.version",
 ]

@@ -398,6 +398,98 @@ async fn the_model_is_told_only_done_its_result_set_and_a_count() {
     );
 }
 
+/// A payment reports what it still holds: its amount less what was given back,
+/// in the rows and in the sum. A void contributes zero (invoice schema 37).
+#[tokio::test]
+async fn a_payment_reports_what_it_still_holds_after_a_refund() {
+    let fixture = seeded().await;
+    let owner = fixture.owner().await;
+    let handle = fixture.db.tenant(&fixture.tenant).await.expect("a handle");
+    handle
+        .conn()
+        .query(
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
+             CREATE invoice_refund SET payment = invoice_payment:b, invoice = invoice:b,
+                 amount = 50.00dec, refunded_on = '2026-09-20',
+                 base_settled = 5000, base_cash = 5000, created_by = $owner;",
+        )
+        .await
+        .expect("the refund")
+        .check()
+        .expect("the refund holds");
+    // The old full-refund path voided the receipt without a refund row.
+    handle
+        .conn()
+        .query(
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
+             CREATE invoice_payment:old SET invoice = invoice:a, paid_on = '2026-09-15',
+                 amount = 13dec, method = 'card', created_by = $owner;
+             UPDATE invoice_payment:old SET voided_at = time::now(), voided_by = $owner,
+                 void_reason = 'Full refund', version += 1;",
+        )
+        .await
+        .expect("a legacy full refund")
+        .check()
+        .expect("payment voided");
+    let of = |answer: &serde_json::Value, field: &str| {
+        let row = &answer["rows"][0];
+        let value = &row[field];
+        value
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| value.to_string())
+            .parse::<rust_decimal::Decimal>()
+            .unwrap_or_else(|_| panic!("{field}: {answer}"))
+    };
+    let rows = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source": "payments",
+            "columns": ["amount"],
+            "filters": [{ "field": "amount", "op": "eq", "value": 150 }],
+        }),
+    )
+    .await;
+    assert_eq!(rows["count"], 1, "{rows}");
+    assert_eq!(of(&rows, "amount"), rust_decimal::Decimal::from(150));
+    let sums = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source": "payments",
+            "group_by": "method",
+            "measures": [{ "fn": "sum", "field": "amount" }],
+            "filters": [{ "field": "method", "op": "eq", "value": "cash" }],
+        }),
+    )
+    .await;
+    assert_eq!(sums["count"], 1, "{sums}");
+    assert_eq!(of(&sums, "sum_amount"), rust_decimal::Decimal::from(150));
+    let all = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source":"payments","group_by":"method",
+            "measures":[{"fn":"sum","field":"amount"}]
+        }),
+    )
+    .await;
+    let old = all["rows"]
+        .as_array()
+        .expect("one row per payment method")
+        .iter()
+        .find(|r| r["method"] == "card")
+        .expect("voided card payment");
+    assert_eq!(
+        of(&serde_json::json!({"rows":[old]}), "sum_amount"),
+        rust_decimal::Decimal::ZERO
+    );
+}
+
 async fn check_payment_filter(op: &str, value: serde_json::Value) {
     let fixture = seeded().await;
     let owner = fixture.owner().await;

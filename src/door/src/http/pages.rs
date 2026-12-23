@@ -21,6 +21,12 @@ pub async fn health(State(api): State<Api>) -> (StatusCode, String) {
     .await;
     match outcome {
         crate::health::Outcome::Ready => {
+            // If the registry cannot answer, keep reporting the known failures.
+            let _ = tokio::time::timeout(
+                crate::health::PROBE_TIMEOUT,
+                xlarge_platform::index_build::forget_deleted(&api.db),
+            )
+            .await;
             let broken = xlarge_platform::index_build::in_error();
             if !broken.is_empty() {
                 // The names are for the operator's log; the public answer

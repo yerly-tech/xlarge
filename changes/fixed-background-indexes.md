@@ -1,0 +1,1 @@
+- A workspace now records each schema as soon as its background indexes finish. Automation rules work during the build, and schema apply and tenant import wait for the indexes before reporting success.

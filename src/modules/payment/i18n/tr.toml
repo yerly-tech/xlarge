@@ -23,6 +23,8 @@
 "payment.stale" = "Siz düzenlerken bir başkası bunu değiştirdi."
 "payment.cannot_move" = "Bir ödeme bu yöne geçemez."
 "payment.refund_state" = "Geri verilen tutar ödemenin durumuyla uyuşmuyor."
+"payment.refund_unrecorded" = "Tahsilat kaydedilemedi. Açık tutarı ve ödeme günündeki kuru kontrol edip yeniden deneyin. Önceki bir kısmi iadenin bağlı olduğu tahsilat yoksa muhasebecinizle görüşün."
+"payment.refund_currency" = "Bu ödeme {taken} ile alındı, faturası ise {currency} cinsinden. İade çevrilmez, bu yüzden buradan kaydedilemez."
 "payment.unknown_provider" = "Bu bir ödeme sağlayıcısı değil."
 "payment.demo_live" = "Demo yalnızca çalışma alanı denemedeyken açılabilir."
 "payment.no_sealing_key" = "Bu sunucunun mühür anahtarı yok, bu yüzden bir sır saklanamaz."

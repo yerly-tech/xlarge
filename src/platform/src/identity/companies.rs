@@ -72,18 +72,12 @@ pub async fn use_workspace_name(handle: &Handle, workspace_name: &str) -> Result
     if wanted.is_empty() {
         return Ok(());
     }
-    let found: Option<crate::schema::AppliedVersion> = match handle
-        .conn()
-        .select((crate::schema::VERSION_TABLE, "identity"))
-        .await
-    {
-        Ok(row) => row,
-        Err(err) if schema_not_there(&err) => return Ok(()),
-        Err(err) => return Err(AppError::from(err)),
-    };
     // Companies arrived with identity schema 89. An older database has no
     // company row to name.
-    if found.is_none_or(|row| row.version < 89) {
+    if crate::schema::definitions_version(handle, "identity")
+        .await?
+        .is_none_or(|version| version < 89)
+    {
         return Ok(());
     }
     let Some(name) = default_company_name(handle).await? else {

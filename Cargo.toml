@@ -53,7 +53,7 @@ exclude = ["src/modules/_template", "fixtures/mounted-product", "fixtures/outsid
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97.1"
+rust-version = "1.98"
 # A name and no address: this file is public once the repository is, and an
 # address in it is one more place for it to be read from (AGENTS.md §7).
 authors = ["Yerly Tech"]
@@ -132,9 +132,10 @@ rhai = { version = "=1.27.0", default-features = false, features = ["std", "sync
 # 4.2.5 closes RUSTSEC-2026-0533 (mutation XSS through embedded SVG and
 # MathML); 4.2.6 adds missing URL sanitization for <source srcset> and the
 # cite attributes, resolves URL schemes inside nested CSS functions, and fixes
-# quadratic parsing on foster-parented table children. The patch is a drop-in
-# and surrealdb-runtime's own ammonia unifies on it.
-ammonia = { version = "=4.2.6" }
+# quadratic parsing on foster-parented table children; 4.2.7 closes
+# RUSTSEC-2026-0716 (a `javascript:` link on MathML's <set>). The patch is a
+# drop-in and surrealdb-runtime's own ammonia unifies on it.
+ammonia = { version = "=4.2.7" }
 # Modules are NOT aliased here. A workspace dependency exists to unify a
 # version across crates, and a module inside this repository has no version to
 # unify and exactly one crate that depends on it — the server. The alias was one
@@ -180,6 +181,7 @@ chrono-tz = "0.10"
 # (measured on icu_decimal 2.4.0, icu_datetime 2.4.0, icu_experimental 0.7.0,
 # icu_plurals 2.4.0).
 icu_locale = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_provider = { version = "2.4.0", default-features = false }
 icu_decimal = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
@@ -295,7 +297,7 @@ jsonwebtoken = { version = "=12.0.0", default-features = false, features = ["use
 # Enable parse for SurrealQL validation and kv-mem for isolated tests.
 # protocol-http is not a second way to talk to the database: it is the only
 # protocol the driver can take a backup over, and a tenant export is a promise.
-surrealdb = { version = "4.1.2", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
+surrealdb = { version = "4.1.4", features = ["parse", "kv-mem", "protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 toml = "1.2.3"

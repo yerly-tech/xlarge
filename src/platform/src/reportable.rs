@@ -61,8 +61,9 @@ impl Source {
 pub struct Field {
     pub name: String,
     pub kind: Kind,
-    /// The path a report reads when the field is reached through a link
-    /// (`invoice.partner`); `None` for a column of the source's own table.
+    /// What a report reads when it is not the column of the field's own name:
+    /// a path through a link (`invoice.partner`), or another column of the
+    /// source's own table (a payment's `held` under `amount`).
     pub path: Option<String>,
     pub filter: bool,
     pub group: bool,
@@ -92,7 +93,7 @@ impl Field {
         matches!(self.kind, Kind::Number | Kind::Money)
     }
 
-    /// The name a query reads: the column itself, or the path through a link.
+    /// The name a query reads: the column itself, or what `path` names.
     /// It is always build text, never a model's word.
     pub fn sql(&self) -> &str {
         self.path.as_deref().unwrap_or(&self.name)
@@ -262,7 +263,7 @@ impl Catalog {
                         ));
                         continue;
                     }
-                    if let Some(path) = &field.path {
+                    if let Some(path) = field.path.as_ref().filter(|path| path.contains('.')) {
                         // A path is read through a link this source already
                         // declares: every segment is a plain name, and the
                         // first is a ref field. The build's own text, never a
@@ -281,10 +282,14 @@ impl Catalog {
                             continue;
                         }
                     } else {
-                        let Some(ty) = type_of(&decl.table, &field.name) else {
+                        // The field's own column, or the one it is read from.
+                        let column = field.path.as_ref().unwrap_or(&field.name);
+                        let Some(ty) =
+                            type_of(&decl.table, column).filter(|_| crate::erasure::plain(column))
+                        else {
                             wrong.push(format!(
-                                "{at} names `{}`, which the schema does not define on {}",
-                                field.name, decl.table
+                                "{at} names `{column}`, which the schema does not define on {}",
+                                decl.table
                             ));
                             continue;
                         };
@@ -303,10 +308,21 @@ impl Catalog {
                             kind.as_str()
                         ));
                     }
+                    // Read from another column, it is as personal and as
+                    // hidden as that column is.
+                    let read_from = field.path.as_ref().filter(|path| !path.contains('.'));
                     let is_personal = personal.iter().any(|known| {
-                        crate::registry::folded(known) == crate::registry::folded(&field.name)
+                        [Some(&field.name), read_from]
+                            .into_iter()
+                            .flatten()
+                            .any(|name| {
+                                crate::registry::folded(known) == crate::registry::folded(name)
+                            })
                     });
-                    let hidden_from = hidden_from(&field.name);
+                    let mut hidden_from_roles = hidden_from(&field.name);
+                    if let Some(column) = read_from {
+                        hidden_from_roles.extend(hidden_from(column));
+                    }
                     fields.push(Field {
                         name: field.name.clone(),
                         kind,
@@ -318,7 +334,7 @@ impl Catalog {
                         sort: field.sort,
                         show: field.show,
                         personal: is_personal,
-                        hidden_from,
+                        hidden_from: hidden_from_roles,
                     });
                 }
                 let date_kind = decl.date.as_ref().and_then(|name| {
@@ -543,6 +559,41 @@ sort = true
             wrong.iter().any(|line| line.contains("colour")),
             "{wrong:?}"
         );
+    }
+
+    /// A field read from another column of its own table is held to that
+    /// column: it has to be there, to bear the kind, and it is as personal.
+    #[test]
+    fn a_field_read_from_another_column_is_that_column_s() {
+        let read = |column: &str| {
+            let mut one = declared("show = true");
+            one.reportable[0].fields[3].path = Some(column.into());
+            Catalog::read(&[SourceSchema {
+                manifest: &one,
+                schema: vec![schema()],
+            }])
+        };
+        let mut one = declared("show = true");
+        let name = one.reportable[0].fields[3].name.clone();
+        let catalog = read("name").expect("a column of the table");
+        let field = catalog
+            .source("partners")
+            .expect("a source")
+            .field(&name)
+            .expect("the field");
+        assert_eq!(field.sql(), "name");
+        assert!(field.personal, "as the column is");
+        for column in ["colour", "na me"] {
+            let wrong = read(column).expect_err("no such column");
+            assert!(wrong.iter().any(|line| line.contains(column)), "{wrong:?}");
+        }
+        one.reportable[0].fields[3].path = Some("created_at".into());
+        let wrong = Catalog::read(&[SourceSchema {
+            manifest: &one,
+            schema: vec![schema()],
+        }])
+        .expect_err("an instant is no text");
+        assert!(wrong.iter().any(|line| line.contains(&name)), "{wrong:?}");
     }
 
     #[test]

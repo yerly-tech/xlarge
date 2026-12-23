@@ -111,8 +111,8 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
     crate::posting::sold(handle, from, to).await
 }
 
-/// Every document the ledger posts: issued invoices, payments and customers'
-/// returns, in the workspace's currency, standing or undone (spec 027).
+/// Every document the ledger posts: issued invoices, payments, their refunds
+/// and customers' returns, in the workspace's currency, standing or undone (spec 027).
 pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     crate::posting::to_post(handle, timezone).await
 }
@@ -202,6 +202,7 @@ pub async fn payment_unwritten(ctx: &Ctx, input: NewPayment) -> Result<(String, 
 
 /// That payment voided, with a reason, when the match that made it is undone
 /// (spec 028): the posting run reverses it, and the journal is never edited.
+/// A payment something was given back of is refused.
 /// Handed back unwritten, so the payment voided and the line opened again are
 /// one transaction (spec 071).
 pub async fn transfer_voided(ctx: &Ctx, payment: &str, reason: &str) -> Result<Written> {
@@ -222,24 +223,19 @@ pub async fn transfer_voided(ctx: &Ctx, payment: &str, reason: &str) -> Result<W
     })
 }
 
-/// A payment reduced by what a refund gave back (spec 185): a part lowers
-/// its amount, a full refund voids it as the payment void does. Handed back
-/// unwritten, so the refund and this write are one transaction (spec 071).
-/// The posting intake (`to_post`) reports the voided row or the smaller
-/// amount, and the ledger run reverses what it posted.
+/// What was given back of a payment, all of it or a part (spec 185): a refund
+/// row of its own, dated today, with its rate and what it comes to in the
+/// workspace's own currency. The payment is not touched, and a full refund
+/// does not void it. Handed back unwritten, so the caller's own write and the
+/// refund are one transaction (spec 071); the caller also binds `xl_open` and
+/// `xl_companies`. Another document recorded against the invoice meanwhile
+/// refuses the write with `invoice.stale`: ask for it again. The posting
+/// intake (`to_post`) reports `refund:<id>` and its exchange difference.
 pub async fn payment_refunded(ctx: &Ctx, payment: &str, amount: Decimal) -> Result<Written> {
-    let found = crate::collections::payment(ctx.handle(), payment).await?;
-    if amount <= Decimal::ZERO || amount > found.amount {
-        return Err(AppError::new("invoice.refund_more_than_payment").on_field("amount"));
-    }
-    if amount == found.amount {
-        return transfer_voided(ctx, payment, "payment refunded").await;
-    }
-    let values = crate::collections::refund_write(ctx, &found.id, amount).await?;
     Ok(Written {
-        statement: crate::collections::PAYMENT_REFUNDED,
-        bind: "refunded_payment",
-        values,
+        statement: crate::collections::REFUND_RECORDED,
+        bind: "invoice_refund",
+        values: crate::collections::refund_write(ctx, payment, amount).await?,
     })
 }
 
@@ -543,6 +539,7 @@ pub struct InvoiceToPay {
     pub places: i64,
     pub open: Decimal,
     pub issued: bool,
+    pub cancelled: bool,
 }
 
 /// The invoice a pay link would collect, or the error a missing one already
@@ -555,6 +552,7 @@ pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
         places: invoice.row.places,
         open: invoice.open,
         issued: invoice.issued,
+        cancelled: invoice.row.state == "cancelled",
     })
 }
 

@@ -248,6 +248,13 @@ outgoing = ["crm.send_whatsapp"]
 # company up, spend the workspace's credits.
 money = ["crm.mine", "crm.reveal_visitor"]
 
+# turkish-on-purpose: listing leads needs a phrase in each language.
+[[spoken]]
+action = "crm.leads"
+screen = "crm.leads"
+phrases = { en = ["show leads"], tr = ["adayları göster"], de = ["Leads anzeigen"] }
+fields = {}
+
 # What an automation rule may name here (spec 178). Anything else is closed.
 [[automation]]
 table = "crm_lead"

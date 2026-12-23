@@ -70,7 +70,7 @@ impl Db {
         })?;
         conn.signin(surrealdb::opt::auth::Root { username, password })
             .await
-            .map_err(|_| AppError::internal("db.refused_sign_in"))?;
+            .map_err(|err| sign_in::sign_in_error(&err))?;
         use_database(&conn, "yerly", "acme").await?;
         Ok(Handle {
             conn: Arc::new(conn),

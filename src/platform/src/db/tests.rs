@@ -1,5 +1,31 @@
 use super::*;
 
+#[test]
+fn a_storage_failure_at_sign_in_never_triggers_user_repair() {
+    use surrealdb::Error;
+    use surrealdb::types::{AuthError, ConnectionError};
+
+    for err in [
+        Error::connection(
+            "storage unavailable".into(),
+            ConnectionError::ConnectionFailed,
+        ),
+        Error::internal("storage unavailable".into()),
+    ] {
+        for failure in [sign_in::sign_in_error(&err), sign_in::session_error(&err)] {
+            assert_eq!(failure.status, 503);
+            assert_eq!(failure.code, "db.unreachable");
+        }
+    }
+    for err in [
+        Error::not_allowed("invalid credentials".into(), AuthError::InvalidAuth),
+        Error::not_found("no record".into(), None),
+        Error::internal("The access method does not exist".into()),
+    ] {
+        assert_eq!(sign_in::sign_in_error(&err).code, "db.refused_sign_in");
+    }
+}
+
 /// The compiled branch links: macOS asks the malloc zone, glibc calls
 /// `malloc_trim`, Windows calls `_heapmin`, and musl returns 0.
 #[test]

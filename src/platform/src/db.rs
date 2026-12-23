@@ -25,6 +25,8 @@ mod sign_in;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "test-support")]
+pub use guarded::conflict_once;
 pub(crate) use guarded::first_real_error;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
@@ -583,6 +585,15 @@ pub(crate) fn every_statement_ran(mut response: surrealdb::IndexedResults) -> Re
 
 impl Guarded<'_> {
     pub async fn run(self) -> Result<Committed> {
+        self.run_inner(None).await
+    }
+
+    /// Bind one clock reading for the whole transaction, refreshed on each retry.
+    pub async fn run_with_now(self, key: &str) -> Result<Committed> {
+        self.run_inner(Some(key)).await
+    }
+
+    async fn run_inner(self, now_key: Option<&str>) -> Result<Committed> {
         // Literals and comments blanked first, so the word COMMIT inside a
         // string is data rather than a statement.
         let code = crate::surql::code_only(&self.body);
@@ -611,7 +622,15 @@ impl Guarded<'_> {
                     serde_json::json!(i64::from(crate::event::script_depth())),
                 ));
             }
-            let checked = match query.await.map_err(AppError::from) {
+            if let Some(key) = now_key {
+                query = query.bind((key.to_owned(), serde_json::json!(self.handle.now())));
+            }
+            let execute = async {
+                #[cfg(feature = "test-support")]
+                guarded::inject_conflict(&self.body)?;
+                query.await.map_err(AppError::from)
+            };
+            let checked = match execute.await {
                 Err(err) => Err(err),
                 Ok(mut results) => {
                     let statements = results.num_statements();

@@ -1,0 +1,1 @@
+- Spreadsheet exports keep a whole JSON number as text when writing it as a number would change its value. For example, 9007199254740993 used to come out as 9007199254740992.

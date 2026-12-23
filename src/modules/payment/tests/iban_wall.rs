@@ -395,6 +395,34 @@ async fn each_company_names_its_own_transfer_iban() -> Result<()> {
     let south_transfer = open_transfer(&registry, &south, &south_invoice).await?;
     assert_eq!(engine::notice(&south, &south_transfer).await?.iban, SOUTH);
 
+    engine::stop_once_for_test(&south_transfer, engine::Stop::AfterFee);
+    assert_eq!(
+        engine::confirm(&south, &south_transfer)
+            .await
+            .expect_err("refused")
+            .code,
+        "payment.stale"
+    );
+    for linked in [false, true] {
+        if linked {
+            engine::confirm(&south, &south_transfer).await?;
+        }
+        let err = registry
+            .call(
+                &operator,
+                "payment.refund",
+                json!({"id": south_transfer, "amountKurus": 1700}),
+            )
+            .await
+            .expect_err("refused");
+        assert_eq!(err.code, "invoice.no_such_invoice");
+    }
+    assert_eq!(
+        engine::refund(&south, &south_transfer, 1700)
+            .await?
+            .refunded_kurus,
+        1700
+    );
     let mut both = named(&theirs);
     both.sort();
     assert_eq!(

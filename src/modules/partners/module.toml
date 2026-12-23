@@ -164,6 +164,20 @@ fields = ["partner.name", "partner.address", "partner.city", "partner.kind", "pa
 [gates]
 money = ["partners.add_bank", "partners.archive_bank"]
 
+# turkish-on-purpose: opening a customer needs a phrase in each language.
+[[spoken]]
+action = "partners.get"
+screen = "partners.partner"
+phrases = { en = ["open customer {id}"], tr = ["{id} müşterisini aç"], de = ["Kunden {id} öffnen"] }
+fields = { id = "record:partners.list" }
+
+# turkish-on-purpose: adding a customer needs a phrase in each language.
+[[spoken]]
+action = "partners.create"
+screen = "partners.form"
+phrases = { en = ["add customer {name}"], tr = ["{name} adında müşteri ekle"], de = ["Kunden {name} anlegen"] }
+fields = { name = "text" }
+
 [invariants]
 legacy_tables = ["partners"]
 # Enforced here today. Each has a test that tries to break it, marked

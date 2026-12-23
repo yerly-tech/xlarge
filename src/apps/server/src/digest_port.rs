@@ -36,9 +36,9 @@ const SALES: &str = "SELECT count() AS n FROM sales_order \
 /// A payment has no company of its own. The wall is the invoice it paid
 /// (spec 189). `invoice_payment` select is open to every record session, so
 /// the predicate has to be in the statement. The editor connection bypasses
-/// table permissions.
+/// table permissions. A payment given back whole is no collection.
 const COLLECTIONS: &str = "SELECT count() AS n FROM invoice_payment \
-     WHERE voided_at = NONE AND paid_on >= $since \
+     WHERE voided_at = NONE AND held > 0dec AND paid_on >= $since \
      AND ($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)";
 const OPEN_INVOICES: &str =
     "SELECT count() AS n FROM invoice WHERE state = 'issued' AND kind != 'return' AND owed > 0dec";
@@ -226,6 +226,12 @@ mod tests {
                  CREATE invoice_payment:out SET invoice = invoice:paid,
                      paid_on = '2026-09-02', amount = 200.00dec, method = 'cash',
                      created_by = $owner;
+                 CREATE invoice_payment:given_back SET invoice = invoice:paid,
+                     paid_on = '2026-10-13', amount = 50.00dec, method = 'card',
+                     created_by = $owner;
+                 CREATE invoice_refund SET payment = invoice_payment:given_back,
+                     invoice = invoice:paid, amount = 50.00dec, refunded_on = '2026-10-14',
+                     base_settled = 5000, base_cash = 5000, created_by = $owner;
                  CREATE notification:one SET code = 'stock.alert.below_reorder_point';
                  CREATE notification:two SET code = 'stock.alert.lot_expiring';
                  CREATE notification:other SET code = 'other.note';",
@@ -246,7 +252,11 @@ mod tests {
             )
             .await?;
         assert_eq!(figures.sales, Some(1), "confirmed in the period, once");
-        assert_eq!(figures.collections, Some(1), "paid in the period, once");
+        assert_eq!(
+            figures.collections,
+            Some(1),
+            "paid in the period and not given back, once"
+        );
         assert_eq!(
             figures.open_invoices,
             Some(2),

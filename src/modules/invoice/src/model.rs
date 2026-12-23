@@ -496,7 +496,13 @@ pub struct Payment {
     pub invoice_number: Option<String>,
     pub currency: String,
     pub paid_on: String,
+    /// What was received. A refund never lowers it.
     pub amount: Decimal,
+    /// What was given back of it, and what it still holds.
+    pub refunded: Decimal,
+    pub held: Decimal,
+    /// `recorded`, `partly_refunded`, `refunded` or `voided`.
+    pub state: String,
     /// `cash`, `transfer`, `card`, `cheque` or `other`.
     pub method: String,
     pub reference: Option<String>,
@@ -505,8 +511,10 @@ pub struct Payment {
     pub voided_by: Option<String>,
     pub void_reason: Option<String>,
     pub version: i64,
-    /// Not voided: it counts.
+    /// Not voided: what it holds counts.
     pub live: bool,
+    /// It may be voided as a mistake: it stands and nothing was given back.
+    pub voidable: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

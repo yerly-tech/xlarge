@@ -74,11 +74,9 @@ fn nothing_of_xlarge_is_open_to_a_stranger_or_a_guest() {
 #[test]
 fn the_committed_api_description_matches_a_fresh_build() {
     use std::path::Path;
-    xlarge_scripts::set_offered(true);
+    let registry = crate::modules::registry_with_scripts(true).expect("the registry");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/api/openapi.json");
-    let fresh = serde_json::to_string_pretty(&registry().expect("the registry").openapi())
-        .expect("serialises")
-        + "\n";
+    let fresh = serde_json::to_string_pretty(&registry.openapi()).expect("serialises") + "\n";
     if std::env::var_os("XLARGE_WRITE_API").is_some() {
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("docs/api");
         std::fs::write(&path, &fresh).expect("written");

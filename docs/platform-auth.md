@@ -288,7 +288,7 @@ server auth tests cover the public-action list, per-caller refusal limit and
 passkey sign-in audit redaction. The browser walks named above cover the native
 adapter, all three languages, both widths and the unsupported-browser fallback.
 
-## SurrealDB 4.1.2
+## SurrealDB 4.1.4
 
 The server creates new databases with `COMPATIBILITY 3`, the schema rules
 used by upgraded stores. This lets a module define a required field before
@@ -298,7 +298,7 @@ Existing database settings are left alone. Takeouts omit the database
 definition because the destination controls those settings. Storage
 conversion remains disabled.
 
-The 4.1.2 release includes the fixes introduced in 4.0.0. We retain the
+The 4.1.4 release includes the fixes introduced in 4.0.0. We retain the
 application safeguards below. The reachability assessment describes the
 previous 3.3.5 deployment as of 2026-12-04.
 

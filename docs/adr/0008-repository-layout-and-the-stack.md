@@ -34,8 +34,8 @@ Rust with axum for the server, one static binary with subcommands. SurrealDB
 3.2, pinned (moved to 3.3.0 on 2026-09-28, driver and image together, with
 every test and rehearsal passing on it — commit c3d703c, spec 006; to
 3.3.4 on 2026-10-14, spec 137; to 3.3.5 on 2026-10-29, to 4.1.0 on
-2026-12-13 and to 4.1.2 on 2026-12-18), one database per tenant plus a
-platform database. SolidJS 2.0 for
+2026-12-13, to 4.1.2 on 2026-12-18 and to 4.1.4 on 2026-12-22), one
+database per tenant plus a platform database. SolidJS 2.0 for
 the web client, with a dependency whitelist: `solid-js`, `@solidjs/router`,
 `vite-plugin-solid`, Tailwind, Playwright, and nothing else without a reason
 written down. The JSX plugin named there is now `@solidjs/vite-plugin`

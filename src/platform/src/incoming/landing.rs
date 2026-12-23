@@ -26,9 +26,16 @@ pub(super) enum One {
     Waiting,
     /// It waits for the owner's word.
     Held,
+    /// Newly refused and put aside for the owner.
+    Failed,
 }
 
-pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<One> {
+pub(super) async fn land_one(
+    ctx: &Ctx,
+    bytes: &[u8],
+    largest: usize,
+    listing: Option<&str>,
+) -> Result<One> {
     if bytes.is_empty() || bytes.len() > largest {
         remember(ctx.handle(), &digest_bytes(bytes), None, None, "unreadable").await?;
         return Ok(One::Unmatched);
@@ -38,8 +45,14 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
         return Ok(One::Unmatched);
     };
     let message_id = message_id_of(&message, bytes);
+    let seen = async |id: &str, outcome| {
+        if let Some(listing) = listing {
+            super::state::refresh_listing(ctx.handle(), id, listing).await?;
+        }
+        Ok(outcome)
+    };
     if already(ctx.handle(), &message_id).await? {
-        return Ok(One::Skipped);
+        return seen(&message_id, One::Skipped).await;
     }
     let mut letter = letter_of(&message, message_id, bytes);
     let aliases = aliases(ctx.handle()).await?;
@@ -52,17 +65,17 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
         // workspace has no more: it waits for the owner, and is not fetched
         // again at every read.
         if hold_gone(ctx.handle(), ctx.now(), &letter.message_id).await? {
-            return Ok(One::Held);
+            return seen(&letter.message_id, One::Held).await;
         }
         if !remember(ctx.handle(), &letter.message_id, None, None, "none").await? {
-            return Ok(One::Skipped);
+            return seen(&letter.message_id, One::Skipped).await;
         }
         return Ok(One::Unmatched);
     };
     // The claim is written before the lander runs. The unique index on
     // `message_id` lets one reader through; the other skips and does not open
     // a second lead. The letter waits until its record and its files are
-    // written: a lander or a file that fails gives the claim back, and a
+    // written: a shared failure gives the claim back, and a
     // reader stopped mid-way leaves a claim that grows old and is taken again.
     // A waiting letter whose address lands somewhere else now is not taken:
     // it waits for the owner.
@@ -77,27 +90,71 @@ pub(super) async fn land_one(ctx: &Ctx, bytes: &[u8], largest: usize) -> Result<
     .await?
     {
         Claim::Mine(claimed) => claimed,
-        Claim::Held | Claim::Done => return Ok(One::Skipped),
-        Claim::Review => return Ok(One::Held),
+        Claim::Held | Claim::Done => return seen(&letter.message_id, One::Skipped).await,
+        Claim::Review => return seen(&letter.message_id, One::Held).await,
     };
     letter.record = claimed.record.clone();
-    match land_claimed(ctx, alias, &letter, &message, claimed).await {
-        Ok(()) => {
-            finish(ctx.handle(), &letter.message_id).await?;
-            Ok(One::Landed)
-        }
+    let outcome = match land_claimed(ctx, alias, &letter, &message, &claimed).await {
+        Ok(()) => finish(ctx.handle(), &letter.message_id)
+            .await
+            .map(|()| One::Landed),
+        Err(err) if the_letters_own(&err) => super::state::refuse(
+            ctx.handle(),
+            &letter.message_id,
+            &claimed,
+            &err.code,
+            listing,
+        )
+        .await
+        .map(|()| {
+            tracing::warn!(code = %err.code, "a letter waits for the owner");
+            One::Failed
+        }),
+        Err(err) => Err(err),
+    };
+    // A failed finish or review write also gives the letter back.
+    match outcome {
+        Ok(one) => Ok(one),
         Err(err) => {
-            let _ = release(ctx.handle(), &letter.message_id).await;
-            // One closed app does not stop the letters after this one.
-            if matches!(
-                err.code.as_str(),
-                "entitlement.not_enabled" | "entitlement.read_only"
-            ) {
-                return Ok(One::Waiting);
+            release(ctx.handle(), &letter.message_id, &claimed).await?;
+            match err.code.as_str() {
+                "entitlement.not_enabled" | "entitlement.read_only" => Ok(One::Waiting),
+                _ => Err(err),
             }
-            Err(err)
         }
     }
+}
+
+/// Only a known refusal of this letter or its destination can wait for
+/// the owner. A new code, including any store, limit or write error, ends
+/// the read. A taken customer code and a stale write can both be 409.
+fn the_letters_own(err: &AppError) -> bool {
+    matches!(
+        err.code.as_str(),
+        "mail.alias_bad_target"
+            | "mail.alias_needs_opening"
+            | "mail.incoming_no_lander"
+            | "mail.incoming_no_address"
+            | "field.not_an_email"
+            | "talk.no_such_channel"
+            | "identity.not_in_company"
+            | "files.about_names_its_record"
+            | "crm.no_stage"
+            | "crm.no_such_stage"
+            | "crm.no_such_lead"
+            | "partners.code_taken"
+            | "partners.codes_taken"
+            | "helpdesk.no_such_partner"
+            | "helpdesk.say_the_subject"
+            | "helpdesk.say_the_title"
+            | "helpdesk.say_something"
+            | "helpdesk.no_such_priority"
+            | "recruitment.no_such_opening"
+            | "recruitment.opening_closed"
+            | "recruitment.not_an_email"
+            | "recruitment.say_the_name"
+            | "recruitment.no_open_stage"
+    )
 }
 
 /// The work of one claimed letter: its record, unless an earlier read wrote
@@ -108,12 +165,12 @@ async fn land_claimed(
     alias: &Alias,
     letter: &Arrived,
     message: &mail_parser::Message<'_>,
-    claimed: Claimed,
+    claimed: &Claimed,
 ) -> Result<()> {
     // `kept` is true when the lander stored the files itself. An opening's
     // CV is one of those files, so they are not stored a second time here.
-    let landed = match claimed.landed {
-        Some(id) => landed_as(&claimed.target, id)?,
+    let landed = match &claimed.landed {
+        Some(id) => landed_as(&claimed.target, id.clone())?,
         None => {
             let landed = land_on(ctx, alias, letter, message).await?;
             stamp(ctx.handle(), &letter.message_id, &landed.id).await?;
@@ -394,9 +451,26 @@ async fn reply_on(ctx: &Ctx, channel: &str, letter: &Arrived) -> Result<String> 
     Ok(message)
 }
 
+/// The parts of a letter that are files. Since 1.0 `attachments()` follows
+/// RFC 8621 and leaves out a picture shown between the paragraphs of a
+/// `multipart/mixed` letter. A sender that writes no `Content-Disposition:
+/// attachment` still sent a file, so every part that is not text counts too.
+fn file_parts<'m>(
+    message: &'m mail_parser::Message<'_>,
+) -> impl Iterator<Item = mail_parser::MessagePart<'m>> {
+    // The root's own parts: a forwarded letter keeps its files to itself.
+    message.root().parts().filter(|part| {
+        part.is_attachment()
+            || matches!(
+                part.kind(),
+                mail_parser::PartKind::Binary | mail_parser::PartKind::InlineBinary
+            )
+    })
+}
+
 fn incoming_files(message: &mail_parser::Message<'_>) -> Vec<IncomingFile> {
     let mut files = Vec::new();
-    for part in message.attachments() {
+    for part in file_parts(message) {
         let Some((name, content_type, bytes)) = part_bytes(part) else {
             continue;
         };
@@ -423,23 +497,39 @@ fn file_name(raw: &str) -> String {
     }
 }
 
-fn part_bytes(part: &mail_parser::MessagePart<'_>) -> Option<(String, String, Vec<u8>)> {
-    use mail_parser::MimeHeaders;
+/// The body as it was written, when it is base64 with a character that is not
+/// base64 in it. The parser skips that character; when it stood in for a good
+/// one, every bit after it moves, so the decoded bytes are another file. A
+/// damaged quoted-printable escape moves nothing and is decoded as usual.
+fn damaged_base64<'m>(part: &mail_parser::MessagePart<'m>) -> Option<&'m [u8]> {
+    let damaged = part.encoding() == mail_parser::Encoding::Base64
+        && part
+            .decoded_checked()
+            .1
+            .contains(mail_parser::DecodeProblems::MALFORMED_TRANSFER_ENCODING);
+    damaged.then(|| part.raw_body())
+}
+
+fn part_bytes(part: mail_parser::MessagePart<'_>) -> Option<(String, String, Vec<u8>)> {
     let name = file_name(part.attachment_name().unwrap_or("attachment"));
     let content_type = part
         .content_type()
-        .map(|kind| match kind.c_subtype.as_deref() {
-            Some(sub) => format!("{}/{}", kind.c_type, sub),
-            None => kind.c_type.to_string(),
+        .map(|kind| match kind.subtype() {
+            Some(sub) => format!("{}/{}", kind.ctype(), sub),
+            None => kind.ctype().to_string(),
         })
         .unwrap_or_else(|| "application/octet-stream".to_string());
     let content_type: String = content_type.chars().take(200).collect();
-    let bytes = match &part.body {
-        mail_parser::PartType::Text(text) | mail_parser::PartType::Html(text) => {
-            text.as_bytes().to_vec()
-        }
-        mail_parser::PartType::Binary(bytes) | mail_parser::PartType::InlineBinary(bytes) => {
-            bytes.to_vec()
+    let bytes = match part.kind() {
+        mail_parser::PartKind::Text | mail_parser::PartKind::Html => match damaged_base64(&part) {
+            Some(written) => written.to_vec(),
+            None => part.text()?.into_owned().into_bytes(),
+        },
+        mail_parser::PartKind::Binary | mail_parser::PartKind::InlineBinary => {
+            match damaged_base64(&part) {
+                Some(written) => written.to_vec(),
+                None => part.decoded().into_owned(),
+            }
         }
         _ => return None,
     };
@@ -452,12 +542,14 @@ fn part_bytes(part: &mail_parser::MessagePart<'_>) -> Option<(String, String, Ve
 
 async fn keep_files(ctx: &Ctx, about: &str, message: &mail_parser::Message<'_>) -> Result<()> {
     files::names_a_record(about)?;
-    for part in message.attachments() {
+    for part in file_parts(message) {
         let Some((name, content_type, bytes)) = part_bytes(part) else {
             continue;
         };
-        // A file an earlier read of this letter kept is not kept twice.
-        files::attach_once(
+        // A file an earlier read of this letter kept is not kept twice. A
+        // file refused for what it is leaves a note in its place and does
+        // not stop the letter.
+        files::attach_once_or_note(
             ctx.handle(),
             ctx.files(),
             ctx.tenant(),
@@ -513,7 +605,7 @@ mod claim {
                         Ok("L1".to_string())
                     }
                     "retry-1@example.com" if call == 1 => {
-                        Err(crate::error::AppError::new("mail.incoming_no_lander"))
+                        Err(crate::error::AppError::conflict("db.conflict"))
                     }
                     "retry-1@example.com" => Ok("L2".to_string()),
                     // The first reader stops here, as a server that is
@@ -588,8 +680,8 @@ mod claim {
         let (_db, ctx) = world(Store::in_memory()).await;
         let bytes = letter();
         let (one, other) = tokio::join!(
-            land_one(&ctx, &bytes, LARGEST),
-            land_one(&ctx, &bytes, LARGEST)
+            land_one(&ctx, &bytes, LARGEST, None),
+            land_one(&ctx, &bytes, LARGEST, None)
         );
         let one = one.expect("the first read");
         let other = other.expect("the second read");
@@ -597,14 +689,16 @@ mod claim {
         assert_eq!(opened, 1, "one message was landed more than once");
         assert_eq!(calls("race-1@example.com"), 1, "the lead was opened twice");
 
-        // A lander that fails gives the claim back. The next read opens the lead.
+        // A write conflict gives the claim back. The next read opens the lead.
         let retry = letter_named("retry-1@example.com");
-        let refused = match land_one(&ctx, &retry, LARGEST).await {
+        let refused = match land_one(&ctx, &retry, LARGEST, None).await {
             Err(err) => err,
             Ok(_) => panic!("the lander failed"),
         };
-        assert_eq!(refused.code, "mail.incoming_no_lander");
-        let opened = land_one(&ctx, &retry, LARGEST).await.expect("the retry");
+        assert_eq!(refused.code, "db.conflict");
+        let opened = land_one(&ctx, &retry, LARGEST, None)
+            .await
+            .expect("the retry");
         assert!(landed(&opened), "a failed land kept the message");
     }
 
@@ -618,21 +712,25 @@ mod claim {
         let bytes = letter_named("crash-1@example.com");
         let stopped = tokio::time::timeout(
             std::time::Duration::from_millis(300),
-            land_one(&ctx, &bytes, LARGEST),
+            land_one(&ctx, &bytes, LARGEST, None),
         )
         .await;
         assert!(stopped.is_err(), "the first reader was stopped mid-way");
-        let held = land_one(&ctx, &bytes, LARGEST).await.expect("a read");
+        let held = land_one(&ctx, &bytes, LARGEST, None).await.expect("a read");
         assert!(
             matches!(held, One::Skipped),
             "a fresh claim is its reader's"
         );
 
         db.set_clock(Clock::Ahead(chrono::TimeDelta::hours(1)));
-        let later = land_one(&ctx, &bytes, LARGEST).await.expect("a later read");
+        let later = land_one(&ctx, &bytes, LARGEST, None)
+            .await
+            .expect("a later read");
         assert!(landed(&later), "a stopped reader lost the letter for ever");
         assert_eq!(calls("crash-1@example.com"), 2);
-        let again = land_one(&ctx, &bytes, LARGEST).await.expect("once more");
+        let again = land_one(&ctx, &bytes, LARGEST, None)
+            .await
+            .expect("once more");
         assert!(
             matches!(again, One::Skipped),
             "a landed letter landed again"
@@ -653,11 +751,11 @@ mod claim {
         let (_db, ctx) = world(store).await;
         let bytes = letter_with_file("files-1@example.com");
 
-        let refused = land_one(&ctx, &bytes, LARGEST).await;
+        let refused = land_one(&ctx, &bytes, LARGEST, None).await;
         assert!(refused.is_err(), "the store refused the file");
         std::fs::remove_file(root.join("tenants")).expect("out of the way");
 
-        let kept = land_one(&ctx, &bytes, LARGEST)
+        let kept = land_one(&ctx, &bytes, LARGEST, None)
             .await
             .expect("the next read");
         assert!(
@@ -670,7 +768,9 @@ mod claim {
             .expect("the files");
         assert_eq!(files.len(), 1, "{files:?}");
         assert_eq!(files[0].name, "note.txt");
-        let again = land_one(&ctx, &bytes, LARGEST).await.expect("once more");
+        let again = land_one(&ctx, &bytes, LARGEST, None)
+            .await
+            .expect("once more");
         assert!(matches!(again, One::Skipped));
         assert_eq!(
             crate::files::about(ctx.handle(), "crm_lead:L4")
@@ -761,5 +861,177 @@ mod proof {
             ),
             "results the sender wrote below the server's prove nothing"
         );
+    }
+}
+
+#[cfg(test)]
+mod parsing {
+    use super::{incoming_files, letter_of};
+
+    #[test]
+    fn html_only_body_separates_blocks_and_handles_quoted_attributes() {
+        let raw = concat!(
+            "From: Ada <ada@example.com>\r\n",
+            "Subject:\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/alternative; boundary=\"alt\"\r\n",
+            "\r\n",
+            "--alt\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<style>.x { display:none; }<br></style>",
+            "<div><b>Hello</b> world</div>",
+            "<div><img alt=\"a > b\">Next</div>",
+            "<table><tr><td>One</td><td>Two</td></tr></table>",
+        );
+        let message = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .expect("unclosed html alternative parses");
+        let letter = letter_of(&message, "html-1@example.com".into(), raw.as_bytes());
+        assert_eq!(letter.subject, "");
+        assert_eq!(letter.body, "Hello world\nNext\nOne Two");
+    }
+
+    #[test]
+    fn iso_8859_9_uses_windows_1254_and_adjacent_encoded_words_join() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"From: Ada <ada@example.com>\r\n\
+              Subject: =?utf-8?q?=C5?= =?utf-8?q?=9F?=\r\n\
+              MIME-Version: 1.0\r\n\
+              Content-Type: text/plain; charset=iso-8859-9\r\n\
+              \r\n",
+        );
+        // 0x80 is the euro sign in Windows-1254 (C1 control in strict ISO-8859-9);
+        // 0xFE is U+015F (Latin small letter s with cedilla).
+        raw.extend_from_slice(&[0x80, b'1', b'0', b' ', 0xfe]);
+        let message = mail_parser::MessageParser::default()
+            .parse(&raw)
+            .expect("message");
+        let letter = letter_of(&message, "tr-1@example.com".into(), &raw);
+        assert_eq!(letter.subject, "\u{015f}");
+        assert_eq!(letter.body, "\u{20ac}10 \u{015f}");
+    }
+
+    #[test]
+    fn every_file_of_a_letter_is_kept_and_a_nested_letter_is_skipped() {
+        // Explicit base64 attachment (unpadded quantum), RFC 2231
+        // folded filename, inline image in multipart/related (kept), inline
+        // image in multipart/mixed (kept, though RFC 8621 lists it as body), and
+        // nested message/rfc822 (skipped by part_bytes).
+        let raw = concat!(
+            "From: Ada <ada@example.com>\r\n",
+            "Subject: Files\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"mix\"\r\n",
+            "\r\n",
+            "--mix\r\n",
+            "Content-Type: multipart/related; boundary=\"rel\"\r\n",
+            "\r\n",
+            "--rel\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p>See <img src=\"cid:logo\"></p>\r\n",
+            "--rel\r\n",
+            "Content-Type: image/png; name=\"logo.png\"\r\n",
+            "Content-ID: <logo>\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "\r\n",
+            "iVBORw\r\n",
+            "--rel--\r\n",
+            "--mix\r\n",
+            "Content-Type: image/jpeg; name=\"inline-mixed.jpg\"\r\n",
+            "Content-Disposition: inline; filename=\"inline-mixed.jpg\"\r\n",
+            "\r\n",
+            "jpegbytes\r\n",
+            "--mix\r\n",
+            "Content-Type: application/pdf\r\n",
+            "Content-Disposition: attachment;\r\n",
+            " filename*0*=utf-8''rep;\r\n",
+            " filename*1*=ort.pdf\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "\r\n",
+            "JVBERi0xLjQK\r\n",
+            "--mix\r\n",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            "Content-Disposition: inline;\r\n",
+            " filename=\r\n",
+            " \"named.txt\"\r\n",
+            "\r\n",
+            "hello\r\n",
+            "--mix\r\n",
+            "Content-Type: message/rfc822\r\n",
+            "\r\n",
+            "From: Bob <bob@example.com>\r\n",
+            "Subject: Forwarded\r\n",
+            "Content-Type: multipart/mixed; boundary=\"inner\"\r\n",
+            "\r\n",
+            "--inner\r\n",
+            "Content-Type: text/plain\r\n",
+            "\r\n",
+            "Inner text.\r\n",
+            "--inner\r\n",
+            "Content-Type: text/plain\r\n",
+            "Content-Disposition: attachment; filename=\"inner.txt\"\r\n",
+            "\r\n",
+            "inner\r\n",
+            "--inner--\r\n",
+            "--mix--\r\n",
+        );
+        let message = mail_parser::MessageParser::default()
+            .parse(raw.as_bytes())
+            .expect("multipart message");
+        let files = incoming_files(&message);
+        let summary: Vec<(&str, &str, &[u8])> = files
+            .iter()
+            .map(|f| (f.name.as_str(), f.content_type.as_str(), f.bytes.as_slice()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("logo.png", "image/png", &b"\x89PNG"[..]),
+                ("inline-mixed.jpg", "image/jpeg", &b"jpegbytes"[..]),
+                ("report.pdf", "application/pdf", &b"%PDF-1.4\n"[..]),
+                ("named.txt", "text/plain", &b"hello"[..]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_damaged_base64_file_is_kept_as_it_was_written() {
+        let kept = |kind: &str, encoding: &str, body: &str| {
+            let raw = format!(
+                "From: Ada <ada@example.com>\r\nMIME-Version: 1.0\r\n\
+                 Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
+                 --mix\r\nContent-Type: {kind}\r\n\
+                 Content-Disposition: attachment; filename=\"a.bin\"\r\n\
+                 Content-Transfer-Encoding: {encoding}\r\n\r\n{body}\r\n--mix--\r\n"
+            );
+            let message = mail_parser::MessageParser::default()
+                .parse(raw.as_bytes())
+                .expect("message");
+            let mut files = incoming_files(&message);
+            assert_eq!(files.len(), 1, "{kind} {encoding} {body}");
+            files.remove(0).bytes
+        };
+        for kind in ["application/pdf", "text/csv; charset=utf-8"] {
+            // One character replaced, and a body that is not base64 at all.
+            for body in ["SGVs!G8gd29ybGQh", "***###"] {
+                assert_eq!(kept(kind, "base64", body), body.as_bytes(), "{kind}");
+            }
+            // Not damaged: no padding, and padded pieces one after another.
+            assert_eq!(kept(kind, "base64", "SGVsbG8"), b"Hello", "{kind}");
+            assert_eq!(
+                kept(kind, "base64", "SGVsbG8=\r\nIHdvcmxk"),
+                b"Hello world",
+                "{kind}"
+            );
+            // A damaged escape leaves the good ones decoded.
+            assert_eq!(
+                kept(kind, "quoted-printable", "a=C3=A9b=ZZc"),
+                "a\u{e9}b=ZZc".as_bytes(),
+                "{kind}"
+            );
+        }
     }
 }

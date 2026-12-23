@@ -1,6 +1,8 @@
 # One payment against an invoice (spec 026): what came in, when, how, and who
 # recorded it. A mistake is voided with a reason by a manager; the payment is
-# never changed or deleted, and a voided one stops counting.
+# never changed or deleted, and a voided one stops counting. What was given
+# back of it is shown beside it, and one something was given back of is not
+# voided.
 
 surface = "invoice.payment"
 title = "invoice.title.payment"
@@ -27,6 +29,9 @@ rows = [
   { field = "invoice_number", label = "invoice.field.number" },
   { field = "paid_on", label = "invoice.field.paid_on", format = "date" },
   { field = "amount", label = "invoice.field.amount", format = "money", currency_field = "currency" },
+  { field = "refunded", label = "invoice.field.refunded", format = "money", currency_field = "currency" },
+  { field = "held", label = "invoice.field.held", format = "money", currency_field = "currency" },
+  { field = "state", label = "invoice.field.payment_row_state", enum_prefix = "invoice.payment_row_state." },
   { field = "currency", label = "invoice.field.currency" },
   { field = "method", label = "invoice.field.method", enum_prefix = "invoice.method." },
   { field = "reference", label = "invoice.field.reference" },
@@ -44,7 +49,7 @@ title = "invoice.action.void_payment"
 submit = "invoice.void_payment"
 submit_label = "invoice.action.void_payment"
 version = "/payment/version"
-when = "/payment/live"
+when = "/payment/voidable"
 after = "screen:invoice.payment"
 
 [[components]]

@@ -1,0 +1,731 @@
+use super::print::laid_out;
+use super::render::off_worker_within;
+use super::sheet::{quote, sheet_name, to_workbook, to_xlsx};
+use super::table::Cell;
+use super::*;
+
+/// What an action in this product actually answers with: a balance is a
+/// decimal, and a decimal crosses the wire as a string because a float
+/// cannot hold one (`docs/module-contract.md` rule 13). The fixture used to
+/// carry `1250.5` as a JSON number — a shape nothing in the product emits,
+/// which is how a spreadsheet full of text cells passed its own test.
+fn partners() -> Table {
+    Table::new(
+        "Cariler",
+        vec![
+            Column::new("code", "Kod"),
+            Column::new("name", "Unvan"),
+            Column::new("balance", "Bakiye").numeric(),
+        ],
+        vec![
+            serde_json::json!({ "code": "C-000001", "name": "Globex", "balance": "1250.5" }),
+            serde_json::json!({ "code": "C-000002", "name": "Acme, Kimya", "balance": "0" }),
+            serde_json::json!({ "code": "C-000003", "name": "Sirket \"A\"" }),
+        ],
+    )
+}
+
+#[test]
+fn a_comma_in_a_name_does_not_become_a_new_column() {
+    let csv = to_csv(&partners());
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "Kod,Unvan,Bakiye");
+    assert_eq!(lines[2], "C-000002,\"Acme, Kimya\",0");
+    // A quote inside a field is doubled, which is the one rule every reader
+    // of these files agrees on.
+    assert_eq!(lines[3], "C-000003,\"Sirket \"\"A\"\"\",");
+    // Ends with a carriage return and a newline, because that is what the
+    // format says and what the older spreadsheets expect.
+    assert!(csv.ends_with("\r\n"));
+}
+
+#[test]
+fn a_cell_a_spreadsheet_would_run_is_written_as_text() {
+    assert_eq!(
+        quote("=HYPERLINK(\"https://evil.example\")"),
+        "\"'=HYPERLINK(\"\"https://evil.example\"\")\""
+    );
+    assert_eq!(quote("@SUM(A1)"), "'@SUM(A1)");
+    assert_eq!(quote("+cmd"), "'+cmd");
+    assert_eq!(quote("\t=1+1"), "'\t=1+1");
+    // A number with a sign is still a number.
+    assert_eq!(quote("-5"), "-5");
+    assert_eq!(quote("+3.25"), "+3.25");
+    // A line feed or a space before the marker does not hide it.
+    assert_eq!(defused("\n=1+1"), format!("{}{}", char::from(39), "\n=1+1"));
+    assert_eq!(
+        defused("  @SUM(A1)"),
+        format!("{}{}", char::from(39), "  @SUM(A1)")
+    );
+    assert_eq!(quote("Acme"), "Acme");
+}
+
+#[test]
+fn a_missing_value_is_empty_rather_than_the_word_null() {
+    let csv = to_csv(&partners());
+    assert!(!csv.contains("null"), "{csv}");
+}
+
+#[test]
+fn a_json_number_that_would_round_stays_text() {
+    let table = partners();
+    let cell = |value| {
+        let row = serde_json::json!({ "balance": value });
+        table.sheet_cell(&row, &table.columns[2])
+    };
+    for value in [
+        serde_json::json!(9_007_199_254_740_993_i64),
+        serde_json::json!(-9_007_199_254_740_993_i64),
+        serde_json::json!(u64::MAX),
+    ] {
+        assert_eq!(cell(value.clone()), Cell::Text(value.to_string()));
+    }
+    assert_eq!(
+        cell(serde_json::json!(9_007_199_254_740_992_i64)),
+        Cell::Number(9_007_199_254_740_992.0)
+    );
+    // A JSON fraction is a float already, so writing it as one changes nothing.
+    for value in [12.5, 0.1 + 0.2, 1e-7, 1e21, 1e300] {
+        assert_eq!(cell(serde_json::json!(value)), Cell::Number(value));
+    }
+}
+
+/// A quantity, an amount and a rate are decimals, and a decimal is a string
+/// on the wire. Deciding a cell's kind by the JSON type therefore made every
+/// one of them a text cell: left aligned, flagged "number stored as text",
+/// and adding up to nothing. What a column holds is the screen's
+/// declaration, and this is where that declaration is spent.
+#[test]
+fn a_decimal_reaches_a_spreadsheet_as_a_number() {
+    let table = partners();
+    let (code, balance) = (&table.columns[0], &table.columns[2]);
+
+    assert_eq!(
+        table.sheet_cell(&table.rows[0], balance),
+        Cell::Number(1250.5)
+    );
+    assert_eq!(table.sheet_cell(&table.rows[1], balance), Cell::Number(0.0));
+    // A row with no balance at all is an empty cell, not a nought.
+    assert_eq!(
+        table.sheet_cell(&table.rows[2], balance),
+        Cell::Text(String::new())
+    );
+    // A column the screen does not call a number is text, however it reads.
+    assert_eq!(
+        table.sheet_cell(&table.rows[0], code),
+        Cell::Text("C-000001".into())
+    );
+
+    // What a spreadsheet cannot hold stays text rather than being rounded
+    // into a number that is nearly right: a float has fifteen significant
+    // digits and a decimal in this product has twenty-eight.
+    let deep = serde_json::json!({ "balance": "1.0000000000000000000000001" });
+    assert_eq!(
+        table.sheet_cell(&deep, balance),
+        Cell::Text("1.0000000000000000000000001".into())
+    );
+    // And so does anything that is not a number.
+    let words = serde_json::json!({ "balance": "not a number" });
+    assert_eq!(
+        table.sheet_cell(&words, balance),
+        Cell::Text("not a number".into())
+    );
+}
+
+/// A file that does not hold the whole list says so where the list ends, in
+/// every shape rather than only in the one that has a footer.
+#[test]
+fn a_file_that_stopped_short_says_so_on_its_last_line() {
+    let whole = to_csv(&partners());
+    assert!(!whole.contains('…'), "a whole list said otherwise: {whole}");
+
+    let short = to_csv(&partners().cut_short_at(3));
+    let lines: Vec<&str> = short.lines().collect();
+    assert_eq!(lines.len(), 5, "header, three rows and the line: {short}");
+    assert_eq!(lines[4], "… 3+");
+
+    // The spreadsheet carries it too, which is where nobody could see it
+    // before: only the printed page had a footer at all.
+    let sheet = to_xlsx(&partners().cut_short_at(3)).expect("a spreadsheet");
+    assert_eq!(&sheet[..2], b"PK");
+}
+
+#[test]
+fn a_spreadsheet_is_a_real_one() {
+    let bytes = to_xlsx(&partners()).expect("a spreadsheet");
+    // A zip file, which is what an xlsx is. A comma-separated file with the
+    // wrong name would open as nonsense.
+    assert_eq!(&bytes[..2], b"PK", "not a zip, so not a spreadsheet");
+    assert!(bytes.len() > 1000, "suspiciously small: {}", bytes.len());
+}
+
+/// A spreadsheet that stops in the middle is refused by the zip reader
+/// rather than panicking out of it.
+#[test]
+fn a_truncated_spreadsheet_is_refused_rather_than_panicking() {
+    let bytes = to_xlsx(&partners()).expect("a spreadsheet");
+    let half = bytes[..bytes.len() / 2].to_vec();
+    let opened = std::panic::catch_unwind(|| zip::ZipArchive::new(std::io::Cursor::new(half)));
+    let refused = opened.expect("a truncated spreadsheet must not panic");
+    assert!(
+        refused.is_err(),
+        "a spreadsheet that stops in the middle was read as a zip"
+    );
+}
+
+/// Several tables are one spreadsheet, a sheet each, and two of one
+/// name are told apart (spec 038).
+#[test]
+fn several_tables_are_one_spreadsheet_a_sheet_each() {
+    let bytes = to_workbook(&[partners(), partners(), samples_for_a_sheet()]).expect("a workbook");
+    assert_eq!(&bytes[..2], b"PK");
+    // The sheets' names are in the workbook's own list of them.
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a zip");
+    let mut book = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/workbook.xml").expect("the workbook"),
+        &mut book,
+    )
+    .expect("text");
+    for name in [
+        "name=\"Cariler\"",
+        "name=\"Cariler (2)\"",
+        "name=\"Labels\"",
+    ] {
+        assert!(book.contains(name), "{name}: {book}");
+    }
+}
+
+fn samples_for_a_sheet() -> Table {
+    let mut table = samples();
+    table.title = "Labels".into();
+    table
+}
+
+#[test]
+fn a_sheet_name_excel_would_refuse_is_made_acceptable() {
+    assert_eq!(sheet_name("Cariler"), "Cariler");
+    assert_eq!(sheet_name("2026/09 [taslak]"), "202609 taslak");
+    assert_eq!(sheet_name(""), "Sheet1");
+    assert_eq!(sheet_name(&"x".repeat(50)).chars().count(), 31);
+}
+
+#[test]
+fn a_shape_nobody_offers_is_refused() {
+    assert_eq!("pdf".parse::<Shape>().expect("a shape"), Shape::Pdf);
+    let err = "docx".parse::<Shape>().expect_err("not offered");
+    assert_eq!(err.code, "report.unknown_shape");
+}
+
+#[test]
+fn a_pdf_is_a_pdf() {
+    let bytes = to_pdf(&partners()).expect("a printed page");
+    assert_eq!(&bytes[..5], b"%PDF-", "not a pdf at all");
+    assert!(bytes.len() > 1000, "suspiciously small: {}", bytes.len());
+    assert_fonts_are_ours(&bytes);
+}
+
+/// The page embeds fonts, and every one is in `crate::fonts`' set.
+fn assert_fonts_are_ours(pdf: &[u8]) {
+    let embedded = crate::fonts::embedded_in(pdf).expect("lopdf opens the pdf");
+    assert!(!embedded.is_empty(), "the page embeds no font at all");
+    assert_eq!(
+        crate::fonts::outside_the_set(pdf).expect("lopdf opens the pdf"),
+        Vec::<String>::new(),
+        "embedded: {embedded:?}"
+    );
+}
+
+#[test]
+fn a_clear_pdf_s_pages_are_counted_and_an_encrypted_one_is_refused() {
+    let one = b"%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n%%EOF";
+    assert_eq!(pdf_page_count(one).expect("one page"), 1);
+    let tree = b"%PDF-1.4\n<< /Type /Pages /Count 2 >>\n";
+    assert_eq!(pdf_page_count(tree).expect("a page tree"), 2);
+    let pages = pdf_page_count(b"not a pdf").expect_err("not a pdf");
+    assert_eq!(pages.code, "report.not_a_pdf");
+    let locked = b"%PDF-1.4\n/Encrypt 5 0 R\n<< /Type /Page >>";
+    let locked = pdf_page_count(locked).expect_err("encrypted");
+    assert_eq!(locked.code, "report.pdf_unreadable");
+    let printed = to_pdf(&partners()).expect("a printed page");
+    assert_eq!(
+        pdf_page_count(&printed).expect("the pages of a typeset pdf"),
+        laid_out(&partners()).expect("laid out").pages().len()
+    );
+}
+
+/// Extra PDFs are appended in the order they were given. Swapping them
+/// swaps the pages. None leaves the page as it was.
+#[test]
+fn extra_pdfs_are_appended_in_order() {
+    let wide = to_pdf(&one_row("EXTRAALPHA", Paper::A4)).expect("an a4 page");
+    let narrow = to_pdf(&one_row("EXTRABETA", Paper::Roll)).expect("a roll");
+    let plain = laid_out(&partners()).expect("the page alone");
+    let empty = laid_out(&partners().with_extra_pdfs(Vec::new())).expect("nothing appended");
+    assert_eq!(empty.pages().len(), plain.pages().len());
+    assert_eq!(words_on(&empty), words_on(&plain));
+
+    let appended = laid_out(&partners().with_extra_pdfs(vec![wide.clone(), narrow.clone()]))
+        .expect("both appended");
+    let wide_pages = pdf_page_count(&wide).expect("a4 pages");
+    let narrow_pages = pdf_page_count(&narrow).expect("roll pages");
+    assert_eq!(
+        appended.pages().len(),
+        plain.pages().len() + wide_pages + narrow_pages
+    );
+    let widths = pdf_image_widths(&appended);
+    assert_eq!(widths.len(), wide_pages + narrow_pages);
+    assert!(
+        widths[0] > widths[widths.len() - 1],
+        "the wider page is not first: {widths:?}"
+    );
+
+    let swapped = laid_out(&partners().with_extra_pdfs(vec![narrow, wide])).expect("swapped");
+    let swapped_widths = pdf_image_widths(&swapped);
+    assert!(
+        swapped_widths[0] < swapped_widths[swapped_widths.len() - 1],
+        "swapping the files did not swap the pages: {swapped_widths:?}"
+    );
+}
+
+fn one_row(title: &str, paper: Paper) -> Table {
+    Table::new(
+        title,
+        vec![Column::new("name", "Name")],
+        vec![serde_json::json!({ "name": title })],
+    )
+    .with_paper(paper)
+}
+
+/// The natural width of each appended PDF page, in the order printed.
+fn pdf_image_widths(document: &typst_layout::PagedDocument) -> Vec<f64> {
+    fn walk(frame: &typst::layout::Frame, into: &mut Vec<f64>) {
+        for (_, item) in frame.items() {
+            match item {
+                typst::layout::FrameItem::Group(group) => walk(&group.frame, into),
+                typst::layout::FrameItem::Image(image, _, _)
+                    if image.format()
+                        == typst::visualize::ImageFormat::Vector(
+                            typst::visualize::VectorFormat::Pdf,
+                        ) =>
+                {
+                    into.push(image.width());
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut widths = Vec::new();
+    for page in document.pages() {
+        walk(&page.frame, &mut widths);
+    }
+    widths
+}
+
+/// How many pictures a laid-out page drew.
+fn images_on(document: &typst_layout::PagedDocument) -> usize {
+    fn walk(frame: &typst::layout::Frame) -> usize {
+        frame
+            .items()
+            .map(|(_, item)| match item {
+                typst::layout::FrameItem::Group(group) => walk(&group.frame),
+                typst::layout::FrameItem::Image(_, _, _) => 1,
+                _ => 0,
+            })
+            .sum()
+    }
+    document.pages().iter().map(|page| walk(&page.frame)).sum()
+}
+
+fn words_on(document: &typst_layout::PagedDocument) -> String {
+    fn walk(frame: &typst::layout::Frame, into: &mut String) {
+        for (_, item) in frame.items() {
+            match item {
+                typst::layout::FrameItem::Group(group) => walk(&group.frame, into),
+                typst::layout::FrameItem::Text(text) => {
+                    into.push_str(text.text.as_str());
+                    into.push(' ');
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut words = String::new();
+    for page in document.pages() {
+        walk(&page.frame, &mut words);
+    }
+    words
+}
+
+/// A document's heading and closing are printed with it: a quote's number
+/// and customer above its lines, what it comes to under them (spec 013).
+#[test]
+fn a_document_s_heading_and_closing_are_on_the_page() {
+    let line = |label: &str, value: &str| Line {
+        label: label.into(),
+        value: value.into(),
+    };
+    let quote = partners()
+        .with_heading(vec![
+            line("Quote", "TKF-2026-0001"),
+            line("Customer", "Deniz Su"),
+        ])
+        .with_closing(vec![
+            line("Amount", "4803.34"),
+            line("Total", "5730.67 TRY"),
+        ]);
+    let words = words_on(&laid_out(&quote).expect("a laid out page"));
+    for said in ["TKF-2026-0001", "Deniz", "4803.34", "5730.67", "Total"] {
+        assert!(words.contains(said), "{said} is not on the page: {words}");
+    }
+    let plain = words_on(&laid_out(&partners()).expect("a laid out page"));
+    assert!(
+        !plain.contains("TKF"),
+        "a table with no heading printed one"
+    );
+    assert_eq!(&to_pdf(&quote).expect("a pdf")[..5], b"%PDF-");
+}
+
+/// A layout's parts are printed in its order (spec 038): a paragraph put
+/// above the table is above it, the signatures carry their names, a part
+/// left out is not there, and a draft says so on its face.
+#[test]
+fn a_layout_prints_its_parts_in_its_order() {
+    let line = |label: &str, value: &str| Line {
+        label: label.into(),
+        value: value.into(),
+    };
+    let report = partners()
+        .with_heading(vec![line("Quote", "TKF-2026-0001")])
+        .with_blocks(vec![
+            Block::Text {
+                label: Some("Note".into()),
+                text: "Results relate only to the items tested.\nSecond line.".into(),
+            },
+            Block::Table,
+            Block::Lines {
+                lines: vec![line("Report no", "DR-S-000001")],
+            },
+            Block::Signatures {
+                lines: vec![line("Measured by", "Ann"), line("Approved by", "Ben")],
+            },
+        ]);
+    let words = words_on(&laid_out(&report).expect("a laid out page"));
+    let at = |said: &str| {
+        words
+            .find(said)
+            .unwrap_or_else(|| panic!("{said} is not on the page: {words}"))
+    };
+    assert!(
+        at("relate") < at("Globex"),
+        "the paragraph is not above the table"
+    );
+    assert!(at("Second") > at("relate"));
+    assert!(
+        at("Globex") < at("DR-S-000001"),
+        "the lines are not under the table"
+    );
+    assert!(at("DR-S-000001") < at("Ben"));
+    assert!(
+        !words.contains("TKF"),
+        "a heading the layout left out was printed: {words}"
+    );
+    assert!(!words.contains("DRAFT"));
+
+    let draft = report.with_watermark(Some("DRAFT".into()));
+    let words = words_on(&laid_out(&draft).expect("a laid out page"));
+    assert!(words.contains("DRAFT"), "{words}");
+    assert_eq!(&to_pdf(&draft).expect("a pdf")[..5], b"%PDF-");
+}
+
+#[test]
+fn what_a_slot_says_is_printed_on_the_page() {
+    let plain = to_pdf(&partners()).expect("a printed page");
+    let marked = to_pdf(&partners().with_marks(vec![
+        "Accredited by nobody yet: a test of the line where the mark goes.".into(),
+    ]))
+    .expect("a printed page with a mark");
+    assert_eq!(&marked[..5], b"%PDF-");
+    assert!(
+        marked.len() > plain.len(),
+        "the mark did not reach the page: {} bytes with, {} without",
+        marked.len(),
+        plain.len()
+    );
+}
+
+fn samples() -> Table {
+    Table::new(
+        "Labels",
+        vec![
+            Column::new("code", "Number"),
+            Column::new("description", "What it is"),
+            Column::new("storedAt", "Kept"),
+        ],
+        vec![
+            serde_json::json!({ "code": "S-000001", "description": "Well water", "storedAt": "Fridge 2" }),
+            // turkish-on-purpose: a label prints what the laboratory typed.
+            serde_json::json!({ "code": "S-000002", "description": "Kuyu suyu, İzmir" }),
+            serde_json::json!({ "code": "", "description": "No number yet" }),
+        ],
+    )
+}
+
+/// Fifty thousand labels is the audit's size: the QR
+/// codes and the layout take seconds, and those seconds must not be spent
+/// on the one thread that answers the rest of the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn fifty_thousand_labels_are_drawn_off_the_async_worker() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    let longest = Arc::new(AtomicU64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let pulsing = {
+        let longest = longest.clone();
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            let mut last = std::time::Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                let gap = u64::try_from(last.elapsed().as_millis()).unwrap_or(u64::MAX);
+                longest.fetch_max(gap, Ordering::Relaxed);
+                last = std::time::Instant::now();
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+    };
+    let rows: Vec<serde_json::Value> = (0..50_000)
+        .map(|n| {
+            serde_json::json!({
+                "code": format!("L-{n:06}"),
+                "description": format!("Label {n}"),
+            })
+        })
+        .collect();
+    let table = Table::new(
+        "Labels",
+        vec![
+            Column::new("code", "Number"),
+            Column::new("description", "What it is"),
+        ],
+        rows,
+    );
+    let drawing = tokio::spawn(async move {
+        off_worker_within(crate::db::TEST_BUDGET, move || to_labels(&table)).await
+    });
+    let bytes = drawing
+        .await
+        .expect("the drawing task")
+        .expect("fifty thousand labels");
+    // One more tick after the drawing, so a blocking one is seen.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let gap = longest.load(Ordering::Relaxed);
+    stop.store(true, Ordering::Relaxed);
+    pulsing.await.expect("the pulse");
+    assert_eq!(&bytes[..5], b"%PDF-");
+    assert!(
+        gap < 5_000,
+        "the drawing held the one async worker for {gap} ms without a tick"
+    );
+}
+
+/// A drawing that runs past its deadline is answered, not waited for.
+#[tokio::test]
+async fn a_drawing_past_its_deadline_is_refused() {
+    let refused = off_worker_within(std::time::Duration::from_secs(1), || {
+        std::thread::sleep(std::time::Duration::from_millis(1_200));
+        Ok(vec![b'x'])
+    })
+    .await
+    .expect_err("a drawing past its deadline");
+    assert_eq!(refused.code, "report.render_too_long");
+    assert_eq!(refused.status, 503);
+}
+
+/// The export route's own door to a drawing is the one that leaves the
+/// async workers.
+#[tokio::test]
+async fn a_table_is_drawn_through_the_off_worker_door() {
+    let bytes = render_off_worker(partners(), Shape::Pdf)
+        .await
+        .expect("a printed page");
+    assert_eq!(&bytes[..5], b"%PDF-");
+}
+
+#[test]
+fn a_label_is_one_sticker_per_row() {
+    let laid_out = labels(&samples()).expect("labels");
+    assert_eq!(
+        laid_out.pages().len(),
+        3,
+        "one label per row, no more and no fewer"
+    );
+    let bytes = to_labels(&samples()).expect("labels as a pdf");
+    assert_eq!(&bytes[..5], b"%PDF-", "not a pdf at all");
+    assert_fonts_are_ours(&bytes);
+    assert_eq!("label".parse::<Shape>().expect("a shape"), Shape::Label);
+    assert_eq!(Shape::Label.extension(), "pdf");
+    assert_eq!(Shape::Label.content_type(), "application/pdf");
+}
+
+#[test]
+fn a_label_carries_its_first_column_as_a_qr_code() {
+    let svg = String::from_utf8(qr_svg("S-000001").expect("a qr code")).expect("text");
+    assert!(svg.contains("<svg"), "not an svg: {svg}");
+    // A QR code of other text draws other squares.
+    let other = String::from_utf8(qr_svg("S-000002").expect("a qr code")).expect("text");
+    assert_ne!(svg, other);
+    // And more than a QR code can hold is refused by name, not typeset
+    // into something no scanner reads.
+    let too_long = "x".repeat(5000);
+    assert_eq!(
+        qr_svg(&too_long).expect_err("too long").code,
+        "report.label_too_long"
+    );
+}
+
+/// A payment code is drawn on the page, and its label is printed. The
+/// payload itself stays in the picture: this checks the picture is there,
+/// and the invoice's own test reads the text back.
+#[test]
+fn a_payment_code_is_drawn_under_the_totals() {
+    let payload = "BCD\n002\n1\nSCT\n\nAcme\nDE89370400440532013000\nEUR1.00\n\n\nN-1";
+    let page = partners().with_qr(payload, Some("Pay by SEPA transfer".into()));
+    let laid = laid_out(&page).expect("a page");
+    assert_eq!(images_on(&laid), 1);
+    assert!(words_on(&laid).contains("Pay by SEPA transfer"));
+    let plain = laid_out(&partners()).expect("no code");
+    assert_eq!(images_on(&plain), 0);
+    let bytes = to_pdf(&page).expect("a pdf");
+    assert_eq!(&bytes[..5], b"%PDF-");
+}
+
+/// A counter receipt is the same page at two widths (spec 088): A4, and an
+/// 80 mm roll. Both carry the sale's number and its totals.
+#[test]
+fn a_receipt_prints_at_eighty_millimetres_and_on_a4() {
+    let line = |label: &str, value: &str| Line {
+        label: label.into(),
+        value: value.into(),
+    };
+    let receipt = Table::new(
+        "Receipt",
+        vec![
+            Column::new("name", "Product"),
+            Column::new("qty", "Quantity").numeric(),
+            Column::new("gross", "Total").numeric(),
+        ],
+        vec![serde_json::json!({
+            "name": "Filter paper",
+            "qty": "3",
+            "gross": "360.00",
+        })],
+    )
+    .with_heading(vec![line("Number", "SAT-2026-0001")])
+    .with_closing(vec![
+        line("Before VAT", "300.00"),
+        line("VAT", "20% 60.00"),
+        line("Total", "360.00 TRY"),
+    ]);
+    let roll_table = receipt.clone().with_paper(Paper::Roll);
+    let a4 = laid_out(&receipt).expect("an A4 page");
+    let roll = laid_out(&roll_table).expect("a roll");
+    let size = |document: &typst_layout::PagedDocument| {
+        let page = &document.pages()[0];
+        let frame = page.frame.size();
+        (frame.x.to_mm(), frame.y.to_mm())
+    };
+    let (a4_w, a4_h) = size(&a4);
+    let (roll_w, roll_h) = size(&roll);
+    assert!(
+        (a4_w - 210.0).abs() < 0.5 && (a4_h - 297.0).abs() < 0.5,
+        "A4 is 210 × 297 mm, got {a4_w:.1} × {a4_h:.1}"
+    );
+    assert!(
+        (roll_w - 80.0).abs() < 0.5,
+        "the roll is 80 mm wide, got {roll_w:.1}"
+    );
+    assert!(
+        roll_h < a4_h,
+        "a short sale does not fill an A4 page: roll {roll_h:.1} mm, A4 {a4_h:.1} mm"
+    );
+    for (name, document) in [("A4", &a4), ("roll", &roll)] {
+        let words = words_on(document);
+        assert!(
+            words.contains("SAT-2026-0001"),
+            "{name} left the number off: {words}"
+        );
+        assert!(
+            words.contains("360.00"),
+            "{name} left the total off: {words}"
+        );
+    }
+    assert_eq!(&to_pdf(&receipt).expect("an A4 pdf")[..5], b"%PDF-");
+    assert_eq!(&to_pdf(&roll_table).expect("a roll pdf")[..5], b"%PDF-");
+    assert_eq!("roll".parse::<Paper>().expect("a paper"), Paper::Roll);
+    assert_eq!(
+        "poster".parse::<Paper>().expect_err("not a paper").code,
+        "report.unknown_paper"
+    );
+}
+
+/// Every CSV writer in the workspace defuses a cell a spreadsheet would run.
+/// A new writer that forgets is found here, rather than in the mail of whoever
+/// opened the file.
+#[test]
+fn every_csv_writer_defuses_a_formula() {
+    use std::path::{Path, PathBuf};
+
+    fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("the source tree") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    sources(&root.join("src"), &mut files);
+    let mut writers = 0;
+    for path in files {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        let mut from = 0;
+        while let Some(at) = text[from..].find("csv::Writer") {
+            let at = from + at;
+            // One writer belongs to one function. Take the whole of it: from
+            // its own `fn` to the `}` that closes it at the start of a line.
+            let begin = [
+                "\nfn ",
+                "\npub fn ",
+                "\nasync fn ",
+                "\npub async fn ",
+                "\npub(crate) fn ",
+                "\npub(super) fn ",
+            ]
+            .iter()
+            .filter_map(|marker| text[..at].rfind(marker).map(|found| found + 1))
+            .max()
+            .unwrap_or(0);
+            let end = text[at..]
+                .find("\n}")
+                .map_or(text.len(), |found| at + found + 2);
+            let function = &text[begin..end];
+            let name = function.lines().next().unwrap_or("a writer");
+            assert!(
+                function.contains("defused"),
+                "{}: {name} writes a CSV without defusing a formula",
+                path.display()
+            );
+            writers += 1;
+            from = at + "csv::Writer".len();
+        }
+    }
+    assert!(
+        writers > 0,
+        "no CSV writer found; the scan looked in the wrong place"
+    );
+}

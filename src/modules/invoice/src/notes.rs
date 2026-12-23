@@ -603,9 +603,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let (base_settled, base_gross) = if debit {
         // What is owed and what 120 holds stay whole numbers with the note,
         // or it is refused by name before it is written.
-        let gross = standing.convert(adding)?;
-        standing.debited(payable, crate::allocation::minus(gross, base_withheld)?)?;
-        (None, Some(gross))
+        (None, Some(standing.convert(adding)?))
     } else {
         (Some(standing.takes(payable)?), None)
     };
@@ -692,37 +690,39 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let take = series::taking(&key, &period, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
     let id = ids::new_id();
+    let differences = match base_gross {
+        Some(gross) => standing.closing_fx(
+            payable,
+            crate::allocation::minus(gross, base_withheld)?,
+            format!("note:{id}"),
+            &on,
+        )?,
+        None => Vec::new(),
+    };
     // The invoice's version moves only from the one what the note settles was
     // worked out at ($seen): a payment or a note recorded in between refuses
     // this one as stale. It moves first, so that refusal comes before the
     // number is taken and before any cap is asked of what was read.
-    let written = if debit && origin.is_some() {
-        handle.guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
-             {take} {DEBIT_WITH_ORIGIN} {NOTE_LINES}"
-        ))
-    } else if debit {
-        handle.guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
-             {take} {DEBIT_HEAD} {NOTE_LINES}"
-        ))
-    } else {
-        handle.guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
-                 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
-             {take} {CREDIT_HEAD} {NOTE_LINES}"
-        ))
+    let head = match (debit, origin.is_some()) {
+        (true, true) => DEBIT_WITH_ORIGIN,
+        (true, false) => DEBIT_HEAD,
+        (false, _) => CREDIT_HEAD,
     };
+    let written = handle.guarded(format!(
+        "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1,
+             settlement_fx = array::concat(settlement_fx ?? [], $differences)
+             WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+         IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+         {take}"
+    ))
+    .and(head)
+    .and(NOTE_LINES);
     let (open, companies) = company::bound(handle);
     written
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("seen", standing.version)
+        .bind("differences", differences)
         .bind("base_settled", base_settled)
         .bind("base_gross", base_gross)
         .bind("base_vat", base_vat)

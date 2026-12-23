@@ -34,6 +34,8 @@ async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     identity::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::seed(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::seed(&handle).await?;
     xlarge_module_expense::migrate(&handle).await?;
     xlarge_module_expense::seed(&handle).await?;
     Ok(handle)
@@ -174,8 +176,6 @@ async fn selling(db: &Db, key: &str) -> Result<Handle> {
     xlarge_module_partners::migrate(&handle).await?;
     xlarge_module_uom::migrate(&handle).await?;
     xlarge_module_uom::seed(&handle).await?;
-    xlarge_module_currency::migrate(&handle).await?;
-    xlarge_module_currency::seed(&handle).await?;
     xlarge_module_products::migrate(&handle).await?;
     xlarge_module_sales::migrate(&handle).await?;
     xlarge_module_sales::seed(&handle).await?;

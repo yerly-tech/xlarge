@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 35 |
+| Schema version | 38 |
 
 ## What it holds
 
@@ -46,10 +46,15 @@ the ledger's card on the management overview.
   workspace currency. It changes neither base nor the other ledger; reversing
   it writes the opposite lines once in that same ledger, with another reason.
   The closed-period guard covers every write. A lock exception names one person,
-  month and ledger: a single-ledger adjustment needs its own grant, while a dual
+  month and ledger. New grants expire at midnight at the end of the chosen day
+  in the workspace's time zone. A single-ledger adjustment needs its own grant, while a dual
   base posting into a closed month needs both grants. The migration labels an
   existing grant VUK and preserves every other field, so it cannot be granted
   a second time under a different stored ledger value.
+  Each entry advances `journal_watermark` only if its stamp is newer for that
+  company, ledger and journal. Editor writes use the later of the two instants
+  to check the grant. Record sessions use database time. The upgrade seeds the
+  marks from stored entries without changing them.
   This single boundary covers hand-written, opening and provider-fee entries;
   scheduled journal drafts and deferral slices; invoices, payments, returns,
   notes, exchange differences and rounding; and every books-intake producer,
@@ -89,6 +94,13 @@ the ledger's card on the management overview.
   A payment in another currency clears the receivable at the invoice's rate.
   The gap to the rate of the day the money arrived is its own entry, once:
   a gain on 646 or a loss on 656, against the same cash account (spec 178, A8).
+  Money given back of a payment is a document of its own (`refund:<id>`), on
+  the day it was given back, under the payment's own profile with its amounts
+  below nought, and its exchange difference is its own entry too. The
+  payment's entries are never touched by it, so a refund after the month
+  closed leaves that month as it was. Refunds and both exchange differences
+  follow the cash account debited by the posted payment, even if the profile
+  changes. A closing difference follows the invoice's receivable account.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on

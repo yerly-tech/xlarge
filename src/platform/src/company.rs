@@ -319,6 +319,7 @@ pub const READ_AND_REF: &str = " AND ($xl_open = true OR record::id(company_ref 
 const THROUGH: &[(&str, &str)] = &[
     ("company", "id"),
     ("invoice_payment", "invoice.company"),
+    ("invoice_refund", "invoice.company"),
     ("pos_table", "till.company"),
     ("purchase_invoice_term", "invoice.company"),
     ("quote_extra_page", "quote.company"),

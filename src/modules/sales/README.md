@@ -13,7 +13,7 @@ lead or a deal.
 | Group | commercial |
 | Depends on | partners, products, tax, currency |
 | Uses | lab_methods, where the workspace has it (spec 081) |
-| Schema version | 20 |
+| Schema version | 21 |
 
 ## The rules the database keeps
 
@@ -40,8 +40,8 @@ lead or a deal.
   above nought, a unit price before tax, a discount per cent and the VAT rate it
   was priced at, kept as it was. A product line names a variant; the default
   variant when the product has none. Its price is the product's list price plus
-  the variant's extra, in whole kuruş. Existing lines read as the default.
-- A line's margin is its net minus its cost, in whole kuruş. The cost is asked
+  the variant's extra, in hundredths. Existing lines read as the default.
+- A line's margin is its net minus its cost, in whole minor units. The cost is asked
   through sales' own port; stock answers, and the server wires that answer when
   it builds the registry. No cost, or a quote in another currency, is unknown —
   never zero. A zero margin is a sale at cost. The margin is worked out when a
@@ -116,12 +116,12 @@ lead or a deal.
 - A price rule (`sale_price_rule`) is a fixed price, or a percent of the list
   price or of the unit cost, for a customer or a customer group, a minimum
   quantity and a date range. The first rule in the user's own order (its
-  sequence) wins. The price is whole kuruş, and a minimum margin in kuruş is
+  sequence) wins. The price is in minor units, and a minimum margin in hundredths is
   a floor when the cost is known. A quote, an order and the till use it when
   nobody typed a price, and only in the workspace's own currency.
 - A combo is chosen from the product's groups and written as those lines.
   The combo's price, rules included, is spread over the lines in whole
-  kuruş, and the remainder lands on the last line. A typed price on a
+  minor units, and the remainder lands on the last line. A typed price on a
   line is left alone. Quotes and orders both do this.
 - Stock reads an order through `published.rs` (`order_to_deliver`,
   `order_of_line`, `confirmed_orders`): it holds stock when an order is

@@ -303,3 +303,81 @@ async fn a_mounted_set_migrates_and_sows_its_tables() {
     assert!(!categories.is_empty(), "the expense categories are sown");
     mount.migrate_all(&handle).await.expect("migrated twice");
 }
+
+/// Simulate a detail query supplied by a host that this product does not run.
+fn without_partner_query(
+    manifest: fn() -> xlarge_platform::error::Result<xlarge_platform::ModuleManifest>,
+) -> xlarge_door::mount::Mount {
+    let mut modules = xlarge_door::mounted_modules![xlarge_module_partners];
+    modules[0].actions = || {
+        let mut actions = xlarge_module_partners::actions::definitions();
+        actions.retain(|action| action.name != "partners.get");
+        actions
+    };
+    modules[0].manifest = manifest;
+    xlarge_door::mount::Mount::new(modules, vec![]).expect("one module")
+}
+
+#[test]
+fn a_mounted_screen_without_its_query_is_left_out_and_logged_once() {
+    let mount = without_partner_query(|| {
+        let mut manifest = xlarge_module_partners::manifest()?;
+        manifest
+            .spoken
+            .retain(|entry| entry.action != "partners.get");
+        Ok(manifest)
+    });
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let log = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(|| tracing_subscriber::fmt::MakeWriter::make_writer(&LOG))
+        .finish();
+    tracing::subscriber::with_default(log, || {
+        for _ in 0..2 {
+            let mut registry = Registry::new();
+            mount.add_to(&mut registry).expect("the product starts");
+            assert!(registry.screen("partners.partner").is_none());
+            assert!(registry.screen("partners.list").is_some());
+            assert!(
+                registry
+                    .spoken()
+                    .any(|entry| entry.action == "partners.create")
+            );
+        }
+    });
+    let bytes = LOG.lock().expect("the log");
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(
+        text.lines()
+            .filter(
+                |line| line.contains("module=partners") && line.contains("screen=partners.partner")
+            )
+            .count(),
+        1,
+        "{text}"
+    );
+}
+
+#[test]
+fn a_mounted_spoken_entry_still_needs_its_screen_and_action() {
+    let screen = without_partner_query(|| {
+        let mut manifest = xlarge_module_partners::manifest()?;
+        manifest
+            .spoken
+            .retain(|entry| entry.action == "partners.create");
+        manifest.spoken[0].screen = "partners.partner".into();
+        Ok(manifest)
+    });
+    let action = without_partner_query(xlarge_module_partners::manifest);
+    for (mount, name, reason) in [
+        (screen, "partners.create", "registry.spoken_unknown_screen"),
+        (action, "partners.get", "registry.spoken_unknown_action"),
+    ] {
+        let err = mount
+            .add_to(&mut Registry::new())
+            .expect_err("an invalid spoken entry");
+        assert_eq!(err.code, reason);
+        assert_eq!(err.params["module"], "partners");
+        assert_eq!(err.params["action"], name);
+    }
+}

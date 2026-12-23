@@ -21,14 +21,14 @@ use xlarge_platform::files::{NewAttachment, Retention, Store};
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
-async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+async fn workspace(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -40,6 +40,8 @@ async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     identity::migrate(&handle).await?;
     xlarge_module_tax::migrate(&handle).await?;
     xlarge_module_tax::seed(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::seed(&handle).await?;
     xlarge_module_expense::migrate(&handle).await?;
     xlarge_module_expense::seed(&handle).await?;
     Ok(handle)
@@ -70,8 +72,12 @@ async fn signed_in(db: &Db, handle: &Handle, key: &str, email: &str, role: Role)
 }
 
 async fn ready() -> Result<Ready> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ready> {
     let db = Db::in_memory().await?;
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace(&db, "acme", currency).await?;
     let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
     let other_manager = signed_in(&db, &handle, "acme", "max@example.com", Role::Manager).await?;
     let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
@@ -811,7 +817,7 @@ async fn an_approved_line_keeps_the_account_it_was_posted_to() -> Result<()> {
 async fn one_workspaces_claims_are_another_workspaces_never() -> Result<()> {
     let ready = ready().await?;
     let claim = submitted(&ready).await?;
-    let other = workspace(&ready.db, "globex").await?;
+    let other = workspace(&ready.db, "globex", "TRY").await?;
     let stranger = signed_in(&ready.db, &other, "globex", "sam@example.com", Role::Owner).await?;
     refused_with(
         claims::claim(&stranger, &claim.listed.row.id).await,
@@ -1096,4 +1102,58 @@ async fn a_line_outside_the_session_reads_as_no_such_line() -> Result<()> {
     assert_eq!(kept.row.note.as_deref(), Some("taxi"));
     assert_eq!(kept.row.gross, d("1200"));
     Ok(())
+}
+
+/// VAT follows the claim even if the workspace currency changes.
+async fn vat_currency_places(currency: &str, net: &str, vat: &str, changed: &str) -> Result<()> {
+    let ready = ready_in(currency).await?;
+    let claim = a_claim(&ready.ada, "Visit").await?;
+    assert_eq!(claim.listed.row.currency, currency);
+    ready
+        .db
+        .platform()
+        .await?
+        .conn()
+        .query("UPDATE tenant:acme SET base_currency = 'TRY', version += 1")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let claim = claims::add_line(
+        &ready.ada,
+        a_line(&claim, "2026-10-02", "travel", "1000", Some("KDV20A")),
+    )
+    .await?;
+    assert_eq!(claim.lines[0].net, d(net), "{currency}");
+    assert_eq!(claim.lines[0].vat, d(vat), "{currency}");
+    let line = claims::update_line(
+        &ready.ada,
+        LineChange {
+            id: claim.lines[0].id.clone(),
+            day: None,
+            category: None,
+            gross: Some(d("500")),
+            vat_code: None,
+            note: None,
+            file: None,
+        },
+    )
+    .await?;
+    assert_eq!(line.row.vat, d(changed), "{currency}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn vat_currency_places_jpy() -> Result<()> {
+    vat_currency_places("JPY", "833", "167", "83").await
+}
+
+#[tokio::test]
+async fn vat_currency_places_kwd() -> Result<()> {
+    vat_currency_places("KWD", "833.333", "166.667", "83.333").await
+}
+
+#[tokio::test]
+async fn vat_currency_places_try() -> Result<()> {
+    vat_currency_places("TRY", "833.33", "166.67", "83.33").await
 }

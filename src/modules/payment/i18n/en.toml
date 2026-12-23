@@ -23,6 +23,8 @@
 "payment.stale" = "Someone else changed this while you were editing it."
 "payment.cannot_move" = "A payment cannot move that way."
 "payment.refund_state" = "The amount given back does not match the payment's state."
+"payment.refund_unrecorded" = "The payment could not be recorded. Check the open balance and the exchange rate on the payment date, then retry. For an earlier partial refund without a linked payment, contact your accountant."
+"payment.refund_currency" = "This payment was taken in {taken} and its invoice is in {currency}. A refund is not converted, so it cannot be recorded here."
 "payment.unknown_provider" = "That is not a payment provider."
 "payment.demo_live" = "Demo can be turned on only while the workspace is on a trial."
 "payment.no_sealing_key" = "This server has no sealing key, so a secret cannot be kept."
