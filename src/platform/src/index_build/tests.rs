@@ -332,27 +332,19 @@ async fn a_queued_older_file_cannot_replace_a_recorded_index() -> Result<()> {
     let (handle, index) = populated("rolling").await?;
     let first = "DEFINE INDEX OVERWRITE by_a ON sample FIELDS n;";
     let by_a = crate::surql::overwritten_indexes(first).1.remove(0);
-    let turn = TURN.lock().await;
-    schema::apply(&handle, "sample", 2, &format!("{first}\n{FILE}")).await?;
-    let newer = format!(
-        "{CHANGED}\n-- recompute\nDEFINE TABLE sent SCHEMALESS PERMISSIONS FOR select FULL;"
-    );
-    let command = schema::one_shot(schema::apply(&handle, "sample", 3, &newer));
-    // Recompute follows send. Queue the command behind by_a, then hold the
-    // next turn until version 3 is recorded. The older by_n runs last.
-    let pause = async {
-        let sent = "RETURN schema::table::exists('sent')";
-        while !matches!(handle.conn().query(sent).await?.take(0)?, Some(true)) {
-            tokio::task::yield_now().await;
-        }
-        drop(turn);
-        while found(&handle, &by_a).await?.status.is_none() {
-            tokio::task::yield_now().await;
-        }
-        Result::Ok(TURN.lock().await)
-    };
+    static OTHER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     tokio::time::timeout(TEST_BUDGET, async {
-        let (_, pause) = tokio::try_join!(biased; command, pause)?;
+        schema::apply(&handle, "sample", 2, &format!("{first}\n{FILE}")).await?;
+        // Hold the older queue between by_a and by_n until the command
+        // in the other process has recorded version 3.
+        wait_for_start(&handle, &by_a).await?;
+        let pause = TURN.lock().await;
+        PROCESS_TURN
+            .scope(
+                &OTHER,
+                schema::one_shot(schema::apply(&handle, "sample", 3, CHANGED)),
+            )
+            .await?;
         assert_eq!(schema::current_version(&handle, "sample").await?, Some(3));
         drop(pause);
         let _finished = TURN.lock().await;
