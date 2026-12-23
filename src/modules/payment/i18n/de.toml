@@ -137,6 +137,8 @@
 "payment.provider.param" = "Param"
 "payment.provider_no_key" = "Für diesen Anbieter ist kein Schlüssel gesetzt, daher wurde nichts aufgerufen."
 "payment.provider_refused" = "Der Anbieter hat die Anfrage abgelehnt."
+"payment.provider_currency" = "{provider} nimmt {currency} nicht an, daher wurde nichts gesendet."
+"payment.provider_amount" = "{provider} kann diesen Betrag in {currency} nicht genau annehmen, daher wurde nichts gesendet."
 "payment.provider_bad_answer" = "Der Anbieter hat etwas geantwortet, das dieses Produkt nicht lesen kann."
 "payment.refund_at_provider" = "Geben Sie das Geld beim Anbieter zurück; diese Engine ruft dort keine Erstattung auf."
 "payment.field.state" = "Status"

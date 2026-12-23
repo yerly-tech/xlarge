@@ -137,6 +137,8 @@
 "payment.provider.param" = "Param"
 "payment.provider_no_key" = "No key is set for this provider, so nothing was called."
 "payment.provider_refused" = "The provider refused the request."
+"payment.provider_currency" = "{provider} does not take {currency}, so nothing was sent."
+"payment.provider_amount" = "{provider} cannot take this amount in {currency} exactly, so nothing was sent."
 "payment.provider_bad_answer" = "The provider answered something this product cannot read."
 "payment.refund_at_provider" = "Give the money back at the provider; this engine does not call its refund here."
 "payment.field.state" = "State"
