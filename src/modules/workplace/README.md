@@ -7,7 +7,7 @@ with its month's figures, and cleaning on a schedule.
 |---|---|
 | Edition | community |
 | Group | organisation |
-| Depends on | employees; uses partners for a catering's supplier |
+| Depends on | employees; uses partners for a catering's supplier and currency for the places of its cost |
 | Schema version | 3 |
 
 ## The rules the database keeps
@@ -30,7 +30,8 @@ with its month's figures, and cleaning on a schedule.
   unless the workspace says), where the workspace is, at the server's
   instant.
 - How many will eat, a catering's cost, a month's heads and cost, and when
-  a task is due are worked out when read, never kept.
+  a task is due are worked out when read, never kept. A cost is at the places
+  the workspace's currency has.
 - A task is due its schedule's step after the last time it was done, or
   after the day it was made; one done once is done. Its assignee is an
   employee of this workspace who is still here, read through employees'
