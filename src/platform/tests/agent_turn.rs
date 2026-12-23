@@ -872,7 +872,12 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
         waiting.preview["lines"]["value"][0]["text"],
         xlarge_platform::registry::PERSONAL
     );
-    assert!(provider.sent().iter().all(|request| !request.contains(NAME)));
+    assert!(
+        provider
+            .sent()
+            .iter()
+            .all(|request| !request.contains(NAME))
+    );
     assert_eq!(
         waiting.input["person"], ID,
         "the person sees the record itself"
