@@ -65,7 +65,12 @@ struct Acc {
 
 /// Group the leads the way the screen shows them. Pure, so the arithmetic is
 /// proved without a database.
-fn group(leads: Vec<LeadRow>, teams: Vec<TeamRow>) -> Result<(Vec<ForecastRow>, i64, i64, i64)> {
+/// Amounts are whole minor units at `places`.
+fn group(
+    leads: Vec<LeadRow>,
+    teams: Vec<TeamRow>,
+    places: u32,
+) -> Result<(Vec<ForecastRow>, i64, i64, i64)> {
     let mut by_member: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in teams {
         if let Some(member) = row.member {
@@ -78,8 +83,8 @@ fn group(leads: Vec<LeadRow>, teams: Vec<TeamRow>) -> Result<(Vec<ForecastRow>, 
         let Some(month) = lead.closes_on.get(0..7) else {
             continue;
         };
-        let worth = depth::kurus_of(lead.worth)?;
-        let weighted = depth::weighted_kurus(lead.worth, lead.likelihood)?;
+        let worth = depth::kurus_of(lead.worth, places)?;
+        let weighted = depth::weighted_kurus(lead.worth, lead.likelihood, places)?;
         total.leads += 1;
         total.worth_kurus = total
             .worth_kurus
@@ -158,7 +163,8 @@ pub async fn forecast(ctx: &Ctx) -> Result<Forecast> {
             team.member = Some(crate::pipeline::email_of(handle, &person).await?);
         }
     }
-    let (rows, leads_count, worth_kurus, weighted_kurus) = group(leads, teams)?;
+    let (rows, leads_count, worth_kurus, weighted_kurus) =
+        group(leads, teams, depth::places(ctx).await?)?;
     let currency = xlarge_platform::tenant::get_by_handle(ctx)
         .await?
         .base_currency;
@@ -196,6 +202,7 @@ mod tests {
                 team: "East".into(),
                 member: Some("a@example.com".into()),
             }],
+            2,
         )
         .expect("a forecast");
         assert_eq!(leads, 3);
@@ -231,6 +238,7 @@ mod tests {
                     member: Some("a@example.com".into()),
                 },
             ],
+            2,
         )
         .expect("a forecast");
         assert_eq!(rows.len(), 2);

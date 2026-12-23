@@ -73,8 +73,8 @@ extends_sha256 = "d1e86899b5a1059ea580563bd0e784e8276d29d45a2776415349f96cb42689
 
 [[module]]
 key = "crm"
-schema_version = 13
-schema_sha256 = "e56b7a60c2201ecfe24608ccf300102f2e10cda2458ecd62911df689b066ef32"
+schema_version = 14
+schema_sha256 = "dbd60cbe407a7c93933de7601c26d07a8f8022f54f9ac76f0094115a09063b2d"
 extends_sha256 = "f617063292e62fe5f71860a3e378a3c534dc333bec4a82971ff30182a76567ce"
 
 [[module]]
