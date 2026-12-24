@@ -372,3 +372,223 @@ fn every_registered_write_waits_in_the_application() {
         );
     }
 }
+
+async fn review_quote(fixture: &Fixture, owner: &str) -> turn::Answered {
+    use serde_json::json;
+    call(
+        fixture,
+        owner,
+        "partners.create",
+        json!({"name":"Zephyrine Kimya","kind":"customer"}),
+    )
+    .await;
+    call(
+        fixture,
+        owner,
+        "agents.set_model",
+        json!({"place":"local","endpoint":"in-the-building","model":"qwen"}),
+    )
+    .await;
+    call(
+        fixture,
+        owner,
+        "agents.lend",
+        json!({"rights":"sales.drafting_quotes"}),
+    )
+    .await;
+    let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", owner)
+        .await
+        .unwrap();
+    let provider = Scripted::answering(vec![
+        calling("partners.list", |_| json!({"query":"Zephyrine"})),
+        calling(
+            "sales.create_quote",
+            |asked| json!({"partner":reference(asked,1)}),
+        ),
+    ]);
+    xlarge_platform::agents::memory::converse(
+        &crate::modules::registry().unwrap(),
+        &ctx,
+        &provider,
+        "a quote for Zephyrine",
+        "sales.drafting_quotes",
+        None,
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn reviewed_quote_stays_in_its_company() {
+    use serde_json::json;
+    use xlarge_platform::{agents::memory, once};
+    let fixture = ready().await;
+    let owner = fixture.owner().await;
+    call(
+        &fixture,
+        &owner,
+        "identity.add_company",
+        json!({"id":"north","name":"North"}),
+    )
+    .await;
+    let answer = review_quote(&fixture, &owner).await;
+    let step = answer.steps.last().unwrap();
+    let resume = answer.resume.unwrap();
+    let registry = crate::modules::registry().unwrap();
+    let key = &resume.keys[0];
+    call(
+        &fixture,
+        &owner,
+        "shell.set_company",
+        json!({"company":"north"}),
+    )
+    .await;
+    let north = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        once::call(
+            &registry,
+            &north,
+            &step.action,
+            step.input.clone(),
+            Some(key)
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "agents.review_company"
+    );
+    assert_eq!(
+        memory::resume(&registry, &north, &Scripted::new(vec![]), &resume)
+            .await
+            .unwrap_err()
+            .code,
+        "agents.review_company"
+    );
+    let shown = serde_json::to_value(step).unwrap();
+    assert_eq!(shown["company"], "the");
+    assert!(shown["companyName"].is_string());
+    call(
+        &fixture,
+        &owner,
+        "shell.set_company",
+        json!({"company":"the"}),
+    )
+    .await;
+    let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
+        .await
+        .unwrap();
+    let old = format!("review.{}.legacy", ctx.now().timestamp());
+    assert_eq!(
+        once::call(
+            &registry,
+            &ctx,
+            &step.action,
+            step.input.clone(),
+            Some(&old)
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "agents.review_ended"
+    );
+    for repeat in [false, true] {
+        let made = once::call(&registry, &ctx, &step.action, step.input.clone(), Some(key))
+            .await
+            .unwrap();
+        assert_eq!(made["repeated"] == true, repeat);
+    }
+    let companies: Vec<String> = ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE record::id(company) FROM quote")
+        .await
+        .unwrap()
+        .take(0)
+        .unwrap();
+    assert_eq!(companies, ["the"]);
+}
+
+#[tokio::test]
+async fn reviewed_quote_waits_for_the_actual_decision() {
+    use serde_json::json;
+    use xlarge_platform::{agents::memory, once};
+    for decision in ["approved", "rejected"] {
+        let fixture = ready().await;
+        let owner = fixture.owner().await;
+        let manager = fixture.joins(Role::Manager).await;
+        call(
+            &fixture,
+            &owner,
+            "approvals.add_policy",
+            json!({"subject":"action:sales.create_quote","firstStep":"manager"}),
+        )
+        .await;
+        let answer = review_quote(&fixture, &owner).await;
+        let resume = answer.resume.unwrap();
+        let step = answer.steps.last().unwrap();
+        let registry = crate::modules::registry().unwrap();
+        let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
+            .await
+            .unwrap();
+        let press = || {
+            once::call(
+                &registry,
+                &ctx,
+                &step.action,
+                step.input.clone(),
+                Some(&resume.keys[0]),
+            )
+        };
+        let first = press().await.unwrap();
+        assert_eq!(first["waiting"], true);
+        let model = Scripted::new(vec![Reply::calling("sales.create_quote", json!({}))]);
+        let pending = memory::resume(&registry, &ctx, &model, &resume)
+            .await
+            .unwrap();
+        assert_eq!(pending.stopped.as_deref(), Some("agents.approval_waiting"));
+        assert!(pending.steps.is_empty());
+        assert!(model.sent()[0].contains("waiting"));
+        let again = press().await.unwrap();
+        assert_eq!(again["waiting"], true);
+        assert_eq!(again["request"], first["request"]);
+        let inbox = call(&fixture, &manager, "approvals.inbox", json!({})).await;
+        assert_eq!(inbox["rows"].as_array().unwrap().len(), 1);
+        call(
+            &fixture,
+            &manager,
+            "approvals.decide",
+            json!({"step":inbox["rows"][0]["id"],"decision":decision,"reason":"Review"}),
+        )
+        .await;
+        let fresh = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
+            .await
+            .unwrap();
+        let model = Scripted::new(vec![Reply::saying("Checked")]);
+        let result = memory::resume(
+            &crate::modules::registry().unwrap(),
+            &fresh,
+            &model,
+            &resume,
+        )
+        .await
+        .unwrap();
+        if decision == "approved" {
+            assert!(result.stopped.is_none());
+            assert!(model.sent()[0].contains("done"));
+        } else {
+            assert_eq!(result.stopped.as_deref(), Some("agents.approval_refused"));
+            assert!(model.sent()[0].contains("refused"));
+        }
+        let quotes: Vec<String> = fresh
+            .handle()
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM quote")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(quotes.len(), usize::from(decision == "approved"));
+    }
+}

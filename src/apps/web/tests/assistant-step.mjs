@@ -94,3 +94,48 @@ for (const reason of ["closed", "repeated", "failed", "cancelled"]) {
     assert.equal(calls, reason === "cancelled" ? 0 : 1);
   });
 }
+
+test("switching back retries the same card and key", async () => {
+  const keys = [];
+  const batch = reviewBatch({ steps: [step], resume: { keys: ["first"] } },
+    async (action, _, __, ___, refused, review) => {
+      if (action === "agents.ask") return true;
+      keys.push(review.key);
+      if (keys.length === 1) { refused({ code: "agents.review_company" }); return false; }
+      review.receive({});
+      return true;
+    }, () => true, () => {});
+  const card = batch.card(step);
+  assert.equal(await card.take(), false);
+  assert.equal(card.error().code, "agents.review_company");
+  assert.equal(await card.take(), true);
+  assert.deepEqual(keys, ["first", "first"]);
+});
+
+for (const repeated of [false, true]) {
+  test(`a second approval blocks the whole batch (repeat ${repeated})`, async () => {
+    const other = { ...step };
+    const calls = [];
+    const batch = reviewBatch({ steps: [step, other], resume: { keys: ["first", "second"] } },
+      async (action, _, __, ___, ____, review) => {
+        calls.push(action);
+        review.receive(review.key === "first" ? { waiting: true, request: "one", repeated } : {});
+        return true;
+      }, () => true, () => assert.fail("continued"));
+    await batch.card(step).take();
+    await batch.card(other).take();
+    await batch.card(step).take();
+    assert.equal(batch.card(step).state(), "approval");
+    assert.deepEqual(calls, [step.action, step.action]);
+  });
+}
+
+test("a standalone card also reads the approval answer", async () => {
+  const card = confirmation(step, async (_, __, ___, ____, _____, result) => {
+    result.receive({ waiting: true });
+    return true;
+  });
+  await card.take();
+  assert.equal(card.state(), "approval");
+  assert.equal(await card.take(), false);
+});
