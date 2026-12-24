@@ -182,7 +182,7 @@ async fn only_a_person_with_the_right_can_ask() {
         &owner,
         xlarge_platform::apikeys::NewKey {
             name: "lookup".into(),
-            person: owner.principal().email.clone(),
+            person: "owner@example.com".into(),
             expires_on: None,
         },
     )
@@ -201,7 +201,7 @@ async fn only_a_person_with_the_right_can_ask() {
         ask(&registry, &staff, "add customer Acme").await,
         ask(&registry, &staff, "unknown").await
     );
-    xlarge_platform::identity::set_modules(owner.handle(), &staff.principal().email, Some(vec![]))
+    xlarge_platform::identity::set_modules(owner.handle(), "staff@example.com", Some(vec![]))
         .await
         .unwrap();
     let narrowed = Ctx::open(&f.db, &f.files, "acme", &staff_token)
