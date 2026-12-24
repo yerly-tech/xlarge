@@ -22,6 +22,30 @@ pub const NO_CARD: &str = "qualified.no_card";
 pub const NO_TIMESTAMP_ACCOUNT: &str = "qualified.no_timestamp_account";
 /// Neither timestamp provider returned a stamp.
 pub const NO_TIMESTAMP: &str = "qualified.no_timestamp";
+/// The file is not a PDF we can read to its last byte.
+pub const UNREADABLE: &str = "qualified.unreadable";
+/// A size, a count or a depth is over its limit.
+pub const TOO_LARGE: &str = "qualified.too_large";
+/// The original is not an unchanged prefix.
+pub const NOT_OUR_FILE: &str = "qualified.not_our_file";
+/// Nothing was signed.
+pub const NO_SIGNATURE: &str = "qualified.no_signature";
+/// There is a second approval signature.
+pub const MORE_THAN_ONE: &str = "qualified.more_than_one";
+/// Something a reader sees was replaced, added or removed.
+pub const CONTENT_CHANGED: &str = "qualified.content_changed";
+/// An object was added that no signature needs.
+pub const SOMETHING_ADDED: &str = "qualified.something_added";
+/// The file was changed after the signature.
+pub const ADDED_AFTER: &str = "qualified.added_after";
+/// The byte range leaves something out.
+pub const NOT_COVERED: &str = "qualified.not_covered";
+/// A visible signature where the original has no place for one.
+pub const DRAWN: &str = "qualified.drawn";
+/// A certifying signature, not an approval.
+pub const CERTIFYING: &str = "qualified.certifying";
+/// The signature is not a CMS we can read.
+pub const SIGNATURE_UNREADABLE: &str = "qualified.signature_unreadable";
 
 fn table(file: &'static str) -> &'static HashMap<String, String> {
     static EN_MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
@@ -48,6 +72,22 @@ pub fn sentence(key: &str, language: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_has_a_sentence_in_each_language() {
+        let mut english: Vec<_> = table(EN).keys().collect();
+        english.sort();
+        assert!(english.len() > 20);
+        for language in [TR, DE] {
+            let mut keys: Vec<_> = table(language).keys().collect();
+            keys.sort();
+            assert_eq!(keys, english);
+            for key in keys {
+                assert!(!table(language)[key].is_empty(), "{key}");
+                assert_ne!(table(language)[key], table(EN)[key], "{key}");
+            }
+        }
+    }
 
     #[test]
     fn the_screen_says_the_refusals_and_the_meaning_in_three_languages() {

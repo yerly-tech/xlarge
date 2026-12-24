@@ -12958,6 +12958,7 @@ name = "xlarge-qualified"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "flate2",
  "hex",
  "rcgen",
  "sha2 0.11.3",

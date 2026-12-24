@@ -14,6 +14,7 @@ mod cms;
 mod issue;
 mod messages;
 mod pades;
+mod pdf;
 mod signers;
 mod timestamp;
 

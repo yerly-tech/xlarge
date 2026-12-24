@@ -1,0 +1,17 @@
+//! Reading and extending a PDF somebody else signed.
+//!
+//! `value` reads values, `file` reads our bytes and the revisions after them,
+//! and `changes` says whether those revisions are a signature and nothing else.
+
+mod append;
+mod changes;
+mod file;
+mod value;
+mod xmp;
+
+pub(crate) use append::{append_evidence, append_field};
+pub(crate) use changes::{Evidence, Judged, Kind, judge};
+pub(crate) use file::File;
+
+#[cfg(test)]
+mod tests;

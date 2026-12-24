@@ -1,0 +1,568 @@
+//! PDF values, read as hostile input.
+//!
+//! One reader for every value a loaded file adds. Nesting and the number of
+//! values are bounded, a key that appears twice is refused, and a value has
+//! one form after it is read, so two spellings of one value compare equal.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+/// Lists and dictionaries inside each other. Real files stay under ten.
+const MAX_DEPTH: usize = 48;
+/// Values in one object.
+const MAX_VALUES: usize = 1_000_000;
+
+/// The value could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Broken;
+
+pub(crate) type Dict = BTreeMap<Vec<u8>, Value>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Value {
+    Null,
+    Bool(bool),
+    /// The number in one spelling: `1.50` and `+1.5` are both `1.5`.
+    Number(String),
+    Text(Vec<u8>),
+    Name(Vec<u8>),
+    List(Vec<Value>),
+    Dict(Dict),
+    Ref(u32, u16),
+}
+
+impl Value {
+    pub(crate) fn name(text: &str) -> Self {
+        Self::Name(text.as_bytes().to_vec())
+    }
+
+    pub(crate) fn number(value: usize) -> Self {
+        Self::Number(value.to_string())
+    }
+
+    pub(crate) fn as_dict(&self) -> Option<&Dict> {
+        match self {
+            Self::Dict(dict) => Some(dict),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_list(&self) -> Option<&[Value]> {
+        match self {
+            Self::List(list) => Some(list),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_ref(&self) -> Option<(u32, u16)> {
+        match self {
+            Self::Ref(number, generation) => Some((*number, *generation)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_usize(&self) -> Option<usize> {
+        match self {
+            Self::Number(text) => text.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Number(text) => text.parse().ok(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_name(&self, text: &str) -> bool {
+        matches!(self, Self::Name(name) if name == text.as_bytes())
+    }
+
+    /// Every reference inside this value, however deep.
+    pub(crate) fn refs(&self, out: &mut Vec<u32>) {
+        match self {
+            Self::Ref(number, _) => out.push(*number),
+            Self::List(list) => list.iter().for_each(|item| item.refs(out)),
+            Self::Dict(dict) => dict.values().for_each(|item| item.refs(out)),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Null => out.extend(b"null"),
+            Self::Bool(true) => out.extend(b"true"),
+            Self::Bool(false) => out.extend(b"false"),
+            Self::Number(text) => out.extend(text.as_bytes()),
+            Self::Text(bytes) => {
+                out.push(b'<');
+                out.extend(hex::encode(bytes).into_bytes());
+                out.push(b'>');
+            }
+            Self::Name(name) => write_name(name, out),
+            Self::List(list) => {
+                out.push(b'[');
+                for (index, item) in list.iter().enumerate() {
+                    if index > 0 {
+                        out.push(b' ');
+                    }
+                    item.write(out);
+                }
+                out.push(b']');
+            }
+            Self::Dict(dict) => {
+                out.extend(b"<<");
+                for (name, item) in dict {
+                    out.push(b' ');
+                    write_name(name, out);
+                    out.push(b' ');
+                    item.write(out);
+                }
+                out.extend(b" >>");
+            }
+            Self::Ref(number, generation) => {
+                out.extend(format!("{number} {generation} R").into_bytes());
+            }
+        }
+    }
+}
+
+fn write_name(name: &[u8], out: &mut Vec<u8>) {
+    out.push(b'/');
+    for byte in name {
+        if byte.is_ascii_graphic() && !is_delimiter(*byte) && *byte != b'#' {
+            out.push(*byte);
+        } else {
+            out.extend(format!("#{byte:02X}").into_bytes());
+        }
+    }
+}
+
+pub(crate) fn get<'a>(dict: &'a Dict, name: &str) -> Option<&'a Value> {
+    dict.get(name.as_bytes())
+}
+
+pub(crate) fn is_space(byte: u8) -> bool {
+    matches!(byte, 0 | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+fn is_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
+}
+
+/// A cursor over the bytes of a file.
+pub(crate) struct Reader<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) at: usize,
+    values: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(bytes: &'a [u8], at: usize) -> Self {
+        Self {
+            bytes,
+            // An offset past the end reads as the end.
+            at: at.min(bytes.len()),
+            values: 0,
+        }
+    }
+
+    pub(crate) fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    pub(crate) fn starts_with(&self, word: &[u8]) -> bool {
+        self.bytes
+            .get(self.at..)
+            .is_some_and(|rest| rest.starts_with(word))
+    }
+
+    /// Skip spaces only.
+    pub(crate) fn spaces(&mut self) {
+        while self.peek().is_some_and(is_space) {
+            self.at += 1;
+        }
+    }
+
+    /// Skip spaces and comments.
+    pub(crate) fn gap(&mut self) {
+        loop {
+            self.spaces();
+            if self.peek() != Some(b'%') {
+                return;
+            }
+            self.comment();
+        }
+    }
+
+    pub(crate) fn comment(&mut self) {
+        while self
+            .peek()
+            .is_some_and(|byte| byte != b'\n' && byte != b'\r')
+        {
+            self.at += 1;
+        }
+    }
+
+    /// Read `word`, which must end where a word ends.
+    pub(crate) fn word(&mut self, word: &[u8]) -> Result<(), Broken> {
+        if !self.starts_with(word) {
+            return Err(Broken);
+        }
+        let end = self.at + word.len();
+        if self
+            .bytes
+            .get(end)
+            .is_some_and(|byte| !is_space(*byte) && !is_delimiter(*byte))
+        {
+            return Err(Broken);
+        }
+        self.at = end;
+        Ok(())
+    }
+
+    /// A plain unsigned number of at most ten digits.
+    pub(crate) fn digits(&mut self) -> Result<usize, Broken> {
+        let start = self.at;
+        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+            self.at += 1;
+        }
+        let text = &self.bytes[start..self.at];
+        if text.is_empty() || text.len() > 10 {
+            return Err(Broken);
+        }
+        std::str::from_utf8(text)
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .ok_or(Broken)
+    }
+
+    pub(crate) fn value(&mut self) -> Result<Value, Broken> {
+        self.nested(0, &mut None)
+    }
+
+    /// A dictionary, and where each of its own values sits in the file.
+    pub(crate) fn placed_dict(
+        &mut self,
+    ) -> Result<(Value, BTreeMap<Vec<u8>, Range<usize>>), Broken> {
+        let mut places = Some(BTreeMap::new());
+        let value = self.nested(0, &mut places)?;
+        Ok((value, places.unwrap_or_default()))
+    }
+
+    fn nested(
+        &mut self,
+        depth: usize,
+        places: &mut Option<BTreeMap<Vec<u8>, Range<usize>>>,
+    ) -> Result<Value, Broken> {
+        self.values += 1;
+        if depth > MAX_DEPTH || self.values > MAX_VALUES {
+            return Err(Broken);
+        }
+        self.gap();
+        match self.peek().ok_or(Broken)? {
+            b'<' if self.starts_with(b"<<") => {
+                self.at += 2;
+                let mut dict = Dict::new();
+                loop {
+                    self.gap();
+                    if self.starts_with(b">>") {
+                        self.at += 2;
+                        // A null entry is the same as no entry.
+                        dict.retain(|_, value| *value != Value::Null);
+                        return Ok(Value::Dict(dict));
+                    }
+                    let name = self.name()?;
+                    self.gap();
+                    let start = self.at;
+                    let value = self.nested(depth + 1, &mut None)?;
+                    if let Some(places) = places {
+                        places.insert(name.clone(), start..self.at);
+                    }
+                    if dict.insert(name, value).is_some() {
+                        return Err(Broken);
+                    }
+                }
+            }
+            b'<' => self.hex_text(),
+            b'(' => self.text(),
+            b'/' => self.name().map(Value::Name),
+            b'[' => {
+                self.at += 1;
+                let mut list = Vec::new();
+                loop {
+                    self.gap();
+                    if self.peek() == Some(b']') {
+                        self.at += 1;
+                        return Ok(Value::List(list));
+                    }
+                    list.push(self.nested(depth + 1, &mut None)?);
+                }
+            }
+            b't' => self.word(b"true").map(|()| Value::Bool(true)),
+            b'f' => self.word(b"false").map(|()| Value::Bool(false)),
+            b'n' => self.word(b"null").map(|()| Value::Null),
+            _ => self.number(),
+        }
+    }
+
+    fn name(&mut self) -> Result<Vec<u8>, Broken> {
+        if self.peek() != Some(b'/') {
+            return Err(Broken);
+        }
+        self.at += 1;
+        let mut name = Vec::new();
+        while let Some(byte) = self.peek() {
+            if is_space(byte) || is_delimiter(byte) {
+                break;
+            }
+            self.at += 1;
+            if byte == b'#' {
+                let high = self.hex_digit()?;
+                let low = self.hex_digit()?;
+                name.push(high << 4 | low);
+            } else {
+                name.push(byte);
+            }
+        }
+        Ok(name)
+    }
+
+    fn hex_digit(&mut self) -> Result<u8, Broken> {
+        let byte = self.peek().ok_or(Broken)?;
+        self.at += 1;
+        hex_value(byte).ok_or(Broken)
+    }
+
+    fn hex_text(&mut self) -> Result<Value, Broken> {
+        self.at += 1;
+        let mut out = Vec::new();
+        let mut half = None;
+        loop {
+            let byte = self.peek().ok_or(Broken)?;
+            self.at += 1;
+            if byte == b'>' {
+                if let Some(high) = half {
+                    out.push(high << 4);
+                }
+                return Ok(Value::Text(out));
+            }
+            if is_space(byte) {
+                continue;
+            }
+            let digit = hex_value(byte).ok_or(Broken)?;
+            match half.take() {
+                Some(high) => out.push(high << 4 | digit),
+                None => half = Some(digit),
+            }
+        }
+    }
+
+    fn text(&mut self) -> Result<Value, Broken> {
+        self.at += 1;
+        let mut out = Vec::new();
+        let mut depth = 1usize;
+        loop {
+            let byte = self.peek().ok_or(Broken)?;
+            self.at += 1;
+            match byte {
+                b'(' => {
+                    depth += 1;
+                    out.push(byte);
+                }
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(Value::Text(out));
+                    }
+                    out.push(byte);
+                }
+                b'\\' => self.escape(&mut out)?,
+                b'\r' => {
+                    if self.peek() == Some(b'\n') {
+                        self.at += 1;
+                    }
+                    out.push(b'\n');
+                }
+                _ => out.push(byte),
+            }
+        }
+    }
+
+    fn escape(&mut self, out: &mut Vec<u8>) -> Result<(), Broken> {
+        let byte = self.peek().ok_or(Broken)?;
+        self.at += 1;
+        match byte {
+            b'n' => out.push(b'\n'),
+            b'r' => out.push(b'\r'),
+            b't' => out.push(b'\t'),
+            b'b' => out.push(8),
+            b'f' => out.push(12),
+            b'\n' => {}
+            b'\r' => {
+                if self.peek() == Some(b'\n') {
+                    self.at += 1;
+                }
+            }
+            b'0'..=b'7' => {
+                let mut code = u32::from(byte - b'0');
+                for _ in 0..2 {
+                    match self.peek() {
+                        Some(next @ b'0'..=b'7') => {
+                            code = code * 8 + u32::from(next - b'0');
+                            self.at += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                out.push((code & 0xff) as u8);
+            }
+            other => out.push(other),
+        }
+        Ok(())
+    }
+
+    /// A number, or the reference it begins.
+    fn number(&mut self) -> Result<Value, Broken> {
+        let start = self.at;
+        while self
+            .peek()
+            .is_some_and(|byte| byte.is_ascii_digit() || matches!(byte, b'+' | b'-' | b'.'))
+        {
+            self.at += 1;
+        }
+        let raw = &self.bytes[start..self.at];
+        if self
+            .peek()
+            .is_some_and(|byte| !is_space(byte) && !is_delimiter(byte))
+        {
+            return Err(Broken);
+        }
+        if raw.iter().all(u8::is_ascii_digit) && !raw.is_empty() {
+            let after = self.at;
+            if let Some(reference) = self.rest_of_reference(raw) {
+                return Ok(reference);
+            }
+            self.at = after;
+        }
+        canonical(raw).map(Value::Number).ok_or(Broken)
+    }
+
+    fn rest_of_reference(&mut self, number: &[u8]) -> Option<Value> {
+        self.gap();
+        let generation = self.digits().ok()?;
+        self.gap();
+        self.word(b"R").ok()?;
+        let number = std::str::from_utf8(number).ok()?.parse().ok()?;
+        Some(Value::Ref(number, u16::try_from(generation).ok()?))
+    }
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn canonical(raw: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(raw).ok()?;
+    if text.len() > 64 {
+        return None;
+    }
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if whole.is_empty() && fraction.is_empty()
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole = whole.trim_start_matches('0');
+    let fraction = fraction.trim_end_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    let sign = if negative && (whole != "0" || !fraction.is_empty()) {
+        "-"
+    } else {
+        ""
+    };
+    Some(if fraction.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(bytes: &[u8]) -> Result<Value, Broken> {
+        Reader::new(bytes, 0).value()
+    }
+
+    #[test]
+    fn two_spellings_of_one_value_are_equal() {
+        for (one, other) in [
+            (
+                &b"<< /A 1.50 /B (x\\051) >>"[..],
+                &b"<</B<7829>/#41 +1.5>>"[..],
+            ),
+            (b"[ 3 0 R null ]", b"[3  0 % a comment\n R null]"),
+            (b"(a\\\nb)", b"(ab)"),
+            (b"-0.0", b"0"),
+        ] {
+            assert_eq!(read(one).expect("reads"), read(other).expect("reads"));
+        }
+        assert_ne!(read(b"(1)"), read(b"1"));
+        assert_ne!(read(b"3 0 R"), read(b"3 1 R"));
+    }
+
+    #[test]
+    fn a_value_is_written_the_way_it_reads() {
+        let value =
+            read(b"<< /A [1 -2.5 (x) /N#20x true] /B 4 0 R /C << /D null >> >>").expect("reads");
+        let mut out = Vec::new();
+        value.write(&mut out);
+        assert_eq!(read(&out).expect("reads again"), value);
+    }
+
+    #[test]
+    fn broken_and_deep_values_are_refused() {
+        for bytes in [
+            &b""[..],
+            b"<<",
+            b"<< /A 1 /A 2 >>",
+            b"<< A 1 >>",
+            b"(never ends",
+            b"<zz>",
+            b"/#4",
+            b"--5",
+            b"1x",
+            b"truely",
+            b"[1 2",
+        ] {
+            assert_eq!(
+                read(bytes),
+                Err(Broken),
+                "{:?}",
+                String::from_utf8_lossy(bytes)
+            );
+        }
+        assert_eq!(read(&vec![b'['; 100_000]), Err(Broken));
+        assert_eq!(read(&b"<</A".repeat(50_000)), Err(Broken));
+        let wide = [b"[".to_vec(), b"0 ".repeat(MAX_VALUES + 1), b"]".to_vec()].concat();
+        assert_eq!(read(&wide), Err(Broken));
+    }
+}

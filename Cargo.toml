@@ -278,6 +278,10 @@ cryptoki = "0.12.1"
 # verify-aws uses the aws-lc-rs copy the tree already carries. rcgen mints the
 # fixtures in tests, also on aws-lc-rs, never a vendor CA.
 x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
+# Opens the compressed cross-references and evidence of a PDF somebody else
+# signed (xlarge-qualified). MIT or Apache-2.0, and already in the build
+# through typst-pdf; this names it. aws-lc-rs and x509-parser do not inflate.
+flate2 = "1.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "aws_lc_rs"] }
 # The bench reads the operating system's peak resident size (spec 148, 5b):
 # getrusage on macOS and Linux, which is where a limit is enforced. Already

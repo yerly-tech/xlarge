@@ -1,0 +1,132 @@
+//! What a metadata packet says about the document.
+//!
+//! Signing programs write the packet again to note their own name and the
+//! hour. The title, the author and the description are what a reader shows,
+//! so those have to stay. This is not an XML reader: it compares words, and a
+//! packet it cannot follow is not equal to anything.
+
+/// The elements a reader shows.
+const SHOWN: &[&str] = &["title", "creator", "description", "subject", "Keywords"];
+
+/// The shown elements and their words, sorted. `None` means the packet uses
+/// something this does not follow.
+#[derive(Debug)]
+pub(super) struct Described(Option<Vec<(String, String)>>);
+
+impl PartialEq for Described {
+    fn eq(&self, other: &Self) -> bool {
+        matches!((&self.0, &other.0), (Some(one), Some(two)) if one == two)
+    }
+}
+
+pub(super) fn described(packet: &[u8]) -> Described {
+    Described(read(packet))
+}
+
+fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
+    let text = std::str::from_utf8(packet).ok()?;
+    if text.contains("<!") {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        rest = &rest[at + 1..];
+        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))?;
+        let name = &rest[..end];
+        let tag_end = rest.find('>')?;
+        // A shown value may also be written as an attribute.
+        for shown in SHOWN {
+            if rest[end..tag_end].contains(&format!(":{shown}=")) {
+                return None;
+            }
+        }
+        let local = name.rsplit(':').next().unwrap_or(name);
+        let empty = rest[..tag_end].ends_with('/');
+        rest = &rest[tag_end + 1..];
+        if name.is_empty() || empty || !SHOWN.contains(&local) {
+            continue;
+        }
+        let close = format!("</{name}");
+        let close_at = rest.find(&close)?;
+        let words = words(&rest[..close_at])?;
+        if !words.is_empty() {
+            found.push((local.to_string(), words));
+        }
+        rest = &rest[close_at + close.len()..];
+    }
+    found.sort();
+    Some(found)
+}
+
+/// The text between the tags, with single spaces and plain letters.
+fn words(inner: &str) -> Option<String> {
+    let mut plain = String::new();
+    let mut in_tag = false;
+    for letter in inner.chars() {
+        match letter {
+            '<' => {
+                in_tag = true;
+                plain.push(' ');
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => plain.push(letter),
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    let mut rest = plain.as_str();
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let end = at + rest[at..].find(';')?;
+        out.push(match &rest[at + 1..end] {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            code => {
+                let code = code.strip_prefix('#')?;
+                let number = match code.strip_prefix('x') {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                    None => code.parse().ok()?,
+                };
+                char::from_u32(number)?
+            }
+        });
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_may_change_and_the_title_may_not() {
+        let packet = |title: &str, tool: &str| {
+            described(
+                format!(
+                    "<x:xmpmeta><rdf:Description><dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{title}</rdf:li></rdf:Alt></dc:title><xmp:CreatorTool>{tool}</xmp:CreatorTool></rdf:Description></x:xmpmeta>"
+                )
+                .as_bytes(),
+            )
+        };
+        assert_eq!(
+            packet("Report 7 &amp; 8", "a"),
+            packet("Report  7 &#38; 8", "b")
+        );
+        assert_ne!(packet("Report 7", "a"), packet("Report 8", "a"));
+        assert_ne!(
+            packet("Report 7", "a"),
+            described(b"<rdf:Description/>"),
+            "a title that is gone is a change"
+        );
+        let hidden = b"<!-- --><rdf:Description/>";
+        assert_ne!(described(hidden), described(hidden));
+        assert_ne!(described(b"<dc:title>"), described(b"<dc:title>"));
+        assert_ne!(described(&[0xff]), described(&[0xff]));
+    }
+}

@@ -79,7 +79,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(key: &'static str) -> Self {
+    pub(crate) fn new(key: &'static str) -> Self {
         Self { key }
     }
 

@@ -1,0 +1,965 @@
+//! A PDF as the file we handed out plus whole revisions after it.
+//!
+//! The original is read the way a reader does, from its last cross-reference
+//! back. What was added is read the other way, from its first byte on: each
+//! byte belongs to an object, a cross-reference, a trailer or a gap, and the
+//! cross-reference names exactly the objects that are there. Two programs
+//! that read such a file differently have nothing left to differ about.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::ops::Range;
+use std::rc::Rc;
+
+use super::value::{Broken, Dict, Reader, Value, get};
+use crate::check::Refusal;
+use crate::messages;
+
+/// The whole file.
+pub(crate) const MAX_FILE: usize = 96 * 1024 * 1024;
+/// Objects in one file.
+const MAX_OBJECTS: usize = 2_000_000;
+/// Revisions, and cross-references in the original.
+const MAX_REVISIONS: usize = 64;
+/// Every cross-reference and object stream of the added revisions, opened.
+const MAX_OPENED: u64 = 64 * 1024 * 1024;
+/// How far one reference may lead to another before a value.
+const MAX_HOPS: usize = 8;
+
+/// One indirect object.
+#[derive(Debug, Clone)]
+pub(crate) struct Object {
+    pub(crate) value: Value,
+    /// The stream's bytes in the file, still packed.
+    pub(crate) data: Option<Range<usize>>,
+    /// Where the values of the object's own dictionary sit in the file.
+    pub(crate) places: BTreeMap<Vec<u8>, Range<usize>>,
+}
+
+impl Object {
+    fn packed(value: Value) -> Self {
+        Self {
+            value,
+            data: None,
+            places: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Free,
+    At { offset: usize, generation: u16 },
+    Packed { container: u32, index: usize },
+}
+
+type Section = BTreeMap<u32, Place>;
+
+/// The bytes we handed out.
+pub(crate) struct Original<'a> {
+    bytes: &'a [u8],
+    places: Section,
+    pub(crate) trailer: Dict,
+    pub(crate) xref_at: usize,
+    pub(crate) xref_is_stream: bool,
+    read: RefCell<BTreeMap<u32, Option<Rc<Object>>>>,
+    /// Ours, so it may be as long as it likes.
+    budget: Cell<u64>,
+}
+
+/// One update somebody appended.
+pub(crate) struct Revision {
+    pub(crate) objects: BTreeMap<u32, Rc<Object>>,
+    /// Objects that only hold the file together.
+    pub(crate) scaffolding: BTreeSet<u32>,
+    pub(crate) trailer: Dict,
+    pub(crate) xref_at: usize,
+    pub(crate) xref_is_stream: bool,
+    /// Just after `%%EOF`.
+    pub(crate) eof_at: usize,
+    /// After the spaces that follow it.
+    pub(crate) end: usize,
+}
+
+fn unreadable() -> Refusal {
+    Refusal::new(messages::UNREADABLE)
+}
+
+impl From<Broken> for Refusal {
+    fn from(_: Broken) -> Self {
+        unreadable()
+    }
+}
+
+/// The original and every revision after it.
+pub(crate) struct File<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) original: Original<'a>,
+    pub(crate) revisions: Vec<Revision>,
+    budget: Cell<u64>,
+}
+
+/// The file as it stood after some of its revisions.
+#[derive(Clone, Copy)]
+pub(crate) struct View<'f, 'a> {
+    pub(crate) file: &'f File<'a>,
+    pub(crate) revisions: usize,
+}
+
+impl<'a> File<'a> {
+    /// Read `bytes` as `original` and what was appended to it.
+    pub(crate) fn read(original: &[u8], bytes: &'a [u8]) -> Result<Self, Refusal> {
+        if bytes.len() > MAX_FILE {
+            return Err(Refusal::new(messages::TOO_LARGE));
+        }
+        if original.is_empty() || !bytes.starts_with(original) {
+            return Err(Refusal::new(messages::NOT_OUR_FILE));
+        }
+        let mut file = Self {
+            bytes,
+            original: Original::read(&bytes[..original.len()])?,
+            revisions: Vec::new(),
+            budget: Cell::new(MAX_OPENED),
+        };
+        let mut at = original.len();
+        while at < bytes.len() {
+            if file.revisions.len() >= MAX_REVISIONS {
+                return Err(Refusal::new(messages::TOO_LARGE));
+            }
+            let mut ahead = Reader::new(bytes, at);
+            ahead.spaces();
+            if ahead.at == bytes.len() {
+                // Spaces nobody signed are judged by the signature that ends
+                // before them.
+                break;
+            }
+            let revision = file.revision(at)?;
+            at = revision.end;
+            file.revisions.push(revision);
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn view(&self, revisions: usize) -> View<'_, 'a> {
+        View {
+            file: self,
+            revisions,
+        }
+    }
+
+    /// A stream's bytes, opened.
+    pub(crate) fn stream(&self, object: &Object) -> Result<Vec<u8>, Refusal> {
+        open(self.bytes, object, &self.budget)
+    }
+
+    pub(crate) fn last(&self) -> View<'_, 'a> {
+        self.view(self.revisions.len())
+    }
+
+    fn revision(&self, start: usize) -> Result<Revision, Refusal> {
+        let before = self.last();
+        let mut scan = Scan::default();
+        let mut reader = Reader::new(self.bytes, start);
+        let (section, trailer, xref_at, xref_is_stream) = loop {
+            outside_gap(&mut reader)?;
+            if reader.starts_with(b"xref") {
+                let xref_at = reader.at;
+                let section = table(&mut reader)?;
+                reader.gap();
+                reader.word(b"trailer")?;
+                let trailer = dict(reader.value()?)?;
+                if get(&trailer, "XRefStm").is_some() {
+                    return Err(unreadable());
+                }
+                break (section, trailer, xref_at, false);
+            }
+            let xref_at = reader.at;
+            if let Some((section, trailer)) = scan.object(&mut reader, &self.budget)? {
+                break (section, trailer, xref_at, true);
+            }
+        };
+        outside_gap(&mut reader)?;
+        reader.word(b"startxref")?;
+        reader.spaces();
+        if reader.digits()? != xref_at {
+            return Err(unreadable());
+        }
+        reader.spaces();
+        reader.word(b"%%EOF")?;
+        let eof_at = reader.at;
+        reader.spaces();
+        let end = reader.at;
+
+        if get(&trailer, "Encrypt").is_some()
+            || get(&trailer, "Prev").and_then(Value::as_usize) != Some(before.xref_at())
+        {
+            return Err(unreadable());
+        }
+        scan.settle_lengths(before)?;
+        let objects = scan.settle(self.bytes, &section, before)?;
+        let size = get(&trailer, "Size")
+            .and_then(Value::as_usize)
+            .ok_or_else(unreadable)?;
+        let highest = objects.keys().chain(scan.scaffolding.iter()).max();
+        if size < before.size() || highest.is_some_and(|number| *number as usize >= size) {
+            return Err(unreadable());
+        }
+        Ok(Revision {
+            objects,
+            scaffolding: scan.scaffolding,
+            trailer,
+            xref_at,
+            xref_is_stream,
+            eof_at,
+            end,
+        })
+    }
+}
+
+/// Between objects there may be spaces and comments. A comment that would
+/// start another file is not one.
+fn outside_gap(reader: &mut Reader<'_>) -> Result<(), Refusal> {
+    loop {
+        reader.spaces();
+        if reader.peek() != Some(b'%') {
+            return Ok(());
+        }
+        if reader.starts_with(b"%PDF-") || reader.starts_with(b"%%EOF") {
+            return Err(unreadable());
+        }
+        reader.comment();
+    }
+}
+
+/// The objects of one revision, in the order they were written.
+#[derive(Default)]
+struct Scan {
+    found: BTreeMap<u32, (usize, u16, Object)>,
+    /// Streams whose length is itself an object: the number, and the length
+    /// that was measured, with and without the line end before the keyword.
+    lengths: Vec<(u32, (u32, u16), Range<usize>)>,
+    scaffolding: BTreeSet<u32>,
+}
+
+impl Scan {
+    /// Read one object. A cross-reference stream ends the revision.
+    fn object(
+        &mut self,
+        reader: &mut Reader<'_>,
+        budget: &Cell<u64>,
+    ) -> Result<Option<(Section, Dict)>, Refusal> {
+        if self.found.len() >= MAX_OBJECTS {
+            return Err(Refusal::new(messages::TOO_LARGE));
+        }
+        let at = reader.at;
+        let (number, generation) = heading(reader)?;
+        let (value, places) = reader.placed_dict()?;
+        reader.gap();
+        let mut data = None;
+        if reader.starts_with(b"stream") {
+            let entries = value.as_dict().ok_or_else(unreadable)?;
+            let start = stream_start(reader)?;
+            let range = match get(entries, "Length") {
+                Some(Value::Ref(to, generation)) => {
+                    let measured = measure(reader.bytes, start).ok_or_else(unreadable)?;
+                    self.lengths
+                        .push((number, (*to, *generation), measured.clone()));
+                    measured
+                }
+                Some(length) => {
+                    let length = length.as_usize().ok_or_else(unreadable)?;
+                    let end = start.checked_add(length).ok_or_else(unreadable)?;
+                    if end > reader.bytes.len() {
+                        return Err(unreadable());
+                    }
+                    start..end
+                }
+                None => return Err(unreadable()),
+            };
+            reader.at = range.end;
+            reader.spaces();
+            if reader.at - range.end > 2 {
+                return Err(unreadable());
+            }
+            reader.word(b"endstream")?;
+            reader.gap();
+            data = Some(range);
+        }
+        reader.word(b"endobj")?;
+        let object = Object {
+            value,
+            data,
+            places,
+        };
+        let kind = object
+            .value
+            .as_dict()
+            .filter(|_| object.data.is_some())
+            .and_then(|dict| get(dict, "Type"))
+            .cloned();
+        if kind.as_ref().is_some_and(|kind| kind.is_name("XRef")) {
+            let trailer = dict(object.value.clone())?;
+            let section = stream_section(reader.bytes, &object, budget)?;
+            self.scaffolding.insert(number);
+            // It may name itself or not; both are common.
+            let mut section = section;
+            if let Some(place) = section.remove(&number)
+                && place
+                    != (Place::At {
+                        offset: at,
+                        generation,
+                    })
+            {
+                return Err(unreadable());
+            }
+            if self.found.contains_key(&number) {
+                return Err(unreadable());
+            }
+            return Ok(Some((section, trailer)));
+        }
+        if self
+            .found
+            .insert(number, (at, generation, object))
+            .is_some()
+        {
+            return Err(unreadable());
+        }
+        Ok(None)
+    }
+
+    /// A length that is an object of its own has to be the length we measured.
+    fn settle_lengths(&mut self, before: View<'_, '_>) -> Result<(), Refusal> {
+        for (number, (to, _), measured) in std::mem::take(&mut self.lengths) {
+            let length = match self.found.get(&to) {
+                Some((_, _, object)) => object.value.as_usize(),
+                None => before
+                    .object(to)?
+                    .and_then(|object| object.value.as_usize()),
+            }
+            .ok_or_else(unreadable)?;
+            let end = measured.start.checked_add(length).ok_or_else(unreadable)?;
+            // The measured end includes the line end before the keyword.
+            if end > measured.end || measured.end - end > 2 {
+                return Err(unreadable());
+            }
+            if let Some((_, _, object)) = self.found.get_mut(&number) {
+                object.data = Some(measured.start..end);
+            }
+        }
+        Ok(())
+    }
+
+    /// Match the cross-reference with what was read, both ways.
+    fn settle(
+        &mut self,
+        bytes: &[u8],
+        section: &Section,
+        before: View<'_, '_>,
+    ) -> Result<BTreeMap<u32, Rc<Object>>, Refusal> {
+        let mut objects = BTreeMap::new();
+        let mut opened: BTreeMap<u32, Vec<(u32, Value)>> = BTreeMap::new();
+        for (number, place) in section {
+            match *place {
+                Place::Free => {
+                    if *number != 0 && before.object(*number)?.is_some() {
+                        return Err(Refusal::new(messages::CONTENT_CHANGED));
+                    }
+                }
+                Place::At { offset, generation } => match self.found.get(number) {
+                    Some((at, found, object)) if *at == offset && *found == generation => {
+                        if before
+                            .generation(*number)
+                            .is_some_and(|old| old != generation)
+                        {
+                            return Err(unreadable());
+                        }
+                        objects.insert(*number, Rc::new(object.clone()));
+                    }
+                    Some(_) => return Err(unreadable()),
+                    // Some programs list an untouched object again.
+                    None if before.place(*number) == Some(*place) => {}
+                    None => return Err(unreadable()),
+                },
+                Place::Packed { container, index } => {
+                    if self.found.contains_key(number)
+                        || before.generation(*number).is_some_and(|old| old != 0)
+                    {
+                        return Err(unreadable());
+                    }
+                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                        opened.entry(container)
+                    {
+                        let Some((_, _, object)) = self.found.get(&container) else {
+                            if before.place(*number) == Some(*place) {
+                                continue;
+                            }
+                            return Err(unreadable());
+                        };
+                        slot.insert(open_container(bytes, object, &before.file.budget)?);
+                        self.scaffolding.insert(container);
+                    }
+                    let (named, value) = opened
+                        .get(&container)
+                        .and_then(|held| held.get(index))
+                        .ok_or_else(unreadable)?;
+                    if named != number {
+                        return Err(unreadable());
+                    }
+                    objects.insert(*number, Rc::new(Object::packed(value.clone())));
+                }
+            }
+        }
+        for number in self.found.keys() {
+            if !objects.contains_key(number) {
+                return Err(unreadable());
+            }
+        }
+        for (container, held) in &opened {
+            for (index, (number, _)) in held.iter().enumerate() {
+                let here = Place::Packed {
+                    container: *container,
+                    index,
+                };
+                if section.get(number) != Some(&here) {
+                    return Err(unreadable());
+                }
+            }
+            objects.remove(container);
+        }
+        // What holds the file together may not take an old object's number.
+        for number in &self.scaffolding {
+            if before.object(*number)?.is_some() {
+                return Err(Refusal::new(messages::CONTENT_CHANGED));
+            }
+        }
+        Ok(objects)
+    }
+}
+
+/// The end of a stream whose length we cannot read yet.
+fn measure(bytes: &[u8], start: usize) -> Option<Range<usize>> {
+    let word = b"endstream";
+    let found = bytes
+        .get(start..)?
+        .windows(word.len())
+        .position(|window| window == word)?;
+    Some(start..start + found)
+}
+
+fn heading(reader: &mut Reader<'_>) -> Result<(u32, u16), Refusal> {
+    let number = u32::try_from(reader.digits()?).map_err(|_| unreadable())?;
+    reader.gap();
+    let generation = u16::try_from(reader.digits()?).map_err(|_| unreadable())?;
+    reader.gap();
+    if !reader.starts_with(b"obj") || number == 0 {
+        return Err(unreadable());
+    }
+    reader.at += 3;
+    Ok((number, generation))
+}
+
+fn stream_start(reader: &mut Reader<'_>) -> Result<usize, Refusal> {
+    reader.at += b"stream".len();
+    if reader.starts_with(b"\r\n") {
+        reader.at += 2;
+    } else if reader.peek() == Some(b'\n') {
+        reader.at += 1;
+    } else {
+        return Err(unreadable());
+    }
+    Ok(reader.at)
+}
+
+fn dict(value: Value) -> Result<Dict, Refusal> {
+    match value {
+        Value::Dict(dict) => Ok(dict),
+        _ => Err(unreadable()),
+    }
+}
+
+/// A classic cross-reference table. The reader stops before `trailer`.
+fn table(reader: &mut Reader<'_>) -> Result<Section, Refusal> {
+    reader.word(b"xref")?;
+    let mut section = Section::new();
+    loop {
+        reader.spaces();
+        if !reader.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+            return Ok(section);
+        }
+        let first = reader.digits()?;
+        reader.spaces();
+        let count = reader.digits()?;
+        reader.spaces();
+        for step in 0..count {
+            let line = reader
+                .bytes
+                .get(reader.at..reader.at.saturating_add(18))
+                .ok_or_else(unreadable)?;
+            let offset = number_in(&line[..10])?;
+            let generation = number_in(&line[11..16])?;
+            if line[10] != b' ' || line[16] != b' ' {
+                return Err(unreadable());
+            }
+            let place = match line[17] {
+                b'n' => Place::At {
+                    offset,
+                    generation: u16::try_from(generation).map_err(|_| unreadable())?,
+                },
+                b'f' => Place::Free,
+                _ => return Err(unreadable()),
+            };
+            reader.at += 18;
+            reader.spaces();
+            add(&mut section, first.checked_add(step), place)?;
+        }
+    }
+}
+
+fn number_in(digits: &[u8]) -> Result<usize, Refusal> {
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return Err(unreadable());
+    }
+    std::str::from_utf8(digits)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(unreadable)
+}
+
+fn add(section: &mut Section, number: Option<usize>, place: Place) -> Result<(), Refusal> {
+    let number = number
+        .and_then(|number| u32::try_from(number).ok())
+        .ok_or_else(unreadable)?;
+    if section.len() >= MAX_OBJECTS {
+        return Err(Refusal::new(messages::TOO_LARGE));
+    }
+    if section.insert(number, place).is_some() {
+        return Err(unreadable());
+    }
+    Ok(())
+}
+
+/// The cross-reference a stream holds.
+fn stream_section(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Section, Refusal> {
+    let entries = object.value.as_dict().ok_or_else(unreadable)?;
+    let widths: Vec<usize> = get(entries, "W")
+        .and_then(Value::as_list)
+        .ok_or_else(unreadable)?
+        .iter()
+        .filter_map(Value::as_usize)
+        .collect();
+    let [kind_width, one_width, two_width] = widths[..] else {
+        return Err(unreadable());
+    };
+    if kind_width > 1 || one_width > 8 || two_width > 8 || one_width == 0 {
+        return Err(unreadable());
+    }
+    let size = get(entries, "Size")
+        .and_then(Value::as_usize)
+        .ok_or_else(unreadable)?;
+    let index: Vec<usize> = match get(entries, "Index") {
+        Some(index) => index
+            .as_list()
+            .ok_or_else(unreadable)?
+            .iter()
+            .map(|value| value.as_usize().ok_or_else(unreadable))
+            .collect::<Result<_, _>>()?,
+        None => vec![0, size],
+    };
+    let data = open(bytes, object, budget)?;
+    let mut rows = data.chunks_exact(kind_width + one_width + two_width);
+    let mut section = Section::new();
+    for pair in index.chunks(2) {
+        let [first, count] = *pair else {
+            return Err(unreadable());
+        };
+        for step in 0..count {
+            let row = rows.next().ok_or_else(unreadable)?;
+            let field = |from: usize, width: usize| {
+                row[from..from + width]
+                    .iter()
+                    .fold(0u64, |sum, byte| sum << 8 | u64::from(*byte))
+            };
+            let kind = if kind_width == 0 { 1 } else { field(0, 1) };
+            let one = field(kind_width, one_width);
+            let two = field(kind_width + one_width, two_width);
+            let place = match kind {
+                0 => Place::Free,
+                1 => Place::At {
+                    offset: usize::try_from(one).map_err(|_| unreadable())?,
+                    generation: u16::try_from(two).map_err(|_| unreadable())?,
+                },
+                2 => Place::Packed {
+                    container: u32::try_from(one).map_err(|_| unreadable())?,
+                    index: usize::try_from(two).map_err(|_| unreadable())?,
+                },
+                _ => return Err(unreadable()),
+            };
+            add(&mut section, first.checked_add(step), place)?;
+        }
+    }
+    if rows.next().is_some() {
+        return Err(unreadable());
+    }
+    Ok(section)
+}
+
+/// The objects an object stream holds, in order.
+fn open_container(
+    bytes: &[u8],
+    object: &Object,
+    budget: &Cell<u64>,
+) -> Result<Vec<(u32, Value)>, Refusal> {
+    let entries = object.value.as_dict().ok_or_else(unreadable)?;
+    if !get(entries, "Type").is_some_and(|kind| kind.is_name("ObjStm")) {
+        return Err(unreadable());
+    }
+    let wanted = |name| {
+        get(entries, name)
+            .and_then(Value::as_usize)
+            .ok_or_else(unreadable)
+    };
+    let (count, first) = (wanted("N")?, wanted("First")?);
+    let data = open(bytes, object, budget)?;
+    if count > data.len() || first > data.len() {
+        return Err(unreadable());
+    }
+    let mut header = Reader::new(&data[..first], 0);
+    let mut held = Vec::new();
+    let mut after = first;
+    for _ in 0..count {
+        header.spaces();
+        let number = u32::try_from(header.digits()?).map_err(|_| unreadable())?;
+        header.spaces();
+        let at = first
+            .checked_add(header.digits()?)
+            // In order and apart, so one value is not read a million times.
+            .filter(|at| *at >= after && *at < data.len())
+            .ok_or_else(unreadable)?;
+        let mut reader = Reader::new(&data, at);
+        held.push((number, reader.value()?));
+        after = reader.at;
+    }
+    Ok(held)
+}
+
+/// A stream's bytes, opened. Only what cross-references use: no filter, or
+/// Flate with or without a PNG predictor.
+fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Refusal> {
+    let raw = object
+        .data
+        .clone()
+        .and_then(|range| bytes.get(range))
+        .ok_or_else(unreadable)?;
+    let entries = object.value.as_dict().ok_or_else(unreadable)?;
+    let single = |name| match get(entries, name) {
+        Some(Value::List(list)) if list.len() <= 1 => Ok(list.first()),
+        Some(Value::List(_)) => Err(unreadable()),
+        other => Ok(other),
+    };
+    let Some(filter) = single("Filter")? else {
+        return Ok(raw.to_vec());
+    };
+    if !filter.is_name("FlateDecode") {
+        return Err(unreadable());
+    }
+    let mut opened = Vec::new();
+    flate2::read::ZlibDecoder::new(raw)
+        .take(budget.get() + 1)
+        .read_to_end(&mut opened)
+        .map_err(|_| unreadable())?;
+    let left = budget.get().checked_sub(opened.len() as u64);
+    budget.set(left.ok_or_else(|| Refusal::new(messages::TOO_LARGE))?);
+    let Some(parameters) = single("DecodeParms")?.and_then(Value::as_dict) else {
+        return Ok(opened);
+    };
+    let setting = |name, otherwise| match get(parameters, name) {
+        Some(value) => value.as_usize().ok_or_else(unreadable),
+        None => Ok(otherwise),
+    };
+    match setting("Predictor", 1)? {
+        1 => Ok(opened),
+        10..=15 if setting("Colors", 1)? == 1 && setting("BitsPerComponent", 8)? == 8 => {
+            unpredict(&opened, setting("Columns", 1)?)
+        }
+        _ => Err(unreadable()),
+    }
+}
+
+/// Undo the PNG row filters (one byte per pixel).
+fn unpredict(data: &[u8], columns: usize) -> Result<Vec<u8>, Refusal> {
+    if columns == 0 || columns > 4096 || data.len() % (columns + 1) != 0 {
+        return Err(unreadable());
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut above = vec![0u8; columns];
+    for row in data.chunks_exact(columns + 1) {
+        let mut line = row[1..].to_vec();
+        for index in 0..columns {
+            let up = above[index];
+            let (left, corner) = match index.checked_sub(1) {
+                Some(before) => (line[before], above[before]),
+                None => (0, 0),
+            };
+            let guess = match row[0] {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+                4 => paeth(left, up, corner),
+                _ => return Err(unreadable()),
+            };
+            line[index] = line[index].wrapping_add(guess);
+        }
+        out.extend_from_slice(&line);
+        above = line;
+    }
+    Ok(out)
+}
+
+fn paeth(left: u8, up: u8, corner: u8) -> u8 {
+    let (a, b, c) = (i16::from(left), i16::from(up), i16::from(corner));
+    let guess = a + b - c;
+    let (from_a, from_b, from_c) = ((guess - a).abs(), (guess - b).abs(), (guess - c).abs());
+    if from_a <= from_b && from_a <= from_c {
+        left
+    } else if from_b <= from_c {
+        up
+    } else {
+        corner
+    }
+}
+
+impl<'a> Original<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
+        if !bytes.starts_with(b"%PDF-") {
+            return Err(unreadable());
+        }
+        let word = b"startxref";
+        let tail = bytes.len().saturating_sub(2048);
+        let found = bytes[tail..]
+            .windows(word.len())
+            .rposition(|window| window == word)
+            .ok_or_else(unreadable)?;
+        let mut reader = Reader::new(bytes, tail + found + word.len());
+        reader.spaces();
+        let xref_at = reader.digits()?;
+        let mut original = Self {
+            bytes,
+            places: Section::new(),
+            trailer: Dict::new(),
+            xref_at,
+            xref_is_stream: false,
+            read: RefCell::default(),
+            budget: Cell::new(u64::MAX / 2),
+        };
+        let mut next = Some(xref_at);
+        let mut seen = Vec::new();
+        while let Some(at) = next {
+            if seen.contains(&at) || seen.len() >= MAX_REVISIONS {
+                return Err(unreadable());
+            }
+            seen.push(at);
+            let mut reader = Reader::new(bytes, at);
+            let (section, trailer) = if reader.starts_with(b"xref") {
+                let section = table(&mut reader)?;
+                reader.gap();
+                reader.word(b"trailer")?;
+                (section, dict(reader.value()?)?)
+            } else {
+                let mut scan = Scan::default();
+                reader.gap();
+                let read = scan
+                    .object(&mut reader, &original.budget)?
+                    .ok_or_else(unreadable)?;
+                if seen.len() == 1 {
+                    original.xref_is_stream = true;
+                }
+                read
+            };
+            for (number, place) in section {
+                original.places.entry(number).or_insert(place);
+            }
+            if let Some(at) = get(&trailer, "XRefStm").and_then(Value::as_usize) {
+                let mut reader = Reader::new(bytes, at);
+                let (section, _) = Scan::default()
+                    .object(&mut reader, &original.budget)?
+                    .ok_or_else(unreadable)?;
+                for (number, place) in section {
+                    original.places.entry(number).or_insert(place);
+                }
+            }
+            next = get(&trailer, "Prev").and_then(Value::as_usize);
+            if original.trailer.is_empty() {
+                original.trailer = trailer;
+            }
+        }
+        if get(&original.trailer, "Encrypt").is_some() {
+            return Err(unreadable());
+        }
+        Ok(original)
+    }
+
+    fn object(&self, number: u32) -> Result<Option<Rc<Object>>, Refusal> {
+        if let Some(known) = self.read.borrow().get(&number) {
+            return Ok(known.clone());
+        }
+        let read = match self.places.get(&number) {
+            None | Some(Place::Free) => None,
+            Some(Place::At { offset, generation }) => {
+                Some(Rc::new(self.at(number, *offset, *generation)?))
+            }
+            Some(Place::Packed { container, index }) => {
+                let Some(Place::At { offset, generation }) = self.places.get(container) else {
+                    return Err(unreadable());
+                };
+                let stream = self.at(*container, *offset, *generation)?;
+                let held = open_container(self.bytes, &stream, &self.budget)?;
+                let mut wanted = None;
+                // One opened stream answers for every object in it.
+                for (place, (name, value)) in held.into_iter().enumerate() {
+                    let here = Place::Packed {
+                        container: *container,
+                        index: place,
+                    };
+                    if self.places.get(&name) == Some(&here) {
+                        let object = Rc::new(Object::packed(value));
+                        self.read.borrow_mut().insert(name, Some(object.clone()));
+                        if name == number && place == *index {
+                            wanted = Some(object);
+                        }
+                    }
+                }
+                Some(wanted.ok_or_else(unreadable)?)
+            }
+        };
+        self.read.borrow_mut().insert(number, read.clone());
+        Ok(read)
+    }
+
+    fn at(&self, number: u32, offset: usize, generation: u16) -> Result<Object, Refusal> {
+        let mut scan = Scan::default();
+        let mut reader = Reader::new(self.bytes, offset);
+        reader.spaces();
+        if scan.object(&mut reader, &self.budget)?.is_some() {
+            return Err(unreadable());
+        }
+        let (_, found, mut object) = scan.found.remove(&number).ok_or_else(unreadable)?;
+        if found != generation {
+            return Err(unreadable());
+        }
+        if let Some((_, (to, _), measured)) = scan.lengths.pop() {
+            let Some(Place::At { offset, generation }) = self.places.get(&to) else {
+                return Err(unreadable());
+            };
+            let mut reader = Reader::new(self.bytes, *offset);
+            if heading(&mut reader)? != (to, *generation) {
+                return Err(unreadable());
+            }
+            let length = reader.value()?.as_usize().ok_or_else(unreadable)?;
+            let end = measured.start.checked_add(length).ok_or_else(unreadable)?;
+            if end > self.bytes.len() {
+                return Err(unreadable());
+            }
+            object.data = Some(measured.start..end);
+        }
+        Ok(object)
+    }
+}
+
+impl<'f> View<'f, '_> {
+    fn added(&self) -> &'f [Revision] {
+        &self.file.revisions[..self.revisions]
+    }
+
+    /// The object under this number, or nothing when the number is not used.
+    pub(crate) fn object(&self, number: u32) -> Result<Option<Rc<Object>>, Refusal> {
+        for revision in self.added().iter().rev() {
+            if let Some(object) = revision.objects.get(&number) {
+                return Ok(Some(object.clone()));
+            }
+            if revision.scaffolding.contains(&number) {
+                return Ok(Some(Rc::new(Object::packed(Value::Null))));
+            }
+        }
+        self.file.original.object(number)
+    }
+
+    fn place(&self, number: u32) -> Option<Place> {
+        if self
+            .added()
+            .iter()
+            .any(|revision| revision.objects.contains_key(&number))
+        {
+            return None;
+        }
+        self.file.original.places.get(&number).copied()
+    }
+
+    /// The generation an object number is used with.
+    pub(crate) fn generation(&self, number: u32) -> Option<u16> {
+        match self.file.original.places.get(&number) {
+            Some(Place::At { generation, .. }) => Some(*generation),
+            Some(Place::Packed { .. }) => Some(0),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn trailer(&self) -> &'f Dict {
+        self.added()
+            .last()
+            .map_or(&self.file.original.trailer, |revision| &revision.trailer)
+    }
+
+    pub(crate) fn xref_at(&self) -> usize {
+        self.added()
+            .last()
+            .map_or(self.file.original.xref_at, |revision| revision.xref_at)
+    }
+
+    pub(crate) fn xref_is_stream(&self) -> bool {
+        self.added()
+            .last()
+            .map_or(self.file.original.xref_is_stream, |revision| {
+                revision.xref_is_stream
+            })
+    }
+
+    pub(crate) fn size(&self) -> usize {
+        get(self.trailer(), "Size")
+            .and_then(Value::as_usize)
+            .unwrap_or(0)
+    }
+
+    /// The value itself, or what its reference leads to.
+    pub(crate) fn resolve(&self, value: &Value) -> Result<Value, Refusal> {
+        let mut value = value.clone();
+        for _ in 0..MAX_HOPS {
+            let Value::Ref(number, _) = value else {
+                return Ok(value);
+            };
+            value = self
+                .object(number)?
+                .map_or(Value::Null, |object| object.value.clone());
+        }
+        Err(unreadable())
+    }
+
+    pub(crate) fn dict(&self, value: Option<&Value>) -> Result<Dict, Refusal> {
+        match value {
+            Some(value) => dict(self.resolve(value)?),
+            None => Err(unreadable()),
+        }
+    }
+
+    pub(crate) fn root(&self) -> Result<u32, Refusal> {
+        get(self.trailer(), "Root")
+            .and_then(Value::as_ref)
+            .map(|(number, _)| number)
+            .ok_or_else(unreadable)
+    }
+
+    pub(crate) fn catalog(&self) -> Result<Dict, Refusal> {
+        self.dict(get(self.trailer(), "Root"))
+    }
+}
