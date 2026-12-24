@@ -130,10 +130,23 @@ async fn the_series(handle: &Handle) -> Result<()> {
 /// The place in transit, made for a workspace that does not have it yet: a
 /// workspace sown before spec 017 is given it on its next start.
 pub async fn ensure_transit_place(handle: &Handle) -> Result<()> {
-    if location_by_code(handle, TRANSIT, "code").await.is_ok() {
+    if let Ok(id) = location_by_code(handle, TRANSIT, "code").await {
+        // Older restores made TRANSIT after the schema had assigned warehouses.
+        handle
+            .conn()
+            .query(
+                "UPDATE type::record('stock_location', $id)
+                 SET warehouse = stock_warehouse:ana, version = version + 1
+                 WHERE warehouse = NONE",
+            )
+            .bind(("id", id))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
         return Ok(());
     }
-    match crate::actions::add_location(
+    match crate::actions::add_location_in(
         handle,
         crate::model::NewLocation {
             code: TRANSIT.into(),
@@ -142,6 +155,7 @@ pub async fn ensure_transit_place(handle: &Handle) -> Result<()> {
             issues_to_work: false,
             parent: None,
         },
+        "ana",
     )
     .await
     {

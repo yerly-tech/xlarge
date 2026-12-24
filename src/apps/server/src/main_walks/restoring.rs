@@ -866,3 +866,82 @@ async fn a_restored_rule_runs_and_identity_is_recorded_without_a_restart() -> Re
     .await
     .expect("identity recorded")
 }
+
+async fn transit_place(handle: &xlarge_platform::db::Handle) -> Result<Vec<(Option<String>, i64)>> {
+    handle
+        .conn()
+        .query("SELECT VALUE [warehouse.code, version] FROM stock_location WHERE code = 'TRANSIT'")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+#[tokio::test]
+async fn restoring_without_transit_makes_it_in_its_warehouse_from_version_one() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    let (record, _) = restore(&db, &store, "acme", "Acme", PHASE_2_TAKEOUT, "old").await?;
+    let handle = db.tenant_as_server(&record.id()?).await?;
+    assert_eq!(transit_place(&handle).await?, [(Some("ANA".into()), 1)]);
+
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    restore(&db, &store, "copy", "Copy", &takeout, "acme").await?;
+    let copy = tenant::export(&db, &store, "copy").await?;
+
+    // A restore records its own audit entry and rebuilds schema bookkeeping.
+    // Compare the data carried by the two takeouts, including ids and versions.
+    fn rows(dump: &str) -> std::collections::BTreeMap<String, Vec<String>> {
+        let header: tenant::TakeoutHeader =
+            serde_json::from_str(dump.lines().next().unwrap()).unwrap();
+        header
+            .rows
+            .split("-- TABLE DATA: ")
+            .skip(1)
+            .filter_map(|section| {
+                let table = section.lines().next()?;
+                if matches!(table, "audit" | "_schema_version" | "_default_filled") {
+                    return None;
+                }
+                let data = section
+                    .lines()
+                    .filter(|line| line.starts_with("INSERT "))
+                    .map(String::from)
+                    .collect();
+                Some((table.to_string(), data))
+            })
+            .collect()
+    }
+    let original = rows(&takeout);
+    let copied = rows(&copy);
+    assert!(!original["stock_location"].is_empty());
+    assert!(original.keys().eq(copied.keys()));
+    for (table, data) in original {
+        assert_eq!(data, copied[&table], "{table}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn starting_repairs_transit_without_a_warehouse_once() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (record, _) = provision(&db, acme()).await?;
+    let handle = db.tenant_as_server(&record.id()?).await?;
+    handle
+        .conn()
+        .query(
+            "DELETE stock_location WHERE code = 'TRANSIT';
+         CREATE stock_location:transit SET code = 'TRANSIT', name = 'In transit',
+             kind = 'transit', usage = 'transit';",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    assert_eq!(transit_place(&handle).await?, [(None, 1)]);
+    for _ in 0..2 {
+        upgraded(&db, &handle).await?;
+        assert_eq!(transit_place(&handle).await?, [(Some("ANA".into()), 2)]);
+    }
+    Ok(())
+}
