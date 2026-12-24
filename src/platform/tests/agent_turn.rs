@@ -1448,7 +1448,7 @@ async fn a_card_beside_a_repeated_refusal_has_a_key_and_a_time_limit() -> Result
     assert!(answer.stopped.is_none(), "{:?}", answer.stopped);
     let review = answer.resume.as_ref().expect("a review");
     let card = answer.steps[0].review.as_ref().expect("a card");
-    assert_eq!(review.keys, [card.review_key.clone()]);
+    assert_eq!(review.keys, std::slice::from_ref(&card.review_key));
 
     // The limit: the same key as it would be a day later.
     let parts: Vec<&str> = card.review_key.split('.').collect();
