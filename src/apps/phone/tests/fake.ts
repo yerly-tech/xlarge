@@ -1,0 +1,192 @@
+/**
+ * A server that stands in for a real one. What it answers was written down
+ * from a real server (`just phone-walk 210 --capture` writes the fixtures
+ * again); it holds the state a test needs: sessions, a second step, customers.
+ */
+
+import type { StubRequest, StubResponse } from "nsh/test";
+import listScreen from "./fixtures/list.json";
+import recordScreen from "./fixtures/record.json";
+import secondStepScreen from "./fixtures/second-step.json";
+import signInScreen from "./fixtures/sign-in.json";
+import words from "./fixtures/i18n/words.json";
+
+export const EMAIL = "ayla@example.com";
+export const PASSWORD = "a password for a test";
+export const CODE = "123456";
+const PAGE = 200;
+
+export interface FakeOptions {
+  /** The workspace at this address. */
+  readonly key: string;
+  readonly customers?: number;
+  readonly secondStep?: boolean;
+  /** The host this server names its workspaces under. */
+  readonly domain?: string;
+}
+
+const fault = (code: string): string =>
+  '<?xml version="1.0"?><methodResponse><fault><value><struct><member><name>faultCode</name>' +
+  `<value><int>400</int></value></member><member><name>faultString</name><value><string>${code}` +
+  "</string></value></member></struct></value></fault></methodResponse>";
+const FALSE =
+  '<?xml version="1.0"?><methodResponse><params><param><value><boolean>0</boolean></value></param></params></methodResponse>';
+
+type Row = Record<string, unknown>;
+
+export class FakeServer {
+  readonly origin: string;
+  readonly options: FakeOptions;
+  readonly rows: Row[];
+  /** Set to make every request fail as the platform says it. */
+  down: string | null = null;
+  /** The sessions this server gave and still honours. */
+  readonly sessions = new Set<string>();
+  readonly #waiting = new Set<string>();
+  #given = 0;
+
+  constructor(origin: string, options: FakeOptions) {
+    this.origin = origin;
+    this.options = options;
+    const shape = this.#modelOf(listScreen)["partners"] as Row[];
+    this.rows = Array.from({ length: options.customers ?? 3 }, (_, n) => ({
+      ...shape[0],
+      id: `${options.key}-${n + 1}`,
+      code: `C-${n + 1}`,
+      name: `Customer ${n + 1} of ${options.key}`,
+      email: `customer${n + 1}@${options.key}.example`,
+    }));
+  }
+
+  #modelOf(screen: readonly unknown[]): Row {
+    for (const message of screen as { updateDataModel?: { value: Row } }[]) {
+      if (message.updateDataModel) return message.updateDataModel.value;
+    }
+    return {};
+  }
+
+  #with(screen: readonly unknown[], change: (model: Row) => Row): unknown[] {
+    return (screen as { updateDataModel?: { value: Row } }[]).map((message) =>
+      message.updateDataModel
+        ? { ...message, updateDataModel: { ...message.updateDataModel, value: change(message.updateDataModel.value) } }
+        : message,
+    );
+  }
+
+  /** One page of the customers a question names, as `partners.list` answers. */
+  page(input: Row): { rows: Row[]; nextCursor: string | null } {
+    const query = String(input["query"] ?? "").toLowerCase();
+    const found = this.rows.filter((row) => String(row["name"]).toLowerCase().includes(query));
+    const from = Number(input["cursor"] ?? 0);
+    const to = from + PAGE;
+    return { rows: found.slice(from, to), nextCursor: to < found.length ? String(to) : null };
+  }
+
+  #refused(status: number, code: string): StubResponse {
+    return { status, body: { code } };
+  }
+
+  answer(request: StubRequest): StubResponse {
+    if (this.down !== null) return { error: this.down };
+    const url = new URL(request.url);
+    const label = this.options.key.replaceAll("_", "-");
+    const named =
+      this.options.domain === undefined || url.host === `${label}.${this.options.domain}`;
+    if (url.pathname === "/xmlrpc/2/common") {
+      const key = /<string>([^<]*)</.exec(request.body ?? "")?.[1];
+      const says = !named
+        ? fault("workspace.unknown")
+        : key === this.options.key
+          ? FALSE
+          : fault("xmlrpc.wrong_database");
+      return { headers: { "content-type": "text/xml" }, body: says };
+    }
+    if (url.pathname.startsWith("/api/v1/i18n/")) {
+      const language = url.pathname.split("/").at(-1) as keyof typeof words;
+      return { headers: { "x-xl-screens": "*" }, body: words[language] };
+    }
+    if (url.pathname !== "/api/v1/action") return this.#refused(404, "http.not_found");
+    if (!named) return this.#refused(404, "workspace.unknown");
+
+    const { action } = JSON.parse(request.body ?? "{}") as {
+      action: { name: string; context: Row };
+    };
+    const token = (request.headers["authorization"] ?? "").replace("Bearer ", "");
+    const context = action.context;
+    switch (action.name) {
+      case "screen:auth.sign-in":
+        return { body: signInScreen };
+      case "auth.sign_in": {
+        if (context["email"] !== EMAIL || context["password"] !== PASSWORD) {
+          return this.#refused(401, "identity.bad_credentials");
+        }
+        const next = `${this.options.key}-token-${++this.#given}`;
+        if (this.options.secondStep === true) {
+          this.#waiting.add(next);
+          return { body: { token: next, next: "auth.second-step" } };
+        }
+        this.sessions.add(next);
+        return { body: { token: next } };
+      }
+      case "screen:auth.second-step":
+        return this.#waiting.has(token)
+          ? { body: secondStepScreen }
+          : this.#refused(401, "identity.no_session");
+      case "auth.second_step": {
+        if (!this.#waiting.has(token)) return this.#refused(401, "identity.no_session");
+        if (context["code"] !== CODE) return this.#refused(401, "identity.wrong_second_step_code");
+        const session = `${this.options.key}-token-${++this.#given}`;
+        this.sessions.add(session);
+        return { body: { token: session } };
+      }
+    }
+    if (!this.sessions.has(token)) return this.#refused(401, "identity.no_session");
+    switch (action.name) {
+      case "auth.sign_out":
+        this.sessions.delete(token);
+        return { body: null };
+      case "screen:partners.list": {
+        const { rows, nextCursor } = this.page({});
+        const more =
+          nextCursor === null
+            ? {}
+            : { _more: { partners: { action: "partners.list", input: { limit: PAGE }, cursor: nextCursor } } };
+        return { body: this.#with(listScreen, () => ({ partners: rows, ...more })) };
+      }
+      case "partners.list":
+        return { body: this.page(context) };
+      case "screen:partners.partner": {
+        const row = this.rows.find((each) => each["id"] === context["id"]);
+        if (row === undefined) return this.#refused(404, "partners.not_found");
+        return { body: this.#with(recordScreen, (model) => ({ ...model, partner: row })) };
+      }
+      case "partners.archive": {
+        const row = this.rows.find((each) => each["id"] === context["id"]);
+        if (row === undefined) return this.#refused(400, "action.bad_input");
+        row["archived"] = true;
+        return { body: row };
+      }
+    }
+    return this.#refused(404, "action.unknown");
+  }
+}
+
+/** The network a test's app has: these servers, and nobody else. */
+export function network(
+  ...servers: readonly FakeServer[]
+): Record<string, (request: StubRequest) => StubResponse> {
+  const answer = (request: StubRequest): StubResponse => {
+    const { origin, hostname } = new URL(request.url);
+    const server = servers.find(
+      (each) =>
+        each.origin === origin ||
+        (each.options.domain !== undefined && hostname.endsWith(`.${each.options.domain}`)),
+    );
+    return (
+      server?.answer(request) ?? {
+        error: "io: failed to lookup address information: nodename nor servname provided, or not known",
+      }
+    );
+  };
+  return { "GET *": answer, "POST *": answer };
+}

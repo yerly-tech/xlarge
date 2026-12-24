@@ -1,0 +1,95 @@
+[
+ {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "auth.sign-in",
+   "catalogId": "tech.yerly.xlarge/v1"
+  }
+ },
+ {
+  "version": "1.0",
+  "updateComponents": {
+   "surfaceId": "auth.sign-in",
+   "components": [
+    {
+     "id": "root",
+     "component": "Form",
+     "children": [
+      "email",
+      "password",
+      "passkey",
+      "forgot",
+      "have_a_code",
+      "single_sign_on"
+     ],
+     "pageTitle": "auth.title.sign_in",
+     "submit": "auth.sign_in",
+     "submitLabel": "auth.action.sign_in"
+    },
+    {
+     "id": "email",
+     "component": "Field",
+     "autofill": "username",
+     "checks": [
+      "required",
+      "email"
+     ],
+     "field": "email",
+     "input": "email",
+     "label": "auth.field.email"
+    },
+    {
+     "id": "password",
+     "component": "Field",
+     "autofill": "current-password",
+     "checks": [
+      "required"
+     ],
+     "field": "password",
+     "input": "password",
+     "label": "auth.field.password"
+    },
+    {
+     "id": "passkey",
+     "component": "Button",
+     "action": "auth.passkey_start",
+     "icon": "key",
+     "label": "auth.action.passkey_sign_in"
+    },
+    {
+     "id": "forgot",
+     "component": "Button",
+     "action": "screen:auth.reset-password",
+     "label": "auth.action.forgot_password"
+    },
+    {
+     "id": "have_a_code",
+     "component": "Button",
+     "action": "screen:auth.sign-in-with-code",
+     "label": "auth.action.have_a_code"
+    },
+    {
+     "id": "single_sign_on",
+     "component": "Button",
+     "action": "auth.single_sign_on_start",
+     "icon": "shield-check",
+     "label": "auth.action.sign_in_with",
+     "labelParams": {
+      "name": "/singleSignOn/name"
+     },
+     "when": {
+      "@path": "/singleSignOn"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "version": "1.0",
+  "updateDataModel": {
+   "surfaceId": "auth.sign-in",
+   "path": "/",
+   "value": {}
+  }
+ }
+]

@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "a2ui-nsh",
+      "version": "0.1.0",
+      "path": "../../../../target/a2ui-nsh",
+      "exports": {
+        "a2ui-nsh": "src/index.ts"
+      }
+    }
+  ]
+}
