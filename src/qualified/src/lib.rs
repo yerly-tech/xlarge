@@ -18,7 +18,9 @@ mod certificate;
 mod check;
 mod cms;
 mod der;
+mod evidence;
 mod issue;
+mod loaded;
 mod messages;
 #[cfg(test)]
 mod mint;
@@ -27,17 +29,22 @@ mod pdf;
 mod revocation;
 mod signed_data;
 mod signers;
+mod stamp;
 mod timestamp;
+#[cfg(test)]
+mod world;
 
 pub use account::{
     Account, BillLine, Desk, HostKey, Provider, Servers, granted_response, request_imprint,
 };
 pub use check::{Accepted, Refusal, Revocation, Revoked, Roots, check};
 pub use cms::{SignedPdf, check_signed_pdf, signing_digest};
+pub use evidence::Answers;
 pub use issue::{
     Card, FakeCard, IssueError, Issued, Presented, QualifiedRow, Request, card_digest, issue,
     still_the_file,
 };
+pub use loaded::{Checked, Loaded, Trust, check_loaded};
 pub use messages::{
     ADDED_AFTER, BAD_STAMP, BROKEN, CERTIFYING, CONTENT_CHANGED, DRAWN, EVIDENCE_MISSING, MEANING,
     MORE_THAN_ONE, NO_CARD, NO_SIGNATURE, NO_TIMESTAMP, NO_TIMESTAMP_ACCOUNT, NOT_COVERED,

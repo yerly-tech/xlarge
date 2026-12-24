@@ -1,0 +1,353 @@
+use super::*;
+use crate::mint::*;
+use crate::pdf::{Kind, append_field};
+use crate::world::{Clockwork, World, paper};
+
+fn check(world: &World, file: &[u8], now: i64) -> Result<Checked, &'static str> {
+    world.about(file, now, |loaded| check_loaded(loaded, world))
+}
+
+fn signed(world: &World) -> Vec<u8> {
+    world.load(|message| world.sign(message, &Style::default()))
+}
+
+fn stamped(world: &World) -> Vec<u8> {
+    world.load(|message| world.sign_and_stamp(message))
+}
+
+#[test]
+fn a_file_signed_elsewhere_is_taken_with_every_algorithm() {
+    for scheme in EVERY_SCHEME {
+        let world = World::new(scheme);
+        let checked = check(&world, &signed(&world), NOW).expect("a good file");
+        assert_eq!(checked.national_id, NAMED);
+        assert_eq!(checked.serial, "03");
+        assert_eq!(
+            (checked.at, checked.proven, checked.pades),
+            (NOW, false, true)
+        );
+        assert_eq!(world.asked.borrow().len(), 2, "the signer and the issuer");
+    }
+}
+
+/// One byte in each part of the file, and the refusal it earns.
+#[test]
+fn one_changed_byte_in_each_region_is_refused() {
+    let world = World::new(Scheme::P256);
+    let file = signed(&world);
+    let original = paper().len();
+    let find = |word: &[u8]| {
+        file.windows(word.len())
+            .rposition(|found| found == word)
+            .expect("in the file")
+    };
+    let contents = find(b"/Contents <") + 11;
+    let certificate = hex::encode(&world.signer.der);
+    for (region, at, key) in [
+        ("our bytes", original - 40, messages::NOT_OUR_FILE),
+        ("the page", find(b"/Annots") + 9, messages::SOMETHING_ADDED),
+        (
+            "the date of the trailer",
+            find(b"/Prev ") + 6,
+            messages::UNREADABLE,
+        ),
+        ("the name of the field", find(b"/T <") + 4, messages::BROKEN),
+        (
+            "the byte range",
+            find(b"/ByteRange [0 ") + 14,
+            messages::NOT_COVERED,
+        ),
+        (
+            "the signer's certificate",
+            find(certificate.as_bytes()) + 400,
+            messages::BROKEN,
+        ),
+    ] {
+        let mut other = file.clone();
+        other[at] ^= 1;
+        let refused = check(&world, &other, NOW).expect_err(region);
+        if region == "the page" {
+            assert_ne!(refused, "", "{region}");
+        } else {
+            assert_eq!(refused, key, "{region}");
+        }
+    }
+    let end = contents
+        + file[contents..]
+            .iter()
+            .position(|byte| *byte == b'>')
+            .expect("an end");
+    // Every byte that is covered, and the last digit that is not.
+    for at in original..file.len() {
+        if !(contents..end - 1).contains(&at) {
+            let mut other = file.clone();
+            other[at] ^= 1;
+            assert!(check(&world, &other, NOW).is_err(), "byte {at}");
+        }
+    }
+    // Every byte of the signature: never a panic, never another person.
+    for at in (contents..end).step_by(5) {
+        let mut other = file.clone();
+        other[at] = if other[at] == b'0' { b'7' } else { b'0' };
+        if let Ok(checked) = check(&world, &other, NOW) {
+            assert_eq!(checked.national_id, NAMED);
+        }
+    }
+}
+
+fn with_signer(change: impl FnOnce(&mut Draft)) -> World {
+    let mut world = World::new(Scheme::P256);
+    let mut draft = person("Ada", NAMED, 3);
+    change(&mut draft);
+    world.signer = draft.mint(Scheme::P256, Some(&world.middle));
+    world
+}
+
+fn refused(world: &World) -> &'static str {
+    check(world, &signed(world), NOW).expect_err("a refusal")
+}
+
+#[test]
+fn a_certificate_that_is_not_the_right_one_is_refused() {
+    let other_person = with_signer(|draft| draft.subject = subject("Bob", Some("10000000147")));
+    assert_eq!(refused(&other_person), messages::NOT_SIGNER);
+    assert_eq!(
+        refused(&with_signer(|draft| draft.to = NOW - DAY)),
+        messages::OUTSIDE_DATES
+    );
+    assert_eq!(
+        refused(&with_signer(|draft| draft.from = NOW + DAY)),
+        messages::OUTSIDE_DATES
+    );
+    let seal = with_signer(|draft| draft.extensions[1] = qualified(FOR_SEALS));
+    assert_eq!(refused(&seal), messages::NOT_QUALIFIED);
+    let plain = with_signer(|draft| drop(draft.extensions.remove(1)));
+    assert_eq!(refused(&plain), messages::NOT_QUALIFIED);
+    let encrypts = with_signer(|draft| draft.extensions[0] = usage(0b0010_0000));
+    assert_eq!(refused(&encrypts), messages::NOT_FOR_SIGNING);
+
+    let world = World::new(Scheme::P256);
+    let mut elsewhere = World::new(Scheme::P256);
+    let file = signed(&elsewhere);
+    assert_eq!(
+        check(&world, &file, NOW),
+        Err(messages::NOT_ON_THE_LIST),
+        "an unknown root"
+    );
+    assert!(
+        world.asked.borrow().is_empty(),
+        "a stranger's addresses are not asked"
+    );
+    elsewhere.root = World::new(Scheme::P256).root;
+    assert_eq!(
+        check(&elsewhere, &file, NOW),
+        Err(messages::NOT_ON_THE_LIST)
+    );
+}
+
+#[test]
+fn a_source_that_does_not_answer_is_not_good() {
+    let world = World::new(Scheme::P256);
+    let file = signed(&world);
+    world.ocsp_is_silent.set(true);
+    check(&world, &file, NOW).expect("the list answered");
+    world.crl_is_silent.set(true);
+    assert_eq!(check(&world, &file, NOW), Err(messages::REVOCATION_UNKNOWN));
+    let nowhere = with_signer(|draft| draft.extensions.truncate(2));
+    assert_eq!(refused(&nowhere), messages::REVOCATION_UNKNOWN);
+}
+
+/// A source that says what it is told to.
+struct Says(Vec<u8>);
+
+impl Answers for Says {
+    fn ocsp(&self, _: &str, _: &[u8]) -> Option<Vec<u8>> {
+        Some(self.0.clone())
+    }
+    fn crl(&self, _: &str) -> Option<Vec<u8>> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn a_stale_answer_and_a_strangers_answer_are_not_good() {
+    let world = World::new(Scheme::P256);
+    let file = signed(&world);
+    let stranger = World::new(Scheme::P256);
+    for (what, answer) in [
+        (
+            "stale",
+            ocsp(
+                &Said::good(NOW - 3 * DAY),
+                3,
+                &world.middle,
+                &world.responder,
+            ),
+        ),
+        (
+            "a stranger's",
+            ocsp(&Said::good(NOW), 3, &world.middle, &stranger.responder),
+        ),
+        (
+            "about another",
+            ocsp(&Said::good(NOW), 8, &world.middle, &world.responder),
+        ),
+        ("not an answer", b"<html>good</html>".to_vec()),
+        (
+            "a stale list",
+            crl(&world.middle, &[], NOW - 3 * DAY, NOW - 2 * DAY, &[]),
+        ),
+    ] {
+        assert_eq!(
+            world.about(&file, NOW, |loaded| check_loaded(loaded, &Says(answer))),
+            Err(messages::REVOCATION_UNKNOWN),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_revoked_certificate_signs_only_before_and_only_with_proof() {
+    let world = World::new(Scheme::P256);
+    let (plain, stamped) = (signed(&world), stamped(&world));
+    let later = NOW + 5 * DAY;
+    world.revoked.borrow_mut().push((3, NOW + DAY, Some(1)));
+    assert_eq!(
+        check(&world, &plain, later),
+        Err(messages::REVOKED),
+        "nothing proves it was signed before"
+    );
+    let checked = check(&world, &stamped, later).expect("the stamp came first");
+    assert_eq!((checked.at, checked.proven), (NOW, true));
+
+    world.revoked.replace(vec![(3, NOW - DAY, Some(4))]);
+    for file in [&plain, &stamped] {
+        assert_eq!(
+            check(&world, file, later),
+            Err(messages::REVOKED),
+            "revoked first"
+        );
+        assert_eq!(check(&world, file, NOW), Err(messages::REVOKED));
+    }
+    world.ocsp_is_silent.set(true);
+    assert_eq!(
+        check(&world, &stamped, NOW),
+        Err(messages::REVOKED),
+        "by the list"
+    );
+    world.revoked.replace(vec![(2, NOW - DAY, None)]);
+    assert_eq!(
+        check(&world, &stamped, NOW),
+        Err(messages::REVOKED),
+        "the issuer itself"
+    );
+}
+
+#[test]
+fn a_stamp_we_do_not_trust_proves_no_time() {
+    let mut world = World::new(Scheme::P256);
+    let file = stamped(&world);
+    let later = NOW + 5 * DAY;
+    // Its key may have been stolen, so its times mean nothing.
+    world.revoked.borrow_mut().push((6, NOW + DAY, Some(1)));
+    let checked = check(&world, &file, later).expect("judged as of now");
+    assert_eq!((checked.at, checked.proven), (later, false));
+    // Out of use since, but honest until then.
+    world.revoked.replace(vec![(6, NOW + DAY, Some(5))]);
+    assert!(check(&world, &file, later).expect("a good stamp").proven);
+    world.revoked.borrow_mut().clear();
+    world.stamp_root = World::new(Scheme::P256).stamp_root;
+    assert!(
+        !check(&world, &file, later)
+            .expect("judged as of now")
+            .proven
+    );
+
+    let world = World::new(Scheme::P256);
+    world.stamping.replace(Clockwork {
+        other_message: true,
+        ..Clockwork::default()
+    });
+    assert_eq!(
+        check(&world, &stamped(&world), NOW),
+        Err(messages::BAD_STAMP)
+    );
+    world.stamping.replace(Clockwork {
+        off: DAY,
+        ..Clockwork::default()
+    });
+    assert_eq!(
+        check(&world, &stamped(&world), NOW),
+        Err(messages::BAD_STAMP),
+        "from tomorrow"
+    );
+    world.stamping.replace(Clockwork {
+        other_policy: true,
+        ..Clockwork::default()
+    });
+    assert!(
+        !check(&world, &stamped(&world), NOW)
+            .expect("judged as of now")
+            .proven
+    );
+}
+
+#[test]
+fn the_flaws_of_a_signature_have_their_own_sentences() {
+    let world = World::new(Scheme::P256);
+    let with = |style: Style| {
+        check(
+            &world,
+            &world.load(|message| world.sign(message, &style)),
+            NOW,
+        )
+        .err()
+    };
+    assert_eq!(
+        with(Style {
+            sha1: true,
+            ..Style::default()
+        }),
+        Some(messages::WEAK)
+    );
+    assert_eq!(
+        with(Style {
+            unnamed: true,
+            ..Style::default()
+        }),
+        Some(messages::UNNAMED)
+    );
+    assert_eq!(
+        with(Style {
+            twice: true,
+            ..Style::default()
+        }),
+        Some(messages::SIGNATURE_UNREADABLE)
+    );
+    assert_eq!(
+        with(Style {
+            open: true,
+            ..Style::default()
+        }),
+        None
+    );
+    let other = world.load(|_| world.sign(b"another file", &Style::default()));
+    assert_eq!(check(&world, &other, NOW), Err(messages::BROKEN));
+    let nothing = world.load(|_| Vec::new());
+    assert_eq!(
+        check(&world, &nothing, NOW),
+        Err(messages::SIGNATURE_UNREADABLE)
+    );
+}
+
+#[test]
+fn a_second_signature_is_refused() {
+    let world = World::new(Scheme::P256);
+    let once = signed(&world);
+    let paper = paper();
+    let file = File::read(&paper, &once).expect("reads");
+    let prepared = append_field(&file, &[], Kind::Approval, 12 * 1024).expect("a field");
+    let signature = world.sign(&prepared.covered(), &Style::default());
+    let twice = prepared.embed(&signature).expect("fits");
+    assert_eq!(check(&world, &twice, NOW), Err(messages::MORE_THAN_ONE));
+}
