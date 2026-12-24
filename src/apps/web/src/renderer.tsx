@@ -646,7 +646,7 @@ export function StepReview(props: {
     const fallback = label(`${props.step.action.split(".")[0]}.field.${snake}`, readable);
     return code && code !== key ? label(code, fallback) : fallback;
   };
-  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string): JSX.Element => {
+  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string, currency?: string): JSX.Element => {
     if (value === "[personal]" || value === "[masked]" || value === "[redacted]") return t("agents.step.hidden");
     if (typeof value === "string" && lookup) return <ReviewName lookup={lookup} code={value} />;
     if (typeof value === "boolean") return t(value ? "agents.step.yes" : "agents.step.no");
@@ -676,7 +676,7 @@ export function StepReview(props: {
     }
     if (value == null || value === "") return "";
     const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-    return shown(value, format || (date ? "date" : ""), props.step.input.currency) || String(value);
+    return shown(value, format || (date ? "date" : ""), currency ?? props.step.input.currency) || String(value);
   };
   return (
     <Show when={card.state() !== "cancelled"} fallback={<p>{t("agents.outcome.cancelled")}</p>}>
@@ -721,7 +721,7 @@ export function StepReview(props: {
                   {(field) => (
                     <div class="min-w-0">
                       <dt class="font-semibold">{fieldLabel(field.key, field.label)}</dt>
-                      <dd class="whitespace-pre-wrap">{display(field.value, field.format, field.columns)}</dd>
+                      <dd class="whitespace-pre-wrap">{display(field.value, field.format, field.columns, undefined, field.currency)}</dd>
                     </div>
                   )}
                 </For>

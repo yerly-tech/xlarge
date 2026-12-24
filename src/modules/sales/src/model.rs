@@ -162,6 +162,16 @@ pub struct LineView {
     pub draft: bool,
 }
 
+/// What a line would be written at, before it is: the quote's number, the unit
+/// price and the currency it is in.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinePrice {
+    pub quote_label: String,
+    pub unit_price: Option<Decimal>,
+    pub currency: String,
+}
+
 /// A quote, named: where a line's screen leads back to.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

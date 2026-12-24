@@ -71,6 +71,8 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
       amount: { label: "invoice.field.amount", value: input.amount, format: "decimal" },
       partner: { label: "sales.field.partner", value: "Acme" },
       phone: { value: "[masked]" },
+      // Worked out by the server for the card: nobody typed it.
+      unitPrice: { label: "sales.field.unit_price", value: "42.50", format: "money", currency: "EUR" },
     },
   };
   const writes: unknown[] = [];
@@ -97,6 +99,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(card).toContainText("22.12.2026");
   await expect(card).toContainText("Acme");
   await expect(card.getByText("1.234,50", { exact: true })).toBeVisible();
+  await expect(card.getByText("€42,50", { exact: true })).toBeVisible();
   await expect(card).toContainText("Extra");
   await expect(card).toContainText(input.extra);
   await expect(card).not.toContainText("private");

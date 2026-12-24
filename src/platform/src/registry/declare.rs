@@ -163,6 +163,44 @@ impl Registry {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Name the read behind the card of a module's prepared write (ADR 0033),
+    /// as its `[[reviews]]` entries say: one per write, both of that module.
+    /// Anything else stops the boot, so a renamed read cannot quietly leave a
+    /// card with a raw id.
+    pub fn declare_reviews(
+        &mut self,
+        module: &str,
+        reviews: &[crate::manifest::ReviewDecl],
+    ) -> Result<()> {
+        for review in reviews {
+            let refused = || {
+                AppError::internal("registry.bad_review")
+                    .with("module", module)
+                    .with("action", review.action.as_str())
+            };
+            let write = self.get(&review.action)?;
+            let read = self.get(&review.reads)?;
+            let action = write.name;
+            let ours = |name: &str| crate::entitlement::module_of(name) == module;
+            if write.kind != ActionKind::Write
+                || read.kind != ActionKind::Read
+                || !ours(action)
+                || !ours(read.name)
+                || self.review_of(action).is_some()
+            {
+                return Err(refused());
+            }
+            self.tables_mut().reviews.insert(action, review.clone());
+        }
+        Ok(())
+    }
+
+    /// What the card of this write shows beside its input, when its module
+    /// said.
+    pub fn review_of(&self, action: &str) -> Option<&crate::manifest::ReviewDecl> {
+        self.tables.reviews.get(action)
+    }
+
     /// Put a module's writes in their approval classes (spec 211 §3), as its
     /// `[gates]` table says. Every name must be a write this build registered,
     /// of this module (the platform's manifest names the platform's own), not

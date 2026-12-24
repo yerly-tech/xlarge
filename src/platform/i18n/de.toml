@@ -1376,6 +1376,7 @@
 "registry.masked_of_another_module" = "Bei uns ist etwas schiefgelaufen."
 "module.special_unknown" = "Bei uns ist etwas schiefgelaufen."
 "registry.gate_of_another_module" = "Bei uns ist etwas schiefgelaufen."
+"registry.bad_review" = "Bei uns ist etwas schiefgelaufen."
 "registry.gate_on_a_read" = "Bei uns ist etwas schiefgelaufen."
 "registry.gated_script_safe" = "Bei uns ist etwas schiefgelaufen."
 "registry.gated_twice" = "Bei uns ist etwas schiefgelaufen."

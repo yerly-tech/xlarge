@@ -4,21 +4,16 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
-use crate::model::{LineChange, LineRow, LineView, NewLine, Quote, QuoteRef};
+use crate::model::{LineChange, LinePrice, LineRow, LineView, NewLine, Quote, QuoteRef, QuoteRow};
 
 use super::{
-    LINE_FIELDS, a_discount, a_draft, a_price, a_quantity, base_of, get, item_named, mark_included,
-    named_variants, out, row, tidy, vat_named,
+    Item, LINE_FIELDS, a_discount, a_draft, a_price, a_quantity, base_of, get, item_named, label,
+    mark_included, named_variants, out, row, tidy, vat_named,
 };
 
-/// A line added to a draft quote. A panel's or a product's words, unit, list
-/// price and VAT rate fill in what was left out; the list price only when the
-/// quote is in the workspace's own currency, which a list price is in. Answers
-/// with the line; the quote's screen is read again after it.
-pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<LineView> {
-    let handle = ctx.handle();
-    let line_id = ids::new_id();
-    let quote = row(handle, &input.id).await?;
+/// The draft quote a line is for, and what the line offers.
+async fn offered(ctx: &Ctx, input: &NewLine) -> Result<(QuoteRow, Option<Item>)> {
+    let quote = row(ctx.handle(), &input.id).await?;
     a_draft(&quote)?;
     let item = item_named(
         ctx,
@@ -28,24 +23,64 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<LineView> {
     )
     .await?;
     a_quantity(input.qty, item.as_ref().is_some_and(|item| item.panel))?;
-    let description = tidy(input.description)
-        .or_else(|| {
-            item.as_ref()
-                .map(|item| format!("{} {}", item.code, item.name))
-        })
-        .ok_or_else(|| AppError::new("field.required").on_field("description"))?;
+    Ok((quote, item))
+}
+
+/// A line's unit price: the one typed, or the one the customer's prices give.
+async fn priced(
+    ctx: &Ctx,
+    input: &NewLine,
+    quote: &QuoteRow,
+    item: Option<&Item>,
+) -> Result<Decimal> {
     let base = base_of(ctx).await?;
     let unit_price = crate::prices::unit_price(
         ctx,
         input.unit_price,
         &quote.currency,
         &base,
-        item.as_ref(),
+        item,
         &quote.partner,
         input.qty,
     )
     .await?;
     a_price(unit_price)?;
+    Ok(unit_price)
+}
+
+/// What `add_line` would write this line at, and the number of the quote it
+/// would go on. Nothing is written: a person reads it on the assistant's card
+/// before they press. A line nobody can price yet has no price here, and
+/// `add_line` refuses it.
+pub async fn line_price(ctx: &Ctx, input: NewLine) -> Result<LinePrice> {
+    let (quote, item) = offered(ctx, &input).await?;
+    let unit_price = match priced(ctx, &input, &quote, item.as_ref()).await {
+        Ok(price) => Some(price),
+        Err(err) if err.code == "sales.price_required" => None,
+        Err(err) => return Err(err),
+    };
+    Ok(LinePrice {
+        quote_label: label(&quote.code, quote.revision),
+        unit_price,
+        currency: quote.currency,
+    })
+}
+
+/// A line added to a draft quote. A panel's or a product's words, unit, list
+/// price and VAT rate fill in what was left out; the list price only when the
+/// quote is in the workspace's own currency, which a list price is in. Answers
+/// with the line; the quote's screen is read again after it.
+pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<LineView> {
+    let handle = ctx.handle();
+    let line_id = ids::new_id();
+    let (quote, item) = offered(ctx, &input).await?;
+    let description = tidy(input.description.clone())
+        .or_else(|| {
+            item.as_ref()
+                .map(|item| format!("{} {}", item.code, item.name))
+        })
+        .ok_or_else(|| AppError::new("field.required").on_field("description"))?;
+    let unit_price = priced(ctx, &input, &quote, item.as_ref()).await?;
     let discount = input.discount.unwrap_or(Decimal::ZERO);
     a_discount(discount)?;
     let vat_code = tidy(input.vat_code)

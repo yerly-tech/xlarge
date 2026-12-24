@@ -13403,6 +13403,14 @@
       "confirm": false
     },
     {
+      "name": "sales.line_price",
+      "module": "sales",
+      "summary": "What a line would be priced at on a draft quote, before it is added",
+      "permission": "sales.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "sales.order",
       "module": "sales",
       "summary": "One sales order, its lines and its totals",

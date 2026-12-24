@@ -16,7 +16,7 @@ uses = ["lab_methods"]
 schema = []       # fields this module adds to another module's tables
 actions = [
   "sales.quotes", "sales.quote", "sales.line", "sales.quote_sheet", "sales.figures", "sales.create_quote", "sales.update_quote",
-  "sales.add_line", "sales.update_line", "sales.remove_line",
+  "sales.line_price", "sales.add_line", "sales.update_line", "sales.remove_line",
   "sales.create_template", "sales.add_template_line", "sales.apply_template", "sales.include_line",
   "sales.add_extra_page", "sales.order_extra_pages",
   "sales.send", "sales.accept", "sales.reject", "sales.revise",
@@ -112,6 +112,24 @@ actions = [
 rate = 60
 days = 30
 
+# What the card of a prepared line shows beside what was typed: the quote's
+# number in place of its id, and the price the line will be written at.
+[[reviews]]
+action = "sales.add_line"
+reads = "sales.line_price"
+
+[[reviews.fields]]
+field = "id"
+from = "quoteLabel"
+label = "sales.field.quote"
+
+[[reviews.fields]]
+field = "unitPrice"
+from = "unitPrice"
+label = "sales.field.unit_price"
+format = "money"
+currency = "currency"
+
 [publishes]
 # What a laboratory request opened from a quote shows of it, and what
 # invoice reads of a line once the order is invoiced (spec 178 A40): the
@@ -173,9 +191,10 @@ quantities = [
 
 # Saving a price list or a partner level configures the workspace. It is not
 # a question about one record, so an agent is not offered it (spec 193 keeps
-# the tool list).
+# the tool list). A line's price before it is added is for the person's card.
 [agent]
 not_a_tool = [
+  "sales.line_price",
   "sales.save_price_list",
   "sales.save_partner_level",
   "sales.set_customer_level",

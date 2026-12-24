@@ -117,6 +117,9 @@ Two questions at once in one conversation are both kept, each beside its own
 answer in the order they finished. A question that lands while a review is
 being continued ends that review.
 
+A module can name a read for the card (`[[reviews]]` in its manifest). The
+line of a quote shows the quote's number and the price it will be written at.
+
 We rejected a background job because it would keep going after the person
 left. A suspended provider request would also hold a workspace turn open
 while someone reads a card. Replaying raw answers or trusting a record id

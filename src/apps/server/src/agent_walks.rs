@@ -202,7 +202,30 @@ async fn a_request_in_words_becomes_a_draft_quote() {
             assert_eq!(subject.kind, "quote");
             made = Some(result[subject.id].as_str().expect("quote").to_owned());
         } else {
-            assert_eq!(step.input["id"], made.as_deref().expect("quote"));
+            // The call keeps the id. The card reads the quote's number and the
+            // price the line will be written at, which nobody typed.
+            let id = made.as_deref().expect("quote");
+            assert_eq!(step.input["id"], id);
+            assert!(step.input.get("unitPrice").is_none());
+            let quote = call(
+                &fixture,
+                &seller,
+                "sales.quote",
+                serde_json::json!({ "id": id }),
+            )
+            .await;
+            let number = quote["label"].as_str().expect("a number");
+            assert_eq!(step.preview["id"]["value"], number);
+            assert_eq!(step.preview["id"]["label"], "sales.field.quote");
+            let price = &step.preview["unitPrice"];
+            assert_eq!(
+                price["value"],
+                quote["lines"][count - 1]["unitPrice"],
+                "the card's price is the one that was written"
+            );
+            assert_eq!(price["format"], "money");
+            assert_eq!(price["currency"], quote["currency"]);
+            assert!(!provider.sent().concat().contains(number));
         }
         answered = memory::resume(&registry, &ctx, &provider, resume)
             .await

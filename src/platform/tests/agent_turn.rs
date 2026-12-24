@@ -1559,3 +1559,56 @@ async fn a_card_whose_lending_ended_in_the_batch_is_not_shown() -> Result<()> {
     assert_eq!(shown, ["book.close"]);
     Ok(())
 }
+
+/// **A module's own read puts on the card what the input does not say**, as
+/// the person and not under the lending; a masked field stays masked, and
+/// neither the call nor the model gets any of it.
+#[tokio::test]
+async fn a_card_shows_what_its_module_works_out_and_the_model_does_not() -> Result<()> {
+    use xlarge_platform::manifest::{ReviewDecl, ReviewFieldDecl};
+    let mut ready = ready().await?;
+    ready.local_model_at("blind").await?;
+    let shown = |field: &str, from: &str| ReviewFieldDecl {
+        field: field.into(),
+        from: from.into(),
+        label: format!("book.field.{field}"),
+        format: None,
+        currency: None,
+    };
+    // `book.letter` is not in the helper's set, and `text` is personal to
+    // `book.burn`.
+    for (action, fields) in [
+        (
+            "book.note",
+            vec![shown("person", "id"), shown("note", "note")],
+        ),
+        ("book.burn", vec![shown("text", "note")]),
+    ] {
+        ready.registry.declare_reviews(
+            "book",
+            &[ReviewDecl {
+                action: action.into(),
+                reads: "book.letter".into(),
+                fields,
+            }],
+        )?;
+    }
+    let mut batch = Reply::calling("book.note", serde_json::json!({ "person": ID }));
+    batch
+        .calls
+        .extend(Reply::calling("book.burn", serde_json::json!({ "text": "private" })).calls);
+    let provider = Scripted::new(vec![batch]);
+    let answer = turn::ask(&ready.registry, &ready.owner, &provider, "note", HELPER).await?;
+    let note = &answer.steps[0];
+    assert_eq!(note.input, serde_json::json!({ "person": ID }));
+    assert_eq!(note.preview["person"]["value"], "letter:q7w3");
+    assert_eq!(note.preview["person"]["label"], "book.field.person");
+    assert_eq!(note.preview["note"]["value"], INJECTION);
+    assert_eq!(
+        answer.steps[1].preview["text"]["value"],
+        xlarge_platform::registry::PERSONAL
+    );
+    let sent = serde_json::to_string(&answer.sent_record).expect("a record");
+    assert!(!sent.contains("letter:q7w3") && !sent.contains(INJECTION));
+    Ok(())
+}

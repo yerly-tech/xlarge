@@ -1373,6 +1373,7 @@
 "registry.masked_of_another_module" = "Bizim tarafımızda bir sorun oldu."
 "module.special_unknown" = "Bizim tarafımızda bir sorun oldu."
 "registry.gate_of_another_module" = "Bizim tarafımızda bir sorun oldu."
+"registry.bad_review" = "Bizim tarafımızda bir sorun oldu."
 "registry.gate_on_a_read" = "Bizim tarafımızda bir sorun oldu."
 "registry.gated_script_safe" = "Bizim tarafımızda bir sorun oldu."
 "registry.gated_twice" = "Bizim tarafımızda bir sorun oldu."

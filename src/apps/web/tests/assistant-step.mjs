@@ -197,3 +197,21 @@ test("a card without a continuation is not sent once its view is gone", async ()
   assert.equal(await batch.card(step).take(), false);
   assert.equal(batch.card(step).state(), "cancelled");
 });
+
+test("a card shows what the product worked out beside what was given", () => {
+  const line = {
+    action: "sales.add_line",
+    outcome: "waiting",
+    input: { id: "x7k2", qty: "10" },
+    preview: {
+      id: { label: "sales.field.quote", value: "TKF-2026-0001" },
+      unitPrice: { label: "sales.field.unit_price", value: "42.50", format: "money", currency: "EUR" },
+    },
+  };
+  assert.deepEqual(fieldsOf(line).map(({ key, value, currency }) => [key, value, currency]), [
+    ["id", "TKF-2026-0001", undefined],
+    ["qty", "10", undefined],
+    ["unitPrice", "42.50", "EUR"],
+  ]);
+  assert.deepEqual(line.input, { id: "x7k2", qty: "10" });
+});

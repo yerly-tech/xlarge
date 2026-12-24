@@ -922,6 +922,29 @@ back or ended, and over its calls this hour. A set's words are
 module's actions grow: a set that quietly becomes the whole surface undoes
 ADR 0013.
 
+**What the card of a prepared write shows** (ADR 0033). The person reads the
+write's own fields before they press. Where one of them is an id, or a figure
+the action works out was left out, the module names a read that answers the
+same input with what a person would check:
+
+```toml
+[[reviews]]
+action = "sales.add_line"     # a write of this module
+reads = "sales.line_price"    # a read of this module, given the write's input
+
+[[reviews.fields]]
+field = "unitPrice"           # the write's field the card shows it as
+from = "unitPrice"            # the field of the read's answer
+label = "sales.field.unit_price"
+format = "money"              # optional
+currency = "currency"         # optional: the answer's field with the currency
+```
+
+The read runs as the person, with their role and company. Its answer goes to
+the card alone: the model is not told it and the write's input does not change.
+A masked field stays masked. When the read refuses, the card shows what was
+given.
+
 Every module also has a generated set, `<module>.agent_writes` (spec 211),
 which a module does not declare and may not name for itself: every write of
 the module that a person makes (none open to a stranger, a guest or a portal,

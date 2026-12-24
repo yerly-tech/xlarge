@@ -348,6 +348,7 @@ pub async fn ask_after(
             } else {
                 let (step, told) = one_tool(
                     registry,
+                    ctx,
                     &agent,
                     level,
                     &mut references,
@@ -456,6 +457,60 @@ fn waiting(step: &Step) -> bool {
     matches!(step.outcome, Outcome::Waiting)
 }
 
+/// Put what the write's module works out for its card over what was given
+/// (`[[reviews]]`, ADR 0033), read as the person: the lending names what the
+/// model may ask for, and the model is told nothing of this. A masked field
+/// stays masked. A read that refuses leaves the card with what was given,
+/// and the press says what is wrong.
+async fn worked_out(
+    registry: &Registry,
+    person: &Ctx,
+    def: &ActionDef,
+    input: &serde_json::Value,
+    preview: &mut BTreeMap<String, serde_json::Value>,
+) {
+    let Some(review) = registry.review_of(def.name) else {
+        return;
+    };
+    let answer = match registry.call(person, &review.reads, input.clone()).await {
+        Ok(answer) => answer,
+        Err(err) => {
+            tracing::debug!(
+                action = def.name,
+                code = err.code,
+                "a card shows only what was given"
+            );
+            return;
+        }
+    };
+    let personal = registry
+        .get(&review.reads)
+        .map_or(&[][..], |read| read.personal);
+    let answer = super::masked(
+        crate::registry::conceal(personal, crate::registry::redact(answer)),
+        &registry.guarded_fields(def.name),
+    );
+    let hidden = [super::MASKED, crate::registry::PERSONAL, "[redacted]"];
+    for shown in &review.fields {
+        let value = &answer[&shown.from];
+        let covered = preview
+            .get(&shown.field)
+            .and_then(|field| field["value"].as_str())
+            .is_some_and(|given| hidden.contains(&given));
+        if value.is_null() || covered {
+            continue;
+        }
+        let mut field = serde_json::json!({ "value": value, "label": shown.label });
+        if let Some(format) = &shown.format {
+            field["format"] = format.clone().into();
+        }
+        if let Some(currency) = &shown.currency {
+            field["currency"] = answer[currency].clone();
+        }
+        preview.insert(shown.field.clone(), field);
+    }
+}
+
 /// The card that asks the person which record they meant (spec 148, part C):
 /// a step in the answer, as a confirm is, and no model was called.
 fn choosing(candidates: Vec<redact::Candidate>) -> Step {
@@ -511,11 +566,13 @@ async fn called(provider: &dyn Provider, asked: &Asked) -> Result<Reply> {
 /// One tool the model asked for: the step for the person, if anything was
 /// asked of the registry, and what the model is told.
 ///
-/// `words` are the person's, before a name became a reference. A draft is
-/// judged against them. They are not put on the model's wire.
+/// `person` is who asked, without the lending: only what their own card shows
+/// is read with it. `words` are theirs, before a name became a reference. A
+/// draft is judged against them. They are not put on the model's wire.
 #[allow(clippy::too_many_arguments)]
 async fn one_tool(
     registry: &Registry,
+    person: &Ctx,
     agent: &Ctx,
     level: Level,
     references: &mut References,
@@ -559,9 +616,11 @@ async fn one_tool(
     };
     let shown_input = crate::registry::redact(input.clone());
     if waits(def) {
+        let mut preview = references.preview(registry, def, &shown_input);
+        worked_out(registry, person, def, &input, &mut preview).await;
         let step = Step {
             review: None,
-            preview: references.preview(registry, def, &shown_input),
+            preview,
             action: def.name.to_string(),
             input: shown_input,
             outcome: Outcome::Waiting,

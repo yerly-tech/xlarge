@@ -11,7 +11,7 @@ export type ReviewStep = {
   reviewKey?: string;
   input: Record<string, unknown>;
   opensAfter?: { screen: string; field: string };
-  preview?: Record<string, ReviewColumn & { value: unknown; columns?: Record<string, ReviewColumn> }>;
+  preview?: Record<string, ReviewColumn & { value: unknown; currency?: string; columns?: Record<string, ReviewColumn> }>;
 };
 
 export type ReviewRequest = {
@@ -34,13 +34,21 @@ export function presentFields(input: object): [string, unknown][] {
 // The input determines which fields are present. A missing screen label
 // must never make a field disappear, and a masked value stays masked.
 export function fieldsOf(step: ReviewStep) {
-  return presentFields(step.input).map(([key, raw]) => {
+  const given = presentFields(step.input);
+  // What the server worked out for the person and nobody typed: a price from
+  // the list. It is shown, and is not part of the call.
+  const typed = new Set(given.map(([key]) => key));
+  const found = Object.entries(step.preview ?? {})
+    .map(([key, field]): [string, unknown] => [key, field.value])
+    .filter(([key, value]) => !typed.has(key) && value != null && value !== "");
+  return [...given, ...found].map(([key, raw]) => {
     const field = step.preview?.[key];
     return {
       key,
       label: field?.label || key,
       value: field ? field.value : raw,
       format: field?.format,
+      currency: field?.currency,
       columns: field?.columns,
     };
   });

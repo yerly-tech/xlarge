@@ -206,6 +206,8 @@ struct Tables {
     /// The approval class of each gated write, as the manifests' `[gates]`
     /// say (spec 211 §3). An action not here is `Gate::None`.
     gates: BTreeMap<&'static str, Gate>,
+    /// What the card of a prepared write shows beside its input, by write.
+    reviews: BTreeMap<&'static str, crate::manifest::ReviewDecl>,
     spoken: BTreeMap<&'static str, crate::manifest::SpokenDecl>,
     spoken_phrases: BTreeMap<&'static str, Vec<spoken::Phrase>>,
     inputs: BTreeMap<String, BTreeSet<String>>,
