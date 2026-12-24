@@ -189,3 +189,11 @@ test("dismissing a standalone screen review lets the person open it again", asyn
   assert.equal(await batch.card(step).take(), true);
   assert.equal(calls, 1);
 });
+
+test("a card without a continuation is not sent once its view is gone", async () => {
+  let here = true;
+  const batch = reviewBatch({ steps: [step] }, () => assert.fail("unexpected write"), () => here, () => {});
+  here = false;
+  assert.equal(await batch.card(step).take(), false);
+  assert.equal(batch.card(step).state(), "cancelled");
+});

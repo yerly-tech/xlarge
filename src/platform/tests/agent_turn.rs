@@ -1418,3 +1418,144 @@ async fn presses_do_not_reset_the_step_limit_or_reveal_an_id() -> Result<()> {
     assert!(!provider.sent().join(" ").contains("note:first"));
     Ok(())
 }
+
+/// A write and then these calls, in one reply.
+fn a_note_and(calls: Vec<Reply>) -> Reply {
+    let mut batch = Reply::calling("book.note", serde_json::json!({"text":"first"}));
+    for call in calls {
+        batch.calls.extend(call.calls);
+    }
+    batch
+}
+
+/// **A prepared write is put in front of the person with its key and its time
+/// limit, however its batch ended**: the same refusal twice after it stops the
+/// batch, and the card is still one the server can check and continue.
+#[tokio::test]
+async fn a_card_beside_a_repeated_refusal_has_a_key_and_a_time_limit() -> Result<()> {
+    use xlarge_platform::agents::memory;
+    let ready = ready().await?;
+    ready.local_model_at("blind").await?;
+    let ctx = &ready.owner;
+    let refused = || Reply::calling("book.nothing", serde_json::json!({}));
+    let provider = Scripted::new(vec![
+        a_note_and(vec![refused(), refused(), refused()]),
+        Reply::saying("Done"),
+    ]);
+    let answer = memory::converse(&ready.registry, ctx, &provider, "a note", HELPER, None).await?;
+    assert_eq!(provider.sent().len(), 1);
+    assert_eq!(answer.steps.len(), 3, "the second refusal ended the batch");
+    assert!(answer.stopped.is_none(), "{:?}", answer.stopped);
+    let review = answer.resume.as_ref().expect("a review");
+    let card = answer.steps[0].review.as_ref().expect("a card");
+    assert_eq!(review.keys, [card.review_key.clone()]);
+
+    // The limit: the same key as it would be a day later.
+    let parts: Vec<&str> = card.review_key.split('.').collect();
+    let stamp: i64 = parts[1].parse().expect("a time");
+    let old = format!("review.{}.{}.{}", stamp - 24 * 3600, parts[2], parts[3]);
+    let registry = &ready.registry;
+    let press = |key: String| {
+        let input = answer.steps[0].input.clone();
+        async move { xlarge_platform::once::call(registry, ctx, "book.note", input, Some(&key)).await }
+    };
+    assert_eq!(
+        press(old).await.expect_err("too old").code,
+        "agents.review_ended"
+    );
+    press(card.review_key.clone()).await?;
+    let next = memory::resume(&ready.registry, ctx, &provider, review).await?;
+    assert_eq!(next.words.as_deref(), Some("Done"));
+    Ok(())
+}
+
+/// The step ceiling in the middle of a batch leaves whole cards too.
+#[tokio::test]
+async fn cards_at_the_step_limit_can_be_pressed_and_continued() -> Result<()> {
+    use xlarge_platform::agents::memory;
+    let ready = ready().await?;
+    ready.local_model_at("blind").await?;
+    let more = (0..turn::max_steps())
+        .map(|_| Reply::calling("book.note", serde_json::json!({"text":"more"})))
+        .collect();
+    let provider = Scripted::new(vec![a_note_and(more)]);
+    let answer = memory::converse(
+        &ready.registry,
+        &ready.owner,
+        &provider,
+        "notes",
+        HELPER,
+        None,
+    )
+    .await?;
+    assert_eq!(answer.steps.len(), turn::max_steps());
+    let review = answer.resume.as_ref().expect("a review");
+    let cards: Vec<&String> = answer
+        .steps
+        .iter()
+        .map(|step| &step.review.as_ref().expect("a card").review_key)
+        .collect();
+    assert_eq!(cards, review.keys.iter().collect::<Vec<_>>());
+    Ok(())
+}
+
+/// A lending taken back in the middle of a batch: what it had prepared is not
+/// shown, because nothing could continue it.
+#[tokio::test]
+async fn a_card_whose_lending_ended_in_the_batch_is_not_shown() -> Result<()> {
+    use xlarge_platform::agents::memory;
+    const CLOSING: &str = "book.closing";
+    let mut ready = ready().await?;
+    ready.registry.add([ActionDef {
+        name: "book.close",
+        permission: "book.read",
+        kind: ActionKind::Read,
+        confirm: false,
+        script_safe: true,
+        summary: "Read the book, and the lending ends meanwhile",
+        personal: &[],
+        handler: |ctx, _| {
+            Box::pin(async move {
+                ctx.handle()
+                    .conn()
+                    .query("UPDATE lending SET taken_back_at = time::now()")
+                    .await
+                    .map_err(AppError::from)?
+                    .check()
+                    .map_err(AppError::from)?;
+                Ok(serde_json::json!({ "id": "book:closed" }))
+            })
+        },
+    }])?;
+    ready.registry.lendable(
+        "book",
+        &[],
+        &[LendsDecl {
+            name: CLOSING.into(),
+            summary: "Write a note while the book closes".into(),
+            actions: vec!["book.note".into(), "book.close".into()],
+            rate: 60,
+            days: 1,
+        }],
+    )?;
+    ready.local_model_at("blind").await?;
+    ready.lend(&ready.owner, CLOSING).await?;
+    let provider = Scripted::new(vec![a_note_and(vec![
+        Reply::calling("book.close", serde_json::json!({})),
+        Reply::calling("book.note", serde_json::json!({"text":"second"})),
+    ])]);
+    let answer = memory::converse(
+        &ready.registry,
+        &ready.owner,
+        &provider,
+        "notes",
+        CLOSING,
+        None,
+    )
+    .await?;
+    assert!(answer.stopped.is_some());
+    assert!(answer.resume.is_none());
+    let shown: Vec<&str> = answer.steps.iter().map(|s| s.action.as_str()).collect();
+    assert_eq!(shown, ["book.close"]);
+    Ok(())
+}

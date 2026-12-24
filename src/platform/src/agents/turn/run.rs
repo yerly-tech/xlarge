@@ -265,6 +265,7 @@ pub async fn ask_after(
     // model that cannot tell why will keep trying (spec 148, test 3).
     let mut failed: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut stopped: Option<String> = None;
+    let mut lending_ended = false;
     'turns: for _ in 0..MOST_TURNS {
         // What this call carries, exactly: the same value the provider is
         // handed below. Part F keeps it for the person, never the wire's
@@ -333,6 +334,7 @@ pub async fn ask_after(
             // here, before a reference is put back or anything is called.
             if let Err(err) = still_lent(&agent).await {
                 stopped = Some(err.code);
+                lending_ended = true;
                 break 'turns;
             }
             let refused_call = call.tool.clone();
@@ -408,21 +410,29 @@ pub async fn ask_after(
                 }
             }
         }
-        if steps
-            .iter()
-            .any(|step| matches!(step.outcome, Outcome::Waiting))
-        {
-            return Ok(Answered {
-                words: None,
-                steps,
-                stopped: None,
-                conversation: None,
-                resume: None,
-                sent: Some(sent),
-                sent_record,
-                labels: Some(references.labels()),
-            });
+        if steps.iter().any(waiting) {
+            break;
         }
+    }
+    // Nothing could continue a card whose lending has ended: it is not shown.
+    if lending_ended {
+        steps.retain(|step| !waiting(step));
+    }
+    // A batch that prepared a write ends with the person, however it ended:
+    // no model is asked again before they press, so a limit reached or a call
+    // refused twice in it stops nothing further. The cards are whole ones,
+    // with a key the conversation can check and a time limit.
+    if steps.iter().any(waiting) {
+        return Ok(Answered {
+            words: None,
+            steps,
+            stopped: None,
+            conversation: None,
+            resume: None,
+            sent: Some(sent),
+            sent_record,
+            labels: Some(references.labels()),
+        });
     }
     let code = stopped.unwrap_or_else(|| "agent.too_many_turns".into());
     tracing::warn!(
@@ -440,6 +450,10 @@ pub async fn ask_after(
         sent_record,
         labels: Some(references.labels()),
     })
+}
+
+fn waiting(step: &Step) -> bool {
+    matches!(step.outcome, Outcome::Waiting)
 }
 
 /// The card that asks the person which record they meant (spec 148, part C):

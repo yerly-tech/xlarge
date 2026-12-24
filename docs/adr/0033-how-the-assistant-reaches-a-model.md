@@ -109,6 +109,10 @@ after refusal, a resume reports that state with no tools and ignores any
 suggested actions. A pending turn remains resumable. A list or report that needs
 its contents again must be read again. The next write gets its own review.
 
+A batch that stops early, at the step limit or at the same refusal twice,
+still leaves whole cards: each has its key and its time limit and can be
+continued. Cards of a lending that ended inside the batch are not shown.
+
 Two questions at once in one conversation are both kept, each beside its own
 answer in the order they finished. A question that lands while a review is
 being continued ends that review.

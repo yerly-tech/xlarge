@@ -51,7 +51,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
   active: () => boolean;
   stop: () => void;
   complete: (body: Record<string, unknown>) => void;
-}) {
+}, here: () => boolean = () => true) {
   const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed" | "approval" | "approved" | "refused">("ready");
   const [error, setError] = createSignal<AppError | null>(null);
   // Signal writes are batched in the browser. Close the gate synchronously,
@@ -99,7 +99,8 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
   };
   const take = async () => {
     if (!ready) return false;
-    if (review && !review.active()) { cancel(); return false; }
+    // With or without a continuation, a card belongs to the view that drew it.
+    if (review ? !review.active() : !here()) { cancel(); return false; }
     // A completed step has no write left to send.
     if (step.outcome !== "waiting") {
       cancel();
@@ -197,7 +198,7 @@ export function reviewBatch(
   }
   waiting.forEach((step, index) => {
     const key = resume?.keys[index];
-    const card = confirmation(step, send, key ? { key, active, stop, complete: (body) => complete(step, body) } : undefined);
+    const card = confirmation(step, send, key ? { key, active, stop, complete: (body) => complete(step, body) } : undefined, active);
     cards.set(step, card);
     if (resume && !key) card.cancel();
   });
