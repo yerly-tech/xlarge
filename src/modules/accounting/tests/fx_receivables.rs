@@ -2250,11 +2250,17 @@ async fn closing_parts_keeps_a_return_without_stored_net() -> Result<()> {
     twice(&world).await?;
     let entry = standing(&world, &doc).await?;
     assert!(entry.is_some());
-    return_units(&world, &sale.row.id, 1, "1").await?;
+    // The VAT of the line so far goes 6.67, 13.33, 20.00, and half of each
+    // is withheld: 3.33 on the old row, then 6.67 and 10.00.
+    let second = return_units(&world, &sale.row.id, 1, "1").await?;
+    assert_eq!(
+        (second.net, second.vat, second.withheld),
+        (d("33.33"), d("6.66"), d("3.34"))
+    );
     let last = return_units(&world, &sale.row.id, 1, "1").await?;
     assert_eq!(
         (last.net, last.vat, last.withheld),
-        (d("33.34"), d("6.66"), d("3.34"))
+        (d("33.34"), d("6.67"), d("3.33"))
     );
     check_reversed(&world, &sale.row.id).await?;
     let old = collections::get_return(&world.handle, &back.row.id).await?;
