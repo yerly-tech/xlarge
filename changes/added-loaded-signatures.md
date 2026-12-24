@@ -1,0 +1,1 @@
+- `xlarge-qualified` can check a PDF that was signed with any other program: it is the file we handed out, nothing but a signature was added, and the certificate is qualified, a named person's and not revoked. It can then stamp the file so that it proves itself years later without a network. No screen uses this yet.

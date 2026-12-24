@@ -45,7 +45,7 @@ fn one_changed_byte_in_each_region_is_refused() {
     let certificate = hex::encode(&world.signer.der);
     for (region, at, key) in [
         ("our bytes", original - 40, messages::NOT_OUR_FILE),
-        ("the page", find(b"/Annots") + 9, messages::SOMETHING_ADDED),
+        ("the page", find(b"/Annots") + 9, messages::CONTENT_CHANGED),
         (
             "the date of the trailer",
             find(b"/Prev ") + 6,
@@ -64,13 +64,14 @@ fn one_changed_byte_in_each_region_is_refused() {
         ),
     ] {
         let mut other = file.clone();
-        other[at] ^= 1;
+        // Another digit where there are digits, so the file still reads.
+        other[at] = match other[at] {
+            b'0' => b'1',
+            b'1'..=b'9' | b'a'..=b'f' => b'0',
+            byte => byte ^ 1,
+        };
         let refused = check(&world, &other, NOW).expect_err(region);
-        if region == "the page" {
-            assert_ne!(refused, "", "{region}");
-        } else {
-            assert_eq!(refused, key, "{region}");
-        }
+        assert_eq!(refused, key, "{region}");
     }
     let end = contents
         + file[contents..]

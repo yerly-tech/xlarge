@@ -341,6 +341,12 @@ fn an_update_that_hides_or_replaces_content_is_refused() {
         ("a note added", 3, PAGE.replace("[6 0 R]", "[6 0 R 21 0 R 24 0 R]"), messages::CONTENT_CHANGED),
         ("an action on opening", 1, "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm 20 0 R /OpenAction 24 0 R >>".into(), messages::CONTENT_CHANGED),
         ("other pages", 1, "<< /Type /Catalog /Pages 24 0 R /Metadata 8 0 R /AcroForm 20 0 R >>".into(), messages::CONTENT_CHANGED),
+        (
+            "objects behind the extensions",
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm 20 0 R /Extensions << /X 25 0 R >> >>".into(),
+            messages::SOMETHING_ADDED,
+        ),
         ("no metadata", 1, "<< /Type /Catalog /Pages 2 0 R /AcroForm 20 0 R >>".into(), messages::CONTENT_CHANGED),
         ("another title", 5, "<< /Title (Report 8) /Producer (ours) >>".into(), messages::CONTENT_CHANGED),
         ("another title in the metadata", 8, "<< /Type /Metadata /Subtype /XML /Length 40 >>\nstream\n<x:x><dc:title>Report 8</dc:title></x:x>\nendstream".into(), messages::CONTENT_CHANGED),

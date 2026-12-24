@@ -12,7 +12,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::value::{Broken, Dict, Reader, Value, get};
+use super::value::{Broken, Dict, Places, Reader, Value, get};
 use crate::check::Refusal;
 use crate::messages;
 
@@ -34,7 +34,7 @@ pub(crate) struct Object {
     /// The stream's bytes in the file, still packed.
     pub(crate) data: Option<Range<usize>>,
     /// Where the values of the object's own dictionary sit in the file.
-    pub(crate) places: BTreeMap<Vec<u8>, Range<usize>>,
+    pub(crate) places: Places,
 }
 
 impl Object {
@@ -42,7 +42,7 @@ impl Object {
         Self {
             value,
             data: None,
-            places: BTreeMap::new(),
+            places: Places::new(),
         }
     }
 }
@@ -688,7 +688,7 @@ fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Re
 
 /// Undo the PNG row filters (one byte per pixel).
 fn unpredict(data: &[u8], columns: usize) -> Result<Vec<u8>, Refusal> {
-    if columns == 0 || columns > 4096 || data.len() % (columns + 1) != 0 {
+    if columns == 0 || columns > 4096 || !data.len().is_multiple_of(columns + 1) {
         return Err(unreadable());
     }
     let mut out = Vec::with_capacity(data.len());

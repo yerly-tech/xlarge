@@ -18,6 +18,9 @@ pub(crate) struct Broken;
 
 pub(crate) type Dict = BTreeMap<Vec<u8>, Value>;
 
+/// Where the values of a dictionary sit in the file.
+pub(crate) type Places = BTreeMap<Vec<u8>, Range<usize>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Value {
     Null,
@@ -246,19 +249,13 @@ impl<'a> Reader<'a> {
     }
 
     /// A dictionary, and where each of its own values sits in the file.
-    pub(crate) fn placed_dict(
-        &mut self,
-    ) -> Result<(Value, BTreeMap<Vec<u8>, Range<usize>>), Broken> {
+    pub(crate) fn placed_dict(&mut self) -> Result<(Value, Places), Broken> {
         let mut places = Some(BTreeMap::new());
         let value = self.nested(0, &mut places)?;
         Ok((value, places.unwrap_or_default()))
     }
 
-    fn nested(
-        &mut self,
-        depth: usize,
-        places: &mut Option<BTreeMap<Vec<u8>, Range<usize>>>,
-    ) -> Result<Value, Broken> {
+    fn nested(&mut self, depth: usize, places: &mut Option<Places>) -> Result<Value, Broken> {
         self.values += 1;
         if depth > MAX_DEPTH || self.values > MAX_VALUES {
             return Err(Broken);

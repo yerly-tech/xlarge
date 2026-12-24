@@ -279,8 +279,15 @@ impl<'f, 'a> Step<'f, 'a> {
             }
         }
         self.explained.insert(root);
-        if get(&before, "Extensions") != get(&after, "Extensions") {
-            self.mark(get(&after, "Extensions"))?;
+        // Names and levels of the standards in use. It has no room for objects.
+        let mut led = Vec::new();
+        if get(&before, "Extensions") != get(&after, "Extensions")
+            && let Some(extensions) = get(&after, "Extensions")
+        {
+            extensions.refs(&mut led);
+        }
+        if !led.is_empty() {
+            return refuse(self.added_key);
         }
         self.form(&before, &after)?;
         self.pages(&before)?;

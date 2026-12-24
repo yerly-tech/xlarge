@@ -67,16 +67,42 @@ Each refusal has its own key and a sentence in Turkish, English and German.
 ## Not here
 
 Screens, a provider's name or account, e-seals, mobile signatures, keys on a
-server and the program that signs. A program that rewrites the PDF instead of
-appending to it is refused: its file is no longer the one we handed out.
+server and the program that signs.
+
+Limits to know:
+
+- A program that rewrites the PDF instead of appending to it is refused: its
+  file is no longer the one we handed out. So is one that leaves unused objects
+  behind. No real signing program or provider has been tried yet.
+- A file `issue` signed is checked by `check_signed_pdf`, not by these calls.
+- The issuer may delegate its answers to a responder. Whether that responder's
+  own certificate was revoked is not asked.
+- The addresses in `Answers` come from a certificate that reaches a listed
+  root. The caller still decides what its network may reach.
+- `make_lasting` and `renew` use one paid stamp each.
 
 ## How it is proved
 
-- [ ] one good file per algorithm, and one byte changed in each region
-- [ ] another person's certificate, an ended one, an unknown root
-- [ ] revoked before the stamp, and revoked after it
-- [ ] a stale OCSP answer, one signed by a stranger, a silent source
-- [ ] an update that hides or replaces content, and a second signature
-- [ ] truncated and random files
-- [ ] a lasting file, its renewal, and its check years later without a network
-- [ ] OpenSSL agrees on the extracted signature, timestamps and answers
+Every file, certificate, answer and stamp is minted in the tests.
+
+- [x] one good file per algorithm, and one byte changed in each region
+      (`loaded::tests`, `signed_data::tests`, 2026-12-24)
+- [x] another person's certificate, an ended one, an unknown root
+      (`loaded::tests::a_certificate_that_is_not_the_right_one_is_refused`,
+      2026-12-24)
+- [x] revoked before the stamp, and revoked after it
+      (`loaded::tests::a_revoked_certificate_signs_only_before_and_only_with_proof`,
+      2026-12-24)
+- [x] a stale OCSP answer, one signed by a stranger, a silent source
+      (`loaded::tests`, `revocation::tests`, 2026-12-24)
+- [x] an update that hides or replaces content, and a second signature
+      (`pdf::tests`, 2026-12-24)
+- [x] truncated and random files
+      (`pdf::tests::truncated_and_random_files_are_refused_and_nothing_panics`,
+      2026-12-24)
+- [x] a lasting file, its renewal, and its check years later without a network
+      (`lasting::tests`, 2026-12-24)
+- [x] OpenSSL 4.1.1 agrees on the extracted signature, timestamps and answers, and
+      this crate takes what OpenSSL signs, answers and stamps
+      (`just test-lib xlarge-qualified "openssl_tests -- --ignored --nocapture"`,
+      2026-12-25)
