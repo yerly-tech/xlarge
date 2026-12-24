@@ -12,10 +12,10 @@ asks = ["yapay zekaya iş yaptırmak mümkün mü", "asistana yetki nasıl veril
 1. Önce **Hesap** grubundan **Asistana ödünç verdiklerim**'i açın, **Asistanın yapabilecekleri** alanından bir yetki kümesi seçip **Ödünç ver** deyin.
 2. **Ana iş süreçleri** grubundan **Asistan**'ı açın, **Ne yapsın?** kutusuna isteğinizi yazın ve **Sor** deyin.
 3. Asistanın yaptığı her adımı listede görürsünüz; oluşturduğu kayda **Aç** ile gidin.
-4. Sizi bekleyen bir adımı incelemek için **Yap** düğmesine basın. Sohbet balonunda kart doğrudan açılır. Alanları kontrol edin. Adımı kendi adınıza uygulamak için **Evet, devam et** düğmesine basın. **Vazgeç** ile hiçbir şey gönderilmez.
+4. Sizi bekleyen bir adımı incelemek için **Yap** düğmesine basın. Sohbet balonunda kart doğrudan açılır. Teklifin numarası ve yeni satırın fiyatı gibi alanları kontrol edin. Adımı kendi adınıza uygulamak için **Evet, devam et** düğmesine basın. **Vazgeç** ile hiçbir şey gönderilmez.
 5. Her değişiklik onayınızı bekler. Bir adım tamamlandığında asistan sonucunu kullanarak sonraki adımı hazırlar. Her adımı ayrı ayrı onaylayın. Vazgeçerseniz veya balonu kapatırsanız istek sona erer. Tamamlanan değişiklikler korunur. Onaydan sonra bağlantı kesilirse yeniden istemeden önce kaydı kontrol edin.
 6. Birden fazla şirket varsa kartta şirketin adını kontrol edin. Şirket değiştirirseniz adım bekler. Adımı uygulamak için önceki şirkete dönün. Eski bir kartın süresi dolmuşsa yeniden isteyin.
-7. Başka bir kişinin onayı gerekiyorsa düğmeye bastığınızda tek bir istek gönderilir. Kararı görmek için **Onayı kontrol et** düğmesine basın. Asistan ancak bu gruptaki tüm değişiklikler tamamlandığında devam eder. Bir değişiklik reddedilirse durur.
+7. Bazı işlemler ikinci bir kişinin onayını da bekler. Hangileri olduğunu çalışma alanının sahibi **Onay kademeleri** ekranında belirler. Bu işlemlerde düğmeye bastığınızda değişiklik hemen yapılmaz; karar verecek kişiye tek bir istek gönderilir. Kararı görmek için **Onayı kontrol et** düğmesine basın. Asistan ancak bu gruptaki tüm değişiklikler tamamlandığında devam eder. Bir değişiklik reddedilirse durur.
 
 ## Bilmeniz gerekenler
 - Asistan sizin yapamayacağınız hiçbir şeyi yapamaz; yalnız ödünç verdiğiniz kümedeki işleri yapar ve saatte belli sayıda çağrıyla sınırlıdır.
