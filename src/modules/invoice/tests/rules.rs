@@ -803,7 +803,11 @@ async fn an_invoice_in_dollars_keeps_the_central_bank_buying_rate_of_its_day() -
         Some(d("41.123457")),
         "six places, half up (403)"
     );
-    assert_eq!(invoice.row.rate_kind.as_deref(), Some("tcmb_forex_buying"));
+    assert_eq!(
+        invoice.row.rate_kind.as_deref(),
+        Some("typed"),
+        "a rate a person typed is not called the bank's"
+    );
     assert_eq!(invoice.row.rate_day.as_deref(), Some("2026-09-30"));
     assert_eq!(
         invoice.row.due_on, "2026-11-14",

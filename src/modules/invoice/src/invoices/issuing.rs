@@ -62,15 +62,16 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         None => ctx.today().to_string(),
     };
     let due_on = day_after(&today, found.row.payment_days)?;
-    let (rate, rate_day) = if found.row.currency == found.row.base_currency {
-        (None, None)
+    let (rate, rate_kind, rate_day) = if found.row.currency == found.row.base_currency {
+        (None, None, None)
     } else if let Some(typed) = input.rate {
         if typed <= Decimal::ZERO {
             return Err(AppError::new("invoice.needs_a_rate").on_field("rate"));
         }
-        // Six places at most (403).
+        // Six places at most (403). It is the person's rate, not the bank's.
         (
             Some(xlarge_platform::money::Rounding::HalfUp.apply(typed, 6)),
+            Some("typed"),
             Some(today.clone()),
         )
     } else {
@@ -84,7 +85,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                 .with("currency", &found.row.currency)
                 .on_field("rate")
         })?;
-        (Some(bank.rate), Some(bank.day))
+        (Some(bank.rate), Some("tcmb_forex_buying"), Some(bank.day))
     };
     let identity = crate::identity::get(handle).await?;
     let letters = match profile {
@@ -165,7 +166,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
                  profile = $profile, issued_on = $today, due_on = $due_on,
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
-                 rate_kind = IF ($rate ?? NONE) = NONE THEN NONE ELSE 'tcmb_forex_buying' END,
+                 rate_kind = $rate_kind ?? NONE,
                  rate_day = $rate_day ?? NONE,
                  rounding = type::decimal($rounding),
                  rounding_account = $rounding_account ?? NONE,
@@ -189,6 +190,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("profile", profile.to_string())
         .bind("today", today)
         .bind("rate", rate.map(|rate| rate.to_string()))
+        .bind("rate_kind", rate_kind)
         .bind("rate_day", rate_day)
         .bind("customs", customs)
         .bind("figures", figures_of(&found.lines))
