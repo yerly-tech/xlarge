@@ -1055,7 +1055,9 @@ unsupported and fail declaration checks.
 declared screen. For a record, the door pages the declared list as that
 person and compares whole names (or titles), including Turkish apostrophe
 suffixes. Return an `id` and a `name` or `title` per row, and a `code` to
-distinguish namesakes. Only visible rows count. The palette offers up to
+distinguish namesakes. Only visible rows count. Record lookups share a
+750 ms budget per sentence. If a list cannot be read in time, the palette
+asks for clarification and discards partial results. It offers up to
 five choices and counts the rest. Missing names are identified by their
 range in the current input. No typed text goes into a screen address.
 A write offers only its empty screen and creates no proposal. A person

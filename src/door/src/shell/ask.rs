@@ -1,5 +1,6 @@
 //! Turn a reading into navigation. No action named by the sentence runs.
 use serde_json::{Value, json};
+use tokio::time::{Duration, Instant, timeout_at};
 use xlarge_platform::{
     context::Ctx,
     error::{AppError, Result},
@@ -65,6 +66,8 @@ pub(super) async fn answer(ctx: &Ctx, input: Value) -> Result<Value> {
     let mut about = json!({});
     let mut choice = None;
     let mut label = None;
+    // All record fields in one sentence share the same lookup budget.
+    let deadline = Instant::now() + Duration::from_millis(750);
     for (field, value) in hit.fields {
         let SpokenField::Record(read) = &entry.fields[field] else {
             // Free text must never travel in a navigation address.
@@ -73,7 +76,17 @@ pub(super) async fn answer(ctx: &Ctx, input: Value) -> Result<Value> {
         if registry.authorize(ctx, read).is_err() {
             return Ok(none);
         }
-        let matches = records(&registry, ctx, read, value.words).await?;
+        let Some(matches) = records(ctx.language(), value.words, deadline, |cursor| {
+            registry.call(
+                ctx,
+                read,
+                json!({"limit":xlarge_platform::page::MAX_LIMIT,"cursor":cursor}),
+            )
+        })
+        .await?
+        else {
+            return Ok(json!({"kind":"clarify"}));
+        };
         match matches.count {
             0 => {
                 return Ok(
@@ -133,19 +146,25 @@ impl Matches {
 // Page the authorised list without forwarding the sentence. A list's search
 // may ignore punctuation, omit short words or match prefixes. Neither its
 // first hit nor its first page establishes uniqueness.
-async fn records(registry: &Registry, ctx: &Ctx, read: &str, words: &str) -> Result<Matches> {
+async fn records<F: Future<Output = Result<Value>> + Send>(
+    language: &str,
+    words: &str,
+    deadline: Instant,
+    fetch: impl Fn(Value) -> F,
+) -> Result<Option<Matches>> {
     let mut exact = Matches::default();
     let mut suffixed = Matches::default();
     let mut cursor = Value::Null;
-    let wanted = spoken::normal_form(ctx.language(), words);
+    let wanted = spoken::normal_form(language, words);
     loop {
-        let page = registry
-            .call(
-                ctx,
-                read,
-                json!({"limit":xlarge_platform::page::MAX_LIMIT,"cursor":cursor}),
-            )
-            .await?;
+        // An unread page can change even an exact match into a choice.
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let Ok(page) = timeout_at(deadline, fetch(cursor.clone())).await else {
+            return Ok(None);
+        };
+        let page = page?;
         let rows = page["rows"]
             .as_array()
             .ok_or_else(|| AppError::internal("action.bad_input"))?;
@@ -156,10 +175,10 @@ async fn records(registry: &Registry, ctx: &Ctx, read: &str, words: &str) -> Res
             let Some(name) = row["name"].as_str().or_else(|| row["title"].as_str()) else {
                 continue;
             };
-            let key = spoken::normal_form(ctx.language(), name);
+            let key = spoken::normal_form(language, name);
             if key == wanted {
                 exact.add(id, name, row);
-            } else if ctx.language() == "tr"
+            } else if language == "tr"
                 && !key.is_empty()
                 && wanted.starts_with(&key)
                 && xlarge_platform::names::suffix_end(&wanted, key.len()) == wanted.len()
@@ -175,5 +194,49 @@ async fn records(registry: &Registry, ctx: &Ctx, read: &str, words: &str) -> Res
         }
         cursor = json!(next);
     }
-    Ok(if exact.count > 0 { exact } else { suffixed })
+    Ok(Some(if exact.count > 0 { exact } else { suffixed }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_name_on_the_first_page_is_not_unique_until_the_last_page() {
+        let first = json!({"rows":[{"id":"a","name":"Twin"}],"nextCursor":"next"});
+        let first = &first;
+        let result = records(
+            "en",
+            "Twin",
+            Instant::now() + Duration::from_millis(20),
+            |cursor: Value| async move {
+                if cursor.is_null() {
+                    return Ok(first.clone());
+                }
+                assert_eq!(cursor, "next");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Ok(json!({"rows":[]}))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(result.is_none());
+
+        let matches = records(
+            "en",
+            "Twin",
+            Instant::now() + Duration::from_secs(1),
+            |cursor: Value| async move {
+                if cursor.is_null() {
+                    return Ok(first.clone());
+                }
+                assert_eq!(cursor, "next");
+                Ok(json!({"rows":[{"id":"b","name":"Twin"}]}))
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(matches.count, 2);
+    }
 }
