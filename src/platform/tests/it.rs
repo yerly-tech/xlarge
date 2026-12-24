@@ -101,6 +101,7 @@ mod tenant_boundary;
 mod tenant_lifecycle;
 mod transaction;
 mod upgrade;
+mod upgrade_111;
 mod utm;
 mod web_reactivity;
 mod webhooks;
