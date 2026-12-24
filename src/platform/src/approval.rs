@@ -29,6 +29,7 @@ pub use policy::{
     ANY_WRITE, BULK, Policy, any_write, applies, ensure_default_policy, gated_write, may_be_gated,
     policy_for,
 };
+pub(crate) use request::ran_with_record;
 pub use request::{
     Asking, Requests, approved_write, ask, asked_for_any, assign_companies, belongs_to, ran,
     requests_in, waiting_under,

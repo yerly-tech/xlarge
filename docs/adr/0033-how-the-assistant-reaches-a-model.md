@@ -101,7 +101,12 @@ Only the live card requests another turn, after every press in its batch
 succeeded. The server checks the latest turn of the person's conversation,
 the lending and every settled receipt. It counts steps from the last person
 message, issues fresh references for single records under current authority
-and tells the provider only about completion. A list or report that needs
+and reports the outcome to the provider. A press that requests approval
+keeps the approval id on its retry record. The card reads the decision
+without sending the write again. An action policy also requires a successful
+execution result, recorded with the resulting record id. While waiting or
+after refusal, a resume reports that state with no tools and ignores any
+suggested actions. A pending turn remains resumable. A list or report that needs
 its contents again must be read again. The next write gets its own review.
 
 We rejected a background job because it would keep going after the person

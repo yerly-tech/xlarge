@@ -450,7 +450,10 @@ impl Registry {
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
-        if let Err(err) = crate::approval::ran(ctx.handle(), &request, &how).await {
+        let written = ran.as_ref().ok().and_then(|answer| answer["id"].as_str());
+        if let Err(err) =
+            crate::approval::ran_with_record(ctx.handle(), &request, &how, written).await
+        {
             tracing::error!(
                 request,
                 error = %err,

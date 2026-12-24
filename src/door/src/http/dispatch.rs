@@ -192,6 +192,11 @@ pub async fn dispatch_from(
     let unnamed = xlarge_platform::registry::is_unnamed(&request.name);
     let ctx = context_recorded(&api, &headers, !unnamed).await?;
     count_a_guest(&ctx).await?;
+    if request.name == "agents.review_status" {
+        let answer =
+            xlarge_platform::once::review_status(&api.registry, &ctx, request.context).await?;
+        return Ok(answer_json(answer));
+    }
     // Legacy standalone cards sent ordinary retry keys. In a workspace
     // with several companies there is no safe way to infer their origin.
     if request.source_component_id.as_deref() == Some("steps")

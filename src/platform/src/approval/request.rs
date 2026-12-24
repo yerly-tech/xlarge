@@ -232,13 +232,23 @@ pub async fn approved_write(
 /// Say on an approved request how its write went: `done`, or the code it
 /// was refused with. Once; the schema lets nothing else of it change.
 pub async fn ran(handle: &Handle, request: &str, how: &str) -> Result<()> {
+    ran_with_record(handle, request, how, None).await
+}
+
+pub(crate) async fn ran_with_record(
+    handle: &Handle,
+    request: &str,
+    how: &str,
+    written: Option<&str>,
+) -> Result<()> {
     handle
         .guarded(
-            "UPDATE type::record('approval_request', $request) SET ran = $how
+            "UPDATE type::record('approval_request', $request) SET ran = $how, written = $written ?? NONE
              WHERE state = 'approved' AND ran = NONE",
         )
         .bind("request", request)
         .bind("how", how)
+        .bind("written", written)
         .run()
         .await?;
     Ok(())

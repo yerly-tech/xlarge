@@ -6,7 +6,7 @@
 //! answered with what the first call wrote, and writes nothing.
 //!
 //! What is kept for a key is the key (as a digest, with the caller), the
-//! action, when, and the id the first call wrote — never the request, nor
+//! action, when, and the record or approval request the first call wrote — never the request, nor
 //! anything worked out from it, nor the answer: nothing a person typed stays a
 //! day longer because of a key. A digest of the request would have let a key
 //! sent with another request be told apart, and would also have let anybody
@@ -142,16 +142,82 @@ pub async fn call(
     .map_err(|_| AppError::internal("shell.failed"))?
 }
 
-/// An assistant continuation needs only the settled record, never the
-/// submitted fields. A missing, refused or unfinished press cannot advance.
-pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Option<String>> {
+/// A request and its decision survive the process that accepted the press.
+/// Module effects commit with the decision. An action policy runs afterwards,
+/// so an approved request without its execution result is still pending.
+pub(crate) enum Receipt {
+    Done(Option<String>),
+    Waiting,
+    Refused,
+}
+
+async fn decision(ctx: &Ctx, request: &str) -> Result<Receipt> {
+    let mut result = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT state, subject, ran, written FROM type::record('approval_request', $request)",
+        )
+        .bind(("request", request.to_owned()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = result.take(0).map_err(AppError::from)?;
+    let row = rows
+        .first()
+        .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
+    match row["state"].as_str() {
+        Some("rejected") => Ok(Receipt::Refused),
+        Some("approved") => {
+            if row["subject"]
+                .as_str()
+                .and_then(crate::approval::gated_write)
+                .is_some()
+            {
+                match row["ran"].as_str() {
+                    None => return Ok(Receipt::Waiting),
+                    Some("done") => (),
+                    Some(_) => return Ok(Receipt::Refused),
+                }
+            }
+            Ok(Receipt::Done(row["written"].as_str().map(str::to_owned)))
+        }
+        _ => Ok(Receipt::Waiting),
+    }
+}
+
+fn status(receipt: Receipt) -> serde_json::Value {
+    match receipt {
+        Receipt::Waiting => serde_json::json!({"waiting":true}),
+        Receipt::Refused => serde_json::json!({"refused":true}),
+        Receipt::Done(id) => serde_json::json!({"approved":true,"id":id}),
+    }
+}
+
+/// Read a pressed card without ever dispatching the original write.
+pub async fn review_status(
+    registry: &Registry,
+    ctx: &Ctx,
+    input: serde_json::Value,
+) -> Result<serde_json::Value> {
+    #[derive(serde::Deserialize)]
+    struct Check {
+        key: String,
+        action: String,
+    }
+    let check: Check = crate::wire::read(input)?;
+    registry.authorize(ctx, &check.action)?;
+    Ok(status(receipt(ctx, &check.key, &check.action).await?))
+}
+
+pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Receipt> {
+    check_review(ctx, key)?;
     let id = crate::identity::digest_of(&format!("{}\0{key}", ctx.actor()));
     let mut result = ctx
         .handle()
         .conn()
         .query(
-            "SELECT written FROM retry_key WHERE id = type::record('retry_key', $id)
-         AND action = $action AND done = true AND at >= time::now() - 1d",
+            "SELECT written, approval FROM retry_key WHERE id = type::record('retry_key', $id)
+         AND action = $action AND (done = true OR approval != NONE) AND at >= time::now() - 1d",
         )
         .bind(("id", id))
         .bind(("action", action.to_owned()))
@@ -159,7 +225,10 @@ pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Option
         .map_err(AppError::from)?;
     let row: Option<serde_json::Value> = result.take(0).map_err(AppError::from)?;
     let row = row.ok_or_else(|| AppError::conflict("once.in_flight"))?;
-    Ok(row["written"].as_str().map(str::to_owned))
+    if let Some(request) = row["approval"].as_str() {
+        return decision(ctx, request).await;
+    }
+    Ok(Receipt::Done(row["written"].as_str().map(str::to_owned)))
 }
 
 async fn keyed(
@@ -176,11 +245,11 @@ async fn keyed(
     let mut taken = ctx
         .handle()
         .guarded(
-            "LET $was = type::record('retry_key', $id).{ action, done, written, at };
+            "LET $was = type::record('retry_key', $id).{ action, done, written, approval, at };
              LET $found = IF $was.at != NONE AND $was.at >= time::now() - 1d THEN $was ELSE NONE END;
              IF $found = NONE {
                  UPSERT type::record('retry_key', $id)
-                     SET action = $action, at = time::now(), done = false, written = NONE
+                     SET action = $action, at = time::now(), done = false, written = NONE, approval = NONE
              };
              RETURN $found",
         )
@@ -192,6 +261,12 @@ async fn keyed(
     if let Some(found) = found.filter(|found| !found["action"].is_null()) {
         if found["action"].as_str() != Some(name) {
             return Err(AppError::conflict("once.other_action").with("action", name));
+        }
+        if let Some(request) = found["approval"].as_str() {
+            let mut answer = status(decision(ctx, request).await?);
+            answer["request"] = request.into();
+            answer["repeated"] = true.into();
+            return Ok(answer);
         }
         if found["done"].as_bool() != Some(true) {
             return Err(AppError::conflict("once.in_flight"));
@@ -210,6 +285,8 @@ async fn keyed(
         })?;
     match result {
         Ok(answer) => {
+            let waiting = answer["waiting"] == true;
+            let approval = answer["request"].as_str().filter(|_| waiting);
             let written = answer
                 .get("id")
                 .and_then(|id| id.as_str())
@@ -222,9 +299,11 @@ async fn keyed(
                     // left "running" and its repeat answered `once.in_flight`
                     // for a day (found by spec 036's console reply test).
                     "UPDATE type::record('retry_key', $id)
-                     SET done = true, written = $written ?? NONE",
+                     SET done = $done, written = $written ?? NONE, approval = $approval ?? NONE",
                 )
                 .bind("id", &id)
+                .bind("done", !waiting)
+                .bind("approval", approval)
                 .bind("written", written)
                 .run()
                 .await;
