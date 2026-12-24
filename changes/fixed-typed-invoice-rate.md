@@ -1,0 +1,1 @@
+- An invoice issued with a rate somebody typed in now records it as typed. It used to be recorded as the Central Bank's buying rate. Invoices already issued keep the label they have.
