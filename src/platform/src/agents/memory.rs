@@ -642,6 +642,13 @@ pub async fn resume(
     .await
 }
 
+/// Where an answer was kept: its conversation, and the moment of its turn.
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Written {
+    id: String,
+    at: DateTime<Utc>,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn converse_part(
     registry: &Registry,
@@ -750,10 +757,7 @@ async fn converse_part(
         language: language.map(str::to_string),
     };
     let previous = earlier.as_ref().map(|opened| opened.conversation.last_at);
-    let asked_at = previous.map_or_else(
-        || ctx.now(),
-        |at| ctx.now().max(at + Duration::milliseconds(1)),
-    );
+    let asked_at = ctx.now();
     let mut answered = turn::ask_after(registry, ctx, provider, words, rights, before).await?;
     // Keep the last batch resumable while a decision is outstanding.
     if answered.stopped.as_deref() == Some("agents.approval_waiting") {
@@ -766,7 +770,6 @@ async fn converse_part(
     if answered.sent.is_none() {
         return Ok(answered);
     }
-    let answered_at = ctx.now().max(asked_at + Duration::milliseconds(1));
     let said = answered
         .words
         .clone()
@@ -778,22 +781,40 @@ async fn converse_part(
         .and_then(|record| serde_json::to_string(record).ok());
     let mut written = handle
         .guarded(
-            "LET $c = IF !$id {
-                 (CREATE agent_conversation SET person = type::record('app_user', $me),
-                     title = $title, created_at = <datetime>$asked_at,
-                     last_at = <datetime>$answered_at RETURN VALUE id)[0]
-             } ELSE {
-                 (UPDATE type::record('agent_conversation', $id) SET last_at = <datetime>$answered_at
-                     WHERE person = type::record('app_user', $me) AND last_at = <datetime>$previous RETURN VALUE id)[0]
+            // Another question may have been answered here while the model
+            // was thinking. Both are kept, in the order they finished, each
+            // answer beside its own question: the times are settled here,
+            // after whatever was written last. Only a continued review has to
+            // find the conversation as it left it.
+            "LET $was = IF !$id { NONE } ELSE {
+                 (SELECT VALUE last_at FROM type::record('agent_conversation', $id)
+                     WHERE person = type::record('app_user', $me))[0]
              };
-             IF $c = NONE { THROW '{\"code\":\"agents.no_such_conversation\",\"status\":404}' };
+             IF $id AND $was = NONE {
+                 THROW '{\"code\":\"agents.no_such_conversation\",\"status\":404}'
+             };
+             IF $resuming AND $was != <datetime>$previous {
+                 THROW '{\"code\":\"agents.review_ended\",\"status\":409}'
+             };
+             LET $asked = IF $was != NONE AND <datetime>$asked_at <= $was { $was + 1ms }
+                 ELSE { <datetime>$asked_at };
+             LET $answered = IF <datetime>$answered_at <= $asked { $asked + 1ms }
+                 ELSE { <datetime>$answered_at };
+             LET $c = IF !$id {
+                 (CREATE agent_conversation SET person = type::record('app_user', $me),
+                     title = $title, created_at = $asked,
+                     last_at = $answered RETURN VALUE id)[0]
+             } ELSE {
+                 (UPDATE type::record('agent_conversation', $id) SET last_at = $answered
+                     RETURN VALUE id)[0]
+             };
              IF !$resuming { CREATE agent_turn SET conversation = $c, speaker = 'person', words = $words,
                  sent = $sent, sent_record = $sent_record, instructions = $version ?? NONE,
-                 at = <datetime>$asked_at; };
+                 at = $asked; };
              CREATE agent_turn SET conversation = $c, speaker = 'model', words = $said,
                  tool_steps = $steps, instructions = $version ?? NONE, shown = $shown,
-                 at = <datetime>$answered_at;
-             RETURN record::id($c);",
+                 at = $answered;
+             RETURN { id: record::id($c), at: $answered };",
         )
         .bind("id", conversation)
         .bind("me", &person)
@@ -808,12 +829,13 @@ async fn converse_part(
         .bind("resuming", review.is_some())
         .bind("previous", previous)
         .bind("asked_at", asked_at)
-        .bind("answered_at", answered_at)
+        .bind("answered_at", ctx.now())
         .run()
         .await?;
-    let id: Option<String> = written.answer()?;
-    if let Some(conversation) = &id
-        && answered.stopped.is_none()
+    let written: Written = written
+        .answer::<Option<Written>>()?
+        .ok_or_else(|| AppError::internal("agents.not_kept"))?;
+    if answered.stopped.is_none()
         && answered
             .steps
             .iter()
@@ -828,7 +850,7 @@ async fn converse_part(
         let company = ctx
             .current_company()
             .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
-        let keys = review_keys(&company, conversation, answered_at, &lending.id, steps);
+        let keys = review_keys(&company, &written.id, written.at, &lending.id, steps);
         for (card, key) in answered
             .steps
             .iter_mut()
@@ -838,14 +860,14 @@ async fn converse_part(
             card.review_key.clone_from(key);
         }
         answered.resume = Some(Resume {
-            conversation: conversation.clone(),
+            conversation: written.id.clone(),
             rights: rights.into(),
             keys,
             language: language.map(str::to_owned),
             choices: choices.to_vec(),
         });
     }
-    answered.conversation = id;
+    answered.conversation = Some(written.id);
     Ok(answered)
 }
 

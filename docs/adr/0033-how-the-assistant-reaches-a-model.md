@@ -109,6 +109,10 @@ after refusal, a resume reports that state with no tools and ignores any
 suggested actions. A pending turn remains resumable. A list or report that needs
 its contents again must be read again. The next write gets its own review.
 
+Two questions at once in one conversation are both kept, each beside its own
+answer in the order they finished. A question that lands while a review is
+being continued ends that review.
+
 We rejected a background job because it would keep going after the person
 left. A suspended provider request would also hold a workspace turn open
 while someone reads a card. Replaying raw answers or trusting a record id

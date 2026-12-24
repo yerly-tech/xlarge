@@ -687,6 +687,7 @@
 "agent.unknown_module" = "That module is not one this person may use."
 "agent.too_many_modules" = "Four modules are already loaded for this question. Another one is refused."
 "registry.bad_lending_set" = "Something went wrong at our end."
+"agents.not_kept" = "Something went wrong at our end."
 "agents.not_sendable" = "Something went wrong at our end."
 "agents.script_poisoned" = "Something went wrong at our end."
 "agents.script_ran_out" = "The assistant stopped answering."

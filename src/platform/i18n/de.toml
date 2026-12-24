@@ -687,6 +687,7 @@
 "agent.unknown_module" = "Diese Person darf dieses Modul nicht verwenden."
 "agent.too_many_modules" = "Für diese Frage sind schon vier Module geladen. Ein weiteres wird abgelehnt."
 "registry.bad_lending_set" = "Bei uns ist etwas schiefgegangen."
+"agents.not_kept" = "Bei uns ist etwas schiefgegangen."
 "agents.not_sendable" = "Bei uns ist etwas schiefgegangen."
 "agents.script_poisoned" = "Bei uns ist etwas schiefgegangen."
 "agents.script_ran_out" = "Der Assistent antwortet nicht mehr."

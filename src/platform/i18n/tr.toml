@@ -684,6 +684,7 @@
 "agent.unknown_module" = "Bu kişi o modülü kullanamaz."
 "agent.too_many_modules" = "Bu soru için dört modül yüklendi. Bir tane daha reddedilir."
 "registry.bad_lending_set" = "Bizim tarafımızda bir şeyler ters gitti."
+"agents.not_kept" = "Bizim tarafımızda bir şeyler ters gitti."
 "agents.not_sendable" = "Bizim tarafımızda bir şeyler ters gitti."
 "agents.script_poisoned" = "Bizim tarafımızda bir şeyler ters gitti."
 "agents.script_ran_out" = "Asistan cevap vermeyi bıraktı."
