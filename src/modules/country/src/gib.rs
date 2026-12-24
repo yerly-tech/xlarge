@@ -20,7 +20,8 @@ const DATA: &str = include_str!("../data/gib-ubltr-1.43.txt");
 /// One exemption code from a list the document titles as istisna.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exemption {
-    /// `kismi`, `tam`, `otv` or `konaklama`.
+    /// `kismi`, `tam`, `otv`, `konaklama`, or `diger` for 555, which is no
+    /// exemption: it goes on a line that has VAT.
     pub list: String,
     pub code: String,
     pub name: String,
@@ -59,6 +60,23 @@ pub fn list() -> &'static GibList {
     })
 }
 
+/// The list's own words for a code, for the file of an issued invoice. The
+/// host wires it into invoice's question (ADR 0050).
+pub struct Names;
+
+/// The one instance the host wires.
+pub static NAMES: Names = Names;
+
+impl xlarge_module_invoice::exemption::ExemptionList for Names {
+    fn name_of(&self, code: &str) -> Option<String> {
+        list()
+            .exemptions
+            .iter()
+            .find(|row| row.code == code)
+            .map(|row| row.name.clone())
+    }
+}
+
 /// Read the file. A bad line names its number.
 pub fn parse(data: &str) -> std::result::Result<GibList, String> {
     let mut version = None;
@@ -93,7 +111,7 @@ pub fn parse(data: &str) -> std::result::Result<GibList, String> {
         }
         match kind {
             "istisna" => {
-                if !matches!(second, "kismi" | "tam" | "otv" | "konaklama") {
+                if !matches!(second, "kismi" | "tam" | "otv" | "konaklama" | "diger") {
                     return Err(format!("line {line_no}: unknown istisna list"));
                 }
                 if exemptions
@@ -269,7 +287,7 @@ mod tests {
         assert_eq!(list.version, "1.43");
         assert_eq!(list.dated, "2026-07-27");
         assert_eq!(list.in_force, "2026-09-14");
-        assert_eq!(list.exemptions.len(), 95);
+        assert_eq!(list.exemptions.len(), 96);
         assert_eq!(list.withholdings.len(), 52);
 
         let exemption = |which: &str, code: &str| {
@@ -293,6 +311,14 @@ mod tests {
                 "İmalat Sanayii ile Turizme Yönelik Yatırım Teşvik Belgesi Kapsamındaki İnşaat İşlerine İlişkin Teslim ve Hizmetler"
             )
         );
+        // The list beside the exemptions, and the name an invoice's file takes.
+        assert_eq!(
+            exemption("diger", "555"),
+            Some("KDV Oran Kontrolüne Tabi Olmayan Satışlar")
+        );
+        use xlarge_module_invoice::exemption::ExemptionList;
+        assert_eq!(NAMES.name_of("301").as_deref(), Some("11/1-a Mal İhracatı"));
+        assert_eq!(NAMES.name_of("999"), None);
 
         let held = list
             .withholdings

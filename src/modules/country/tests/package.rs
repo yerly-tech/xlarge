@@ -441,6 +441,39 @@ async fn only_compiled_country_packages_supply_exemption_codes() -> Result<()> {
     .expect_err("a three-digit code outside the package is not official");
     assert_eq!(invented.code, "invoice.not_an_exemption");
 
+    // 555 is on the list beside the exemptions, so a position may name it.
+    // 308 and 339 are on the list too, and are for an invoice under an
+    // investment incentive certificate only: a position is not given one.
+    let input = |name: &str, code: &str| xlarge_module_invoice::fiscal::PositionInput {
+        id: None,
+        version: None,
+        name: name.into(),
+        country: None,
+        abroad: Some(false),
+        exemption_code: Some(Some(code.into())),
+        archived: None,
+    };
+    let fixed = xlarge_module_invoice::fiscal::save(&handle, input("Fixed assets", "555")).await?;
+    assert_eq!(fixed.exemption_code.as_deref(), Some("555"));
+    for code in ["308", "339"] {
+        let refused = xlarge_module_invoice::fiscal::save(&handle, input("Incentive", code))
+            .await
+            .expect_err("no incentive certificate");
+        assert_eq!(refused.code, "invoice.only_for_incentive");
+        let refused = xlarge_module_invoice::fiscal::map_tax(
+            &handle,
+            xlarge_module_invoice::fiscal::TaxMapInput {
+                position: fixed.id.clone(),
+                from_code: "KDV20".into(),
+                to_code: "KDV0".into(),
+                exemption_code: Some(Some(code.into())),
+            },
+        )
+        .await
+        .expect_err("no incentive certificate");
+        assert_eq!(refused.code, "invoice.only_for_incentive");
+    }
+
     let uploaded = xlarge_platform::country::remember(&handle, "workspace")
         .await
         .expect_err("a workspace cannot name its own country package");
