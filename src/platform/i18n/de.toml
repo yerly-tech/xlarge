@@ -986,6 +986,10 @@
 "notify.marked" = "{count} als gelesen markiert."
 "notify.marked_none" = "Nichts war ungelesen, daher hat sich nichts geändert."
 "shell.all_notifications" = "Alle Benachrichtigungen"
+"shell.ask_write" = "Noch nicht in Worten möglich. Leeres Formular öffnen"
+"shell.ask_missing" = "Kein Treffer. Namen prüfen"
+"shell.ask_clarify" = "Bitte genauer angeben"
+"shell.ask_more" = "{count} weitere"
 "shell.palette_records" = "Datensätze"
 # What the audit log says each write did (spec 008).
 "audit.action.notify.read" = "Hinweis gelesen"

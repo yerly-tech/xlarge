@@ -13923,6 +13923,14 @@
       "confirm": false
     },
     {
+      "name": "shell.ask",
+      "module": "shell",
+      "summary": "Find a screen from a sentence typed by a signed-in person",
+      "permission": "shell.own",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "shell.describe",
       "module": "shell",
       "summary": "The workspace, the person, the menu and what they may ask for",

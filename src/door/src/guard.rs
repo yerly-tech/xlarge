@@ -65,6 +65,7 @@ const COSTLY_ACTIONS: &[&str] = &[
     "agents.ask",
     "help.ask",
     "shell.search",
+    "shell.ask",
     "series.list",
     "branding.words",
     "reports.schedules",
