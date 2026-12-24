@@ -18,6 +18,8 @@ use xlarge_platform::{entitlement, i18n, permission};
 
 use crate::product;
 
+mod ask;
+
 /// Where a group comes in the menu: its place in the product's list, or after
 /// every named one, so a new module still appears with no edit anywhere.
 pub fn group_rank(group: &str) -> usize {
@@ -177,6 +179,16 @@ pub fn definitions() -> Vec<ActionDef> {
                     opened(&ctx, &asked.screen).await
                 })
             },
+        },
+        ActionDef {
+            name: "shell.ask",
+            permission: permission::SHELL,
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Find a screen from a sentence typed by a signed-in person",
+            personal: &["text"],
+            handler: |ctx, input| Box::pin(async move { ask::answer(&ctx, input).await }),
         },
         ActionDef {
             name: "shell.search",

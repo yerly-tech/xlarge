@@ -41,7 +41,8 @@ name it (spec 020).
   UBL file. A payment recorded for what was already paid is not posted. An
   invoice in another currency is issued only with the Central Bank's buying
   rate of the day typed in (spec 023 fetches it), kept at six places with its
-  kind and its day. An export invoice carries no VAT. The export fiscal
+  day and its kind: `tcmb_forex_buying` for the rate the bank published,
+  `typed` for one a person entered at issue. An export invoice carries no VAT. The export fiscal
   position (spec 178) writes the zero rate and exemption 301 onto the lines
   as they are added. A position the partner names wins; otherwise one for
   the partner's country; otherwise the export position when the country is

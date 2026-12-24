@@ -995,6 +995,10 @@
 "notify.marked" = "{count} marked as read."
 "notify.marked_none" = "Nothing was unread, so nothing changed."
 "shell.all_notifications" = "All notifications"
+"shell.ask_write" = "Not yet available in words. Open the blank form"
+"shell.ask_missing" = "No match. Check the name"
+"shell.ask_clarify" = "Please be more specific"
+"shell.ask_more" = "{count} more"
 "shell.palette_records" = "Records"
 # What the audit log says each write did (spec 008).
 "audit.action.notify.read" = "Notice read"

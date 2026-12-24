@@ -2,7 +2,7 @@ key = "invoice"
 name = "Invoice"
 group = "commercial"
 edition = "community"
-schema_version = 37
+schema_version = 38
 # A customer is a partner, lines are products at a selling VAT rate in a
 # currency the workspace offers, and a draft is written from a sales order.
 depends_on = ["partners", "products", "tax", "currency", "sales"]
