@@ -41,6 +41,24 @@ pub async fn create_under(handle: &Handle, id: String, input: NewPartner) -> Res
         "partners.bad_province",
         "province",
     )?;
+    let district = depth::text_box(
+        input.district.clone(),
+        80,
+        "partners.bad_district",
+        "district",
+    )?;
+    let first_name = depth::text_box(
+        input.first_name.clone(),
+        80,
+        "partners.bad_person_name",
+        "firstName",
+    )?;
+    let family_name = depth::text_box(
+        input.family_name.clone(),
+        80,
+        "partners.bad_person_name",
+        "familyName",
+    )?;
     let gln = depth::gln_of(input.gln.clone())?;
     let leitweg_id = crate::endpoint::leitweg_of(input.leitweg_id.clone())?;
     let (endpoint_scheme, endpoint_id) =
@@ -61,7 +79,9 @@ pub async fn create_under(handle: &Handle, id: String, input: NewPartner) -> Res
                  tax_number = $tax_number, email = $email,
                  phone = $phone, address = $address, city = $city,
                  street = $street, street_number = $street_number, unit = $unit,
-                 zip = $zip, country = $country, province = $province, gln = $gln,
+                 zip = $zip, country = $country, province = $province,
+                 district = $district, first_name = $first_name,
+                 family_name = $family_name, gln = $gln,
                  leitweg_id = $leitweg_id, endpoint_scheme = $endpoint_scheme,
                  endpoint_id = $endpoint_id,
                  latitude = $latitude, longitude = $longitude,
@@ -92,6 +112,9 @@ pub async fn create_under(handle: &Handle, id: String, input: NewPartner) -> Res
         .bind(("zip", zip))
         .bind(("country", country))
         .bind(("province", province))
+        .bind(("district", district))
+        .bind(("first_name", first_name))
+        .bind(("family_name", family_name))
         .bind(("gln", gln))
         .bind(("leitweg_id", leitweg_id))
         .bind(("endpoint_scheme", endpoint_scheme))

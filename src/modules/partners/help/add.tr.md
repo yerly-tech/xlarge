@@ -14,7 +14,7 @@ Cariler, çalışma alanınızın müşterileri ve tedarikçileridir. Teklif, si
 3. **Unvan** alanını doldurun. Bu alan zorunludur.
 4. **Tür** olarak **Müşteri**, **Tedarikçi** ya da **Müşteri ve tedarikçi** seçin.
 5. Müşterilerinize kendi numaranızı veriyorsanız onu **Kod** alanına yazın. Boş bırakırsanız sıradaki numara (C-000001 gibi) kendiliğinden verilir.
-6. İsterseniz **Vergi numarası**, **E-posta**, **Telefon**, **Adres** ve **Şehir** alanlarını doldurun.
+6. İsterseniz **Vergi numarası**, **E-posta**, **Telefon**, **Adres**, **İlçe** ve **Şehir** alanlarını doldurun. e-Fatura kullanan bir kişi için **Adı** ve **Soyadı** alanlarını da doldurun.
 7. **Kaydet**'e tıklayın. Cariler listesine dönersiniz; yeni cari listenin en üstündedir.
 
 ## Bilmeniz gerekenler

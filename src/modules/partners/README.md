@@ -9,13 +9,14 @@ previous system thirty-two tables across twenty modules referenced it.
 | Edition | community |
 | Group | master data |
 | Depends on | nothing |
-| Schema version | 12 |
+| Schema version | 13 |
 
 ## What it holds
 
 A partner has a code unique inside the tenant, a name, a kind (customer,
-supplier, or both), an optional tax number, e-mail, telephone, postal address
-and city, an archive flag, and a version used for optimistic concurrency. The
+supplier, or both), an optional tax number, e-mail, telephone, postal address,
+district and city, a person's first and family name as an e-invoice writes them
+apart, an archive flag, and a version used for optimistic concurrency. The
 address and city are published through the link (`partner.address`,
 `partner.city`): a laboratory's report prints the customer's address.
 

@@ -1,4 +1,4 @@
--- partners, schema version 12.
+-- partners, schema version 13.
 --
 -- Written to be applied twice with no effect the second time: the server brings
 -- a tenant up to date on its own, nobody runs a migration by hand.
@@ -126,6 +126,15 @@ DEFINE FIELD OVERWRITE zip ON partner TYPE option<string>
 DEFINE FIELD OVERWRITE country ON partner TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[A-Z]{2}$');
 DEFINE FIELD OVERWRITE province ON partner TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+-- partners, schema version 13: what an e-invoice and a despatch advice name
+-- apart: the district of the city, and a person's first and family name. All
+-- optional. Nothing is guessed from the name or the city a partner already has.
+DEFINE FIELD OVERWRITE district ON partner TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE first_name ON partner TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE family_name ON partner TYPE option<string>
     ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
 DEFINE FIELD OVERWRITE gln ON partner TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{13}$');

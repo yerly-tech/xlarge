@@ -98,6 +98,12 @@ pub struct Fiscal {
     pub tax_number: Option<String>,
     pub address: Option<String>,
     pub city: Option<String>,
+    /// The district of that city, and a person's names apart: what the tax
+    /// authority's file asks for beside the rest.
+    pub district: Option<String>,
+    pub first_name: Option<String>,
+    pub family_name: Option<String>,
+    pub zip: Option<String>,
     pub email: Option<String>,
 }
 
@@ -105,7 +111,8 @@ pub async fn fiscal_of(handle: &Handle, id: &str) -> Result<Option<Fiscal>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, name, tax_number, address, city, email
+            "SELECT record::id(id) AS id, name, tax_number, address, city, district,
+                    first_name, family_name, zip, email
              FROM type::record('partner', $id)",
         )
         .bind(("id", id.trim().to_string()))
