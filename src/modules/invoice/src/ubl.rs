@@ -106,7 +106,7 @@ pub struct PartyOf<'a> {
     pub tax_office: Option<&'a str>,
 }
 
-fn filled<'a>(text: Option<&'a str>) -> Option<&'a str> {
+fn filled(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
 }
 
