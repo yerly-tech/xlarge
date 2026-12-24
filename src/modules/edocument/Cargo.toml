@@ -22,6 +22,9 @@ chrono = { workspace = true }
 # The Peppol payload crosses the access point's REST API as base64 (spec 192,
 # group G). Already in the workspace, through the platform.
 base64 = { workspace = true }
+# GİB's rules are asked of the file as XML, not of its text. Already in the
+# lock file, through typst.
+roxmltree = "0.21.2"
 # The despatch file's UUID is the delivery's id read as the 128 bits it is.
 ulid = { workspace = true }
 # Confirming a draft enters the supplier invoice purchase already has
@@ -31,13 +34,15 @@ xlarge-module-purchase = { path = "../purchase" }
 # the seller (spec 178). Both are `uses`, not `depends_on`.
 xlarge-module-invoice = { path = "../invoice" }
 xlarge-module-stock = { path = "../stock" }
+# A carrier's tax number is checked as a partner's is, and the customer is
+# named as the partner is now. Reached already through invoice.
+xlarge-module-partners = { path = "../partners" }
 
 [dev-dependencies]
 tokio = { workspace = true }
 rust_decimal = { workspace = true }
 chrono = { workspace = true }
 xlarge-catalog = { workspace = true }
-xlarge-module-partners = { path = "../partners" }
 xlarge-module-uom = { path = "../uom" }
 xlarge-module-tax = { path = "../tax" }
 xlarge-module-currency = { path = "../currency" }

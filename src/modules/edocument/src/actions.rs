@@ -614,7 +614,7 @@ pub fn definitions() -> Vec<ActionDef> {
             confirm: false,
             script_safe: false,
             summary: "Write the UBL-TR 1.2 despatch advice for a delivery. Sending stays enterprise",
-            personal: &[],
+            personal: &["driverFirstName", "driverFamilyName", "driverNumber"],
             handler: |ctx, input| {
                 Box::pin(async move {
                     let ask: crate::despatch::Ask = xlarge_platform::wire::read(input)?;

@@ -10,7 +10,11 @@ fn dec(text: &str) -> Decimal {
 }
 
 fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoice, Identity) {
-    let withheld = if withhold { dec("1") } else { Decimal::ZERO };
+    let withheld = if withhold { dec("0.8") } else { Decimal::ZERO };
+    let export = profile == "export";
+    let vat = if export { Decimal::ZERO } else { dec("2") };
+    let gross = dec("10") + vat;
+    let back = kind == "return";
     let line = Line {
         row: LineRow {
             id: "line".into(),
@@ -22,11 +26,12 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
             unit_price: dec("10"),
             discount: Decimal::ZERO,
             vat_code: "KDV20A".into(),
-            vat_rate: dec("20"),
-            exemption_code: None,
-            customs_code: None,
+            vat_rate: if export { Decimal::ZERO } else { dec("20") },
+            exemption_code: export.then(|| "301".into()),
+            exemption_reason: export.then(|| "Export of goods".into()),
+            customs_code: export.then(|| "382200000000".into()),
             withholding_code: withhold.then(|| "601".into()),
-            withholding_fraction: withhold.then(|| dec("0.5")),
+            withholding_fraction: withhold.then(|| dec("0.4")),
             declaration_tag: None,
             vat_formula: None,
             line_kind: "product".into(),
@@ -36,9 +41,9 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
         },
         currency: "TRY".into(),
         net: dec("10"),
-        vat: dec("2"),
+        vat,
         withheld,
-        gross: dec("12"),
+        gross,
     };
     let invoice = Invoice {
         row: InvoiceRow {
@@ -69,41 +74,46 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
             note: None,
             rounding: Decimal::ZERO,
             rounding_account: None,
-            incoterm: None,
+            incoterm: export.then(|| "CIF".into()),
+            transport_mode: export.then(|| "3".into()),
+            file_rules: Some("2026-12".into()),
             auto_post: "no".into(),
             post_on: None,
             customer_name: "Buyer".into(),
             customer_tax_number: Some("1111111111".into()),
             customer_tax_office: None,
             customer_address: None,
-            customer_city: None,
-            customer_country: "TR".into(),
+            customer_city: Some("Izmir".into()),
+            customer_district: Some("Konak".into()),
+            customer_first_name: None,
+            customer_family_name: None,
+            customer_country: if export { "DE" } else { "TR" }.into(),
             customer_e_invoice: true,
             cancelled_on: None,
             kind: kind.into(),
-            refers_to_number: None,
-            refers_to_date: None,
-            seller_iban: None,
+            refers_to_number: back.then(|| "SUP2026000000001".into()),
+            refers_to_date: back.then(|| "2026-01-10".into()),
+            seller_iban: Some("TR330006100519786457841326".into()),
             seller_bic: None,
             version: 1,
         },
         lines: vec![line],
         net: dec("10"),
-        vat: dec("2"),
+        vat,
         withheld,
-        gross: dec("12"),
+        gross,
         vat_by_rate: vec![VatShare {
             code: "KDV20A".into(),
-            rate: dec("20"),
+            rate: if export { Decimal::ZERO } else { dec("20") },
             base: dec("10"),
-            vat: dec("2"),
+            vat,
         }],
         draft: false,
         editable: false,
         issued: true,
         paid: Decimal::ZERO,
         returned: Decimal::ZERO,
-        open: dec("12") - withheld,
+        open: gross - withheld,
         credit: Decimal::ZERO,
         payment_state: "open".into(),
         payable: true,
@@ -118,6 +128,9 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
         tax_office: Some("Kadikoy".into()),
         address: Some("Street".into()),
         city: Some("Istanbul".into()),
+        district: Some("Kadikoy".into()),
+        first_name: None,
+        family_name: None,
         efatura_letters: "EFA".into(),
         earsiv_letters: "EAR".into(),
         export_letters: "IHR".into(),
@@ -165,6 +178,9 @@ fn the_invoice_file_checks_for_every_profile_and_type_it_writes() {
         assert_eq!(checked.profile, profile_id);
         assert_eq!(checked.type_code, type_code);
         assert_eq!(checked.number, "EAR2026000000001");
+        // The package dated 2026-12-23 writes TR1.2.1; both are taken.
+        let newer = check(&first.replace(">TR1.2<", ">TR1.2.1<")).expect("TR1.2.1");
+        assert_eq!(newer.customization, "TR1.2.1");
     }
 
     let (invoice, seller) = paper("efatura", "sale", false, false);

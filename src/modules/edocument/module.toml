@@ -4,7 +4,7 @@ name = "edocument"
 # `laboratory` gives it only to a workspace whose kind names it.
 group = "commercial"
 edition = "community"
-schema_version = 4
+schema_version = 5
 depends_on = ["purchase"]
 # The despatch file reads a delivery through stock and the seller's letters
 # through invoice, only where the workspace has them (spec 178).
@@ -59,6 +59,15 @@ label = "edocument.nav.peppol"
 group = "commercial"
 icon = "upload"
 order = 42
+
+# A driver named on a despatch advice. The document is a fiscal record, so
+# the names go ten years after it was written, not before.
+[[personal]]
+table = "edocument_despatch"
+since_schema = 2
+fields = ["driver_first_name", "driver_family_name", "driver_number"]
+kept_from = "written_at"
+legal_years = 10
 
 # What another module may read of these rows through a link, as
 # "<table>.<field>" (contract rule 10).

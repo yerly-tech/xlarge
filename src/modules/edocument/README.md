@@ -1,8 +1,8 @@
 # edocument
 
-The community e-document core (spec 184). It checks the UBL-TR 1.2 file `invoice` already writes, keeps an incoming file as a draft, and shows the invoice and delivery PDFs the product already prints. Confirming a draft, and only when a purchase order is named, enters the supplier invoice `purchase` already has. This crate wires no provider, so send is refused and no host is dialed.
+The community e-document core (spec 184). It checks the UBL-TR 1.2 file `invoice` already writes (TR1.2 or TR1.2.1), keeps an incoming file as a draft, and shows the invoice and delivery PDFs the product already prints. Confirming a draft, and only when a purchase order is named, enters the supplier invoice `purchase` already has. This crate wires no provider, so send is refused and no host is dialed.
 
-Enterprise modules run only in the hosted service (ADR 0005). The e-document connection is the one exception, since 2026-11-12: a self-hosted customer may buy it as a monthly line on our bill. The customer chooses Nilvera or Mysoft, enters their own integrator key, and buys kontör from the integrator. This module does not store that key. The enterprise `einvoice` module does, and it is not in this checkout. Nilvera stays first and Mysoft second, on that module, against the provider trait this one owns. The UBL-TR 1.2 despatch advice, including the trailer plate, is written from a delivery and checked here. Sending it stays with the enterprise module. Live paths, and accept or reject against a real host, stay unimplemented until the written answers are in the repository. The fake covers the suite.
+Enterprise modules run only in the hosted service (ADR 0005). The e-document connection is the one exception, since 2026-11-12: a self-hosted customer may buy it as a monthly line on our bill. The customer chooses Nilvera or Mysoft, enters their own integrator key, and buys kontör from the integrator. This module does not store that key. The enterprise `einvoice` module does, and it is not in this checkout. Nilvera stays first and Mysoft second, on that module, against the provider trait this one owns. The UBL-TR 1.2 despatch advice, with its driver or carrier and the plate, is written from a delivery and checked here. Sending it stays with the enterprise module. Live paths, and accept or reject against a real host, stay unimplemented until the written answers are in the repository. The fake covers the suite.
 
 | | |
 |---|---|
@@ -10,10 +10,18 @@ Enterprise modules run only in the hosted service (ADR 0005). The e-document con
 | Group | commercial |
 | Depends on | purchase |
 | Uses | invoice, stock |
-| Schema version | 2 |
+| Schema version | 5 |
 
 ## The rules the database keeps
 
 A draft needs a supplier name, a number and a UUID, each non-blank. Net and VAT are whole kuruş and cannot be negative. The same UUID cannot be kept twice. A line needs a name, and its amounts cannot be negative. A write that does not move `version` by one is refused. Archiving sets `archived`; there is no delete. Confirming without a named order does not insert `purchase_invoice`.
 
-A delivery's e-despatch number is stored once, with the plate the file was written with. The number is three letters, the year and nine digits. A second download is the same file. Sending stays enterprise.
+A delivery's e-despatch number is stored once, with the plate, the hour, the driver and the carrier the file was written with. The number is three letters, the year and nine digits. A stored value stays, and a second download is the same file. A number taken before version 5 keeps its plate; what that file lacked is asked for at the next download. The driver's name and identity number are personal data. Sending stays enterprise.
+
+## GİB's own rules
+
+`rules.rs` holds what GİB's schematron asks of the files this product writes, from the package dated 2026-12-23. Each rule has GİB's rule name, GİB's sentence and a sentence of ours that names the party, the line or the code that breaks it. Both checkers run them. An incoming file is read more leniently: it is somebody else's, and a draft of it is still wanted.
+
+A despatch is refused before its number is taken when the file cannot go without something: the customer's tax number, city, district or five-digit postcode, the driver or the carrier, the plate with a driver.
+
+`tests/gib.rs` issues every kind of file from the product, holds each to the rules, and breaks each rule once. It leaves the files in `target/gib`. `just gib-xsd <folder>` holds those to GİB's XSD, given the package's `xsdrt` folder: the package is not in this repository. The signature and `UBLExtensions` are the integrator's to add, so the files left there carry a placeholder for the two.

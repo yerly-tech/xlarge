@@ -1,0 +1,1279 @@
+//! The files this product writes, held to what GİB accepts.
+//!
+//! Every file here is issued by the product: a sale to a company and to a
+//! person, a withheld sale, a return to a supplier, a credit note, a sale
+//! without VAT, one with code 555, one to a public body, a sale in euros, an
+//! export and a despatch advice. Each keeps the business rules
+//! (`edocument::rules`), and each is left in `target/gib` for `just gib-xsd`,
+//! which holds it to the package's own XSD. The signature and `UBLExtensions`
+//! are the integrator's to add, so the files left there carry a placeholder
+//! for the two.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use rust_decimal::Decimal;
+use serde_json::json;
+use xlarge_module_edocument::check;
+use xlarge_module_edocument::despatch::{self, Ask};
+use xlarge_module_edocument::rules::{self, Rule, broken, said};
+use xlarge_module_invoice::model::{
+    IdentityChange, Invoice, Issuing, NewInvoice, NewLine, PartnerFiscalChange,
+};
+use xlarge_module_invoice::notes::{self, NewNote, NewNoteLine};
+use xlarge_module_invoice::{fiscal, identity, invoices, published, rounding, ubl};
+use xlarge_module_sales::orders::{self, NewOrder};
+use xlarge_module_stock::delivery;
+use xlarge_platform::clock::Clock;
+use xlarge_platform::context::Ctx;
+use xlarge_platform::db::{Db, Handle, TenantId};
+use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::files::Store;
+use xlarge_platform::identity::{self as people, NewUser, Role};
+use xlarge_platform::tenant;
+
+/// The company's one account, as the bank module would answer.
+struct Account;
+
+impl published::SellerAccount for Account {
+    fn module(&self) -> &'static str {
+        "invoice"
+    }
+
+    fn seller_iban<'a>(
+        &'a self,
+        _handle: &'a Handle,
+        _company: &'a str,
+        _currency: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async { Ok(Some("TR330006100519786457841326".to_string())) })
+    }
+}
+
+pub(super) struct World {
+    pub(super) db: Db,
+    pub(super) handle: Handle,
+    pub(super) ctx: Ctx,
+}
+
+fn d(text: &str) -> Decimal {
+    Decimal::from_str_exact(text).expect("a number")
+}
+
+pub(super) async fn ready() -> Result<World> {
+    xlarge_module_invoice::payee::wire(&Account);
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
+    tenant::create(
+        &db,
+        tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    people::migrate(&handle).await?;
+    xlarge_module_partners::migrate(&handle).await?;
+    xlarge_module_uom::migrate(&handle).await?;
+    xlarge_module_uom::actions::seed(&handle).await?;
+    xlarge_module_tax::migrate(&handle).await?;
+    xlarge_module_tax::actions::seed(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
+    xlarge_module_products::migrate(&handle).await?;
+    xlarge_module_sales::migrate(&handle).await?;
+    xlarge_module_sales::extend(&handle).await?;
+    xlarge_module_sales::actions::seed(&handle).await?;
+    xlarge_module_invoice::migrate(&handle).await?;
+    xlarge_module_invoice::extend(&handle).await?;
+    xlarge_module_invoice::seed(&handle).await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    xlarge_module_stock::extend(&handle).await?;
+    xlarge_module_stock::actions::seed(&handle).await?;
+    xlarge_module_edocument::migrate(&handle).await?;
+    for module in ["partners", "sales", "invoice", "stock", "edocument"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    let keeper = people::create_user(
+        &handle,
+        NewUser {
+            email: "owner@example.com".into(),
+            name: "Owner".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    let grant = people::sign_in(&handle, "owner@example.com", "a long enough password").await?;
+    let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    for (sku, name, customs) in [
+        ("BUFFER", "pH 7 buffer", Some("382200000000")),
+        ("PLAIN", "Unnumbered goods", None),
+    ] {
+        xlarge_module_products::actions::create(
+            &handle,
+            xlarge_module_products::model::NewRecord {
+                sku: sku.into(),
+                name: name.into(),
+                barcode: None,
+                customs_code: customs.map(str::to_string),
+                unit: "KG".into(),
+                kind: None,
+            },
+        )
+        .await?;
+    }
+    xlarge_module_stock::actions::move_stock(
+        &handle,
+        &keeper.id,
+        "receipt",
+        xlarge_module_stock::model::Moving {
+            sku: "BUFFER".into(),
+            lot: None,
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: d("50"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-08-01",
+    )
+    .await?;
+    Ok(World { db, handle, ctx })
+}
+
+async fn seller(world: &World, change: serde_json::Value) -> Result<()> {
+    identity::set(
+        &world.ctx,
+        serde_json::from_value::<IdentityChange>(change).expect("an identity"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The seller with everything the file names.
+pub(super) async fn whole_seller(world: &World) -> Result<()> {
+    seller(
+        world,
+        json!({
+            "legalName": "Acme Lab & Co.", "taxNumber": "1234567890",
+            "taxOffice": "Kozyatagi", "address": "Ataturk Cad. 12",
+            "city": "Istanbul", "district": "Kadikoy",
+        }),
+    )
+    .await
+}
+
+async fn partner(world: &World, card: serde_json::Value) -> Result<String> {
+    Ok(xlarge_module_partners::actions::create(
+        &world.handle,
+        serde_json::from_value(card).expect("a partner"),
+    )
+    .await?
+    .id)
+}
+
+async fn receives(
+    world: &World,
+    partner: &str,
+    profile: Option<&str>,
+    position: Option<&str>,
+    country: Option<&str>,
+) -> Result<()> {
+    let found = identity::partner_fiscal(&world.handle, partner).await?;
+    identity::set_partner_fiscal(
+        &world.ctx,
+        PartnerFiscalChange {
+            id: partner.into(),
+            version: found.version,
+            e_invoice: Some(profile.is_some()),
+            e_despatch: None,
+            e_profile: profile.map(str::to_string),
+            tax_office: Some(Some("Konak".into())),
+            country: country.map(str::to_string),
+            fiscal_position: position.map(|id| Some(id.to_string())),
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+pub(super) async fn company(world: &World, name: &str, tax: &str) -> Result<String> {
+    partner(
+        world,
+        json!({
+            "name": name, "kind": "both", "taxNumber": tax,
+            "address": "Kordon 1", "city": "Izmir", "district": "Konak", "zip": "35250",
+        }),
+    )
+    .await
+}
+
+async fn draft(
+    world: &World,
+    partner: &str,
+    currency: Option<&str>,
+    lines: &[(Option<&str>, &str, Option<&str>)],
+) -> Result<Invoice> {
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: partner.into(),
+            currency: currency.map(str::to_string),
+            payment_days: Some(30),
+            note: Some("Thank you".into()),
+        },
+    )
+    .await?;
+    for (product, vat, withholding) in lines {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: product.map(str::to_string),
+                description: Some("Sampling & analysis".into()),
+                qty: d("2"),
+                unit: None,
+                unit_price: d("50.25"),
+                discount: None,
+                vat_code: (*vat).into(),
+                withholding_code: withholding.map(str::to_string),
+            },
+        )
+        .await?;
+    }
+    invoices::get(&world.handle, &draft.row.id).await
+}
+
+async fn issue(world: &World, draft: &Invoice, rate: Option<&str>) -> Result<Invoice> {
+    let now = invoices::get(&world.handle, &draft.row.id).await?;
+    invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: now.row.id,
+            version: now.row.version,
+            rate: rate.map(d),
+        },
+    )
+    .await
+}
+
+async fn file(world: &World, invoice: &Invoice) -> Result<String> {
+    let seller = identity::get(&world.handle).await?;
+    ubl::file(&world.handle, invoice, &seller).await
+}
+
+/// A fiscal position that sends 20% to `to` and keeps `code` with it.
+async fn position(world: &World, name: &str, to: &str, code: &str) -> Result<String> {
+    let made = fiscal::save(
+        &world.handle,
+        serde_json::from_value(json!({ "name": name, "exemptionCode": code })).expect("one"),
+    )
+    .await?;
+    fiscal::map_tax(
+        &world.handle,
+        serde_json::from_value(json!({
+            "position": made.id, "fromCode": "KDV20", "toCode": to, "exemptionCode": code,
+        }))
+        .expect("a map"),
+    )
+    .await?;
+    Ok(made.id)
+}
+
+/// An order shipped for this customer, and its delivery note's id.
+pub(super) async fn shipped(world: &World, customer: &str) -> Result<String> {
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: customer.into(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": order.row.id, "product": "BUFFER", "qty": "2", "unitPrice": "10",
+            "vatCode": "KDV20",
+        }))
+        .expect("a line"),
+    )
+    .await?;
+    let now = orders::get(&world.handle, &order.row.id).await?;
+    orders::confirm(
+        &world.ctx,
+        serde_json::from_value(json!({ "id": now.row.id, "version": now.row.version }))
+            .expect("at"),
+    )
+    .await?;
+    delivery::reserve_order(&world.handle, &order.row.id, "2026-10-02").await?;
+    Ok(delivery::ship_order(&world.ctx, &order.row.id).await?.id)
+}
+
+pub(super) fn driven(id: &str) -> Ask {
+    Ask {
+        id: id.into(),
+        plate: Some("34 ABC 34".into()),
+        driver_first_name: Some("Mehmet".into()),
+        driver_family_name: Some("Demir".into()),
+        driver_number: Some("10000000146".into()),
+        ..Ask::default()
+    }
+}
+
+/// Every file, by name, each written by the product.
+async fn files(world: &World) -> Result<Vec<(&'static str, String)>> {
+    whole_seller(world).await?;
+    let mut out = Vec::new();
+
+    let buyer = company(world, "Deniz Su A.S.", "1111111114").await?;
+    receives(world, &buyer, Some("ticari"), None, None).await?;
+    let sale = draft(
+        world,
+        &buyer,
+        None,
+        &[(None, "KDV20", None), (None, "KDV10", None)],
+    )
+    .await?;
+    let sale = issue(world, &sale, None).await?;
+    out.push(("sale_company", file(world, &sale).await?));
+
+    let person = partner(
+        world,
+        json!({
+            "name": "Ada Kaya", "firstName": "Ada", "familyName": "Kaya",
+            "kind": "customer", "taxNumber": "10000000146",
+            "address": "Kordon 2", "city": "Izmir", "district": "Konak",
+        }),
+    )
+    .await?;
+    receives(world, &person, Some("temel"), None, None).await?;
+    let sale_person = draft(world, &person, None, &[(None, "KDV20", None)]).await?;
+    let sale_person = issue(world, &sale_person, None).await?;
+    out.push(("sale_person", file(world, &sale_person).await?));
+
+    // An e-Archive customer with nothing but a name and a number is still
+    // issued, and the file is one the schema takes.
+    let paper = partner(
+        world,
+        json!({ "name": "Kuzey Ltd", "kind": "customer", "taxNumber": "2222222224" }),
+    )
+    .await?;
+    let archive = draft(world, &paper, None, &[(None, "KDV20", None)]).await?;
+    let archive = issue(world, &archive, None).await?;
+    assert_eq!(archive.row.profile.as_deref(), Some("earsiv"));
+    out.push(("sale_archive", file(world, &archive).await?));
+
+    world
+        .handle
+        .conn()
+        .query("CREATE invoice_withholding SET code = '601', name = 'works', fraction = 0.4dec;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let withheld = draft(
+        world,
+        &buyer,
+        None,
+        &[(None, "KDV20", Some("601")), (None, "KDV20", None)],
+    )
+    .await?;
+    let withheld = issue(world, &withheld, None).await?;
+    out.push(("withheld", file(world, &withheld).await?));
+
+    let back = sent_back(world, &buyer, "SUP2026000000001").await?;
+    let back = issue(world, &back, None).await?;
+    out.push(("return", file(world, &back).await?));
+    // A withheld return has no screen of its own yet: the same issued return,
+    // its line withheld.
+    let mut held_back = back.clone();
+    held_back.lines[0].row.withholding_code = Some("601".into());
+    held_back.lines[0].row.withholding_fraction = Some(d("0.4"));
+    held_back.lines[0].withheld = d("1.60");
+    held_back.withheld = d("1.60");
+    out.push(("withheld_return", file(world, &held_back).await?));
+
+    let note = notes::credit_note(
+        &world.ctx,
+        NewNote {
+            invoice: sale.row.id.clone(),
+            id: None,
+            lines: vec![NewNoteLine {
+                position: 1,
+                net: d("10"),
+            }],
+            note: Some("price difference".into()),
+            day: None,
+            credit_note: None,
+        },
+    )
+    .await?;
+    let identity = identity::get(&world.handle).await?;
+    out.push(("credit_note", ubl::note_document(&note, &sale, &identity)));
+
+    let exempt = company(world, "Diplomat", "3333333339").await?;
+    let free = position(world, "Diplomatic", "KDV0", "302").await?;
+    receives(world, &exempt, Some("temel"), Some(&free), None).await?;
+    let zero = draft(world, &exempt, None, &[(None, "KDV20", None)]).await?;
+    let zero = issue(world, &zero, None).await?;
+    out.push(("zero_rated", file(world, &zero).await?));
+
+    let asset = company(world, "Used Goods", "4444444444").await?;
+    let kept_rate = position(world, "Fixed assets", "KDV20", "555").await?;
+    receives(world, &asset, Some("temel"), Some(&kept_rate), None).await?;
+    let fixed = draft(world, &asset, None, &[(None, "KDV20", None)]).await?;
+    let fixed = issue(world, &fixed, None).await?;
+    out.push(("code_555", file(world, &fixed).await?));
+
+    let public = company(world, "Public Body", "5555555553").await?;
+    receives(world, &public, Some("kamu"), None, None).await?;
+    let kamu = draft(world, &public, None, &[(None, "KDV20", None)]).await?;
+    let kamu = issue(world, &kamu, None).await?;
+    out.push(("public_body", file(world, &kamu).await?));
+
+    let euros = draft(world, &buyer, Some("EUR"), &[(None, "KDV20", None)]).await?;
+    let euros = issue(world, &euros, Some("47.512345")).await?;
+    out.push(("foreign_currency", file(world, &euros).await?));
+
+    let abroad = partner(
+        world,
+        json!({ "name": "Rhein Labor GmbH", "kind": "customer", "city": "Cologne",
+                "address": "Domstrasse 1" }),
+    )
+    .await?;
+    receives(world, &abroad, None, None, Some("DE")).await?;
+    let export = draft(
+        world,
+        &abroad,
+        Some("EUR"),
+        &[(Some("BUFFER"), "KDV0", None)],
+    )
+    .await?;
+    rounding::set_incoterm(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": export.row.id, "version": export.row.version,
+            "incoterm": "CIF", "transportMode": "3",
+        }))
+        .expect("the terms"),
+    )
+    .await?;
+    let export = issue(world, &export, Some("47.5")).await?;
+    out.push(("export", file(world, &export).await?));
+
+    let delivery = shipped(world, &buyer).await?;
+    let advice = despatch::file(&world.ctx, driven(&delivery)).await?;
+    out.push(("despatch_driver", advice.xml));
+    let delivery = shipped(world, &buyer).await?;
+    let carried = despatch::file(
+        &world.ctx,
+        Ask {
+            id: delivery,
+            time: Some("9:30".into()),
+            carrier_name: Some("Hizli Kargo".into()),
+            carrier_tax_number: Some("6666666667".into()),
+            ..Ask::default()
+        },
+    )
+    .await?;
+    out.push(("despatch_carrier", carried.xml));
+    Ok(out)
+}
+
+async fn sent_back(world: &World, supplier: &str, number: &str) -> Result<Invoice> {
+    let (id, written) = published::return_to_supplier(
+        &world.ctx,
+        published::ReturnToSupplier {
+            partner: supplier.into(),
+            currency: "TRY".into(),
+            refers_to_number: number.into(),
+            refers_to_date: "2026-09-15".into(),
+            note: Some("Damaged goods".into()),
+            lines: vec![published::ReturnLine {
+                sku: "BUFFER".into(),
+                description: "Returned stock".into(),
+                qty: d("2"),
+                unit: None,
+                unit_price: d("10"),
+                vat_code: "KDV20".into(),
+                vat_rate: d("20"),
+            }],
+        },
+    )
+    .await?;
+    world
+        .handle
+        .guarded(written.statement)
+        .bind(written.bind, written.values)
+        .bind("return_code", "TIA-1".to_string())
+        .bind("xl_open", true)
+        .bind("xl_companies", Vec::<String>::new())
+        .run()
+        .await?;
+    invoices::get(&world.handle, &id).await
+}
+
+/// The two parts the integrator adds, as a placeholder: the schema asks for
+/// them, and this product neither signs nor claims to.
+fn with_placeholder(xml: &str) -> String {
+    let root_ends = xml.find("<cbc:UBLVersionID>").expect("the head");
+    let party = [
+        "<cac:AccountingSupplierParty>",
+        "<cac:DespatchSupplierParty>",
+    ]
+    .iter()
+    .find_map(|tag| xml.find(tag))
+    .expect("the seller");
+    format!(
+        r##"{}<ext:UBLExtensions xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2"><ext:UBLExtension><ext:ExtensionContent><placeholder xmlns="urn:xlarge:signature-placeholder"/></ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>{}<cac:Signature><cbc:ID schemeID="VKN_TCKN">1234567890</cbc:ID><cac:SignatoryParty><cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890</cbc:ID></cac:PartyIdentification><cac:PostalAddress><cbc:CitySubdivisionName>-</cbc:CitySubdivisionName><cbc:CityName>-</cbc:CityName><cac:Country><cbc:Name>-</cbc:Name></cac:Country></cac:PostalAddress></cac:SignatoryParty><cac:DigitalSignatureAttachment><cac:ExternalReference><cbc:URI>#placeholder</cbc:URI></cac:ExternalReference></cac:DigitalSignatureAttachment></cac:Signature>{}"##,
+        &xml[..root_ends],
+        &xml[root_ends..party],
+        &xml[party..]
+    )
+}
+
+/// Leave the files where `just gib-xsd` finds them.
+fn leave(files: &[(&'static str, String)]) {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../target/gib");
+    std::fs::create_dir_all(folder).expect("target/gib");
+    for (name, xml) in files {
+        let root = if xml.contains("<DespatchAdvice") {
+            "despatch"
+        } else {
+            "invoice"
+        };
+        std::fs::write(format!("{folder}/{root}-{name}.xml"), with_placeholder(xml))
+            .expect("the file");
+    }
+}
+
+fn find<'a>(files: &'a [(&'static str, String)], name: &str) -> &'a str {
+    files
+        .iter()
+        .find(|(found, _)| *found == name)
+        .map(|(_, xml)| xml.as_str())
+        .expect(name)
+}
+
+/// The files keep every rule, and a file changed to break one is refused under
+/// GİB's own name for that rule, with GİB's own sentence beside it.
+#[tokio::test]
+async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named() -> Result<()> {
+    let world = ready().await?;
+    let files = files(&world).await?;
+    leave(&files);
+    for (name, xml) in &files {
+        let found = broken(xml)?;
+        assert!(
+            found.is_empty(),
+            "{name} breaks {}: {found:?}\n{xml}",
+            found[0].rule.name
+        );
+        if xml.contains("<DespatchAdvice") {
+            despatch::check(xml)?;
+            despatch::check(&xml.replace(">TR1.2<", ">TR1.2.1<"))?;
+        } else {
+            check::check(xml)?;
+            check::check(&xml.replace(">TR1.2<", ">TR1.2.1<"))?;
+        }
+    }
+
+    for (name, scenario, kind) in [
+        ("sale_company", "TICARIFATURA", "SATIS"),
+        ("sale_person", "TEMELFATURA", "SATIS"),
+        ("sale_archive", "EARSIVFATURA", "SATIS"),
+        ("withheld", "TICARIFATURA", "TEVKIFAT"),
+        ("return", "TEMELFATURA", "IADE"),
+        ("withheld_return", "TEMELFATURA", "TEVKIFATIADE"),
+        ("credit_note", "TEMELFATURA", "IADE"),
+        ("zero_rated", "TEMELFATURA", "ISTISNA"),
+        ("code_555", "TEMELFATURA", "SATIS"),
+        ("public_body", "KAMU", "SATIS"),
+        ("foreign_currency", "TICARIFATURA", "SATIS"),
+        ("export", "IHRACAT", "ISTISNA"),
+    ] {
+        let read = check::check(find(&files, name))?;
+        assert_eq!(
+            (read.profile.as_str(), read.type_code.as_str()),
+            (scenario, kind),
+            "{name}"
+        );
+    }
+
+    let district = "<cbc:CitySubdivisionName>Konak</cbc:CitySubdivisionName>";
+    let cases: Vec<(&str, &str, &str, &Rule, &str)> = vec![
+        (
+            "sale_company",
+            ">2.1<",
+            ">2.0<",
+            &said::VERSION,
+            "UBLVersionIDCheck",
+        ),
+        (
+            "sale_company",
+            ">TR1.2<",
+            ">TR1.0<",
+            &said::CUSTOMIZATION,
+            "CustomizationIDCheck",
+        ),
+        (
+            "sale_company",
+            ">EFT2026",
+            ">EF2026",
+            &said::NUMBER,
+            "InvoiceIDCheck",
+        ),
+        (
+            "sale_company",
+            ">false<",
+            ">true<",
+            &said::COPY,
+            "CopyIndicatorCheck",
+        ),
+        (
+            "sale_company",
+            "<cbc:UUID>",
+            "<cbc:UUID>x",
+            &said::UUID,
+            "UUIDCheck",
+        ),
+        (
+            "return",
+            ">TEMELFATURA<",
+            ">TICARIFATURA<",
+            &said::RETURN_SCENARIO,
+            "InvoiceTypeCodeCheck",
+        ),
+        (
+            "foreign_currency",
+            "cbc:CalculationRate>",
+            "cbc:Other>",
+            &said::RATE,
+            "CurrencyCodeCheck",
+        ),
+        (
+            "foreign_currency",
+            ">47.512345<",
+            ">47.5123456<",
+            &said::RATE_PLACES,
+            "CurrencyCodeCheck",
+        ),
+        (
+            "sale_company",
+            r#"<cbc:PayableAmount currencyID="TRY">"#,
+            r#"<cbc:PayableAmount currencyID="TRY">-"#,
+            &said::AMOUNT,
+            "decimalCheck",
+        ),
+        (
+            "sale_company",
+            ">1111111114<",
+            ">111111111<",
+            &said::VKN_LENGTH,
+            "PartyIdentificationTCKNVKNCheck",
+        ),
+        (
+            "sale_person",
+            ">10000000146<",
+            ">1000000014<",
+            &said::TCKN_LENGTH,
+            "PartyIdentificationTCKNVKNCheck",
+        ),
+        (
+            "sale_company",
+            r#"schemeID="VKN""#,
+            r#"schemeID="GLN""#,
+            &said::PARTY_SCHEME,
+            "PartyIdentificationSchemeIDCheck",
+        ),
+        (
+            "sale_company",
+            r#"<cbc:ID schemeID="VKN">1111111114</cbc:ID>"#,
+            "",
+            &said::TAX_NUMBER,
+            "PartyIdentificationPartyNamePersonCheck",
+        ),
+        (
+            "sale_company",
+            "<cbc:Name>Deniz Su A.S.</cbc:Name>",
+            "<cbc:Name> </cbc:Name>",
+            &said::PARTY_NAME,
+            "PartyIdentificationPartyNamePersonCheck",
+        ),
+        (
+            "sale_person",
+            "<cbc:FamilyName>Kaya</cbc:FamilyName>",
+            "",
+            &said::PERSON,
+            "PartyIdentificationPartyNamePersonCheck",
+        ),
+        (
+            "withheld",
+            ">TEVKIFAT<",
+            ">SATIS<",
+            &said::WITHHOLDING_TYPE,
+            "GeneralWithholdingTaxTotalCheck",
+        ),
+        (
+            "withheld",
+            ">601<",
+            ">699<",
+            &said::WITHHOLDING_CODE,
+            "WithholdingTaxTotalCheck",
+        ),
+        (
+            "withheld",
+            "<cbc:Percent>40<",
+            "<cbc:Percent>50<",
+            &said::WITHHOLDING_PERCENT,
+            "WithholdingTaxTotalCheck",
+        ),
+        (
+            "zero_rated",
+            "cbc:TaxExemptionReason>",
+            "cbc:Other>",
+            &said::EXEMPTION_REASON,
+            "TaxExemptionReasonCheck",
+        ),
+        (
+            "zero_rated",
+            ">302<",
+            ">308<",
+            &said::EXEMPTION_CODE,
+            "TaxExemptionReasonCodeCheck",
+        ),
+        (
+            "zero_rated",
+            ">302<",
+            ">339<",
+            &said::EXEMPTION_CODE,
+            "TaxExemptionReasonCodeCheck",
+        ),
+        (
+            "zero_rated",
+            ">ISTISNA<",
+            ">SATIS<",
+            &said::EXEMPTION_TYPE,
+            "TaxExemptionReasonCodeCheck",
+        ),
+        (
+            "zero_rated",
+            ">302<",
+            ">801<",
+            &said::SPECIAL_BASE_TYPE,
+            "TaxExemptionReasonCodeCheck",
+        ),
+        (
+            "zero_rated",
+            ">302<",
+            ">701<",
+            &said::REGISTERED_EXPORT_TYPE,
+            "TaxExemptionReasonCodeCheck",
+        ),
+        (
+            "code_555",
+            ">SATIS<",
+            ">ISTISNA<",
+            &said::NOT_555_HERE,
+            "DemirbasKDVTaxExemptionCheck",
+        ),
+        (
+            "zero_rated",
+            ">302<",
+            ">555<",
+            &said::NO_555_AT_ZERO,
+            "DemirbasKDVTaxExemptionCheck",
+        ),
+        (
+            "return",
+            ">SUP2026000000001<",
+            ">SUP-1<",
+            &said::ORIGINAL,
+            "IADEInvioceCheck",
+        ),
+        (
+            "return",
+            "cbc:DocumentTypeCode>",
+            "cbc:Other>",
+            &said::ORIGINAL,
+            "IADEInvioceCheck",
+        ),
+        (
+            "public_body",
+            ">TR33",
+            ">DE33",
+            &said::IBAN,
+            "KamuFaturaCheck",
+        ),
+        (
+            "sale_company",
+            r#" unitCode="C62""#,
+            "",
+            &said::UNIT,
+            "InvoicedQuantityCheck",
+        ),
+        (
+            "export",
+            ">EXPORT<",
+            "><",
+            &said::EXPORT_BUYER,
+            "IhracatYolcuBeraberCheck",
+        ),
+        (
+            "export",
+            "cbc:RegistrationName>",
+            "cbc:Other>",
+            &said::EXPORT_TITLE,
+            "OfficelTitleCheck",
+        ),
+        (
+            "export",
+            ">Kozyatagi<",
+            "><",
+            &said::EXPORT_TAX_OFFICE,
+            "PartyVDCheck",
+        ),
+        (
+            "export",
+            "cac:DeliveryTerms>",
+            "cac:Other>",
+            &said::INCOTERM,
+            "LineDeliveryCheck",
+        ),
+        (
+            "export",
+            "cac:DeliveryAddress>",
+            "cac:Other>",
+            &said::EXPORT_ADDRESS,
+            "LineDeliveryCheck",
+        ),
+        (
+            "export",
+            "cac:ShipmentStage>",
+            "cac:Other>",
+            &said::TRANSPORT_MODE,
+            "LineDeliveryCheck",
+        ),
+        (
+            "export",
+            "cbc:RequiredCustomsID>",
+            "cbc:Other>",
+            &said::CUSTOMS_CODE,
+            "LineDeliveryCheck",
+        ),
+        (
+            "export",
+            ">CIF<",
+            ">ZZZ<",
+            &said::INCOTERM_CODE,
+            "DeliveryCodeCheck",
+        ),
+        (
+            "export",
+            "<cbc:TransportModeCode>3<",
+            "<cbc:TransportModeCode>12<",
+            &said::TRANSPORT_MODE_CODE,
+            "DeliveryCodeCheck",
+        ),
+        (
+            "despatch_driver",
+            ">SEVK<",
+            ">MATBUDAN<",
+            &said::PRINTED_NOTE,
+            "DespatchAdviceTypeCodeCheck",
+        ),
+        (
+            "despatch_driver",
+            "<cbc:ActualDespatchDate>2026",
+            "<cbc:ActualDespatchDate>",
+            &said::DESPATCH_DAY,
+            "DespatchDateCheck",
+        ),
+        (
+            "despatch_driver",
+            "cbc:ActualDespatchTime>",
+            "cbc:Other>",
+            &said::DESPATCH_TIME,
+            "DespatchTimeCheck",
+        ),
+        (
+            "despatch_driver",
+            district,
+            "",
+            &said::DESPATCH_DISTRICT,
+            "DespatchAddressCheck",
+        ),
+        (
+            "despatch_driver",
+            "<cbc:CityName>Izmir</cbc:CityName>",
+            "",
+            &said::DESPATCH_CITY,
+            "DespatchAddressCheck",
+        ),
+        (
+            "despatch_driver",
+            "cac:Country>",
+            "cac:Other>",
+            &said::DESPATCH_COUNTRY,
+            "DespatchAddressCheck",
+        ),
+        (
+            "despatch_driver",
+            ">35250<",
+            ">95250<",
+            &said::DESPATCH_ZIP,
+            "DespatchAddressCheck",
+        ),
+        (
+            "despatch_carrier",
+            "cac:CarrierParty>",
+            "cac:Other>",
+            &said::CARRIER_OR_DRIVER,
+            "DespatchCarrierDriverCheck",
+        ),
+        (
+            "despatch_driver",
+            "<cbc:FirstName>Mehmet</cbc:FirstName>",
+            "",
+            &said::DRIVER_FIRST_NAME,
+            "DespatchCarrierDriverCheck",
+        ),
+        (
+            "despatch_driver",
+            "<cbc:FamilyName>Demir</cbc:FamilyName>",
+            "",
+            &said::DRIVER_FAMILY_NAME,
+            "DespatchCarrierDriverCheck",
+        ),
+        (
+            "despatch_driver",
+            "cbc:NationalityID>",
+            "cbc:Other>",
+            &said::DRIVER_NUMBER,
+            "DespatchCarrierDriverCheck",
+        ),
+        (
+            "despatch_driver",
+            "cac:TransportMeans>",
+            "cac:Other>",
+            &said::PLATE,
+            "LicensePlateIDCheck",
+        ),
+        (
+            "despatch_driver",
+            r#" schemeID="PLAKA""#,
+            "",
+            &said::PLATE_SCHEME,
+            "LicensePlateIDSchemeIDCheck",
+        ),
+        (
+            "despatch_driver",
+            ">34ABC34<",
+            ">34 ABC 34<",
+            &said::PLATE_SHAPE,
+            "LicensePlateIDSchemeIDCheck",
+        ),
+        (
+            "despatch_driver",
+            r#""PLAKA">34ABC34<"#,
+            r#""YABANCIPLAKA">34 ABC<"#,
+            &said::FOREIGN_PLATE_SHAPE,
+            "LicensePlateIDSchemeIDCheck",
+        ),
+        (
+            "despatch_driver",
+            ">2</cbc:DeliveredQuantity>",
+            "></cbc:DeliveredQuantity>",
+            &said::DELIVERED_QUANTITY,
+            "DeliveredQuantityCheck",
+        ),
+        (
+            "despatch_driver",
+            r#" unitCode="KGM""#,
+            "",
+            &said::DELIVERED_UNIT,
+            "DeliveredQuantityCheck",
+        ),
+        (
+            "despatch_driver",
+            "<cac:DespatchLine><cbc:ID>1<",
+            "<cac:DespatchLine><cbc:ID>a<",
+            &said::LINE_NUMBER,
+            "DespatchLineIdCheck",
+        ),
+        (
+            "despatch_driver",
+            "<cbc:Name>BUFFER pH 7 buffer</cbc:Name>",
+            "<cbc:Name> </cbc:Name>",
+            &said::ITEM_NAME,
+            "ItemNameCheck",
+        ),
+    ];
+    for (name, from, to, rule, gib) in cases {
+        let xml = find(&files, name);
+        assert!(xml.contains(from), "{name} has no {from}: {xml}");
+        let found = broken(&xml.replace(from, to))?;
+        assert!(
+            found.iter().any(|one| one.rule == rule),
+            "{gib}: {name} with {from} as {to} is not refused by it: {found:?}"
+        );
+        assert_eq!(rule.name, gib);
+        assert!(!rule.text.is_empty());
+    }
+
+    // What a person reads names the party and what is missing.
+    let nameless = find(&files, "sale_person").replace("<cbc:FamilyName>Kaya</cbc:FamilyName>", "");
+    let err = check::check(&nameless).expect_err("a person without a family name");
+    assert_eq!(err.code, "edocument.gib.person");
+    assert_eq!(err.params["about"], "Ada Kaya");
+    assert_eq!(
+        err.params["rule"],
+        "PartyIdentificationPartyNamePersonCheck"
+    );
+    let unplaced = find(&files, "despatch_driver").replace(district, "");
+    let err = despatch::check(&unplaced).expect_err("no district");
+    assert_eq!(err.code, "edocument.gib.despatch_district");
+    assert_eq!(err.params["about"], "Deniz Su A.S.");
+    assert!(rules::broken("not a file").is_err());
+    Ok(())
+}
+
+/// What the file cannot go without is asked for before a number is taken,
+/// naming the partner and the field; an e-Archive customer is not asked.
+#[tokio::test]
+async fn a_missing_field_is_asked_for_before_the_number_is_taken() -> Result<()> {
+    let world = ready().await?;
+    let card = |partner: String, change: serde_json::Value| {
+        let handle = world.handle.clone();
+        async move {
+            let now = xlarge_module_partners::actions::get(&handle, &partner).await?;
+            let mut change = change;
+            change["version"] = json!(now.version);
+            xlarge_module_partners::actions::update(
+                &handle,
+                &partner,
+                serde_json::from_value(change).expect("a change"),
+            )
+            .await
+        }
+    };
+    let buyer = partner(&world, json!({ "name": "Ada Kaya", "kind": "both" })).await?;
+    receives(&world, &buyer, Some("temel"), None, None).await?;
+    let waiting = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+
+    let refused = |err: &AppError, code: &str, field: &str| {
+        assert_eq!(err.code, code);
+        assert_eq!(err.field.as_deref(), Some(field), "{code}");
+    };
+    for (code, field, change) in [
+        (
+            "invoice.file_needs_own_name",
+            "legalName",
+            json!({ "legalName": "Acme" }),
+        ),
+        (
+            "invoice.file_needs_own_tax_number",
+            "taxNumber",
+            json!({ "taxNumber": "10000000146" }),
+        ),
+        (
+            "invoice.file_needs_own_city",
+            "city",
+            json!({ "city": "Istanbul" }),
+        ),
+        (
+            "invoice.file_needs_own_district",
+            "district",
+            json!({ "district": "Kadikoy" }),
+        ),
+        (
+            "invoice.file_needs_own_person",
+            "firstName",
+            json!({ "firstName": "Can", "familyName": "Ak" }),
+        ),
+    ] {
+        let err = issue(&world, &waiting, None).await.expect_err(code);
+        refused(&err, code, field);
+        seller(&world, change).await?;
+    }
+    for (code, field, change) in [
+        (
+            "invoice.file_needs_tax_number",
+            "taxNumber",
+            json!({ "taxNumber": "10000000146" }),
+        ),
+        (
+            "invoice.file_needs_city",
+            "city",
+            json!({ "city": "Izmir" }),
+        ),
+        (
+            "invoice.file_needs_district",
+            "district",
+            json!({ "district": "Konak" }),
+        ),
+        (
+            "invoice.file_needs_first_name",
+            "firstName",
+            json!({ "firstName": "Ada" }),
+        ),
+        (
+            "invoice.file_needs_family_name",
+            "familyName",
+            json!({ "familyName": "Kaya" }),
+        ),
+    ] {
+        let err = issue(&world, &waiting, None).await.expect_err(code);
+        refused(&err, code, field);
+        assert_eq!(err.params["partner"], "Ada Kaya", "{code}");
+        card(buyer.clone(), change).await?;
+    }
+    let issued = issue(&world, &waiting, None).await?;
+    assert_eq!(
+        issued.row.number.as_deref(),
+        Some("EFT2026000000001"),
+        "the refusals took no number"
+    );
+    assert_eq!(issued.row.customer_district.as_deref(), Some("Konak"));
+
+    // The copy stays: a partner who moves changes no issued file.
+    let before = file(&world, &issued).await?;
+    card(
+        buyer.clone(),
+        json!({ "district": "Bornova", "firstName": "Eda" }),
+    )
+    .await?;
+    let again = invoices::get(&world.handle, &issued.row.id).await?;
+    assert_eq!(file(&world, &again).await?, before);
+
+    // No VAT needs a reason, and a return a number an e-invoice has.
+    let zero = draft(&world, &buyer, None, &[(None, "KDV0", None)]).await?;
+    let err = issue(&world, &zero, None).await.expect_err("no reason");
+    refused(&err, "invoice.file_needs_exemption", "lines");
+    let back = sent_back(&world, &buyer, "A-17").await?;
+    let err = issue(&world, &back, None)
+        .await
+        .expect_err("a paper number");
+    refused(&err, "invoice.file_needs_original", "refersToNumber");
+    assert_eq!(err.params["number"], "A-17");
+    let misplaced = position(&world, "Wrong 555", "KDV0", "555").await?;
+    receives(&world, &buyer, Some("temel"), Some(&misplaced), None).await?;
+    let wrong = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+    let err = issue(&world, &wrong, None)
+        .await
+        .expect_err("555 with no VAT");
+    refused(&err, "invoice.file_refuses_exemption", "lines");
+
+    // An export that names its terms is asked for the rest.
+    let abroad = partner(&world, json!({ "name": "Rhein Labor", "kind": "customer" })).await?;
+    receives(&world, &abroad, None, None, Some("DE")).await?;
+    let plain = draft(
+        &world,
+        &abroad,
+        Some("EUR"),
+        &[(Some("PLAIN"), "KDV0", None)],
+    )
+    .await?;
+    let terms = |incoterm: Option<&'static str>, mode: &'static str| {
+        let (ctx, handle, id) = (&world.ctx, &world.handle, plain.row.id.clone());
+        async move {
+            let now = invoices::get(handle, &id).await?;
+            rounding::set_incoterm(
+                ctx,
+                serde_json::from_value(json!({
+                    "id": id, "version": now.row.version, "incoterm": incoterm,
+                    "transportMode": mode,
+                }))
+                .expect("the terms"),
+            )
+            .await
+        }
+    };
+    let err = terms(Some("CIF"), "99").await.expect_err("no such mode");
+    refused(&err, "invoice.no_such_transport_mode", "transportMode");
+    terms(Some("CIF"), "").await?;
+    let err = issue(&world, &plain, Some("47"))
+        .await
+        .expect_err("tax office");
+    refused(&err, "invoice.file_needs_own_tax_office", "taxOffice");
+    seller(&world, json!({ "taxOffice": "Kozyatagi" })).await?;
+    let err = issue(&world, &plain, Some("47")).await.expect_err("mode");
+    refused(&err, "invoice.file_needs_transport_mode", "transportMode");
+    terms(None, "3").await?;
+    let err = issue(&world, &plain, Some("47")).await.expect_err("terms");
+    refused(&err, "invoice.file_needs_incoterm", "incoterm");
+    terms(Some("CIF"), "3").await?;
+    let err = issue(&world, &plain, Some("47")).await.expect_err("city");
+    refused(&err, "invoice.file_needs_city", "city");
+    card(abroad, json!({ "city": "Cologne" })).await?;
+    let err = issue(&world, &plain, Some("47"))
+        .await
+        .expect_err("customs code");
+    refused(&err, "invoice.file_needs_customs_code", "lines");
+    Ok(())
+}
+
+/// A despatch advice is asked for the same way: before its number is taken.
+#[tokio::test]
+async fn a_despatch_asks_for_what_the_file_needs() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let buyer = partner(
+        &world,
+        json!({ "name": "Deniz Su", "kind": "customer", "taxNumber": "1111111114",
+                "city": "Izmir", "district": "Konak" }),
+    )
+    .await?;
+    let id = shipped(&world, &buyer).await?;
+    let ask = |change: fn(&mut Ask)| {
+        let mut ask = driven(&id);
+        change(&mut ask);
+        despatch::file(&world.ctx, ask)
+    };
+    let err = ask(|_| {}).await.expect_err("no postcode");
+    assert_eq!(err.code, "edocument.despatch_needs_zip");
+    assert_eq!(err.params["partner"], "Deniz Su");
+    let now = xlarge_module_partners::actions::get(&world.handle, &buyer).await?;
+    xlarge_module_partners::actions::update(
+        &world.handle,
+        &buyer,
+        serde_json::from_value(json!({ "version": now.version, "zip": "35250" })).expect("one"),
+    )
+    .await?;
+    let nobody = despatch::file(
+        &world.ctx,
+        Ask {
+            id: id.clone(),
+            ..Ask::default()
+        },
+    )
+    .await
+    .expect_err("nobody carries it");
+    assert_eq!(nobody.code, "edocument.despatch_needs_carrier");
+    let err = ask(|ask| ask.driver_number = None)
+        .await
+        .expect_err("half a driver");
+    assert_eq!(err.code, "edocument.despatch_needs_driver");
+    let err = ask(|ask| ask.plate = None).await.expect_err("no plate");
+    assert_eq!(err.code, "edocument.despatch_needs_plate");
+    let err = ask(|ask| ask.carrier_name = Some("Kargo".into()))
+        .await
+        .expect_err("no number");
+    assert_eq!(err.code, "edocument.despatch_needs_carrier_number");
+    let err = ask(|ask| ask.time = Some("late".into()))
+        .await
+        .expect_err("no hour");
+    assert_eq!(err.code, "edocument.bad_time");
+    let written = ask(|_| {}).await?;
+    assert_eq!(written.number, "EIR2026000000001", "the refusals took none");
+    Ok(())
+}

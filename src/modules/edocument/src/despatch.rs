@@ -8,6 +8,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_module_invoice::published::{PartyOf, party_address, party_parts};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -26,17 +27,31 @@ pub struct NoteLine {
     pub unit: Option<String>,
 }
 
+/// Who carries the goods: a driver with the vehicle's plate, a carrier, or
+/// both. The file cannot go without one of the two.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Carried {
+    pub plate: Option<String>,
+    pub driver_first_name: Option<String>,
+    pub driver_family_name: Option<String>,
+    /// The driver's identity number.
+    pub driver_number: Option<String>,
+    pub carrier_name: Option<String>,
+    pub carrier_tax_number: Option<String>,
+}
+
 /// What the file is built from. The number is stored, so a second write of
 /// the same delivery is the same file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Note {
+#[derive(Debug, Clone)]
+pub struct Note<'a> {
     pub id: String,
     pub number: String,
     pub shipped_on: String,
-    pub partner_name: String,
-    pub supplier_name: String,
-    pub supplier_tax: Option<String>,
-    pub plate: Option<String>,
+    /// `09:30:00`, when the goods left.
+    pub shipped_at: String,
+    pub customer: PartyOf<'a>,
+    pub supplier: PartyOf<'a>,
+    pub carried: Carried,
     pub lines: Vec<NoteLine>,
 }
 
@@ -50,80 +65,133 @@ pub struct DespatchFile {
     pub filename: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Ask {
     pub id: String,
-    #[serde(default)]
     pub plate: Option<String>,
+    /// `09:30`. Left out, the hour the delivery note was written.
+    pub time: Option<String>,
+    pub driver_first_name: Option<String>,
+    pub driver_family_name: Option<String>,
+    pub driver_number: Option<String>,
+    pub carrier_name: Option<String>,
+    pub carrier_tax_number: Option<String>,
 }
 
-/// The UBL-TR 1.2 despatch advice. A note with no line is refused.
-pub fn document(note: &Note) -> Result<String> {
+fn tag(name: &str, text: &str) -> String {
+    format!("<cbc:{name}>{}</cbc:{name}>", esc(text))
+}
+
+/// The UBL-TR 1.2 despatch advice, in the order the package's schema gives.
+/// The signature is the integrator's to add. A note with no line is refused.
+pub fn document(note: &Note<'_>) -> Result<String> {
     if note.lines.is_empty() {
         return Err(AppError::new("edocument.despatch_needs_lines").on_field("lines"));
     }
     let day = day_of(&note.shipped_on);
     let mut x = String::from(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     x += r#"<DespatchAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:DespatchAdvice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">"#;
-    x += "<cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2</cbc:CustomizationID>";
-    x += "<cbc:ProfileID>TEMELIRSALIYE</cbc:ProfileID>";
-    x += &format!("<cbc:ID>{}</cbc:ID>", esc(&note.number));
-    x += "<cbc:CopyIndicator>false</cbc:CopyIndicator>";
-    x += &format!("<cbc:UUID>{}</cbc:UUID>", uuid_of(&note.id));
-    x += &format!("<cbc:IssueDate>{day}</cbc:IssueDate><cbc:IssueTime>00:00:00</cbc:IssueTime>");
-    x += "<cbc:DespatchAdviceTypeCode>SEVK</cbc:DespatchAdviceTypeCode>";
-    x += "<cac:DespatchSupplierParty><cac:Party>";
-    if let Some(tax) = note
-        .supplier_tax
-        .as_deref()
-        .map(str::trim)
-        .filter(|tax| !tax.is_empty())
-    {
-        let scheme = if tax.len() == 11 { "TCKN" } else { "VKN" };
-        x += &format!(
-            r#"<cac:PartyIdentification><cbc:ID schemeID="{scheme}">{}</cbc:ID></cac:PartyIdentification>"#,
-            esc(tax)
-        );
-    }
+    x += &tag("UBLVersionID", "2.1");
+    x += &tag("CustomizationID", "TR1.2");
+    x += &tag("ProfileID", "TEMELIRSALIYE");
+    x += &tag("ID", &note.number);
+    x += &tag("CopyIndicator", "false");
+    x += &tag("UUID", &uuid_of(&note.id));
+    x += &tag("IssueDate", &day);
+    x += &tag("IssueTime", &note.shipped_at);
+    x += &tag("DespatchAdviceTypeCode", "SEVK");
     x += &format!(
-        "<cac:PartyName><cbc:Name>{}</cbc:Name></cac:PartyName></cac:Party></cac:DespatchSupplierParty>",
-        esc(&note.supplier_name)
+        "<cac:DespatchSupplierParty><cac:Party>{}</cac:Party></cac:DespatchSupplierParty>",
+        party_parts(&note.supplier)
     );
     x += &format!(
-        "<cac:DeliveryCustomerParty><cac:Party><cac:PartyName><cbc:Name>{}</cbc:Name></cac:PartyName></cac:Party></cac:DeliveryCustomerParty>",
-        esc(&note.partner_name)
+        "<cac:DeliveryCustomerParty><cac:Party>{}</cac:Party></cac:DeliveryCustomerParty>",
+        party_parts(&note.customer)
     );
     x += "<cac:Shipment><cbc:ID>1</cbc:ID>";
-    if let Some(plate) = note
-        .plate
-        .as_deref()
-        .map(str::trim)
-        .filter(|plate| !plate.is_empty())
-    {
+    x += &stage(&note.carried);
+    x += "<cac:Delivery>";
+    x += &party_address("DeliveryAddress", &note.customer);
+    if let Some(carrier) = note.carried.carrier_name.as_deref() {
         x += &format!(
-            "<cac:ShipmentStage><cac:TransportMeans><cac:RoadTransport><cbc:LicensePlateID>{}</cbc:LicensePlateID></cac:RoadTransport></cac:TransportMeans></cac:ShipmentStage>",
-            esc(plate)
+            "<cac:CarrierParty>{}</cac:CarrierParty>",
+            party_parts(&PartyOf {
+                tax_number: note.carried.carrier_tax_number.as_deref(),
+                name: carrier,
+                country: "TR",
+                ..PartyOf::default()
+            })
         );
     }
     x += &format!(
-        "<cac:Delivery><cac:Despatch><cbc:ActualDespatchDate>{day}</cbc:ActualDespatchDate></cac:Despatch></cac:Delivery></cac:Shipment>"
+        "<cac:Despatch>{}{}</cac:Despatch></cac:Delivery></cac:Shipment>",
+        tag("ActualDespatchDate", &day),
+        tag("ActualDespatchTime", &note.shipped_at)
     );
     for line in &note.lines {
         x += "<cac:DespatchLine>";
-        x += &format!("<cbc:ID>{}</cbc:ID>", line.position);
+        x += &tag("ID", &line.position.to_string());
         x += &format!(
             r#"<cbc:DeliveredQuantity unitCode="{}">{}</cbc:DeliveredQuantity>"#,
             unit_code(line.unit.as_deref()),
             line.qty
         );
         x += &format!(
-            "<cac:Item><cbc:Name>{}</cbc:Name></cac:Item></cac:DespatchLine>",
-            esc(&line.description)
+            "<cac:OrderLineReference>{}</cac:OrderLineReference>",
+            tag("LineID", &line.position.to_string())
+        );
+        x += &format!(
+            "<cac:Item>{}</cac:Item></cac:DespatchLine>",
+            tag("Name", &line.description)
         );
     }
     x += "</DespatchAdvice>";
     Ok(x)
+}
+
+/// The vehicle and its driver, when either is known.
+fn stage(carried: &Carried) -> String {
+    let mut inside = String::new();
+    if let Some(plate) = carried.plate.as_deref() {
+        // Written without spaces. One that is not shaped like a Turkish plate
+        // is a foreign one.
+        let plate = plain_plate(plate);
+        let scheme = if crate::rules::plate_ok(&plate) {
+            "PLAKA"
+        } else {
+            "YABANCIPLAKA"
+        };
+        inside += &format!(
+            r#"<cac:TransportMeans><cac:RoadTransport><cbc:LicensePlateID schemeID="{scheme}">{}</cbc:LicensePlateID></cac:RoadTransport></cac:TransportMeans>"#,
+            esc(&plate)
+        );
+    }
+    if let (Some(first), Some(family), Some(number)) = (
+        carried.driver_first_name.as_deref(),
+        carried.driver_family_name.as_deref(),
+        carried.driver_number.as_deref(),
+    ) {
+        inside += &format!(
+            "<cac:DriverPerson>{}{}{}</cac:DriverPerson>",
+            tag("FirstName", first),
+            tag("FamilyName", family),
+            tag("NationalityID", number)
+        );
+    }
+    if inside.is_empty() {
+        return inside;
+    }
+    format!("<cac:ShipmentStage>{inside}</cac:ShipmentStage>")
+}
+
+/// A plate as the file writes it: capitals, no spaces.
+fn plain_plate(plate: &str) -> String {
+    plate
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_uppercase()
 }
 
 /// Profiles this file writes. `HKSIRSALIYE` is the produce-market profile the
@@ -148,14 +216,14 @@ pub struct Checked {
 
 /// The same checks the invoice file gets, for a despatch advice. A bad
 /// customization, profile, type, number, day or line is refused, and so is
-/// a file with no line. This is the structural check: the table's own
-/// asserts keep the stored number and the plate.
+/// a file with no line, and one that breaks a rule of GİB's (`rules`), with
+/// what is missing named. The table's own asserts keep the stored number.
 pub fn check(xml: &str) -> Result<Checked> {
     if !xml.contains("<DespatchAdvice") {
         return Err(AppError::new("edocument.bad_despatch"));
     }
     let customization = required(xml, "CustomizationID")?;
-    if customization != "TR1.2" {
+    if !matches!(customization.as_str(), "TR1.2" | "TR1.2.1") {
         return Err(AppError::new("edocument.bad_despatch").on_field("customization"));
     }
     if required(xml, "UBLVersionID")? != "2.1" {
@@ -202,6 +270,7 @@ pub fn check(xml: &str) -> Result<Checked> {
     for line in xml.split("<cac:DespatchLine>").skip(1) {
         line_ok(line)?;
     }
+    crate::rules::keeps(xml)?;
     Ok(Checked {
         customization,
         profile,
@@ -213,32 +282,109 @@ pub fn check(xml: &str) -> Result<Checked> {
     })
 }
 
-/// The file for one delivery. The number is taken once and kept, so a second
-/// download is the same bytes. A missing delivery is stock's own refusal.
+/// The file for one delivery. The number is taken once and kept, and so is
+/// what was typed with it, so a second download is the same bytes. What the
+/// file cannot go without is asked for before the number is taken. A missing
+/// delivery is stock's own refusal.
 pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     let handle = ctx.handle();
     let source = xlarge_module_stock::published::despatch_source(handle, ask.id.trim()).await?;
     if source.lines.is_empty() {
         return Err(AppError::new("edocument.despatch_needs_lines").on_field("lines"));
     }
-    let plate = tidy_plate(ask.plate)?;
-    let (supplier_name, supplier_tax, letters) = seller_of(ctx).await?;
-    let (number, plate) = number_for(
+    let asked = Kept {
+        number: String::new(),
+        plate: tidy_plate(ask.plate)?,
+        shipped_at: clock_of(ask.time)?,
+        driver_first_name: tidy(ask.driver_first_name),
+        driver_family_name: tidy(ask.driver_family_name),
+        driver_number: tidy(ask.driver_number),
+        carrier_name: tidy(ask.carrier_name),
+        carrier_tax_number: match tidy(ask.carrier_tax_number) {
+            None => None,
+            given => xlarge_module_partners::published::tax_number_checked(given)?,
+        },
+    };
+    let before = kept(handle, &source.id).await?;
+    let mut whole = asked.under(before.as_ref());
+    if whole.shipped_at.is_none() {
+        // `2026-10-02 12:00 Europe/Istanbul`: the hour where the workspace is.
+        whole.shipped_at = source.written_at.and_then(|at| {
+            let stamp = xlarge_platform::clock::stamp(at, ctx.timezone());
+            Some(format!("{}:00", stamp.split(' ').nth(1)?))
+        });
+    }
+    if whole.carrier_name.is_none() && whole.driver_number.is_none() {
+        whole.carrier_name = tidy(source.carrier.clone());
+    }
+    // The seller is invoice's to keep: without it there is nobody to name.
+    if !ctx.workspace_has("invoice") {
+        return Err(AppError::new("edocument.despatch_needs_seller").on_field("id"));
+    }
+    let partner = source.partner.as_deref().ok_or_else(|| {
+        AppError::new("edocument.despatch_needs_customer")
+            .with("partner", &source.partner_name)
+            .on_field("id")
+    })?;
+    let (customer, country) =
+        xlarge_module_invoice::published::file_parties(handle, partner).await?;
+    whole.asked_for(&customer)?;
+    let seller = xlarge_module_invoice::published::seller_identity(handle).await?;
+    let letters = &seller.eirsaliye_letters;
+    let letters = if letters.len() == 3 && letters.chars().all(|ch| ch.is_ascii_uppercase()) {
+        letters.as_str()
+    } else {
+        "EIR"
+    };
+    let kept = keep(
         handle,
         &source.id,
-        &letters,
+        letters,
         &year_of(&source.shipped_on, ctx),
-        plate,
+        whole,
+        before.is_some(),
     )
     .await?;
+    let number = kept.number.clone();
     let note = Note {
         id: source.id.clone(),
         number: number.clone(),
         shipped_on: source.shipped_on,
-        partner_name: source.partner_name,
-        supplier_name,
-        supplier_tax,
-        plate,
+        shipped_at: kept.shipped_at.clone().unwrap_or_else(|| "00:00:00".into()),
+        customer: PartyOf {
+            tax_number: customer.tax_number.as_deref(),
+            gln: None,
+            name: &customer.name,
+            first_name: customer.first_name.as_deref(),
+            family_name: customer.family_name.as_deref(),
+            address: customer.address.as_deref(),
+            district: customer.district.as_deref(),
+            city: customer.city.as_deref(),
+            zip: customer.zip.as_deref(),
+            country: &country,
+            tax_office: None,
+        },
+        supplier: PartyOf {
+            tax_number: seller.tax_number.as_deref(),
+            gln: None,
+            name: seller.legal_name.as_deref().unwrap_or(""),
+            first_name: seller.first_name.as_deref(),
+            family_name: seller.family_name.as_deref(),
+            address: seller.address.as_deref(),
+            district: seller.district.as_deref(),
+            city: seller.city.as_deref(),
+            zip: None,
+            country: "TR",
+            tax_office: seller.tax_office.as_deref(),
+        },
+        carried: Carried {
+            plate: kept.plate,
+            driver_first_name: kept.driver_first_name,
+            driver_family_name: kept.driver_family_name,
+            driver_number: kept.driver_number,
+            carrier_name: kept.carrier_name,
+            carrier_tax_number: kept.carrier_tax_number,
+        },
         lines: source
             .lines
             .into_iter()
@@ -260,6 +406,22 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     })
 }
 
+fn tidy(text: Option<String>) -> Option<String> {
+    text.map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// `9:30` or `09:30:00` as the file writes an hour.
+fn clock_of(time: Option<String>) -> Result<Option<String>> {
+    let Some(time) = tidy(time) else {
+        return Ok(None);
+    };
+    chrono::NaiveTime::parse_from_str(&time, "%H:%M:%S")
+        .or_else(|_| chrono::NaiveTime::parse_from_str(&time, "%H:%M"))
+        .map(|time| Some(time.format("%H:%M:%S").to_string()))
+        .map_err(|_| AppError::new("edocument.bad_time").on_field("time"))
+}
+
 fn tidy_plate(plate: Option<String>) -> Result<Option<String>> {
     let Some(plate) = plate else {
         return Ok(None);
@@ -271,92 +433,168 @@ fn tidy_plate(plate: Option<String>) -> Result<Option<String>> {
     if plate.chars().count() > 20 {
         return Err(AppError::new("edocument.bad_despatch").on_field("plate"));
     }
+    if !plain_plate(&plate)
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(AppError::new("edocument.gib.plate_shape")
+            .with("about", &plate)
+            .on_field("plate"));
+    }
     Ok(Some(plate))
 }
 
-async fn seller_of(ctx: &Ctx) -> Result<(String, Option<String>, String)> {
-    if !ctx.workspace_has("invoice") {
-        return Ok((String::new(), None, "EIR".into()));
-    }
-    let seller = xlarge_module_invoice::published::seller(ctx.handle()).await?;
-    let letters = xlarge_module_invoice::published::despatch_letters(ctx.handle()).await?;
-    let letters = if letters.len() == 3 && letters.chars().all(|ch| ch.is_ascii_uppercase()) {
-        letters
-    } else {
-        "EIR".into()
-    };
-    Ok((
-        seller.legal_name.unwrap_or_default(),
-        seller.tax_number,
-        letters,
-    ))
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
+/// What is stored with a delivery's file: its number, and what was typed.
+#[derive(Debug, Default, Deserialize, SurrealValue)]
 struct Kept {
     number: String,
     plate: Option<String>,
+    shipped_at: Option<String>,
+    driver_first_name: Option<String>,
+    driver_family_name: Option<String>,
+    driver_number: Option<String>,
+    carrier_name: Option<String>,
+    carrier_tax_number: Option<String>,
 }
 
-async fn number_for(
+impl Kept {
+    /// What was typed now, under what is already stored: a stored value stays,
+    /// and only a gap is filled.
+    fn under(self, before: Option<&Kept>) -> Kept {
+        let Some(before) = before else {
+            return self;
+        };
+        let first = |stored: &Option<String>, typed: Option<String>| stored.clone().or(typed);
+        Kept {
+            number: before.number.clone(),
+            plate: first(&before.plate, self.plate),
+            shipped_at: first(&before.shipped_at, self.shipped_at),
+            driver_first_name: first(&before.driver_first_name, self.driver_first_name),
+            driver_family_name: first(&before.driver_family_name, self.driver_family_name),
+            driver_number: first(&before.driver_number, self.driver_number),
+            carrier_name: first(&before.carrier_name, self.carrier_name),
+            carrier_tax_number: first(&before.carrier_tax_number, self.carrier_tax_number),
+        }
+    }
+
+    /// Refuse, naming what is missing, before a number is taken.
+    fn asked_for(&self, customer: &xlarge_module_partners::published::Fiscal) -> Result<()> {
+        let missing = |code: &str, field: &str| {
+            Err(AppError::new(code)
+                .with("partner", &customer.name)
+                .on_field(field))
+        };
+        if !customer.zip.as_deref().is_some_and(crate::rules::zip_ok) {
+            return missing("edocument.despatch_needs_zip", "zip");
+        }
+        let driver = [
+            &self.driver_first_name,
+            &self.driver_family_name,
+            &self.driver_number,
+        ];
+        let named = driver.iter().filter(|part| part.is_some()).count();
+        if named == 0 && self.carrier_name.is_none() {
+            return missing("edocument.despatch_needs_carrier", "driverFirstName");
+        }
+        if named > 0 && named < driver.len() {
+            return missing("edocument.despatch_needs_driver", "driverNumber");
+        }
+        if named > 0 && self.plate.is_none() {
+            return missing("edocument.despatch_needs_plate", "plate");
+        }
+        if self.carrier_name.is_some() && self.carrier_tax_number.is_none() {
+            return missing(
+                "edocument.despatch_needs_carrier_number",
+                "carrierTaxNumber",
+            );
+        }
+        Ok(())
+    }
+}
+
+async fn kept(handle: &Handle, id: &str) -> Result<Option<Kept>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT number, plate, shipped_at, driver_first_name, driver_family_name,
+                    driver_number, carrier_name, carrier_tax_number
+             FROM type::record('edocument_despatch', $id)",
+        )
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
+/// Take the number once and store what was typed with it; a row already there
+/// keeps its number and has its gaps filled.
+async fn keep(
     handle: &Handle,
     id: &str,
     letters: &str,
     year: &str,
-    plate: Option<String>,
-) -> Result<(String, Option<String>)> {
-    let mut response = handle
-        .conn()
-        .query("SELECT number, plate FROM type::record('edocument_despatch', $id)")
-        .bind(("id", id.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let kept: Option<Kept> = response.take(0).map_err(AppError::from)?;
-    if let Some(kept) = kept {
-        return Ok((kept.number, kept.plate));
+    whole: Kept,
+    there: bool,
+) -> Result<Kept> {
+    let values = serde_json::json!({
+        "plate": whole.plate,
+        "shipped_at": whole.shipped_at,
+        "driver_first_name": whole.driver_first_name,
+        "driver_family_name": whole.driver_family_name,
+        "driver_number": whole.driver_number,
+        "carrier_name": whole.carrier_name,
+        "carrier_tax_number": whole.carrier_tax_number,
+    });
+    if !there {
+        series::ensure_fixed(
+            handle,
+            series::NewSeries {
+                key: SERIES.into(),
+                prefix: String::new(),
+                padding: 9,
+                reset: series::Reset::Yearly,
+                show_period: false,
+            },
+        )
+        .await?;
+        // Held while the number is taken, the same way an invoice number is: the
+        // in-memory engine can lose an update when two writers meet on the series.
+        let _turn = series::hold(handle).await;
+        // Named in capitals so the tenant-boundary scan can see this is the SQL
+        // `series::taking` returns, not a caller's text.
+        #[allow(non_snake_case)]
+        let TAKE = series::taking(SERIES, year, "sequence")?;
+        handle
+            .guarded(format!(
+                "{TAKE}
+                 LET $number = $letters + $year + $sequence;
+                 CREATE type::record('edocument_despatch', $id) SET number = $number;"
+            ))
+            .bind("id", id.to_string())
+            .bind("letters", letters.to_string())
+            .bind("year", year.to_string())
+            .run()
+            .await?;
     }
-    series::ensure_fixed(
-        handle,
-        series::NewSeries {
-            key: SERIES.into(),
-            prefix: String::new(),
-            padding: 9,
-            reset: series::Reset::Yearly,
-            show_period: false,
-        },
-    )
-    .await?;
-    // Held while the number is taken, the same way an invoice number is: the
-    // in-memory engine can lose an update when two writers meet on the series.
-    let _turn = series::hold(handle).await;
-    // Named in capitals so the tenant-boundary scan can see this is the SQL
-    // `series::taking` returns, not a caller's text.
-    #[allow(non_snake_case)]
-    let TAKE = series::taking(SERIES, year, "sequence")?;
     handle
-        .guarded(format!(
-            "{TAKE}
-             LET $number = $letters + $year + $sequence;
-             CREATE type::record('edocument_despatch', $id) SET
-                 number = $number,
-                 plate = IF $set_plate THEN $plate ELSE NONE END;"
-        ))
+        .guarded(
+            "UPDATE type::record('edocument_despatch', $id) SET
+                 plate = plate ?? $kept.plate ?? NONE,
+                 shipped_at = shipped_at ?? $kept.shipped_at ?? NONE,
+                 driver_first_name = driver_first_name ?? $kept.driver_first_name ?? NONE,
+                 driver_family_name = driver_family_name ?? $kept.driver_family_name ?? NONE,
+                 driver_number = driver_number ?? $kept.driver_number ?? NONE,
+                 carrier_name = carrier_name ?? $kept.carrier_name ?? NONE,
+                 carrier_tax_number = carrier_tax_number ?? $kept.carrier_tax_number ?? NONE,
+                 written_at = written_at ?? time::now();",
+        )
         .bind("id", id.to_string())
-        .bind("letters", letters.to_string())
-        .bind("year", year.to_string())
-        .bind("set_plate", plate.is_some())
-        .bind("plate", plate.clone().unwrap_or_default())
+        .bind("kept", values)
         .run()
         .await?;
-    let mut response = handle
-        .conn()
-        .query("SELECT number, plate FROM type::record('edocument_despatch', $id)")
-        .bind(("id", id.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let kept: Option<Kept> = response.take(0).map_err(AppError::from)?;
-    let kept = kept.ok_or_else(|| AppError::new("edocument.bad_despatch").on_field("number"))?;
-    Ok((kept.number, kept.plate))
+    kept(handle, id)
+        .await?
+        .ok_or_else(|| AppError::new("edocument.bad_despatch").on_field("number"))
 }
 
 fn year_of(shipped_on: &str, ctx: &Ctx) -> String {
@@ -471,9 +709,17 @@ fn party_names(xml: &str, tag: &str) -> bool {
     rest[..stop].contains("<cbc:Name>")
 }
 
+/// The plate, whose element says in an attribute whether it is foreign.
+fn plate_text(xml: &str) -> Option<String> {
+    let rest = &xml[xml.find("<cbc:LicensePlateID")?..];
+    let rest = &rest[rest.find('>')? + 1..];
+    let text = unescape(rest[..rest.find('<')?].trim());
+    (!text.is_empty()).then_some(text)
+}
+
 fn plate_of(xml: &str) -> Result<Option<String>> {
     if xml.contains("<cbc:LicensePlateID>") || xml.contains("<cbc:LicensePlateID ") {
-        let plate = text_of(xml, "LicensePlateID")
+        let plate = plate_text(xml)
             .ok_or_else(|| AppError::new("edocument.bad_despatch").on_field("plate"))?;
         if plate.chars().count() > 20 {
             return Err(AppError::new("edocument.bad_despatch").on_field("plate"));
@@ -540,15 +786,36 @@ fn unescape(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn note() -> Note {
+    fn note() -> Note<'static> {
         Note {
             id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
             number: "EIR2026000000001".into(),
             shipped_on: "2026-09-30".into(),
-            partner_name: "Deniz Su".into(),
-            supplier_name: "Acme Laboratuvar".into(),
-            supplier_tax: Some("1234567890".into()),
-            plate: Some("34 ABC 34".into()),
+            shipped_at: "09:30:00".into(),
+            customer: PartyOf {
+                tax_number: Some("1111111114"),
+                name: "Deniz Su",
+                district: Some("Konak"),
+                city: Some("Izmir"),
+                zip: Some("35250"),
+                country: "TR",
+                ..PartyOf::default()
+            },
+            supplier: PartyOf {
+                tax_number: Some("1234567890"),
+                name: "Acme Laboratuvar",
+                district: Some("Kadikoy"),
+                city: Some("Istanbul"),
+                country: "TR",
+                ..PartyOf::default()
+            },
+            carried: Carried {
+                plate: Some("34 ABC 34".into()),
+                driver_first_name: Some("Mehmet".into()),
+                driver_family_name: Some("Demir".into()),
+                driver_number: Some("10000000146".into()),
+                ..Carried::default()
+            },
             lines: vec![NoteLine {
                 position: 1,
                 description: "Kit".into(),
@@ -567,9 +834,11 @@ mod tests {
         assert_eq!(checked.type_code, "SEVK");
         assert_eq!(checked.number, "EIR2026000000001");
         assert_eq!(checked.day, "2026-09-30");
-        assert_eq!(checked.plate.as_deref(), Some("34 ABC 34"));
+        assert_eq!(checked.plate.as_deref(), Some("34ABC34"));
         assert!(xml.contains(r#"schemeID="VKN""#));
-        assert!(xml.contains("<cbc:LicensePlateID>34 ABC 34</cbc:LicensePlateID>"));
+        assert!(
+            xml.contains(r#"<cbc:LicensePlateID schemeID="PLAKA">34ABC34</cbc:LicensePlateID>"#)
+        );
         assert!(xml.contains(r#"unitCode="C62""#));
         assert_eq!(document(&note()).unwrap(), xml);
 

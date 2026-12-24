@@ -1,3 +1,8 @@
+-- edocument, schema version 5: what the tax authority asks of a despatch
+-- advice beside its number and plate: the hour, the driver and the carrier.
+-- Only fields are added; a row from before keeps its number and plate.
+-- Versions 1 to 4 stay.
+--
 -- edocument, schema version 4: one sent Peppol invoice is one row. A second
 -- send of the same invoice finds that row. Versions 1 to 3 stay.
 --
@@ -60,6 +65,21 @@ DEFINE FIELD OVERWRITE number ON edocument_despatch TYPE string
 DEFINE FIELD OVERWRITE plate ON edocument_despatch TYPE option<string>
     ASSERT $value = NONE OR (
         string::len(string::trim($value)) > 0 AND string::len($value) <= 20);
+-- Schema 5. Typed when the file is first written, then kept: a second write is
+-- the same file. A driver has all three, or none.
+DEFINE FIELD OVERWRITE shipped_at ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$');
+DEFINE FIELD OVERWRITE driver_first_name ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE driver_family_name ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE driver_number ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 40);
+DEFINE FIELD OVERWRITE carrier_name ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 200);
+DEFINE FIELD OVERWRITE carrier_tax_number ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{10,11}$');
+DEFINE FIELD OVERWRITE written_at ON edocument_despatch TYPE option<datetime>;
 
 -- ─────────────────────── Peppol documents ───────────────────────
 --
