@@ -136,6 +136,7 @@ pub(super) fn apply_load(
             // It is not a workspace value, so it is not recorded.
             run.allow(&told.to_string());
             let step = Step {
+                review: None,
                 preview: Default::default(),
                 action: load::NAME.to_string(),
                 input,
@@ -151,6 +152,7 @@ pub(super) fn apply_load(
         }
         Err(err) => {
             let step = Step {
+                review: None,
                 preview: Default::default(),
                 action: load::NAME.to_string(),
                 input,

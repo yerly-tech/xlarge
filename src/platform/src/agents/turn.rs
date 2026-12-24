@@ -103,10 +103,22 @@ pub enum Outcome {
     },
 }
 
+/// Only the person sees the company and the retry key of a prepared write.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    pub company: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company_name: Option<String>,
+    pub review_key: String,
+}
+
 /// One tool the model asked for: which action, what it was given once the
 /// references were put in, and what came of it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {
+    #[serde(flatten)]
+    pub review: Option<Review>,
     pub action: String,
     pub input: serde_json::Value,
     /// Display values for the person alone. The call still uses input.

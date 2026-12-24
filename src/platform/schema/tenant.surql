@@ -397,6 +397,7 @@ DEFINE FIELD OVERWRITE speaker ON agent_turn TYPE string READONLY ASSERT $value 
 DEFINE FIELD OVERWRITE words ON agent_turn TYPE string READONLY;
 DEFINE FIELD OVERWRITE tool_steps ON agent_turn TYPE array DEFAULT [] READONLY;
 DEFINE FIELD OVERWRITE tool_steps.* ON agent_turn TYPE object;
+DEFINE FIELD OVERWRITE tool_steps.*.company ON agent_turn TYPE option<string>;
 DEFINE FIELD OVERWRITE tool_steps.*.action ON agent_turn TYPE string;
 DEFINE FIELD OVERWRITE tool_steps.*.outcome ON agent_turn TYPE string;
 DEFINE FIELD OVERWRITE tool_steps.*.code ON agent_turn TYPE option<string>;

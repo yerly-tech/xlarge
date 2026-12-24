@@ -192,6 +192,17 @@ pub async fn dispatch_from(
     let unnamed = xlarge_platform::registry::is_unnamed(&request.name);
     let ctx = context_recorded(&api, &headers, !unnamed).await?;
     count_a_guest(&ctx).await?;
+    // Legacy standalone cards sent ordinary retry keys. In a workspace
+    // with several companies there is no safe way to infer their origin.
+    if request.source_component_id.as_deref() == Some("steps")
+        && !retry_key(&headers).is_some_and(|key| key.starts_with("review."))
+        && xlarge_platform::identity::companies(ctx.handle())
+            .await?
+            .len()
+            > 1
+    {
+        return Err(ApiError(AppError::conflict("agents.review_ended")));
+    }
     // A list action writes its page into chunks instead of a value (spec 176).
     // Any other action leaves the sink unused and is answered from its value.
     let (result, chunks) = xlarge_platform::page::with_sink(async {

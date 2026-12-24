@@ -217,6 +217,7 @@ pub async fn ask_after(
         guard: Some(run.clone()),
     };
     let mut steps = Vec::new();
+    let mut review_company = None;
     // One screen.open per ask (spec 150). A second call, even on a later
     // turn of the same ask, is refused and the first result stays.
     let mut opened = before
@@ -323,7 +324,34 @@ pub async fn ask_after(
                 (step, told, false)
             };
             let refused = told.get("refused").is_some();
-            if let Some(step) = step {
+            if let Some(mut step) = step {
+                if matches!(step.outcome, Outcome::Waiting) {
+                    if review_company.is_none() {
+                        let company = ctx
+                            .current_company()
+                            .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
+                        let name = if crate::identity::companies(ctx.handle()).await?.len() > 1 {
+                            Some(
+                                crate::identity::company_of(ctx.handle(), &company)
+                                    .await?
+                                    .name,
+                            )
+                        } else {
+                            None
+                        };
+                        review_company = Some((company, name));
+                    }
+                    let (company, company_name) = review_company.clone().expect("prepared company");
+                    step.review = Some(super::Review {
+                        review_key: crate::once::review_key(
+                            ctx.now(),
+                            &company,
+                            &ulid::Ulid::new().to_string(),
+                        ),
+                        company,
+                        company_name,
+                    });
+                }
                 steps.push(step);
             }
             run.told(&told);
@@ -384,6 +412,7 @@ pub async fn ask_after(
 /// a step in the answer, as a confirm is, and no model was called.
 fn choosing(candidates: Vec<redact::Candidate>) -> Step {
     Step {
+        review: None,
         preview: Default::default(),
         action: CHOOSE.to_string(),
         input: serde_json::json!({}),
@@ -459,6 +488,7 @@ async fn one_tool(
         Ok(def) => def,
         Err(err) => {
             let step = Step {
+                review: None,
                 preview: Default::default(),
                 action: call.tool.clone(),
                 input: crate::registry::redact(call.input.clone()),
@@ -482,6 +512,7 @@ async fn one_tool(
     let shown_input = crate::registry::redact(input.clone());
     if waits(def) {
         let step = Step {
+            review: None,
             preview: references.preview(registry, def, &shown_input),
             action: def.name.to_string(),
             input: shown_input,
@@ -558,6 +589,7 @@ async fn one_tool(
                     })
             });
             let step = Step {
+                review: None,
                 preview: Default::default(),
                 action: def.name.to_string(),
                 input: shown_input,
@@ -572,6 +604,7 @@ async fn one_tool(
         Err(err) => {
             let told = refused(run, &err);
             let step = Step {
+                review: None,
                 preview: Default::default(),
                 action: def.name.to_string(),
                 input: shown_input,

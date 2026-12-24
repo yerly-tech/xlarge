@@ -88,7 +88,11 @@ so their press owns the audit entry.
 
 A batch ends at the first reply containing writes. Only independent changes
 belong in that reply. Each gets a distinct retry key derived from the
-conversation, time of the answer, lending and step position. The existing
+conversation, company, time of the answer, lending and step position.
+The waiting turn keeps the original company. The door checks it before
+claiming a key and the conversation checks it again before resuming.
+A switch leaves the card usable back in the original company. Older review
+keys without a company expire. Standalone cards receive their own key. The existing
 one-day receipt outlives the review. A repeat can report completion but
 cannot start another continuation. A dropped connection can leave a pressed
 write running (ADR 0032). The person checks the record in that case.

@@ -54,6 +54,34 @@ pub async fn drain() {
 /// The longest key taken. A UUID is 36; room for a client's own scheme.
 pub const LONGEST_KEY: usize = 200;
 
+pub(crate) fn review_key(at: chrono::DateTime<chrono::Utc>, company: &str, nonce: &str) -> String {
+    format!("review.{}.{company}.{nonce}", at.timestamp())
+}
+
+// Old cards have no company. They cannot safely be upgraded at press time.
+fn check_review(ctx: &Ctx, key: &str) -> Result<()> {
+    let ended = || AppError::conflict("agents.review_ended");
+    let mut parts = key.split('.');
+    if parts.next() != Some("review") {
+        return Err(ended());
+    }
+    let stamp = parts
+        .next()
+        .and_then(|s| s.parse::<i64>().ok())
+        .ok_or_else(ended)?;
+    let company = parts.next().ok_or_else(ended)?;
+    if parts.next().is_none_or(str::is_empty)
+        || parts.next().is_some()
+        || ctx.now().timestamp().abs_diff(stamp) >= 23 * 3600
+    {
+        return Err(ended());
+    }
+    if ctx.current_company().as_deref() != Some(company) {
+        return Err(AppError::forbidden("agents.review_company"));
+    }
+    Ok(())
+}
+
 /// `registry.call`, but a write that carries a key runs once per caller and
 /// key in a day; a repeat is answered `{ "id": <what the first wrote>,
 /// "repeated": true }`. A read, or a write with no key, is simply called.
@@ -84,14 +112,8 @@ pub async fn call(
     }
     // A stale review must never outlive its retry claim. Ordinary caller
     // keys retain the rolling one-day policy.
-    if ctx.principal().kind == "person"
-        && let Some(stamp) = key
-            .strip_prefix("review.")
-            .and_then(|tail| tail.split_once('.'))
-            .and_then(|(seconds, _)| seconds.parse::<i64>().ok())
-        && ctx.now().timestamp().abs_diff(stamp) >= 23 * 3600
-    {
-        return Err(AppError::conflict("agents.review_ended"));
+    if ctx.principal().kind == "person" && key.starts_with("review.") {
+        check_review(ctx, key)?;
     }
     // Authorised first, so a key is never taken for a call that would be
     // refused at the door.

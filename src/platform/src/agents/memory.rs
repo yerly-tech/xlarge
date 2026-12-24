@@ -68,6 +68,7 @@ pub struct Conversation {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct StepKept {
+    pub company: Option<String>,
     pub action: String,
     pub outcome: String,
     pub code: Option<String>,
@@ -503,6 +504,9 @@ fn kept(answered: &Answered) -> Vec<serde_json::Value> {
             // Nothing stays nothing: a field left out, never a null the
             // table would refuse.
             let mut kept = serde_json::json!({ "action": step.action, "outcome": outcome });
+            if let Some(review) = &step.review {
+                kept["company"] = review.company.clone().into();
+            }
             if let Some(code) = code {
                 kept["code"] = code.into();
             }
@@ -602,6 +606,7 @@ pub struct Resume {
 }
 
 fn review_keys(
+    company: &str,
     conversation: &str,
     at: DateTime<Utc>,
     lending: &str,
@@ -611,7 +616,7 @@ fn review_keys(
         .map(|index| {
             let digest =
                 crate::identity::digest_of(&format!("{conversation}\0{at}\0{lending}\0{index}"));
-            format!("review.{}.{digest}", at.timestamp())
+            crate::once::review_key(at, company, &digest)
         })
         .collect()
 }
@@ -671,6 +676,7 @@ async fn converse_part(
         .ok_or_else(|| AppError::forbidden("agent.not_lent").with("rights", rights))?;
     if let Some(review) = review {
         let stale = || AppError::conflict("agents.review_ended");
+        let company = ctx.current_company().ok_or_else(stale)?;
         let start = history
             .iter()
             .rposition(|t| t.speaker == "person")
@@ -678,9 +684,19 @@ async fn converse_part(
         words = &history[start].words;
         let parts = &history[start + 1..];
         let last = parts.last().ok_or_else(stale)?;
+        for step in parts
+            .iter()
+            .flat_map(|part| &part.steps)
+            .filter(|s| s.outcome == "waiting")
+        {
+            if step.company.as_deref().ok_or_else(stale)? != company {
+                return Err(AppError::forbidden("agents.review_company"));
+            }
+        }
         if review.keys.is_empty()
             || review.keys
                 != review_keys(
+                    &company,
                     &review.conversation,
                     last.at,
                     &lending.id,
@@ -691,6 +707,7 @@ async fn converse_part(
         }
         for part in parts {
             let keys = review_keys(
+                &company,
                 &review.conversation,
                 part.at,
                 &lending.id,
@@ -792,10 +809,22 @@ async fn converse_part(
             .enumerate()
             .filter(|(_, step)| matches!(step.outcome, Outcome::Waiting))
             .map(|(i, _)| i);
+        let company = ctx
+            .current_company()
+            .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
+        let keys = review_keys(&company, conversation, answered_at, &lending.id, steps);
+        for (card, key) in answered
+            .steps
+            .iter_mut()
+            .filter_map(|s| s.review.as_mut())
+            .zip(&keys)
+        {
+            card.review_key.clone_from(key);
+        }
         answered.resume = Some(Resume {
             conversation: conversation.clone(),
             rights: rights.into(),
-            keys: review_keys(conversation, answered_at, &lending.id, steps),
+            keys,
             language: language.map(str::to_owned),
             choices: choices.to_vec(),
         });
