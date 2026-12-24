@@ -13,7 +13,9 @@ The **Assistant** does a piece of work for you from your words, such as "draft a
 2. Open **Assistant** in the **Daily work** group, type your request in **What should it do?** and press **Ask**.
 3. Every step it took is listed; go to a record it made with **Open**.
 4. If a step waits for you, press **Do it** to review it. In the bubble the card opens directly. Check the fields and press **Yes, go ahead** to run the step in your name, or **Cancel** to send nothing.
-5. Each change waits for you. After you approve one step, the assistant uses its result to prepare the next. Each needs its own press. Closing the bubble or cancelling stops the request. Completed changes remain. If the connection drops after a press, check the record before asking again.
+5. Each change waits for you. After a step succeeds, the assistant uses its result to prepare the next. Each needs its own press. Closing the bubble or cancelling stops the request. Completed changes remain. If the connection drops after a press, check the record before asking again.
+6. In a workspace with several companies, check the company on the card. If you switch companies, the step stays open. Switch back to run it. If an older card has expired, ask again.
+7. If another person must approve the change, your press sends one request. Choose **Check approval** to see the decision. The assistant continues only when every change in this group has succeeded. A refusal stops it.
 
 ## Good to know
 - The assistant can do nothing you could not; it does only what the lent set names, and only so many calls an hour.

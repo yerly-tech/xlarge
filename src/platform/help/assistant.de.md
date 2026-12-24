@@ -13,7 +13,9 @@ Der **Assistent** erledigt eine Arbeit nach Ihren Worten, etwa "Erstelle ein Ang
 2. Öffnen Sie **Assistent** in der Gruppe **Tagesgeschäft**, schreiben Sie Ihr Anliegen in **Was soll er tun?** und drücken Sie **Fragen**.
 3. Jeder Schritt wird aufgelistet; zu einem angelegten Datensatz kommen Sie mit **Öffnen**.
 4. Wenn ein Schritt auf Sie wartet, drücken Sie **Ausführen**, um ihn zu prüfen. In der Sprechblase öffnet sich die Karte direkt. Prüfen Sie die Felder. Mit **Ja, fortfahren** führen Sie den Schritt in Ihrem Namen aus. Mit **Abbrechen** senden Sie nichts.
-5. Jede Änderung wartet auf Sie. Nach Ihrer Bestätigung bereitet der Assistent mit dem Ergebnis den nächsten Schritt vor. Bestätigen Sie jeden Schritt einzeln. Abbrechen oder Schließen der Sprechblase beendet die Anfrage. Ausgeführte Änderungen bleiben bestehen. Prüfen Sie nach einem Verbindungsabbruch den Datensatz vor einer neuen Anfrage.
+5. Jede Änderung wartet auf Sie. Nach erfolgreicher Ausführung bereitet der Assistent mit dem Ergebnis den nächsten Schritt vor. Bestätigen Sie jeden Schritt einzeln. Abbrechen oder Schließen der Sprechblase beendet die Anfrage. Ausgeführte Änderungen bleiben bestehen. Prüfen Sie nach einem Verbindungsabbruch den Datensatz vor einer neuen Anfrage.
+6. Bei mehreren Unternehmen steht das Unternehmen auf der Karte. Nach einem Wechsel bleibt der Schritt offen. Wechseln Sie zurück, um ihn auszuführen. Ist eine ältere Karte abgelaufen, fragen Sie erneut.
+7. Muss eine weitere Person zustimmen, senden Sie mit Ihrer Bestätigung eine einzige Anfrage. Mit **Genehmigung prüfen** sehen Sie die Entscheidung. Der Assistent fährt erst fort, wenn alle Änderungen dieser Gruppe erfolgreich waren. Bei einer Ablehnung hält er an.
 
 ## Gut zu wissen
 - Der Assistent kann nichts, was Sie nicht könnten; er tut nur, was der geliehene Satz nennt, und nur eine bestimmte Zahl von Aufrufen pro Stunde.
