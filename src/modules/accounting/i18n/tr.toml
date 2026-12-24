@@ -22,6 +22,8 @@
 "accounting.field.show" = "Göster"
 "accounting.field.number" = "Numara"
 "accounting.field.day" = "Tarih"
+"accounting.field.lines" = "Satırlar"
+"accounting.field.note" = "Not"
 "accounting.field.description" = "Açıklama"
 "accounting.field.source" = "Kaynak"
 "accounting.field.debit" = "Borç"

@@ -193,6 +193,15 @@ pub struct ComponentFact {
     pub dialog: bool,
 }
 
+/// A confirmation field. A lookup reads a name by the code the write accepts.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewField {
+    pub label: String,
+    pub format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lookup: Option<String>,
+}
+
 /// One screen, as `screen.open` needs it (spec 150). The permission is the
 /// query action's, when the screen reads rows. `open_fields` are the filters
 /// an open may set; the menu sets none of them. `draft_fields` are the fields
@@ -211,5 +220,8 @@ pub struct ScreenFact {
     pub needs_record: bool,
     pub open_fields: Vec<String>,
     pub draft_fields: Vec<DraftField>,
+    /// (submit action, wire field) to its label and display format. Unlike
+    /// a draft, a review can also describe a full-page form.
+    pub review_fields: std::collections::BTreeMap<(String, String), ReviewField>,
     pub components: Vec<ComponentFact>,
 }

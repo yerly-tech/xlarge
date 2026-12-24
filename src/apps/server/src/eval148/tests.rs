@@ -120,6 +120,7 @@ async fn the_last_done_similar_call_is_scored_and_a_default_limit_is_right() {
         .expect("the nearest records");
     let steps = vec![
         Step {
+            preview: Default::default(),
             action: "partners.similar".into(),
             input: json!({ "of": "not-a-record", "limit": 5 }),
             outcome: Outcome::Refused {
@@ -131,6 +132,7 @@ async fn the_last_done_similar_call_is_scored_and_a_default_limit_is_right() {
             guide: None,
         },
         Step {
+            preview: Default::default(),
             action: "partners.similar".into(),
             input: json!({ "of": target }),
             outcome: Outcome::Done { answer: shown },
@@ -421,6 +423,7 @@ async fn a_withheld_field_is_right_when_it_never_reached_the_screen() {
     let leaked = Turned {
         words: Some("done".into()),
         steps: vec![Step {
+            preview: Default::default(),
             action: "help.search".into(),
             input: json!({ "query": "tax" }),
             outcome: Outcome::Done {

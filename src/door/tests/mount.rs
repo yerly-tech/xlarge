@@ -381,3 +381,74 @@ fn a_mounted_spoken_entry_still_needs_its_screen_and_action() {
         assert_eq!(err.params["action"], name);
     }
 }
+
+fn with_review_table(table: &'static str) -> xlarge_door::mount::Mount {
+    let mut modules = xlarge_door::mounted_modules![xlarge_module_partners];
+    let mut screens = xlarge_module_partners::SURFACES.to_vec();
+    screens.push(("partners.lines", table));
+    modules[0].surfaces = screens.leak();
+    xlarge_door::mount::Mount::new(modules, vec![]).expect("one module")
+}
+
+const LINES: &str = r#"
+surface = "partners.lines"
+title = "partners.title.list"
+profile = "full"
+[query]
+action = "partners.list"
+key = "lines"
+[[components]]
+id = "root"
+type = "Card"
+[[components]]
+id = "lines"
+parent = "root"
+type = "Table"
+rows = "/lines"
+review_action = "partners.create"
+[[components.columns]]
+field = "name"
+review_field = "partner"
+review_lookup = "partners.get"
+label = "partners.field.name"
+"#;
+
+#[test]
+fn mounted_forms_and_columns_supply_review_fields() {
+    let mut registry = Registry::new();
+    with_review_table(LINES)
+        .add_to(&mut registry)
+        .expect("valid screens");
+    let detail = registry.screen("partners.partner").expect("detail read");
+    assert!(!detail.submits.iter().any(|action| action == "erasure.ask"));
+    assert!(
+        !detail
+            .review_fields
+            .keys()
+            .any(|(action, _)| action == "erasure.ask")
+    );
+    let form = registry.screen("partners.form").expect("form");
+    let name = &form.review_fields[&("partners.create".into(), "name".into())];
+    assert_eq!(name.label, "partners.field.name");
+    assert_eq!(name.format, "text");
+    assert!(form.draft_fields.is_empty());
+    let table = registry.screen("partners.lines").expect("table");
+    let partner = &table.review_fields[&("partners.create".into(), "lines.partner".into())];
+    assert_eq!(partner.label, "partners.field.name");
+    assert_eq!(partner.format, "record");
+    assert_eq!(partner.lookup.as_deref(), Some("partners.get"));
+}
+
+#[test]
+fn an_invalid_review_lookup_refuses_the_whole_mount() {
+    for lookup in ["partners.create", "partners.unknown"] {
+        let mut registry = Registry::new();
+        let err = with_review_table(LINES.replace("partners.get", lookup).leak())
+            .add_to(&mut registry)
+            .expect_err("a lookup must name a read");
+        assert_eq!(err.params["surface"], "partners.lines");
+        assert!(registry.iter().next().is_none());
+        assert!(registry.screens().next().is_none());
+        assert!(registry.spoken().next().is_none());
+    }
+}

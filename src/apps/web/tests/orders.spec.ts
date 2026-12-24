@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { labels, openEntry, signIn, unique, valueBeside } from "./session";
 
 // A sales order (spec 015): started for a customer from the list's form, a
@@ -16,6 +16,19 @@ test("a sales order is written, confirmed and then left as it was confirmed", { 
   });
   expect(made.ok(), await made.text()).toBeTruthy();
 
+  // A click starts a write and then a separate read draws the order.
+  // Check the write itself before checking the refreshed screen.
+  const submit = async (button: Locator, action: string) => {
+    const pending = page.waitForResponse((response) => {
+      const request = response.request();
+      return request.method() === "POST" && response.url().endsWith("/api/v1/action")
+        && request.postDataJSON()?.action?.name === action;
+    });
+    await button.click();
+    const answer = await pending;
+    expect(answer.ok(), await answer.text()).toBeTruthy();
+  };
+
   await openEntry(page, text("sales.nav.orders"));
   await expect(page.getByRole("heading", { name: text("sales.title.orders") })).toBeVisible();
   await page.getByRole("button", { name: text("sales.action.create_order"), exact: true }).click();
@@ -23,7 +36,7 @@ test("a sales order is written, confirmed and then left as it was confirmed", { 
   const partner = page.getByRole("combobox", { name: text("sales.field.partner") });
   await expect(partner).toBeVisible();
   await partner.selectOption({ label: customer });
-  await page.getByRole("button", { name: text("action.save"), exact: true }).click();
+  await submit(page.getByRole("button", { name: text("action.save"), exact: true }), "sales.create_order");
 
   // Its own screen, numbered and a draft.
   await expect(page.getByRole("heading", { name: /^SIP-\d{4}-\d{4}\b/ })).toBeVisible();
@@ -35,12 +48,12 @@ test("a sales order is written, confirmed and then left as it was confirmed", { 
   await dialog.getByLabel(text("sales.field.qty"), { exact: true }).fill("3");
   await dialog.getByLabel(text("sales.field.unit_price"), { exact: true }).fill("100");
   await dialog.getByRole("combobox", { name: text("sales.field.vat"), exact: true }).selectOption({ label: "KDV20" });
-  await dialog.getByRole("button", { name: text("sales.action.add_text"), exact: true }).click();
+  await submit(dialog.getByRole("button", { name: text("sales.action.add_text"), exact: true }), "sales.add_order_line");
   await expect(page.getByRole("cell", { name: "Calibration kit", exact: true })).toBeVisible();
   await expect(valueBeside(page, text("sales.field.gross"))).toHaveText(/360/);
 
   // Confirmed: no more lines go on it.
-  await page.getByRole("button", { name: text("sales.action.confirm_order"), exact: true }).click();
+  await submit(page.getByRole("button", { name: text("sales.action.confirm_order"), exact: true }), "sales.confirm_order");
   await expect(page.getByRole("heading").getByText(text("sales.order_state.confirmed"))).toBeVisible();
   await expect(page.getByRole("button", { name: text("sales.action.add_text"), exact: true })).toHaveCount(0);
 });

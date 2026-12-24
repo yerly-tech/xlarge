@@ -14,7 +14,7 @@
 // SolidJS 2.0 splits the library in two: the reactive core stays in `solid-js`,
 // and everything that touches a document, including the control-flow
 // components and the JSX types, moved to `@solidjs/web`.
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 import { For, Portal, Show, type JSX } from "@solidjs/web";
 import { atPath, MORE, type AppError, type Component } from "./protocol";
 import { count, decimal, moment, money, monthDay } from "./workspace";
@@ -23,8 +23,9 @@ import { Icon } from "./icons";
 import { ACCENT, accentOf, toneOf, type Tone } from "./look";
 import { headers } from "./session";
 import { toServer } from "./door";
-import { request } from "./request";
-import { language } from "./i18n";
+import { isRead, request } from "./request";
+import { language, loadWholeWords, t } from "./i18n";
+import { confirmation, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
 import { fromKurus } from "./figures";
@@ -65,7 +66,7 @@ export type RenderContext = {
   /** The same, answering whether it went through: a form in a dialog closes
    *  when its save did, and stays open, with the refusal on its box, when it
    *  did not. */
-  send: (action: string, context?: unknown, after?: string, from?: string) => Promise<boolean>;
+  send: SendStep;
   /** Ask for the next page of the list whose rows sit under this key. */
   more: (key: string) => void;
   /** Narrow the picker filled from this action to what was typed into it. */
@@ -423,9 +424,7 @@ function Picture(props: { id: string; alt: string }): JSX.Element {
 }
 
 /** One step of what an agent did, as the door answers it (spec 033). */
-type AgentStep = {
-  action: string;
-  input: Record<string, unknown>;
+type AgentStep = ReviewStep & {
   outcome: "done" | "refused" | "waiting";
   code?: string;
   opens?: { screen: string; about: unknown };
@@ -440,8 +439,8 @@ function Steps(props: Props): JSX.Element {
   const answered = () => props.ctx.answer();
   const steps = () =>
     (answered()?.[String(p().answer ?? "steps")] as AgentStep[] | undefined) ?? [];
-  const [asking, setAsking] = createSignal<number | null>(null);
-  const [taken, setTaken] = createSignal<Record<number, boolean>>({});
+  const [asking, setAsking] = createSignal<AgentStep | null>(null);
+  const [taken, setTaken] = createSignal<AgentStep[]>([]);
   // A write has its words in the chain's dictionary; a read is a look, into
   // the module's own list when its menu names one.
   const named = (action: string) => {
@@ -455,19 +454,15 @@ function Steps(props: Props): JSX.Element {
       ? props.ctx.t("agents.step.looked")
       : props.ctx.t("agents.step.looked_in", { place: list });
   };
-  const take = async (at: number, step: AgentStep) => {
-    setAsking(null);
-    if (await props.ctx.send(step.action, step.input)) setTaken({ ...taken(), [at]: true });
-  };
   // Where the run stands (spec 213, 2C): the first step still waiting for the
   // person, or else the last one. Marked by a shape and by aria-current, never
   // by colour alone. Each step's own outcome is the server's.
   const current = () => {
-    const waiting = steps().findIndex((step, at) => step.outcome === "waiting" && !taken()[at]);
+    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !taken().includes(step));
     return waiting >= 0 ? waiting : steps().length - 1;
   };
-  const stateOf = (step: AgentStep, at: number) =>
-    step.outcome === "waiting" && taken()[at] ? "taken" : step.outcome;
+  const stateOf = (step: AgentStep) =>
+    step.outcome === "waiting" && taken().includes(step) ? "taken" : step.outcome;
   const MARK: Record<string, string> = { done: "check", taken: "check", refused: "x", waiting: "circle" };
   return (
     <Show when={answered() && Array.isArray(answered()?.[String(p().answer ?? "steps")])}>
@@ -490,12 +485,12 @@ function Steps(props: Props): JSX.Element {
                 {(step, at) => (
                   <li
                     class="xl-step"
-                    data-state={stateOf(step, at())}
+                    data-state={stateOf(step)}
                     data-current={current() === at() ? "true" : undefined}
                     aria-current={current() === at() ? "step" : undefined}
                   >
                     <span class="xl-step-mark" aria-hidden="true">
-                      <Icon name={MARK[stateOf(step, at())] ?? "circle"} class="size-3.5" />
+                      <Icon name={MARK[stateOf(step)] ?? "circle"} class="size-3.5" />
                     </span>
                     <div class="xl-step-body">
                       <span class="xl-step-name">{named(step.action)}</span>
@@ -508,17 +503,24 @@ function Steps(props: Props): JSX.Element {
                         </Show>
                         <Show when={step.outcome === "waiting"}>
                           <Show
-                            when={taken()[at()]}
+                            when={taken().includes(step)}
                             fallback={
                               <>
                                 <Badge tone="warning">{props.ctx.t("agents.outcome.waiting")}</Badge>
-                                <button type="button" class="xl-button" onClick={() => setAsking(at())}>
+                                <button
+                                  type="button"
+                                  class="xl-button"
+                                  disabled={steps().some((candidate) => candidate === asking())}
+                                  onClick={() => setAsking(step)}
+                                >
                                   {props.ctx.t("agents.action.take")}
                                 </button>
                               </>
                             }
                           >
-                            <Badge tone="success">{props.ctx.t("agents.outcome.taken")}</Badge>
+                            <span tabindex="-1" ref={(element) => queueMicrotask(() => element.focus())}>
+                              <Badge tone="success">{props.ctx.t("agents.outcome.taken")}</Badge>
+                            </span>
                           </Show>
                         </Show>
                         <Show when={step.opens}>
@@ -533,12 +535,14 @@ function Steps(props: Props): JSX.Element {
                           )}
                         </Show>
                       </div>
-                      <Show when={asking() === at()}>
-                        <Asking
-                          ctx={props.ctx}
-                          label={named(step.action)}
-                          yes={() => void take(at(), step)}
-                          onNo={() => setAsking(null)}
+                      <Show when={asking() === step}>
+                        <StepReview
+                          step={step}
+                          card={confirmation(step, props.ctx.send)}
+                          onClose={(done) => {
+                            if (done) setTaken((previous) => [...previous, step]);
+                            setAsking((current) => current === step ? null : current);
+                          }}
                         />
                       </Show>
                     </div>
@@ -549,6 +553,164 @@ function Steps(props: Props): JSX.Element {
           </div>
         </Show>
       </section>
+    </Show>
+  );
+}
+
+/** Only read the declared name as the signed-in person. A masked value
+ *  never reaches this lookup, and an unavailable name leaves the code. */
+function ReviewName(props: { lookup: string; code: string }): JSX.Element {
+  const [name, setName] = createSignal(props.code);
+  createEffect(
+    () => ({ action: props.lookup, code: props.code }),
+    ({ action, code }) => {
+      if (!isRead(action)) return;
+      const controller = new AbortController();
+      void request(toServer("/api/v1/action"), {
+        method: "POST",
+        headers: headers(),
+        signal: controller.signal,
+        body: JSON.stringify({ surfaceId: "", action, context: { code } }),
+      }).then(async (response) => {
+        if (!response.ok) return;
+        const record = await response.json();
+        if (typeof record?.name === "string" && record.name) setName(record.name);
+      }).catch(() => {});
+      return () => controller.abort();
+    },
+  );
+  return <span>{name()}</span>;
+}
+
+/** Both places where a person takes a waiting step use the same card. */
+export function StepReview(props: {
+  step: ReviewStep;
+  focusOnMount?: boolean;
+  card: ReturnType<typeof confirmation>;
+  onClose?: (done: boolean) => void;
+}): JSX.Element {
+  const card = props.card;
+  const description = createUniqueId();
+  const previous = document.activeElement;
+  let submitted = false;
+  const focusAnswer = (answer: HTMLElement) => {
+    if (!submitted || props.onClose) return;
+    queueMicrotask(() => {
+      const next = answer.parentElement?.querySelector<HTMLElement>("[data-waiting-step]");
+      (next ?? answer).focus();
+    });
+  };
+  const restoreFocus = () => {
+    if (previous instanceof HTMLElement) queueMicrotask(() => previous.focus());
+  };
+  const busy = () => card.state() === "sending";
+  // The form can belong to a module the person has never opened.
+  createEffect(language, (lang) => {
+    void loadWholeWords(lang).catch(() => {});
+  });
+  const label = (code: string, fallback: string) => {
+    const translated = t(code);
+    return translated === code ? fallback : translated;
+  };
+  const fieldLabel = (key: string, code?: string) => {
+    const snake = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/-/g, "_").toLowerCase();
+    const words = snake.replace(/_+/g, " ");
+    const readable = words.charAt(0).toUpperCase() + words.slice(1);
+    const fallback = label(`${props.step.action.split(".")[0]}.field.${snake}`, readable);
+    return code && code !== key ? label(code, fallback) : fallback;
+  };
+  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string): JSX.Element => {
+    if (value === "[personal]" || value === "[masked]" || value === "[redacted]") return t("agents.step.hidden");
+    if (typeof value === "string" && lookup) return <ReviewName lookup={lookup} code={value} />;
+    if (typeof value === "boolean") return t(value ? "agents.step.yes" : "agents.step.no");
+    if (Array.isArray(value)) {
+      if (!value.length) return "[]";
+      return (
+        <ol class="list-decimal space-y-2 ps-5">
+          <For each={value}>{(row) => <li>{display(row, format, columns)}</li>}</For>
+        </ol>
+      );
+    }
+    if (value && typeof value === "object") {
+      const entries = presentFields(value);
+      if (!entries.length) return "{}";
+      return (
+        <dl class="grid min-w-0 gap-1">
+          <For each={entries}>
+            {([key, item]) => (
+              <div class="min-w-0">
+                <dt class="font-semibold">{fieldLabel(key, columns?.[key]?.label)}</dt>
+                <dd>{display(item, columns?.[key]?.format, undefined, columns?.[key]?.lookup)}</dd>
+              </div>
+            )}
+          </For>
+        </dl>
+      );
+    }
+    if (value == null || value === "") return "";
+    const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    return shown(value, format || (date ? "date" : ""), props.step.input.currency) || String(value);
+  };
+  return (
+    <Show when={card.state() !== "cancelled"}>
+      <Show when={card.state() !== "taken"} fallback={<p tabindex="-1" ref={focusAnswer}>{t("agents.outcome.taken")}</p>}>
+        <div
+          role="alertdialog"
+          aria-label={t("action.confirm")}
+          aria-describedby={description}
+          data-waiting-step={props.step.outcome === "waiting" ? "" : undefined}
+          tabindex="-1"
+          ref={(element) => {
+            if (props.focusOnMount !== false) queueMicrotask(() => element.focus());
+          }}
+          class="xl-confirm xl-confirm-inline min-w-0 text-sm [overflow-wrap:anywhere]"
+        >
+          <div id={description} class="w-full min-w-0">
+            <p class="xl-confirm-words">
+              {t("action.confirm")} — {label(`audit.action.${props.step.action}`, props.step.action)}
+            </p>
+            <Show when={props.step.outcome === "waiting"}>
+              <dl class="grid w-full min-w-0 gap-1">
+                <For each={fieldsOf(props.step)}>
+                  {(field) => (
+                    <div class="min-w-0">
+                      <dt class="font-semibold">{fieldLabel(field.key, field.label)}</dt>
+                      <dd class="whitespace-pre-wrap">{display(field.value, field.format, field.columns)}</dd>
+                    </div>
+                  )}
+                </For>
+              </dl>
+            </Show>
+          </div>
+          <Show when={card.error()}>
+            {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason().code, reason().params)}</p>}
+          </Show>
+          <button
+            type="button"
+            class="xl-button xl-button-danger"
+            aria-disabled={busy() ? "true" : "false"}
+            onClick={async () => {
+              submitted = true;
+              if (await card.take()) props.onClose?.(true);
+              if (props.step.outcome !== "waiting") restoreFocus();
+            }}
+          >
+            {t("action.yes_go_ahead")}
+          </button>
+          <button
+            type="button"
+            class="xl-button"
+            disabled={busy()}
+            onClick={() => {
+              if (!card.cancel()) return;
+              props.onClose?.(false);
+              restoreFocus();
+            }}
+          >
+            {t("action.cancel")}
+          </button>
+        </div>
+      </Show>
     </Show>
   );
 }

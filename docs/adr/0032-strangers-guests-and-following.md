@@ -117,10 +117,25 @@ the request is kept, not even a digest of it: a digest of a short request — a
 name and a phone number — is a guess anybody holding the table can confirm.
 The action is the line drawn instead, and the rest is the client's rule: a
 new key of at least 128 random bits for every new intent, the same key only
-for the same thing sent again (2026-10-05). The write and the key's "done" are two
-statements, not one: a process that dies between them leaves a key that
-answers `once.in_flight` until it is a day old, which is the side to be wrong
-on.
+for the same thing sent again (2026-10-05).
+
+The server runs the claim, the write and settlement in one task. The
+request waits for it. Closing the connection leaves the task running.
+Where the door limits concurrent requests per workspace, the task shares
+the request’s turn until it finishes settling the key. Graceful shutdown
+waits for these tasks within the same bound as other work (normally 20 seconds).
+
+An ordinary refusal gives the key back. A panic can happen after the record
+has been written, so the server answers 500 and keeps the key held. A retry
+then gets `once.in_flight` until the key is a day old, just as for a killed
+process.
+
+A process killed after claiming a key, including at the shutdown bound,
+can leave it running whether or not the write landed. The person sees
+“Try again in a moment” on every retry with that key until it is a day old.
+The client keeps the key on `once.in_flight`. Check the record or history
+before starting a new request or retrying after that day, since either can
+write again. There is no early takeover of a running key.
 
 **A count holds no address, for a quarter of an hour, in no backup**
 (amended 2026-10-05, Yerly's measure of 3dacef7). The digest was a plain

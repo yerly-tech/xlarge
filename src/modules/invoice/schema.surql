@@ -1,7 +1,11 @@
--- invoice, schema version 38: keep allocated net and taxes on return lines,
+-- invoice, schema version 39: keep allocated net and taxes on return lines,
 -- VAT and withholding on price note lines and base withholding on notes.
 -- The invoice version orders reversals even when a return was opened
 -- before its lines were added. Missing amounts retain the previous rules.
+--
+-- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
+-- person entered at issue. Issued invoices keep the kind they have.
+-- Versions 1 to 37 stay.
 --
 -- invoice, schema version 37: keep dated settlement differences on the
 -- invoice. A voided payment holds zero, including a legacy full refund.
@@ -503,12 +507,14 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
 };
 -- The workspace's own currency when it was written, which a rate turns into.
 DEFINE FIELD OVERWRITE base_currency ON invoice TYPE string READONLY;
--- For another currency: the Central Bank's buying rate of its issue day, at
--- six places at most (403), its kind and its day (the yerly-tech session).
+-- For another currency: the rate of its issue day, at six places at most
+-- (403), its kind and its day (the yerly-tech session). The kind says whose
+-- rate it is: the Central Bank's buying rate, or one a person typed at issue
+-- (schema version 38). An invoice an older build issued keeps the kind it has.
 DEFINE FIELD OVERWRITE rate ON invoice TYPE option<decimal>
     ASSERT $value = NONE OR $value > 0dec;
 DEFINE FIELD OVERWRITE rate_kind ON invoice TYPE option<string>
-    ASSERT $value = NONE OR $value IN ['tcmb_forex_buying'];
+    ASSERT $value = NONE OR $value IN ['tcmb_forex_buying', 'typed'];
 DEFINE FIELD OVERWRITE rate_day ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE issued_on ON invoice TYPE option<string>
@@ -1289,7 +1295,7 @@ DEFINE FIELD OVERWRITE line ON invoice_note_line TYPE record<invoice_line>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE allocation_version ON invoice_note_line TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE net ON invoice_note_line TYPE decimal ASSERT $value > 0dec;
--- NONE on notes issued before version 38. The code and fraction live on
+-- NONE on notes issued before version 39. The code and fraction live on
 -- the immutable invoice line. Only new notes carry them.
 DEFINE FIELD OVERWRITE withheld ON invoice_note_line TYPE option<decimal>
     ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec) READONLY;

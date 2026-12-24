@@ -22,7 +22,8 @@ import { REFERENCE, wordLabel, type ReferenceLabel } from "./helper_words";
 import { language, t } from "./i18n";
 import { headers } from "./session";
 import { Icon } from "./icons";
-import { TYPING_PAUSE_MS } from "./renderer";
+import { confirmation, type ReviewStep, type SendStep } from "./assistant-step";
+import { StepReview, TYPING_PAUSE_MS } from "./renderer";
 import { toServer } from "./door";
 import { request } from "./request";
 import { moment } from "./workspace";
@@ -95,8 +96,7 @@ export type WrittenGuide = {
   title: string;
   steps: GuideStep[];
 };
-type Step = {
-  action: string;
+type Step = ReviewStep & {
   outcome: "done" | "refused" | "waiting" | "choosing";
   code?: string;
   candidates?: Candidate[];
@@ -172,12 +172,6 @@ type Draft = { id: string; text: string; rights?: string };
 /** Which lending a question uses, as the server named it for this bubble. */
 type AskRoute = { reading?: string; quote?: string; words: string[] };
 
-/** Whether this answer should show the confirm card. The door marks a saved
- *  draft; a step that is actually waiting is the same card. Yes and cancel
- *  dismiss it and send nothing. */
-function confirms(said: Answer): boolean {
-  return said.steps?.some((step) => step.outcome === "waiting" || step.needsConfirm === true) ?? false;
-}
 type Thread = Conversation & { messages: Said[] };
 /** A notice somebody's act raised for this person alone (spec 075): the same
  *  row the bell shows, with who sent it. */
@@ -239,6 +233,7 @@ async function ask<T>(action: string, context: Record<string, unknown>, lang?: s
 }
 
 export function Helper(props: {
+  send: SendStep;
   /** The screen on display (`partners.list`), for the articles about it. */
   screen: () => string | null;
   /** Whether a person may write to the team on this server. */
@@ -275,8 +270,16 @@ export function Helper(props: {
   // The records this person chose on a card (spec 148, part C), sent with the
   // next ask so the model gets a reference, never a name.
   const [chosen, setChosen] = createSignal<string[]>([]);
-  // A confirm card dismisses itself. Yes does not send the draft again.
-  const [dismissed, setDismissed] = createSignal(false);
+  // Closing the bubble or changing tabs must not re-arm a write.
+  const cards = new WeakMap<Step, ReturnType<typeof confirmation>>();
+  function cardFor(step: Step) {
+    let card = cards.get(step);
+    if (!card) {
+      card = confirmation(step, props.send);
+      cards.set(step, card);
+    }
+    return card;
+  }
   const [topics, setTopics] = createSignal<Topic[]>([]);
   const [query, setQuery] = createSignal("");
   const [found, setFound] = createSignal<Summary[] | null>(null);
@@ -508,7 +511,6 @@ export function Helper(props: {
     setAnswer(null);
     setFailed(null);
     setChosen([]);
-    setDismissed(false);
     const rights = await rightsFor(words, rightsHint);
     const { ok, body } = rights
       ? await send("agents.ask", {
@@ -543,7 +545,6 @@ export function Helper(props: {
     setChosen(picked);
     setAsking(true);
     setFailed(null);
-    setDismissed(false);
     const { ok, body } = await send("agents.ask", {
       words: question().trim(),
       rights,
@@ -835,25 +836,15 @@ export function Helper(props: {
                       </For>
                     )}
                   </Show>
-                  <Show when={!dismissed() && confirms(said())}>
-                    <div
-                      role="alertdialog"
-                      aria-label={t("action.confirm")}
-                      class="flex flex-wrap items-center gap-2 rounded-lg border border-xl-warning/30 bg-xl-warning-tint px-3 py-2"
-                    >
-                      <p class="text-sm text-xl-navy">{t("action.confirm")}</p>
-                      <button
-                        type="button"
-                        class="xl-button xl-button-danger"
-                        onClick={() => setDismissed(true)}
-                      >
-                        {t("action.yes_go_ahead")}
-                      </button>
-                      <button type="button" class="xl-button" onClick={() => setDismissed(true)}>
-                        {t("action.cancel")}
-                      </button>
-                    </div>
-                  </Show>
+                  <For each={said().steps?.filter((step) => step.outcome === "waiting" || step.needsConfirm)}>
+                    {(step) => (
+                      <StepReview
+                        step={step}
+                        card={cardFor(step)}
+                        focusOnMount={step === said().steps?.find((candidate) => candidate.outcome === "waiting")}
+                      />
+                    )}
+                  </For>
                   <Show when={said().sentRecord}>
                     {(record) => (
                       <details class="rounded-xl border border-xl-stroke bg-xl-field p-2 text-xs text-xl-navy">

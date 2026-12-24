@@ -343,6 +343,7 @@ fn open_screens(
         (None, people)
     };
     let step = Step {
+        preview: Default::default(),
         action: NAME.to_string(),
         input: crate::registry::redact(call.input.clone()),
         outcome: Outcome::Done {
@@ -503,6 +504,7 @@ fn open_guide(
     };
     let told = serde_json::json!({ "guide": guide.id, "steps": shown.steps.len() });
     let step = Step {
+        preview: Default::default(),
         action: NAME.to_string(),
         input: crate::registry::redact(call.input.clone()),
         outcome: Outcome::Done {
@@ -579,6 +581,7 @@ fn refused_with(
     told: serde_json::Value,
 ) -> (Option<Step>, serde_json::Value) {
     let step = Step {
+        preview: Default::default(),
         action: NAME.to_string(),
         input: crate::registry::redact(input.clone()),
         outcome: Outcome::Refused {
@@ -949,6 +952,7 @@ fn refused_step(
         None => serde_json::json!({ "refused": "screen.refused" }),
     };
     let step = Step {
+        preview: Default::default(),
         action: NAME.to_string(),
         input: crate::registry::redact(input.clone()),
         outcome: Outcome::Refused {

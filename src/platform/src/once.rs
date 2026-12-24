@@ -13,9 +13,43 @@
 //! with the table and a guess at a phone number confirm the guess. So the line
 //! drawn is the action: the same key for another action is refused.
 
+use std::sync::{Arc, LazyLock};
+
+use futures::FutureExt;
+use tokio::sync::OwnedSemaphorePermit;
+use tracing::Instrument;
+
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::registry::{ActionKind, Registry};
+
+tokio::task_local! {
+    static TURN: Arc<OwnedSemaphorePermit>;
+}
+
+/// Share the workspace turn with any keyed write the request starts.
+/// The last of the request and the write to finish releases the turn.
+pub async fn with_turn<T>(turn: OwnedSemaphorePermit, request: impl Future<Output = T>) -> T {
+    TURN.scope(Arc::new(turn), request).await
+}
+
+// Register before spawning so shutdown also sees work whose caller went
+// away before the first poll. The server bounds the whole drain.
+static ACTIVE: LazyLock<tokio::sync::watch::Sender<usize>> =
+    LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+struct ActiveWrite;
+impl Drop for ActiveWrite {
+    fn drop(&mut self) {
+        ACTIVE.send_modify(|count| *count -= 1);
+    }
+}
+
+/// Called once the doors have stopped admitting requests.
+pub async fn drain() {
+    let mut active = ACTIVE.subscribe();
+    let _ = active.wait_for(|count| *count == 0).await;
+}
 
 /// The longest key taken. A UUID is 36; room for a client's own scheme.
 pub const LONGEST_KEY: usize = 200;
@@ -25,7 +59,7 @@ pub const LONGEST_KEY: usize = 200;
 /// "repeated": true }`. A read, or a write with no key, is simply called.
 ///
 /// A key is taken before the write and given back if the write is refused, so
-/// a write that failed may be sent again with the same key. One sent again
+/// a refused write may be sent again with the same key. One sent again
 /// while the first is still running is told so (`once.in_flight`).
 pub async fn call(
     registry: &Registry,
@@ -53,6 +87,35 @@ pub async fn call(
     registry.authorize(ctx, name)?;
     let id = crate::identity::digest_of(&format!("{}\0{key}", ctx.actor()));
 
+    // Claim inside the task too: the database can commit a claim before
+    // its future delivers the result. Dropping a JoinHandle detaches it.
+    let registry = registry.clone();
+    let ctx = ctx.clone();
+    let name = name.to_owned();
+    ACTIVE.send_modify(|count| *count += 1);
+    let active = ActiveWrite;
+    // Spawned tasks do not inherit task locals. A single-workspace server
+    // and callers outside the door have no turn to carry.
+    let turn = TURN.try_with(Arc::clone).ok();
+    tokio::spawn(
+        async move {
+            let _active = active;
+            let _turn = turn;
+            keyed(&registry, &ctx, &name, input, id).await
+        }
+        .in_current_span(),
+    )
+    .await
+    .map_err(|_| AppError::internal("shell.failed"))?
+}
+
+async fn keyed(
+    registry: &Registry,
+    ctx: &Ctx,
+    name: &str,
+    input: serde_json::Value,
+    id: String,
+) -> Result<serde_json::Value> {
     // A key older than a day is no key: it is not cleared here, where two
     // keyed writes at once would collide on the clearing (Yerly, 2026-10-06),
     // but ignored and written over; the door's sweeper clears it.
@@ -83,7 +146,16 @@ pub async fn call(
         return Ok(serde_json::json!({ "id": found["written"], "repeated": true }));
     }
 
-    match registry.call(ctx, name, input).await {
+    let result = std::panic::AssertUnwindSafe(registry.call(ctx, name, input))
+        .catch_unwind()
+        .await
+        .map_err(|_| {
+            // The action may already have committed. Leave the claim held
+            // and bypass the ordinary refusal path below.
+            tracing::error!(action = name, "keyed write panicked");
+            AppError::internal("shell.failed")
+        })?;
+    match result {
         Ok(answer) => {
             let written = answer
                 .get("id")

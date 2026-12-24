@@ -159,6 +159,14 @@ impl Mount {
     /// Add this set's actions, subjects, hooks, approvals and `events.drain`
     /// to a product's registry.
     pub fn add_to(&self, registry: &mut Registry) -> Result<()> {
+        // Publish the set only after all its screen and action checks pass.
+        let mut staged = registry.clone();
+        self.register(&mut staged)?;
+        *registry = staged;
+        Ok(())
+    }
+
+    fn register(&self, registry: &mut Registry) -> Result<()> {
         for module in &self.modules {
             registry.add((module.actions)())?;
         }
@@ -186,21 +194,26 @@ impl Mount {
         }
         // Some queries are supplied by the host. Omit their screens when
         // absent, before checking the promises made by spoken declarations.
-        crate::screens::declare(registry, self.surfaces(), |screen| {
-            let first = self
-                .unavailable
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(screen.to_owned());
-            if first {
-                tracing::warn!(
-                    module = %xlarge_platform::entitlement::module_of(screen),
-                    %screen,
-                    "omitting mounted screen because its query action is unavailable"
-                );
-            }
-            true
-        })?;
+        crate::screens::declare_with(
+            registry,
+            self.surfaces(),
+            |screen| {
+                let first = self
+                    .unavailable
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(screen.to_owned());
+                if first {
+                    tracing::warn!(
+                        module = %xlarge_platform::entitlement::module_of(screen),
+                        %screen,
+                        "omitting mounted screen because its query action is unavailable"
+                    );
+                }
+                true
+            },
+            Some(self),
+        )?;
         for manifest in &manifests {
             registry.declare_spoken(manifest)?;
         }

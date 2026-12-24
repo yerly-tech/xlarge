@@ -41,7 +41,8 @@ name it (spec 020).
   UBL file. A payment recorded for what was already paid is not posted. An
   invoice in another currency is issued only with the Central Bank's buying
   rate of the day typed in (spec 023 fetches it), kept at six places with its
-  kind and its day. An export invoice carries no VAT. The export fiscal
+  day and its kind: `tcmb_forex_buying` for the rate the bank published,
+  `typed` for one a person entered at issue. An export invoice carries no VAT. The export fiscal
   position (spec 178) writes the zero rate and exemption 301 onto the lines
   as they are added. A position the partner names wins; otherwise one for
   the partner's country; otherwise the export position when the country is
@@ -185,8 +186,8 @@ name it (spec 020).
   takes the original withholding code and fraction. The balance falls by
   net plus VAT less withholding. The UBL file shows the withholding on
   each affected line and in the totals, and deducts it from the payable
-  amount. Notes issued before schema 38 keep their original amounts.
-  From schema 38 each credit takes the tax on the cumulative net of
+  amount. Notes issued before schema 39 keep their original amounts.
+  From schema 39 each credit takes the tax on the cumulative net of
   its line less the tax already reversed by credits and live returns.
   It never takes more than the line and the invoice have left: taxes
   rounded on the total can leave a last line less VAT than its rate gives.
@@ -238,7 +239,7 @@ name it (spec 020).
   the invoice, never more than was invoiced less what came back; a mistake is
   voided with a reason. The seller never takes back its own sale with a return
   invoice of its own (2026-10-02).
-  From schema 38 a return line stores net, VAT and withholding. Older
+  From schema 39 a return line stores net, VAT and withholding. Older
   rows keep their quantity-based amounts where a field is absent.
   The last live quantity or the return that exhausts the line alongside
   price credits takes the remainder. Each amount is limited to what is

@@ -780,3 +780,48 @@ fn a_server_screen_without_its_query_stops_startup() {
     assert_eq!(err.params["action"], id);
     assert!(registry().expect("the complete build").screen(id).is_some());
 }
+
+#[test]
+fn disabled_scripts_omit_screens_missing_a_submit_or_review_lookup() {
+    for (action, component) in [
+        (
+            "scripts.run",
+            r#"
+type = "Form"
+submit = "scripts.run"
+"#,
+        ),
+        (
+            "scripts.script",
+            r#"
+type = "Table"
+rows = "/lines"
+review_action = "scripts.run"
+[[components.columns]]
+field = "name"
+review_field = "id"
+review_lookup = "scripts.script"
+label = "scripts.title.list"
+"#,
+        ),
+    ] {
+        let id = "scripts.example";
+        let text = format!(
+            r#"
+surface = "{id}"
+title = "scripts.title.list"
+profile = "full"
+[[components]]
+id = "root"
+{component}"#
+        );
+        let mut empty = xlarge_platform::registry::Registry::new();
+        super::screens::declare(&mut empty, vec![(id, &text)], false).expect("scripts are off");
+        assert!(empty.screen(id).is_none());
+        let err = super::screens::declare(&mut empty, vec![(id, &text)], true)
+            .expect_err("a required action is missing");
+        assert_eq!(err.code, "action.unknown");
+        assert_eq!(err.params["action"], action);
+        assert_eq!(err.params["surface"], id);
+    }
+}

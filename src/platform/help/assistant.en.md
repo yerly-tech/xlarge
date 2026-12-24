@@ -12,7 +12,7 @@ The **Assistant** does a piece of work for you from your words, such as "draft a
 1. First open **What I lent the assistant** in the **Account** group, pick a set under **What the assistant may do** and press **Lend**.
 2. Open **Assistant** in the **Daily work** group, type your request in **What should it do?** and press **Ask**.
 3. Every step it took is listed; go to a record it made with **Open**.
-4. A step that asks to be confirmed is never taken by the assistant; it is left for you: check it and press **Do it**.
+4. If a step waits for you, press **Do it** to review it. In the bubble the card opens directly. Check the fields and press **Yes, go ahead** to run the step in your name, or **Cancel** to send nothing. If the step is refused, the card stays open and shows why.
 
 ## Good to know
 - The assistant can do nothing you could not; it does only what the lent set names, and only so many calls an hour.

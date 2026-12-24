@@ -22,6 +22,8 @@
 "accounting.field.show" = "Anzeigen"
 "accounting.field.number" = "Nummer"
 "accounting.field.day" = "Datum"
+"accounting.field.lines" = "Buchungszeilen"
+"accounting.field.note" = "Notiz"
 "accounting.field.description" = "Beschreibung"
 "accounting.field.source" = "Herkunft"
 "accounting.field.debit" = "Soll"

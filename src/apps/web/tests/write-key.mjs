@@ -20,6 +20,11 @@ if (!/^[0-9a-f]{32}$/.test(first)) throw new Error(`a key is not 128 bits of hex
 intents.settle(slot, same, "uncertain");
 if (intents.key(slot, same) !== first) throw new Error("an uncertain attempt forgot its key");
 
+intents.settle(slot, same, attemptOf(409, "once.in_flight"));
+if (intents.key(slot, same) !== first) throw new Error("an in-flight retry forgot the first write's key");
+intents.settle(slot, same, attemptOf(409, "once.other_action"));
+if (intents.key(slot, same) === first) throw new Error("an ordinary conflict kept the key");
+
 const other = payloadOf({ code: "B", name: "Beta" });
 const second = intents.key(slot, other);
 if (second === first) throw new Error("a different payload reused the key");

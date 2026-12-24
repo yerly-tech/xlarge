@@ -172,7 +172,7 @@ async fn return_stored(
 }
 
 /// A credit stores its share of 120, a debit its gross. Notes before
-/// schema 38 withheld nothing, even when their sale did.
+/// schema 39 withheld nothing, even when their sale did.
 async fn note_stored(
     handle: &Handle,
     id: &str,

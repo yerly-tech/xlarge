@@ -147,6 +147,10 @@
         "pageTitle": {
           "type": "string"
         },
+        "reviewAction": {
+          "type": "string",
+          "description": "Action whose input rows this table describes. The table id names the array. A column's reviewField names the input key and reviewLookup optionally names a read by code."
+        },
         "rowAction": {
           "type": "string"
         },

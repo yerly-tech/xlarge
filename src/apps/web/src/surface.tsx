@@ -458,6 +458,7 @@ export function createSurface(
     after?: string,
     from?: string,
     fromPalette = false,
+    refused?: (error: AppError) => void,
   ): Promise<boolean> {
     // Every screen asked for is numbered, and a refresh is known by its own
     // number rather than by a flag: a person who pressed back while their
@@ -505,7 +506,7 @@ export function createSurface(
     // A form marked `once` is one write. The same key goes with every click
     // until the server accepts it. The action's name stays on the server;
     // this only reads the flag the surface drew.
-    const once = drawn.some((component) => {
+    const once = !refused && drawn.some((component) => {
       const props = component.properties;
       return (
         component.componentType === "Form" &&
@@ -542,11 +543,11 @@ export function createSurface(
     if ("failed" in read) {
       // The answer never arrived. The same press sends the same key.
       retry.finish("uncertain");
-      setNotice({ code: read.failed });
+      (refused ?? setNotice)({ code: read.failed });
       return false;
     }
     const { response, body } = read;
-    retry.finish(response.ok ? "landed" : attemptOf(response.status));
+    retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
 
     // No session, or one the server no longer honours. Whatever was being
     // asked for is remembered, so that signing in lands where the person was
@@ -576,6 +577,17 @@ export function createSurface(
       }
       await dispatch(wayIn(body, action));
       return false;
+    }
+
+    // A confirmation owns its result. Keep the assistant's answer on
+    // screen and put a refusal beside the fields the person reviewed.
+    if (refused) {
+      if (!response.ok) {
+        refused(errorOf(body));
+        return false;
+      }
+      events.acted?.(action);
+      return true;
     }
 
     if (!response.ok) {
@@ -1017,7 +1029,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = await response.json();
-      retry.finish(response.ok ? "landed" : attemptOf(response.status));
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
       settled = true;
       if (response.status === 401) {
         setToken(null);
@@ -1060,7 +1072,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = (await response.json()) as Record<string, unknown>;
-      retry.finish(response.ok ? "landed" : attemptOf(response.status));
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();
@@ -1209,7 +1221,7 @@ export function createSurface(
   const ctx: RenderContext = {
     model,
     dispatch: (action, context, after) => void dispatch(action, context, after),
-    send: (action, context, after, from) => dispatch(action, context, after, from),
+    send: (action, context, after, from, refused) => dispatch(action, context, after, from, false, refused),
     section,
     about: () => about,
     upload,
@@ -1293,6 +1305,7 @@ export function createSurface(
   return {
     apply,
     dispatch,
+    send: ctx.send,
     start,
     view,
     notice,

@@ -53,7 +53,7 @@
     {
       "name": "accounting.account",
       "module": "accounting",
-      "summary": "One account of the chart",
+      "summary": "One account of the chart by id or code",
       "permission": "accounting.read",
       "kind": "read",
       "confirm": false

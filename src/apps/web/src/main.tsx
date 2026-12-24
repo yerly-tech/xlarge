@@ -883,6 +883,7 @@ function App() {
               <Show when={here().helper}>
                 {(helper) => (
                   <Helper
+                    send={surface.send}
                     screen={() => surface.surfaceId()}
                     team={helper().team}
                     openNotice={(id) => void surface.dispatch("notify.open", { id })}
