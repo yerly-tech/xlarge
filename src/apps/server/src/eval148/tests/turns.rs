@@ -606,6 +606,61 @@ async fn a_forged_module_is_refused_and_loading_is_per_turn() {
     .expect("a fresh ask");
 }
 
+/// A real run's loop, reproduced: a model repeats a call that cannot succeed.
+/// It is told the valid choices with the first refusal, the second ends the
+/// ask, and the harness keeps the code of every call (spec 148, test 3).
+#[tokio::test]
+async fn a_call_that_cannot_succeed_is_told_what_is_valid_and_stopped_after_two_tries() {
+    use xlarge_platform::agents::provider::{Reply, Scripted};
+
+    let db = Db::in_memory().await.expect("a database");
+    let store = xlarge_platform::files::Store::in_memory();
+    let mut registry = modules::registry().expect("a registry");
+    eval_rights(&mut registry).expect("the evaluation's rights");
+    similar::understand(Arc::new(StandIn));
+    let workspace = seed(&db, &store, &registry, "cafe", "en")
+        .await
+        .expect("a seeded workspace");
+    let provider = Scripted::new(
+        (0..10)
+            .map(|_| Reply::calling("report.run", json!({ "source": "quotes" })))
+            .collect(),
+    );
+    let answered = turn::ask_after(
+        &registry,
+        &workspace.ctx,
+        &provider,
+        "how many quotes",
+        RIGHTS,
+        turn::Before::default(),
+    )
+    .await
+    .expect("an answer");
+    assert_eq!(answered.stopped.as_deref(), Some("agent.repeated_failure"));
+    assert_eq!(provider.sent().len(), 2, "no third request");
+    let traces = step_traces(&answered);
+    assert_eq!(traces.len(), 2, "the same refusal ended the ask");
+    let refused = &traces[0].outcome;
+    assert!(
+        traces
+            .iter()
+            .all(|step| step.tool == "report.run" && &step.outcome == refused),
+        "{traces:?}"
+    );
+    // The second request carried the hint with the refusal.
+    let told = answered
+        .sent_record
+        .as_ref()
+        .and_then(|sent| sent.calls.first())
+        .map(|call| call.told.clone())
+        .expect("the first refusal");
+    assert_eq!(told["refused"], refused.as_str());
+    assert_eq!(told["field"], "source");
+    let valid = told["valid"].as_str().unwrap_or_default();
+    assert!(valid.contains("sales"), "{told}");
+    assert!(valid.contains("partners"), "{told}");
+}
+
 /// A malformed draft fails on the person's press and ends the request.
 #[tokio::test]
 async fn a_failed_quote_press_stops_before_another_call() {
