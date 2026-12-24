@@ -68,6 +68,7 @@ pub struct Conversation {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct StepKept {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub company: Option<String>,
     pub action: String,
     pub outcome: String,
