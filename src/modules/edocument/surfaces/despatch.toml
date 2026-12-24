@@ -1,4 +1,4 @@
-# Write an e-İrsaliye from a delivery (spec 178). The stock note keeps its own
+# Write an e-despatch file from a delivery (spec 178). The stock note keeps its own
 # file. This screen writes the UBL-TR 1.2 advice, plate included.
 
 surface = "edocument.despatch"

@@ -1,20 +1,20 @@
-//! What GİB's business rules ask of the files this product writes.
+//! What GIB's business rules ask of the files this product writes.
 //!
 //! The package's schema (XSD) says which elements stand where, and any XML
 //! tool checks it (`just gib-xsd`). Its schematron says the rest, and no tool
 //! this product carries runs that. So each rule about a file the product
-//! writes is here, under GİB's own rule name and with GİB's own sentence, and
+//! writes is here, under GIB's own rule name and with GIB's own sentence, and
 //! both checks (`check::check`, `despatch::check`) and the tests read it.
 //!
 //! Rules about files the product does not write (passenger sales, investment
 //! incentive, energy, medicines) are left out. So are the rules about the
-//! signature: the integrator adds it. Measured on GİB's packages of
+//! signature: the integrator adds it. Measured on GIB's packages of
 //! 2026-12-23, UBL-TR 1.2.1.
 
 use roxmltree::{Document, Node};
 use xlarge_platform::error::{AppError, Result};
 
-/// One rule: the name GİB gives it, GİB's sentence, and the code this product
+/// One rule: the name GIB gives it, GIB's sentence, and the code this product
 /// says it with in the reader's language.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Rule {

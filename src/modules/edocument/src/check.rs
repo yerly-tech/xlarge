@@ -3,7 +3,7 @@
 //! This module does not number an invoice again and it does not write
 //! `invoice`'s tables. It reads the file: the profile, the type, the parties'
 //! amounts, and the lines of an incoming one. A file this product writes is
-//! also held to GİB's own rules (`rules`); an incoming one is somebody
+//! also held to GIB's own rules (`rules`); an incoming one is somebody
 //! else's, already passed by the integrator, and is only read.
 
 use chrono::NaiveDate;
@@ -69,7 +69,7 @@ pub struct Incoming {
 }
 
 /// Check the file. A profile or a type the invoice file does not write is
-/// refused, and so is a file that breaks one of GİB's rules, with what is
+/// refused, and so is a file that breaks one of GIB's rules, with what is
 /// missing named. The day is not compared with today: a check is of the file.
 pub fn check(xml: &str) -> Result<Checked> {
     let checked = header(xml)?;
@@ -217,7 +217,7 @@ fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
     Ok(lines)
 }
 
-/// Whole kuruş, half up at two places. A negative amount is refused.
+/// Whole hundredths of a lira, half up at two places. A negative amount is refused.
 fn kurus(text: &str) -> std::result::Result<i64, ()> {
     let amount = Decimal::from_str(text.trim()).map_err(|_| ())?;
     if amount.is_sign_negative() {

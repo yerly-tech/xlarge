@@ -4,7 +4,7 @@
 -- identity schema (`workspace_country`), so the chart and tax seeds can see
 -- it before this module is migrated.
 --
--- İstisna codes of the Türkiye package, copied from a dated GİB list. The
+-- The exemption codes of the Turkish package, copied from a dated GIB list. The
 -- version and the two dates sit on every row. A code already stored is left
 -- as it is. Tevkifat is not a second table: the package fills the one
 -- invoice already has. Version 4 adds the list `diger`: 555, a code for a line

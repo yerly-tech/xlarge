@@ -181,7 +181,7 @@ async fn tr_loads_the_package_and_a_second_load_adds_nothing() -> Result<()> {
 
 // turkish-on-purpose: The official source's own name is measured here.
 /// The screen's choose stores `tr` and loads the package in that same call.
-/// The chart, the rates, the export position and the GİB rows are asserted
+/// The chart, the rates, the export position and the GIB rows are asserted
 /// through `country.choose`. Choosing `tr` again adds nothing already stored.
 #[tokio::test]
 async fn choosing_tr_on_the_screen_loads_the_package() -> Result<()> {
@@ -323,7 +323,7 @@ async fn an_existing_book_is_marked_tr_and_keeps_its_chart() -> Result<()> {
 }
 
 // turkish-on-purpose: The list's official title is checked verbatim.
-/// GİB UBL-TR Kod Listeleri V1.43 (file date 2026-07-27, in force 2026-09-14).
+/// GIB UBL-TR Kod Listeleri V1.43 (file date 2026-07-27, in force 2026-09-14).
 /// 301 and 233 are the list's own rows. 601 withholds 4/10. 339 is on page
 /// 11/22 of this version, so the package keeps it. A second load adds nothing.
 #[tokio::test]

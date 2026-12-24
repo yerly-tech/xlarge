@@ -1,4 +1,4 @@
-//! The e-İrsaliye file (spec 178): a UBL-TR 1.2 despatch advice written from a
+//! The e-despatch file (spec 178): a UBL-TR 1.2 despatch advice written from a
 //! delivery, checked the way the invoice file is. Sending it stays with the
 //! enterprise module. This build wires no provider.
 
@@ -216,7 +216,7 @@ pub struct Checked {
 
 /// The same checks the invoice file gets, for a despatch advice. A bad
 /// customization, profile, type, number, day or line is refused, and so is
-/// a file with no line, and one that breaks a rule of GİB's (`rules`), with
+/// a file with no line, and one that breaks a rule of GIB's (`rules`), with
 /// what is missing named. The table's own asserts keep the stored number.
 pub fn check(xml: &str) -> Result<Checked> {
     if !xml.contains("<DespatchAdvice") {

@@ -56,7 +56,7 @@ DEFINE FIELD OVERWRITE vat_kurus ON edocument_draft_line TYPE int ASSERT $value 
 
 DEFINE INDEX OVERWRITE edocument_draft_line_of ON edocument_draft_line FIELDS draft, position UNIQUE;
 
--- The number of one delivery's e-İrsaliye file (spec 178). The delivery's id
+-- The number of one delivery's e-despatch file (spec 178). The delivery's id
 -- is the record id, so a second download keeps the number and the plate.
 -- No amounts are stored. Sending the file stays enterprise.
 DEFINE TABLE OVERWRITE edocument_despatch SCHEMAFULL PERMISSIONS FOR select FULL;

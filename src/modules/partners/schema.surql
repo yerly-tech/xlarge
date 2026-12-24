@@ -260,7 +260,7 @@ DEFINE FIELD OVERWRITE bic ON partner_bank TYPE option<string>
 -- ─────────────────────────── credits (spec 192) ───────────────────────────
 --
 -- turkish-on-purpose: the lira's minor unit is named by its own name.
--- One wallet a workspace, in credits. A purchase is paid in whole kuruş
+-- One wallet a workspace, in credits. A purchase is paid in whole kurus
 -- through the payment engine; a call to an outside service spends credits.
 -- Nothing here holds a key or a person's data. The wallet may not go below
 -- nought, and the ledger keeps every move after it.

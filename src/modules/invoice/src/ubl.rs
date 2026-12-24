@@ -736,7 +736,7 @@ pub fn document_with_gln(
 /// Turkey's invoice types have no separate price-credit code; IADE is the
 /// one that points back.
 ///
-/// A debit is a sale. GİB's InvoiceTypeCode list has no debit-note type: the
+/// A debit is a sale. GIB's InvoiceTypeCode list has no debit-note type: the
 /// codes are SATIS, IADE, TEVKIFAT, TEVKIFATIADE, ISTISNA, OZELMATRAH and
 /// IHRACKAYITLI. A price difference or late interest that raises the original
 /// is therefore an ordinary sale invoice (ISTISNA when its line is exempt),

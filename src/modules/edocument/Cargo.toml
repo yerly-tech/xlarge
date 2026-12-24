@@ -22,7 +22,7 @@ chrono = { workspace = true }
 # The Peppol payload crosses the access point's REST API as base64 (spec 192,
 # group G). Already in the workspace, through the platform.
 base64 = { workspace = true }
-# GİB's rules are asked of the file as XML, not of its text. Already in the
+# GIB's rules are asked of the file as XML, not of its text. Already in the
 # lock file, through typst.
 roxmltree = "0.21.2"
 # The despatch file's UUID is the delivery's id read as the 128 bits it is.

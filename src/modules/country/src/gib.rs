@@ -1,4 +1,4 @@
-//! GİB's UBL-TR code list V1.43, as the Türkiye package carries it (spec 186).
+//! GIB's UBL-TR code list V1.43, as the Turkish package carries it (spec 186).
 //!
 //! The file is the list: codes, names and tevkifat fractions, with the
 //! version and the two dates. Nothing here is typed from memory. A later
@@ -56,7 +56,7 @@ pub fn list() -> &'static GibList {
     static PARSED: OnceLock<GibList> = OnceLock::new();
     PARSED.get_or_init(|| {
         parse(DATA)
-            .unwrap_or_else(|error| panic!("the GİB list compiled into the package: {error}"))
+            .unwrap_or_else(|error| panic!("the GIB list compiled into the package: {error}"))
     })
 }
 
@@ -296,6 +296,7 @@ mod tests {
                 .find(|row| row.list == which && row.code == code)
                 .map(|row| row.name.as_str())
         };
+        // turkish-on-purpose: the rows are compared with the list's own words.
         assert_eq!(exemption("tam", "301"), Some("11/1-a Mal İhracatı"));
         assert_eq!(
             exemption("kismi", "233"),
@@ -320,6 +321,7 @@ mod tests {
         assert_eq!(NAMES.name_of("301").as_deref(), Some("11/1-a Mal İhracatı"));
         assert_eq!(NAMES.name_of("999"), None);
 
+        // turkish-on-purpose: the row is compared with the list's own words.
         let held = list
             .withholdings
             .iter()
@@ -377,6 +379,7 @@ mod tests {
         let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
         let name: Option<String> = response.take(1).map_err(AppError::from)?;
         assert_eq!(rows.len(), list.exemptions.len());
+        // turkish-on-purpose: the row is compared with the list's own words.
         assert_eq!(name.as_deref(), Some("11/1-a Mal İhracatı"));
         Ok(())
     }

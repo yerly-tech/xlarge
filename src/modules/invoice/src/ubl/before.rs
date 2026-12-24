@@ -136,7 +136,7 @@ fn withholding_percent(fraction: Decimal) -> Decimal {
 }
 
 /// The tax category of one withholding code: the code copied from the table
-/// is the TaxTypeCode GİB names.
+/// is the TaxTypeCode GIB names.
 fn withholding_category(code: &str) -> String {
     format!(
         "<cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV Tevkifat</cbc:Name><cbc:TaxTypeCode>{}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>",

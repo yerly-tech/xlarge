@@ -1,4 +1,4 @@
-//! The files this product writes, held to what GİB accepts.
+//! The files this product writes, held to what GIB accepts.
 //!
 //! Every file here is issued by the product: a sale to a company and to a
 //! person, a withheld sale, a return to a supplier, a credit note, a sale
@@ -565,7 +565,7 @@ fn find<'a>(files: &'a [(&'static str, String)], name: &str) -> &'a str {
 }
 
 /// The files keep every rule, and a file changed to break one is refused under
-/// GİB's own name for that rule, with GİB's own sentence beside it.
+/// GIB's own name for that rule, with GIB's own sentence beside it.
 #[tokio::test]
 async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named() -> Result<()> {
     let world = ready().await?;
