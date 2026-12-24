@@ -188,6 +188,8 @@ name it (spec 020).
   amount. Notes issued before schema 38 keep their original amounts.
   From schema 38 each credit takes the tax on the cumulative net of
   its line less the tax already reversed by credits and live returns.
+  It never takes more than the line and the invoice have left: taxes
+  rounded on the total can leave a last line less VAT than its rate gives.
   At the exact line net, the credit takes the remaining VAT and
   withholding. Base amounts use the same difference
   on converted totals, as the invoice converts each tax once.
@@ -240,7 +242,8 @@ name it (spec 020).
   rows keep their quantity-based amounts where a field is absent.
   The last live quantity or the return that exhausts the line alongside
   price credits takes the remainder. Each amount is limited to what is
-  left on both the line and invoice. Older credits that exceeded their
+  left on both the line and invoice, and the withholding that stays is
+  never more than the net and VAT that stay. Older credits that exceeded their
   line keep their entries. A return cannot be voided while a later live
   return or price credit depends on any of its lines. The invoice version
   when each line was added determines the order. For two older rows the

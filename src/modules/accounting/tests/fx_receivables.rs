@@ -21,6 +21,8 @@ use xlarge_platform::error::{AppError, Result};
 
 use crate::posting::{World, an_invoice, d, posted, ready};
 
+mod price_credits;
+
 type Lines = Vec<(String, Decimal, Decimal, Option<String>)>;
 
 /// The dollar's rate on a day, as the currency screen types it.
@@ -151,7 +153,7 @@ async fn books(world: &World) -> Result<Books> {
                 "120" if line.partner.as_deref() == Some(world.customer.as_str()) => {
                     out.receivable += moved;
                 }
-                "136.01" => out.withheld += moved,
+                "136.01" | "360" => out.withheld += moved,
                 "102" => out.bank += moved,
                 "646" => out.gain -= moved,
                 "656" => out.loss += moved,
@@ -1093,6 +1095,11 @@ async fn withheld_to(world: &World, account: &str, profiles: &[&str]) -> Result<
         },
     )
     .await?;
+    post_withheld_to(world, account, profiles).await
+}
+
+/// Points the withheld line of each profile given at an account the chart has.
+async fn post_withheld_to(world: &World, account: &str, profiles: &[&str]) -> Result<()> {
     for id in profiles {
         let profile = posting::profile(&world.handle, id).await?;
         let position = profile

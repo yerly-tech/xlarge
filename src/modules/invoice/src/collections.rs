@@ -274,4 +274,6 @@ pub(crate) use payments::{
     PAYMENT_RECORDED, PAYMENT_VOIDED, REFUND_RECORDED, payment_write, refund_write, void_write,
 };
 pub use payments::{payment, record_payment, void_payment};
+#[cfg(test)]
+pub(crate) use returns::return_taxes;
 pub use returns::{add_return_line, get_return, return_sheet, start_return, void_return};

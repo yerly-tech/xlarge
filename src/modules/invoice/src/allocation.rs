@@ -28,7 +28,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
 use crate::collections::THROUGH_INVOICE;
-use crate::model::Invoice;
+use crate::model::{Invoice, Line};
 
 fn too_large() -> AppError {
     AppError::new("invoice.amount_too_large")
@@ -279,6 +279,36 @@ pub(crate) struct Returned {
     pub withheld: Decimal,
 }
 
+impl Returned {
+    /// What a whole invoice comes to.
+    pub(crate) fn whole(invoice: &Invoice) -> Returned {
+        Returned {
+            net: invoice.net,
+            vat: invoice.vat,
+            withheld: invoice.withheld,
+        }
+    }
+
+    /// What a reversal takes when this is what is left. It never takes more,
+    /// and the last one takes all of it. Quantity shares are each rounded on
+    /// their own, so the withholding can fall behind: no more of it stays
+    /// than the net and VAT that stay, or the invoice would owe the customer.
+    pub(crate) fn take(&self, part: &Returned, last: bool) -> Returned {
+        if last {
+            return self.clone();
+        }
+        let of = |part: Decimal, left: Decimal| part.max(Decimal::ZERO).min(left);
+        let net = of(part.net, self.net);
+        let vat = of(part.vat, self.vat);
+        let stays = self.net - net + self.vat - vat;
+        Returned {
+            net,
+            vat,
+            withheld: of(part.withheld.max(self.withheld - stays), self.withheld),
+        }
+    }
+}
+
 /// Tax already reversed by live returns and price credits. The sale rounded
 /// each line in document currency, then converted the invoice totals once.
 #[derive(Debug, Clone, Default)]
@@ -299,6 +329,30 @@ impl Credits {
         self.total.net += net;
         self.total.vat += vat;
         self.total.withheld += held;
+    }
+
+    /// What a line has left after the live returns and credits. An older
+    /// credit could pass its line, and taxes rounded on the total can put a
+    /// last line's VAT below nought, so the invoice's own remainder holds
+    /// too: `taken` is what the document being written takes on other lines.
+    pub(crate) fn left(&self, invoice: &Returned, line: &Line, taken: &Returned) -> Returned {
+        let prior = self.lines.get(&line.row.id).cloned().unwrap_or_default();
+        let left =
+            |on_line: Decimal, on_invoice: Decimal| on_line.min(on_invoice).max(Decimal::ZERO);
+        Returned {
+            net: left(
+                line.net - prior.net,
+                invoice.net - self.total.net - taken.net,
+            ),
+            vat: left(
+                line.vat - prior.vat,
+                invoice.vat - self.total.vat - taken.vat,
+            ),
+            withheld: left(
+                line.withheld - prior.withheld,
+                invoice.withheld - self.total.withheld - taken.withheld,
+            ),
+        }
     }
 
     fn add_base(&mut self, vat: i64, held: i64) -> Result<()> {
@@ -588,5 +642,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod parts;
 #[cfg(test)]
 mod sequences;

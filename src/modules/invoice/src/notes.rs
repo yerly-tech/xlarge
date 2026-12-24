@@ -18,6 +18,8 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
+use crate::allocation::Returned;
+
 /// One amount on the note, naming a line of the original invoice by its position.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,37 +179,34 @@ fn amounts(net: Decimal, line: &crate::model::Line, places: u32) -> Result<(Deci
     )
 }
 
-/// Price the cumulative credit on a line, then take off what earlier
-/// credits and live returns already reversed. A full reversal uses the
-/// issued figures, including any document-level tax rounding.
-fn credit_taxes(
+/// The VAT and withholding a price credit takes: the rate on the cumulative
+/// net, less what earlier credits and live returns reversed (`before`), and
+/// never more than is `left`. Taxes rounded on the total can leave a line
+/// less VAT than its rate gives. The credit that ends the line takes the rest.
+pub(crate) fn credit_taxes(
     line: &crate::model::Line,
     net: Decimal,
     places: u32,
-    prior: Option<&crate::allocation::Returned>,
+    before: &Returned,
+    left: &Returned,
 ) -> Result<(Decimal, Decimal)> {
-    let before = prior.cloned().unwrap_or_default();
-    let left = (line.net - before.net).max(Decimal::ZERO);
-    if net > left {
+    let net_left = (line.net - before.net).max(Decimal::ZERO);
+    if net > net_left {
         return Err(AppError::new("invoice.credit_exceeds_line")
             .with("position", line.row.position.to_string())
-            .with("left", left.normalize().to_string())
+            .with("left", net_left.normalize().to_string())
             .on_field("net"));
     }
     let total = before.net + net;
-    let (vat, held) = if total == line.net {
-        (line.vat, line.withheld)
-    } else {
-        let vat = amounts(total, line, places)?.1;
-        (
-            vat,
-            crate::invoices::withheld_of(vat, line.row.withholding_fraction, places)?,
-        )
+    let vat = amounts(total, line, places)?.1.min(line.vat);
+    let held = crate::invoices::withheld_of(vat, line.row.withholding_fraction, places)?;
+    let part = Returned {
+        net,
+        vat: vat - before.vat,
+        withheld: held - before.withheld,
     };
-    Ok((
-        (vat - before.vat).max(Decimal::ZERO),
-        (held - before.withheld).max(Decimal::ZERO),
-    ))
+    let took = left.take(&part, total == line.net);
+    Ok((took.vat, took.withheld))
 }
 
 /// One price note of an invoice as what it settles is worked out: its net and
@@ -215,7 +214,7 @@ fn credit_taxes(
 /// (none on a note an older build issued).
 #[derive(Debug, Clone)]
 pub(crate) struct Noted {
-    pub lines: Vec<(String, crate::allocation::Returned)>,
+    pub lines: Vec<(String, Returned)>,
     pub base_vat: Option<i64>,
     pub direction: String,
     pub net: Decimal,
@@ -278,7 +277,7 @@ pub(crate) async fn of_invoice(
             let line_vat = row.vat.unwrap_or(line_vat);
             parts.push((
                 row.line.clone(),
-                crate::allocation::Returned {
+                Returned {
                     net: line_net,
                     vat: line_vat,
                     withheld: row.withheld.unwrap_or_default(),
@@ -551,9 +550,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
-    let mut adding = Decimal::ZERO;
-    let mut adding_vat = Decimal::ZERO;
-    let mut withheld = Decimal::ZERO;
+    let mut adding = Returned::default();
     for line in &copied {
         if !seen.insert(line.position) {
             return Err(AppError::new("invoice.note_line_twice").on_field("position"));
@@ -579,20 +576,32 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?,
             )
         } else {
+            let credits = &standing.credits;
             credit_taxes(
                 original,
                 net,
                 places,
-                standing.credits.lines.get(&original.row.id),
+                &credits
+                    .lines
+                    .get(&original.row.id)
+                    .cloned()
+                    .unwrap_or_default(),
+                &credits.left(&Returned::whole(&invoice), original, &adding),
             )?
         };
-        adding += net + vat;
-        adding_vat += vat;
-        withheld += held;
+        adding.net += net;
+        adding.vat += vat;
+        adding.withheld += held;
         lines.push(serde_json::json!({
             "id": original.row.id, "net": line.net.to_string(), "vat": vat.to_string(), "withheld": held.to_string()
         }));
     }
+    let Returned {
+        net,
+        vat: mut adding_vat,
+        withheld,
+    } = adding;
+    let mut adding = net + adding_vat;
     adding.rescale(places);
     adding_vat.rescale(places);
     // What the note comes to in the workspace's currency, at the invoice's

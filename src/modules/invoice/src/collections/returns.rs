@@ -7,9 +7,11 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
+use crate::allocation::Returned;
 use crate::invoices::tidy;
 use crate::model::{
-    NewReturn, NewReturnLine, Return, ReturnLine, ReturnLineRow, ReturnRow, Returnable, Voiding,
+    Line, NewReturn, NewReturnLine, Return, ReturnLine, ReturnLineRow, ReturnRow, Returnable,
+    Voiding,
 };
 
 use super::{RETURN_FIELDS, THROUGH_INVOICE, day, returned_part};
@@ -203,6 +205,24 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
     get_return(handle, &id).await
 }
 
+/// What a quantity of a line takes back when `before` was already reversed and
+/// this is `left`. A rounded quantity share can miss the last cent in either
+/// direction, and a price credit can finish the line before all the goods come
+/// back, so the last goods or the last net take the rest.
+pub(crate) fn return_taxes(
+    line: &Line,
+    qty: Decimal,
+    places: u32,
+    last_goods: bool,
+    before: &Returned,
+    left: &Returned,
+) -> Result<Returned> {
+    let (net, vat, withheld) = returned_part(line, qty, places)?;
+    let last = last_goods || before.net + net >= line.net;
+    let part = Returned { net, vat, withheld };
+    Ok(left.take(&part, last))
+}
+
 /// One invoice line, or part of it, on a return that stands: never more than
 /// was invoiced, less what came back already.
 pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLine> {
@@ -248,46 +268,29 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .iter()
         .find(|line| line.row.position == input.position)
         .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
-    let (line_net, line_vat, line_withheld) = returned_part(source, input.qty, places)?;
     let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
-    // A rounded quantity share can miss the last cent in either direction.
-    // A price credit can also finish the line before all the goods come back.
     let credits = &standing.credits;
-    let prior = credits
-        .lines
-        .get(&source.row.id)
-        .cloned()
-        .unwrap_or_default();
-    let finish = input.qty == line.left || prior.net + line_net >= source.net;
-    // Legacy credits could exceed one line. Keep the invoice limits too,
-    // counting this return's other rows.
-    let take = |part: Decimal, on_line: Decimal, on_invoice: Decimal| {
-        let left = on_line.min(on_invoice).max(Decimal::ZERO);
-        if finish { left } else { part.min(left) }
+    // This return's other rows, which `standing` leaves out.
+    let others = Returned {
+        net: found.net,
+        vat: found.vat,
+        withheld: found.lines.iter().map(|back| back.withheld).sum(),
     };
-    let already_held = found
-        .lines
-        .iter()
-        .map(|back| back.withheld)
-        .sum::<Decimal>();
-    let line_net = take(
-        line_net,
-        source.net - prior.net,
-        invoice.net - credits.total.net - found.net,
-    );
-    let line_vat = take(
-        line_vat,
-        source.vat - prior.vat,
-        invoice.vat - credits.total.vat - found.vat,
-    );
-    let line_withheld = take(
-        line_withheld,
-        source.withheld - prior.withheld,
-        invoice.withheld - credits.total.withheld - already_held,
-    );
-    let net = found.net + line_net;
-    let vat = found.vat + line_vat;
-    let withheld = already_held + line_withheld;
+    let took = return_taxes(
+        source,
+        input.qty,
+        places,
+        input.qty == line.left,
+        &credits
+            .lines
+            .get(&source.row.id)
+            .cloned()
+            .unwrap_or_default(),
+        &credits.left(&Returned::whole(&invoice), source, &others),
+    )?;
+    let net = others.net + took.net;
+    let vat = others.vat + took.vat;
+    let withheld = others.withheld + took.withheld;
     let (base_vat, base_withheld) = standing.credit_taxes(vat, withheld)?;
     let base_settled = standing.takes(crate::allocation::minor(net + vat - withheld, places)?)?;
     let (open, companies) = company::bound(handle);
@@ -309,9 +312,9 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         ))
         .bind("seen", standing.version)
         .bind("base_settled", base_settled)
-        .bind("net", line_net.to_string())
-        .bind("vat", line_vat.to_string())
-        .bind("withheld", line_withheld.to_string())
+        .bind("net", took.net.to_string())
+        .bind("vat", took.vat.to_string())
+        .bind("withheld", took.withheld.to_string())
         .bind("base_vat", base_vat)
         .bind("base_withheld", base_withheld)
         .bind("id", found.row.id.clone())
