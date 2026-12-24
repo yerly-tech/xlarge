@@ -14,6 +14,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::draw::{self, AgendaLine, BoothLine, EventOffer, EventTickets, SponsorLine};
+use crate::tender::Tender;
 
 /// How long a paid seat stays held while the payment is not done.
 pub const HOLD: chrono::TimeDelta = chrono::TimeDelta::minutes(15);
@@ -39,7 +40,7 @@ pub struct Agenda {
     pub live: Option<String>,
 }
 
-/// What the page shows. Prices stay whole kuruş. `zone` is where the agenda's
+/// What the page shows. Prices stay whole minor units. `zone` is where the agenda's
 /// times are printed; a load leaves it `UTC` until the site names the workspace.
 #[derive(Debug)]
 pub struct Page {
@@ -51,6 +52,9 @@ pub struct Page {
     pub sponsors: Vec<xlarge_module_company_events::published::Sponsor>,
     pub booths: Vec<xlarge_module_company_events::published::BoothType>,
     pub zone: String,
+    /// How many places the prices' currency has. Two until the host says, as
+    /// it says the zone.
+    pub places: u32,
     /// The instant this page was loaded, from the clock the database was
     /// given. The drawn page reads this for live now and quiz open, so a
     /// test fixes them with the same clock as the load.
@@ -151,6 +155,7 @@ pub async fn load(handle: &Handle, event: &str) -> Result<Option<Page>> {
         sponsors,
         booths,
         zone: "UTC".into(),
+        places: 2,
         now,
     }))
 }
@@ -405,8 +410,8 @@ pub fn pass_html(theme: &str, language: &str, pass: &Pass) -> String {
     draw::event_pass(theme, language, pass)
 }
 
-/// The page. `currency` is the workspace's, and a price is drawn from whole
-/// kuruş. The notice is an error code.
+/// The page. `currency` is the workspace's, and a price is drawn from its
+/// whole minor units at the page's places. The notice is an error code.
 pub fn html(
     theme: &str,
     language: &str,
@@ -479,7 +484,10 @@ pub fn html(
                     count: booth.count,
                 })
                 .collect(),
-            currency: currency.trim().to_ascii_uppercase(),
+            tender: Tender {
+                code: currency.trim().to_ascii_uppercase(),
+                places: page.places,
+            },
             notice: notice.map(str::to_string),
             ticket_href: outcome.and_then(|outcome| outcome.ticket_href.clone()),
             page_url: outcome.and_then(|outcome| outcome.page_url.clone()),

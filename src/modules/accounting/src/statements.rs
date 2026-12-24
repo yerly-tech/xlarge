@@ -192,6 +192,7 @@ async fn trial_balance_in(ctx: &Ctx, range: Range, ledger: LedgerKind) -> Result
         credit,
         balance: debit - credit,
     });
+    let places = places(ctx).await?;
     Ok(TrialBalance {
         printed: serde_json::json!({
             "heading": printed(vec![
@@ -200,8 +201,8 @@ async fn trial_balance_in(ctx: &Ctx, range: Range, ledger: LedgerKind) -> Result
                 ledger_printed(ledger),
             ]),
             "closing": printed(vec![
-                ("accounting.field.debit", money(debit)),
-                ("accounting.field.credit", money(credit)),
+                ("accounting.field.debit", money(debit, places)),
+                ("accounting.field.credit", money(credit, places)),
             ]),
         }),
         from,
@@ -213,9 +214,14 @@ async fn trial_balance_in(ctx: &Ctx, range: Range, ledger: LedgerKind) -> Result
     })
 }
 
-fn money(amount: Decimal) -> String {
+/// How many places a printed amount has: the workspace's own currency's.
+async fn places(ctx: &Ctx) -> Result<u32> {
+    xlarge_platform::money::base_places(ctx, xlarge_module_currency::published::places_of).await
+}
+
+fn money(amount: Decimal, places: u32) -> String {
     let mut shown = amount;
-    shown.rescale(2);
+    shown.rescale(places);
     shown.to_string()
 }
 
@@ -398,6 +404,7 @@ pub async fn consolidated_trial_balance(
         .map(|company| company.name.clone())
         .collect::<Vec<_>>()
         .join(", ");
+    let places = places(ctx).await?;
     Ok(ConsolidatedTrialBalance {
         printed: serde_json::json!({
             "heading": printed(vec![
@@ -407,8 +414,8 @@ pub async fn consolidated_trial_balance(
                 ledger_printed(ledger),
             ]),
             "closing": printed(vec![
-                ("accounting.field.debit", money(debit)),
-                ("accounting.field.credit", money(credit)),
+                ("accounting.field.debit", money(debit, places)),
+                ("accounting.field.credit", money(credit, places)),
             ]),
         }),
         companies,
@@ -505,6 +512,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
             amount,
         });
     }
+    let places = places(ctx).await?;
     Ok(BalanceSheet {
         printed: serde_json::json!({
             "heading": printed(vec![
@@ -512,8 +520,8 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
                 ledger_printed(ledger),
             ]),
             "closing": printed(vec![
-                ("accounting.field.assets", money(assets)),
-                ("accounting.field.sources", money(sources)),
+                ("accounting.field.assets", money(assets, places)),
+                ("accounting.field.sources", money(sources, places)),
             ]),
         }),
         at: day,
@@ -595,6 +603,7 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
             amount,
         });
     }
+    let places = places(ctx).await?;
     Ok(IncomeStatement {
         printed: serde_json::json!({
             "heading": printed(vec![
@@ -603,9 +612,9 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
                 ledger_printed(ledger),
             ]),
             "closing": printed(vec![
-                ("accounting.field.income", money(income)),
-                ("accounting.field.expense", money(expense)),
-                ("accounting.field.net", money(net)),
+                ("accounting.field.income", money(income, places)),
+                ("accounting.field.expense", money(expense, places)),
+                ("accounting.field.net", money(net, places)),
             ]),
         }),
         from,
@@ -734,16 +743,17 @@ pub async fn partner_statement(ctx: &Ctx, input: OfPartner) -> Result<PartnerSta
     };
     rows.insert(0, around("opening", &from, opening));
     rows.push(around("closing", &to, closing));
+    let places = places(ctx).await?;
     Ok(PartnerStatement {
         printed: serde_json::json!({
             "heading": printed(vec![
                 ("accounting.field.partner", fiscal.name.clone()),
                 ("accounting.field.first_day", from.clone()),
                 ("accounting.field.last_day", to.clone()),
-                ("accounting.field.opening", money(opening)),
+                ("accounting.field.opening", money(opening, places)),
                 ledger_printed(ledger),
             ]),
-            "closing": printed(vec![("accounting.field.closing", money(closing))]),
+            "closing": printed(vec![("accounting.field.closing", money(closing, places))]),
         }),
         id: fiscal.id,
         name: fiscal.name,

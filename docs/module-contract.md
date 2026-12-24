@@ -237,7 +237,12 @@ the document currency's minor units. Landed costs and shares use the posting
 currency's minor units at the recorded scale. Older postings without a scale
 keep two places. A deal's recurring and monthly amounts are the workspace
 currency's minor units, with the places recorded beside them; one without was
-kept at two. A card provider's unit is that provider's own and stays inside
+kept at two. A shop listing's price, the shop's delivery fees and the amounts
+its bands start at, an event's ticket and booth and a public course are the
+workspace currency's minor units too, the number `payment` is handed; only a
+variant's surcharge is converted. A list's sums and pivots, a dashboard's money
+tiles and an account figure are the workspace currency's minor units; a goal's
+target and progress are hundredths. A card provider's unit is that provider's own and stays inside
 `payment` (`src/units.rs`).
 
 **Work money out with `fn::money_line_gross`, as the screens do.** A rule in a

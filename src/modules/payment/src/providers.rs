@@ -474,7 +474,12 @@ impl Adapter {
                 })
             }
             Shape::PayTr => {
-                let joined = format!("{}{}", refund.reference, sum.units);
+                // The payment is counted times a hundred, the refund is not:
+                // dev.paytr.com/en/iade-api says "Only a period (.) should be
+                // sent as delimiter. E.g.: 10.25", and its samples send and
+                // sign `return_amount = "11.97"`.
+                let amount = sum.words();
+                let joined = format!("{}{amount}", refund.reference);
                 let hash = base64::engine::general_purpose::STANDARD.encode(egress::hmac_sha256(
                     self.secret()?.as_bytes(),
                     joined.as_bytes(),
@@ -489,7 +494,7 @@ impl Adapter {
                         )],
                         form(&[
                             ("merchant_oid", refund.reference.as_str()),
-                            ("amount", &sum.units.to_string()),
+                            ("return_amount", amount.as_str()),
                             ("hash", hash.as_str()),
                         ])
                         .into_bytes(),
@@ -1054,7 +1059,8 @@ mod tests {
         body.split('&')
             .filter_map(|field| field.split_once('='))
             .find(|(name, _)| {
-                ["payment_amount", "amount"].contains(name) || name.contains("unit_amount")
+                ["payment_amount", "return_amount", "amount"].contains(name)
+                    || name.contains("unit_amount")
             })
             .map(|(_, value)| value.to_string())
             .expect("an amount")
@@ -1099,7 +1105,13 @@ mod tests {
                         started?;
                         assert_eq!(refunded?.amount_kurus, 1234, "{of}");
                         let sent: Vec<String> = calls.iter().map(sent_amount).collect();
-                        assert_eq!(sent, [expected, expected], "{of}");
+                        // PayTR alone counts a payment and a refund apart: the
+                        // payment times a hundred, the refund as a decimal.
+                        let back = match shape {
+                            Shape::PayTr => "12.34",
+                            _ => expected,
+                        };
+                        assert_eq!(sent, [expected, back], "{of}");
                     }
                     None => {
                         for why in [
@@ -1112,6 +1124,38 @@ mod tests {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// PayTR's refund page: "Only a period (.) should be sent as delimiter.
+    /// E.g.: 10.25", and `return_amount = "11.97"` in its samples, the same
+    /// words inside the hash.
+    #[tokio::test]
+    async fn a_paytr_refund_and_its_hash_carry_the_decimal_its_page_names() -> Result<()> {
+        for (minor, words) in [(1197, "11.97"), (1000, "10.00"), (5, "0.05")] {
+            let (adapter, seen) = named(Shape::PayTr);
+            adapter
+                .refund(&Refund {
+                    reference: "order-1".into(),
+                    amount_kurus: minor,
+                    currency: "TRY".into(),
+                    places: 2,
+                })
+                .await?;
+            let calls = seen.lock().expect("seen");
+            let hash = base64::engine::general_purpose::STANDARD.encode(egress::hmac_sha256(
+                b"k-1",
+                format!("order-1{words}").as_bytes(),
+            ));
+            assert_eq!(
+                String::from_utf8_lossy(&calls[0].body),
+                form(&[
+                    ("merchant_oid", "order-1"),
+                    ("return_amount", words),
+                    ("hash", &hash),
+                ])
+            );
         }
         Ok(())
     }

@@ -332,6 +332,10 @@ fn a_mounted_screen_without_its_query_is_left_out_and_logged_once() {
         .with_ansi(false)
         .with_writer(|| tracing_subscriber::fmt::MakeWriter::make_writer(&LOG))
         .finish();
+    // While only one subscriber lives in the process, a log line first reached
+    // by another test's thread is asked of that thread's own subscriber (none)
+    // and switched off for everyone. A second one makes tracing ask them all.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     tracing::subscriber::with_default(log, || {
         for _ in 0..2 {
             let mut registry = Registry::new();

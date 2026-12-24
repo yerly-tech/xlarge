@@ -1,6 +1,6 @@
 // Money a chart prints.
 //
-// The caption is the kuruş string. A float is only the bar's height: past
+// The caption is the minor-unit string. A float is only the bar's height: past
 // 2^53 the integer is no longer exact, and the caption would round.
 
 /** How many places each currency has, as the server's list says. Only the
@@ -19,11 +19,22 @@ export function placesOf(currency: string): number | undefined {
   return known && (known[currency.toUpperCase()] ?? 2);
 }
 
-/** Whole minor units, as the major-unit string `money` already formats. Two
- *  places unless the caller names the currency's own: a chart's points, a
- *  dashboard's figures and a list's sums are hundredths whatever the currency
- *  is. */
-export function fromKurus(raw: unknown, places = 2): string {
+/** The same, and the browser's own answer until the server has said. A browser
+ *  knows ISO 4217 too, so 2,000 yen is not drawn as 20 on a first screen. */
+export function placesAt(currency: string): number {
+  const said = placesOf(currency);
+  if (said !== undefined) return said;
+  try {
+    return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+  } catch {
+    // Not a currency code.
+    return 2;
+  }
+}
+
+/** Whole minor units at `places`, as the major-unit string `money` already
+ *  formats. */
+export function fromKurus(raw: unknown, places: number): string {
   const text = String(raw ?? "0").trim();
   const whole = /^-?\d+$/.test(text) ? text : "0";
   if (places === 0) return whole;
@@ -36,11 +47,11 @@ export function fromKurus(raw: unknown, places = 2): string {
 /** One chart point. `caption` is what a person reads. `value` is only the height. */
 export type MoneyPoint = { label: string; value: number; caption: string };
 
-export function moneyChartPoints(raw: unknown): MoneyPoint[] {
+export function moneyChartPoints(raw: unknown, places: number): MoneyPoint[] {
   const points = Array.isArray(raw) ? raw : [];
   return points.flatMap((point) => {
     const one = (point ?? {}) as Record<string, unknown>;
-    const caption = fromKurus(one.value);
+    const caption = fromKurus(one.value, places);
     const height = Number(caption);
     if (!Number.isFinite(height)) return [];
     return [{ label: String(one.label ?? ""), value: height, caption }];

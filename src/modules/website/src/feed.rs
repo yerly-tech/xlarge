@@ -1,7 +1,7 @@
 //! A product feed for published shop listings that carry a price (spec 179, gap B22).
 //!
-//! The price is the listing's own whole kuruş, written as lira by integer
-//! division. A listing with no price is left out. A draft is left out. The
+//! The price is the listing's own, in the workspace's currency at its places.
+//! A listing with no price is left out. A draft is left out. The
 //! product page does not show this price. When the workspace counts stock,
 //! availability is that product's on hand. Otherwise a priced listing is
 //! offered, and the feed does not ask the stock tables.
@@ -10,9 +10,9 @@ use rust_decimal::Decimal;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
-use crate::draw;
 use crate::model::ShopListing;
 use crate::shop;
+use crate::tender::Tender;
 
 struct Offered {
     item: ShopListing,
@@ -22,16 +22,16 @@ struct Offered {
 /// Google Merchant XML for the priced, published listings.
 ///
 /// `counted` is true when the workspace has stock. Only then is on hand read.
-pub async fn xml(handle: &Handle, origin: &str, counted: bool) -> Result<String> {
-    Ok(xml_of(&priced(handle, counted).await?, origin))
+pub async fn xml(handle: &Handle, origin: &str, counted: bool, tender: &Tender) -> Result<String> {
+    Ok(xml_of(&priced(handle, counted).await?, origin, tender))
 }
 
 /// The same rows as CSV. The header is the feed's own names.
-pub async fn csv(handle: &Handle, origin: &str, counted: bool) -> Result<String> {
-    Ok(csv_of(&priced(handle, counted).await?, origin))
+pub async fn csv(handle: &Handle, origin: &str, counted: bool, tender: &Tender) -> Result<String> {
+    Ok(csv_of(&priced(handle, counted).await?, origin, tender))
 }
 
-fn xml_of(items: &[Offered], origin: &str) -> String {
+fn xml_of(items: &[Offered], origin: &str, tender: &Tender) -> String {
     let mut body = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <rss version=\"2.0\" xmlns:g=\"http://base.google.com/ns/1.0\">\n\
@@ -51,14 +51,14 @@ fn xml_of(items: &[Offered], origin: &str) -> String {
             tag(&mut body, "g:image_link", &image);
         }
         tag(&mut body, "g:availability", &offered.availability);
-        tag(&mut body, "g:price", &draw::lira(price));
+        tag(&mut body, "g:price", &tender.text(price));
         body.push_str("</item>\n");
     }
     body.push_str("</channel>\n</rss>\n");
     body
 }
 
-fn csv_of(items: &[Offered], origin: &str) -> String {
+fn csv_of(items: &[Offered], origin: &str, tender: &Tender) -> String {
     let mut body = String::from("id,title,description,link,image_link,availability,price\n");
     for offered in items {
         let item = &offered.item;
@@ -73,7 +73,7 @@ fn csv_of(items: &[Offered], origin: &str) -> String {
             &link(origin, &item.slug),
             &image,
             &offered.availability,
-            &draw::lira(price),
+            &tender.text(price),
         ]));
         body.push('\n');
     }

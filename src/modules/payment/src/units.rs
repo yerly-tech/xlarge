@@ -21,7 +21,8 @@
 //! - Adyen: `docs.adyen.com/development-resources/currency-codes`: "the
 //!   decimals in the table on this page are leading" where ISO 4217 differs.
 //! - Mollie: `docs.mollie.com/docs/multicurrency`.
-//! - PayTR: `dev.paytr.com`: the amount times a hundred, in one of five.
+//! - PayTR: `dev.paytr.com`: a payment is the amount times a hundred, in one
+//!   of five; a refund (`/en/iade-api`) is a decimal, `11.97`.
 //! - Param: `dev.param.com.tr`, its foreign currency page: two decimals, in
 //!   one of four.
 

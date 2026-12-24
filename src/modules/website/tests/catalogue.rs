@@ -76,7 +76,12 @@ async fn the_list_shows_the_listing_price() -> Result<()> {
     product(&handle, "CUP", "Plain cup").await?;
     publish(&handle, "CUP", "cup", 1500, None).await?;
     let shown = shop::catalogue(&handle).await?;
-    let prices = shop::shown_prices(&handle, &shown).await?;
+    let prices = shop::shown_prices(
+        &handle,
+        &shown,
+        &xlarge_module_website::tender::Tender::lira(),
+    )
+    .await?;
     assert_eq!(prices[0].as_ref().map(|price| price.kurus), Some(1500));
     assert_eq!(prices[0].as_ref().map(|price| price.from), Some(false));
     let page = draw::shop_list("default", "en", &shown, &[], &prices, &[]);
@@ -135,7 +140,12 @@ async fn a_variant_list_shows_the_lowest_price_as_from() -> Result<()> {
     .await?;
     publish(&handle, "FLASK", "flask", 2500, None).await?;
     let shown = shop::catalogue(&handle).await?;
-    let prices = shop::shown_prices(&handle, &shown).await?;
+    let prices = shop::shown_prices(
+        &handle,
+        &shown,
+        &xlarge_module_website::tender::Tender::lira(),
+    )
+    .await?;
     assert_eq!(
         prices[0].as_ref().map(|price| (price.kurus, price.from)),
         Some((2500, true))
@@ -225,6 +235,7 @@ async fn a_category_tree_a_page_and_crumbs_name_the_parent() -> Result<()> {
         &crumbs,
         &[],
         None,
+        &xlarge_module_website::tender::Tender::lira(),
     );
     assert!(
         product_page.contains("/shop/category/glass"),

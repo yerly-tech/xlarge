@@ -72,7 +72,9 @@ pub(super) async fn shop_category(
     let Ok(Some(page)) = xlarge_module_website::shop::browse_category(&handle, &slug).await else {
         return missing_page(&headers);
     };
-    let Ok(prices) = xlarge_module_website::shop::shown_prices(&handle, &page.items).await else {
+    let tender = tender_of(&api, &tenant.0).await;
+    let Ok(prices) = xlarge_module_website::shop::shown_prices(&handle, &page.items, &tender).await
+    else {
         return missing_page(&headers);
     };
     let (view, sort) = xlarge_module_website::shop::catalogue_choice(address_query(&uri));
@@ -99,6 +101,7 @@ pub(super) async fn shop_category(
             sort,
             path: &path,
             attributes: &[],
+            tender: &tender,
             detail: false,
         },
     );
@@ -157,10 +160,11 @@ async fn shop_feed(
         .await
         .map(|ctx| ctx.workspace_has("stock"))
         .unwrap_or(false);
+    let tender = tender_of(api, &tenant.0).await;
     let body = if xml {
-        xlarge_module_website::feed::xml(&handle, &origin, counted).await
+        xlarge_module_website::feed::xml(&handle, &origin, counted, &tender).await
     } else {
-        xlarge_module_website::feed::csv(&handle, &origin, counted).await
+        xlarge_module_website::feed::csv(&handle, &origin, counted, &tender).await
     };
     match body {
         Ok(text) if xml => document(StatusCode::OK, "application/xml; charset=utf-8", text),

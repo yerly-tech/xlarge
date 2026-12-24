@@ -20,12 +20,16 @@ use xlarge_platform::error::{AppError, Result};
 
 struct Loyalty;
 
-/// A price in major units to whole minor units (TRY has two places).
-fn minor_of(major: Decimal) -> Result<i64> {
-    let scaled = (major * Decimal::from(100))
-        .round_dp_with_strategy(0, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
-    scaled
-        .to_i64()
+/// A price in major units to whole minor units of a currency that has `places`.
+fn minor_of(major: Decimal, places: u32) -> Result<i64> {
+    10_i64
+        .checked_pow(places)
+        .and_then(|scale| major.checked_mul(Decimal::from(scale)))
+        .and_then(|minor| {
+            minor
+                .round_dp_with_strategy(0, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
+                .to_i64()
+        })
         .ok_or_else(|| AppError::new("website.cart.too_much"))
 }
 
@@ -61,7 +65,7 @@ fn hold(
     }
 }
 
-async fn from_code(handle: &Handle, text: &str, goods: i64) -> Result<Quoted> {
+async fn from_code(handle: &Handle, text: &str, goods: i64, places: u32) -> Result<Quoted> {
     let code = xlarge_module_loyalty::actions::code_by_text(handle, text).await?;
     if !code.active {
         return Err(refuse("website.coupon.inactive"));
@@ -83,7 +87,7 @@ async fn from_code(handle: &Handle, text: &str, goods: i64) -> Result<Quoted> {
             let (listed, _) = xlarge_module_sales::published::list_price(handle, &product).await?;
             let price = listed.ok_or_else(|| refuse("website.coupon.no_price"))?;
             let qty = Decimal::from(program.get_qty.max(1));
-            minor_of(price * qty)?
+            minor_of(price * qty, places)?
         }
         _ => return Err(refuse("website.coupon.not_a_discount")),
     };
@@ -138,6 +142,7 @@ impl CouponBook for Loyalty {
         handle: &'a Handle,
         code: &'a str,
         goods_kurus: i64,
+        places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Quoted>> + Send + 'a>> {
         Box::pin(async move {
             if goods_kurus <= 0 {
@@ -148,7 +153,7 @@ impl CouponBook for Loyalty {
                 return Err(refuse("website.coupon.unknown"));
             }
             match xlarge_module_loyalty::actions::code_by_text(handle, text).await {
-                Ok(_) => from_code(handle, text, goods_kurus).await,
+                Ok(_) => from_code(handle, text, goods_kurus, places).await,
                 Err(err) if err.code == "loyalty.no_such_code" => {
                     from_card(handle, text, goods_kurus).await
                 }
@@ -271,7 +276,7 @@ mod tests {
             },
         )
         .await?;
-        let quoted = coupon::quote(&handle, "welcome10", 10_000).await?;
+        let quoted = coupon::quote(&handle, "welcome10", 10_000, 2).await?;
         assert_eq!(quoted.amount_kurus, 1000, "ten per cent of 100.00");
         assert!(quoted.single);
         assert_eq!(quoted.code, "WELCOME10");
@@ -290,7 +295,7 @@ mod tests {
             None,
         )
         .await?;
-        let card = coupon::quote(&handle, "gift-1", 10_000).await?;
+        let card = coupon::quote(&handle, "gift-1", 10_000, 2).await?;
         assert_eq!(card.amount_kurus, 1500, "the whole balance, in kurus");
         assert!(!card.card_id.is_empty());
 
@@ -324,9 +329,13 @@ mod tests {
             },
         )
         .await?;
-        let item = coupon::quote(&handle, "FREE", 10_000).await?;
+        let item = coupon::quote(&handle, "FREE", 10_000, 2).await?;
         assert_eq!(item.amount_kurus, 2500, "one at the list price of 25.00");
         assert!(!item.single);
+        let yen = coupon::quote(&handle, "FREE", 10_000, 0).await?;
+        assert_eq!(yen.amount_kurus, 25, "the same price in yen");
+        let dinars = coupon::quote(&handle, "FREE", 100_000, 3).await?;
+        assert_eq!(dinars.amount_kurus, 25_000, "and in dinars");
 
         let points = program(&handle, "points", None).await?;
         xlarge_module_loyalty::actions::issue_code(
@@ -340,11 +349,11 @@ mod tests {
             },
         )
         .await?;
-        let not_discount = coupon::quote(&handle, "POINTS", 10_000)
+        let not_discount = coupon::quote(&handle, "POINTS", 10_000, 2)
             .await
             .expect_err("points are not a discount");
         assert_eq!(not_discount.code, "website.coupon.not_a_discount");
-        let missing = coupon::quote(&handle, "NOPE", 10_000)
+        let missing = coupon::quote(&handle, "NOPE", 10_000, 2)
             .await
             .expect_err("unknown");
         assert_eq!(missing.code, "website.coupon.unknown");
@@ -367,7 +376,7 @@ mod tests {
             },
         )
         .await?;
-        let quoted = coupon::quote(&handle, "ONCE", 5000).await?;
+        let quoted = coupon::quote(&handle, "ONCE", 5000, 2).await?;
         let body = format!(
             "{} THROW '{{\"code\":\"website.coupon.refused\",\"field\":\"code\"}}';",
             coupon::spend_extra()
@@ -408,7 +417,7 @@ mod tests {
         assert!(spent.is_ok(), "the same statement spends when it commits");
         let used = xlarge_module_loyalty::actions::code(&handle, &issued.id).await?;
         assert!(used.used_on.is_some());
-        let second = coupon::quote(&handle, "ONCE", 5000)
+        let second = coupon::quote(&handle, "ONCE", 5000, 2)
             .await
             .expect_err("spent");
         assert_eq!(second.code, "website.coupon.used");

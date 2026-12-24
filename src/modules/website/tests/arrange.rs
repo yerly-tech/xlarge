@@ -107,6 +107,7 @@ fn the_address_keeps_the_view_and_the_sort() {
             sort: "price_asc",
             path: "/shop",
             attributes: &[],
+            tender: &xlarge_module_website::tender::Tender::lira(),
             detail: true,
         },
     );

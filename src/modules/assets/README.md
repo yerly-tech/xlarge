@@ -36,7 +36,9 @@ the books once per asset and month.
   row is the guard (`just rehearse fleet`).
 - The plan is read, never kept: (cost − salvage) ÷ life at the places the
   workspace's currency has, the last month taking what is left, from the
-  month after acquisition, none from the month it was retired in. A month in
+  month after acquisition. Where that rounding would pass the total the months
+  are even instead, a unit apart at most: 1,000 yen over 60 months is 17s and
+  16s. There is none from the month it was retired in. A month in
   the books keeps the amount it was told with; the months still to come share
   what is left, so the plan's sum is the cost less the salvage value.
 - The nightly run tells the books the month just ended, once per asset and

@@ -124,15 +124,29 @@ pub(super) fn unit_code(unit: Option<&str>) -> &'static str {
     }
 }
 
-/// Two decimal places, half away from zero. A whole number is still written
-/// with the two places the currency keeps, so 100 is `100.00`.
+/// An amount: two decimal places in every currency, half away from zero. The
+/// format fixes them: EN 16931's BR-DEC rules, "The allowed maximum number of
+/// decimals for the Invoice line net amount (BT-131) is 2", and the same for
+/// every total and VAT amount. A dinar's third place cannot be carried here.
+/// A whole number is still written with two, so 100 is `100.00`.
 pub(super) fn money(value: Decimal) -> String {
-    let scaled = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+    written(value, 2)
+}
+
+/// A unit price (BT-146), at the currency's places and never fewer than two:
+/// Peppol BIS Billing 3.0, "Unit price amount does not set restrictions on
+/// number of decimals, as contrast to the Amount type."
+pub(super) fn price(value: Decimal, places: i64) -> String {
+    written(value, u32::try_from(places).unwrap_or(2).max(2))
+}
+
+fn written(value: Decimal, places: u32) -> String {
+    let scaled = value.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     let negative = scaled.is_sign_negative();
     let plain = scaled.abs().to_string();
     let (whole, frac) = plain.split_once('.').unwrap_or((plain.as_str(), ""));
     let mut frac = frac.to_string();
-    while frac.len() < 2 {
+    while frac.len() < places as usize {
         frac.push('0');
     }
     let body = format!("{whole}.{frac}");
@@ -161,4 +175,18 @@ pub(super) fn esc(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dinar_s_price_keeps_its_third_place_and_an_amount_has_two() {
+        let dinars = Decimal::new(1234, 3);
+        assert_eq!(price(dinars, 3), "1.234");
+        assert_eq!(price(dinars, 2), "1.23");
+        assert_eq!(price(Decimal::from(65), 0), "65.00");
+        assert_eq!(money(dinars), "1.23");
+    }
 }

@@ -70,24 +70,37 @@ pub fn month_ended(today: &str) -> String {
     label(year, month)
 }
 
-/// What an ordinary month takes of `to_take` over `life` months, and the least
-/// a month may leave for the ones after it.
+/// What an ordinary month takes.
+enum Ordinary {
+    /// The share, rounded. The last month takes what that leaves.
+    Share(Decimal),
+    /// An even part of what is left, so no month is more than a unit from
+    /// another: 1,000 yen over 60 months is 17s and 16s.
+    Even,
+    /// One unit of the last place, on as many early months as the total
+    /// allows; the last of those keeps any fraction.
+    Unit,
+}
+
+/// How `to_take` is spread over `life` months at `places`.
 ///
-/// The ordinary month is the share rounded at `places` when that leaves a
-/// positive last month, so 12,000 over 36 stays 333.33 and then 333.45.
-/// When that rounding would pass the total, the ordinary month steps down
-/// one unit of the last place. When that step would be zero, one such unit
-/// goes on as many early months as the total allows, and the last of those
-/// keeps any fraction.
-fn ordinary(to_take: Decimal, life: i64, places: u32) -> (Decimal, Decimal) {
+/// The rounded share when that leaves a positive last month, so 12,000 over 36
+/// stays 333.33 and then 333.45. When that rounding would pass the total the
+/// months are even, and when a month would be under a unit it is one unit.
+fn ordinary(to_take: Decimal, life: i64, places: u32) -> Ordinary {
     let unit = Decimal::new(1, places);
-    let each = (to_take / Decimal::from(life))
-        .round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
-    let ahead = Decimal::from(life - 1);
-    [each, each - unit]
-        .into_iter()
-        .find(|month| *month > Decimal::ZERO && *month * ahead < to_take)
-        .map_or((unit, unit), |month| (month, Decimal::ZERO))
+    let each = rounded(to_take / Decimal::from(life), places);
+    if each > Decimal::ZERO && each * Decimal::from(life - 1) < to_take {
+        Ordinary::Share(each)
+    } else if each > unit {
+        Ordinary::Even
+    } else {
+        Ordinary::Unit
+    }
+}
+
+fn rounded(amount: Decimal, places: u32) -> Decimal {
+    amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero)
 }
 
 /// What each month of the plan takes, by its place after the month the asset
@@ -104,11 +117,17 @@ fn amounts(
     told: &[Option<Decimal>],
 ) -> Vec<Option<Decimal>> {
     let life = life.max(1);
-    let (each, least) = ordinary(to_take, life, places);
+    let unit = Decimal::new(1, places);
+    let ordinary = ordinary(to_take, life, places);
+    let least = match ordinary {
+        Ordinary::Unit => unit,
+        _ => Decimal::ZERO,
+    };
     let life = usize::try_from(life).unwrap_or(1);
     let mut left = to_take - told.iter().flatten().sum::<Decimal>();
     let told = |n: usize| told.get(n).copied().flatten();
     let last = (0..life).rev().find(|n| told(*n).is_none());
+    let mut to_come = (0..life).filter(|n| told(*n).is_none()).count();
     (0..life)
         .map(|n| {
             if let Some(amount) = told(n) {
@@ -117,6 +136,12 @@ fn amounts(
             if left <= Decimal::ZERO {
                 return None;
             }
+            let each = match ordinary {
+                Ordinary::Share(each) => each,
+                Ordinary::Even => rounded(left / Decimal::from(to_come), places).max(unit),
+                Ordinary::Unit => unit,
+            };
+            to_come -= 1;
             let after = left - each;
             let amount = if Some(n) == last || after <= Decimal::ZERO || after < least {
                 left
@@ -435,6 +460,34 @@ mod tests {
             (3, ["333.333", "333.333", "333.334"]),
         ] {
             assert_eq!(taken(&plan(&row, &[], places)), expected, "{places}");
+        }
+    }
+
+    /// 1,000 yen over 60 months is 16.67 a month. Whole yen come to 17s and
+    /// 16s, never 16 for five years and 56 in the last month.
+    #[test]
+    fn whole_yen_are_spread_evenly_and_still_add_up() {
+        let row = an_asset("1000", "0", 60, "2026-01-15", None);
+        let fresh = plan(&row, &[], 0);
+        assert_eq!(fresh.len(), 60);
+        assert!(
+            fresh
+                .iter()
+                .all(|one| [Decimal::from(16), Decimal::from(17)].contains(&one.amount)),
+            "{:?}",
+            taken(&fresh)
+        );
+        assert_eq!(fresh[59].accumulated, Decimal::from(1000));
+        assert_eq!(fresh[59].book_value, Decimal::ZERO);
+        for count in 0..=fresh.len() {
+            let posted: Vec<PostedMonth> = fresh[..count]
+                .iter()
+                .map(|one| PostedMonth {
+                    month: one.month.clone(),
+                    amount: one.amount,
+                })
+                .collect();
+            assert_eq!(taken(&plan(&row, &posted, 0)), taken(&fresh), "{count}");
         }
     }
 

@@ -1,7 +1,7 @@
 //! Delivery methods for the shop (spec 179, gap B17).
 //!
 //! A method has fee rules: a flat fee, bands by weight in grams, or bands by
-//! amount in kuruş. The product page shows the published ones. Nothing here
+//! amount in whole minor units of the workspace's currency. The product page shows the published ones. Nothing here
 //! places an order, takes a payment, or calls a carrier.
 
 use rust_decimal::Decimal;

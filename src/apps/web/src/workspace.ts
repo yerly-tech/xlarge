@@ -7,7 +7,7 @@
 // existing.
 
 import { createSignal } from "solid-js";
-import { fromKurus, learnPlaces, placesOf } from "./figures";
+import { fromKurus, learnPlaces, placesAt, placesOf } from "./figures";
 import { applyStars } from "./menu";
 import { headers, token } from "./session";
 // Formatting and words read the same language, or a screen says one thing and
@@ -263,7 +263,12 @@ export function money(value: unknown, currency?: string): string {
  *  1250 is 12.50 lira, 1,250 yen and 1.250 dinars. */
 export function minorUnits(value: unknown, currency?: string): string {
   const code = currency ?? workspace()?.workspace.baseCurrency ?? "TRY";
-  return money(fromKurus(value, placesOf(code)), code);
+  return money(fromKurus(value, placesAt(code)), code);
+}
+
+/** How many places the workspace's own currency has. */
+export function basePlaces(): number {
+  return placesAt(workspace()?.workspace.baseCurrency ?? "TRY");
 }
 
 /**

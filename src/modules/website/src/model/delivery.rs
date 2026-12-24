@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
-/// One fee rule. `from_value` is grams when `kind` is weight, kurus when it
-/// is amount, and zero when it is flat. `fee_kurus` is a whole number of kurus.
+/// One fee rule. `from_value` is grams when `kind` is weight, whole minor
+/// units of the workspace's currency when it is amount, and zero when it is
+/// flat. `fee_kurus` is the same minor units.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryBand {
