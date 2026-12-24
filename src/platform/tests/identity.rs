@@ -1301,17 +1301,35 @@ async fn setting_a_password_for_somebody_who_is_not_here_says_so() -> Result<()>
 /// collided with another's: one of them was answered "somebody else changed
 /// this at the same time", on the right password. Found by the browser walks
 /// running side by side as one developer account (2026-09-28, spec 007).
+///
+/// What fails here without a retry is the transaction that counts a password
+/// before and after it is compared: every sign-in writes it to that same row.
+/// The clearing write is one statement, which the in-memory SurrealDB runs
+/// again by itself when it collides (measured on surrealdb 4.1.4), so taking
+/// out the retry around that one does not fail this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_person_signing_in_from_several_places_at_once_is_let_in_every_time() -> Result<()> {
     let handle = ready().await?;
     identity::create_user(&handle, owner()).await?;
 
-    // Right passwords, with a wrong one among them: a mistake counted on the
-    // account's row while the right ones clear it is where the two collide.
-    // Four wrong ones stay under the lockout, so every right one must get in.
-    let attempts = (0..16).map(|n| {
+    // One mistake from before, so that every right password has something to
+    // clear: with nothing to clear, a sign-in writes nothing there.
+    let before = identity::sign_in(&handle, "ahmet@example.com", "not the password").await;
+    assert_eq!(
+        before.expect_err("refused").code,
+        "identity.bad_credentials"
+    );
+
+    // Right passwords, with wrong ones among them, all writing the account's
+    // row together. With the one before, the wrong ones stay one under the
+    // lockout. And no more start than may be compared at once: one more is
+    // refused by design when the machine is slow enough for all of them to be
+    // in hand together (`a_password_is_counted_before_it_is_compared`). So
+    // every right one must get in.
+    let wrong_ones = MAX_FAILED_SIGN_INS - 2;
+    let attempts = (0..identity::AT_ONCE).map(|n| {
         let handle = handle.clone();
-        let password = if n % 4 == 0 {
+        let password = if n % 2 == 0 && n / 2 < wrong_ones {
             "not the password"
         } else {
             "a long enough password"
@@ -1336,9 +1354,9 @@ async fn one_person_signing_in_from_several_places_at_once_is_let_in_every_time(
     );
 
     // And a person who had got it wrong before is still cleared of it, once.
-    // A right one first: which of the sixteen landed last is the scheduler's
-    // choice, and four wrong ones landing after every right one left the count
-    // at four, so the one below locked the account under a loaded machine.
+    // A right one first: which of them landed last is the scheduler's choice,
+    // and the wrong ones landing after every right one leave their mistakes
+    // counted, so the one below could lock the account.
     identity::sign_in(&handle, "ahmet@example.com", "a long enough password").await?;
     let wrong = identity::sign_in(&handle, "ahmet@example.com", "not the password").await;
     assert_eq!(wrong.expect_err("refused").code, "identity.bad_credentials");
