@@ -25,6 +25,8 @@ mod loaded;
 mod messages;
 #[cfg(test)]
 mod mint;
+#[cfg(test)]
+mod openssl_tests;
 mod pades;
 mod pdf;
 mod revocation;
