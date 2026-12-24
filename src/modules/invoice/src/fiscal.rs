@@ -280,7 +280,10 @@ pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {
             .any(|map| map.from_code == line.row.vat_code)
             && position.taxes.iter().any(|map| {
                 map.to_code == line.row.vat_code
-                    && map.exemption_code.as_ref().or(position.exemption_code.as_ref())
+                    && map
+                        .exemption_code
+                        .as_ref()
+                        .or(position.exemption_code.as_ref())
                         == line.row.exemption_code.as_ref()
             });
         if moved {
