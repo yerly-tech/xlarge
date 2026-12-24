@@ -469,6 +469,7 @@ async fn reviewed_quote_stays_in_its_company() {
     let shown = serde_json::to_value(step).unwrap();
     assert_eq!(shown["company"], "the");
     assert!(shown["companyName"].is_string());
+    assert_eq!(shown["reviewKey"], *key);
     call(
         &fixture,
         &owner,
@@ -541,6 +542,7 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
                 Some(&resume.keys[0]),
             )
         };
+        let status = json!({"action":step.action, "key":resume.keys[0]});
         let first = press().await.unwrap();
         assert_eq!(first["waiting"], true);
         let model = Scripted::new(vec![Reply::calling("sales.create_quote", json!({}))]);
@@ -550,9 +552,21 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
         assert_eq!(pending.stopped.as_deref(), Some("agents.approval_waiting"));
         assert!(pending.steps.is_empty());
         assert!(model.sent()[0].contains("waiting"));
+        let sent: serde_json::Value = serde_json::from_str(&model.sent()[0]).unwrap();
+        assert_eq!(sent["tools"], json!([]));
+        let report = &sent["said"].as_array().unwrap().last().unwrap()["told"];
+        assert!(report["waiting"].is_string());
+        assert!(report.get("done").is_none());
+        assert_eq!(
+            call(&fixture, &owner, "agents.review_status", status.clone()).await["waiting"],
+            true
+        );
         let again = press().await.unwrap();
         assert_eq!(again["waiting"], true);
         assert_eq!(again["request"], first["request"]);
+        let saved = serde_json::to_vec(&resume).unwrap();
+        drop(ctx);
+        drop(registry);
         let inbox = call(&fixture, &manager, "approvals.inbox", json!({})).await;
         assert_eq!(inbox["rows"].as_array().unwrap().len(), 1);
         call(
@@ -562,6 +576,8 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
             json!({"step":inbox["rows"][0]["id"],"decision":decision,"reason":"Review"}),
         )
         .await;
+        let resume = serde_json::from_slice(&saved).unwrap();
+        let outcome = call(&fixture, &owner, "agents.review_status", status).await;
         let fresh = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
             .await
             .unwrap();
@@ -574,10 +590,16 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
         )
         .await
         .unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&model.sent()[0]).unwrap();
+        let report = &sent["said"].as_array().unwrap().last().unwrap()["told"];
         if decision == "approved" {
+            assert_eq!(outcome["approved"], true);
+            assert!(report["done"].is_string());
             assert!(result.stopped.is_none());
             assert!(model.sent()[0].contains("done"));
         } else {
+            assert_eq!(outcome["refused"], true);
+            assert!(report["refused"].is_string());
             assert_eq!(result.stopped.as_deref(), Some("agents.approval_refused"));
             assert!(model.sent()[0].contains("refused"));
         }
@@ -590,5 +612,9 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
             .take(0)
             .unwrap();
         assert_eq!(quotes.len(), usize::from(decision == "approved"));
+        if let Some(id) = quotes.first() {
+            assert_eq!(outcome["id"], *id);
+            assert!(!model.sent()[0].contains(id));
+        }
     }
 }

@@ -160,9 +160,23 @@ pub async fn ask_after(
     });
     // Reissue references from verified records only. Never replay old inputs,
     // display values, provider state or an answer from a more permissive level.
+    let mut blocked = None;
     for step in &before.completed {
-        if step.outcome != "done"
-            || step.action == open::NAME
+        let decision = match step.outcome.as_str() {
+            "approval_waiting" => {
+                blocked = Some("agents.approval_waiting");
+                Some(
+                    serde_json::json!({"waiting":"another person must approve this write; it has not run"}),
+                )
+            }
+            "approval_refused" => {
+                blocked.get_or_insert("agents.approval_refused");
+                Some(serde_json::json!({"refused":"the requested write did not run"}))
+            }
+            "done" => None,
+            _ => continue,
+        };
+        if step.action == open::NAME
             || step.action == load::NAME
             || step.action == crate::report_run::NAME
             || crate::similar::is_set(&step.action)
@@ -170,8 +184,11 @@ pub async fn ask_after(
             continue;
         }
         let def = registry.authorize(&agent, &step.action)?;
-        let answer = serde_json::json!({"id":step.record});
-        let reference = references.keep(def.name, &answer);
+        let reported = decision.unwrap_or_else(|| {
+            let answer = serde_json::json!({"id":step.record});
+            let reference = references.keep(def.name, &answer);
+            told(registry, def, Level::Blind, &answer, &reference)
+        });
         let call = format!("call_step_{}", said.len());
         run.allow_call_id(&call);
         said.push(Said::Model {
@@ -185,7 +202,7 @@ pub async fn ask_after(
         });
         said.push(Said::Tool {
             call,
-            told: told(registry, def, Level::Blind, &answer, &reference),
+            told: reported,
         });
     }
     // The person's own words (after part C) are already the model's: a tool
@@ -216,6 +233,23 @@ pub async fn ask_after(
         said,
         guard: Some(run.clone()),
     };
+    // A status report cannot start another tool call. Use the product's
+    // own words on the card even if the provider claims success.
+    if let Some(code) = blocked {
+        asked.tools.clear();
+        let sent_record = Some(SentRecord::of(&asked, prompt_used));
+        called(provider, &asked).await?;
+        return Ok(Answered {
+            words: None,
+            steps: Vec::new(),
+            stopped: Some(code.into()),
+            conversation: None,
+            resume: None,
+            sent: Some(sent),
+            sent_record,
+            labels: Some(references.labels()),
+        });
+    }
     let mut steps = Vec::new();
     let mut review_company = None;
     // One screen.open per ask (spec 150). A second call, even on a later
@@ -346,7 +380,7 @@ pub async fn ask_after(
                         review_key: crate::once::review_key(
                             ctx.now(),
                             &company,
-                            &ulid::Ulid::new().to_string(),
+                            &crate::ids::new_id(),
                         ),
                         company,
                         company_name,

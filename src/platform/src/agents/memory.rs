@@ -717,10 +717,19 @@ async fn converse_part(
             for step in &part.steps {
                 let mut step = step.clone();
                 if step.outcome == "waiting" {
-                    step.record =
+                    use crate::once::Receipt;
+                    let receipt =
                         crate::once::receipt(ctx, keys.next().ok_or_else(stale)?, &step.action)
                             .await?;
-                    step.outcome = "done".into();
+                    step.outcome = match receipt {
+                        Receipt::Done(id) => {
+                            step.record = id;
+                            "done"
+                        }
+                        Receipt::Waiting => "approval_waiting",
+                        Receipt::Refused => "approval_refused",
+                    }
+                    .into();
                 }
                 completed.push(step);
             }
@@ -745,6 +754,12 @@ async fn converse_part(
         |at| ctx.now().max(at + Duration::milliseconds(1)),
     );
     let mut answered = turn::ask_after(registry, ctx, provider, words, rights, before).await?;
+    // Keep the last batch resumable while a decision is outstanding.
+    if answered.stopped.as_deref() == Some("agents.approval_waiting") {
+        answered.conversation = conversation.map(str::to_owned);
+        answered.resume = review.cloned();
+        return Ok(answered);
+    }
     // A card is not an answer from the model: nothing was sent, so nothing is
     // written into a conversation until the person chooses and the ask runs.
     if answered.sent.is_none() {
