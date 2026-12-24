@@ -480,3 +480,23 @@ async fn opening_a_warehouse_makes_its_places_and_refuses_a_bad_one() -> Result<
     assert_eq!(again.params.get("code").map(String::as_str), Some("EAST"));
     Ok(())
 }
+
+/// The place in transit is on Ana depo from its first write, on a workspace
+/// that has no warehouse yet too, and neither a second start nor the seed's
+/// own pass writes it again.
+#[tokio::test]
+async fn the_place_in_transit_is_on_ana_depo_from_its_first_write() -> Result<()> {
+    let (_db, handle) = base().await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    xlarge_module_stock::extend(&handle).await?;
+    let transit = "SELECT warehouse.code AS warehouse, usage, version
+                   FROM stock_location WHERE code = 'TRANSIT'";
+    let first = [serde_json::json!({ "warehouse": "ANA", "usage": "transit", "version": 1 })];
+
+    xlarge_module_stock::transfers::ensure_transit_place(&handle).await?;
+    assert_eq!(rows(&handle, transit).await?, first);
+    xlarge_module_stock::transfers::ensure_transit_place(&handle).await?;
+    actions::seed(&handle).await?;
+    assert_eq!(rows(&handle, transit).await?, first);
+    Ok(())
+}
