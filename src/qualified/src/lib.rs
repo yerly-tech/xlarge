@@ -20,6 +20,7 @@ mod cms;
 mod der;
 mod evidence;
 mod issue;
+mod lasting;
 mod loaded;
 mod messages;
 #[cfg(test)]
@@ -44,6 +45,7 @@ pub use issue::{
     Card, FakeCard, IssueError, Issued, Presented, QualifiedRow, Request, card_digest, issue,
     still_the_file,
 };
+pub use lasting::{Lasting, Stamper, check_carried, make_lasting, renew};
 pub use loaded::{Checked, Loaded, Trust, check_loaded};
 pub use messages::{
     ADDED_AFTER, BAD_STAMP, BROKEN, CERTIFYING, CONTENT_CHANGED, DRAWN, EVIDENCE_MISSING, MEANING,
