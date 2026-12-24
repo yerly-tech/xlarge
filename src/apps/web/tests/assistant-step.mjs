@@ -180,3 +180,12 @@ test("a repeated pending press may check the decision but never starts another c
   assert.equal(card.state(), "approved");
   assert.deepEqual(calls, [step.action, "agents.review_status"]);
 });
+
+test("dismissing a standalone screen review lets the person open it again", async () => {
+  let calls = 0;
+  const batch = reviewBatch({ steps: [step] }, async () => ++calls === 1, () => true, () => {});
+  assert.equal(batch.card(step).dismiss(), true);
+  assert.equal(calls, 0);
+  assert.equal(await batch.card(step).take(), true);
+  assert.equal(calls, 1);
+});

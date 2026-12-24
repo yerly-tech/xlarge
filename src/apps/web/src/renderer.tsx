@@ -749,7 +749,7 @@ export function StepReview(props: {
             class="xl-button"
             disabled={busy()}
             onClick={() => {
-              if (!card.cancel()) return;
+              if (!(props.onClose ? card.dismiss() : card.cancel())) return;
               props.onClose?.(false);
               restoreFocus();
             }}

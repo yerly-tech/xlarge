@@ -64,6 +64,14 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
     review?.stop();
     return true;
   };
+  // On the full screen a standalone review can be opened again. Closing
+  // a live continuation, on the other hand, ends its entire batch.
+  const dismiss = () => {
+    if (review) return cancel();
+    if (!ready) return false;
+    setError(null);
+    return true;
+  };
   const key = review?.key ?? step.reviewKey;
   const [checking, setChecking] = createSignal(false);
   let inProgress = false;
@@ -140,7 +148,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
       return false;
     }
   };
-  return { state, error, take, cancel, check, checking, canCheck: !!key };
+  return { state, error, take, cancel, dismiss, check, checking, canCheck: !!key };
 }
 
 export type Resume = { keys: string[] };
