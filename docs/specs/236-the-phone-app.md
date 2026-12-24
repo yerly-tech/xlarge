@@ -54,6 +54,16 @@ therefore lives in nsh's `Storage`, a file in the app's private folder, behind
 one interface, `SessionVault`. **Missing before a store build:** a small Rust
 nshm over the iOS Keychain and the Android Keystore, put behind that interface.
 
+## Known limits
+
+- Why a request failed is read from nsh's message, since it gives no code. The
+  sentences were measured on macOS; those of iOS and Android were not, and a
+  sentence the app does not know is told as a server that does not answer.
+- Every row read stays drawn. After 10,000 a new page takes seconds on a busy
+  Mac; a list that draws only what is in view waits for the renderer.
+- Passkeys, single sign-on and file downloads need a browser or a file, and say
+  that they are not here yet.
+
 ## What it does not do
 
 No web view, no updater, no analytics, no offline work, no notifications, no
@@ -61,13 +71,23 @@ camera (so no QR code for the address yet), no payment.
 
 ## Done when
 
-- [ ] Both builds come from the same source and differ only in their settings.
-- [ ] The five refusals are told apart, each with a test.
-- [ ] Two servers' sessions do not mix; a token goes only to its own server.
-- [ ] On the own-server path no request goes to an address of ours.
-- [ ] Sign-in with a second step, the list, its search and a record work against
+- [x] Both builds come from the same source and differ only in their settings.
+      2026-12-24: `pure.test.ts`, "differ in their settings and nowhere else".
+- [x] The five refusals are told apart, each with a test.
+      2026-12-24: `connect.test.tsx`; wrong key, bad certificate and server off also
+      against a real server, `live/list.test.tsx`.
+- [x] Two servers' sessions do not mix; a token goes only to its own server.
+      2026-12-24: `sessions.test.tsx`.
+- [x] On the own-server path no request goes to an address of ours.
+      2026-12-24: `connect.test.tsx`.
+- [x] Sign-in with a second step, the list, its search and a record work against
       a real local server.
-- [ ] 10,000 customers load by pages.
-- [ ] A lost connection keeps what was drawn and offers to try again.
-- [ ] 320 points wide, large text, dark mode and three languages have a test.
+      2026-12-24: `just phone-walk`, against `xlarge-server` on an in-memory database.
+- [x] 10,000 customers load by pages.
+      2026-12-24: `just phone-walk 10000`, 10,001 rows in 51 pages in 22 s on a Mac,
+      headless; `list.test.tsx` holds it without a server.
+- [x] A lost connection keeps what was drawn and offers to try again.
+      2026-12-24: `list.test.tsx`, "a line that is lost".
+- [x] 320 points wide, large text, dark mode and three languages have a test.
+      2026-12-24: `look.test.tsx`, at text sizes 1 and 2.
 - [ ] Measured on real phones: not in this job.

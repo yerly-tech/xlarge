@@ -7,6 +7,7 @@
 
 # The Cargo workspace is the repository root; product code lives under src/.
 web_dir := "src/apps/web"
+phone_dir := "src/apps/phone"
 # Where cargo runs, for the build-output recipes copied from the backbone's
 # Rust example (3.25.0): this workspace is the root.
 server_dir := "."
@@ -263,6 +264,9 @@ lint:
     cd {{web_dir}} && { [ -d node_modules ] || npm ci --silent; } && ./node_modules/.bin/tsc --noEmit -p .
     @just _colours
     @just _sides
+    # The phone app's nsh.json files are written from its settings and the
+    # design's tokens; one that drifted from either is refused here.
+    node {{phone_dir}}/builds.mjs
 
 # No colour is named in the web client outside its token block (spec 007).
 #
@@ -1201,3 +1205,39 @@ e2e-path grep="@path":
       exit 1
     fi
     cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}}
+
+# ─────────────────────────── phone ───────────────────────────
+
+# The phone app needs nsh 0.10.1 on the machine and the a2ui-nsh renderer at the
+# commit in src/apps/phone/a2ui-nsh.rev. CI has neither, so these recipes are
+# run by whoever changes the app. None opens a simulator or a window.
+
+# Fetch the phone app's A2UI renderer at its pinned commit into target/a2ui-nsh; give a local clone of a2ui-nsh to fetch from it instead of from GitHub
+[group('phone')]
+phone-deps source="":
+    {{phone_dir}}/fetch-renderer.sh {{source}}
+
+# Write the phone app's nsh.json files again, after a change to a build's settings or to design/safir/tokens.json
+[group('phone')]
+phone-builds:
+    node {{phone_dir}}/builds.mjs --write
+
+# Type-check both builds of the phone app, Yerly XL and Yerly+, and its two test apps
+[group('phone')]
+phone-check: phone-deps
+    node {{phone_dir}}/builds.mjs
+    nsh check {{phone_dir}}/xl
+    nsh check {{phone_dir}}/plus
+    nsh check {{phone_dir}}/tests
+    nsh check {{phone_dir}}/live
+
+# The phone app's headless tests, or those of one file: just phone-test list.test.tsx
+[group('phone')]
+phone-test file="": phone-deps
+    {{nice}} nsh test {{phone_dir}}/tests/{{file}}
+
+# Walk the phone app, headless, against a real server started here on an in-memory database: key and certificate check, sign-in, the list, its pages, a record, a second step. --capture writes the tests' fixtures again
+[group('phone')]
+phone-walk customers="450" *flags: phone-deps
+    {{nice}} cargo build --locked -p xlarge-server --bin xlarge-server
+    node {{phone_dir}}/live/run.mjs target/debug/xlarge-server --customers {{customers}} {{flags}}

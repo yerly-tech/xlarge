@@ -1,0 +1,1 @@
+- The first screens of the phone app are in the source tree, for two builds of one client, Yerly XL and Yerly+. It connects to a workspace on the hosted service or on your own server, signs in with that server's own screens, a second step included, and shows the customers and one record. It is not in a store yet.

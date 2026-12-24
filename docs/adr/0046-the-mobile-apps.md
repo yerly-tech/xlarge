@@ -227,3 +227,17 @@ a2ui-nsh. None is a wrapped web view.
   and a new kind enters the catalog with a renderer test. Nothing goes to
   Apple before Z12, and the listing on sale stays until the new app replaces it.
 - Desktop: [ADR 0047](0047-the-desktop-apps.md) carries the same amendment.
+
+## Amended 2026-12-24: the client's first screens
+
+The nsh client is in `src/apps/phone`: one client, packaged as Yerly XL and as
+Yerly+, which differ in one settings file each (spec 236). It connects, signs
+in with the server's own screens, and draws the customers and one record. It is
+not in a store, and a phone still opens the web client in its browser until it
+is.
+
+Two things of a surface are laid out by the app and not by a2ui-nsh, whose
+parts keep a text on one line: a list whose rows open a record is drawn in two
+wrapping lines on a window under 640 points, and a card's heading goes on a
+line under its state. Both are about width alone: the values, the words and the
+actions stay the server's. They go when the renderer wraps.
