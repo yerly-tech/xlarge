@@ -187,12 +187,20 @@ name it (spec 020).
   net plus VAT less withholding. The UBL file shows the withholding on
   each affected line and in the totals, and deducts it from the payable
   amount. Notes issued before schema 39 keep their original amounts.
-  From schema 39 each credit takes the tax on the cumulative net of
-  its line less the tax already reversed by credits and live returns.
-  It never takes more than the line and the invoice have left: taxes
-  rounded on the total can leave a last line less VAT than its rate gives.
-  At the exact line net, the credit takes the remaining VAT and
-  withholding. Base amounts use the same difference
+  From schema 39 the credits and live returns of a line share one
+  running total. Each takes the VAT the line's rate gives for the net taken
+  back so far, rounded once, less the VAT taken before it, and the
+  withholding on that VAT the same way. So a document's VAT stays within one
+  smallest amount of the currency (0.01 in lira, 1 in yen) of its own net
+  times the rate, and its withholding is never more than its VAT. The
+  document that ends the line takes exactly what is left of it. None takes
+  more than the line and the invoice have left. Taxes rounded on the total
+  can put a line further from its rate than that: each document then stays
+  within the smallest amount and takes part of the difference, and the one
+  that ends the line takes the rest of it, as the invoice did. Where that
+  rounding left a line with a VAT below nought or a withholding above its
+  VAT, those smallest amounts come back with the invoice's other lines.
+  Base amounts use the same difference
   on converted totals, as the invoice converts each tax once.
   The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
   It names the original invoice in BillingReference and writes quantity 1 because
@@ -241,10 +249,12 @@ name it (spec 020).
   invoice of its own (2026-10-02).
   From schema 39 a return line stores net, VAT and withholding. Older
   rows keep their quantity-based amounts where a field is absent.
+  A return's net is its part of the line, rounded. Its VAT and withholding
+  come from the running total the line shares with its price credits, above.
   The last live quantity or the return that exhausts the line alongside
   price credits takes the remainder. Each amount is limited to what is
   left on both the line and invoice, and the withholding that stays is
-  never more than the net and VAT that stay. Older credits that exceeded their
+  never more than the VAT that stays. Older credits that exceeded their
   line keep their entries. A return cannot be voided while a later live
   return or price credit depends on any of its lines. The invoice version
   when each line was added determines the order. For two older rows the
@@ -276,8 +286,8 @@ name it (spec 020).
   a fraction of the VAT left after that discount. `owed`, `total`, the
   receivables, the aging, the credits, the bank's suggestions and a
   salesperson's month read those amounts, and a later change of the policy,
-  a rate or a product does not move an issued invoice. A return is that part
-  of the line it reverses; a price note on a formula line charges the line's
+  a rate or a product does not move an issued invoice. A return's net is
+  that part of the line it reverses, with the VAT its rate gives; a price note on a formula line charges the line's
   own share of VAT. A draft, or a line an older build issued before its
   upgrade's one-time backfill, is worked out with the platform's
   `fn::money_line_gross` and `fn::money_line_withheld`, as before.

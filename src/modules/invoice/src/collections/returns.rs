@@ -7,14 +7,14 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
-use crate::allocation::Returned;
+use crate::allocation::{Credits, Returned};
 use crate::invoices::tidy;
 use crate::model::{
     Line, NewReturn, NewReturnLine, Return, ReturnLine, ReturnLineRow, ReturnRow, Returnable,
     Voiding,
 };
 
-use super::{RETURN_FIELDS, THROUGH_INVOICE, day, returned_part};
+use super::{RETURN_FIELDS, THROUGH_INVOICE, day, part_of, returned_part};
 
 const RETURN_LINE_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
      line.position AS position, line.description AS description, qty, line.unit AS unit, \
@@ -205,22 +205,30 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
     get_return(handle, &id).await
 }
 
-/// What a quantity of a line takes back when `before` was already reversed and
-/// this is `left`. A rounded quantity share can miss the last cent in either
-/// direction, and a price credit can finish the line before all the goods come
-/// back, so the last goods or the last net take the rest.
+/// What a quantity of a line takes back. The net is that part of the line's
+/// own. Its taxes come from the running total the line shares with its price
+/// credits (`Credits::taxes_of`). A rounded quantity share can miss the last
+/// cent in either direction, and a price credit can finish the line before all
+/// the goods come back, so the last goods or the last net take the rest.
 pub(crate) fn return_taxes(
+    credits: &Credits,
+    invoice: &Returned,
     line: &Line,
+    taken: &Returned,
     qty: Decimal,
-    places: u32,
     last_goods: bool,
-    before: &Returned,
-    left: &Returned,
+    places: u32,
 ) -> Result<Returned> {
-    let (net, vat, withheld) = returned_part(line, qty, places)?;
-    let last = last_goods || before.net + net >= line.net;
-    let part = Returned { net, vat, withheld };
-    Ok(left.take(&part, last))
+    let left = credits.left(invoice, line, taken).net;
+    let net = if last_goods {
+        left
+    } else {
+        part_of(line.net, qty, line.row.qty, places)?
+            .max(Decimal::ZERO)
+            .min(left)
+    };
+    let (vat, withheld) = credits.taxes_of(invoice, line, taken, net, last_goods, places)?;
+    Ok(Returned { net, vat, withheld })
 }
 
 /// One invoice line, or part of it, on a return that stands: never more than
@@ -263,13 +271,12 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
     // put on 120, its VAT and withholding converted on its own (the
     // receivables spec, section 3).
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
-    let source = invoice
-        .lines
+    let sources = crate::allocation::reversible(&invoice.lines, places)?;
+    let source = sources
         .iter()
         .find(|line| line.row.position == input.position)
         .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
     let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
-    let credits = &standing.credits;
     // This return's other rows, which `standing` leaves out.
     let others = Returned {
         net: found.net,
@@ -277,16 +284,13 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         withheld: found.lines.iter().map(|back| back.withheld).sum(),
     };
     let took = return_taxes(
+        &standing.credits,
+        &Returned::whole(&invoice),
         source,
+        &others,
         input.qty,
-        places,
         input.qty == line.left,
-        &credits
-            .lines
-            .get(&source.row.id)
-            .cloned()
-            .unwrap_or_default(),
-        &credits.left(&Returned::whole(&invoice), source, &others),
+        places,
     )?;
     let net = others.net + took.net;
     let vat = others.vat + took.vat;

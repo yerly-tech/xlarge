@@ -61,6 +61,12 @@ async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result
     } else {
         assert_eq!((held.len(), note.withheld), (0, d("0")));
     }
+    for line in &note.lines {
+        assert!(
+            Decimal::ZERO <= line.withheld && line.withheld <= line.vat,
+            "{line:?}"
+        );
+    }
     let totals = element(head, "LegalMonetaryTotal");
     for (tag, value) in [
         ("LineExtensionAmount", note.net),
@@ -205,6 +211,50 @@ async fn returns_leave_no_more_withholding_than_the_rest_of_the_line() -> Result
     check_reversed(&world, id).await
 }
 
+/// The credit after eight returns of a small line takes the taxes of its own
+/// net, so the customer pays no less for it and the file asks for nothing back.
+#[tokio::test]
+async fn a_credit_after_small_returns_never_pays_the_customer_twice() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_withheld(&world, "TRY", None, &[("10.1", "0.13")]).await?;
+    let id = &sale.row.id;
+    for _ in 0..8 {
+        return_units(&world, id, 1, "1").await?;
+    }
+    let before = invoices::get(&world.handle, id).await?.open;
+    let small = credit_at(&world, id, 1, "0.01").await?;
+    check_file(&world, &sale, &small).await?;
+    assert!(
+        small.withheld <= small.vat,
+        "{} withheld of {}",
+        small.withheld,
+        small.vat
+    );
+    let after = invoices::get(&world.handle, id).await?.open;
+    assert_eq!(before - after, small.gross - small.withheld);
+    assert!(after <= before, "the open balance rose to {after}");
+    credit_at(&world, id, 1, "0.26").await?;
+    check_reversed(&world, id).await
+}
+
+/// Six returns of 0.03 carry 0.04 of VAT, not a rounded kurus each, so the
+/// rest of the line still has the VAT its net owes.
+#[tokio::test]
+async fn small_returns_leave_the_rest_of_the_line_its_vat() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_lines(&world, "TRY", None, &[("10", "0.03")], 0).await?;
+    let id = &sale.row.id;
+    let mut taken = Decimal::ZERO;
+    for _ in 0..6 {
+        taken += return_part(&world, id, 1, "1").await?.0.vat;
+    }
+    assert_eq!(taken, d("0.04"));
+    let rest = credit_at(&world, id, 1, "0.12").await?;
+    assert_eq!(rest.vat, d("0.02"));
+    check_file(&world, &sale, &rest).await?;
+    check_reversed(&world, id).await
+}
+
 /// The void leaves a kurus of rounding between the VAT the live credit posted
 /// and what the invoice's VAT now converts to. The next credit takes it: its
 /// VAT is a kurus below nought beside a gross above it, and the run that
@@ -330,11 +380,13 @@ impl Order<'_> {
                 .iter()
                 .find(|line| line.position == position)
                 .expect("the credited line");
-            self.left[at] = self.left[at].less(Part {
+            let took = Part {
                 net: took.net,
                 vat: took.vat,
                 held: took.withheld,
-            });
+            };
+            self.left[at] = self.left[at].less(took);
+            self.check_taxes(at, took);
         }
         self.check().await
     }
@@ -350,6 +402,7 @@ impl Order<'_> {
             held: line.withheld,
         };
         self.left[at] = self.left[at].less(took);
+        self.check_taxes(at, took);
         self.goods[at] -= qty;
         self.live.push((at, qty, took, voiding));
         self.check().await
@@ -378,6 +431,41 @@ impl Order<'_> {
         };
         self.check().await?;
         Ok(voided)
+    }
+
+    /// A document's taxes are its own net's, and its line's running total is
+    /// what the rate gives for all the net taken back, rounded once. Rounding
+    /// on the total can give a line another VAT of its own, which only the
+    /// arithmetic's own test follows.
+    fn check_taxes(&self, at: usize, took: Part) {
+        assert!(
+            Decimal::ZERO <= took.held && took.held <= took.vat,
+            "{took:?} after {}",
+            self.told
+        );
+        let line = &self.sale.lines[at];
+        let places = line.net.scale();
+        let rounded = |of: Decimal| {
+            of.round_dp_with_strategy(places, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
+        };
+        let rate = line.row.vat_rate / Decimal::ONE_HUNDRED;
+        let fraction = line.row.withholding_fraction.unwrap_or_default();
+        if line.vat != rounded(line.net * rate) || line.withheld != rounded(line.vat * fraction) {
+            return;
+        }
+        assert!(
+            (took.vat - took.net * rate).abs() <= Decimal::new(1, places),
+            "{took:?} after {}",
+            self.told
+        );
+        let left = self.left[at];
+        let vat = rounded((line.net - left.net) * rate);
+        assert_eq!(
+            (line.vat - left.vat, line.withheld - left.held),
+            (vat, rounded(vat * fraction)),
+            "{took:?} after {}",
+            self.told
+        );
     }
 
     /// Nothing is past nought: not a line, the invoice or an account.

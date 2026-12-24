@@ -18,7 +18,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
-use crate::allocation::Returned;
+use crate::allocation::{Credits, Returned};
 
 /// One amount on the note, naming a line of the original invoice by its position.
 #[derive(Debug, Clone, Deserialize)]
@@ -169,7 +169,11 @@ pub(crate) fn priced(
 }
 
 /// One note amount against an invoice line as `invoices::get` worked it out.
-fn amounts(net: Decimal, line: &crate::model::Line, places: u32) -> Result<(Decimal, Decimal)> {
+pub(crate) fn amounts(
+    net: Decimal,
+    line: &crate::model::Line,
+    places: u32,
+) -> Result<(Decimal, Decimal)> {
     priced(
         net,
         line.row.vat_rate,
@@ -179,34 +183,29 @@ fn amounts(net: Decimal, line: &crate::model::Line, places: u32) -> Result<(Deci
     )
 }
 
-/// The VAT and withholding a price credit takes: the rate on the cumulative
-/// net, less what earlier credits and live returns reversed (`before`), and
-/// never more than is `left`. Taxes rounded on the total can leave a line
-/// less VAT than its rate gives. The credit that ends the line takes the rest.
+/// The VAT and withholding a price credit takes, from the running total its
+/// line shares with the customer's returns (`Credits::taxes_of`). A net past
+/// what the line has left is refused.
 pub(crate) fn credit_taxes(
+    credits: &Credits,
+    invoice: &Returned,
     line: &crate::model::Line,
+    taken: &Returned,
     net: Decimal,
     places: u32,
-    before: &Returned,
-    left: &Returned,
 ) -> Result<(Decimal, Decimal)> {
-    let net_left = (line.net - before.net).max(Decimal::ZERO);
+    let before = credits
+        .lines
+        .get(&line.row.id)
+        .map_or(Decimal::ZERO, |line| line.net);
+    let net_left = (line.net - before).max(Decimal::ZERO);
     if net > net_left {
         return Err(AppError::new("invoice.credit_exceeds_line")
             .with("position", line.row.position.to_string())
             .with("left", net_left.normalize().to_string())
             .on_field("net"));
     }
-    let total = before.net + net;
-    let vat = amounts(total, line, places)?.1.min(line.vat);
-    let held = crate::invoices::withheld_of(vat, line.row.withholding_fraction, places)?;
-    let part = Returned {
-        net,
-        vat: vat - before.vat,
-        withheld: held - before.withheld,
-    };
-    let took = left.take(&part, total == line.net);
-    Ok((took.vat, took.withheld))
+    credits.taxes_of(invoice, line, taken, net, false, places)
 }
 
 /// One price note of an invoice as what it settles is worked out: its net and
@@ -548,6 +547,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     }
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
+    let sources = crate::allocation::reversible(&invoice.lines, places)?;
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut adding = Returned::default();
@@ -563,8 +563,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 .with("places", places.to_string())
                 .on_field("net"));
         }
-        let original = invoice
-            .lines
+        let original = if debit { &invoice.lines } else { &sources }
             .iter()
             .find(|found| found.row.position == line.position)
             .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
@@ -576,17 +575,13 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?,
             )
         } else {
-            let credits = &standing.credits;
             credit_taxes(
+                &standing.credits,
+                &Returned::whole(&invoice),
                 original,
+                &adding,
                 net,
                 places,
-                &credits
-                    .lines
-                    .get(&original.row.id)
-                    .cloned()
-                    .unwrap_or_default(),
-                &credits.left(&Returned::whole(&invoice), original, &adding),
             )?
         };
         adding.net += net;
