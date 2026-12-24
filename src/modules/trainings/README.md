@@ -116,7 +116,8 @@ and an address is mailed five codes an hour at most; an ask past that gets
 the same answer and no mail. A learner's session before ends only when the
 code comes back. The site has no courses while the workspace's trainings
 module is off: `/learn` answers 404. The price is whole
-kuruş, or none when the course is free. A priced course is paid through the
+minor units of the workspace's currency (2500 is 25.00 lira and 2,500 yen),
+or none when the course is free. A priced course is paid through the
 pay link: Demo, a bank transfer, or iyzico. The course opens when the
 payment is done or the transfer is chosen. Progress is one row per lesson
 and is kept.

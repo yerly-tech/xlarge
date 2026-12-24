@@ -137,6 +137,10 @@ fn the_cookie_names_the_visitor() {
 }
 
 async fn workspace(key: &str) -> Result<(Db, Handle)> {
+    workspace_in(key, None).await
+}
+
+async fn workspace_in(key: &str, currency: Option<&str>) -> Result<(Db, Handle)> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -144,7 +148,7 @@ async fn workspace(key: &str) -> Result<(Db, Handle)> {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: currency.map(str::to_string),
             state: None,
         },
     )
@@ -584,7 +588,7 @@ async fn a_pending_payment_refuses_a_fee_change() -> Result<()> {
         .await
         .expect_err("a line would change the goods");
     assert_eq!(added.code, "website.cart.closed");
-    let coded = cart::set_code(&handle, &cart_id, "SAVE10", at())
+    let coded = cart::set_code(&handle, &cart_id, "SAVE10", 2, at())
         .await
         .expect_err("a code would change the total");
     assert_eq!(coded.code, "website.cart.closed");
@@ -920,6 +924,108 @@ async fn shop_terms_are_the_merchants_and_the_order_keeps_the_time() -> Result<(
     let cleared = cart::preview(&handle, &cart_id, "TRY").await?;
     let after = cart::html("default", "en", &cleared, None, None);
     assert!(!after.contains("name=\"terms\""), "{after}");
+    engine::clear_script();
+    Ok(())
+}
+
+/// A shop with one listing at `price`, a courier at `fee` and Demo switched
+/// on, and a cart holding two of the listing.
+async fn a_shop_in(currency: &str, price: i64, fee: i64) -> Result<(Db, Handle, Ctx, String)> {
+    let (db, handle) = workspace_in("acme", Some(currency)).await?;
+    let flask = published_listing(&handle, "FLASK", "Glass flask", "flask", price).await?;
+    let method = flat_method(&handle, "Courier", fee).await?;
+    pages(&handle).await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "payment", None, None).await?;
+    xlarge_module_payment::migrate(&handle).await?;
+    plan::keep(&db, "acme", trial()).await?;
+    let ctx = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    settings::save(
+        &ctx,
+        Save {
+            kind: "demo".into(),
+            enabled: true,
+            live: false,
+            api_key: None,
+            secret: None,
+            fee_profile: None,
+            iban: None,
+            currency: None,
+            version: 0,
+        },
+    )
+    .await?;
+    let visitor = xlarge_platform::ids::new_id();
+    let cart_id = ready_cart(&handle, &visitor, &flask, &method).await?;
+    Ok((db, handle, ctx, cart_id))
+}
+
+/// A cart of 65 yen is 65 yen on the page, in the payment and on the order,
+/// and a cart of dinars keeps its third place in all three.
+#[tokio::test]
+async fn a_cart_is_in_the_currency_s_own_minor_units_everywhere() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
+    for (currency, price, fee, total, shown) in [
+        ("JPY", 25, 15, 65, "65 JPY"),
+        ("KWD", 1234, 500, 2968, "2.968 KWD"),
+        ("TRY", 2500, 1500, 6500, "65.00 TRY"),
+    ] {
+        engine::clear_script();
+        let (_db, handle, ctx, cart_id) = a_shop_in(currency, price, fee).await?;
+        let view = cart::preview(&handle, &cart_id, currency).await?;
+        assert_eq!(view.total_kurus, total, "{currency}");
+        let page = cart::html("default", "en", &view, None, None);
+        assert!(page.contains(shown), "{page}");
+
+        engine::script(Step {
+            paid: true,
+            fee_kurus: 0,
+        });
+        let paid = cart::pay(&ctx, &cart_id, ask("demo", None)).await?;
+        let opened = xlarge_module_payment::published::opened(&ctx, &paid.payment).await?;
+        assert_eq!(
+            (opened.amount_kurus, opened.currency.as_str()),
+            (total, currency)
+        );
+        let order = cart::settle(&ctx, &cart_id).await?;
+        assert_eq!(
+            (order.total_kurus, order.currency.as_str()),
+            (total, currency)
+        );
+        engine::clear_script();
+    }
+    Ok(())
+}
+
+/// A payment that was opened when the shop counted another figure settles at
+/// what it asked for, and the order says that figure.
+#[tokio::test]
+async fn a_payment_opened_before_the_change_still_settles() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
+    engine::clear_script();
+    let (_db, handle, ctx, cart_id) = a_shop_in("JPY", 25, 15).await?;
+    let attempt =
+        xlarge_module_payment::published::begin(&ctx, "demo", "cart", &cart_id, 6500, "JPY")
+            .await?;
+    handle
+        .conn()
+        .query(
+            "UPDATE shop_cart_line SET quoted_unit_kurus = 2500, quoted_line_kurus = 5000
+             WHERE cart = type::record('shop_cart', $cart);
+             UPDATE type::record('shop_cart', $cart) SET payment = $payment,
+                 quoted_goods_kurus = 5000, quoted_delivery_kurus = 1500,
+                 quoted_discount_kurus = 0, quoted_total_kurus = 6500,
+                 version = version + 1",
+        )
+        .bind(("cart", cart_id.clone()))
+        .bind(("payment", attempt.id))
+        .await?
+        .check()?;
+    engine::script(Step {
+        paid: true,
+        fee_kurus: 0,
+    });
+    let order = cart::settle(&ctx, &cart_id).await?;
+    assert_eq!((order.goods_kurus, order.total_kurus), (5000, 6500));
     engine::clear_script();
     Ok(())
 }

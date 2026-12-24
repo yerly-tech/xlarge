@@ -104,6 +104,7 @@ async fn shop_cart_at(
     else {
         return missing_page(&headers);
     };
+    let tender = tender_of(api, &tenant.0).await;
     let mut notice = None;
     let intent = text_field(&fields, "intent");
     if let Some(listing) = text_field(&fields, "listing") {
@@ -185,8 +186,14 @@ async fn shop_cart_at(
     let mut coupon_refused = false;
     if fields.contains_key("coupon") {
         let code = fields.get("coupon").map(String::as_str).unwrap_or("");
-        if let Err(err) =
-            xlarge_module_website::cart::set_code(&handle, &cart_id, code, handle.now()).await
+        if let Err(err) = xlarge_module_website::cart::set_code(
+            &handle,
+            &cart_id,
+            code,
+            tender.places,
+            handle.now(),
+        )
+        .await
         {
             notice = Some(err.code);
             coupon_refused = true;
@@ -263,15 +270,7 @@ async fn shop_cart_at(
             Err(_) => notice = Some("website.cart.no_payment".to_string()),
         }
     }
-    let currency =
-        match xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await {
-            Ok(ctx) => xlarge_platform::tenant::get_by_handle(&ctx)
-                .await
-                .map(|tenant| tenant.base_currency)
-                .unwrap_or_else(|_| "TRY".to_string()),
-            Err(_) => "TRY".to_string(),
-        };
-    let Ok(mut view) = xlarge_module_website::cart::preview(&handle, &cart_id, &currency).await
+    let Ok(mut view) = xlarge_module_website::cart::preview(&handle, &cart_id, &tender.code).await
     else {
         return missing_page(&headers);
     };
@@ -393,7 +392,9 @@ async fn shop_compare_at(
         .await
         .map(|ctx| ctx.workspace_has("stock"))
         .unwrap_or(false);
-    let Ok(page) = xlarge_module_website::compare::show(&handle, &slots, stock).await else {
+    let tender = tender_of(api, &tenant.0).await;
+    let Ok(page) = xlarge_module_website::compare::show(&handle, &slots, stock, &tender).await
+    else {
         return missing_page(&headers);
     };
     let theme = xlarge_module_website::shop::theme(&handle)
@@ -404,6 +405,7 @@ async fn shop_compare_at(
         language_of(&headers),
         &page,
         notice.as_deref(),
+        &tender,
     );
     let set = format!(
         "xl_compare={}; Path=/; HttpOnly; SameSite=Lax",
@@ -497,13 +499,14 @@ pub(super) async fn shop_html(
         .await
         .unwrap_or_else(|_| "default".into());
     let language = language_of(headers);
+    let tender = tender_of(api, tenant).await;
     match slug {
         None => {
             let (view, sort) = xlarge_module_website::shop::catalogue_choice(query);
             let (items, filters) = xlarge_module_website::shop::search(&handle, attributes)
                 .await
                 .ok()?;
-            let prices = xlarge_module_website::shop::shown_prices(&handle, &items)
+            let prices = xlarge_module_website::shop::shown_prices(&handle, &items, &tender)
                 .await
                 .ok()?;
             let (items, prices) = xlarge_module_website::shop::order_catalogue(items, prices, sort);
@@ -531,6 +534,7 @@ pub(super) async fn shop_html(
                         sort,
                         path: "/shop",
                         attributes,
+                        tender: &tender,
                         detail: true,
                     },
                 ),
@@ -562,11 +566,12 @@ pub(super) async fn shop_html(
                 .await
                 .map(|ctx| ctx.workspace_has("stock"))
                 .unwrap_or(false);
-            let offer =
-                xlarge_module_website::shop::variant_offer(&handle, &item, attributes, stock)
-                    .await
-                    .ok()
-                    .flatten();
+            let offer = xlarge_module_website::shop::variant_offer(
+                &handle, &item, attributes, stock, &tender,
+            )
+            .await
+            .ok()
+            .flatten();
             let showroom =
                 xlarge_module_website::shop::public_showroom(&handle, &item.product).await;
             let crumbs =
@@ -606,6 +611,7 @@ pub(super) async fn shop_html(
                     &crumbs,
                     &recent,
                     base.as_ref(),
+                    &tender,
                 ),
                 recent: Some(xlarge_module_website::recent::encode(&noted)),
             })

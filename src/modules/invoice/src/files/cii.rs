@@ -3,8 +3,8 @@ use rust_decimal::Decimal;
 use crate::model::{Identity, Invoice, Line};
 
 use super::shared::{
-    buyer_reference, category, compact_date, country_code, esc, money, price_of, shares, type_code,
-    unit_code, vat_id,
+    buyer_reference, category, compact_date, country_code, esc, money, price, price_of, shares,
+    type_code, unit_code, vat_id,
 };
 use super::{CII_GUIDELINE, FACTURX_GUIDELINE, FileExtras, PartyAddress, XRECHNUNG_CUSTOMIZATION};
 
@@ -49,7 +49,7 @@ pub(super) fn cii(
     ));
     x.push_str("</rsm:ExchangedDocument><rsm:SupplyChainTradeTransaction>");
     for line in &invoice.lines {
-        x.push_str(&cii_line(line));
+        x.push_str(&cii_line(line, row.places));
     }
     if !row.rounding.is_zero() {
         x.push_str(&cii_rounding(row.rounding));
@@ -147,13 +147,13 @@ pub(super) fn cii(
     x
 }
 
-fn cii_line(line: &Line) -> String {
+fn cii_line(line: &Line, places: i64) -> String {
     let row = &line.row;
     format!(
         "<ram:IncludedSupplyChainTradeLineItem><ram:AssociatedDocumentLineDocument><ram:LineID>{}</ram:LineID></ram:AssociatedDocumentLineDocument><ram:SpecifiedTradeProduct><ram:Name>{}</ram:Name></ram:SpecifiedTradeProduct><ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>{}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement><ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode=\"{}\">{}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery><ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>{}</ram:CategoryCode><ram:RateApplicablePercent>{}</ram:RateApplicablePercent></ram:ApplicableTradeTax><ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>{}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>",
         row.position,
         esc(&row.description),
-        money(price_of(line)),
+        price(price_of(line), places),
         unit_code(row.unit.as_deref()),
         row.qty.normalize(),
         category(row.vat_rate, row.exemption_code.as_deref()),

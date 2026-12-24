@@ -208,8 +208,14 @@ pub async fn set_method(
 
 /// The loyalty code on this cart. An empty code clears it. A refusal says
 /// why and leaves the cart as it was. The code is spent when the order is
-/// written, not here.
-pub async fn set_code(handle: &Handle, cart_id: &str, code: &str, at: DateTime<Utc>) -> Result<()> {
+/// written, not here. `places` are the workspace's currency's.
+pub async fn set_code(
+    handle: &Handle,
+    cart_id: &str,
+    code: &str,
+    places: u32,
+    at: DateTime<Utc>,
+) -> Result<()> {
     let cart = load(handle, cart_id).await?;
     if cart.order_id.is_some() || cart.payment.is_some() {
         return Err(AppError::new("website.cart.closed"));
@@ -221,12 +227,12 @@ pub async fn set_code(handle: &Handle, cart_id: &str, code: &str, at: DateTime<U
     if code.len() > 60 {
         return Err(AppError::new("website.coupon.unknown").on_field("code"));
     }
-    let lines = priced(handle, &cart.id).await?;
+    let lines = priced(handle, &cart.id, places).await?;
     if lines.is_empty() {
         return Err(AppError::new("website.cart.empty"));
     }
     let goods = goods_of(&lines)?;
-    let quoted = coupon::quote(handle, code, goods).await?;
+    let quoted = coupon::quote(handle, code, goods, places).await?;
     if quoted.amount_kurus.min(goods) <= 0 {
         return Err(AppError::new("website.coupon.nothing").on_field("code"));
     }

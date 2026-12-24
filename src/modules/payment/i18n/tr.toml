@@ -137,6 +137,8 @@
 "payment.provider.param" = "Param"
 "payment.provider_no_key" = "Bu sağlayıcı için anahtar yok, bu yüzden hiçbir çağrı yapılmadı."
 "payment.provider_refused" = "Sağlayıcı isteği reddetti."
+"payment.provider_currency" = "{provider} {currency} almıyor, bu yüzden hiçbir şey gönderilmedi."
+"payment.provider_amount" = "{provider} bu {currency} tutarını tam olarak alamıyor, bu yüzden hiçbir şey gönderilmedi."
 "payment.provider_bad_answer" = "Sağlayıcı bu ürünün okuyamadığı bir yanıt verdi."
 "payment.refund_at_provider" = "Parayı sağlayıcıda geri verin; bu motor iade çağrısını burada yapmaz."
 "payment.field.state" = "Durum"

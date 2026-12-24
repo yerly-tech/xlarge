@@ -74,10 +74,10 @@ async fn name_of(handle: &Handle, card: Option<&str>) -> Result<Option<String>> 
     }
 }
 
-async fn listed(ctx: &Ctx, row: AssetRow) -> Result<Listed> {
+async fn listed(ctx: &Ctx, row: AssetRow, places: u32) -> Result<Listed> {
     let holder_name = name_of(ctx.handle(), row.holder.as_deref()).await?;
     let posted = plan::posted_months(ctx.handle(), &row.id).await?;
-    let book_value = plan::book_value(&row, &posted, &today(ctx));
+    let book_value = plan::book_value(&row, &posted, places, &today(ctx));
     Ok(Listed {
         row,
         holder_name,
@@ -90,7 +90,8 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
     let posted = plan::posted_months(handle, &row.id).await?;
-    let months = plan::plan(&row, &posted);
+    let places = plan::places(ctx).await?;
+    let months = plan::plan(&row, &posted, places);
     let mut found = handle
         .conn()
         .query(
@@ -123,7 +124,7 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
         in_repair: state == "in_repair",
         live: state != "retired",
         held,
-        listed: listed(ctx, row).await?,
+        listed: listed(ctx, row, places).await?,
     })
 }
 
@@ -162,9 +163,10 @@ pub async fn list(ctx: &Ctx, filter: AssetFilter) -> Result<Listing<Listed>> {
         |row: &AssetRow| Cursor::by_id(row.id.clone()),
     )
     .await?;
+    let places = plan::places(ctx).await?;
     let mut rows = Vec::new();
     for row in listing.rows {
-        rows.push(listed(ctx, row).await?);
+        rows.push(listed(ctx, row, places).await?);
     }
     Ok(Listing {
         rows,

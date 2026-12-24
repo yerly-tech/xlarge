@@ -236,3 +236,119 @@ async fn a_group_reads_its_members_together_and_only_their_owner_reads_it() {
     let ended = call(&fixture, &owner, "workspace.group_end", json!({})).await;
     assert_eq!(ended["state"], "none", "{ended}");
 }
+
+/// A dollar member's stock worth 1000 at a rate of 0.023457 is 23.457 in the
+/// head's currency: the figures and the total are at the places that currency
+/// has, whatever the member's has.
+#[tokio::test]
+async fn the_group_s_figures_are_at_the_places_of_the_head_s_currency() {
+    let fixture = ready().await;
+    let owner = fixture.owner().await;
+    stock_worth_a_thousand(&fixture, &owner).await;
+    crate::provision_as(
+        &fixture.db,
+        NewTenant {
+            key: "head".into(),
+            name: "Head".into(),
+            timezone: None,
+            base_currency: Some("JPY".into()),
+            state: None,
+        },
+        Some("manufacturing"),
+        None,
+    )
+    .await
+    .expect("the head");
+    let head = fixture
+        .db
+        .tenant(&TenantId::parse("head").expect("a key"))
+        .await
+        .expect("its handle");
+    identity::create_user(
+        &head,
+        NewUser {
+            email: "owner@example.com".into(),
+            name: "Owner".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await
+    .expect("the same owner");
+    let platform = fixture.db.platform().await.expect("the platform");
+    let now = fixture.db.clock().now();
+    let member = fixture.tenant.as_str();
+    xlarge_platform::group::form(&platform, "head", "Holding", now)
+        .await
+        .expect("formed");
+    xlarge_platform::group::ask(&platform, "head", member, now)
+        .await
+        .expect("asked");
+    xlarge_platform::group::agree(&platform, member, now)
+        .await
+        .expect("agreed");
+    let becomes = async |tenant: &str, currency: &str| {
+        platform
+            .conn()
+            .query(
+                "UPDATE type::record('tenant', $tenant) SET base_currency = $currency, version += 1",
+            )
+            .bind(("tenant", tenant.to_string()))
+            .bind(("currency", currency.to_string()))
+            .await
+            .and_then(|response| response.check())
+            .expect("the currency changed");
+    };
+    becomes(member, "USD").await;
+
+    let registry = crate::modules::registry().expect("a registry");
+    for (currency, stock) in [("JPY", "23"), ("KWD", "23.457"), ("TRY", "23.46")] {
+        becomes("head", currency).await;
+        let grant = identity::sign_in(&head, "owner@example.com", "a long enough password")
+            .await
+            .expect("signed in");
+        let ctx = xlarge_platform::context::Ctx::open(
+            &fixture.db,
+            &xlarge_platform::files::Store::in_memory(),
+            "head",
+            &grant.token,
+        )
+        .await
+        .expect("the head's session");
+        registry
+            .call(
+                &ctx,
+                "currency.set_rate",
+                json!({ "currency": "USD", "day": ctx.today().to_string(), "rate": "0.023457" }),
+            )
+            .await
+            .expect("a rate");
+        let figures = registry
+            .call(
+                &ctx,
+                "workspace.group_figures",
+                json!({ "period": "this_month" }),
+            )
+            .await
+            .expect("the figures");
+        assert_eq!(figures["currency"], currency, "{figures}");
+        let of_member = figures["members"]
+            .as_array()
+            .expect("members")
+            .iter()
+            .find(|one| one["id"] == member)
+            .expect("the member");
+        assert_eq!(of_member["currency"], "USD", "{figures}");
+        assert_eq!(of_member["stock"], stock, "{figures}");
+        assert_eq!(figures["total"]["stock"], stock, "{figures}");
+        // The browser writes the same figures, at places it is told here.
+        let shell = registry
+            .call(&ctx, "shell.describe", json!({}))
+            .await
+            .expect("the shell");
+        let places = &shell["currencyPlaces"];
+        assert_eq!(places["JPY"], 0, "{places}");
+        assert_eq!(places["KWD"], 3, "{places}");
+        assert_eq!(places["TRY"], serde_json::Value::Null, "{places}");
+    }
+}

@@ -84,6 +84,7 @@ pub async fn page(
         courses,
         course,
         currency: currency.trim().to_ascii_uppercase(),
+        places: xlarge_module_payment::published::places_of(handle, currency).await?,
         asked: None,
     })
 }
@@ -119,6 +120,7 @@ async fn course_page(
         summary: row.summary,
         price_kurus: row.price_kurus,
         currency: currency.trim().to_ascii_uppercase(),
+        places: xlarge_module_payment::published::places_of(handle, currency).await?,
         admitted,
         signed_in: learner.is_some(),
         lessons: lessons

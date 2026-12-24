@@ -21,13 +21,19 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+/// A workspace without the currency module, as one may be: its amounts are in
+/// a currency all the same.
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -78,8 +84,12 @@ struct World {
 }
 
 async fn world() -> Result<World> {
+    world_in("TRY").await
+}
+
+async fn world_in(currency: &str) -> Result<World> {
     let db = Db::in_memory().await?;
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     person(&handle, "manager@acme.test", Role::Manager).await?;
     for n in 1..=3 {
         person(&handle, &format!("staff{n}@acme.test"), Role::Staff).await?;
@@ -912,4 +922,37 @@ async fn workplace_rows_stay_behind_their_company() -> Result<()> {
         "workplace.no_such_task",
     );
     Ok(())
+}
+
+/// Three heads at 1.5215 each come to 4.5645, kept at the places the
+/// workspace's currency has, on the day and in the month.
+async fn catering_places(currency: &str, cost: &str) -> Result<()> {
+    let world = world_in(currency).await?;
+    let manager = world.on(WEDNESDAY, "manager@acme.test").await?;
+    let served: NewCatering = serde_json::from_value(serde_json::json!({
+        "day": "2026-10-14", "what": "Tea", "headcount": 3, "unitCost": "1.5215",
+    }))
+    .expect("a catering");
+    let cost: rust_decimal::Decimal = cost.parse().expect("an amount");
+    let one = catering::create(&manager, served).await?;
+    assert_eq!(one.cost, cost, "{currency}");
+    let october = catering::month(&manager, MonthFilter::default()).await?;
+    assert_eq!(october.cost, cost, "{currency}");
+    assert_eq!(october.currency, currency);
+    Ok(())
+}
+
+#[tokio::test]
+async fn catering_places_jpy() -> Result<()> {
+    catering_places("JPY", "5").await
+}
+
+#[tokio::test]
+async fn catering_places_kwd() -> Result<()> {
+    catering_places("KWD", "4.565").await
+}
+
+#[tokio::test]
+async fn catering_places_try() -> Result<()> {
+    catering_places("TRY", "4.56").await
 }

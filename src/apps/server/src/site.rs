@@ -414,6 +414,16 @@ async fn opened(
     Some((handle, theme, language_of(headers)))
 }
 
+/// The currency the workspace's shop sells in. Lira when the workspace cannot
+/// be read: its page is not drawn either.
+async fn tender_of(api: &Api, tenant: &TenantId) -> xlarge_module_website::tender::Tender {
+    use xlarge_module_website::tender::Tender;
+    match xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.as_str()).await {
+        Ok(ctx) => Tender::of(&ctx).await.unwrap_or_else(|_| Tender::lira()),
+        Err(_) => Tender::lira(),
+    }
+}
+
 async fn page_at(api: &Api, tenant: Option<&Extension<TenantId>>, path: &str) -> Response {
     let Some(tenant) = tenant else {
         return json_missing();

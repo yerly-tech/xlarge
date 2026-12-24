@@ -98,7 +98,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: At = read(input)?;
-                    ctx.remember(&deals::deal_row(ctx.handle(), &at.id).await?);
+                    ctx.remember(&deals::shown_row(&ctx, &at.id).await?);
                     out(&deals::win_deal(&ctx, at).await?)
                 })
             },
@@ -114,7 +114,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let losing: Losing = read(input)?;
-                    ctx.remember(&deals::deal_row(ctx.handle(), &losing.id).await?);
+                    ctx.remember(&deals::shown_row(&ctx, &losing.id).await?);
                     out(&deals::lose_deal(&ctx, losing).await?)
                 })
             },
@@ -130,7 +130,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: At = read(input)?;
-                    ctx.remember(&deals::deal_row(ctx.handle(), &at.id).await?);
+                    ctx.remember(&deals::shown_row(&ctx, &at.id).await?);
                     out(&deals::reopen_deal(&ctx, at).await?)
                 })
             },

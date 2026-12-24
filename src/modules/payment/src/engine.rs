@@ -136,6 +136,12 @@ async fn begin_with_key(
     if !provider_for(kind)?.allows(&currency) {
         return Err(AppError::new("payment.currency").on_field("currency"));
     }
+    // A card provider takes the currencies its own document names. A demo and
+    // a transfer send nothing to one.
+    if !matches!(kind, "demo" | "transfer") {
+        let places = xlarge_module_sales::published::places_of(ctx.handle(), &currency).await?;
+        crate::units::taken(kind, &currency, places)?;
+    }
     if amount_kurus <= 0 {
         return Err(AppError::new("payment.refund_state").on_field("amountKurus"));
     }

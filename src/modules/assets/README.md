@@ -11,6 +11,7 @@ the books once per asset and month.
 | Edition | community |
 | Group | commercial |
 | Depends on | employees |
+| Uses | currency |
 | Schema version | 2 |
 
 ## The rules the database keeps
@@ -33,9 +34,13 @@ the books once per asset and month.
 - A hand-over moves the asset's holder at the version read, ending the
   custody before and starting the new in the same transaction: the asset's
   row is the guard (`just rehearse fleet`).
-- The plan is read, never kept: (cost − salvage) ÷ life to the cent, the
-  last month taking what is left, from the month after acquisition, none
-  from the month it was retired in.
+- The plan is read, never kept: (cost − salvage) ÷ life at the places the
+  workspace's currency has, the last month taking what is left, from the
+  month after acquisition. Where that rounding would pass the total the months
+  are even instead, a unit apart at most: 1,000 yen over 60 months is 17s and
+  16s. There is none from the month it was retired in. A month in
+  the books keeps the amount it was told with; the months still to come share
+  what is left, so the plan's sum is the cost less the salvage value.
 - The nightly run tells the books the month just ended, once per asset and
   month (`asset.depreciation`: the category's expense account against its
   accumulated depreciation), the month's row and the entry due in one

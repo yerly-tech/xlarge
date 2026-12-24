@@ -290,6 +290,9 @@ async fn event_at(
         return missing_page(&headers);
     };
     page.zone = zone;
+    page.places = xlarge_module_website::tender::places_of(&handle, &currency)
+        .await
+        .unwrap_or(2);
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());

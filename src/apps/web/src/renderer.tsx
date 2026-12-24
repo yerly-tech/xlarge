@@ -17,7 +17,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 import { For, Portal, Show, type JSX } from "@solidjs/web";
 import { atPath, MORE, type AppError, type Component } from "./protocol";
-import { count, decimal, moment, money, monthDay } from "./workspace";
+import { count, decimal, minorUnits, moment, money, monthDay } from "./workspace";
 import { defaultOf, draftKey, refusals } from "./checks";
 import { Icon } from "./icons";
 import { ACCENT, accentOf, toneOf, type Tone } from "./look";
@@ -28,7 +28,6 @@ import { language, loadWholeWords, t } from "./i18n";
 import { confirmation, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
-import { fromKurus } from "./figures";
 import { Badge } from "./components/badge";
 import { EmptyState } from "./components/empty";
 import { Refusal, Toast } from "./components/feedback";
@@ -2397,8 +2396,9 @@ function shown(value: unknown, format: string, currency?: unknown): string {
     case "money":
       return money(value, typeof currency === "string" ? currency : undefined);
     case "kurus":
-      // Whole minor units, drawn as major units: 1250 kurus is 12.50 (spec 200).
-      return money(fromKurus(value), typeof currency === "string" ? currency : undefined);
+      // Whole minor units, drawn as major units at the currency's own places:
+      // 1250 is 12.50 lira and 1,250 yen (spec 200).
+      return minorUnits(value, typeof currency === "string" ? currency : undefined);
     case "number":
       return count(value);
     case "decimal":

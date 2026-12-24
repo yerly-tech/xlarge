@@ -42,6 +42,7 @@ impl CouponBook for Book {
         _handle: &'a Handle,
         code: &'a str,
         goods_kurus: i64,
+        _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Quoted>> + Send + 'a>> {
         let code = code.trim().to_uppercase();
         Box::pin(async move {
@@ -311,24 +312,24 @@ async fn a_code_comes_off_the_cart_and_a_refusal_says_why() -> Result<()> {
     let method = method(&handle, 1500).await?;
     let cart_id = ready(&handle, &xlarge_platform::ids::new_id(), &listing, &method).await?;
 
-    let used = cart::set_code(&handle, &cart_id, "used", at())
+    let used = cart::set_code(&handle, &cart_id, "used", 2, at())
         .await
         .expect_err("spent");
     assert_eq!(used.code, "website.coupon.used");
-    let dead = cart::set_code(&handle, &cart_id, "dead", at())
+    let dead = cart::set_code(&handle, &cart_id, "dead", 2, at())
         .await
         .expect_err("inactive");
     assert_eq!(dead.code, "website.coupon.inactive");
-    let empty = cart::set_code(&handle, &cart_id, "empty", at())
+    let empty = cart::set_code(&handle, &cart_id, "empty", 2, at())
         .await
         .expect_err("no balance");
     assert_eq!(empty.code, "website.coupon.empty");
-    let unknown = cart::set_code(&handle, &cart_id, "nope", at())
+    let unknown = cart::set_code(&handle, &cart_id, "nope", 2, at())
         .await
         .expect_err("unknown");
     assert_eq!(unknown.code, "website.coupon.unknown");
 
-    cart::set_code(&handle, &cart_id, "save10", at()).await?;
+    cart::set_code(&handle, &cart_id, "save10", 2, at()).await?;
     let view = cart::preview(&handle, &cart_id, "TRY").await?;
     assert_eq!(view.goods_kurus, 5000);
     assert_eq!(view.discount_kurus, 500, "ten per cent of the goods");
@@ -352,13 +353,13 @@ async fn a_code_comes_off_the_cart_and_a_refusal_says_why() -> Result<()> {
     );
     assert!(de.contains("Dieser Code ist nicht aktiv."), "{de}");
 
-    cart::set_code(&handle, &cart_id, "gift", at()).await?;
+    cart::set_code(&handle, &cart_id, "gift", 2, at()).await?;
     let gift = cart::preview(&handle, &cart_id, "TRY").await?;
     assert_eq!(gift.discount_kurus, 1500, "a gift card's balance");
-    cart::set_code(&handle, &cart_id, "buyx", at()).await?;
+    cart::set_code(&handle, &cart_id, "buyx", 2, at()).await?;
     let free = cart::preview(&handle, &cart_id, "TRY").await?;
     assert_eq!(free.discount_kurus, 2500, "the free item");
-    cart::set_code(&handle, &cart_id, "", at()).await?;
+    cart::set_code(&handle, &cart_id, "", 2, at()).await?;
     let cleared = cart::preview(&handle, &cart_id, "TRY").await?;
     assert_eq!(cleared.discount_kurus, 0);
     assert!(cleared.coupon.is_none());
@@ -370,7 +371,7 @@ async fn a_single_use_code_is_spent_once_with_the_order() -> Result<()> {
     install();
     let (_db, handle, ctx, listing, method) = pay_ready("once").await?;
     let first = ready(&handle, &xlarge_platform::ids::new_id(), &listing, &method).await?;
-    cart::set_code(&handle, &first, "ONCE", at()).await?;
+    cart::set_code(&handle, &first, "ONCE", 2, at()).await?;
     let paid = cart::pay(&ctx, &first, ask()).await?;
     let order = paid.order.expect("the order");
     let stored = cart::settle(&ctx, &first).await?;
@@ -381,7 +382,7 @@ async fn a_single_use_code_is_spent_once_with_the_order() -> Result<()> {
     assert_eq!(locks(&handle).await?, vec!["ONCE".to_string()]);
 
     let second = ready(&handle, &xlarge_platform::ids::new_id(), &listing, &method).await?;
-    cart::set_code(&handle, &second, "once", at()).await?;
+    cart::set_code(&handle, &second, "once", 2, at()).await?;
     let again = cart::pay(&ctx, &second, ask())
         .await
         .expect_err("the code is spent");
@@ -405,7 +406,7 @@ async fn a_refused_spend_writes_neither_the_order_nor_the_use() -> Result<()> {
     install();
     let (_db, handle, ctx, listing, method) = pay_ready("break").await?;
     let cart_id = ready(&handle, &xlarge_platform::ids::new_id(), &listing, &method).await?;
-    cart::set_code(&handle, &cart_id, "BREAK", at()).await?;
+    cart::set_code(&handle, &cart_id, "BREAK", 2, at()).await?;
     let refused = cart::pay(&ctx, &cart_id, ask())
         .await
         .expect_err("the spend is refused");
@@ -441,7 +442,7 @@ async fn a_code_that_covers_the_cart_is_not_a_free_order() -> Result<()> {
     )
     .await?;
     cart::set_method(&handle, &cart_id, &free, at()).await?;
-    cart::set_code(&handle, &cart_id, "ALL", at()).await?;
+    cart::set_code(&handle, &cart_id, "ALL", 2, at()).await?;
     let view = cart::preview(&handle, &cart_id, "TRY").await?;
     assert_eq!(view.discount_kurus, 2500);
     assert_eq!(view.total_kurus, 0);

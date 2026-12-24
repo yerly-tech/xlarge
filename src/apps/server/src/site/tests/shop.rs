@@ -594,6 +594,7 @@ fn cart_page_with(language: &str, notice: &str) -> String {
         discount_kurus: 0,
         total_kurus: 0,
         currency: "TRY".to_string(),
+        places: 2,
         coupon: None,
         coupon_notice: None,
         distance_href: None,

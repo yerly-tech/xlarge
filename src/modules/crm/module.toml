@@ -2,7 +2,7 @@ key = "crm"
 name = "Leads"
 group = "commercial"
 edition = "community"
-schema_version = 13
+schema_version = 14
 # A lead may be a partner's, and a won one becomes a partner.
 depends_on = ["partners"]
 # A won lead's quote where the workspace has sales (spec 081);
@@ -228,6 +228,7 @@ quantities = [
   "crm_whatsapp_thread.version",
   "crm_team_member.sequence", "crm_assign_rule.sequence", "crm_assign_turn.at",
   "crm_deal.monthly_kurus", "crm_deal.recurring_kurus",
+  "crm_deal.monthly_places", "crm_deal.recurring_places",
   "crm_recurring_plan.months", "crm_recurring_plan.position", "crm_recurring_plan.version",
   "crm_activity_plan.version", "crm_activity_plan_step.days_after",
   "crm_activity_plan_step.sequence", "crm_activity_plan_step.version",

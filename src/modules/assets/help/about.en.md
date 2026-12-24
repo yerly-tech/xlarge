@@ -15,7 +15,7 @@ A **fixed asset** is something the business owns and uses for years: a machine, 
 4. **Depreciation plan** shows it month by month: what each month takes off, what has been taken so far and what it is worth then, and which months are in the books.
 
 ## Good to know
-- The plan is straight-line: what it cost less its salvage value, divided by its life, rounded to the cent, from the month after it was acquired; the last month takes what is left, so the months add up exactly.
+- The plan is straight-line: what it cost less its salvage value, divided by its life, rounded to the smallest unit of the workspace's currency, from the month after it was acquired; the last month takes what is left, so the months add up exactly.
 - Every night the month just ended is told to the books, once per asset and month: its category's expense account (770 unless the owner says otherwise) against its accumulated depreciation (257). A manager can post a month by name with **Post a month's depreciation** in **Asset categories**.
 - Retired, an asset is depreciated no more from the month it was retired in. Once a month of it is in the books, its cost, salvage value, life, day and category no longer change; its name and note still do.
 - A code is one of a code however it is written: DB-001 and db-001 are the same asset.

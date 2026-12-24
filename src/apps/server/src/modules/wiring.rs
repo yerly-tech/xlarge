@@ -100,6 +100,10 @@ macro_rules! wiring_in_this_build {
             // (spec 178, ADR 0050). Named in `figures_port`, so this file
             // still names each module once.
             crate::figures_port::wire();
+            // The door tells the browser how many places each currency has.
+            // Currency answers by name (ADR 0050). Named in `places_port`, so
+            // this file still names each module once.
+            crate::places_port::wire();
             // A mail is written from a ready text through the port the
             // platform owns. Content templates answers, filling its subject
             // and body from the record (spec 178, ADR 0050). Named in

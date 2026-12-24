@@ -6,7 +6,9 @@ edition = "community"
 schema_version = 2
 # Custody is a staff card's.
 depends_on = ["employees"]
-uses = []
+# How many places the workspace's currency has. The answer is the list the
+# currency module's crate carries, so a workspace without that module has it.
+uses = ["currency"]
 
 # All ten extension points, declared even where empty, so a reader never has
 # to wonder whether this module reaches into something.
