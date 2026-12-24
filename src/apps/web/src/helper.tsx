@@ -103,6 +103,7 @@ type Step = ReviewStep & {
   /** A report's surface, when the tool that answered was `report.run`. */
   answer?: Report;
   pressed?: boolean;
+  approved?: boolean;
   /** Present when this step opened a screen. The shell draws it. */
   open?: OpenedScreen;
   /** Two or three screens one open drew. The shell holds them side by side. */
@@ -857,7 +858,7 @@ export function Helper(props: {
                   </Show>
                   <For each={said().steps?.filter((step) => step.outcome === "waiting" || step.pressed)}>
                     {(step) => (
-                      <Show when={!step.pressed} fallback={<p>{t("agents.outcome.taken")} — {t(`audit.action.${step.action}`)}</p>}>
+                      <Show when={!step.pressed} fallback={<p>{t(step.code ?? (step.approved ? "agents.approval_done" : "agents.outcome.taken"))} — {t(`audit.action.${step.action}`)}</p>}>
                       <StepReview
                         step={step}
                         card={batch!.card(step)}

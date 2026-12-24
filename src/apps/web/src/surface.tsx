@@ -533,7 +533,7 @@ export function createSurface(
         context: sent,
       },
     };
-    const retry = review
+    const retry = review && (review.key || action === "agents.ask" || action === "agents.review_status")
       ? { headers: review.key ? withRetryKey(headers(), review.key) : headers(), finish: (_attempt: Attempt) => {} }
       : retryHeaders(action, from, context ?? {});
     const read = await askedBody(() =>
@@ -590,7 +590,7 @@ export function createSurface(
         return false;
       }
       review?.receive((body ?? {}) as Record<string, unknown>);
-      if (action !== "agents.ask") events.acted?.(action);
+      if (action !== "agents.ask" && action !== "agents.review_status") events.acted?.(action);
       return true;
     }
 

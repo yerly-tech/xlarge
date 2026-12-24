@@ -139,3 +139,30 @@ test("a standalone card also reads the approval answer", async () => {
   assert.equal(card.state(), "approval");
   assert.equal(await card.take(), false);
 });
+
+for (const decision of ["approved", "refused"]) {
+  test(`checking a mixed batch reports ${decision} without another write`, async () => {
+    const pending = { ...step, reviewKey: "pending" };
+    const resume = { keys: ["first", "pending"] };
+    const calls = [];
+    let answer;
+    const batch = reviewBatch({ steps: [step, pending], resume }, async (action, input, _, __, ___, review) => {
+      calls.push(action);
+      if (action === "agents.review_status") {
+        assert.deepEqual(input, { key: "pending", action: step.action });
+        review.receive({ [decision]: true });
+      } else if (action === "agents.ask") {
+        assert.deepEqual(input, { resume });
+        review.receive(decision === "refused" ? { stopped: "agents.approval_refused" } : {});
+      } else review.receive({ waiting: review.key === "pending" });
+      return true;
+    }, () => true, (body) => { answer = body; });
+    await batch.card(pending).take();
+    await batch.card(step).take();
+    assert.equal(answer, undefined);
+    await batch.card(pending).check();
+    assert.deepEqual(calls, [step.action, step.action, "agents.review_status", "agents.ask"]);
+    assert.equal(answer.steps[0].outcome, "done");
+    assert.equal(answer.steps[1].outcome, decision === "approved" ? "done" : "refused");
+  });
+}

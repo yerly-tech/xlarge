@@ -6,6 +6,9 @@ export type ReviewColumn = { label?: string; format?: string; lookup?: string };
 export type ReviewStep = {
   action: string;
   outcome: string;
+  company?: string;
+  companyName?: string;
+  reviewKey?: string;
   input: Record<string, unknown>;
   opensAfter?: { screen: string; field: string };
   preview?: Record<string, ReviewColumn & { value: unknown; columns?: Record<string, ReviewColumn> }>;
@@ -49,7 +52,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
   stop: () => void;
   complete: (body: Record<string, unknown>) => void;
 }) {
-  const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed">("ready");
+  const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed" | "approval" | "approved" | "refused">("ready");
   const [error, setError] = createSignal<AppError | null>(null);
   // Signal writes are batched in the browser. Close the gate synchronously,
   // including for a second click in the very same event loop turn.
@@ -60,6 +63,30 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
     setState("cancelled");
     review?.stop();
     return true;
+  };
+  const key = review?.key ?? step.reviewKey;
+  const [checking, setChecking] = createSignal(false);
+  let inProgress = false;
+  const check = async () => {
+    if (!key || inProgress || state() !== "approval" || (review && !review.active())) return;
+    inProgress = true;
+    setChecking(true);
+    setError(null);
+    try {
+      await send("agents.review_status", { key, action: step.action }, undefined, "steps", setError, {
+        receive: (body) => {
+          if (body.waiting || (review && !review.active())) return;
+          if (!body.approved && !body.refused) return;
+          setState(body.refused ? "refused" : "approved");
+          review?.complete(body);
+        },
+      });
+    } catch {
+      setError({ code: "shell.failed" });
+    } finally {
+      inProgress = false;
+      setChecking(false);
+    }
   };
   const take = async () => {
     if (!ready) return false;
@@ -74,8 +101,21 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
     setError(null);
     try {
       let body: Record<string, unknown> = {};
-      const ok = await send(step.action, step.input, undefined, "steps", (reason) => setError(reason),
-        review && { key: review.key, receive: (result) => { body = result; } });
+      let wrongCompany = false;
+      const ok = await send(step.action, step.input, undefined, "steps", (reason) => {
+        wrongCompany = reason.code === "agents.review_company";
+        setError(reason);
+      },
+        { key, receive: (result) => { body = result; } });
+      if (!ok && wrongCompany) {
+        ready = true;
+        setState("ready");
+        return false;
+      }
+      if (ok && (body.waiting || body.refused || body.approved)) {
+        setState(body.waiting ? "approval" : body.refused ? "refused" : "approved");
+        return false;
+      }
       if (review) {
         setState(ok ? "taken" : "failed");
         if (ok && !body.repeated) review.complete(body);
@@ -98,7 +138,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
       return false;
     }
   };
-  return { state, error, take, cancel };
+  return { state, error, take, cancel, check, checking, canCheck: !!key };
 }
 
 export type Resume = { keys: string[] };
@@ -133,10 +173,11 @@ export function reviewBatch(
           // An earlier navigation has already been displayed.
           return { ...step, open: undefined, panels: undefined, guide: undefined };
         }
+        if (made.refused) return { ...step, outcome: "refused", code: "agents.approval_refused", pressed: true };
         const link = step.opensAfter;
         const id = link && made[link.field];
         const opens = link && id ? { screen: link.screen, about: { id } } : undefined;
-        return { ...step, outcome: "done", pressed: true, opens };
+        return { ...step, outcome: "done", pressed: true, approved: made.approved, opens };
       });
       next({ ...body, steps: [...previous, ...(Array.isArray(body.steps) ? body.steps : [])] });
     };

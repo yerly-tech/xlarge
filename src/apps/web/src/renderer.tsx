@@ -450,7 +450,7 @@ function Steps(props: Props): JSX.Element {
     const original = props.ctx.answer();
     const here = answered();
     const session = token();
-    if (!here?.resume) return;
+    if (!here || !steps().some((step) => step.outcome === "waiting")) return;
     const group = reviewBatch({ steps: steps(), resume: here.resume as Resume }, props.ctx.send,
       () => answered() === here && token() === session,
       (body) => setContinuation({ original, body }));
@@ -461,6 +461,10 @@ function Steps(props: Props): JSX.Element {
     });
     return group;
   });
+  const decision = (step: AgentStep) => {
+    const state = batch()?.card(step)?.state();
+    return state === "approval" || state === "approved" || state === "refused" ? state : undefined;
+  };
   const cancelled = (step: AgentStep) => batch()?.card(step)?.state() === "cancelled";
   const failed = (step: AgentStep) => batch()?.card(step)?.state() === "failed";
   // A write has its words in the chain's dictionary; a read is a look, into
@@ -480,13 +484,13 @@ function Steps(props: Props): JSX.Element {
   // person, or else the last one. Marked by a shape and by aria-current, never
   // by colour alone. Each step's own outcome is the server's.
   const current = () => {
-    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !taken().includes(step) && !cancelled(step) && !failed(step));
+    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !decision(step) && !taken().includes(step) && !cancelled(step) && !failed(step));
     return waiting >= 0 ? waiting : steps().length - 1;
   };
   const stateOf = (step: AgentStep) =>
-    failed(step) || cancelled(step) ? "refused" :
-    step.outcome === "waiting" && taken().includes(step) ? "taken" : step.outcome;
-  const MARK: Record<string, string> = { done: "check", taken: "check", refused: "x", waiting: "circle" };
+    decision(step) ?? (failed(step) || cancelled(step) ? "refused" :
+    step.outcome === "waiting" && taken().includes(step) ? "taken" : step.outcome);
+  const MARK: Record<string, string> = { done: "check", taken: "check", approved: "check", refused: "x", waiting: "circle" };
   return (
     <Show when={answered() && Array.isArray(answered()?.[String(p().answer ?? "steps")])}>
       <section class="flex flex-col gap-3" aria-live="polite">
@@ -524,7 +528,7 @@ function Steps(props: Props): JSX.Element {
                         <Show when={step.outcome === "refused"}>
                           <Badge tone="danger">{props.ctx.t(step.code ?? "agents.outcome.refused")}</Badge>
                         </Show>
-                        <Show when={step.outcome === "waiting" && !failed(step)}>
+                        <Show when={step.outcome === "waiting" && !failed(step) && !decision(step)}>
                           <Show
                             when={taken().includes(step) || cancelled(step)}
                             fallback={
@@ -558,7 +562,7 @@ function Steps(props: Props): JSX.Element {
                           )}
                         </Show>
                       </div>
-                      <Show when={asking() === step}>
+                      <Show when={asking() === step || decision(step)}>
                         <StepReview
                           step={step}
                           card={batch()?.card(step) ?? confirmation(step, props.ctx.send)}
@@ -680,6 +684,15 @@ export function StepReview(props: {
         <p role="alert">{card.error()?.code === "shell.failed" || card.error()?.code === "once.in_flight"
           ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
       }>
+      <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved"}>
+        <p role="status">{t(card.state() === "approval" ? "agents.approval_waiting" :
+          card.state() === "approved" ? "agents.approval_done" : "agents.approval_refused")}</p>
+        <Show when={card.state() === "approval" && card.canCheck}>
+          <button type="button" class="xl-button" disabled={card.checking()} onClick={card.check}>{t("agents.check_approval")}</button>
+          <Show when={card.error()}>{(reason) => <p role="alert">{t(reason().code, reason().params)}</p>}</Show>
+        </Show>
+      </Show>
+      <Show when={card.state() === "ready" || card.state() === "sending" || card.state() === "taken"}>
       <Show when={card.state() !== "taken"} fallback={<p tabindex="-1" ref={focusAnswer}>{t("agents.outcome.taken")}</p>}>
         <div
           role="alertdialog"
@@ -696,6 +709,9 @@ export function StepReview(props: {
             <p class="xl-confirm-words">
               {t("agents.outcome.waiting")} — {label(`audit.action.${props.step.action}`, props.step.action)}
             </p>
+            <Show when={props.step.companyName}>
+              <p>{t("agents.review_in", { company: props.step.companyName! })}</p>
+            </Show>
             <Show when={props.step.outcome === "waiting"}>
               <dl class="grid w-full min-w-0 gap-1">
                 <For each={fieldsOf(props.step)}>
@@ -719,6 +735,7 @@ export function StepReview(props: {
             onClick={async () => {
               submitted = true;
               if (await card.take()) props.onClose?.(true);
+              else if (card.state() === "approval" || card.state() === "approved" || card.state() === "refused") props.onClose?.(false);
               if (props.step.outcome !== "waiting") restoreFocus();
             }}
           >
@@ -737,6 +754,7 @@ export function StepReview(props: {
             {t("action.cancel")}
           </button>
         </div>
+      </Show>
       </Show>
       </Show>
     </Show>
