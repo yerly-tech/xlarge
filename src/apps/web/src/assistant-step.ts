@@ -67,6 +67,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
   const key = review?.key ?? step.reviewKey;
   const [checking, setChecking] = createSignal(false);
   let inProgress = false;
+  let repeated = false;
   const check = async () => {
     if (!key || inProgress || state() !== "approval" || (review && !review.active())) return;
     inProgress = true;
@@ -78,7 +79,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
           if (body.waiting || (review && !review.active())) return;
           if (!body.approved && !body.refused) return;
           setState(body.refused ? "refused" : "approved");
-          review?.complete(body);
+          if (!repeated) review?.complete(body);
         },
       });
     } catch {
@@ -112,7 +113,8 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
         setState("ready");
         return false;
       }
-      if (ok && (body.waiting || body.refused || body.approved)) {
+      if (ok && (body.waiting || (body.repeated && (body.refused || body.approved)))) {
+        repeated = body.repeated === true;
         setState(body.waiting ? "approval" : body.refused ? "refused" : "approved");
         return false;
       }

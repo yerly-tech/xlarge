@@ -685,6 +685,9 @@ export function StepReview(props: {
           ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
       }>
       <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved"}>
+        <Show when={props.step.companyName}>
+          <p>{t("agents.review_in", { company: props.step.companyName! })}</p>
+        </Show>
         <p role="status">{t(card.state() === "approval" ? "agents.approval_waiting" :
           card.state() === "approved" ? "agents.approval_done" : "agents.approval_refused")}</p>
         <Show when={card.state() === "approval" && card.canCheck}>

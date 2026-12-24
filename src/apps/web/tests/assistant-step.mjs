@@ -166,3 +166,17 @@ for (const decision of ["approved", "refused"]) {
     assert.equal(answer.steps[1].outcome, decision === "approved" ? "done" : "refused");
   });
 }
+
+test("a repeated pending press may check the decision but never starts another continuation", async () => {
+  const calls = [];
+  const batch = reviewBatch({ steps: [step], resume: { keys: ["same"] } }, async (action, _, __, ___, ____, review) => {
+    calls.push(action);
+    review.receive(action === step.action ? { waiting: true, repeated: true } : { approved: true });
+    return true;
+  }, () => true, () => assert.fail("continued twice"));
+  const card = batch.card(step);
+  await card.take();
+  await card.check();
+  assert.equal(card.state(), "approved");
+  assert.deepEqual(calls, [step.action, "agents.review_status"]);
+});
