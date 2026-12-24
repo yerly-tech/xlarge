@@ -1311,9 +1311,16 @@ async fn independent_writes_wait_and_only_the_person_writes_to_the_chain() -> Re
     let answer = turn::ask(&ready.registry, &ready.owner, &provider, "prepare", HELPER).await?;
     assert_eq!(answer.steps.len(), 3);
     assert!(answer.words.is_none());
+    let mut keys = std::collections::BTreeSet::new();
     for step in &answer.steps {
         assert!(matches!(step.outcome, Outcome::Waiting));
         assert_eq!(step.input["text"], "review");
+        let card = serde_json::to_value(step).expect("standalone card");
+        assert_eq!(card["company"], "the");
+        assert!(card.get("companyName").is_none());
+        let key = card["reviewKey"].as_str().expect("a key for every card");
+        assert!(keys.insert(key.to_owned()), "two cards shared a retry key");
+        assert!(!provider.sent()[0].contains(key));
     }
     assert_eq!(provider.sent().len(), 1);
     let mut found = ready
