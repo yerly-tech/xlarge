@@ -18,6 +18,7 @@ use xlarge_platform::wire::read;
 /// it before the seed has run. Read on the editor connection, which sees every
 /// company's warehouse.
 pub(crate) async fn default_warehouse(handle: &Handle) -> Result<String> {
+    let _writer = company::write_company(handle, None)?;
     let find = async || -> Result<Option<String>> {
         let mut response = handle
             .conn()
