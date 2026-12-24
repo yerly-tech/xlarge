@@ -46,6 +46,22 @@ pub const DRAWN: &str = "qualified.drawn";
 pub const CERTIFYING: &str = "qualified.certifying";
 /// The signature is not a CMS we can read.
 pub const SIGNATURE_UNREADABLE: &str = "qualified.signature_unreadable";
+/// SHA-1, a short key, or an algorithm outside the list.
+pub const WEAK: &str = "qualified.weak";
+/// The signature does not verify over the file.
+pub const BROKEN: &str = "qualified.broken";
+/// No signed attribute names the signing certificate.
+pub const UNNAMED: &str = "qualified.unnamed";
+/// The key usage does not allow signing documents.
+pub const NOT_FOR_SIGNING: &str = "qualified.not_for_signing";
+/// A timestamp does not hold, or answers another question.
+pub const BAD_STAMP: &str = "qualified.bad_stamp";
+/// A stamp whose certificate does not chain to a listed root, or whose policy is not accepted.
+pub const STAMP_NOT_TRUSTED: &str = "qualified.stamp_not_trusted";
+/// The last stamp was not renewed before its certificate ended.
+pub const STAMP_ENDED: &str = "qualified.stamp_ended";
+/// A certificate, an answer or a stamp is not in the file.
+pub const EVIDENCE_MISSING: &str = "qualified.evidence_missing";
 
 fn table(file: &'static str) -> &'static HashMap<String, String> {
     static EN_MAP: OnceLock<HashMap<String, String>> = OnceLock::new();

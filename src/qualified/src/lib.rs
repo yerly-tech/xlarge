@@ -7,14 +7,24 @@
 //! revoked, and carries the national id of a named signer for that kind.
 //! The PDF is signed on a card stand-in; the key never comes here. Neither
 //! community server depends on this crate.
+//!
+//! A PDF signed with any other program is checked by [`check_loaded`], made
+//! to last by [`make_lasting`] and [`renew`], and checked years later by
+//! [`check_carried`]. The README says what each of them decides.
 
 mod account;
+mod algorithm;
+mod certificate;
 mod check;
 mod cms;
+mod der;
 mod issue;
 mod messages;
+#[cfg(test)]
+mod mint;
 mod pades;
 mod pdf;
+mod signed_data;
 mod signers;
 mod timestamp;
 
@@ -28,8 +38,11 @@ pub use issue::{
     still_the_file,
 };
 pub use messages::{
-    MEANING, NO_CARD, NO_TIMESTAMP, NO_TIMESTAMP_ACCOUNT, NOT_ON_THE_LIST, NOT_QUALIFIED,
-    NOT_SIGNER, OUTSIDE_DATES, REVOCATION_UNKNOWN, REVOKED, sentence,
+    ADDED_AFTER, BAD_STAMP, BROKEN, CERTIFYING, CONTENT_CHANGED, DRAWN, EVIDENCE_MISSING, MEANING,
+    MORE_THAN_ONE, NO_CARD, NO_SIGNATURE, NO_TIMESTAMP, NO_TIMESTAMP_ACCOUNT, NOT_COVERED,
+    NOT_FOR_SIGNING, NOT_ON_THE_LIST, NOT_OUR_FILE, NOT_QUALIFIED, NOT_SIGNER, OUTSIDE_DATES,
+    REVOCATION_UNKNOWN, REVOKED, SIGNATURE_UNREADABLE, SOMETHING_ADDED, STAMP_ENDED,
+    STAMP_NOT_TRUSTED, TOO_LARGE, UNNAMED, UNREADABLE, WEAK, sentence,
 };
 pub use pades::{byte_range_digest, contents_hex, embed_signature, file_digest, prepare};
 pub use signers::{DocumentKind, Signer, SignerList};

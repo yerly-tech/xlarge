@@ -156,7 +156,7 @@ fn is_qualified(cert: &X509Certificate<'_>) -> bool {
     })
 }
 
-fn national_id(cert: &X509Certificate<'_>) -> Option<String> {
+pub(crate) fn national_id(cert: &X509Certificate<'_>) -> Option<String> {
     let oid = Oid::from(SERIAL_NUMBER).ok()?;
     cert.subject()
         .iter_by_oid(&oid)
