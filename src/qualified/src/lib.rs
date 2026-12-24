@@ -24,6 +24,7 @@ mod messages;
 mod mint;
 mod pades;
 mod pdf;
+mod revocation;
 mod signed_data;
 mod signers;
 mod timestamp;
