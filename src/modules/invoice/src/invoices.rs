@@ -39,15 +39,17 @@ const FIELDS: &str = "record::id(id) AS id, number, profile, state, brought ?? f
      due_on, payment_term_name, payment_discount_percent, payment_discount_days, \
      IF payment_term = NONE THEN NONE ELSE record::id(payment_term) END AS payment_term, \
      note, rounding ?? 0dec AS rounding, rounding_account, incoterm, \
+     transport_mode, file_rules, \
      auto_post ?? 'no' AS auto_post, post_on, \
      customer_name, customer_tax_number, customer_tax_office, customer_address, \
-     customer_city, customer_country, customer_e_invoice, cancelled_on, kind, refers_to_number, \
+     customer_city, customer_district, customer_first_name, customer_family_name, \
+     customer_country, customer_e_invoice, cancelled_on, kind, refers_to_number, \
      refers_to_date, registered_export ?? false AS registered_export, \
      seller_account.iban AS seller_iban, seller_account.bic AS seller_bic, version";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, position, \
      IF product = NONE THEN NONE ELSE product.sku END AS product, description, qty, unit, \
-     unit_price, discount, vat_code, vat_rate, exemption_code, customs_code, \
+     unit_price, discount, vat_code, vat_rate, exemption_code, exemption_reason, customs_code, \
      withholding_code, withholding_fraction, declaration_tag, vat_formula, \
      line_kind ?? 'product' AS line_kind, signed_gross, loyalty_discount ?? 0 AS loyalty_discount, \
      IF down_payment = NONE THEN NONE ELSE record::id(down_payment) END AS down_payment";

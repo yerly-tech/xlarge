@@ -82,7 +82,7 @@ pub(super) async fn ready() -> Result<World> {
         &handle,
         serde_json::from_value(json!({
             "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
-            "address": "Kordon 1", "city": "Izmir",
+            "address": "Kordon 1", "city": "Izmir", "district": "Konak",
         }))
         .expect("a partner"),
     )
@@ -141,6 +141,38 @@ pub(super) async fn ready() -> Result<World> {
         customer,
         abroad,
     })
+}
+
+/// The seller an e-invoice names: its file has no gap the issue asks about.
+async fn a_whole_seller(ctx: &Ctx) -> Result<()> {
+    fiscal::set(
+        ctx,
+        serde_json::from_value::<IdentityChange>(json!({
+            "legalName": "Acme Lab", "taxNumber": "1234567890",
+            "city": "Istanbul", "district": "Kadikoy",
+        }))
+        .expect("an identity"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The company's one account, as the bank module would answer.
+struct Account;
+
+impl xlarge_module_invoice::payee::SellerAccount for Account {
+    fn module(&self) -> &'static str {
+        "bank"
+    }
+
+    fn seller_iban<'a>(
+        &'a self,
+        _handle: &'a Handle,
+        _company: &'a str,
+        _currency: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async { Ok(Some("TR330006100519786457841326".to_string())) })
+    }
 }
 
 async fn acting(db: &Db, handle: &Handle) -> Result<Ctx> {
@@ -649,6 +681,7 @@ async fn each_profile_counts_on_its_own_without_a_gap() -> Result<()> {
 
     // The customer becomes an e-invoice user: their next invoice is e-Fatura,
     // first of its own series.
+    a_whole_seller(&world.ctx).await?;
     let found = fiscal::partner_fiscal(&world.handle, &world.customer).await?;
     fiscal::set_partner_fiscal(
         &world.ctx,
@@ -1893,14 +1926,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
 #[tokio::test]
 async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> {
     let world = ready().await?;
-    fiscal::set(
-        &world.ctx,
-        serde_json::from_value::<IdentityChange>(json!({
-            "legalName": "Acme Lab", "taxNumber": "1234567890",
-        }))
-        .expect("an identity"),
-    )
-    .await?;
+    a_whole_seller(&world.ctx).await?;
     let seller = fiscal::get(&world.handle).await?;
 
     let found = fiscal::partner_fiscal(&world.handle, &world.customer).await?;
@@ -1944,6 +1970,17 @@ async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> 
     )
     .await?;
     let kamu = a_draft(&world, &world.customer, None, &[("1", "10", "KDV20")]).await?;
+    // A public body is told which account to pay, so the file is not written
+    // without one.
+    let err = issued(&world, &kamu, None).await.expect_err("no account");
+    assert_eq!(err.code, "invoice.file_needs_iban");
+    assert_eq!(err.params["partner"], "Deniz Su");
+    xlarge_module_invoice::payee::wire(&Account);
+    xlarge_platform::entitlement::grant(&world.db, "acme", "bank", None, None).await?;
+    let world = World {
+        ctx: acting(&world.db, &world.handle).await?,
+        ..world
+    };
     let kamu = issued(&world, &kamu, None).await?;
     assert_eq!(kamu.row.profile.as_deref(), Some("kamu"));
     let xml = ubl::document(&kamu, &seller);
@@ -2001,11 +2038,13 @@ async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> 
         xml.contains("<cbc:InvoiceTypeCode>TEVKIFATIADE</cbc:InvoiceTypeCode>"),
         "{xml}"
     );
-    assert!(xml.contains("<cac:WithholdingTaxTotal>"), "{xml}");
-    assert!(
-        xml.contains("<cbc:TaxTypeCode>601</cbc:TaxTypeCode>"),
-        "{xml}"
-    );
+    // GeneralWithholdingTaxTotalCheck: the withheld part is on the sale's own
+    // file, and a withheld return may not carry it.
+    assert!(!xml.contains("<cac:WithholdingTaxTotal>"), "{xml}");
+    assert!(!xml.contains("<cbc:TaxTypeCode>601<"), "{xml}");
+    let sold = ubl::document(&held, &seller);
+    assert!(sold.contains("<cac:WithholdingTaxTotal>"), "{sold}");
+    assert!(sold.contains("<cbc:TaxTypeCode>601<"), "{sold}");
 
     let found = fiscal::partner_fiscal(&world.handle, &world.customer).await?;
     let err = fiscal::set_partner_fiscal(

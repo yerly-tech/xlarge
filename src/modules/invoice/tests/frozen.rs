@@ -358,3 +358,53 @@ async fn an_issued_invoice_keeps_its_amounts_when_the_product_changes() -> Resul
     assert_eq!(follows.vat, d("8.00"), "a draft reads today's product");
     Ok(())
 }
+
+/// An invoice issued before the file followed the tax authority's rules of
+/// December 2026 has no `file_rules`: it keeps the file it was issued with. One
+/// issued now says which rules, and nobody changes that afterwards.
+#[tokio::test]
+async fn an_invoice_issued_before_the_new_rules_keeps_its_file() -> Result<()> {
+    let world = ready().await?;
+    let sold = issue(&world, &draft(&world, &[(None, "2", "10", "KDV20")]).await?).await?;
+    assert_eq!(sold.row.file_rules.as_deref(), Some("2026-12"));
+    let seller = identity::get(&world.handle).await?;
+    let now = ubl::document(&sold, &seller);
+    assert!(
+        now.contains("<cac:Country><cbc:IdentificationCode>TR<"),
+        "{now}"
+    );
+    assert!(now.contains("</cbc:IdentificationCode><cbc:Name>"), "{now}");
+    assert!(now.contains("<cbc:CitySubdivisionName>"), "{now}");
+
+    let mut older = sold.clone();
+    older.row.file_rules = None;
+    let kept = ubl::document(&older, &seller);
+    assert!(
+        kept.contains(
+            "<cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode></cac:Country>"
+        ),
+        "{kept}"
+    );
+    assert!(!kept.contains("CitySubdivisionName"), "{kept}");
+    // What a partner learns later is not in it either.
+    older.row.customer_district = Some("Konak".into());
+    assert_eq!(ubl::document(&older, &seller), kept);
+
+    let err = world
+        .handle
+        .conn()
+        .query("UPDATE type::record('invoice', $id) SET file_rules = NONE, version = version + 1")
+        .bind(("id", sold.row.id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)
+        .expect_err("an issued invoice's rules");
+    assert_eq!(err.code, "invoice.frozen");
+
+    // The schema applied again changes nothing.
+    assert!(!xlarge_module_invoice::migrate(&world.handle).await?);
+    let again = invoices::get(&world.handle, &sold.row.id).await?;
+    assert_eq!(ubl::document(&again, &seller), now);
+    Ok(())
+}

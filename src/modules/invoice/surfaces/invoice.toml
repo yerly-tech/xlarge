@@ -434,6 +434,40 @@ input = "date"
 example = "2026-12-01"
 default = "/invoice/postOn"
 
+# What a customs file asks of an export: the delivery terms, and how the goods
+# travel. A sale at home may name the terms too.
+[[components]]
+id = "delivery"
+type = "Form"
+parent = "root"
+submit = "invoice.set_incoterm"
+submit_label = "invoice.action.set_delivery"
+version = "/invoice/version"
+when = "/invoice/draft"
+after = "screen:invoice.invoice"
+
+[[components]]
+id = "delivery_incoterm"
+type = "Field"
+parent = "delivery"
+field = "incoterm"
+label = "invoice.field.incoterm"
+input = "choice"
+options = ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"]
+option_prefix = "invoice.incoterm."
+default = "/invoice/incoterm"
+
+[[components]]
+id = "delivery_mode"
+type = "Field"
+parent = "delivery"
+field = "transportMode"
+label = "invoice.field.transport_mode"
+input = "choice"
+options = ["1", "2", "3", "4", "5", "6", "7", "8"]
+option_prefix = "invoice.transport_mode."
+default = "/invoice/transportMode"
+
 [[components]]
 id = "issue"
 type = "Form"

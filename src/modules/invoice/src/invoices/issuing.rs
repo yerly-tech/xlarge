@@ -26,7 +26,8 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     if found.row.kind != "down_payment" {
         crate::fiscal::apply_draft(handle, &found).await?;
     }
-    let found = get(handle, &input.id).await?;
+    let mut found = get(handle, &input.id).await?;
+    crate::needs::fill(handle, &mut found.row).await?;
     let fiscal = crate::identity::partner_fiscal(handle, &found.row.partner).await?;
     let profile = if found.row.customer_country != "TR" {
         "export"
@@ -88,34 +89,10 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         (Some(bank.rate), Some("tcmb_forex_buying"), Some(bank.day))
     };
     let identity = crate::identity::get(handle).await?;
-    let letters = match profile {
-        "efatura" | "ticari" | "kamu" => identity.efatura_letters,
-        "export" => identity.export_letters,
-        _ => identity.earsiv_letters,
-    };
-    // The first company keeps the series already printed. Another company
-    // counts from one, on its own key.
-    let company = company_of(handle, &found.row.id).await?;
-    // The seller account its e-invoice files name: the company's own account
-    // in this currency, copied now and never moved.
-    let seller_iban = crate::payee::ask(ctx, &company, &found.row.currency).await?;
-    // B's bill is written before the issue, so a failed issue can be retried
-    // and the unique index keeps one bill (spec 189). An ordinary customer
-    // writes nothing.
-    crate::intercompany::mirror_if_company(handle, &found.row.id, &today).await?;
-    let key = company::series_key(series_of(profile), &company);
-    the_series(handle, &key).await?;
-    // The year of the number is the year of the issue day, read from one clock.
-    let period = match on {
-        Some(day) => day.chars().take(4).collect::<String>(),
-        None => series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone()),
-    };
-    let take = series::taking(&key, &period, "sequence")?;
-    let _one_at_a_time = series::hold(handle).await;
-    let outbox = xlarge_platform::event::statement();
     // An export line says why it carries no VAT (301) and what it is at the
     // border (the product's customs code).
     let mut customs: Vec<serde_json::Value> = Vec::new();
+    let mut unnumbered = None;
     if profile == "export" {
         for line in &found.lines {
             let code = match &line.row.product {
@@ -128,9 +105,59 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                 },
                 None => None,
             };
+            if code.is_none() && unnumbered.is_none() {
+                unnumbered = Some(line.row.description.clone());
+            }
             customs.push(serde_json::json!({ "id": line.row.id, "customs": code }));
         }
     }
+    // Each exemption in the list's own words, kept with the line.
+    let reasons: Vec<serde_json::Value> = found
+        .lines
+        .iter()
+        .filter_map(|line| {
+            let code = line
+                .row
+                .exemption_code
+                .as_deref()
+                .or((profile == "export").then_some("301"))?;
+            Some(serde_json::json!({
+                "id": line.row.id, "reason": crate::exemption::reason(code)
+            }))
+        })
+        .collect();
+    // The seller account its e-invoice files name: the company's own account
+    // in this currency, copied now and never moved.
+    let company = company_of(handle, &found.row.id).await?;
+    let seller_iban = crate::payee::ask(ctx, &company, &found.row.currency).await?;
+    crate::needs::before_issue(
+        &found,
+        &identity,
+        profile,
+        seller_iban.as_deref(),
+        unnumbered.as_deref(),
+    )?;
+    let letters = match profile {
+        "efatura" | "ticari" | "kamu" => identity.efatura_letters,
+        "export" => identity.export_letters,
+        _ => identity.earsiv_letters,
+    };
+    // B's bill is written before the issue, so a failed issue can be retried
+    // and the unique index keeps one bill (spec 189). An ordinary customer
+    // writes nothing.
+    crate::intercompany::mirror_if_company(handle, &found.row.id, &today).await?;
+    // The first company keeps the series already printed. Another company
+    // counts from one, on its own key.
+    let key = company::series_key(series_of(profile), &company);
+    the_series(handle, &key).await?;
+    // The year of the number is the year of the issue day, read from one clock.
+    let period = match on {
+        Some(day) => day.chars().take(4).collect::<String>(),
+        None => series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone()),
+    };
+    let take = series::taking(&key, &period, "sequence")?;
+    let _one_at_a_time = series::hold(handle).await;
+    let outbox = xlarge_platform::event::statement();
     let places = u32::try_from(found.row.places).unwrap_or(2);
     let (plug, plug_account) =
         crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
@@ -162,6 +189,9 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                      exemption_code = exemption_code ?? '301',
                      customs_code = $line.customs ?? NONE;
              }};
+             FOR $line IN $reasons {{
+                 UPDATE type::record('invoice_line', $line.id) SET exemption_reason = $line.reason;
+             }};
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
                  profile = $profile, issued_on = $today, due_on = $due_on,
@@ -173,6 +203,13 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                  base_net = $base_net ?? NONE, base_vat = $base_vat ?? NONE,
                  base_owed = $base_owed ?? NONE,
                  seller_account = {{ iban: $seller_iban ?? NONE }},
+                 customer_tax_number = $buyer.tax_number ?? NONE,
+                 customer_address = $buyer.address ?? NONE,
+                 customer_city = $buyer.city ?? NONE,
+                 customer_district = $buyer.district ?? NONE,
+                 customer_first_name = $buyer.first_name ?? NONE,
+                 customer_family_name = $buyer.family_name ?? NONE,
+                 file_rules = $file_rules,
                  version = version + 1
              WHERE {READ_IN};
              LET $event_payload = {{
@@ -193,6 +230,19 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("rate_kind", rate_kind)
         .bind("rate_day", rate_day)
         .bind("customs", customs)
+        .bind("reasons", reasons)
+        .bind(
+            "buyer",
+            serde_json::json!({
+                "tax_number": found.row.customer_tax_number,
+                "address": found.row.customer_address,
+                "city": found.row.customer_city,
+                "district": found.row.customer_district,
+                "first_name": found.row.customer_first_name,
+                "family_name": found.row.customer_family_name,
+            }),
+        )
+        .bind("file_rules", crate::ubl::RULES)
         .bind("figures", figures_of(&found.lines))
         .bind("event_name", ISSUED)
         .bind(

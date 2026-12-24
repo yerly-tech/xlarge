@@ -62,6 +62,8 @@ pub struct NoteLine {
     pub vat_code: String,
     pub vat_rate: Decimal,
     pub exemption_code: Option<String>,
+    #[serde(default)]
+    pub exemption_reason: Option<String>,
     pub net: Decimal,
     pub vat: Decimal,
     pub gross: Decimal,
@@ -87,6 +89,17 @@ pub struct Note {
     pub base_currency: String,
     pub rate: Option<Decimal>,
     pub customer_name: String,
+    /// The customer's district and a person's two names when it was issued.
+    #[serde(default)]
+    pub customer_district: Option<String>,
+    #[serde(default)]
+    pub customer_first_name: Option<String>,
+    #[serde(default)]
+    pub customer_family_name: Option<String>,
+    /// Which rules its e-invoice file was written to. None on a note issued
+    /// before: that one keeps its old file.
+    #[serde(default)]
+    pub file_rules: Option<String>,
     pub lines: Vec<NoteLine>,
     pub net: Decimal,
     pub vat: Decimal,
@@ -108,6 +121,10 @@ struct NoteRow {
     base_currency: String,
     rate: Option<Decimal>,
     customer_name: String,
+    customer_district: Option<String>,
+    customer_first_name: Option<String>,
+    customer_family_name: Option<String>,
+    file_rules: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
@@ -119,6 +136,7 @@ struct LineRow {
     vat_code: String,
     vat_rate: Decimal,
     exemption_code: Option<String>,
+    exemption_reason: Option<String>,
     net: Decimal,
 }
 
@@ -127,13 +145,14 @@ const FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, dire
      IF origin_note = NONE THEN NONE ELSE record::id(origin_note) END AS origin_note, \
      record::id(partner) AS partner, \
      invoice.currency AS currency, invoice.base_currency AS base_currency, invoice.rate AS rate, \
-     invoice.customer_name AS customer_name";
+     invoice.customer_name AS customer_name, customer_district, customer_first_name, \
+     customer_family_name, file_rules";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, net, line.position AS position, \
      line.description AS description, \
      IF line.product = NONE THEN NONE ELSE line.product.sku END AS product, \
      line.vat_code AS vat_code, line.vat_rate AS vat_rate, \
-     line.exemption_code AS exemption_code";
+     line.exemption_code AS exemption_code, line.exemption_reason AS exemption_reason";
 
 /// One amount of a price note, priced the way the line it adjusts was: the
 /// net, and VAT at the original rate, each half up at the invoice's places —
@@ -388,6 +407,7 @@ fn assemble(
             vat_code: line.vat_code,
             vat_rate: line.vat_rate,
             exemption_code: line.exemption_code,
+            exemption_reason: line.exemption_reason,
             net: line_net,
             vat: line_vat,
             gross: line_net + line_vat,
@@ -409,6 +429,10 @@ fn assemble(
         base_currency: row.base_currency,
         rate: row.rate,
         customer_name: row.customer_name,
+        customer_district: row.customer_district,
+        customer_first_name: row.customer_first_name,
+        customer_family_name: row.customer_family_name,
+        file_rules: row.file_rules,
         lines: out,
         net,
         vat,
@@ -433,6 +457,8 @@ const CREDIT_HEAD: &str = "
         company = type::record('company', $company),
         issued_on = $today, note = $note ?? NONE,
         base_settled = $base_settled ?? NONE, base_vat = $base_vat ?? NONE,
+        customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
+        customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
         created_by = type::record('app_user', $by);";
 const DEBIT_HEAD: &str = "
     LET $number = $letters + $year + $sequence;
@@ -443,6 +469,8 @@ const DEBIT_HEAD: &str = "
         company = type::record('company', $company),
         issued_on = $on, note = $note ?? NONE,
         base_gross = $base_gross ?? NONE, base_vat = $base_vat ?? NONE,
+        customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
+        customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
         created_by = type::record('app_user', $by);";
 const DEBIT_WITH_ORIGIN: &str = "
     LET $number = $letters + $year + $sequence;
@@ -454,6 +482,8 @@ const DEBIT_WITH_ORIGIN: &str = "
         issued_on = $on, note = $note ?? NONE,
         origin_note = type::record('invoice_note', $origin),
         base_gross = $base_gross ?? NONE, base_vat = $base_vat ?? NONE,
+        customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
+        customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
         created_by = type::record('app_user', $by);";
 const NOTE_LINES: &str = "
     FOR $line IN $lines {
@@ -637,6 +667,10 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         None => None,
     };
     let identity = crate::identity::get(handle).await?;
+    // What the invoice has no copy of comes from the customer as they are now.
+    let mut buyer = invoice.row.clone();
+    crate::needs::fill(handle, &mut buyer).await?;
+    crate::needs::for_note(&buyer, &identity, &profile)?;
     let company = crate::invoices::company_of(handle, &invoice.row.id).await?;
     // A debit note counts on its own series (`invoice.debit`, prefix DBT),
     // in the year of the day the person chose. A credit note still takes the
@@ -714,6 +748,10 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         .bind("on", on)
         .bind("origin", origin)
         .bind("note", crate::invoices::tidy(input.note))
+        .bind("district", buyer.customer_district)
+        .bind("first_name", buyer.customer_first_name)
+        .bind("family_name", buyer.customer_family_name)
+        .bind("file_rules", crate::ubl::RULES)
         .bind("by", ctx.principal().user.clone())
         .bind("lines", lines)
         .run()

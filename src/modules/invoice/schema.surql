@@ -1,3 +1,9 @@
+-- invoice, schema version 39: what the tax authority's file names apart: the
+-- district, a person's two names, the way an export travels and an exemption
+-- in words. `file_rules` marks a document issued since; one without it keeps
+-- the file it had. Only fields are added.
+-- Versions 1 to 38 stay.
+--
 -- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
 -- person entered at issue. Issued invoices keep the kind they have.
 -- Versions 1 to 37 stay.
@@ -72,6 +78,11 @@ DEFINE FIELD OVERWRITE tax_number ON invoice_identity TYPE option<string>
 DEFINE FIELD OVERWRITE tax_office ON invoice_identity TYPE option<string>;
 DEFINE FIELD OVERWRITE address ON invoice_identity TYPE option<string>;
 DEFINE FIELD OVERWRITE city ON invoice_identity TYPE option<string>;
+-- Schema 39: the district, and the two names of an owner whose tax number is
+-- a person's.
+DEFINE FIELD OVERWRITE district ON invoice_identity TYPE option<string>;
+DEFINE FIELD OVERWRITE first_name ON invoice_identity TYPE option<string>;
+DEFINE FIELD OVERWRITE family_name ON invoice_identity TYPE option<string>;
 DEFINE FIELD OVERWRITE efatura_letters ON invoice_identity TYPE string DEFAULT 'EFT'
     ASSERT string::matches($value, '^[A-Z0-9]{3}$');
 DEFINE FIELD OVERWRITE earsiv_letters ON invoice_identity TYPE string DEFAULT 'EAR'
@@ -577,6 +588,16 @@ DEFINE FIELD OVERWRITE customer_tax_number ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_tax_office ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_address ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_city ON invoice TYPE option<string>;
+-- Schema 39: copied from the partner when it is issued, beside the rest.
+DEFINE FIELD OVERWRITE customer_district ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE customer_first_name ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE customer_family_name ON invoice TYPE option<string>;
+-- How an export travels (UNECE Recommendation 19), for the customs file.
+DEFINE FIELD OVERWRITE transport_mode ON invoice TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['1', '2', '3', '4', '5', '6', '7', '8'];
+-- Which rules its e-invoice file is written to, stored at issue. None on an
+-- invoice issued before schema 39, whose file stays as it was.
+DEFINE FIELD OVERWRITE file_rules ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_country ON invoice TYPE string DEFAULT 'TR'
     ASSERT string::matches($value, '^[A-Z]{2}$');
 DEFINE FIELD OVERWRITE customer_e_invoice ON invoice TYPE bool DEFAULT false;
@@ -626,6 +647,11 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR $after.customer_tax_office != $before.customer_tax_office
               OR $after.customer_address != $before.customer_address
               OR $after.customer_city != $before.customer_city
+              OR $after.customer_district != $before.customer_district
+              OR $after.customer_first_name != $before.customer_first_name
+              OR $after.customer_family_name != $before.customer_family_name
+              OR $after.transport_mode != $before.transport_mode
+              OR $after.file_rules != $before.file_rules
               OR $after.customer_country != $before.customer_country
               OR $after.customer_e_invoice != $before.customer_e_invoice
               OR $after.rate_kind != $before.rate_kind
@@ -719,6 +745,8 @@ DEFINE FIELD OVERWRITE discount ON invoice_line TYPE decimal DEFAULT 0dec
 DEFINE FIELD OVERWRITE vat_code ON invoice_line TYPE string;
 DEFINE FIELD OVERWRITE vat_rate ON invoice_line TYPE decimal;
 DEFINE FIELD OVERWRITE exemption_code ON invoice_line TYPE option<string>;
+-- Schema 39: that exemption in the dated list's words, copied at issue.
+DEFINE FIELD OVERWRITE exemption_reason ON invoice_line TYPE option<string>;
 DEFINE FIELD OVERWRITE customs_code ON invoice_line TYPE option<string>;
 -- A withholding code and the fraction of this line's VAT the customer
 -- withholds, copied from the table when the line is written so a later edit
@@ -1221,6 +1249,13 @@ DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::no
 DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
+-- Schema 39: the customer's district and a person's two names when the note
+-- was issued, and which rules its file is written to. A note from before has
+-- none, and its file stays as it was.
+DEFINE FIELD OVERWRITE customer_district ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_first_name ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_family_name ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE file_rules ON invoice_note TYPE option<string> READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;
@@ -1435,6 +1470,13 @@ DEFINE EVENT OVERWRITE fiscal_position_one_country ON TABLE fiscal_position
         AND array::len(SELECT id FROM fiscal_position
             WHERE country = $after.country AND archived = false AND id != $after.id) > 0
     THEN { THROW '{"code":"invoice.fiscal_country_taken","field":"country"}' };
+-- 308 and 339 are for an invoice under an investment incentive certificate, a
+-- scenario of its own that this product does not write (schema version 39). A
+-- position that already names one keeps it.
+DEFINE EVENT OVERWRITE fiscal_position_not_an_incentive ON TABLE fiscal_position
+    WHEN $event != "DELETE" AND ($after.exemption_code ?? NONE) IN ["308", "339"]
+        AND ($before.exemption_code ?? NONE) != $after.exemption_code
+    THEN { THROW '{"code":"invoice.only_for_incentive","field":"exemptionCode"}' };
 
 -- A selling rate replaced by another, with the exemption the line keeps.
 DEFINE TABLE OVERWRITE fiscal_position_tax SCHEMAFULL PERMISSIONS FOR select FULL;
@@ -1448,6 +1490,10 @@ DEFINE FIELD OVERWRITE to_rate ON fiscal_position_tax TYPE decimal
     ASSERT $value >= 0dec AND $value <= 100dec;
 DEFINE FIELD OVERWRITE exemption_code ON fiscal_position_tax TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{3}$');
+DEFINE EVENT OVERWRITE fiscal_position_tax_not_an_incentive ON TABLE fiscal_position_tax
+    WHEN $event != "DELETE" AND ($after.exemption_code ?? NONE) IN ["308", "339"]
+        AND ($before.exemption_code ?? NONE) != $after.exemption_code
+    THEN { THROW '{"code":"invoice.only_for_incentive","field":"exemptionCode"}' };
 DEFINE INDEX OVERWRITE fiscal_position_tax_once ON fiscal_position_tax FIELDS position, from_code UNIQUE;
 
 -- A ledger account replaced by another when this partner's documents post.

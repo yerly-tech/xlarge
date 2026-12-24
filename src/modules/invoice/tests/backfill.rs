@@ -150,7 +150,7 @@ fn party<'a>(xml: &'a str, tag: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn a_partners_gln_is_written_after_the_tax_number() -> Result<()> {
+async fn a_partners_gln_is_the_partys_address_before_the_tax_number() -> Result<()> {
     let world = ready().await?;
     fiscal::set(
         &world.ctx,
@@ -183,16 +183,18 @@ async fn a_partners_gln_is_written_after_the_tax_number() -> Result<()> {
         .find("schemeID=\"VKN\">1111111114<")
         .expect("the seller's tax number");
     let supplier_gln = supplier
-        .find("schemeID=\"GLN\">4000000000006<")
+        .find("<cbc:EndpointID schemeID=\"GLN\">4000000000006<")
         .expect("the seller's GLN");
-    assert!(supplier_tax < supplier_gln);
+    // PartyIdentificationSchemeIDCheck knows no GLN: it is the party's
+    // endpoint, which the XSD puts first.
+    assert!(supplier_gln < supplier_tax);
     let customer_tax = customer
         .find("schemeID=\"VKN\">1234567890<")
         .expect("the customer's tax number");
     let customer_gln = customer
-        .find("schemeID=\"GLN\">1234567890128<")
+        .find("<cbc:EndpointID schemeID=\"GLN\">1234567890128<")
         .expect("the customer's GLN");
-    assert!(customer_tax < customer_gln);
+    assert!(customer_gln < customer_tax);
     Ok(())
 }
 

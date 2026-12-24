@@ -266,12 +266,26 @@ pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {
     };
     let mut lines = Vec::new();
     for line in &invoice.lines {
-        let (dest, exemption) = apply_position(
+        let (dest, mut exemption) = apply_position(
             handle,
             &position,
             sale_rate(handle, &line.row.vat_code).await?,
         )
         .await?;
+        // A line this position already moved is at the rate it moves to. It
+        // has no map of its own there, and keeps the exemption it was given.
+        let moved = !position
+            .taxes
+            .iter()
+            .any(|map| map.from_code == line.row.vat_code)
+            && position.taxes.iter().any(|map| {
+                map.to_code == line.row.vat_code
+                    && map.exemption_code.as_ref().or(position.exemption_code.as_ref())
+                        == line.row.exemption_code.as_ref()
+            });
+        if moved {
+            exemption = line.row.exemption_code.clone();
+        }
         if line.row.withholding_code.is_some() && exemption.is_some() {
             return Err(
                 AppError::new("invoice.withholding_and_exemption").on_field("withholdingCode")

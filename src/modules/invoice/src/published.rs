@@ -40,6 +40,25 @@ pub async fn seller(handle: &Handle) -> Result<Seller> {
     })
 }
 
+/// The writer of a party and an address on the tax authority's files, for the
+/// module that writes the despatch advice: one shape for both files.
+pub use crate::ubl::{PartyOf, address as party_address, party_parts};
+
+/// The seller as those files name it: the whole fiscal identity.
+pub async fn seller_identity(handle: &Handle) -> Result<crate::model::Identity> {
+    crate::identity::get(handle).await
+}
+
+/// Refuse, naming what is missing, when the seller or this customer lacks
+/// something the tax authority's files cannot go without. Answers the
+/// customer as the file names them, with their country.
+pub async fn file_parties(
+    handle: &Handle,
+    partner: &str,
+) -> Result<(xlarge_module_partners::published::Fiscal, String)> {
+    crate::needs::parties(handle, partner).await
+}
+
 /// The three letters a delivery note's file number starts with. `EIR` until
 /// the workspace changes them (spec 163).
 pub async fn despatch_letters(handle: &Handle) -> Result<String> {

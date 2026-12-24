@@ -25,7 +25,8 @@ use xlarge_platform::error::{AppError, Result};
 use crate::invoices::tidy;
 use crate::model::{Identity, IdentityChange, PartnerFiscal, PartnerFiscalChange};
 
-const FIELDS: &str = "legal_name, tax_number, tax_office, address, city, efatura_letters, \
+const FIELDS: &str = "legal_name, tax_number, tax_office, address, city, district, \
+     first_name, family_name, efatura_letters, \
      earsiv_letters, export_letters, eirsaliye_letters ?? 'EIR' AS eirsaliye_letters, \
      e_despatch ?? false AS e_despatch, version";
 
@@ -43,6 +44,9 @@ pub async fn get(handle: &Handle) -> Result<Identity> {
         tax_office: None,
         address: None,
         city: None,
+        district: None,
+        first_name: None,
+        family_name: None,
         efatura_letters: "EFT".into(),
         earsiv_letters: "EAR".into(),
         export_letters: "EXP".into(),
@@ -95,6 +99,9 @@ pub async fn set(ctx: &Ctx, change: IdentityChange) -> Result<Identity> {
                  tax_office = IF $set_office THEN $office ?? NONE ELSE tax_office END,
                  address = IF $set_address THEN $address ?? NONE ELSE address END,
                  city = IF $set_city THEN $city ?? NONE ELSE city END,
+                 district = IF $set_district THEN $district ?? NONE ELSE district END,
+                 first_name = IF $set_first THEN $first ?? NONE ELSE first_name END,
+                 family_name = IF $set_family THEN $family ?? NONE ELSE family_name END,
                  efatura_letters = $efatura ?? efatura_letters ?? 'EFT',
                  earsiv_letters = $earsiv ?? earsiv_letters ?? 'EAR',
                  export_letters = $export ?? export_letters ?? 'EXP',
@@ -112,6 +119,12 @@ pub async fn set(ctx: &Ctx, change: IdentityChange) -> Result<Identity> {
         .bind("address", tidy(change.address.flatten()))
         .bind("set_city", change.city.is_some())
         .bind("city", tidy(change.city.flatten()))
+        .bind("set_district", change.district.is_some())
+        .bind("district", tidy(change.district.flatten()))
+        .bind("set_first", change.first_name.is_some())
+        .bind("first", tidy(change.first_name.flatten()))
+        .bind("set_family", change.family_name.is_some())
+        .bind("family", tidy(change.family_name.flatten()))
         .bind("efatura", efatura)
         .bind("earsiv", earsiv)
         .bind("export", export)

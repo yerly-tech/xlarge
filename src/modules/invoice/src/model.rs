@@ -61,6 +61,13 @@ pub struct InvoiceRow {
     /// An Incoterms 2020 code, or none.
     #[serde(default)]
     pub incoterm: Option<String>,
+    /// How an export travels, as UNECE Recommendation 19 numbers it, or none.
+    #[serde(default)]
+    pub transport_mode: Option<String>,
+    /// Which rules its e-invoice file was written to, stored at issue. None on
+    /// a draft, and on an invoice issued before: that one keeps its old file.
+    #[serde(default)]
+    pub file_rules: Option<String>,
     /// `no` or `at_date`. A row from before the column reads as no (spec 196).
     #[serde(default = "autopost_off")]
     pub auto_post: String,
@@ -72,6 +79,13 @@ pub struct InvoiceRow {
     pub customer_tax_office: Option<String>,
     pub customer_address: Option<String>,
     pub customer_city: Option<String>,
+    /// The customer's district, and a person's two names, copied at issue.
+    #[serde(default)]
+    pub customer_district: Option<String>,
+    #[serde(default)]
+    pub customer_first_name: Option<String>,
+    #[serde(default)]
+    pub customer_family_name: Option<String>,
     pub customer_country: String,
     pub customer_e_invoice: bool,
     pub cancelled_on: Option<String>,
@@ -107,6 +121,9 @@ pub struct LineRow {
     pub vat_code: String,
     pub vat_rate: Decimal,
     pub exemption_code: Option<String>,
+    /// The exemption in the dated list's words, copied at issue.
+    #[serde(default)]
+    pub exemption_reason: Option<String>,
     pub customs_code: Option<String>,
     /// A code from the withholding table, and the fraction copied onto the
     /// line when it was written. Both absent when the customer withholds nothing.
@@ -408,6 +425,13 @@ pub struct Identity {
     pub tax_office: Option<String>,
     pub address: Option<String>,
     pub city: Option<String>,
+    #[serde(default)]
+    pub district: Option<String>,
+    /// The two names of an owner whose tax number is a person's.
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub family_name: Option<String>,
     pub efatura_letters: String,
     pub earsiv_letters: String,
     pub export_letters: String,
@@ -433,6 +457,12 @@ pub struct IdentityChange {
     pub address: Option<Option<String>>,
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
     pub city: Option<Option<String>>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub district: Option<Option<String>>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub first_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub family_name: Option<Option<String>>,
     #[serde(default)]
     pub efatura_letters: Option<String>,
     #[serde(default)]

@@ -354,6 +354,7 @@ async fn brought_gross(
             vat_code: vat.code,
             vat_rate: vat.rate,
             exemption_code: None,
+            exemption_reason: None,
             customs_code: None,
             withholding_code: None,
             withholding_fraction: None,
