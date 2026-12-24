@@ -1,0 +1,97 @@
+{
+  "name": "Phone walk",
+  "id": "tech.yerly.phone.walk",
+  "version": "2.0.0",
+  "build": 300,
+  "appearance": "system",
+  "locales": [
+    "tr",
+    "de"
+  ],
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "9px"
+      },
+      "light": {
+        "background": "#f4f7fc",
+        "foreground": "#102342",
+        "card": "#ffffff",
+        "card-foreground": "#304361",
+        "popover": "#ffffff",
+        "popover-foreground": "#304361",
+        "primary": "#225acc",
+        "primary-foreground": "#ffffff",
+        "secondary": "#e8f0ff",
+        "secondary-foreground": "#153f9b",
+        "muted": "#f5f8fc",
+        "muted-foreground": "#51617c",
+        "accent": "#f1f6fe",
+        "accent-foreground": "#102342",
+        "destructive": "#a22636",
+        "border": "#e0e7f1",
+        "input": "#71819b",
+        "ring": "#1549cd",
+        "chart-1": "#2a64db",
+        "chart-2": "#78210c",
+        "chart-3": "#026f4f",
+        "chart-4": "#5b2f92",
+        "chart-5": "#c7307b"
+      },
+      "dark": {
+        "background": "#0e1829",
+        "foreground": "#edf3ff",
+        "card": "#162238",
+        "card-foreground": "#d1def1",
+        "popover": "#1d2e46",
+        "popover-foreground": "#d1def1",
+        "primary": "#225acc",
+        "primary-foreground": "#ffffff",
+        "secondary": "#233e67",
+        "secondary-foreground": "#cddeff",
+        "muted": "#1e2e46",
+        "muted-foreground": "#adbed9",
+        "accent": "#213551",
+        "accent-foreground": "#edf3ff",
+        "destructive": "#f08078",
+        "border": "#30415d",
+        "input": "#7d90af",
+        "ring": "#a2d2ff",
+        "chart-1": "#5f91f3",
+        "chart-2": "#c8650d",
+        "chart-3": "#4bb883",
+        "chart-4": "#9870ad",
+        "chart-5": "#fd9cba"
+      }
+    }
+  },
+  "capabilities": {
+    "network": {
+      "hosts": [
+        "*"
+      ]
+    },
+    "process": {
+      "env": [
+        "XL_PHONE_ORIGIN",
+        "XL_PHONE_TLS",
+        "XL_PHONE_SECRET",
+        "XL_PHONE_CUSTOMERS"
+      ]
+    }
+  },
+  "android": {
+    "allowBackup": false,
+    "usesCleartextTraffic": false
+  },
+  "dependencies": {
+    "a2ui-nsh": {
+      "path": "../../../../target/a2ui-nsh"
+    }
+  },
+  "resolve": {
+    "alias": {
+      "a2ui-nsh": "../../../../target/a2ui-nsh/src/index.ts"
+    }
+  }
+}
