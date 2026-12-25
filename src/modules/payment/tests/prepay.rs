@@ -102,6 +102,8 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -201,7 +203,7 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
         .conn()
         .query(
             "SELECT VALUE key FROM sales_payment_intent
-             WHERE `order` = type::record('sales_order', $order) LIMIT 1",
+             WHERE `order` = type::record('sales_order', $order) ORDER BY id LIMIT 1",
         )
         .bind(("order", order.row.id.clone()))
         .await?;
@@ -221,7 +223,7 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
         .conn()
         .query(
             "SELECT VALUE record::id(invoice) FROM invoice_down_payment
-             WHERE order = type::record('sales_order', $order) LIMIT 1",
+             WHERE order = type::record('sales_order', $order) ORDER BY id LIMIT 1",
         )
         .bind(("order", order.row.id.clone()))
         .await?;

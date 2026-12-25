@@ -78,11 +78,14 @@ pub async fn land(ctx: &Ctx, mail: OpeningMail) -> Result<String> {
         return Err(AppError::new("recruitment.opening_closed").on_field("opening"));
     }
     let email = mail.arrived.from_address.trim();
-    if email.is_empty()
-        || email.len() > 254
-        || email.contains(char::is_whitespace)
-        || !email.contains('@')
-    {
+    // Ask the applicant field's own predicate before storing any files.
+    let mut check = handle
+        .conn()
+        .query("RETURN string::len($email) <= 254 AND string::is_email($email)")
+        .bind(("email", email.to_string()))
+        .await?;
+    let valid: Option<bool> = check.take(0)?;
+    if !valid.ok_or_else(|| AppError::internal("db.unexpected"))? {
         return Err(AppError::new("recruitment.not_an_email").on_field("email"));
     }
     let name = name_of(&mail.arrived);
@@ -98,10 +101,11 @@ pub async fn land(ctx: &Ctx, mail: OpeningMail) -> Result<String> {
         mail.arrived.record.clone()
     };
     let about = format!("applicant:{id}");
-    let cv_at = cv_index(&mail.files);
-    let mut cv = None;
-    for (index, file) in mail.files.iter().enumerate() {
-        let (attached, _) = files::attach_once(
+    // A file refused for what it is leaves a note in its place; the CV is
+    // chosen among the files that were kept.
+    let mut kept = Vec::new();
+    for file in &mail.files {
+        let one = files::attach_once_or_note(
             handle,
             ctx.files(),
             ctx.tenant(),
@@ -115,10 +119,12 @@ pub async fn land(ctx: &Ctx, mail: OpeningMail) -> Result<String> {
             },
         )
         .await?;
-        if Some(index) == cv_at {
-            cv = Some(attached.id);
+        if one.left_out.is_none() {
+            kept.push((file, one.attachment.id));
         }
     }
+    let shapes: Vec<&IncomingFile> = kept.iter().map(|(file, _)| *file).collect();
+    let cv = cv_index(&shapes).map(|at| kept[at].1.clone());
     handle
         .guarded(
             "CREATE type::record('applicant', $id) SET
@@ -233,8 +239,8 @@ fn notes_of(arrived: &incoming::Arrived) -> Option<String> {
 
 /// A CV is a PDF, a word file or a picture. Anything else is still kept,
 /// and is the CV when nothing else looks like one.
-fn cv_index(files: &[IncomingFile]) -> Option<usize> {
-    let looks = |file: &IncomingFile| {
+fn cv_index(files: &[&IncomingFile]) -> Option<usize> {
+    let looks = |file: &&IncomingFile| {
         let name = file.name.to_ascii_lowercase();
         let kind = file.content_type.to_ascii_lowercase();
         name.ends_with(".pdf")

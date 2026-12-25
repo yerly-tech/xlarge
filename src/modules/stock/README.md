@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 48 |
+| Schema version | 53 |
 
 ## What it holds
 
@@ -63,9 +63,10 @@ arrive here as a move.
   batches (`stock_lot_tracked`).
 
 - **Reservations** (`stock_reservation`, spec 015): what is held for one
-  sales order line, its id the line's. The sum held for a product never passes
-  what its internal shelves have; a hold that would is refused in the schema
-  (`stock.over_reserved`).
+  sales order line, its id the line's, and the size it names (none is the
+  product's default). The sum held for a product and size never passes what
+  its internal shelves have of that size; a hold that would is refused in the
+  schema (`stock.over_reserved`).
 - **A place inside another** (spec 016): an internal place may have a
   `parent`, and is shown by its path (`STOCK / A / 3`). Only internal places
   nest; a place inside itself or one of its own is refused in the schema.
@@ -127,7 +128,9 @@ Granting the module seeds, once ever:
   (decided 2026-09-19; until then a batch past its day could be sold).
 - **The place in transit** (`TRANSIT`, spec 017), given on every start to a
   workspace that lacks it: a transfer's goods lie there between two shelves,
-  on no shelf and free for nothing.
+  on no shelf and free for nothing. It is on the default warehouse from its
+  first write; one an earlier build made without a warehouse is put on it at
+  the next start, once.
 - **Who decides a stocktake difference**: a manager, until the workspace says
   otherwise. Without a policy the subject is blocked, not free.
 - **The bell for an expired batch** still on an internal shelf, rung once per
@@ -238,7 +241,8 @@ batch's code as typed — off a label or a scanner), a stocktake difference in
 two steps that says who decides before it is sent (`stock.adjust_form`), and
 keeping a product in batches (`stock.batches_form`, found from the palette).
 What is on hand (`stock.on_hand`): per product on hand, held, free and its
-reorder point; the batches expiring within thirty days; every batch and place.
+reorder point. It lists every batch by place and flags batches expiring
+within the product's alert window, which defaults to thirty days.
 A batch's screen (`stock.lot`) with its places, events and moves, and its
 label (`stock.lot_label`, a QR code of its code). The places (`stock.places`,
 `stock.place`). Stock's card on a product's screen (`stock.product_stock`). A
@@ -306,7 +310,7 @@ copy of the vehicle's at planning time.
 A **carrier** (`stock_carrier`) names a service product. Charging it on a
 draft order adds one shipping line. With no price rule the line takes that
 product's list price. A rule (`stock_carrier_band`, spec 178, A35) is a
-fixed fee, weight bands in grams, amount bands in whole kuruş, or free over
+fixed fee, weight bands in grams, fees and amount bands in hundredths, or free over
 an amount: that fee is the line, written once, and it is worked out again
 when the order's lines change before confirmation. A list price in another
 currency is refused rather than converted. The delivery note records the

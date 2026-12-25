@@ -1,7 +1,7 @@
 //! The shop's comparison page (spec 187, B20).
 //!
 //! A visitor keeps up to four variants in a cookie, and the page shows them
-//! side by side. The price is the listing's own kuruş plus the variant's
+//! side by side. The price is the listing's own plus the variant's
 //! extra. A product with only its default variant is that default. Nothing
 //! here is stored in a table: the cookie is the list.
 
@@ -11,6 +11,7 @@ use xlarge_platform::error::{AppError, Result};
 
 use crate::model::{CompareColumn, ComparePage};
 use crate::shop;
+use crate::tender::Tender;
 
 const MOST: usize = 4;
 const COOKIE: &str = "xl_compare=";
@@ -120,10 +121,15 @@ pub fn remove(slots: &[Slot], listing: &str, variant: Option<&str>) -> Vec<Slot>
 
 /// The page for these choices. A listing that is no longer published is
 /// skipped, so an old cookie still opens.
-pub async fn show(handle: &Handle, slots: &[Slot], stock: bool) -> Result<ComparePage> {
+pub async fn show(
+    handle: &Handle,
+    slots: &[Slot],
+    stock: bool,
+    tender: &Tender,
+) -> Result<ComparePage> {
     let mut raw: Vec<Raw> = Vec::new();
     for slot in slots {
-        if let Some(column) = column(handle, slot, stock).await? {
+        if let Some(column) = column(handle, slot, stock, tender).await? {
             raw.push(column);
         }
     }
@@ -174,7 +180,7 @@ struct Raw {
     facts: Vec<Fact>,
 }
 
-async fn column(handle: &Handle, slot: &Slot, stock: bool) -> Result<Option<Raw>> {
+async fn column(handle: &Handle, slot: &Slot, stock: bool, tender: &Tender) -> Result<Option<Raw>> {
     let item = match shop::listing(handle, &slot.listing).await {
         Ok(item) if item.published && !item.archived => item,
         Ok(_) => return Ok(None),
@@ -228,7 +234,7 @@ async fn column(handle: &Handle, slot: &Slot, stock: bool) -> Result<Option<Raw>
         variant: found.id,
         name,
         href,
-        price: unit_price(item.price_kurus, found.price_extra),
+        price: tender.priced(item.price_kurus, found.price_extra),
         on_hand,
         facts,
     }))
@@ -283,12 +289,6 @@ async fn shown(handle: &Handle, listing: &str) -> Result<crate::model::ShopListi
 }
 
 /// The listing's kuruş plus the extra. None when there is no price to show.
-fn unit_price(base: Option<i64>, extra: i64) -> Option<i64> {
-    let base = base.filter(|price| *price > 0)?;
-    let unit = base.checked_add(extra)?;
-    (unit > 0).then_some(unit)
-}
-
 /// A listing id is a ULID. A variant id is a ULID, or the shorter id the
 /// database gives a default variant written without one. Either is letters
 /// and digits, and neither contains the comma or the pipe the cookie uses.

@@ -274,11 +274,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: false,
             summary: "Start a payment on the till's card terminal",
             personal: &[],
-            handler: |_ctx, input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: terminal::Starting =
                         serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
-                    serde_json::to_value(terminal::start(asked).await?)
+                    serde_json::to_value(terminal::start(&ctx, asked).await?)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })
             },

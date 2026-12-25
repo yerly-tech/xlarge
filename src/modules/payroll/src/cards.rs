@@ -1,6 +1,8 @@
 //! Pay cards (spec 130): a person's gross monthly wage from a day, with what
 //! is paid beside it, never changed; a later card takes over from its day.
 
+use std::collections::HashMap;
+
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
@@ -151,11 +153,36 @@ pub async fn begun_between(handle: &Handle, first: &str, last: &str) -> Result<V
     found.take(0).map_err(AppError::from)
 }
 
-/// One person's newest card day on or before the month's last day.
+/// One person and a day of one of their cards: the newest on or before a
+/// month's last day, or the first of all.
 #[derive(Debug, Deserialize, SurrealValue)]
 struct DayInForce {
     employee: String,
     from_on: String,
+}
+
+/// The first day of each person's first pay card, in one read: when a person
+/// whose staff card names no hiring day started. A person with no card is
+/// absent.
+pub async fn first_days(handle: &Handle, employees: &[String]) -> Result<HashMap<String, String>> {
+    if employees.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT record::id(employee) AS employee, array::min(from_on) AS from_on
+                 FROM payroll_card WHERE record::id(employee) IN $employees
+                 GROUP BY employee",
+        )
+        .bind(("employees", employees.to_vec()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<DayInForce> = found.take(0).map_err(AppError::from)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.employee, row.from_on))
+        .collect())
 }
 
 /// The card in force on a month's last day for each person who has one: the
@@ -171,16 +198,16 @@ pub async fn in_force(handle: &Handle, last_day: &str) -> Result<Vec<CardRow>> {
     let mut picked = handle
         .conn()
         .query(
-            "LET $each = (SELECT <string> employee AS employee, array::group(from_on) AS days
-                 FROM payroll_card
-                 WHERE from_on <= $last
-                 GROUP BY employee);
-             $each.map(|$one| { employee: $one.employee, from_on: array::max($one.days) });",
+            "SELECT <string> employee AS employee,
+                    array::max(from_on) AS from_on
+             FROM payroll_card
+             WHERE from_on <= $last
+             GROUP BY employee",
         )
         .bind(("last", last_day.to_string()))
         .await
         .map_err(AppError::from)?;
-    let days: Vec<DayInForce> = picked.take(1).map_err(AppError::from)?;
+    let days: Vec<DayInForce> = picked.take(0).map_err(AppError::from)?;
     if days.is_empty() {
         return Ok(Vec::new());
     }

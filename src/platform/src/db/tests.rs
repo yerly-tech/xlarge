@@ -1,5 +1,31 @@
 use super::*;
 
+#[test]
+fn a_storage_failure_at_sign_in_never_triggers_user_repair() {
+    use surrealdb::Error;
+    use surrealdb::types::{AuthError, ConnectionError};
+
+    for err in [
+        Error::connection(
+            "storage unavailable".into(),
+            ConnectionError::ConnectionFailed,
+        ),
+        Error::internal("storage unavailable".into()),
+    ] {
+        for failure in [sign_in::sign_in_error(&err), sign_in::session_error(&err)] {
+            assert_eq!(failure.status, 503);
+            assert_eq!(failure.code, "db.unreachable");
+        }
+    }
+    for err in [
+        Error::not_allowed("invalid credentials".into(), AuthError::InvalidAuth),
+        Error::not_found("no record".into(), None),
+        Error::internal("The access method does not exist".into()),
+    ] {
+        assert_eq!(sign_in::sign_in_error(&err).code, "db.refused_sign_in");
+    }
+}
+
 /// The compiled branch links: macOS asks the malloc zone, glibc calls
 /// `malloc_trim`, Windows calls `_heapmin`, and musl returns 0.
 #[test]
@@ -495,4 +521,235 @@ async fn read_kept(db: &Db, tenant: &TenantId) -> String {
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_string()
+}
+
+/// A definition sent in a transaction that fails says why. Every other
+/// statement of it answers "was not executed" too, and the first error the
+/// response holds is one of those, which told a schema step only
+/// `db.unexpected`.
+#[tokio::test]
+async fn a_definition_that_fails_reports_its_own_error() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant(&TenantId::parse("defines")?).await?;
+    let refused = define_again_on_conflict_for(
+        handle.conn(),
+        "BEGIN;
+         DEFINE TABLE IF NOT EXISTS defined_then_refused SCHEMALESS;
+         THROW '{\"code\":\"schema.the_cause\",\"field\":\"line\"}';
+         COMMIT;",
+        std::time::Duration::from_millis(50),
+    )
+    .await
+    .expect_err("the THROW refuses the definition");
+    assert_eq!(refused.code, "schema.the_cause", "{refused:?}");
+    assert_eq!(refused.field.as_deref(), Some("line"), "{refused:?}");
+
+    // A cause that quotes the placeholder's words is still the cause. Looking
+    // for the phrase inside each message dropped this THROW as filler, and the
+    // step was told only that the transaction failed without one.
+    let quoting = r#"{"code":"schema.cause","params":{"detail":"was not executed due to a failed transaction"}}"#;
+    let refused = define_again_on_conflict_for(
+        handle.conn(),
+        &format!(
+            "BEGIN;
+             DEFINE TABLE IF NOT EXISTS defined_then_quoted SCHEMALESS;
+             THROW '{quoting}';
+             COMMIT;"
+        ),
+        std::time::Duration::from_millis(50),
+    )
+    .await
+    .expect_err("the THROW refuses the definition");
+    assert_eq!(refused.code, "schema.cause", "{refused:?}");
+    assert_eq!(
+        refused.params.get("detail").map(String::as_str),
+        Some("was not executed due to a failed transaction"),
+        "{refused:?}"
+    );
+
+    // The same THROW from a guarded body, which picks its cause the same way.
+    let refused = handle
+        .guarded(format!(
+            "DEFINE TABLE IF NOT EXISTS guarded_then_quoted SCHEMALESS; THROW '{quoting}'"
+        ))
+        .run()
+        .await
+        .err()
+        .expect("the THROW refuses the body");
+    assert_eq!(refused.code, "schema.cause", "{refused:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_expired_http_session_is_replaced_once_on_the_same_database() -> Result<()> {
+    use surrealdb::types::AuthError;
+
+    // Supply the HTTP probe's error and use the authenticated memory engine
+    // for the replacement sign-in and database selection.
+    let db = Db::connect_as(
+        "mem://",
+        "yerly",
+        Some(Credentials {
+            username: "root".into(),
+            password: "test password".into(),
+            level: Level::Root,
+        }),
+    )
+    .await?;
+    let old = db.platform().await?;
+    let expired = || {
+        surrealdb::Error::not_allowed("The session has expired".into(), AuthError::SessionExpired)
+    };
+    let fresh = db
+        .recover_http_session(old.clone(), As::Server, expired())
+        .await?;
+    assert!(!Arc::ptr_eq(&old.conn, &fresh.conn));
+    assert!(Arc::ptr_eq(&old.turn, &fresh.turn));
+    let selected: Option<String> = fresh.conn.query("RETURN session::db()").await?.take(0)?;
+    assert_eq!(selected.as_deref(), Some(PLATFORM_DB));
+    fresh.conn.query("INFO FOR ROOT").await?.check()?;
+    let concurrent = db.recover_http_session(old, As::Server, expired()).await?;
+    assert!(Arc::ptr_eq(&fresh.conn, &concurrent.conn));
+    assert!(Arc::ptr_eq(&fresh.conn, &db.platform().await?.conn));
+    Ok(())
+}
+
+/// A slow first attempt that collides once still lands.
+///
+/// The first attempt reads the row and is held past `RETRY_FOR`, as a loaded
+/// machine holds one; the other writer commits in between. The limit alone
+/// answered `db.busy` to a write that had been tried once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_first_attempt_that_collides_once_lands() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant(&TenantId::parse("slow")?).await?;
+    handle
+        .conn()
+        .query("DEFINE TABLE slow SCHEMALESS; CREATE slow:one SET n = 0;")
+        .await?
+        .check()?;
+    let slow = handle
+        .guarded(
+            "LET $n = (SELECT VALUE n FROM ONLY slow:one);
+             IF $n = 0 { sleep(3200ms) };
+             UPDATE slow:one SET n = $n + 1;
+             RETURN $n;",
+        )
+        .run();
+    let other = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        handle.guarded("UPDATE slow:one SET n = 10;").run().await
+    };
+    let (slow, other) = tokio::join!(slow, other);
+    other?;
+    let read: Option<i64> = slow?.answer()?;
+    assert_eq!(
+        read,
+        Some(10),
+        "the second attempt read what the other wrote"
+    );
+    Ok(())
+}
+
+/// The same rule in the loop a definition and a single statement go through,
+/// with the limit already behind the first attempt.
+#[tokio::test]
+async fn a_first_attempt_that_used_up_the_limit_is_not_the_last() -> Result<()> {
+    let mut tries = 0;
+    let landed = again_on_conflict_for(Duration::ZERO, || {
+        tries += 1;
+        let answer = if tries == 1 {
+            Err(AppError::conflict("db.conflict"))
+        } else {
+            Ok(tries)
+        };
+        async move { answer }
+    })
+    .await?;
+    assert_eq!(landed, 2);
+    Ok(())
+}
+
+/// The tries have an end: a write that collides every time, on a machine that
+/// spent the limit on the first, is answered `db.busy` after `LEAST_TRIES`.
+#[tokio::test]
+async fn a_collision_that_never_ends_is_told_busy_after_the_least_tries() {
+    let mut tries = 0;
+    let refused = again_on_conflict_for(Duration::ZERO, || {
+        tries += 1;
+        async { Err::<(), _>(AppError::conflict("db.conflict")) }
+    })
+    .await
+    .expect_err("it never lands");
+    assert_eq!(refused.code, "db.busy");
+    assert_eq!(tries, guarded::LEAST_TRIES);
+}
+
+/// How many tries a write needs when people write one row at the same moment
+/// and each attempt outlasts the longest pause: what `LEAST_TRIES` was chosen
+/// from. In memory by hand, against a server with `just rehearse slow-tries`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "a measurement: just rehearse slow-tries"]
+async fn tries_a_slow_contended_write_needs() -> Result<()> {
+    const ROUNDS: usize = 10;
+    let db = match std::env::var("XLARGE_REHEARSAL_DB") {
+        Ok(endpoint) => {
+            let credentials = Credentials {
+                username: std::env::var("XLARGE_DB_USER").expect("XLARGE_DB_USER"),
+                password: std::env::var("XLARGE_DB_PASS").expect("XLARGE_DB_PASS"),
+                level: Level::Root,
+            };
+            Db::connect_as(&endpoint, "rehearsal", Some(credentials)).await?
+        }
+        Err(_) => Db::in_memory().await?,
+    };
+    let handle = db.tenant(&TenantId::parse("slow_tries")?).await?;
+    handle
+        .conn()
+        .query("DEFINE TABLE slow SCHEMALESS; UPSERT slow:one SET n = 0;")
+        .await?
+        .check()?;
+    for writers in [2usize, 3, 4, 6, 8, 16] {
+        let mut needed = Vec::new();
+        for _ in 0..ROUNDS {
+            let mut crowd = tokio::task::JoinSet::new();
+            for _ in 0..writers {
+                let handle = handle.clone();
+                crowd.spawn(async move {
+                    let mut attempt = 0;
+                    loop {
+                        attempt += 1;
+                        let sent = handle
+                            .guarded(
+                                "LET $n = (SELECT VALUE n FROM ONLY slow:one);
+                                 sleep(400ms);
+                                 UPDATE slow:one SET n = $n + 1;",
+                            )
+                            .attempts(1)
+                            .run()
+                            .await;
+                        match sent {
+                            Ok(_) => return attempt,
+                            Err(err) => assert_eq!(err.code, "db.busy", "{err:?}"),
+                        }
+                        tokio::time::sleep(pause_before(attempt)).await;
+                    }
+                });
+            }
+            while let Some(attempts) = crowd.join_next().await {
+                needed.push(attempts.expect("a writer lands"));
+            }
+        }
+        needed.sort_unstable();
+        let within = |most: u32| {
+            let landed = needed.iter().filter(|tries| **tries <= most).count();
+            format!("{most}: {}%", landed * 100 / needed.len())
+        };
+        println!(
+            "{writers} at once: slowest needed {} tries; landed within {}",
+            needed.last().expect("somebody wrote"),
+            [1, 2, 3, 4, 5, 6, 8, 10].map(within).join(", ")
+        );
+    }
+    Ok(())
 }

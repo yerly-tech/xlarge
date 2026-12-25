@@ -121,6 +121,8 @@ impl RemoteEmbedder {
         batch_timeout: std::time::Duration,
     ) -> Result<Self> {
         let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .no_gzip()
             .timeout(batch_timeout)
             .build()
             .map_err(|err| AppError::internal("meaning.failed").with("because", err.to_string()))?;
@@ -201,4 +203,20 @@ impl Embedder for RemoteEmbedder {
         self.ask(texts, self.batch_timeout, Kind::Document)
             .map(|(_, vectors)| vectors)
     }
+}
+
+#[cfg(test)]
+#[path = "../../../http_settings.rs"]
+mod http_settings;
+
+#[tokio::test]
+async fn http_settings_are_explicit() {
+    http_settings::check(async |url| {
+        tokio::task::spawn_blocking(move || {
+            let _ = RemoteEmbedder::open(&url);
+        })
+        .await
+        .unwrap();
+    })
+    .await;
 }

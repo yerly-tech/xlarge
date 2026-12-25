@@ -27,8 +27,8 @@ mod seal;
 
 pub(crate) use accounts::MOVED;
 pub use accounts::{account, accounts, add_account, by_code, seed, update_account};
-pub(crate) use corrections::reverse_entry;
 pub use corrections::{adjust, reverse};
+pub(crate) use corrections::{replace_entry, reverse_entry};
 pub use entries::{EntryAsk, add_entry, add_simple_entry, entries, entries_page_in_ledger, entry};
 pub(crate) use entries::{add_entry_posted, posted_under};
 pub(crate) use entries::{
@@ -80,7 +80,7 @@ fn entry_fields() -> &'static str {
              IF reverses = NONE THEN NONE ELSE reverses.number END AS reverses, \
              {{ LET $entry = $this.id; \
                  (SELECT VALUE number FROM journal_entry WHERE reverses = $entry \
-                   AND (ledger ?? 'VUK') = ($entry.ledger ?? 'VUK') {READ_AND} LIMIT 1)[0] }} \
+                   AND (ledger ?? 'VUK') = ($entry.ledger ?? 'VUK') {READ_AND} ORDER BY id LIMIT 1)[0] }} \
              AS reversed_by, reason, \
              lines.account.code AS accounts, lines.account.name AS account_names, \
              array::map(lines.partner, |$partner| IF $partner = NONE THEN NONE ELSE record::id($partner) END) \
@@ -281,7 +281,7 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
              WHERE ledger = 'VUK'
                AND id NOT IN (SELECT VALUE base FROM journal_entry
                    WHERE ledger = 'TFRS_IFRS' AND base != NONE)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .await
         .map_err(AppError::from)?;

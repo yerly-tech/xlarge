@@ -1,28 +1,37 @@
 /* A form, a box to type into, and rich text. Moved out of index.css (spec 213, 1D); the tokens stay there. */
 
 @layer components {
-  /* A box to type into. Its height is the density's (spec 213, 1A):
-     36 px comfortable, 30 px compact (`styles/density.css`). */
   .xl-input {
     width: 100%;
     min-height: var(--xl-control);
-    padding: 0.375rem 0.75rem;
-    border-radius: 0.5rem;
-    border: 1px solid var(--color-xl-stroke);
+    padding: calc(1.5 * var(--safir-space)) calc(3 * var(--safir-space));
+    border-radius: var(--safir-control-radius);
+    border: 1px solid var(--color-xl-edge);
     background: var(--color-xl-field);
     color: var(--color-xl-navy);
-    font-size: 0.875rem;
+    font-size: var(--text-xl-14);
   }
   .xl-input::placeholder {
     color: var(--color-xl-faint);
   }
   .xl-input:focus {
-    outline: 2px solid var(--color-xl-blue);
-    outline-offset: -1px;
     background: var(--color-xl-card);
   }
   .xl-input[aria-invalid="true"] {
     border-color: var(--color-xl-danger);
+  }
+
+  @media (max-width: 760px), (any-pointer: coarse) {
+    /* The existing label is also a hit target for a native checkbox. */
+    :is(.xl-field-short, .xl-field-long) input[type="file"]::file-selector-button,
+    .xl-field-short:has(> span.sr-only > label) > input[type="checkbox"],
+    .xl-field-long label:has(input[type="checkbox"]),
+    .xl-field-short:has(> input[type="checkbox"]) > span:not(.sr-only) > label {
+      display: inline-flex;
+      align-items: center;
+      min-width: var(--safir-touch);
+      min-height: var(--safir-touch);
+    }
   }
 
   /* The asterisk beside a required field's label. For the eye only: the
@@ -38,10 +47,10 @@
   .xl-field-error {
     display: flex;
     align-items: flex-start;
-    gap: 0.25rem;
+    gap: var(--safir-space);
     color: var(--color-xl-danger);
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: var(--text-xl-12);
+    line-height: var(--text-xl-12--line-height);
     font-weight: 500;
   }
 
@@ -53,12 +62,12 @@
   .xl-form-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 1rem;
+    gap: var(--safir-gap);
   }
   @media (min-width: 64rem) {
     .xl-form-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      column-gap: 1.25rem;
+      column-gap: var(--safir-inset);
     }
     .xl-form-grid > *,
     .xl-form-grid > [data-component] > * {
@@ -80,24 +89,17 @@
        it), so nothing scrolls by underneath the row. */
     bottom: calc(-1 * var(--xl-footer-reach, 0px));
     z-index: 10;
-    padding-top: 0.75rem;
-    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    padding-top: calc(3 * var(--safir-space));
+    padding-bottom: calc(3 * var(--safir-space) + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--color-xl-stroke);
     background: var(--color-xl-card);
   }
-  /* A finger's target on a phone (WCAG 2.2 2.5.8 and spec 213's rule). */
-  @media (max-width: 39.99rem) {
-    .xl-form-footer .xl-button {
-      min-height: 2.75rem;
-    }
-  }
-
   /* A dialog (spec 213, 2B): the whole screen on a phone, its top clear of
      the notch; 560 px wide from 640 px. */
   .xl-dialog {
     width: 100%;
     min-height: 100dvh;
-    padding: calc(1.25rem + env(safe-area-inset-top, 0px)) 1.25rem 1.25rem;
+    padding: calc(5 * var(--safir-space) + env(safe-area-inset-top, 0px)) calc(5 * var(--safir-space)) calc(5 * var(--safir-space));
     background: var(--color-xl-overlay);
     color: var(--color-xl-navy);
   }
@@ -106,9 +108,9 @@
       width: 35rem;
       max-width: 100%;
       min-height: 0;
-      padding: 1.5rem;
+      padding: calc(6 * var(--safir-space));
       border: 1px solid var(--color-xl-stroke);
-      border-radius: 0.75rem;
+      border-radius: var(--safir-radius);
       box-shadow: var(--shadow-xl-overlay);
     }
   }
@@ -124,6 +126,17 @@
     text-underline-offset: 2px;
   }
   .xl-html :where(p, ul, ol) {
-    margin: 0.25rem 0;
+    margin: var(--safir-space) 0;
   }
+}
+
+/* Keep a guided form below the instructions and the Next/Back buttons.
+   The guide grows when a step needs an explanation or its text wraps. */
+[data-guide-step] {
+  anchor-name: --xl-guide;
+}
+body:has([data-guide-step]) .fixed:has(> .xl-dialog) {
+  position-anchor: --xl-guide;
+  top: anchor(bottom);
+  padding-top: var(--safir-space);
 }

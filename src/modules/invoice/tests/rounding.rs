@@ -355,11 +355,15 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
         .expect_err("nothing of the rounded total is left");
     assert_eq!(more.code, "invoice.credit_exceeds_invoice");
 
+    // A price note moves the invoice's version (what it settles is worked
+    // out against the invoice as it stands), so the change is asked at the
+    // version the invoice has now.
+    let now = invoices::get(&world.handle, &down.row.id).await?;
     let moved = rounding::set_incoterm(
         &world.ctx,
         IncotermChange {
             id: down.row.id.clone(),
-            version: down.row.version,
+            version: now.row.version,
             incoterm: Some("FOB".into()),
         },
     )

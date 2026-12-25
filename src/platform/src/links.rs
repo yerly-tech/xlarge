@@ -10,7 +10,7 @@ use surrealdb::types::SurrealValue;
 
 use crate::db::Handle;
 use crate::error::{AppError, Result};
-use crate::page::{Listing, Page};
+use crate::page::{Cursor, Listing, Page};
 use crate::registry::{ActionDef, ActionKind};
 
 const FIELDS: &str =
@@ -82,31 +82,38 @@ fn accepted_code(raw: &str) -> Option<String> {
     (code.len() == 8 && code.chars().all(|ch| ch.is_ascii_alphanumeric())).then_some(code)
 }
 
-/// The workspace's short links, newest first, at most five hundred.
+/// A page of the workspace's short links, newest first, by `created_at` and id.
 pub async fn list(handle: &Handle, page: &Page) -> Result<Listing<ShortLink>> {
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT {FIELDS} FROM short_link ORDER BY created_at DESC, id DESC LIMIT 500"
-        ))
-        .await
-        .map_err(AppError::from)?;
-    let rows: Vec<ShortLink> = response.take(0).map_err(AppError::from)?;
-    let typed = page.searched().map(crate::i18n::fold_key);
-    let rows = rows
-        .into_iter()
-        .filter(|row| {
-            typed.as_ref().is_none_or(|typed| {
-                crate::i18n::fold_key(&row.code).contains(typed)
-                    || crate::i18n::fold_key(&row.url).contains(typed)
-                    || row
-                        .title
-                        .as_ref()
-                        .is_some_and(|title| crate::i18n::fold_key(title).contains(typed))
-            })
-        })
-        .collect();
-    Ok(Listing::of_all(rows, page))
+    let mut conditions: Vec<&'static str> = Vec::new();
+    if page.searched().is_some() {
+        conditions.push(
+            "fn::fold_key(code) CONTAINS fn::fold_key($query) \
+             OR fn::fold_key(url) CONTAINS fn::fold_key($query) \
+             OR fn::fold_key(title ?? '') CONTAINS fn::fold_key($query)",
+        );
+    }
+    let binds = page.query_binds();
+    crate::page::read_ordered(
+        handle,
+        crate::page::Source {
+            table: "short_link",
+            fields: FIELDS,
+            order_by: "created_at",
+            sort_key: crate::page::SortKey::Time,
+            newest_first: true,
+            filter: &conditions,
+        },
+        page,
+        binds,
+        |row: &ShortLink| {
+            Cursor::at(
+                row.created_at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+                row.id.clone(),
+            )
+        },
+    )
+    .await
 }
 
 /// Make one. The code is eight characters of a fresh identifier.

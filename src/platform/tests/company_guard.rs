@@ -203,27 +203,27 @@ const EXCEPTIONS: &[Exception] = &[
     // The laboratory's exceptions (lab_results, lab_samples, lab_methods)
     // left with its modules (spec 207 step 2.5); its repository scans them.
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/ratings.rs",
         item: "operator_report",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor aggregate applies READ_AND and the company binds before any channel is read",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "opens_since",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor count applies both the source company and READ_AND",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "row",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor read applies READ_AND and validates the returned company before reading its channel",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "row_by_token",
         reason: "livechat_conversation is PERMISSIONS NONE; the public token lookup stays on the editor connection with READ_AND and then validates the stored company",
     },
     Exception {
-        file: "livechat/src/chat.rs",
+        file: "livechat/src/chat/conversations.rs",
         item: "conversations",
         reason: "livechat_conversation is PERMISSIONS NONE; the editor list applies READ_AND and its company binds before any channel is read",
     },
@@ -365,24 +365,24 @@ const EXCEPTIONS: &[Exception] = &[
                  draft_values, which takes it from write_company",
     },
     Exception {
-        file: "invoice/src/collections.rs",
+        file: "invoice/src/collections/payments.rs",
         item: "PAYMENT_RECORDED",
         reason: "the bank module runs this statement inside its own transaction. \
                  The invoice was already read through get, which is company-filtered. \
                  Binding $xl_open here would break that caller, and this lane does not own bank",
     },
     Exception {
-        file: "invoice/src/collections.rs",
+        file: "invoice/src/collections/payments.rs",
         item: "PAYMENT_VOIDED",
         reason: "the same statement the bank runs for a void. The payment's invoice was \
                  already refused when this request cannot see it",
     },
     Exception {
-        file: "invoice/src/collections.rs",
-        item: "PAYMENT_REFUNDED",
-        reason: "the same statement the payment's refund runs inside its own \
-                 transaction. The payment was already read through payment, which \
-                 is company-filtered, and its predicate keeps the wall",
+        file: "invoice/src/collections/payments.rs",
+        item: "REFUND_RECORDED",
+        reason: "the statement a payment's refund runs inside its own transaction. \
+                 The payment was already read through payment, which is \
+                 company-filtered, and the statement's predicate keeps the wall",
     },
     Exception {
         file: "invoice/src/collections.rs",
@@ -526,6 +526,21 @@ const EXCEPTIONS: &[Exception] = &[
         item: "the_catch_up_costs_a_line_as_the_event_does",
         reason: "this test compares the schema event's words with the catch-up's. \
                  It does not query the table",
+    },
+    Exception {
+        file: "payroll/src/rates.rs",
+        item: "last_closed_month",
+        reason: "a rate is a shared list, like the chart. A month any company \
+                 closed keeps its rates, so this read is not narrowed to the \
+                 company the person is working in. The editor connection sees \
+                 every run",
+    },
+    Exception {
+        file: "payroll/src/rates.rs",
+        item: "take",
+        reason: "a rate is a shared list, like the chart. A closed run of any \
+                 company used it, as in delete below. The editor connection sees \
+                 every run",
     },
     Exception {
         file: "payroll/src/rates.rs",

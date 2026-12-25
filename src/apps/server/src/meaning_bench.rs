@@ -521,6 +521,8 @@ fn peak_rss_mb() -> f64 {
 }
 
 #[cfg(not(windows))]
+// unsafe_code: getrusage is a C call into a C struct; std does not report peak resident size.
+#[allow(unsafe_code)]
 fn unix_peak_rss_mb() -> f64 {
     // SAFETY: `rusage` is a plain C struct of integers. All-zero is a valid
     // value, and nothing reads `usage` before `getrusage` writes it.
@@ -541,6 +543,8 @@ fn unix_peak_rss_mb() -> f64 {
 
 /// Peak working set, in MiB. Windows reports it in bytes.
 #[cfg(windows)]
+// unsafe_code: K32GetProcessMemoryInfo is a Win32 call; std does not report the peak working set.
+#[allow(unsafe_code)]
 fn windows_peak_rss_mb() -> f64 {
     #[repr(C)]
     struct Counters {

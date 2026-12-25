@@ -22,6 +22,8 @@ use crate::error::{AppError, Result};
 
 /// The schema of the platform database itself.
 pub const SCHEMA: &str = include_str!("../schema/platform.surql");
+/// Raised with every change to `platform.surql` (checked by `tests/schema_versions.rs`).
+pub const SCHEMA_VERSION: u32 = 22;
 
 /// Where a tenant is in its life. The database enforces which move is allowed;
 /// this type only names them.
@@ -188,7 +190,7 @@ pub async fn migrate(db: &Db) -> Result<bool> {
     // database that has been running since last week to take the new
     // statements; the statements themselves are written so that applying them
     // twice changes nothing.
-    crate::schema::apply(&handle, "platform", 22, SCHEMA).await
+    crate::schema::apply(&handle, "platform", SCHEMA_VERSION, SCHEMA).await
 }
 
 /// Reserve a fresh demo slot before any of its slow work begins. Unlike
@@ -675,6 +677,12 @@ pub struct TakeoutHeader {
     /// The country package, absent from a takeout written before spec 186.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
+    /// Live module names only. The destination decides what it can grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched_on: Option<Vec<String>>,
+    /// Explicitly inactive grants. A missing row may arrive in a later build.
+    #[serde(default)]
+    pub switched_off: Vec<String>,
     /// Every row, as SurrealQL.
     pub rows: String,
     /// How many file lines follow this one.
@@ -701,6 +709,8 @@ fn header_prefix(header: &TakeoutHeader) -> Result<Vec<u8>> {
         timezone: header.timezone.clone(),
         base_currency: header.base_currency.clone(),
         country: header.country.clone(),
+        switched_on: header.switched_on.clone(),
+        switched_off: header.switched_off.clone(),
         rows: "\u{0000}".into(),
         files: 0,
     };
@@ -748,6 +758,15 @@ pub async fn export_to<W: std::io::Write>(
     let handle = db.backup(&id.database()).await?;
     let mut backup = handle.conn().export(()).await.map_err(AppError::from)?;
 
+    let mut switched_on = Vec::new();
+    let mut switched_off = Vec::new();
+    for row in crate::entitlement::list(db, key).await? {
+        if !row.is_live() {
+            switched_off.push(row.module);
+        } else if !crate::entitlement::is_held_back(&row.module) {
+            switched_on.push(row.module);
+        }
+    }
     let header = TakeoutHeader {
         format: FORMAT.into(),
         product: "Yerly XL".into(),
@@ -757,6 +776,8 @@ pub async fn export_to<W: std::io::Write>(
         timezone: Some(tenant.timezone.clone()),
         base_currency: Some(tenant.base_currency.clone()),
         country: tenant.country.clone(),
+        switched_on: Some(switched_on),
+        switched_off,
         rows: String::new(),
         files: 0,
     };
@@ -820,11 +841,22 @@ fn not_readable(why: &str) -> AppError {
     AppError::new("tenant.export_not_readable")
 }
 
-/// Which workspace a takeout was taken from, and when (spec 030): what a
-/// restore needs to put back the erasures made there since.
-pub fn origin<R: std::io::BufRead>(reader: R) -> Result<(String, chrono::DateTime<chrono::Utc>)> {
+/// What a restore needs to reapply erasures and recover module choices.
+pub struct Origin {
+    pub tenant: String,
+    pub taken_at: chrono::DateTime<chrono::Utc>,
+    pub switched_on: Option<Vec<String>>,
+    pub switched_off: Vec<String>,
+}
+
+pub fn origin<R: std::io::BufRead>(reader: R) -> Result<Origin> {
     let carried = read_carried(reader)?;
-    Ok((carried.tenant, carried.taken_at))
+    Ok(Origin {
+        tenant: carried.tenant,
+        taken_at: carried.taken_at,
+        switched_on: carried.switched_on,
+        switched_off: carried.switched_off,
+    })
 }
 
 /// What a takeout carries, read either way it may have been written.
@@ -834,6 +866,8 @@ struct Carried {
     timezone: Option<String>,
     base_currency: Option<String>,
     country: Option<String>,
+    switched_on: Option<Vec<String>>,
+    switched_off: Vec<String>,
     rows: String,
     /// The whole of it, for a takeout written before spec 012; `None` for one
     /// whose files are lines, read again from the source when they are wanted.
@@ -859,6 +893,8 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
             timezone: header.timezone,
             base_currency: header.base_currency,
             country: header.country,
+            switched_on: header.switched_on,
+            switched_off: header.switched_off,
             rows: header.rows,
             files: None,
             count: header.files,
@@ -877,6 +913,8 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
         timezone: takeout.timezone,
         base_currency: takeout.base_currency,
         country: takeout.country,
+        switched_on: None,
+        switched_off: Vec::new(),
         rows: takeout.rows,
         count: takeout.files.len(),
         files: Some(takeout.files),
@@ -1128,9 +1166,12 @@ where
     // The server's own hand: a takeout is a whole database being written back,
     // and what it defines is not a workspace's to define.
     let handle = db.tenant_as_server(&id).await?;
+    // Without the events it carried: none fires under `OPTION IMPORT`, the
+    // restore removes them all next, and one an older SurrealDB wrote can be
+    // refused by this one (`surql::without_events`).
     handle
         .conn()
-        .query(carried.rows.clone())
+        .query(crate::surql::without_events(&carried.rows))
         .await
         .map_err(AppError::from)?
         .check()
@@ -1215,6 +1256,9 @@ async fn reopen(platform: &Handle, key: &str, name: &str, carried: &Carried) -> 
                IF $was.state != 'deleted' {
                    THROW '{"code":"tenant.exists","field":"tenant"}'
                };
+               DELETE entitlement WHERE tenant = $key;
+               DELETE type::record('entitlement_turn', $key);
+               DELETE type::record('workspace_plan', $key);
                DELETE type::record('tenant', $key);
                CREATE type::record('tenant', $key) SET
                    key = $key, name = $name, state = 'suspended',
@@ -1262,6 +1306,7 @@ pub async fn delete(db: &Db, store: &crate::files::Store, key: &str) -> Result<T
         .check()
         .map_err(AppError::from)?;
     drop(handle);
+    crate::index_build::forget(&id.database());
     db.forget(&id.database()).await;
     let gone = set_state(db, key, State::Deleted).await?;
     tracing::warn!(
@@ -1309,6 +1354,8 @@ mod takeout_header {
                 timezone,
                 base_currency,
                 country: None,
+                switched_on: Some(vec!["campaigns".into()]),
+                switched_off: vec!["pos".into()],
                 rows: "DEFINE TABLE note;\nINSERT [{ text: \"a\\\\b\" }];\n".into(),
                 files,
             };

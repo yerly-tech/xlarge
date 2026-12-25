@@ -11,10 +11,11 @@ import { showChat } from "./chat";
 import { stepAway, stopPresence, watchPresence } from "./presence";
 import { Corner } from "./corner";
 import { Tour } from "./tour";
-import { loadScreenWords, loadWholeWords, language, READ, setLanguage, t } from "./i18n";
+import { loadScreenWords, loadWholeWords, language, setLanguage, t } from "./i18n";
 import { describe, forget, workspace, type NavEntry } from "./workspace";
 import { headers, setToken, token } from "./session";
 import { Icon } from "./icons";
+import { registered } from "./languages";
 import { pageTitle } from "./renderer";
 import { Survey, openSurvey, type OpenSurvey } from "./survey";
 import { Sidebar, Wordmark } from "./shell/menu";
@@ -329,6 +330,7 @@ function App() {
     // capital with its dot in a heading written in capitals, an English one
     // is a plain I.
     document.documentElement.lang = chosen;
+    document.documentElement.dir = registered(chosen)?.direction ?? "ltr";
   }
 
   /** The front page in another language: it has no screen to redraw. */
@@ -747,7 +749,7 @@ function App() {
             // Nobody is signed in: the door's card, and the two buttons in the
             // corner. Nothing else is added around the card (spec 152).
             <>
-              <Corner languages={READ} onLanguage={(chosen) => void speak(chosen)} float />
+              <Corner onLanguage={(chosen) => void speak(chosen)} float />
               <main class="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-6 p-6">
                 <Wordmark />
                 <Notices failed={failed()} refusal={surface.notice()} told={surface.told()} />
@@ -809,7 +811,7 @@ function App() {
                   onSignOut={() => void signOut()}
                 />
 
-                <main class="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                <main class="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-(--safir-edge) py-4">
                   <Show when={clock()}>
                     {(ticking) => (
                       <SandboxBar
@@ -881,6 +883,7 @@ function App() {
               <Show when={here().helper}>
                 {(helper) => (
                   <Helper
+                    send={surface.send}
                     screen={() => surface.surfaceId()}
                     team={helper().team}
                     openNotice={(id) => void surface.dispatch("notify.open", { id })}

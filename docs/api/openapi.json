@@ -53,7 +53,7 @@
     {
       "name": "accounting.account",
       "module": "accounting",
-      "summary": "One account of the chart",
+      "summary": "One account of the chart by id or code",
       "permission": "accounting.read",
       "kind": "read",
       "confirm": false
@@ -5723,6 +5723,30 @@
       "confirm": false
     },
     {
+      "name": "erp_import.commit",
+      "module": "erp_import",
+      "summary": "Load the partners, products, accounts, open customer invoices and opening entry a dry run of these same files accepted",
+      "permission": "erp_import.load",
+      "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "erp_import.preview",
+      "module": "erp_import",
+      "summary": "Say what an export from another ERP would create, leave, refuse or skip, writing none of it",
+      "permission": "erp_import.load",
+      "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "erp_import.report",
+      "module": "erp_import",
+      "summary": "List the last dry run or load, as the owner's screen shows it",
+      "permission": "erp_import.load",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "esign.generate_key",
       "module": "esign",
       "summary": "Generate this workspace's signing key, its private half sealed",
@@ -7365,7 +7389,7 @@
     {
       "name": "invoice.product_margins",
       "module": "invoice",
-      "summary": "Sold, cost, margin and what was bought, by product over a period, in whole kuruş",
+      "summary": "Sold, cost, margin and what was bought, by product over a period, in whole minor units",
       "permission": "invoice.read",
       "kind": "read",
       "confirm": false
@@ -8091,6 +8115,14 @@
       "confirm": false
     },
     {
+      "name": "mail.decide_waiting",
+      "module": "mail",
+      "summary": "Approve a waiting letter for the next read or leave it, even after approval, while it is still waiting.",
+      "permission": "tenant.admin",
+      "kind": "write",
+      "confirm": true
+    },
+    {
       "name": "mail.fetch",
       "module": "mail",
       "summary": "Read the workspace's incoming mailbox and land mail that has not landed yet",
@@ -8280,6 +8312,14 @@
       "summary": "Send yourself a test mail through the mail server the workspace's mail goes through, and say what it answered",
       "permission": "tenant.admin",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "mail.waiting",
+      "module": "mail",
+      "summary": "List waiting letters oldest first, with the reason for each refusal. An approved letter waits for the next read that reaches it.",
+      "permission": "tenant.admin",
+      "kind": "read",
       "confirm": false
     },
     {
@@ -9091,30 +9131,6 @@
       "confirm": false
     },
     {
-      "name": "odoo.commit",
-      "module": "odoo",
-      "summary": "Load the partners, products, accounts, open customer invoices and opening entry a dry run of these same files accepted",
-      "permission": "odoo.load",
-      "kind": "write",
-      "confirm": false
-    },
-    {
-      "name": "odoo.preview",
-      "module": "odoo",
-      "summary": "Say what an Odoo export would create, leave, refuse or skip, writing none of it",
-      "permission": "odoo.load",
-      "kind": "write",
-      "confirm": false
-    },
-    {
-      "name": "odoo.report",
-      "module": "odoo",
-      "summary": "List the last Odoo dry run or load, as the owner's screen shows it",
-      "permission": "odoo.load",
-      "kind": "read",
-      "confirm": false
-    },
-    {
       "name": "ohs.add_action",
       "module": "ohs",
       "summary": "An incident's action, opened as a work order given to a person",
@@ -9747,6 +9763,14 @@
       "confirm": false
     },
     {
+      "name": "payroll.awaited",
+      "module": "payroll",
+      "summary": "The payroll figures nobody has published yet for a year whose rates file the product offers, and who publishes each",
+      "permission": "payroll.admin",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "payroll.cancel",
       "module": "payroll",
       "summary": "Cancel a run that is not closed; it is kept and its month is free again",
@@ -9837,7 +9861,7 @@
     {
       "name": "payroll.rates",
       "module": "payroll",
-      "summary": "The payroll rates of a year, each with its days, its source and whether the owner accepted it",
+      "summary": "The payroll rates of a year, each with its days, its source, whether the owner accepted it and what the product's file says where it differs",
       "permission": "payroll.admin",
       "kind": "read",
       "confirm": false
@@ -9889,6 +9913,14 @@
       "permission": "payroll.admin",
       "kind": "read",
       "confirm": false
+    },
+    {
+      "name": "payroll.take_rate",
+      "module": "payroll",
+      "summary": "Take the value the product's rates file gives in place of a payroll rate, for the days no closed run used; it waits for the owner to accept it",
+      "permission": "payroll.admin",
+      "kind": "write",
+      "confirm": true
     },
     {
       "name": "payroll.work_out",
@@ -13907,6 +13939,14 @@
       "confirm": false
     },
     {
+      "name": "shell.ask",
+      "module": "shell",
+      "summary": "Find a screen from a sentence typed by a signed-in person",
+      "permission": "shell.own",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "shell.describe",
       "module": "shell",
       "summary": "The workspace, the person, the menu and what they may ask for",
@@ -14221,7 +14261,7 @@
     {
       "name": "stock.expiring",
       "module": "stock",
-      "summary": "Batches on a shelf whose last day comes within thirty days",
+      "summary": "Batches on a shelf whose last day comes within the product's alert days",
       "permission": "stock.read",
       "kind": "read",
       "confirm": false

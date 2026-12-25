@@ -10,11 +10,12 @@ name it (spec 020).
   one e-Arşiv draft from a completed sale (`pos_sale`, spec 088), with its
   currency, note and lines. The customer is copied onto the invoice as they are that day — name,
   tax number, tax office, address, country — so a later change to the partner
-  changes no invoice. Payment terms in days give the due day from the day it
-  was written. A named term — net 30, 2/10 net 30, or installments by
+  changes no invoice. A draft counts payment days from the day it was
+  written. Manual and automatic posting count them from the issue day.
+  Issued invoices keep their dates. A named term — net 30, 2/10 net 30, or installments by
   percentage and days — sets that day to the latest installment and keeps
   the schedule on the invoice. Each installment is a whole number of the
-  currency's minor units; the remainder is on the latest one. Each line copies the declaration tag of the rate it was written at. Issued lines that were written before the rate had a tag take it once, on the next start, and a second start leaves them. A report sums the VAT of issued invoices by that tag, from the net and VAT each line kept when it was issued, so a later change of the tax policy or a product does not move it. The tag is a label; KDV-1 boxes are enterprise filing. A line drafted from an
+  currency's minor units; the remainder is on the latest one. Each line copies the declaration tag of the rate it was written at. Issued lines that were written before the rate had a tag take it once, on the next start, and a second start leaves them. A dated rewrite can replace a declaration tag on invoices issued from the chosen day onward. The rewrite log and audit chain record each affected line ID with its invoice ID. The rewrite changes only the tag of each listed line, once. The stored list cannot authorize another change. A report sums the VAT of issued invoices by that tag, from the net and VAT each line kept when it was issued, so a later change of the tax policy or a product does not move it. The tag is a label; KDV-1 boxes are enterprise filing. A line drafted from an
   order keeps its source order-line link for cutoff previews (spec 203). Lines
   are numbered from one; each one's net and VAT are worked out at the currency's places, half up, and the totals are the sums of the
   rounded lines. The workspace can instead treat the unit price as already
@@ -40,7 +41,8 @@ name it (spec 020).
   UBL file. A payment recorded for what was already paid is not posted. An
   invoice in another currency is issued only with the Central Bank's buying
   rate of the day typed in (spec 023 fetches it), kept at six places with its
-  kind and its day. An export invoice carries no VAT. The export fiscal
+  day and its kind: `tcmb_forex_buying` for the rate the bank published,
+  `typed` for one a person entered at issue. An export invoice carries no VAT. The export fiscal
   position (spec 178) writes the zero rate and exemption 301 onto the lines
   as they are added. A position the partner names wins; otherwise one for
   the partner's country; otherwise the export position when the country is
@@ -77,7 +79,11 @@ name it (spec 020).
   invoice keeps the EPC code instead.
 - **Files beside UBL-TR** (spec 191). An issued invoice is also Peppol BIS
   Billing 3.0 (UBL), UN/CEFACT CII D16B, XRechnung 3.0 as UBL and as CII,
-  and Factur-X EN 16931. Each is written and read back. A GLN is the
+  and Factur-X EN 16931. Each is written and read back. These formats hold
+  two decimal places, so an invoice in a currency of three (a dinar) is
+  added up again from its lines at two, and what separates that from the
+  amount owed is the file's rounding amount (BT-114); one with withheld VAT
+  is refused, because no term of the format holds it. A GLN is the
   electronic address, scheme 0088, when the partner has one. The tax number
   is the VAT id. XRechnung's buyer reference is the partner's Leitweg-ID
   when one is stored, otherwise the invoice note, otherwise the customer's
@@ -105,9 +111,72 @@ name it (spec 020).
 - **Payments** (`invoice_payment`, spec 026): money received against an
   issued invoice, in its currency, never more than is still open, never in
   the future. Never deleted: a manager voids a mistake with a reason, and the
-  row stays; a refund from the payment module lowers what the row still holds,
-  and a full one voids it. An invoice something was paid or returned against
-  is not cancelled until that is voided.
+  row stays. An invoice something was paid or returned against is not
+  cancelled until that is voided; a payment given back whole does not stand
+  in the way.
+- **Refunds of a payment** (`invoice_refund`, schema 36): money given back,
+  recorded by the payment module, is a row of its own: the payment, the
+  amount, the day it was recorded, that day's rate, and in the workspace's own
+  currency what it puts back on the receivable (`base_settled`, the
+  allocation rule below moved back) and what left the account (`base_cash`).
+  The payment's row is never touched, and a full refund is a refund row for
+  the whole amount, not a void: the payment shows as refunded. What a payment
+  still holds (`held`) is zero on a void and otherwise its amount less its refunds,
+  and everything that asks what was collected reads it: what is owed, the
+  receivables and their aging, the allocation, the payments report. A refund
+  row is never changed or deleted (`invoice.refund_kept`), and a payment with
+  one cannot be voided (`invoice.payment_has_refunds`), by a bank line undone
+  either. The cash is the amount at the refund day's rate, half up, and a
+  currency with no rate for the day is refused by name. Refunds at the payment rate
+  take the change in the rounded share of the payment's cash for the total
+  returned at that rate. Refunds at other rates convert independently.
+  The posting run posts `refund:<id>` under the
+  payment's own profile (`payment.<method>`) with its amounts below nought,
+  and `fx:<refund id>` for its own exchange difference, both on the refund's
+  day. A payment an older build's refund lowered keeps the amount it was left
+  with and gets no refund rows: later refunds are of that amount.
+- **Closing the receivable** (schema 37). When a debit, cancellation or
+  void leaves neither debt nor credit, its exchange difference clears any
+  remaining minor units on 120. The invoice keeps these dated differences
+  in `settlement_fx`. Later allocations include them and posting uses the
+  original day and document key. Earlier invoices need no backfill.
+- **In the workspace's own currency** (schema 35): an issued invoice stores
+  what it comes to in whole minor units (`base_net`, `base_vat`,
+  `base_owed`): its gross at its rate, its VAT converted on its own, the net
+  the gross less that VAT, and what is owed, the gross less the withheld VAT.
+  A payment, a price credit note and a customer return store, when they are
+  recorded, what they take off the receivable (`base_settled`): their share
+  of what the invoice put there, worked out in integers from all the invoice
+  has settled so far (B·C1/F half up, less what the others took), so the
+  document that settles the last cent takes the last kuruş and 120 ends at
+  exactly nought. A debit note stores its gross and VAT, each converted. A
+  payment also stores the rate of its day (`cash_rate`, the latest typed on
+  or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
+  naming the currency and the day) and the cash that arrived (`base_cash`):
+  its share plus what that rate makes on its amount against the invoice's,
+  so equal rates leave no exchange difference. Each is worked out in the
+  transaction that moves the invoice's version from the one it was read at:
+  a document recorded in between refuses it as stale, and `record_payment`
+  works it out again. The posting run only reads these, so a later document
+  or a rate typed later moves nothing posted.
+  On upgrade or restore, payments missing amounts keep the independent
+  conversions of their remaining amount at the invoice and payment-day
+  rates, using the invoice rate if the payment day has none.
+  In `upgraded_payment_split_cash`, USD 3.33 at 41.50 then 41.80 settles TRY
+  138.20 and returns TRY 139.19 after upgrade or one kurus more for a new
+  payment because new payments round the exchange difference separately.
+  Imported invoices use the workspace currency, so cash equals settlement.
+  The version is moved, and the stale refusal
+  thrown, ahead of the row it guards, and an invoice's version is read before
+  a return's lines, so two lines added to one return at once cannot share a
+  reading. A share can come out below nought (payments an older build
+  recorded took a kuruş each that the invoice put there as less); it is
+  stored signed, and the ledger posts it as a correction on the other sides.
+  A payment in another currency always reports its exchange difference, at
+  nought too, so one an older build's part refund left with none reverses the
+  one posted. Sums
+  of minor units are checked: one past what an integer holds, a debit note
+  included, is refused with `invoice.amount_too_large` before it is written.
 - **Price credit notes** (`invoice_note`, `invoice_note_line`, spec 178): a
   discount or a price difference against an issued sale, linked to that
   invoice. Each line is a net amount plus VAT at the original line's rate.
@@ -146,7 +215,7 @@ name it (spec 020).
 - **Product margin** (spec 178): for a period, each product that was invoiced
   or bought, what it sold (net, in the workspace's currency, returns below
   nought), its cost and its margin, and what was bought: the quantity, the
-  purchase total and the average purchase price, in whole kuruş. The cost is
+  purchase total and the average purchase price, in whole minor units. The cost is
   the unit cost sales asks for, times the quantity. Purchases are read through
   the port invoice owns; purchase answers from its receipts and returns. The
   ledger asks the same port what a return to a supplier took off the stock.

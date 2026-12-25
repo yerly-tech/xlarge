@@ -3,6 +3,7 @@
 //! different kind's samples, and no session token lives in this pool.
 
 use super::*;
+use crate::serve::Stopping;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 const MAX_READY: usize = 4;
@@ -89,7 +90,14 @@ pub(crate) async fn scheduled_sweep(demo: Option<&Demo>, db: &Db, store: &Store)
 }
 
 impl Demo {
-    pub(crate) async fn start_pool(&self, db: &Db, store: &Store) -> Result<()> {
+    /// Once the server is stopping, no next sandbox is built; the one being
+    /// built is finished, and the loop ends (#32).
+    pub(crate) async fn start_pool(
+        &self,
+        db: &Db,
+        store: &Store,
+        stopping: Stopping,
+    ) -> Result<tokio::task::JoinHandle<()>> {
         // Only this process can own a pending slot. A restart discards
         // incomplete builds and unclaimed days, preserving live visitors.
         for record in tenant::list(db).await? {
@@ -115,20 +123,29 @@ impl Demo {
         }
         drop(inventory);
         let (demo, db, store) = (self.clone(), db.clone(), store.clone());
-        tokio::spawn(async move {
-            loop {
+        Ok(tokio::spawn(async move {
+            let mut beat = tokio::time::interval(std::time::Duration::from_secs(
+                crate::background::TICK_SECONDS,
+            ));
+            while !stopping.asked() {
                 match demo.replenish(&db, &store).await {
                     Ok(true) => continue,
                     Ok(false) => (),
                     Err(err) => tracing::error!(error = %err, "demo preparation failed"),
                 }
+                // A whole beat from now, as the sleep this was.
+                beat.reset();
                 tokio::select! {
                     _ = demo.pool.refill.notified() => (),
-                    _ = tokio::time::sleep(std::time::Duration::from_secs(crate::background::TICK_SECONDS)) => (),
+                    go_on = crate::background::next_beat(&mut beat, &stopping) => {
+                        if !go_on {
+                            break;
+                        }
+                    }
                 }
             }
-        });
-        Ok(())
+            tracing::info!("the demo pool has stopped");
+        }))
     }
 
     /// One build per turn. Never evict a live workspace for the pool.
@@ -324,6 +341,45 @@ mod tests {
         assert_eq!(pool.take(&tr, day + chrono::Days::new(1)), None);
         assert_eq!(pool.take(&tr, day), Some(key));
         assert_eq!(pool.take(&tr, day), None);
+    }
+
+    /// Once the server is stopping, the pool builds no next sandbox, and its
+    /// loop ends rather than waiting for its next beat (#32).
+    #[tokio::test]
+    async fn the_pool_builds_no_new_sandbox_once_the_server_is_stopping() {
+        let db = Db::in_memory().await.expect("database");
+        tenant::migrate(&db).await.expect("platform");
+        let files = Store::in_memory();
+        let ends = std::time::Duration::from_secs(10);
+
+        // Asked before the pool starts: nothing is built, and the loop ends.
+        let (stop, stopping) = crate::serve::stopping();
+        stop.send(true).expect("the loop listens");
+        let pool = Demo::new(2)
+            .start_pool(&db, &files, stopping)
+            .await
+            .expect("the pool starts");
+        tokio::time::timeout(ends, pool)
+            .await
+            .expect("a stopping pool ends at once")
+            .expect("the pool's task");
+        assert!(
+            tenant::list(&db).await.expect("the workspaces").is_empty(),
+            "a stopping pool built a sandbox"
+        );
+
+        // Waiting for work, it ends once asked, not at its next beat.
+        let (stop, stopping) = crate::serve::stopping();
+        let idle = Demo::new(0)
+            .start_pool(&db, &files, stopping)
+            .await
+            .expect("the pool starts");
+        tokio::task::yield_now().await;
+        stop.send(true).expect("the loop listens");
+        tokio::time::timeout(ends, idle)
+            .await
+            .expect("a waiting pool ends once asked")
+            .expect("the pool's task");
     }
 
     #[test]

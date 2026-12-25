@@ -9,6 +9,7 @@ mod drafts;
 mod invoicing;
 mod quotes;
 
+pub use crate::actions::places_of;
 pub use crate::cost::{UnitCost, ask, cost_of_qty, kurus_of};
 pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
@@ -449,7 +450,7 @@ pub async fn named_on_item(handle: &Handle, user: &str, item: &str) -> Result<bo
                    )
                  )
                )
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("user", user.to_string()))
         .bind(("item", item.to_string()))

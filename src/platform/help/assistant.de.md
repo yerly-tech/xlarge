@@ -12,7 +12,7 @@ Der **Assistent** erledigt eine Arbeit nach Ihren Worten, etwa "Erstelle ein Ang
 1. Öffnen Sie zuerst **Was ich dem Assistenten geliehen habe** in der Gruppe **Konto**, wählen Sie unter **Was der Assistent darf** einen Satz und drücken Sie **Leihen**.
 2. Öffnen Sie **Assistent** in der Gruppe **Tagesgeschäft**, schreiben Sie Ihr Anliegen in **Was soll er tun?** und drücken Sie **Fragen**.
 3. Jeder Schritt wird aufgelistet; zu einem angelegten Datensatz kommen Sie mit **Öffnen**.
-4. Einen Schritt, der bestätigt werden muss, führt der Assistent nie aus; er bleibt Ihnen: prüfen Sie ihn und drücken Sie **Ausführen**.
+4. Wenn ein Schritt auf Sie wartet, drücken Sie **Ausführen**, um ihn zu prüfen. In der Sprechblase öffnet sich die Karte direkt. Prüfen Sie die Felder. Mit **Ja, fortfahren** führen Sie den Schritt in Ihrem Namen aus. Mit **Abbrechen** senden Sie nichts. Bei einer Ablehnung bleibt die Karte offen und zeigt den Grund.
 
 ## Gut zu wissen
 - Der Assistent kann nichts, was Sie nicht könnten; er tut nur, was der geliehene Satz nennt, und nur eine bestimmte Zahl von Aufrufen pro Stunde.

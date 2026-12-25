@@ -40,6 +40,8 @@ pub struct Target {
     pub fields: Vec<String>,
 }
 
+const MISSING_TABLE: &str = r#"THROW '{"code":"erasure.missing_table"}'"#;
+
 impl Catalog {
     /// The SurrealQL that erases one record, `$t` (`{ table, id }`), writing
     /// `$label` where text has to stay, and marks its ordinary files for the
@@ -61,11 +63,17 @@ impl Catalog {
             }
             sets.join(", ")
         };
+        // A restore may predate the target table. Still clear any copies
+        // that the restored workspace holds. Live approval requires the
+        // target before numbering the erasure (run_body).
         let mut out = String::new();
         for personal in self.erasable() {
             let table = &personal.table;
             out.push_str(&format!(
-                "IF $t.table = '{table}' {{\n    UPDATE type::record('{table}', $t.id) SET {};\n",
+                "IF $t.table = '{table}' {{
+    IF schema::table::exists('{table}') {{
+        UPDATE type::record('{table}', $t.id) SET {};
+    }};\n",
                 sets(personal)
             ));
             // A row the law keeps stays as it is when its person goes.
@@ -75,10 +83,18 @@ impl Catalog {
             {
                 let link = &with.of.as_ref().expect("going with a link").field;
                 out.push_str(&format!(
-                    "    FOR $with IN (SELECT VALUE id FROM {} WHERE {link} = \
-                     type::record('{table}', $t.id)) {{\n        UPDATE $with SET {};\n    }};\n",
-                    with.table,
-                    sets(with)
+                    "    IF schema::table::exists('{related}') {{
+        FOR $with IN (SELECT VALUE id FROM {related} WHERE {link} = type::record('{table}', $t.id)) {{
+            UPDATE $with SET {};
+        }};
+    }} ELSE IF math::max([type::record('{versions}', '{module}').version ?? 0, type::record('{versions}', '{module}').definitions_version ?? 0]) >= {since} {{
+        {MISSING_TABLE}
+    }};\n",
+                    sets(with),
+                    versions = crate::schema::VERSION_TABLE,
+                    module = with.module,
+                    since = with.since_schema,
+                    related = with.table,
                 ));
             }
             out.push_str("};\n");
@@ -101,38 +117,53 @@ impl Catalog {
         out
     }
 
+    /// Apply one numbered erasure and queue its cleanup in the same transaction
+    /// as the caller's log write. Catalog names cannot contain a colon, so
+    /// custom keys can travel in the existing fields list through sweep and
+    /// store moves. An older copy contributes no keys of its own.
+    pub(super) fn apply_one(&self, restored: bool) -> String {
+        // Keep the original payload for live subscribers.
+        let marker = if restored { ", restored: true" } else { "" };
+        format!(
+            "LET $label = 'Erased #' + <string> $n;
+{erase}    LET $own = array::union(
+        (SELECT VALUE 'custom:' + key FROM custom_field
+            WHERE kind = $t.table AND personal = true),
+        $t.fields.filter(|$field| string::starts_with($field, 'custom:')));
+    IF array::len($own) > 0 {{
+        UPDATE custom_value
+            SET values = object::from_entries(
+                    object::entries(values).filter(|$e| ('custom:' + $e[0]) NOT IN $own)),
+                version = version + 1
+            WHERE kind = $t.table AND record = $t.id
+    }};
+    CREATE type::record('_outbox', rand::ulid()) SET
+        name = '{DONE}', payload = {{ entry: $entry{marker} }}, at = time::now(),
+        attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
+        script_depth = $script_depth;
+",
+            erase = self.erase_one()
+        )
+    }
+
     /// The body an approved request runs: each record erased, numbered, logged
     /// with no value, and announced to the sweep — all in the decision's own
     /// transaction, so a server that stops leaves neither the yes nor the work.
     fn run_body(&self) -> String {
         format!(
             "FOR $t IN $input.targets {{
+    IF !schema::table::exists($t.table) {{ {MISSING_TABLE} }};
     UPSERT erasure_counter:only SET last += 1;
     LET $n = (SELECT VALUE last FROM ONLY erasure_counter:only);
-    LET $label = 'Erased #' + <string> $n;
-{erase}    -- The record's fields of the workspace's own marked personal (spec 134,
-    -- decision 5) go with it; the others stay.
-    LET $own = (SELECT VALUE key FROM custom_field
-                WHERE kind = $t.table AND personal = true);
-    IF array::len($own) > 0 {{
-        UPDATE custom_value
-            SET values = object::from_entries(
-                    object::entries(values).filter(|$e| $e[0] NOT IN $own)),
-                version = version + 1
-            WHERE kind = $t.table AND record = $t.id
-    }};
     LET $entry = rand::ulid();
-    CREATE type::record('erasure_log', $entry) SET
-        number = $n, kind = $t.table, record = $t.id, fields = $t.fields,
+{apply}    CREATE type::record('erasure_log', $entry) SET
+        number = $n, kind = $t.table, record = $t.id,
+        fields = array::concat($t.fields, $own),
         reason = $input.reason, request = $request_id,
         requested_by = $asker, decided_by = $decider, controller = $input.controller;
-    CREATE type::record('_outbox', rand::ulid()) SET
-        name = '{DONE}', payload = {{ entry: $entry }}, at = time::now(),
-        attempts = 0, delivered = [], delivered_at = NONE, last_error = NONE,
-        script_depth = $script_depth;
 }};
 ",
-            erase = self.erase_one()
+            apply = self.apply_one(false)
         )
     }
 }
@@ -167,6 +198,41 @@ pub(super) fn catalog() -> crate::error::Result<&'static Catalog> {
     (build.catalog)()
 }
 
+/// Read even a disabled module's remaining data. An absent table contributes
+/// no rows only if the workspace never reached the version that defined it.
+/// Keep the check and the read in one statement. The answer comes back
+/// already checked, so no caller can miss a read that failed.
+/// The read must be built from trusted SQL. Pass record identifiers and
+/// other input through `binds`.
+pub async fn read_table(
+    handle: &crate::db::Handle,
+    table: &str,
+    module: &str,
+    since: u32,
+    read: String,
+    binds: Vec<(&'static str, serde_json::Value)>,
+) -> crate::error::Result<surrealdb::IndexedResults> {
+    use crate::error::AppError;
+    use crate::schema::VERSION_TABLE;
+    let mut query = handle
+        .conn()
+        .query(format!(
+            "IF schema::table::exists($table) {{
+             {read}
+         }} ELSE IF math::max([type::record('{VERSION_TABLE}', $module).version ?? 0, type::record('{VERSION_TABLE}', $module).definitions_version ?? 0]) >= $since {{
+             {MISSING_TABLE}
+         }} ELSE {{ [] }}"
+        ))
+        .bind(("table", table.to_string()))
+        .bind(("module", module.to_string()))
+        .bind(("since", since));
+    for bind in binds {
+        query = query.bind(bind);
+    }
+    let answer = query.await.map_err(AppError::from)?;
+    answer.check().map_err(AppError::from)
+}
+
 /// Which table an id is a row of, among those a request may name.
 ///
 /// A screen opened about one record sends its id and nothing else, and every
@@ -181,7 +247,9 @@ pub(super) async fn which<'c>(
     id: &str,
     kind: Option<&str>,
 ) -> crate::error::Result<&'c Personal> {
+    use crate::company::READ_AND;
     use crate::error::AppError;
+
     if let Some(kind) = kind
         && let Some(personal) = catalog.table(kind)
         && let Some(action) = &personal.erased_by
@@ -195,36 +263,33 @@ pub(super) async fn which<'c>(
         if kind.is_some_and(|kind| kind != personal.table) {
             continue;
         }
-        let exists = if crate::company::TAGGED.contains(&personal.table.as_str()) {
-            use crate::company::READ_AND;
-
-            let (open, companies) = crate::company::bound(handle);
-            let mut response = handle
-                .conn()
-                .query(format!(
-                    "SELECT VALUE record::id(id) FROM type::table($table)
-                     WHERE id = type::record($table, $id) {READ_AND}"
-                ))
-                .bind(("table", personal.table.clone()))
-                .bind(("id", id.to_string()))
-                .bind(("xl_open", open))
-                .bind(("xl_companies", companies))
-                .await
-                .map_err(AppError::from)?;
-            let visible: Vec<String> = response.take(0).map_err(AppError::from)?;
-            !visible.is_empty()
-        } else {
-            let mut response = handle
-                .conn()
-                .query("RETURN record::exists(type::record($table, $id))")
-                .bind(("table", personal.table.clone()))
-                .bind(("id", id.to_string()))
-                .await
-                .map_err(AppError::from)?;
-            let exists: Option<bool> = response.take(0).map_err(AppError::from)?;
-            exists == Some(true)
-        };
-        if exists {
+        let (open, companies) = crate::company::bound(handle);
+        let mut response = read_table(
+            handle,
+            &personal.table,
+            &personal.module,
+            personal.since_schema,
+            format!(
+                "IF $tagged {{
+                     array::len((SELECT VALUE id FROM type::table($table)
+                         WHERE id = type::record($table, $id) {READ_AND})) > 0
+                 }} ELSE {{
+                     record::exists(type::record($table, $id))
+                 }}"
+            ),
+            vec![
+                ("id", serde_json::json!(id)),
+                (
+                    "tagged",
+                    serde_json::json!(crate::company::TAGGED.contains(&personal.table.as_str())),
+                ),
+                ("xl_open", serde_json::json!(open)),
+                ("xl_companies", serde_json::json!(companies)),
+            ],
+        )
+        .await?;
+        let exists: Option<bool> = response.take(0).map_err(AppError::from)?;
+        if exists == Some(true) {
             found.push(personal);
         }
     }

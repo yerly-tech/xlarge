@@ -38,6 +38,7 @@ id = "lines"
 type = "Table"
 parent = "root"
 rows = "/entry/lines"
+review_action = "accounting.add_entry"
 
 [[components.columns]]
 field = "account"
@@ -45,20 +46,25 @@ label = "accounting.field.code"
 
 [[components.columns]]
 field = "accountName"
+review_field = "account"
+review_lookup = "accounting.account"
 label = "accounting.field.account"
 grow = true
 
 [[components.columns]]
 field = "partnerName"
+review_field = "partner"
 label = "accounting.field.partner"
 
 [[components.columns]]
 field = "debit"
+review_field = "debit"
 label = "accounting.field.debit"
 format = "money"
 
 [[components.columns]]
 field = "credit"
+review_field = "credit"
 label = "accounting.field.credit"
 format = "money"
 

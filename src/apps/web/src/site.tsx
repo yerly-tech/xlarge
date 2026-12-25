@@ -1,5 +1,5 @@
-// The site's pages (spec 145 E): the catalog, the kinds, the trial, and
-// the price list.
+// The site's pages (spec 145 E): the catalog, the kinds, the trial, the
+// self-hosted page, and the price list.
 //
 // Drawn in the front page's look. Names and sentences are the catalog's.
 // A kind's apps and its button are the door's. The trial is the sign-up
@@ -12,7 +12,7 @@ import { For, Show, type JSX } from "@solidjs/web";
 import { language, t } from "./i18n";
 import { Icon } from "./icons";
 import { toServer } from "./door";
-import { SignUp } from "./signup";
+import { SignUp, companyContact } from "./signup";
 import { countryOf, figure, type PriceLine, type Prices } from "./prices";
 import type { Door, FrontOffer } from "./frontpage";
 
@@ -57,7 +57,17 @@ type Catalog = {
 
 type Refusal = { code: string; params?: Record<string, string> } | null;
 
-export type Place = { view: "home" | "apps" | "app" | "sectors" | "pricing" | "try"; appKey: string };
+export type Place = {
+  view: "home" | "apps" | "app" | "sectors" | "pricing" | "try" | "self_hosted";
+  appKey: string;
+};
+
+/** The self-hosted page's address in each language. */
+export function selfHostedPath(chosen: string = language()): string {
+  if (chosen === "en") return "/self-hosted";
+  if (chosen === "de") return "/selbst-hosten";
+  return "/kendi-sunucunda";
+}
 
 /** A site page from a path such as `/apps` or `/apps/sales`. Anything else is home. */
 function placeOf(path: string): Place {
@@ -75,6 +85,9 @@ function placeOf(path: string): Place {
   if (cleaned === "/sectors") return { view: "sectors", appKey: "" };
   if (cleaned === "/pricing") return { view: "pricing", appKey: "" };
   if (cleaned === "/try") return { view: "try", appKey: "" };
+  if (cleaned === "/kendi-sunucunda" || cleaned === "/self-hosted" || cleaned === "/selbst-hosten") {
+    return { view: "self_hosted", appKey: "" };
+  }
   return { view: "home", appKey: "" };
 }
 
@@ -155,6 +168,9 @@ export function SitePages(props: {
       </Show>
       <Show when={props.place.view === "try"}>
         <Try legal={props.door.legal} />
+      </Show>
+      <Show when={props.place.view === "self_hosted"}>
+        <SelfHosted legal={props.door.legal} />
       </Show>
     </>
   );
@@ -502,5 +518,182 @@ function Try(props: { legal?: string | null }): JSX.Element {
         <SignUp whenClosed legal={props.legal} />
       </div>
     </section>
+  );
+}
+
+const SELF_HOSTED_POINTS = [
+  { icon: "house", title: "site.self_hosted.point.server.title", body: "site.self_hosted.point.server.body" },
+  { icon: "users", title: "site.self_hosted.point.users.title", body: "site.self_hosted.point.users.body" },
+  { icon: "book-open", title: "site.self_hosted.point.source.title", body: "site.self_hosted.point.source.body" },
+  { icon: "history", title: "site.self_hosted.point.backup.title", body: "site.self_hosted.point.backup.body" },
+] as const;
+
+const SELF_HOSTED_WHAT = [
+  { icon: "layers", title: "site.self_hosted.what.modules.title", body: "site.self_hosted.what.modules.body" },
+  { icon: "building", title: "site.self_hosted.what.turkiye.title", body: "site.self_hosted.what.turkiye.body" },
+  { icon: "cpu", title: "site.self_hosted.what.scripts.title", body: "site.self_hosted.what.scripts.body" },
+  { icon: "warehouse", title: "site.self_hosted.what.workspaces.title", body: "site.self_hosted.what.workspaces.body" },
+] as const;
+
+const SELF_HOSTED_NEEDS = [
+  "site.self_hosted.need.docker",
+  "site.self_hosted.need.memory",
+  "site.self_hosted.need.build",
+  "site.self_hosted.need.mail",
+  "site.self_hosted.need.port",
+] as const;
+
+const SELF_HOSTED_PREPARE = `git clone https://github.com/yerly-tech/xlarge && cd xlarge
+[ -e deploy/.env ] || {
+  sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
+  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+}
+mkdir -p deploy/secrets
+chmod 700 deploy/secrets
+openssl rand -hex 32 > deploy/secrets/db_password
+printf "USE NS yerly;\\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\\n" "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
+[ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
+chmod 644 deploy/secrets/*
+docker compose -f deploy/docker-compose.yml up -d --build`;
+
+const SELF_HOSTED_WORKSPACE = `docker compose -f deploy/docker-compose.yml exec server xlarge-server admin tenant create --tenant acme --name "Acme Workshop" --owner you@example.com --vertical workshop
+
+docker compose -f deploy/docker-compose.yml up -d`;
+
+const SELF_HOSTED_BACKUP = `docker compose -f deploy/docker-compose.yml exec server xlarge-server admin tenant export --tenant acme --out /srv/xlarge/files/acme-$(date +%F).xlarge
+
+git pull
+docker compose -f deploy/docker-compose.yml up -d --build`;
+
+function CodeBlock(props: { children: string }): JSX.Element {
+  return (
+    <pre class="mt-3 overflow-x-auto rounded-lg bg-xl-field p-3 text-xs leading-relaxed">
+      <code>{props.children}</code>
+    </pre>
+  );
+}
+
+function InstallStep(props: { number: number; title: string; body: string; code?: string }): JSX.Element {
+  return (
+    <li class="xl-card p-4 sm:p-5">
+      <div class="flex items-center gap-2">
+        <span class="grid size-6 shrink-0 place-items-center rounded-full bg-xl-blue text-xs font-bold text-xl-on-blue">
+          {props.number}
+        </span>
+        <h3 class="text-sm font-semibold">{t(props.title)}</h3>
+      </div>
+      <p class="mt-2 text-sm text-xl-muted">{t(props.body)}</p>
+      <Show when={props.code}>{(code) => <CodeBlock>{code()}</CodeBlock>}</Show>
+    </li>
+  );
+}
+
+function SelfHosted(props: { legal?: string | null }): JSX.Element {
+  const contact = () => companyContact(props.legal) ?? "mailto:info@yerly.tech";
+  return (
+    <article class="mx-auto max-w-6xl px-4 py-8" aria-labelledby="self-hosted-title">
+      <header class="rounded-xl border border-xl-stroke bg-xl-card p-5 sm:p-8">
+        <p class="text-xs font-semibold tracking-wide text-xl-blue uppercase">{t("site.self_hosted.eyebrow")}</p>
+        <h1 id="self-hosted-title" class="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
+          {t("site.self_hosted.title")}
+        </h1>
+        <p class="mt-3 max-w-2xl text-sm text-xl-muted sm:text-base">{t("site.self_hosted.lead")}</p>
+        <div class="mt-5 flex flex-wrap gap-3">
+          <a class="xl-button xl-button-primary px-5 py-2.5" href="#install">
+            {t("site.self_hosted.cta.install")}
+          </a>
+          <a class="xl-button px-5 py-2.5" href={contact()}>
+            {t("site.self_hosted.cta.contact")}
+          </a>
+        </div>
+      </header>
+
+      <ul class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <For each={SELF_HOSTED_POINTS}>
+          {(point) => (
+            <li class="xl-card flex items-start gap-3 p-4">
+              <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-xl-blue-tint text-xl-blue">
+                <Icon name={point.icon} class="size-4" />
+              </span>
+              <div class="min-w-0">
+                <div class="text-sm font-semibold">{t(point.title)}</div>
+                <div class="mt-0.5 text-xs text-xl-muted">{t(point.body)}</div>
+              </div>
+            </li>
+          )}
+        </For>
+      </ul>
+
+      <section class="mt-10" aria-labelledby="self-hosted-what">
+        <h2 id="self-hosted-what" class="text-lg font-semibold">{t("site.self_hosted.what.title")}</h2>
+        <p class="mt-1 max-w-2xl text-sm text-xl-muted">{t("site.self_hosted.what.lead")}</p>
+        <ul class="mt-4 grid gap-3 sm:grid-cols-2">
+          <For each={SELF_HOSTED_WHAT}>
+            {(item) => (
+              <li class="xl-card flex items-start gap-3 p-4">
+                <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-xl-blue-tint text-xl-blue">
+                  <Icon name={item.icon} class="size-4" />
+                </span>
+                <div class="min-w-0">
+                  <h3 class="text-sm font-semibold">{t(item.title)}</h3>
+                  <p class="mt-0.5 text-xs text-xl-muted">{t(item.body)}</p>
+                </div>
+              </li>
+            )}
+          </For>
+        </ul>
+        <p class="mt-4 text-xs text-xl-muted">{t("site.self_hosted.what.note")}</p>
+      </section>
+
+      <section class="mt-10" aria-labelledby="self-hosted-needs">
+        <h2 id="self-hosted-needs" class="text-lg font-semibold">{t("site.self_hosted.need.title")}</h2>
+        <ul class="mt-3 grid gap-2 sm:grid-cols-2">
+          <For each={SELF_HOSTED_NEEDS}>
+            {(key) => (
+              <li class="flex items-start gap-2 rounded-lg bg-xl-field px-3 py-2 text-sm">
+                <Icon name="check" class="mt-0.5 size-4 shrink-0 text-xl-blue" />
+                <span>{t(key)}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+
+      <section id="install" class="mt-10 scroll-mt-20" aria-labelledby="self-hosted-install">
+        <h2 id="self-hosted-install" class="text-lg font-semibold">{t("site.self_hosted.install.title")}</h2>
+        <p class="mt-1 max-w-2xl text-sm text-xl-muted">{t("site.self_hosted.install.lead")}</p>
+        <ol class="mt-4 flex flex-col gap-3">
+          <InstallStep number={1} title="site.self_hosted.step1.title" body="site.self_hosted.step1.body" code={SELF_HOSTED_PREPARE} />
+          <InstallStep number={2} title="site.self_hosted.step2.title" body="site.self_hosted.step2.body" code={SELF_HOSTED_WORKSPACE} />
+          <InstallStep number={3} title="site.self_hosted.step3.title" body="site.self_hosted.step3.body" />
+          <InstallStep number={4} title="site.self_hosted.step4.title" body="site.self_hosted.step4.body" code={SELF_HOSTED_BACKUP} />
+        </ol>
+        <p class="mt-4 text-sm text-xl-muted">
+          {t("site.self_hosted.install.doc")}{" "}
+          <a class="font-medium text-xl-blue underline" href="https://github.com/yerly-tech/xlarge/blob/main/docs/self-host.md" target="_blank" rel="noreferrer">
+            docs/self-host.md
+          </a>
+        </p>
+      </section>
+
+      <div class="mt-10 grid gap-4 lg:grid-cols-2">
+        <section class="xl-card p-5" aria-labelledby="self-hosted-licence">
+          <h2 id="self-hosted-licence" class="text-base font-semibold">{t("site.self_hosted.licence.title")}</h2>
+          <p class="mt-2 text-sm text-xl-muted">
+            {t("site.self_hosted.licence.body")}{" "}
+            <a class="font-medium text-xl-blue underline" href="https://github.com/yerly-tech/xlarge/blob/main/LICENSE" target="_blank" rel="noreferrer">
+              LICENSE
+            </a>
+          </p>
+        </section>
+        <section class="xl-card p-5" aria-labelledby="self-hosted-support">
+          <h2 id="self-hosted-support" class="text-base font-semibold">{t("site.self_hosted.support.title")}</h2>
+          <p class="mt-2 text-sm text-xl-muted">{t("site.self_hosted.support.body")}</p>
+          <p class="mt-3">
+            <a class="text-sm font-medium text-xl-blue underline" href={contact()}>{t("site.self_hosted.support.contact")}</a>
+          </p>
+        </section>
+      </div>
+    </article>
   );
 }

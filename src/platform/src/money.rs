@@ -24,6 +24,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
 
+/// Places of the workspace currency. The caller supplies its published
+/// lookup so the currency module remains the sole owner of the ISO list.
+pub async fn base_places(
+    ctx: &crate::context::Ctx,
+    places_of: impl AsyncFn(&crate::db::Handle, &str) -> Result<u32>,
+) -> Result<u32> {
+    let base = crate::tenant::get_by_handle(ctx).await?.base_currency;
+    places_of(ctx.handle(), &base).await
+}
+
+/// The same, for the platform itself, which names no module: the currency
+/// module's answer by name. Two where no module in this build answers.
+pub async fn own_places(ctx: &crate::context::Ctx) -> Result<u32> {
+    let places: Option<std::collections::BTreeMap<String, u32>> =
+        crate::lookup::ask(ctx.handle(), "currency.places", serde_json::Value::Null).await?;
+    let Some(places) = places else {
+        return Ok(2);
+    };
+    let base = crate::tenant::get_by_handle(ctx).await?.base_currency;
+    Ok(places
+        .get(&base.trim().to_ascii_uppercase())
+        .copied()
+        .unwrap_or(2))
+}
+
 /// An ISO 4217 code: three letters, upper case.
 ///
 /// Not an enum of every currency in the world. A tenant sets its own and may

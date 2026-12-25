@@ -1,3 +1,28 @@
+-- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
+-- person entered at issue. Issued invoices keep the kind they have.
+-- Versions 1 to 37 stay.
+--
+-- invoice, schema version 37: keep dated settlement differences on the
+-- invoice. A voided payment holds zero, including a legacy full refund.
+--
+-- invoice, schema version 36: a refund of a payment is a row of its own
+-- (`invoice_refund`), with its day, its rate and what it comes to in the
+-- workspace's own currency. The payment's row is only ever voided, and not
+-- under a refund; what it still holds is worked out (`held`). A payment an
+-- older build's refund lowered keeps the amount it was left with.
+-- Versions 1 to 35 stay.
+--
+-- invoice, schema version 35: an issued invoice, a payment, a customer return
+-- and a price note store what they come to in the workspace's own currency,
+-- in whole minor units, when each is recorded; the posting run reads them.
+-- Versions 1 to 34 stay.
+--
+-- invoice, schema version 34 (comments only): clarify when payment terms start.
+--
+-- invoice, schema version 33: each tax-tag rewrite authorizes its listed
+-- lines once. Earlier rows keep their count and authorize no changes.
+-- Versions 1 to 32 stay.
+--
 -- invoice, schema version 32: an invoice created already issued or already
 -- cancelled carries what issuing a draft asks for. Versions 1 to 31 stay.
 --
@@ -167,8 +192,8 @@ DEFINE FIELD OVERWRITE places ON invoice TYPE int DEFAULT 2
 -- named is its writer's (spec 026).
 DEFINE FIELD OVERWRITE salesperson ON invoice TYPE option<record<app_user>>;
 -- What is still owed on it (spec 026, spec 163, spec 178): its lines' gross
--- at its places, less the VAT a customer withholds, less what was paid, less
--- what came back net of the withholding on the returned quantity, less a
+-- at its places, less the VAT a customer withholds, less what was paid and not
+-- given back, less what came back net of the withholding on the returned quantity, less a
 -- price credit note, plus a price debit note that raises it, plus the cash
 -- rounding plug stored on the invoice. A price note
 -- is an amount (net, plus VAT at the original line's rate), never a
@@ -305,7 +330,10 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
             FROM invoice_line WHERE invoice = $invoice AND (line_kind ?? 'product') != 'down_payment'), $places)
     END;
     LET $paid = <decimal> math::sum(
-            SELECT VALUE amount FROM invoice_payment WHERE invoice = $invoice AND voided_at = NONE);
+            SELECT VALUE amount FROM invoice_payment WHERE invoice = $invoice AND voided_at = NONE)
+        -- What was given back of them (schema version 36). A payment with a
+        -- refund is never voided, so every refund is of a payment counted.
+        - <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE invoice = $invoice);
     -- A return is that part of the line it reverses, the share divided first,
     -- as `collections::part_of` takes it.
     LET $returned = <decimal> math::sum(
@@ -467,18 +495,21 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
 };
 -- The workspace's own currency when it was written, which a rate turns into.
 DEFINE FIELD OVERWRITE base_currency ON invoice TYPE string READONLY;
--- For another currency: the Central Bank's buying rate of its issue day, at
--- six places at most (403), its kind and its day (the yerly-tech session).
+-- For another currency: the rate of its issue day, at six places at most
+-- (403), its kind and its day (the yerly-tech session). The kind says whose
+-- rate it is: the Central Bank's buying rate, or one a person typed at issue
+-- (schema version 38). An invoice an older build issued keeps the kind it has.
 DEFINE FIELD OVERWRITE rate ON invoice TYPE option<decimal>
     ASSERT $value = NONE OR $value > 0dec;
 DEFINE FIELD OVERWRITE rate_kind ON invoice TYPE option<string>
-    ASSERT $value = NONE OR $value IN ['tcmb_forex_buying'];
+    ASSERT $value = NONE OR $value IN ['tcmb_forex_buying', 'typed'];
 DEFINE FIELD OVERWRITE rate_day ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE issued_on ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 -- Payment terms in days, never below nought (409), and the due day they give
--- from the day it was written (394), which issuing leaves alone (411).
+-- from the draft day (394). Issuing counts the same number of days from
+-- the issue day (411). Both values are then frozen.
 -- A named term (spec 178) copies its discount and its name here and its
 -- installments onto invoice_payment_line. The due day is the latest of them.
 DEFINE FIELD OVERWRITE payment_days ON invoice TYPE int DEFAULT 0 ASSERT $value >= 0;
@@ -500,6 +531,26 @@ DEFINE FIELD OVERWRITE note ON invoice TYPE option<string>;
 -- setting at issue, so a later change to the setting does not move it.
 DEFINE FIELD OVERWRITE rounding ON invoice TYPE decimal DEFAULT 0;
 DEFINE FIELD OVERWRITE rounding_account ON invoice TYPE option<string>;
+-- What an issued sale comes to in the workspace's own currency, stored at
+-- issue in its whole minor units (kurus for the lira) so every later run reads
+-- the same (schema version 35): the gross converted at the invoice's rate,
+-- the VAT converted on its own, the net the gross less that VAT, and what is
+-- owed, the gross less the withheld VAT. The posting run reads them. An
+-- invoice an older build issued has none and is posted as it always was: its
+-- net and its VAT each converted.
+DEFINE FIELD OVERWRITE base_net ON invoice TYPE option<int>;
+DEFINE FIELD OVERWRITE base_vat ON invoice TYPE option<int>;
+DEFINE FIELD OVERWRITE base_owed ON invoice TYPE option<int>;
+-- Schema 37. Only a movement that closes a residual on 120 appends a
+-- difference. Earlier documents keep their amounts and posting dates.
+DEFINE FIELD OVERWRITE settlement_fx ON invoice TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE settlement_fx.*.document ON invoice TYPE string;
+DEFINE FIELD OVERWRITE settlement_fx.*.day ON invoice TYPE string;
+DEFINE FIELD OVERWRITE settlement_fx.*.amount ON invoice TYPE int ASSERT $value != 0;
+DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON invoice
+    WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
+        AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
+    THEN { THROW '{"code":"invoice.kept","field":"state"}' };
 -- One of the eleven Incoterms 2020 codes, or none. Written to UBL DeliveryTerms.
 DEFINE FIELD OVERWRITE incoterm ON invoice TYPE option<string>
     ASSERT $value = NONE OR $value IN [
@@ -582,6 +633,8 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR $after.registered_export != ($before.registered_export ?? false)
               OR $after.rounding != ($before.rounding ?? 0dec)
               OR $after.rounding_account != $before.rounding_account
+              OR $after.base_net != $before.base_net OR $after.base_vat != $before.base_vat
+              OR $after.base_owed != $before.base_owed
               OR $after.incoterm != $before.incoterm
               OR ($before.seller_account != NONE
                   AND $after.seller_account != $before.seller_account)
@@ -619,11 +672,12 @@ DEFINE EVENT OVERWRITE invoice_is_whole_when_issued ON TABLE invoice
         };
     };
 -- An invoice something was paid or returned against is not cancelled: the
--- payment or the return is voided first (spec 026).
+-- payment or the return is voided first (spec 026). A payment given back
+-- whole holds nothing and does not stand in the way.
 DEFINE EVENT OVERWRITE invoice_settled_is_not_cancelled ON TABLE invoice
     WHEN $event = "UPDATE" AND $before.state = 'issued' AND $after.state = 'cancelled'
     THEN {
-        IF count(SELECT id FROM invoice_payment WHERE invoice = $after.id AND voided_at = NONE) > 0
+        IF count(SELECT id FROM invoice_payment WHERE invoice = $after.id AND voided_at = NONE AND held > 0dec) > 0
            OR count(SELECT id FROM invoice_return WHERE invoice = $after.id AND voided_at = NONE) > 0 {
             THROW '{"code":"invoice.has_payments","field":"state"}'
         };
@@ -729,6 +783,7 @@ DEFINE EVENT OVERWRITE invoice_line_of_a_return_is_the_purchase_s ON TABLE invoi
         IF $event != "UPDATE"
             OR $after.qty != $before.qty OR $after.unit_price != $before.unit_price
             OR $after.discount != $before.discount OR $after.vat_rate != $before.vat_rate
+            OR ($after.loyalty_discount ?? 0) != ($before.loyalty_discount ?? 0)
             OR $after.vat_code != $before.vat_code OR $after.description != $before.description
             OR $after.product != $before.product OR $after.position != $before.position
             OR $after.withholding_code != $before.withholding_code
@@ -745,8 +800,10 @@ DEFINE EVENT OVERWRITE invoice_line_of_a_return_is_the_purchase_s ON TABLE invoi
                         ($before.declaration_tag ?? NONE) != NONE
                         AND ($after.declaration_tag ?? NONE) != NONE
                         AND array::len((
-                            SELECT id FROM tax_tag_rewrite
-                            WHERE old_tag = $before.declaration_tag
+                            SELECT id FROM tax_tag_pending
+                            WHERE line = $after.id AND invoice = $after.invoice
+                              AND company = ($after.invoice.company ?? company:the)
+                              AND old_tag = $before.declaration_tag
                               AND new_tag = $after.declaration_tag
                               AND from_on <= ($after.invoice.issued_on ?? '')
                         )) > 0
@@ -761,13 +818,14 @@ DEFINE EVENT OVERWRITE invoice_line_only_on_a_draft ON TABLE invoice_line
     THEN {
         -- Filling an empty declaration tag, and nothing else, is one change
         -- an issued line accepts. The backfill does it once. Replacing a tag
-        -- already stored is the other, and only when a log names that pair
+        -- already stored is the other, and only while the rewrite authorizes this line
         -- and starts on or before this invoice's day (spec 196). Clearing
         -- the tag, or moving any other field, stays frozen.
         LET $untouched = $event = "UPDATE"
             AND $after.qty = $before.qty
             AND $after.unit_price = $before.unit_price
             AND $after.discount = $before.discount
+            AND ($after.loyalty_discount ?? 0) = ($before.loyalty_discount ?? 0)
             AND $after.vat_rate = $before.vat_rate
             AND $after.vat_code = $before.vat_code
             AND $after.description = $before.description
@@ -789,7 +847,6 @@ DEFINE EVENT OVERWRITE invoice_line_only_on_a_draft ON TABLE invoice_line
             AND ($after.issued_withheld ?? NONE) = ($before.issued_withheld ?? NONE);
         LET $figures_kept = $untouched
             AND ($after.declaration_tag ?? NONE) = ($before.declaration_tag ?? NONE)
-            AND ($after.loyalty_discount ?? 0) = ($before.loyalty_discount ?? 0)
             AND $before.issued_net = NONE AND $before.issued_vat = NONE
             AND $before.issued_withheld = NONE
             AND $after.issued_net != NONE AND $after.issued_vat != NONE
@@ -797,9 +854,11 @@ DEFINE EVENT OVERWRITE invoice_line_only_on_a_draft ON TABLE invoice_line
         LET $filled = $untouched AND $figures_same
             AND ($before.declaration_tag ?? NONE) = NONE
             AND ($after.declaration_tag ?? NONE) != NONE;
-        LET $logged = array::len((
-            SELECT id FROM tax_tag_rewrite
-            WHERE old_tag = $before.declaration_tag
+        LET $pending = array::len((
+            SELECT id FROM tax_tag_pending
+            WHERE line = $after.id AND invoice = $after.invoice
+              AND company = ($after.invoice.company ?? company:the)
+              AND old_tag = $before.declaration_tag
               AND new_tag = $after.declaration_tag
               AND from_on <= ($after.invoice.issued_on ?? '')
         ));
@@ -807,14 +866,12 @@ DEFINE EVENT OVERWRITE invoice_line_only_on_a_draft ON TABLE invoice_line
             AND ($before.declaration_tag ?? NONE) != NONE
             AND ($after.declaration_tag ?? NONE) != NONE
             AND ($before.declaration_tag ?? NONE) != ($after.declaration_tag ?? NONE)
-            AND $logged > 0;
+            AND $pending > 0;
         -- A field added after the invoice was issued is given its default once
         -- by the upgrade, which is what the line already meant.
         LET $defaulted = $untouched AND $figures_same
             AND ($after.declaration_tag ?? NONE) = ($before.declaration_tag ?? NONE)
-            AND ($before.line_kind = NONE OR $before.loyalty_discount = NONE)
-            AND ($after.line_kind ?? 'product') = ($before.line_kind ?? 'product')
-            AND ($after.loyalty_discount ?? 0) = ($before.loyalty_discount ?? 0);
+            AND ($before.line_kind = NONE OR $before.loyalty_discount = NONE);
         IF $filled != true AND $rewritten != true AND $defaulted != true
             AND $figures_kept != true {
             THROW '{"code":"invoice.frozen","field":"state"}'
@@ -851,9 +908,9 @@ DEFINE FIELD OVERWRITE invoice ON invoice_of_order TYPE record<invoice> READONLY
 -- ─────────────────────────── payments ───────────────────────────
 --
 -- Money received against one issued invoice, in its currency, never more than
--- is still open. A mistake is voided, with a reason, and the row stays. A
--- refund lowers what the row still holds; a full one voids it, the way a
--- mistake does, so the invoice's open amount comes back (spec 185).
+-- is still open. A mistake is voided, with a reason, and the row stays. Money
+-- given back is a row of `invoice_refund` and never touches this one: a full
+-- refund too, which is not a void (schema version 36).
 DEFINE TABLE OVERWRITE invoice_payment SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE invoice ON invoice_payment TYPE record<invoice> READONLY
     ASSERT record::exists($value);
@@ -869,6 +926,29 @@ DEFINE FIELD OVERWRITE voided_at ON invoice_payment TYPE option<datetime>;
 DEFINE FIELD OVERWRITE voided_by ON invoice_payment TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE void_reason ON invoice_payment TYPE option<string>;
 DEFINE FIELD OVERWRITE version ON invoice_payment TYPE int DEFAULT 1;
+-- In the workspace's own currency, in whole minor units, worked out when the
+-- payment was recorded (schema version 35): what it took off the receivable,
+-- its share of what the invoice put there, so the payment that settles the
+-- last cent takes the last kurus; what arrived, that share and what the rate
+-- of the payment day makes on the amount against the invoice's rate; and that
+-- rate. The posting run reads them; what arrived less what was taken is the
+-- exchange difference, none when the two rates are equal. Migration freezes both
+-- conversions on older payments at their remaining amount.
+DEFINE FIELD OVERWRITE base_settled ON invoice_payment TYPE option<int>;
+DEFINE FIELD OVERWRITE base_cash ON invoice_payment TYPE option<int>;
+DEFINE FIELD OVERWRITE cash_rate ON invoice_payment TYPE option<decimal>;
+-- What was given back of it, and what it still holds: worked out from its
+-- refunds each time it is read, never stored (schema version 36). A void holds nothing.
+DEFINE FIELD OVERWRITE refunded ON invoice_payment TYPE decimal COMPUTED {
+    LET $payment = $this.id;
+    RETURN <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
+};
+DEFINE FIELD OVERWRITE held ON invoice_payment TYPE decimal COMPUTED {
+    LET $payment = $this.id;
+    IF $this.voided_at != NONE { RETURN 0dec; };
+    RETURN $this.amount
+        - <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE payment = $payment);
+};
 DEFINE INDEX OVERWRITE invoice_payment_of ON invoice_payment FIELDS invoice;
 DEFINE EVENT OVERWRITE invoice_payment_within_what_is_open ON TABLE invoice_payment
     WHEN $event = "CREATE"
@@ -887,7 +967,13 @@ DEFINE EVENT OVERWRITE invoice_payment_is_kept ON TABLE invoice_payment
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"invoice.payment_kept"}' };
 DEFINE EVENT OVERWRITE invoice_payment_is_only_voided ON TABLE invoice_payment
-    WHEN $event = "UPDATE"
+    -- The upgrade may fill missing conversions once, even on a voided row.
+    WHEN $event = "UPDATE" AND !(
+        $before.base_settled = NONE AND $before.base_cash = NONE AND $before.cash_rate = NONE
+        AND $after.base_settled != NONE AND $after.base_cash != NONE
+        AND $after.amount = $before.amount AND $after.version = $before.version
+        AND $after.voided_at = $before.voided_at AND $after.voided_by = $before.voided_by
+        AND $after.void_reason = $before.void_reason)
     THEN {
         IF $after.version != $before.version + 1 {
             THROW '{"code":"invoice.stale","field":"version"}'
@@ -895,27 +981,66 @@ DEFINE EVENT OVERWRITE invoice_payment_is_only_voided ON TABLE invoice_payment
         IF $before.voided_at != NONE {
             THROW '{"code":"invoice.already_voided","field":"voidReason"}'
         };
-        -- A refund lowers the amount and leaves the row standing. Nothing else
-        -- moves, and a rise is never a refund.
-        IF $after.amount < $before.amount {
-            IF $after.invoice != $before.invoice OR $after.paid_on != $before.paid_on
-               OR $after.method != $before.method OR $after.reference != $before.reference
-               OR $after.created_by != $before.created_by
-               OR $after.created_at != $before.created_at
-               OR $after.voided_at != NONE OR $after.voided_by != NONE
-               OR $after.void_reason != NONE {
-                THROW '{"code":"invoice.payment_kept","field":"amount"}'
-            };
-        } ELSE {
-            IF $after.amount > $before.amount {
-                THROW '{"code":"invoice.payment_kept","field":"amount"}'
-            };
-            IF $after.voided_at = NONE OR $after.voided_by = NONE
-               OR string::len(string::trim($after.void_reason ?? '')) = 0 {
-                THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
-            };
+        -- A void keeps the amount and what the payment took and brought.
+        -- Money given back is a refund, never a lower amount here.
+        IF $after.amount != $before.amount
+           OR $after.base_settled != $before.base_settled
+           OR $after.base_cash != $before.base_cash
+           OR $after.cash_rate != $before.cash_rate {
+            THROW '{"code":"invoice.payment_kept","field":"amount"}'
+        };
+        IF $after.voided_at = NONE OR $after.voided_by = NONE
+           OR string::len(string::trim($after.void_reason ?? '')) = 0 {
+            THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
+        };
+        IF array::len(SELECT VALUE id FROM invoice_refund WHERE payment = $after.id) > 0 {
+            THROW '{"code":"invoice.payment_has_refunds","field":"id"}'
         };
     };
+
+-- ─────────────────────────── refunds ───────────────────────────
+--
+-- Money given back of one payment (schema version 36), in the invoice's
+-- currency: a document of its own, on the day it was recorded, never more
+-- than the payment still holds. In the workspace's own currency, in whole
+-- minor units, worked out when it was recorded: what it puts back on the
+-- receivable (`base_settled`), what left the account (`base_cash`), and the
+-- rate of that day; none in the workspace's own currency. The posting run
+-- reads them. Never changed and never deleted. Refunds an older build
+-- recorded have no row: they lowered the payment itself.
+DEFINE TABLE OVERWRITE invoice_refund SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE payment ON invoice_refund TYPE record<invoice_payment> READONLY
+    ASSERT record::exists($value);
+-- The payment's invoice, kept so an invoice's refunds are found by it and a
+-- row's company is one link away, as a payment's is.
+DEFINE FIELD OVERWRITE invoice ON invoice_refund TYPE record<invoice> READONLY
+    ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE amount ON invoice_refund TYPE decimal READONLY ASSERT $value > 0dec;
+DEFINE FIELD OVERWRITE refunded_on ON invoice_refund TYPE string READONLY
+    ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE base_settled ON invoice_refund TYPE int READONLY;
+DEFINE FIELD OVERWRITE base_cash ON invoice_refund TYPE int READONLY;
+DEFINE FIELD OVERWRITE cash_rate ON invoice_refund TYPE option<decimal> READONLY;
+DEFINE FIELD OVERWRITE created_by ON invoice_refund TYPE record<app_user> READONLY;
+DEFINE FIELD OVERWRITE created_at ON invoice_refund TYPE datetime DEFAULT time::now() READONLY;
+DEFINE INDEX OVERWRITE invoice_refund_of ON invoice_refund FIELDS invoice;
+DEFINE INDEX OVERWRITE invoice_refund_payment ON invoice_refund FIELDS payment;
+DEFINE EVENT OVERWRITE invoice_refund_within_what_is_held ON TABLE invoice_refund
+    WHEN $event = "CREATE"
+    THEN {
+        IF $after.payment.invoice != $after.invoice {
+            THROW '{"code":"invoice.no_such_payment","field":"payment"}'
+        };
+        IF $after.payment.voided_at != NONE {
+            THROW '{"code":"invoice.already_voided","field":"payment"}'
+        };
+        IF $after.payment.held < 0dec {
+            THROW '{"code":"invoice.refund_more_than_payment","field":"amount"}'
+        };
+    };
+DEFINE EVENT OVERWRITE invoice_refund_is_kept ON TABLE invoice_refund
+    WHEN $event != "CREATE"
+    THEN { THROW '{"code":"invoice.refund_kept"}' };
 
 -- ─────────────────────────── returns ───────────────────────────
 --
@@ -943,6 +1068,14 @@ DEFINE FIELD OVERWRITE voided_at ON invoice_return TYPE option<datetime>;
 DEFINE FIELD OVERWRITE voided_by ON invoice_return TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE void_reason ON invoice_return TYPE option<string>;
 DEFINE FIELD OVERWRITE version ON invoice_return TYPE int DEFAULT 1;
+-- In the workspace's own currency, in whole minor units, worked out again as
+-- each line is added (schema version 35): what the return takes off the
+-- receivable, its share of what the invoice put there, and its VAT and
+-- withholding, each converted on its own. A return an older build recorded
+-- has none and is posted as before.
+DEFINE FIELD OVERWRITE base_settled ON invoice_return TYPE option<int>;
+DEFINE FIELD OVERWRITE base_vat ON invoice_return TYPE option<int>;
+DEFINE FIELD OVERWRITE base_withheld ON invoice_return TYPE option<int>;
 DEFINE INDEX OVERWRITE invoice_return_of ON invoice_return FIELDS invoice;
 DEFINE INDEX OVERWRITE invoice_return_number ON invoice_return FIELDS partner, kind, number;
 DEFINE EVENT OVERWRITE invoice_return_is_recorded_once ON TABLE invoice_return
@@ -963,18 +1096,32 @@ DEFINE EVENT OVERWRITE invoice_return_is_recorded_once ON TABLE invoice_return
 DEFINE EVENT OVERWRITE invoice_return_is_kept ON TABLE invoice_return
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"invoice.return_kept"}' };
+-- A return is voided, or, standing, has what it comes to in the workspace's
+-- currency worked out again as a line is added: nothing else moves, and that
+-- leaves its version where it was.
 DEFINE EVENT OVERWRITE invoice_return_is_only_voided ON TABLE invoice_return
     WHEN $event = "UPDATE"
     THEN {
-        IF $after.version != $before.version + 1 {
-            THROW '{"code":"invoice.stale","field":"version"}'
-        };
-        IF $before.voided_at != NONE {
-            THROW '{"code":"invoice.already_voided","field":"voidReason"}'
-        };
-        IF $after.voided_at = NONE OR $after.voided_by = NONE
-           OR string::len(string::trim($after.void_reason ?? '')) = 0 {
-            THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
+        IF $after.voided_at = NONE AND $before.voided_at = NONE {
+            IF $after.version != $before.version OR $after.voided_by != NONE
+               OR $after.void_reason != NONE {
+                THROW '{"code":"invoice.return_kept"}'
+            };
+        } ELSE {
+            IF $after.version != $before.version + 1 {
+                THROW '{"code":"invoice.stale","field":"version"}'
+            };
+            IF $before.voided_at != NONE {
+                THROW '{"code":"invoice.already_voided","field":"voidReason"}'
+            };
+            IF $after.voided_by = NONE
+               OR string::len(string::trim($after.void_reason ?? '')) = 0 {
+                THROW '{"code":"invoice.void_needs_a_reason","field":"voidReason"}'
+            };
+            IF $after.base_settled != $before.base_settled OR $after.base_vat != $before.base_vat
+               OR $after.base_withheld != $before.base_withheld {
+                THROW '{"code":"invoice.return_kept"}'
+            };
         };
     };
 
@@ -1065,6 +1212,15 @@ DEFINE FIELD OVERWRITE note ON invoice_note TYPE option<string>;
 DEFINE FIELD OVERWRITE origin_note ON invoice_note TYPE option<record<invoice_note>>;
 DEFINE FIELD OVERWRITE created_by ON invoice_note TYPE record<app_user>;
 DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::now();
+-- In the workspace's own currency, in whole minor units, at the invoice's
+-- rate, worked out when the note was issued (schema version 35): a credit
+-- note's share of what the invoice put on the receivable, so the note that
+-- settles the last cent takes the last kurus; a debit note's gross; and the
+-- VAT of either, converted on its own. A note an older build issued has none
+-- and is posted as before.
+DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
+DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
+DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;
@@ -1392,10 +1548,29 @@ DEFINE FIELD OVERWRITE done ON invoice_payee_backfill TYPE bool DEFAULT false;
 DEFINE TABLE OVERWRITE invoice_figures_backfill SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE done ON invoice_figures_backfill TYPE bool DEFAULT false;
 
+-- Reserve a rewrite id before its log exists. Only the synchronous CREATE
+-- event below can see both rows. It sets the current pair from the list
+-- and removes the reservation before returning, even for an empty list.
+DEFINE TABLE OVERWRITE tax_tag_pending SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE line ON tax_tag_pending TYPE option<record<invoice_line>>;
+DEFINE FIELD OVERWRITE invoice ON tax_tag_pending TYPE option<record<invoice>>;
+DEFINE FIELD OVERWRITE company ON tax_tag_pending TYPE option<record<company>>;
+DEFINE FIELD OVERWRITE old_tag ON tax_tag_pending TYPE option<string>;
+DEFINE FIELD OVERWRITE new_tag ON tax_tag_pending TYPE option<string>;
+DEFINE FIELD OVERWRITE from_on ON tax_tag_pending TYPE option<string>;
+DEFINE EVENT OVERWRITE tax_tag_pending_is_fresh ON TABLE tax_tag_pending
+    WHEN $event = 'CREATE' OR ($event = 'UPDATE' AND $before.line = NONE)
+    THEN {
+        LET $logged = record::exists(type::record('tax_tag_rewrite', record::id($after.id)));
+        IF ($event = 'CREATE' AND ($logged OR $after.line != NONE))
+            OR ($event = 'UPDATE' AND !$logged) {
+            THROW '{"code":"invoice.tag_rewrite_kept"}'
+        };
+    };
+
 -- A logged rewrite of a declaration tag already stored (spec 196). The
 -- person chooses the first day. Lines issued on or after that day, and
 -- carrying `old_tag`, take `new_tag`. The row is written once and kept.
--- Schema version stays 22: this round already moved it for the debit note.
 DEFINE TABLE OVERWRITE tax_tag_rewrite SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE from_on ON tax_tag_rewrite TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
@@ -1405,6 +1580,9 @@ DEFINE FIELD OVERWRITE new_tag ON tax_tag_rewrite TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0 AND string::len($value) <= 40
         AND $value != old_tag;
 DEFINE FIELD OVERWRITE lines ON tax_tag_rewrite TYPE int READONLY ASSERT $value >= 0;
+DEFINE FIELD OVERWRITE moved ON tax_tag_rewrite TYPE option<array<object>> READONLY;
+DEFINE FIELD OVERWRITE moved.*.line ON tax_tag_rewrite TYPE string READONLY;
+DEFINE FIELD OVERWRITE moved.*.invoice ON tax_tag_rewrite TYPE string READONLY;
 DEFINE FIELD OVERWRITE company ON tax_tag_rewrite TYPE record<company>
     DEFAULT type::record('company', 'the');
 DEFINE FIELD OVERWRITE created_by ON tax_tag_rewrite TYPE record<app_user> READONLY;
@@ -1412,6 +1590,28 @@ DEFINE FIELD OVERWRITE created_at ON tax_tag_rewrite TYPE datetime DEFAULT time:
 DEFINE EVENT OVERWRITE tax_tag_rewrite_is_kept ON TABLE tax_tag_rewrite
     WHEN $event = "UPDATE" OR $event = "DELETE"
     THEN { THROW '{"code":"invoice.tag_rewrite_kept"}' };
+
+DEFINE EVENT OVERWRITE tax_tag_rewrite_moves_its_lines ON TABLE tax_tag_rewrite
+    WHEN $event = 'CREATE'
+    THEN {
+        LET $pending = type::record('tax_tag_pending', record::id($after.id));
+        IF $after.moved = NONE OR $after.lines != array::len($after.moved)
+            OR !record::exists($pending) {
+            THROW '{"code":"invoice.frozen","field":"state"}'
+        };
+        FOR $item IN $after.moved {
+            LET $line = type::record('invoice_line', $item.line);
+            LET $invoice = type::record('invoice', $item.invoice);
+            IF $line.invoice != $invoice OR $invoice.state != 'issued'
+                OR $line.declaration_tag != $after.old_tag {
+                THROW '{"code":"invoice.frozen","field":"state"}'
+            };
+            UPDATE $pending SET line = $line, invoice = $invoice, company = $after.company,
+                old_tag = $after.old_tag, new_tag = $after.new_tag, from_on = $after.from_on;
+            UPDATE $line SET declaration_tag = $after.new_tag;
+        };
+        DELETE $pending;
+    };
 
 -- invoice, schema version 21 (spec 191): one down-payment invoice per payment,
 -- and one deduction of it on the final invoice. The id is the payment's, so a

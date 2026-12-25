@@ -1,3 +1,6 @@
+-- sales, schema version 21 (comments only): a price rule's minimum margin is
+-- hundredths of the major unit in every currency.
+--
 -- sales, schema version 20: versions 13 through 19 stay, and each DEFINE
 -- OVERWRITE is idempotent. A second apply does not rewrite a row.
 -- Version 20 adds the durable down-payment intent written atomically with a
@@ -637,6 +640,7 @@ DEFINE FIELD OVERWRITE valid_to ON sale_price_rule TYPE option<string>
 DEFINE FIELD OVERWRITE basis ON sale_price_rule TYPE string
     ASSERT $value IN ['fixed', 'list', 'cost'];
 DEFINE FIELD OVERWRITE amount ON sale_price_rule TYPE decimal ASSERT $value >= 0dec;
+-- Minimum margin in hundredths of the major unit in every currency.
 DEFINE FIELD OVERWRITE min_margin_kurus ON sale_price_rule TYPE option<int>
     ASSERT $value = NONE OR $value >= 0;
 DEFINE FIELD OVERWRITE archived ON sale_price_rule TYPE bool DEFAULT false;

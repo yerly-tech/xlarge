@@ -1,3 +1,18 @@
+-- payment, schema version 13: a provider keeps the store's number PayTR gives
+-- (`store_number`), which is shown. PayTR's salt is sealed beside its key on
+-- `payment_secret`. A row written before version 13 has neither, and the
+-- settings screen says to add them. Versions 1 to 12 stay.
+--
+-- payment, schema version 12: a transaction keeps the day it went done
+-- (`done_on`), and the invoice payment it records is paid on that day, so a
+-- delivery retried on a later day records it at the rate of the first. A row
+-- written before version 12 has none and is recorded on the day it is
+-- delivered, as before. Versions 1 to 11 stay.
+--
+-- payment, schema version 11: a transaction whose money was taken but whose
+-- invoice payment could not be recorded says why (`unrecorded`), so it shows
+-- as waiting to be reconciled. Versions 1 to 10 stay.
+--
 -- payment, schema version 10 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 9 stay.
 --
@@ -24,13 +39,15 @@ DEFINE FIELD OVERWRITE enabled ON payment_provider TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE live ON payment_provider TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE fee_profile ON payment_provider TYPE option<string>
     ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE store_number ON payment_provider TYPE option<string>
+    ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 64);
 DEFINE FIELD OVERWRITE version ON payment_provider TYPE int DEFAULT 1;
 DEFINE EVENT OVERWRITE payment_provider_version_moves ON TABLE payment_provider
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
     THEN { THROW '{"code":"payment.stale","field":"version"}' };
 
--- The iyzico key and secret, sealed under the server's key. One row, id
--- `iyzico`. Definitions travel; the row does not (`door::KEPT_OUT`).
+-- A provider's key and secret, and PayTR's key and salt, sealed under the
+-- server's key. One row per provider, its id the provider's. Definitions travel; the row does not (`door::KEPT_OUT`).
 DEFINE TABLE OVERWRITE payment_secret SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE sealed_secret ON payment_secret TYPE string
     ASSERT string::len($value) > 0;
@@ -94,6 +111,16 @@ DEFINE FIELD OVERWRITE reference ON payment_transaction TYPE option<string>
 DEFINE FIELD OVERWRITE fee_profile ON payment_transaction TYPE option<string>
     ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
 DEFINE FIELD OVERWRITE fee_posted ON payment_transaction TYPE bool DEFAULT false;
+-- Why money taken for an invoice is not recorded against it yet: the code the
+-- invoice refused the payment with (no rate for the day, nothing left open),
+-- written when the recording fails and cleared by the delivery that records
+-- it (schema version 11). NONE when nothing waits to be reconciled.
+DEFINE FIELD OVERWRITE unrecorded ON payment_transaction TYPE option<string>
+    ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
+-- The workspace's day the transaction went done, written by the move to done
+-- (schema version 12). NONE on a row written before it, or not done yet.
+DEFINE FIELD OVERWRITE done_on ON payment_transaction TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 -- The IBAN a transfer was prepared with: the one its
 -- document's company named for its currency then. Its pay page shows this
 -- copy, so an IBAN named later reaches only transfers prepared after it.

@@ -436,7 +436,7 @@ fn allow_write(path: &std::path::Path) {
 #[cfg(windows)]
 fn deny_write(path: &std::path::Path) {
     // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, and not FILE_GENERIC_WRITE.
-    set_user_access(path, 0x1200_89 | 0x1200_a0);
+    set_user_access(path, 0x0012_0089 | 0x0012_00a0);
 }
 
 #[cfg(windows)]
@@ -446,6 +446,8 @@ fn allow_write(path: &std::path::Path) {
 }
 
 #[cfg(windows)]
+// unsafe_code: a folder's ACL is set through Win32 (advapi32) calls; std has no ACL API.
+#[allow(unsafe_code)]
 fn set_user_access(path: &std::path::Path, access: u32) {
     use std::os::windows::ffi::OsStrExt;
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();

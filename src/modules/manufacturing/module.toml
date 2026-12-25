@@ -178,6 +178,7 @@ quantities = [
   "mfg_order.copied_steps.*.taken",
   # What completing wrote.
   "mfg_order.scrap", "mfg_order.produced", "mfg_order.materials", "mfg_order.conversion",
+  "mfg_order.places",
   "mfg_unbuild.qty", "mfg_unbuild.returned.*.qty",
   # The shop floor (spec 116): what the runs made and scrapped.
   "mfg_order.runs_good", "mfg_order.runs_scrap", "mfg_run.good", "mfg_run.scrap.*.qty",

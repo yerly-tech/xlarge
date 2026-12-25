@@ -16,7 +16,7 @@ A form block is the contact form. It asks a small sum this server checks. The pa
 
 The shop lists a published product with its pictures and its web category. A draft stays off the list and off its page. The product page also shows the product's website description, its picture gallery, and its alternative and accessory products. An empty gallery shows nothing. The list filters by attribute value: `/shop?a=<value>` keeps a product when one live variant carries every named value. A product with only its default variant stays on the list until a value is named.
 
-A published delivery method is on the product page, with its fee rules by weight, by amount or as a flat fee, in whole kuruş. Nothing is ordered from that page.
+A published delivery method is on the product page, with its fee rules by weight, by amount or as a flat fee, in whole numbers of the currency's smallest unit (kuruş, yen, fils). Nothing is ordered from that page.
 
 The cart is at /shop/cart. A visitor keeps one cart in a cookie and needs no account. A signed-in customer keeps their own, and signing in joins the visitor's cart into it. The customer names a delivery address and a delivery method. The fee is one rule: an amount band when the goods reach it, otherwise a weight band, otherwise the flat fee. Before paying, the customer ticks two boxes. One links to the distance sales contract and one links to the preliminary information form, both published pages of this site. The order is written once, when the payment is done or a bank transfer is chosen. A cart left for the workspace's wait (four hours unless that setting is changed), by someone who gave an e-mail and asked for offers, gets one reminder.
 
@@ -24,7 +24,7 @@ A delivery method can name pickup points: a place, a city and an address. A publ
 
 A signed-in portal customer can save a published product on a wishlist. The list is theirs alone. A stranger and a staff session are not shown it. A customer may ask to be told when a kept product is back in stock, and gets one mail when it is.
 
-A published listing that has a price in whole kuruş is in the product feed, as XML and as CSV. The product page does not show that price.
+A published listing that has a price is in the product feed, as XML and as CSV. The product page does not show that price.
 
 A published forum lists questions. A portal customer asks, answers, votes once and accepts one answer. A hidden question or answer is not on the page. A question carries up to five tags and the board filters by one. Karma counts accepted answers and votes; a customer reads their own.
 

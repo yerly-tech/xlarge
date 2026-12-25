@@ -583,3 +583,179 @@ async fn the_product_feed_is_xml_and_csv_on_the_site_host() {
         "id,title,description,link,image_link,availability,price\n"
     );
 }
+
+/// A site whose workspace record cannot be read, so nothing says which
+/// currency its prices are in. The shop's own tables are there and answer.
+async fn site_with_no_currency() -> (Router, xlarge_platform::db::Handle) {
+    let db = xlarge_platform::db::Db::in_memory()
+        .await
+        .expect("a database");
+    let tenant = xlarge_platform::db::TenantId::parse("ghost").expect("ghost");
+    let handle = db.tenant(&tenant).await.expect("the workspace");
+    xlarge_platform::identity::migrate(&handle)
+        .await
+        .expect("identity");
+    xlarge_module_uom::migrate(&handle).await.expect("units");
+    xlarge_module_uom::actions::seed(&handle)
+        .await
+        .expect("seeded units");
+    xlarge_module_products::migrate(&handle)
+        .await
+        .expect("products");
+    xlarge_module_website::migrate(&handle)
+        .await
+        .expect("the website schema");
+    let api = api_for(
+        db,
+        Served::ByHost {
+            domain: "lab.test".into(),
+        },
+        Some("sites.test"),
+    );
+    let app = router(api).layer(Extension(tenant));
+    (app, handle)
+}
+
+/// A price is published in the workspace's currency or not at all. A read
+/// that failed is answered "not now", which a visitor and a feed's reader try
+/// again; a price in lira would be believed.
+#[tokio::test]
+async fn no_price_is_published_in_a_currency_that_was_not_read() {
+    let (app, handle) = site_with_no_currency().await;
+    xlarge_module_products::actions::create(
+        &handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "FLASK".into(),
+            name: "Glass flask".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "PCS".into(),
+            kind: Some("stocked".into()),
+        },
+    )
+    .await
+    .expect("a product");
+    let listing = xlarge_module_website::shop::create_listing(
+        &handle,
+        xlarge_module_website::model::NewListing {
+            sku: "FLASK".into(),
+            slug: "flask".into(),
+            description: None,
+            images: vec![],
+            category: None,
+            seo_title: None,
+            seo_description: None,
+            canonical: None,
+            price_kurus: Some(6500),
+        },
+    )
+    .await
+    .expect("a listing");
+    xlarge_module_website::shop::update_listing(
+        &handle,
+        &listing.id,
+        xlarge_module_website::model::ListingChange {
+            version: listing.version,
+            published: Some(true),
+            ..xlarge_module_website::model::ListingChange::default()
+        },
+    )
+    .await
+    .expect("published");
+    for path in [
+        "/shop",
+        "/shop/flask",
+        "/shop/feed.xml",
+        "/shop/feed.csv",
+        "/shop/cart",
+        "/shop/compare",
+        "/events/any",
+    ] {
+        let (status, _, body) = send(&app, "GET", "ghost.sites.test", path, "en").await;
+        assert!(!body.contains("TRY"), "{path}: {body}");
+        assert_eq!(status, 503, "{path}: {body}");
+        assert!(body.contains("Not available right now"), "{path}: {body}");
+    }
+    // A form is refused before it changes anything.
+    let form = format!("listing={}&qty=1", listing.id);
+    let (status, _, body) = post_form(&app, "ghost.sites.test", "/shop/cart", "en", &form).await;
+    assert_eq!(status, 503, "{body}");
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM shop_cart")
+        .await
+        .expect("asked");
+    let carts: Vec<String> = response.take(0).expect("read");
+    assert!(carts.is_empty(), "{carts:?}");
+}
+
+/// The cart page as the shop draws it around one notice.
+fn cart_page_with(language: &str, notice: &str) -> String {
+    let view = xlarge_module_website::cart::CartView {
+        id: "cart1".to_string(),
+        lines: Vec::new(),
+        goods_kurus: 0,
+        delivery_kurus: None,
+        discount_kurus: 0,
+        total_kurus: 0,
+        currency: "TRY".to_string(),
+        places: 2,
+        coupon: None,
+        coupon_notice: None,
+        distance_href: None,
+        preliminary_href: None,
+        terms_href: None,
+        methods: Vec::new(),
+        order: None,
+        step: None,
+        extras: Vec::new(),
+    };
+    xlarge_module_website::cart::html("default", language, &view, Some(notice), None)
+}
+
+/// A refused payment reads in the visitor's language, never as its code
+/// (issue #26). A code the payment module owns comes from its dictionary, and
+/// keys the merchant has not set read as payment being unavailable: the
+/// visitor cannot set them, so the merchant's instruction is not shown.
+#[test]
+fn a_refused_payment_reads_in_the_visitor_s_language_not_as_its_code() {
+    for language in ["tr", "en", "de"] {
+        let unavailable =
+            xlarge_module_website::draw::word(language, "website.cart.payment_unavailable");
+        assert_ne!(
+            unavailable, "website.cart.payment_unavailable",
+            "{language}"
+        );
+        let instruction = xlarge_platform::i18n::say_from(
+            xlarge_module_payment::dictionary,
+            language,
+            "payment.keys_missing",
+            &[],
+        );
+        for code in ["payment.keys_missing", "iyzico.keys_missing"] {
+            let page = cart_page_with(language, &shop_notice(language, code.to_string()));
+            assert!(page.contains(&unavailable), "{language} {code}: {page}");
+            assert!(!page.contains(code), "{language} {code}: {page}");
+            assert!(!page.contains(&instruction), "{language} {code}: {page}");
+        }
+        let off = xlarge_platform::i18n::say_from(
+            xlarge_module_payment::dictionary,
+            language,
+            "payment.provider_off",
+            &[],
+        );
+        assert_ne!(off, "payment.provider_off", "{language}");
+        let page = cart_page_with(
+            language,
+            &shop_notice(language, "payment.provider_off".to_string()),
+        );
+        assert!(page.contains(&off), "{language}: {page}");
+        assert!(!page.contains("payment.provider_off"), "{language}: {page}");
+        let short = xlarge_module_website::draw::word(language, "website.cart.short");
+        let page = cart_page_with(
+            language,
+            &shop_notice(language, "website.cart.short".to_string()),
+        );
+        assert!(page.contains(&short), "{language}: {page}");
+    }
+}

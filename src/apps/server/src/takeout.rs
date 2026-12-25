@@ -21,6 +21,9 @@ use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::takeout::{self, Takeout};
 use xlarge_platform::wire::read;
 
+use crate::background::next_beat;
+use crate::serve::Stopping;
+
 /// The owner alone, as `workspace.switch_on` is.
 const OWNER: &str = "tenant.admin";
 
@@ -186,19 +189,29 @@ fn megabytes(bytes: i64) -> String {
 /// Make what owners asked for, one at a time, tell each owner, and remove
 /// what is past its days: a loop of its own, so a large workspace being
 /// written holds up no other workspace's jobs.
-pub fn start(db: Db, store: Store) {
+///
+/// Once the server is stopping, no round starts and no next takeout is
+/// claimed; the one being made is finished and told, and the loop ends (#32).
+pub fn start(db: Db, store: Store, stopping: Stopping) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut beat = tokio::time::interval(std::time::Duration::from_secs(TICK_SECONDS));
-        loop {
-            beat.tick().await;
-            if let Err(err) = round(&db, &store).await {
+        while next_beat(&mut beat, &stopping).await {
+            if let Err(err) = round_while(&db, &store, || !stopping.asked()).await {
                 tracing::error!(error = %err, "the owners' takeouts could not be made");
             }
         }
-    });
+        tracing::info!("the owners' takeouts have stopped");
+    })
 }
 
+/// A whole round, as the tests run one.
+#[cfg(test)]
 pub(crate) async fn round(db: &Db, store: &Store) -> Result<()> {
+    round_while(db, store, || true).await
+}
+
+/// A round that claims a next takeout only while `go_on` says so.
+pub(crate) async fn round_while(db: &Db, store: &Store, go_on: impl Fn() -> bool) -> Result<()> {
     takeout::sweep(db, store).await?;
     let platform = db.platform().await?;
     // A takeout finished before a restart, or by a round whose telling
@@ -213,7 +226,9 @@ pub(crate) async fn round(db: &Db, store: &Store) -> Result<()> {
             );
         }
     }
-    while let Some(taken) = takeout::claim(&platform, db.clock().now()).await? {
+    while go_on()
+        && let Some(taken) = takeout::claim(&platform, db.clock().now()).await?
+    {
         let made = takeout::make(db, store, &taken).await?;
         // A worker whose lease ran out gets the row as it now is; if another
         // worker is still making it, that worker tells the owner.

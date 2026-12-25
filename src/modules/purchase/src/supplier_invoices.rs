@@ -712,7 +712,7 @@ async fn same_number(handle: &Handle, partner: &str, number: &str) -> Result<boo
              WHERE partner = type::record('partner', $partner)
                AND number_key = fn::fold_key(string::replace(string::trim($number), ' ', ''))
                AND {READ_IN}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("partner", partner.to_string()))
         .bind(("number", number.to_string()))
@@ -737,7 +737,7 @@ pub async fn id_on_order(handle: &Handle, order: &str, number: &str) -> Result<O
              WHERE purchase_order = type::record('purchase_order', $order)
                AND number_key = fn::fold_key(string::replace(string::trim($number), ' ', ''))
                AND {READ_IN}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("order", order.to_string()))
         .bind(("number", number.to_string()))

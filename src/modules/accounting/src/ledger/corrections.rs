@@ -57,7 +57,7 @@ async fn adjustment_by_key(
             "SELECT VALUE record::id(id) FROM journal_entry
              WHERE posting = $posting AND (ledger ?? 'VUK') = $ledger
                AND source = 'adjustment' {READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("posting", posting.to_string()))
         .bind(("ledger", ledger.as_str().to_string()))
@@ -151,7 +151,7 @@ async fn write_ledger_adjustment(
                  reverses = IF ($reverses ?? NONE) = NONE THEN NONE
                             ELSE type::record('journal_entry', $reverses) END,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = time::now(), seal = $seal, seal_previous = $seal_previous;"
+                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;"
         ))
         .bind("company", company)
         .bind("seal_amount", seal_amount)
@@ -188,7 +188,7 @@ async fn write_ledger_adjustment(
                 .collect::<Vec<_>>(),
         )
         .bind("by", by.to_string())
-        .run()
+        .run_with_now("created_at")
         .await?;
     Ok(id)
 }
@@ -331,10 +331,36 @@ pub(crate) async fn reverse_entry(
     day: &str,
     why: Option<String>,
 ) -> Result<String> {
+    correct_entry(handle, by, id, day, why, None).await
+}
+
+/// A posted entry's reversal and the entry that replaces it, written together
+/// in one transaction in both ledgers: neither is written without the other.
+pub(crate) async fn replace_entry(
+    handle: &Handle,
+    by: &str,
+    id: &str,
+    day: &str,
+    replacement: Draft,
+) -> Result<String> {
+    correct_entry(handle, by, id, day, None, Some(replacement)).await
+}
+
+async fn correct_entry(
+    handle: &Handle,
+    by: &str,
+    id: &str,
+    day: &str,
+    why: Option<String>,
+    replacement: Option<Draft>,
+) -> Result<String> {
     let found = entry_for_reversal(handle, id).await?;
     let adjustment = found.source == "adjustment";
     if found.ledger != LedgerKind::VUK && !adjustment {
         return Err(AppError::not_found("accounting.no_such_entry").on_field("id"));
+    }
+    if adjustment && replacement.is_some() {
+        return Err(AppError::internal("accounting.adjustment_not_replaced"));
     }
     let reason = tidy(why);
     if adjustment && reason.is_none() {
@@ -445,22 +471,25 @@ pub(crate) async fn reverse_entry(
         )
         .await
     } else {
-        write(
-            handle,
-            by,
-            Draft {
-                day: day.to_string(),
-                description,
-                source: "reversal",
-                posting: Some(format!("reversal:{}", found.id)),
-                reverses: Some(found.id.clone()),
-                document,
-                journal,
-                company,
-                lines,
-            },
-        )
-        .await
+        let reversal = Draft {
+            day: day.to_string(),
+            description,
+            source: "reversal",
+            posting: Some(format!("reversal:{}", found.id)),
+            reverses: Some(found.id.clone()),
+            document,
+            journal,
+            company,
+            lines,
+        };
+        match replacement {
+            Some(replacement) => {
+                let (reversed, _) =
+                    super::journal::write_together(handle, by, reversal, replacement).await?;
+                Ok(reversed)
+            }
+            None => write(handle, by, reversal).await,
+        }
     }
 }
 

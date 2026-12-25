@@ -30,7 +30,7 @@ pub async fn by_code(handle: &Handle, code: &str) -> Result<Option<PartnerRef>> 
         .conn()
         .query(
             "SELECT record::id(id) AS id, code, name FROM partner
-             WHERE fn::fold_key(code) = fn::fold_key($code) LIMIT 1",
+             WHERE fn::fold_key(code) = fn::fold_key($code) ORDER BY id LIMIT 1",
         )
         .bind(("code", code.trim().to_string()))
         .await
@@ -329,9 +329,11 @@ pub async fn bring(handle: &Handle, brought: Brought) -> Result<String> {
 /// company's partner then would invent a table this schema has not defined, so
 /// the caller waits. `relation` arrived in schema 5; an older table is not ready.
 pub async fn tables_ready(handle: &Handle) -> Result<bool> {
-    Ok(xlarge_platform::schema::current_version(handle, "partners")
-        .await?
-        .is_some_and(|version| version >= 5))
+    Ok(
+        xlarge_platform::schema::definitions_version(handle, "partners")
+            .await?
+            .is_some_and(|version| version >= 5),
+    )
 }
 
 /// The partner that is a company (spec 189). `code` is the caller's, so the
@@ -576,7 +578,7 @@ pub async fn id_for_email(handle: &Handle, email: &str) -> Result<Option<String>
             "SELECT VALUE record::id(id) FROM partner
              WHERE archived = false AND email != NONE
                AND string::lowercase(email) = string::lowercase($email)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("email", email))
         .await

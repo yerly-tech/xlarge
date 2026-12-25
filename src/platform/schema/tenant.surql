@@ -861,12 +861,6 @@ DEFINE FUNCTION OVERWRITE fn::at_ns($at: option<datetime>) -> option<int> {
 DEFINE FUNCTION OVERWRITE fn::fold_key($text: string) -> string {
     RETURN string::lowercase(string::replace(string::replace($text, 'İ', 'I'), 'ı', 'i'));
 };
--- One key for a set of records, whatever order they came in: their ids, sorted
--- and joined. A function, because SurrealDB 4 runs no closure written in a
--- field's own definition; one inside a function it does run.
-DEFINE FUNCTION OVERWRITE fn::ids_key($rows: array<record>) -> string {
-    RETURN array::join(array::sort(array::map($rows, |$row| record::id($row))), '|');
-};
 
 -- Who a row names as having acted, as a person reads it (spec 029). A row
 -- keeps the account's id, never its address, so deleting the account leaves
@@ -1287,7 +1281,13 @@ DEFINE EVENT OVERWRITE approval_delegations_are_kept ON TABLE approval_delegatio
 -- from the rows when read. A row keeps its number and its state and the
 -- reason it did not go in, and never a cell of the file.
 
-DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS FOR select FULL;
+-- Starts with overlapping company scopes can write different claims. Write
+-- one key per action and checksum so concurrent transactions conflict and
+-- retry against the winning job. Finishing the job removes this temporary key.
+DEFINE TABLE OVERWRITE import_claim SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE at ON import_claim TYPE datetime DEFAULT time::now();
+
+DEFINE TABLE OVERWRITE import_job SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE action ON import_job TYPE string READONLY
     ASSERT string::len($value) > 0;
 -- The file, until the job has nothing left to send or is given up; then NONE,
@@ -1309,13 +1309,15 @@ DEFINE FIELD OVERWRITE started_by ON import_job TYPE record<app_user> READONLY
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE cancelled ON import_job TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE created_at ON import_job TYPE datetime DEFAULT time::now() READONLY;
--- The action and the file's checksum as one word, so that the database itself
--- refuses the same file through the same form twice: two people who press the
--- button at the same moment would both pass a read of the table, and every row
--- would go in twice. NONE once the job is given up with nothing made, which is
--- the one case where loading the file again is the person's honest intent; a
--- unique index skips NONE (ADR 0014).
+-- Action and checksum, followed by the company for a single company's
+-- records. Older claims without a company still hold the file everywhere.
+-- A job that made nothing releases its claim (the index skips NONE, ADR 0014).
 DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
+-- Version 109: the companies the start resolved, the ones whose people see
+-- and handle the job: a person sees it when they may read every one. Empty for
+-- shared records, which belong to no company. NONE on a job from before, which
+-- is read by its claim (src/platform/src/import/job.rs, `SEEN`).
+DEFINE FIELD OVERWRITE companies ON import_job TYPE option<array<string>>;
 -- The file's headers that fed no field, kept with the job and shown where it
 -- is listed, so a column that was not read is not a value silently lost.
 DEFINE FIELD OVERWRITE ignored ON import_job TYPE option<array<string>> READONLY;
@@ -1331,6 +1333,14 @@ DEFINE EVENT OVERWRITE import_job_keeps_what_it_was ON TABLE import_job
         IF $before.cancelled = true AND $after.cancelled = false {
             THROW '{"code":"imports.cancelled","field":"cancelled"}'
         };
+        -- A legacy job may copy its company from the original claim once.
+        IF $before.companies != $after.companies AND !(
+            $before.companies = NONE AND $before.claim != NONE
+            AND array::len(string::split($before.claim, ':')) = 3
+            AND $after.companies = [array::last(string::split($before.claim, ':'))]
+        ) {
+            THROW '{"code":"imports.kept","field":"companies"}'
+        };
         IF $before.claim = NONE AND $after.claim != NONE {
             THROW '{"code":"imports.already_loaded","field":"file"}'
         };
@@ -1341,7 +1351,7 @@ DEFINE EVENT OVERWRITE import_jobs_are_kept ON TABLE import_job
 
 -- A row's id is [job, n], so the same row cannot be written twice and a claim
 -- is a write on the row's own key.
-DEFINE TABLE OVERWRITE import_row SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE import_row SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE job ON import_row TYPE record<import_job> READONLY
     ASSERT record::exists($value);
 -- The spreadsheet's row number: the header is 1.
@@ -2982,6 +2992,24 @@ DEFINE FIELD OVERWRITE done ON mail_fetched TYPE bool DEFAULT true;
 DEFINE FIELD OVERWRITE record ON mail_fetched TYPE option<string>;
 DEFINE FIELD OVERWRITE claim ON mail_fetched TYPE option<string>;
 DEFINE FIELD OVERWRITE claimed_at ON mail_fetched TYPE option<datetime>;
+-- Version 105: a waiting letter a reader cannot land on its own waits for
+-- the owner instead (`review`): `unsure` when a reader stopped before 104 and
+-- nothing says whether its record was written; `moved` when its address
+-- lands somewhere else now than when it was claimed; `gone` when no address
+-- of the workspace takes it now. The owner's word is `approved` (land it at
+-- the next read, where its address lands now) or `left` (it is done,
+-- unlanded). `alias_record` is the channel or opening its address named when
+-- it was claimed.
+DEFINE FIELD OVERWRITE review ON mail_fetched TYPE option<string>
+    ASSERT $value = NONE OR $value IN ["unsure", "moved", "gone", "refused", "approved", "left"];
+-- Version 110: the refusal code for the owner and, for a letter without
+-- a Message-ID, its key in the mailbox listing.
+DEFINE FIELD OVERWRITE refusal ON mail_fetched TYPE option<string>;
+DEFINE FIELD OVERWRITE listing ON mail_fetched TYPE option<string>;
+DEFINE FIELD OVERWRITE alias_record ON mail_fetched TYPE option<string>;
+-- Version 107: compare moves against the last claimed route. Once a record
+-- exists, target keeps naming its table even if the owner approves a move.
+DEFINE FIELD OVERWRITE alias_target ON mail_fetched TYPE option<string>;
 
 -- One row per person per emoji on a channel message (spec 195, schema 93).
 -- The same emoji again clears that one. Another emoji stays beside it.
@@ -3348,3 +3376,20 @@ UPDATE mail_group SET accepts_outside = false WHERE accepts_outside = NONE;
 -- Version 104: a letter remembered before it could wait is done. A bool
 -- cannot be NONE, so a later write of the row would be refused.
 UPDATE mail_fetched SET done = true WHERE done = NONE;
+-- Version 105: a reader stopped before version 104 left a landing letter's
+-- row with nothing landed, and the line above took it for done, so the
+-- letter was skipped for ever. It stopped before its lander ran, or after
+-- the lander wrote the record under an id of its own and before the row
+-- said so: the row is the same, and a record from before 104 does not name
+-- its letter. Landing it again could open a second record, so such a row
+-- waits for the owner (`mail.waiting`). Since 104 every landing row has a
+-- `record`, and one the owner decided has a `review`: this whole file runs
+-- again at every later version, and holds neither again. A webhook letter
+-- is not delivered again.
+UPDATE mail_fetched SET done = false, review = 'unsure'
+    WHERE done = true AND landed = NONE AND claim = NONE AND record = NONE
+        AND review = NONE AND target IN ["channel", "lead", "ticket", "opening"];
+
+-- Version 106 (ADR 0043): write the companion explicitly on old messages
+-- so the unread range can see them. Later upgrades skip the filled rows.
+UPDATE channel_message SET at_ns = fn::at_ns(at) WHERE at_ns = NONE;

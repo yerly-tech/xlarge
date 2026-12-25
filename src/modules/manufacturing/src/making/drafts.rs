@@ -114,16 +114,18 @@ async fn set_draft_qty(handle: &Handle, id: &str, version: i64, qty: Decimal) ->
     Ok(())
 }
 
-async fn on_shelf_all(handle: &Handle, sku: &str, shelf: &str) -> Result<Decimal> {
+async fn on_shelf_all(handle: &Handle, sku: &str, shelf: &str, today: &str) -> Result<Decimal> {
     let loose = xlarge_module_stock::published::qty_of(handle, sku, shelf, None).await?;
-    let batches = xlarge_module_stock::published::batches_on(handle, sku, shelf).await?;
+    let batches = xlarge_module_stock::published::batches_on(handle, sku, shelf, today).await?;
     Ok(loose + batches.iter().map(|batch| batch.qty).sum::<Decimal>())
 }
 
 /// What the order will use against what its shelf holds. A draft is scaled
 /// from its bill, scrap included, the way confirming will copy it. A later
 /// order uses the copy it already keeps.
-pub async fn availability(handle: &Handle, id: &str) -> Result<Availability> {
+pub async fn availability(ctx: &Ctx, id: &str) -> Result<Availability> {
+    let handle = ctx.handle();
+    let day = super::today(ctx);
     let order = order_row(handle, id).await?;
     let mut lines: Vec<(String, String, Decimal)> = Vec::new();
     if order.state == "draft" {
@@ -143,7 +145,7 @@ pub async fn availability(handle: &Handle, id: &str) -> Result<Availability> {
             row.required += qty;
             continue;
         }
-        let on_hand = on_shelf_all(handle, &sku, &order.shelf).await?;
+        let on_hand = on_shelf_all(handle, &sku, &order.shelf, &day).await?;
         rows.push(ComponentStock {
             sku,
             name,

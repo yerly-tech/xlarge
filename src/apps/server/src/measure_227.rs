@@ -197,7 +197,8 @@ async fn seed(registry: &Registry, ctx: &Ctx) -> Result<()> {
     };
     let day_text = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
 
-    let mut customers = String::from("LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];");
+    let mut customers =
+        String::from("LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];");
     for index in 0..200 {
         customers.push_str(&format!(
             r#"CREATE partner:bulk{index:04} SET code = "MB{index:04}", name = "Bulk Customer {index:03}", kind = "customer", city = "Istanbul", version = 1;"#
@@ -213,7 +214,8 @@ async fn seed(registry: &Registry, ctx: &Ctx) -> Result<()> {
 
     let all: Vec<usize> = (0..500).collect();
     for chunk in all.chunks(50) {
-        let mut invoices = String::from("LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];");
+        let mut invoices =
+            String::from("LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];");
         for index in chunk {
             let partner = index % 200;
             let written = day_text(day_of_month(*index));
@@ -245,7 +247,7 @@ async fn seed(registry: &Registry, ctx: &Ctx) -> Result<()> {
 
     let location = value_id(
         handle,
-        "SELECT VALUE record::id(id) FROM stock_location WHERE kind = \"internal\" LIMIT 1;",
+        "SELECT VALUE record::id(id) FROM stock_location WHERE kind = \"internal\" ORDER BY id LIMIT 1;",
     )
     .await?;
     for index in 1..=5 {
@@ -259,7 +261,9 @@ async fn seed(registry: &Registry, ctx: &Ctx) -> Result<()> {
             .await?;
         let mut found = handle
             .conn()
-            .query(r#"SELECT VALUE record::id(id) FROM product WHERE sku = $sku LIMIT 1;"#)
+            .query(
+                r#"SELECT VALUE record::id(id) FROM product WHERE sku = $sku ORDER BY id LIMIT 1;"#,
+            )
             .bind(("sku", sku.clone()))
             .await
             .map_err(xlarge_platform::error::AppError::from)?
@@ -270,7 +274,7 @@ async fn seed(registry: &Registry, ctx: &Ctx) -> Result<()> {
             .first()
             .cloned()
             .ok_or_else(|| xlarge_platform::error::AppError::internal("measure.no_product"))?;
-        handle.conn().query(r#"CREATE stock_move SET product = type::record("product", $product), location = type::record("stock_location", $location), qty = 2dec, reason = "receipt", by = (SELECT VALUE id FROM app_user LIMIT 1)[0];"#).bind(("product", product)).bind(("location", location.clone())).await.map_err(xlarge_platform::error::AppError::from)?.check().map_err(xlarge_platform::error::AppError::from)?;
+        handle.conn().query(r#"CREATE stock_move SET product = type::record("product", $product), location = type::record("stock_location", $location), qty = 2dec, reason = "receipt", by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];"#).bind(("product", product)).bind(("location", location.clone())).await.map_err(xlarge_platform::error::AppError::from)?.check().map_err(xlarge_platform::error::AppError::from)?;
         registry
             .call(
                 ctx,
@@ -508,7 +512,7 @@ async fn measure_today_s_input_tokens_for_three_assistant_chains() {
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let supplier = value_id(
         &handle,
-        r#"SELECT VALUE record::id(id) FROM partner WHERE kind = "supplier" LIMIT 1;"#,
+        r#"SELECT VALUE record::id(id) FROM partner WHERE kind = "supplier" ORDER BY id LIMIT 1;"#,
     )
     .await
     .expect("a supplier");

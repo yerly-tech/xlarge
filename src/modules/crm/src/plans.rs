@@ -301,11 +301,12 @@ pub async fn set_recurring_plan(ctx: &Ctx, input: RecurringDraft) -> Result<Recu
     if deal.row.version != input.version {
         return Err(AppError::new("crm.stale").on_field("version"));
     }
+    let places = depth::places(ctx).await?;
     let (plan, recurring, monthly) = match (tidy(input.plan), input.amount) {
         (None, None) => (String::new(), None, None),
         (Some(plan), Some(amount)) if amount >= Decimal::ZERO => {
             let months = plan_months(ctx.handle(), &plan).await?;
-            let recurring = depth::kurus_of(amount)?;
+            let recurring = depth::kurus_of(amount, places)?;
             (plan, Some(recurring), Some(per_month(recurring, months)?))
         }
         (Some(_), None) => return Err(AppError::new("crm.bad_mrr").on_field("amount")),
@@ -322,6 +323,8 @@ pub async fn set_recurring_plan(ctx: &Ctx, input: RecurringDraft) -> Result<Recu
                      ELSE type::record('crm_recurring_plan', $plan) END,
                  recurring_kurus = $recurring ?? NONE,
                  monthly_kurus = $monthly ?? NONE,
+                 recurring_places = IF $plan = '' THEN NONE ELSE $places END,
+                 monthly_places = IF $plan = '' THEN NONE ELSE $places END,
                  version = version + 1
              WHERE version = $version AND company_ref = type::record('company', $company)
              RETURN VALUE id);
@@ -333,6 +336,7 @@ pub async fn set_recurring_plan(ctx: &Ctx, input: RecurringDraft) -> Result<Recu
         .bind("plan", plan)
         .bind("recurring", recurring)
         .bind("monthly", monthly)
+        .bind("places", i64::from(places))
         .run()
         .await?;
     let (open, companies) = company::bound(ctx.handle());
@@ -356,7 +360,7 @@ pub async fn set_recurring_plan(ctx: &Ctx, input: RecurringDraft) -> Result<Recu
     let mut row = row.ok_or_else(|| AppError::not_found("crm.no_such_deal"))?;
     row.plan = row.recurring_plan.clone();
     row.amount = row.recurring_kurus.map(|kurus| {
-        (Decimal::from(kurus) / Decimal::from(100))
+        (Decimal::from(kurus) / depth::scale_of(places))
             .normalize()
             .to_string()
     });

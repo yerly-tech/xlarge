@@ -36,6 +36,19 @@ pub async fn tables(handle: &Handle) -> Result<()> {
 
 /// Migrate the books this invoice needs and issue one for 1 × 1000 at KDV20.
 pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Result<Issued> {
+    an_invoice(db, key, ctx, handle, (None, "1000", "KDV20", None)).await
+}
+
+/// Migrate the books an invoice needs and issue one of one line: in
+/// `currency` (the workspace's own when none), at `price` under `vat`, at
+/// `rate` when it is another currency.
+pub async fn an_invoice(
+    db: &Db,
+    key: &str,
+    ctx: &Ctx,
+    handle: &Handle,
+    (currency, price, vat, rate): (Option<&str>, &str, &str, Option<&str>),
+) -> Result<Issued> {
     xlarge_module_partners::migrate(handle).await?;
     xlarge_module_uom::migrate(handle).await?;
     xlarge_module_uom::actions::seed(handle).await?;
@@ -43,6 +56,14 @@ pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Resu
     xlarge_module_tax::actions::seed(handle).await?;
     xlarge_module_currency::migrate(handle).await?;
     xlarge_module_currency::actions::seed(handle).await?;
+    if let Some(code @ ("JPY" | "KWD")) = currency {
+        handle
+            .conn()
+            .query("UPDATE currency SET in_use = true, version += 1 WHERE code = $code")
+            .bind(("code", code.to_owned()))
+            .await?
+            .check()?;
+    }
     xlarge_module_products::migrate(handle).await?;
     xlarge_module_sales::migrate(handle).await?;
     xlarge_module_sales::extend(handle).await?;
@@ -74,7 +95,7 @@ pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Resu
         ctx,
         NewInvoice {
             partner: customer,
-            currency: None,
+            currency: currency.map(str::to_string),
             payment_days: Some(30),
             note: None,
         },
@@ -88,9 +109,9 @@ pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Resu
             description: Some("Analysis".into()),
             qty: d("1"),
             unit: None,
-            unit_price: d("1000"),
+            unit_price: d(price),
             discount: None,
-            vat_code: "KDV20".into(),
+            vat_code: vat.into(),
             withholding_code: None,
         },
     )
@@ -101,7 +122,7 @@ pub async fn one_invoice(db: &Db, key: &str, ctx: &Ctx, handle: &Handle) -> Resu
         Issuing {
             id: draft.row.id,
             version: draft.row.version,
-            rate: None,
+            rate: rate.map(d),
         },
     )
     .await?;

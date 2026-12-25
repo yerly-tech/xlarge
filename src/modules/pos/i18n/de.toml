@@ -195,7 +195,7 @@
 "pos.field.version" = "Version"
 "pos.field.note" = "Notiz"
 "pos.field.positions" = "Zeilen, ab eins gezählt"
-"pos.field.tip" = "Trinkgeld, Kuruş"
+"pos.field.tip" = "Trinkgeld"
 "pos.field.due" = "Bezahlt"
 "pos.field.loyalty_discount" = "Treuerabatt"
 "pos.field.sale" = "Verkauf"

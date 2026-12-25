@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { confirmation, fieldsOf } from "../src/assistant-step.ts";
+
+const input = { partner: "partner:7", amount: "120.00", paidOn: "2026-12-22", extra: false, phone: "private" };
+const step = {
+  action: "invoice.record_payment",
+  outcome: "waiting",
+  input,
+  preview: {
+    partner: { label: "sales.field.partner", value: "Acme" },
+    amount: { format: "money", value: input.amount },
+    paidOn: { format: "date", value: input.paidOn },
+    phone: { value: "[masked]" },
+  },
+};
+
+test("read every input before pressing, and send the original values once", async () => {
+  const calls = [];
+  const card = confirmation(step, async (...args) => {
+    calls.push(args);
+    return true;
+  });
+  assert.deepEqual(fieldsOf(step).map(({ label, value, format }) => [label, value, format]), [
+    ["sales.field.partner", "Acme", undefined],
+    ["amount", "120.00", "money"],
+    ["paidOn", "2026-12-22", "date"],
+    ["extra", false, undefined],
+    ["phone", "[masked]", undefined],
+  ]);
+  assert.equal(calls.length, 0);
+  assert.equal(await card.take(), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), [step.action, input]);
+});
+
+test("two presses while the first is pending make one write", async () => {
+  let calls = 0;
+  const card = confirmation(step, async () => ++calls === 1);
+  await Promise.all([card.take(), card.take()]);
+  assert.equal(calls, 1);
+});
+
+test("cancel and acknowledging a saved draft never write", async () => {
+  const send = () => assert.fail("unexpected write");
+  const card = confirmation(step, send);
+  card.cancel();
+  await card.take();
+  await confirmation({ ...step, outcome: "done", needsConfirm: true }, send).take();
+});
+
+test("a refusal leaves the same card available to retry", async () => {
+  let attempts = 0;
+  const card = confirmation(step, async () => ++attempts > 1);
+  assert.equal(await card.take(), false);
+  assert.equal(await card.take(), true);
+});
+
+test("empty optional fields are omitted without changing the call", () => {
+  const input = { day: null, note: "", active: false, amount: 0 };
+  assert.deepEqual(fieldsOf({ input }).map((field) => field.key), ["active", "amount"]);
+  assert.equal(input.day, null);
+});

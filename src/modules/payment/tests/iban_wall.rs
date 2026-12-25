@@ -13,7 +13,7 @@ use xlarge_module_payment::engine;
 use xlarge_platform::approval::{self, EffectDef};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
-use xlarge_platform::error::Result;
+use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::registry::Registry;
@@ -181,7 +181,9 @@ async fn open_transfer(registry: &Registry, ctx: &Ctx, invoice: &str) -> Result<
 async fn issue(ctx: &Ctx, handle: &Handle) -> Result<String> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM partner WHERE name = 'Deniz Su' LIMIT 1")
+        .query(
+            "SELECT VALUE record::id(id) FROM partner WHERE name = 'Deniz Su' ORDER BY id LIMIT 1",
+        )
         .await?;
     let partner: Option<String> = response.take(0)?;
     let draft = invoices::create(
@@ -220,6 +222,61 @@ async fn issue(ctx: &Ctx, handle: &Handle) -> Result<String> {
     )
     .await?;
     Ok(issued.row.id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn two_first_namings_of_one_iban_keep_one() -> Result<()> {
+    let space = workspace("firstiban").await?;
+    account(&space.handle, "the", MAIN).await?;
+    account(&space.handle, "the", SECOND).await?;
+    let registry = registry();
+    let other = person(&space, "operator", Role::Operator).await?;
+    let (first, second) = tokio::join!(
+        save(&registry, &space.owner, 0, MAIN),
+        save(&registry, &other, 0, SECOND),
+    );
+    let (winner, refused) = match (first, second) {
+        (Ok(_), Err(refused)) => (MAIN, refused),
+        (Err(refused), Ok(_)) => (SECOND, refused),
+        (first, second) => panic!("expected one save and one refusal: {first:?}, {second:?}"),
+    };
+    assert_eq!(refused.code, "payment.stale");
+
+    let mut rows = space
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE iban FROM payment_iban WHERE company = company:the AND currency = 'TRY'",
+        )
+        .await?;
+    let ibans: Vec<String> = rows.take(0)?;
+    assert_eq!(ibans, vec![winner.to_string()]);
+
+    let owner = &space.owner;
+    let invoice = books::one_invoice(&space.db, &space.key, owner, &space.handle).await?;
+    let transfer = open_transfer(&registry, owner, &invoice.id).await?;
+    assert_eq!(engine::notice(owner, &transfer).await?.iban, winner);
+
+    let duplicate = space
+        .handle
+        .conn()
+        .query("CREATE payment_iban SET company = company:the, currency = 'TRY', iban = $iban")
+        .bind(("iban", if winner == MAIN { SECOND } else { MAIN }))
+        .await?
+        .check()
+        .expect_err("a second TRY IBAN for company:the must be refused");
+    let duplicate = AppError::from(duplicate);
+    assert_eq!(duplicate.code, "db.duplicate");
+    assert_eq!(duplicate.params["index"], "payment_iban_currency");
+
+    space
+        .handle
+        .conn()
+        .query("CREATE payment_iban SET company = company:south, currency = 'TRY', iban = $iban")
+        .bind(("iban", SOUTH))
+        .await?
+        .check()?;
+    Ok(())
 }
 
 /// An operator holds `payment.write`. Pointing the lira IBAN at another live
@@ -338,6 +395,34 @@ async fn each_company_names_its_own_transfer_iban() -> Result<()> {
     let south_transfer = open_transfer(&registry, &south, &south_invoice).await?;
     assert_eq!(engine::notice(&south, &south_transfer).await?.iban, SOUTH);
 
+    engine::stop_once_for_test(&south_transfer, engine::Stop::AfterFee);
+    assert_eq!(
+        engine::confirm(&south, &south_transfer)
+            .await
+            .expect_err("refused")
+            .code,
+        "payment.stale"
+    );
+    for linked in [false, true] {
+        if linked {
+            engine::confirm(&south, &south_transfer).await?;
+        }
+        let err = registry
+            .call(
+                &operator,
+                "payment.refund",
+                json!({"id": south_transfer, "amountKurus": 1700}),
+            )
+            .await
+            .expect_err("refused");
+        assert_eq!(err.code, "invoice.no_such_invoice");
+    }
+    assert_eq!(
+        engine::refund(&south, &south_transfer, 1700)
+            .await?
+            .refunded_kurus,
+        1700
+    );
     let mut both = named(&theirs);
     both.sort();
     assert_eq!(

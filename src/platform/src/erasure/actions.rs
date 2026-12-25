@@ -158,7 +158,7 @@ pub fn definitions(build: Build) -> Vec<crate::registry::ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: crate::page::Page = crate::wire::read(input)?;
-                    let listing = crate::page::read(
+                    let mut listing = crate::page::read(
                         ctx.handle(),
                         crate::page::Source {
                             table: "erasure_log",
@@ -175,6 +175,15 @@ pub fn definitions(build: Build) -> Vec<crate::registry::ActionDef> {
                         |row: &Entry| crate::page::Cursor::by_id(row.id.clone()),
                     )
                     .await?;
+                    // The screen translates each field as an enum. Keep the
+                    // individual custom keys in the ledger for restore only.
+                    for row in &mut listing.rows {
+                        let count = row.fields.len();
+                        row.fields.retain(|field| !field.starts_with("custom:"));
+                        if row.fields.len() != count {
+                            row.fields.push("custom_fields".into());
+                        }
+                    }
                     out(&listing)
                 })
             },

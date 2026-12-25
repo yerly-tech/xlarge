@@ -24,6 +24,10 @@ use crate::company::{READ_AND, READ_IN};
 use crate::db::{Handle, TenantId};
 use crate::error::{AppError, Result};
 
+mod left_out;
+
+pub use left_out::{Kept, REFUSED_FOR_WHAT_IT_IS, attach_once_or_note, refused_for_what_it_is};
+
 /// How long a file has to be kept, and what that means when a tenant leaves.
 ///
 /// ADR 0007 asks for this on every attachment: a laboratory report is not a
@@ -869,7 +873,7 @@ pub async fn attach_once(
                 "SELECT {FIELDS} FROM attachment
                  WHERE about = $about AND name = $name AND checksum = $checksum
                    AND removed_at = NONE
-                 LIMIT 1"
+                 ORDER BY id LIMIT 1"
             ))
             .bind(("about", about.to_string()))
             .bind(("name", file.name.to_string()))

@@ -61,6 +61,30 @@ value = "/payslip/net"
 format = "money"
 
 [[components]]
+id = "tax_short"
+type = "Text"
+parent = "root"
+code = "payroll.text.tax_short"
+when = "/payslip/hasTaxShort"
+
+[[components]]
+id = "short"
+type = "Table"
+parent = "root"
+rows = "/payslip/taxShortMonths"
+when = "/payslip/hasTaxShort"
+
+[[components.columns]]
+field = "month"
+label = "payroll.field.short_month"
+grow = true
+
+[[components.columns]]
+field = "amount"
+label = "payroll.field.short_amount"
+format = "money"
+
+[[components]]
 id = "details"
 type = "Detail"
 parent = "root"
@@ -91,4 +115,5 @@ rows = [
   { field = "employerUnemployment", label = "payroll.field.employer_unemployment", format = "money" },
   { field = "treasuryDiscount", label = "payroll.field.treasury_discount", format = "money" },
   { field = "employerCost", label = "payroll.field.employer_cost", format = "money" },
+  { field = "taxShort", label = "payroll.field.tax_short", format = "money" },
 ]

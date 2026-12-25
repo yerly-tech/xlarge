@@ -172,7 +172,21 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
     for (key, bound) in goods.binds.iter().cloned() {
         written = written.bind(key, bound);
     }
-    written.run().await?;
+    if let Err(error) = written.run().await {
+        // On 4.1 a second receipt at the same moment can use the retry
+        // budget and end as busy. Report a line received past its order
+        // only if the winning receipt really left too little to take this.
+        if error.code == "db.busy"
+            && let Ok(now) = line(handle, &found.line.id).await
+            && input.qty > now.line.left
+        {
+            return Err(AppError::new("purchase.receives_more_than_ordered")
+                .with("ordered", now.line.qty.to_string())
+                .with("received", now.line.received.to_string())
+                .on_field("qty"));
+        }
+        return Err(error);
+    }
     goods.announce(handle).await;
     let now = line(handle, &found.line.id).await?;
     Ok(crate::model::Received {

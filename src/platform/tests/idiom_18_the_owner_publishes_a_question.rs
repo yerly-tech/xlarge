@@ -52,7 +52,7 @@ DEFINE FIELD OVERWRITE code_key ON widget VALUE string::lowercase(code);
 DEFINE INDEX OVERWRITE widget_code ON widget FIELDS code_key UNIQUE;
 
 DEFINE FUNCTION OVERWRITE fn::owner_widget_by_code($code: string) -> option<record<widget>> {
-    RETURN (SELECT VALUE id FROM widget WHERE code_key = string::lowercase($code) LIMIT 1)[0];
+    RETURN (SELECT VALUE id FROM widget WHERE code_key = string::lowercase($code) ORDER BY id LIMIT 1)[0];
 };
 
 DEFINE FUNCTION OVERWRITE fn::owner_widgets_matching($code: string) -> array<object> {

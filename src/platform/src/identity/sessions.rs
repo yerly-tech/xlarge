@@ -256,7 +256,7 @@ pub async fn authenticate_from(
              FROM session
              WHERE token_hash = $hash AND revoked_at IS NONE AND expires_at > time::now()
                AND (passkey = NONE OR passkey.revoked_at IS NONE)
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("hash", digest(raw_token)))
         .await

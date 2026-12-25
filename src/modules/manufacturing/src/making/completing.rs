@@ -68,7 +68,7 @@ async fn run_still_open(handle: &Handle, order: &str) -> Result<bool> {
         .query(format!(
             "SELECT VALUE record::id(id) FROM mfg_run
              WHERE of_order = type::record('mfg_order', $order) AND stopped_at = NONE {READ_AND}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("order", order.to_string()))
         .bind(("xl_open", open))
@@ -127,11 +127,14 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .collect();
     // Asked before anything is written, where the shelf shows batches of it,
     // so a person who forgot one is told without the order moving.
+    let day = today(ctx);
     for part in &using {
-        if part.lot.is_none()
-            && !xlarge_module_stock::published::batches_on(handle, &part.sku, &order.shelf)
-                .await?
-                .is_empty()
+        if let Some(lot) = &part.lot {
+            xlarge_module_stock::published::check_batch_removal(handle, &part.sku, lot, &day)
+                .await?;
+        } else if !xlarge_module_stock::published::batches_on(handle, &part.sku, &order.shelf, &day)
+            .await?
+            .is_empty()
         {
             return Err(AppError::new("manufacturing.pick_a_batch")
                 .with("sku", &part.sku)
@@ -140,9 +143,10 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     }
     let lot_asked = tidy(input.lot.clone());
     let expires_on = a_day(input.expires_on, "expiresOn")?;
-    let conversion = operations_cost(&order.copied_steps);
+    let places =
+        xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
+    let conversion = operations_cost(&order.copied_steps, places);
     let produced = order.qty - scrap;
-    let day = today(ctx);
 
     // Out of progress at the version read: one of two completions goes on.
     handle
@@ -185,9 +189,10 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         }
     }
     let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
-    // By-products take their share of the cost, cut down to the cent. The
+    // By-products take their share of the cost, rounded down. The
     // finished goods keep the rest, and both go onto the shelf.
-    let (by_values, goods_value) = cost_shares(materials + conversion, &order.copied_byproducts);
+    let (by_values, goods_value) =
+        cost_shares(materials + conversion, &order.copied_byproducts, places);
     // The goods, in the batch asked for; a product kept by batch with none
     // asked is refused by stock, and is made in a batch named by the order.
     let mut lot = lot_asked.clone();
@@ -288,7 +293,7 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
                  scrap = <decimal>$scrap, produced = <decimal>$produced,
                  operator = type::record('app_user', $operator), team = $team ?? NONE,
                  lot = $lot ?? NONE, materials = <decimal>$materials,
-                 conversion = <decimal>$conversion, done_at = time::now(), done_on = $day,
+                 conversion = <decimal>$conversion, places = $places, done_at = time::now(), done_on = $day,
                  version = version + 1;
              IF <decimal>$conversion > 0dec {{ {books}; }};"
         ))
@@ -300,6 +305,7 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("lot", lot)
         .bind("materials", materials.to_string())
         .bind("conversion", conversion.to_string())
+        .bind("places", i64::from(places))
         .bind("day", &day)
         .bind("books_document", format!("mfg_order:{}", input.id))
         .bind("books_kind", books::kind::PRODUCTION_CONVERSION)
@@ -309,5 +315,5 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("books_amount", conversion.to_string())
         .run()
         .await?;
-    self::order(handle, &input.id).await
+    self::order(ctx, &input.id).await
 }

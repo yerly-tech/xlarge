@@ -48,7 +48,7 @@ async fn a_run_s_files_go_after_seven_days_unless_its_mail_still_waits() -> Resu
     ctx.handle()
         .conn()
         .query(
-            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE report_schedule:weekly SET title = 'Weekly', surface = 'samples',
                  screen = 'samples.list', language = 'en', recipients = ['lab@acme.example'],
                  every = 'week', hour = 8, weekday = 1, next_at = time::now(), made_by = $owner;

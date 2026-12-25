@@ -430,6 +430,8 @@ fn a_rust_refusal_sends_every_value_its_words_name() {
             "expense.no_such_category",
         ),
         ("modules/payroll/src/runs.rs", "payroll.rates_missing"),
+        ("modules/sales/src/matrix.rs", "sales.no_such_product"),
+        ("modules/sales/src/combos.rs", "sales.no_such_product"),
     ];
     let mut missed = Vec::new();
     for (path, code) in sites {
@@ -548,7 +550,12 @@ fn every_entry_the_door_writes_says_in_every_language_what_it_did() {
         (include_str!("../../auth.rs"), "note("),
         (include_str!("../../main.rs"), "note_in_the_chain("),
         // The admin commands, out of main.rs since spec 087.
-        (include_str!("../../admin.rs"), "note_in_the_chain("),
+        (include_str!("../../admin/tenants.rs"), "note_in_the_chain("),
+        (include_str!("../../admin/users.rs"), "note_in_the_chain("),
+        (
+            include_str!("../../admin/auditing.rs"),
+            "note_in_the_chain(",
+        ),
         // The machine's own entries: a workspace made, a month paid by card.
         (
             include_str!("../../sign_up.rs"),

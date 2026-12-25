@@ -414,6 +414,24 @@ async fn opened(
     Some((handle, theme, language_of(headers)))
 }
 
+/// The currency the workspace sells in. None when it cannot be read: the
+/// caller then answers [`unread_page`] and publishes no price, since an
+/// amount in a guessed currency would be believed.
+async fn tender_of(api: &Api, tenant: &TenantId) -> Option<xlarge_module_website::tender::Tender> {
+    let found = async {
+        let workspace = xlarge_platform::tenant::get(&api.db, tenant.as_str()).await?;
+        let handle = api.db.tenant(tenant).await?;
+        xlarge_module_website::tender::Tender::named(&handle, &workspace.base_currency).await
+    };
+    match found.await {
+        Ok(tender) => Some(tender),
+        Err(err) => {
+            tracing::warn!(code = err.code, "the site could not read its currency");
+            None
+        }
+    }
+}
+
 async fn page_at(api: &Api, tenant: Option<&Extension<TenantId>>, path: &str) -> Response {
     let Some(tenant) = tenant else {
         return json_missing();
@@ -562,6 +580,23 @@ fn missing_page(headers: &HeaderMap) -> Response {
         "<!DOCTYPE html><html lang=\"{language}\"><head><meta charset=\"utf-8\"><title>{title}</title></head><body><h1>{title}</h1><p>{body}</p></body></html>"
     );
     document(StatusCode::NOT_FOUND, "text/html; charset=utf-8", html)
+}
+
+/// A page that shows prices, asked for while the workspace's currency cannot
+/// be read. "Not now" rather than "not found", so that a visitor and a
+/// feed's reader come back.
+fn unread_page(headers: &HeaderMap) -> Response {
+    let language = language_of(headers);
+    let title = escape(&word(language, "site.unread.title"));
+    let body = escape(&word(language, "site.unread.body"));
+    let html = format!(
+        "<!DOCTYPE html><html lang=\"{language}\"><head><meta charset=\"utf-8\"><title>{title}</title></head><body><h1>{title}</h1><p>{body}</p></body></html>"
+    );
+    document(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "text/html; charset=utf-8",
+        html,
+    )
 }
 
 mod account;

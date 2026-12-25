@@ -62,6 +62,7 @@ not_a_tool = [
   "mail.set_reply_to", "mail.set_server", "mail.standing", "mail.try_server",
   "mail.box", "mail.set_box", "mail.remove_box", "mail.fetch",
   "mail.aliases", "mail.set_alias", "mail.remove_alias", "mail.receive",
+  "mail.waiting", "mail.decide_waiting",
   "mail.groups", "mail.save_group", "mail.post_group", "mail.remove_group",
   "platform.recycle", "platform.recycle_preview", "platform.recycle_rules",
   "platform.remove_recycle", "platform.save_recycle",
@@ -486,9 +487,12 @@ quantities = [
   # a workspace without reading the module. Stored, not derivable: the rows have
   # been edited since.
   "_seeded.rows",
-  # Which version of a module's schema this workspace carries. The one number
-  # the whole migration turns on.
+  # Applied schema and index format, plus the version a restored workspace
+  # reached before this build reapplies its definitions.
   "_schema_version.version",
+  "_schema_version.definitions_version",
+  "_schema_version.index_format",
+  "_schema_version.restored_from",
   # The tier a policy starts at: an adjustment above this much needs that
   # policy's approvers. Stored because it is a decision somebody made, not a
   # figure derived from anything.

@@ -245,6 +245,10 @@ async fn figures(ctx: &Ctx, input: &Value) -> Result<Value> {
         .ok_or_else(|| AppError::forbidden("group.not_yours"))?;
     let period = Period::handed(input, "this_month", ctx.today().date)?;
     let currency = xlarge_module_currency::actions::base_of(ctx).await?;
+    // Every figure below is in the head's currency, whatever the member's is.
+    let places =
+        xlarge_platform::money::base_places(ctx, xlarge_module_currency::published::places_of)
+            .await?;
     let day = period.to.format("%Y-%m-%d").to_string();
     let names = names(&platform, &found).await?;
     let mut rows = Vec::new();
@@ -271,7 +275,8 @@ async fn figures(ctx: &Ctx, input: &Value) -> Result<Value> {
                 .await?
                 .map(|found| found.rate)
         };
-        let converted = rate.map(|rate| sums.times(rate));
+        // Rounded once, here: the total is the sum of the figures shown.
+        let converted = rate.map(|rate| sums.times(rate).at(places));
         match &converted {
             Some(converted) => total.add(converted),
             None => unrated += 1,
@@ -283,10 +288,10 @@ async fn figures(ctx: &Ctx, input: &Value) -> Result<Value> {
             "currency": own,
             "rate": rate.map(|rate| rate.normalize().to_string()),
             "rated": rate.is_some(),
-            "revenue": rate.map(|_| money(shown.revenue)),
-            "margin": rate.map(|_| money(shown.margin)),
-            "owed": rate.map(|_| money(shown.owed)),
-            "stock": rate.map(|_| money(shown.stock)),
+            "revenue": rate.map(|_| money(shown.revenue, places)),
+            "margin": rate.map(|_| money(shown.margin, places)),
+            "owed": rate.map(|_| money(shown.owed, places)),
+            "stock": rate.map(|_| money(shown.stock, places)),
         }));
     }
     Ok(json!({
@@ -296,10 +301,10 @@ async fn figures(ctx: &Ctx, input: &Value) -> Result<Value> {
         "members": rows,
         "total": {
             "currency": currency,
-            "revenue": money(total.revenue),
-            "margin": money(total.margin),
-            "owed": money(total.owed),
-            "stock": money(total.stock),
+            "revenue": money(total.revenue, places),
+            "margin": money(total.margin, places),
+            "owed": money(total.owed, places),
+            "stock": money(total.stock, places),
         },
         "unrated": unrated,
         "hasUnrated": unrated > 0,
@@ -323,6 +328,17 @@ impl Sums {
             margin: self.margin * rate,
             owed: self.owed * rate,
             stock: self.stock * rate,
+        }
+    }
+
+    /// Each figure at `places`, half up.
+    fn at(self, places: u32) -> Self {
+        let round = |amount| xlarge_platform::money::Rounding::HalfUp.apply(amount, places);
+        Self {
+            revenue: round(self.revenue),
+            margin: round(self.margin),
+            owed: round(self.owed),
+            stock: round(self.stock),
         }
     }
 
@@ -370,10 +386,10 @@ fn decimal(value: &Value) -> Result<Decimal> {
     }
 }
 
-/// An amount in the group's currency, to the cent.
-fn money(amount: Decimal) -> String {
+/// An amount in the group's currency, at the places that currency has.
+fn money(amount: Decimal, places: u32) -> String {
     xlarge_platform::money::Rounding::HalfUp
-        .apply(amount, 2)
+        .apply(amount, places)
         .to_string()
 }
 
@@ -381,14 +397,32 @@ fn money(amount: Decimal) -> String {
 mod tests {
     use super::*;
 
+    /// Two members at half a yen are shown as 1 and 1, and the total is 2.
     #[test]
-    fn an_amount_is_read_as_text_or_as_a_number_and_rounded_to_the_cent() {
+    fn the_total_is_the_sum_of_the_figures_shown() {
+        let half = Sums {
+            stock: "0.5".parse().unwrap(),
+            ..Sums::default()
+        };
+        let mut total = Sums::default();
+        for _ in 0..2 {
+            let shown = half.times(Decimal::ONE).at(0);
+            assert_eq!(money(shown.stock, 0), "1");
+            total.add(&shown);
+        }
+        assert_eq!(money(total.stock, 0), "2");
+    }
+
+    #[test]
+    fn an_amount_is_read_as_text_or_as_a_number_and_rounded_at_its_places() {
         assert_eq!(
             decimal(&json!("12.345")).expect("text"),
             "12.345".parse::<Decimal>().unwrap()
         );
         assert_eq!(decimal(&json!(7)).expect("a number"), Decimal::from(7));
-        assert_eq!(money("2.005".parse().unwrap()), "2.01");
+        for (places, shown) in [(0, "2"), (2, "2.01"), (3, "2.005")] {
+            assert_eq!(money("2.005".parse().unwrap(), places), shown);
+        }
     }
 
     #[test]

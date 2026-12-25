@@ -1,7 +1,4 @@
--- purchase, schema version 28: what an invoice has open names the
--- intercompany payments through `type::table`. In a computed field,
--- SurrealDB 4 fails on a query that names a table with a company rule. The
--- rule still holds. Versions 1 to 27 stay.
+-- purchase, schema version 28: type request lines and isolate the payment lookup.
 --
 -- purchase, schema version 27: a bill that names no receipt carries its order
 -- in `once_per_order`, unique, so a dropship or a subcontracting service is
@@ -281,7 +278,7 @@ DEFINE FIELD OVERWRITE version ON rfq TYPE int DEFAULT 1;
 -- version 8). Empty on a request written before this, which stays one
 -- product. Added only while the request is a draft; an offer then prices
 -- each of them.
-DEFINE FIELD OVERWRITE lines ON rfq TYPE array DEFAULT [];
+DEFINE FIELD OVERWRITE lines ON rfq TYPE array<object> DEFAULT [];
 DEFINE FIELD OVERWRITE lines.*.product ON rfq TYPE record<product>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE lines.*.sku ON rfq TYPE string
@@ -986,11 +983,11 @@ DEFINE FIELD OVERWRITE owed ON purchase_invoice COMPUTED {
     LET $paid = <decimal> math::sum(
         SELECT VALUE amount FROM purchase_payment
         WHERE invoice = $invoice AND voided_at = NONE);
-    -- `type::table` because in a computed field SurrealDB 4 fails on a query
-    -- that names a table with a company rule. The rule still holds.
-    LET $across = <decimal> math::sum(
-        SELECT VALUE amount FROM type::table('intercompany_payment')
-        WHERE invoice = $invoice);
+    -- Keep the payment table's company permission in its own query scope.
+    -- On 4.1 a restricted session cannot compile this select inline in owed.
+    LET $intercompany_total = |$bill: record<purchase_invoice>| <decimal> math::sum(
+        SELECT VALUE amount FROM intercompany_payment WHERE invoice = $bill);
+    LET $across = $intercompany_total($invoice);
     -- `$this` inside the return query is the return, so the invoice's number
     -- and supplier are bound first.
     LET $net = <decimal> $this.net;

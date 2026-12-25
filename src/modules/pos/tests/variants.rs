@@ -1,6 +1,6 @@
 //! The till sells a variant (spec 187). A product that varies is not a line
 //! until one variant is chosen. A variant's own barcode is that variant, with
-//! its price extra in whole kuruş added to the list price. A product with no
+//! its price extra in hundredths added to the list price. A product with no
 //! other variant is sold as itself, and a line written before a till could
 //! name a variant still reads.
 
@@ -24,6 +24,10 @@ struct Shirt {
 }
 
 async fn shirt(world: &rules::World) -> Result<Shirt> {
+    with_extra(world, 1_500).await
+}
+
+async fn with_extra(world: &rules::World, extra: i64) -> Result<Shirt> {
     let made = products::create(
         &world.handle,
         NewRecord {
@@ -74,7 +78,7 @@ async fn shirt(world: &rules::World) -> Result<Shirt> {
             code: Some("TS-M".into()),
             barcode: Some("TSM-BC".into()),
             values: vec![size.values[0].id.clone()],
-            price_extra: Some(1_500),
+            price_extra: Some(extra),
             cost: Some(800),
         },
     )
@@ -192,5 +196,39 @@ async fn an_old_line_without_a_variant_still_reads() -> Result<()> {
     let again = counter::sale(&world.clerk, &sale.row.id).await?;
     assert!(again.row.lines[0].variant.is_none());
     assert_eq!(again.row.lines[0].qty, d("2"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_round_the_variant_surcharge() -> Result<()> {
+    for (currency, price) in [("JPY", "116"), ("KWD", "115.50"), ("TRY", "115.50")] {
+        let world = rules::ready_in(currency).await?;
+        with_extra(&world, 1_550).await?;
+        let sale = open(&world).await?;
+        let sized = counter::add_line(&world.clerk, line(&sale, "TS-M")).await?;
+        assert_eq!(sized.row.lines[0].price, d(price), "{currency}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn precise_unit_price_at_the_till() -> Result<()> {
+    let world = rules::ready().await?;
+    with_extra(&world, 50).await?;
+    world
+        .handle
+        .guarded("UPDATE list_price SET price = 0.0375dec")
+        .run()
+        .await?;
+    let mut sale = open(&world).await?;
+    for (sku, price, net) in [("PAPER", "0.0375", "3.75"), ("TS-M", "0.5375", "53.75")] {
+        let mut input = line(&sale, sku);
+        input.qty = d("100");
+        sale = counter::add_line(&world.clerk, input).await?;
+        let added = sale.views.last().expect("added line");
+        assert_eq!(added.line.price, d(price));
+        assert_eq!(added.line.list_price, d(price));
+        assert_eq!(added.net, d(net));
+    }
     Ok(())
 }

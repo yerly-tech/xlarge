@@ -329,11 +329,11 @@ fn name_config_and_import_parse() {
             command: ConfigCommand::Retention { days: 90, .. }
         })
     ));
-    let cli = Cli::try_parse_from(["xlarge", "import", "odoo", "/tmp/odoo"]).expect("import");
+    let cli = Cli::try_parse_from(["xlarge", "import", "erp", "/tmp/erp"]).expect("import");
     assert!(matches!(
         cli.command,
         Some(Command::Import {
-            command: ImportCommand::Odoo { yes: false, .. }
+            command: ImportCommand::Erp { yes: false, .. }
         })
     ));
     let cli = Cli::command();

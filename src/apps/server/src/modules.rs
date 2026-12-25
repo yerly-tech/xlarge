@@ -18,13 +18,12 @@ mod screens;
 mod wiring;
 mod words;
 
-use bring_up::{bring_up_in_this_build, modules_on, remember_granted};
+use bring_up::{bring_up_in_this_build, modules_on, move_renamed, remember_granted};
+pub(crate) use bring_up::{key_now, move_renamed_grants};
 use declared::declared_in_this_build;
 pub use own_text::product_text;
 pub use product::XlargeProduct;
-use screens::{
-    WORKSPACE_HELP, WORKSPACE_SURFACES, guide_files, screen_facts, screens_in_this_build,
-};
+use screens::{WORKSPACE_HELP, WORKSPACE_SURFACES, guide_files, screens_in_this_build};
 pub use screens::{calendar_entries, filled, import_targets, own_field_kinds, surface};
 use wiring::wiring_in_this_build;
 use words::{
@@ -201,8 +200,8 @@ modules_in_this_build!(
     xlarge_module_feedback,
     // Spec 130: payroll, on the rates the owner accepted.
     xlarge_module_payroll,
-    // Spec 164: an Odoo 17/18 Community export, read on this side of the door.
-    xlarge_module_odoo,
+    // Spec 164: an export from another ERP, read on this side of the door.
+    xlarge_module_erp_import,
     // Spec 179: the public site. It depends on nothing.
     xlarge_module_website
 );
@@ -226,6 +225,18 @@ pub(crate) fn not_carried_but_used() -> std::collections::BTreeSet<String> {
         .filter(|used| !carried.contains(used.as_str()))
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    static REGISTRIES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many registries this thread has built, for a test that a path asked
+/// often does not build one each time.
+#[cfg(test)]
+pub(crate) fn registries_built() -> usize {
+    REGISTRIES_BUILT.with(std::cell::Cell::get)
 }
 
 /// Say which product this process serves, once; every fixture may say it.

@@ -669,7 +669,7 @@ async fn a_signature_is_decided_once_from_pending() -> Result<()> {
             &world.handle,
             "CREATE signature_request SET document = type::record('document', 'gone'),
                  signer_name = 'X', signer_email = 'x@example.com',
-                 requested_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 requested_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
             "",
         )
         .await,
@@ -722,7 +722,7 @@ async fn a_contract_moves_along_its_steps_and_keeps_its_amendments() -> Result<(
             &world.handle,
             "CREATE contract SET number = 'SZL-2026-9999', title = 'Direct', state = 'active',
                  partner = type::record('partner', $id), starts_on = '2026-01-01',
-                 created_by = (SELECT VALUE id FROM app_user LIMIT 1)[0]",
+                 created_by = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0]",
             &world.partner,
         )
         .await,

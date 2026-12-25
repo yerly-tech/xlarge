@@ -1,4 +1,4 @@
-//! The real providers, through rig, against a stand-in for the network (spec
+//! The real providers, against a stand-in for the network (spec
 //! 033): an OpenAI-compatible model in the building and Anthropic's API in a
 //! cloud, each answered as the provider would, so the adapter's requests and
 //! its reading of the answers are tested without a call leaving this machine.
@@ -317,6 +317,128 @@ async fn a_cloud_provider_is_called_only_where_the_owner_chose_and_logs_no_words
     Ok(())
 }
 
+async fn save_cloud(
+    registry: &Registry,
+    owner: &Ctx,
+    endpoint: &str,
+    key: Option<&str>,
+    version: Option<i64>,
+) -> Result<serde_json::Value> {
+    let mut input = serde_json::json!({
+        "place": "cloud", "shape": "anthropic", "model": "claude",
+        "endpoint": endpoint, "version": version,
+    });
+    if let Some(key) = key {
+        input["apiKey"] = key.into();
+    }
+    registry.call(owner, "agents.set_model", input).await
+}
+
+async fn request(handle: &xlarge_platform::db::Handle) -> Result<()> {
+    use agents::provider::{Asked, Said};
+
+    agents::provider_for(handle)
+        .await?
+        .reply(&Asked {
+            instructions: "Find a person",
+            workspace: None,
+            tools: vec![],
+            said: vec![Said::Person {
+                words: ASKED.into(),
+            }],
+            guard: None,
+        })
+        .await?;
+    Ok(())
+}
+
+fn check_keys(endpoint: &str, key: &str) {
+    let calls = calls_to(endpoint);
+    assert!(!calls.is_empty(), "no request to {endpoint}");
+    for (_, headers, _) in calls {
+        let mut keys = headers.iter().filter(|(name, _)| name == "x-api-key");
+        assert!(
+            keys.next().is_some_and(|(_, value)| value == key),
+            "wrong key at {endpoint}"
+        );
+        assert!(keys.next().is_none());
+    }
+}
+
+#[tokio::test]
+async fn cloud_key_is_cleared_when_only_the_endpoint_changes() -> Result<()> {
+    let (owner, registry) = ready().await?;
+    let new = "https://changed.example.com";
+    save_cloud(
+        &registry,
+        &owner,
+        "https://first.example.com",
+        Some(&KEY),
+        None,
+    )
+    .await?;
+    save_cloud(&registry, &owner, new, None, Some(1)).await?;
+
+    let result = request(owner.handle()).await;
+    assert!(calls_to(new).is_empty());
+    assert_eq!(result.unwrap_err().code, "agents.needs_a_key");
+    let shown = registry
+        .call(&owner, "agents.model", serde_json::json!({}))
+        .await?;
+    assert_eq!(shown["model"]["endpoint"], new);
+    assert_eq!(shown["keySet"], false);
+    assert!(shown["keySetAt"].is_null());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cloud_key_and_endpoint_stay_together_during_concurrent_saves() -> Result<()> {
+    let (owner, registry) = ready().await?;
+    let a = "https://race-a.example.com";
+    let b = "https://race-b.example.com";
+    let other = xlarge_platform::ids::new_id();
+    save_cloud(&registry, &owner, a, Some(&KEY), None).await?;
+    let handle = owner.handle().clone();
+    let start = Arc::new(tokio::sync::Barrier::new(2));
+    let writer_start = start.clone();
+    let replacement = other.clone();
+    let writer = tokio::spawn(async move {
+        writer_start.wait().await;
+        for version in 1..=31 {
+            let (endpoint, key) = if version % 2 == 1 {
+                (b, replacement.as_str())
+            } else {
+                (a, KEY.as_str())
+            };
+            save_cloud(&registry, &owner, endpoint, Some(key), Some(version)).await?;
+        }
+        Ok::<_, xlarge_platform::error::AppError>(())
+    });
+    start.wait().await;
+    while !writer.is_finished() {
+        request(&handle).await?;
+    }
+    writer.await.expect("settings task")?;
+    request(&handle).await?;
+    check_keys(a, &KEY);
+    check_keys(b, &other);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cloud_key_still_works_for_the_stored_endpoint() -> Result<()> {
+    let (owner, registry) = ready().await?;
+    let endpoint = "https://existing.example.com";
+    let saved = save_cloud(&registry, &owner, endpoint, Some(&KEY), None).await?;
+    request(owner.handle()).await?;
+    let shown = save_cloud(&registry, &owner, &format!("{endpoint}/"), None, Some(1)).await?;
+    assert_eq!(shown["keySet"], true);
+    assert_eq!(shown["keySetAt"], saved["keySetAt"]);
+    request(owner.handle()).await?;
+    check_keys(endpoint, &KEY);
+    Ok(())
+}
+
 struct Lines(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Lines {
@@ -326,5 +448,166 @@ impl std::io::Write for Lines {
     }
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+#[tokio::test]
+async fn local_anthropic_sends_a_picture_without_credentials() -> Result<()> {
+    use agents::rig::{RigProvider, Wire};
+
+    let base = "http://model.internal:8001/gateway";
+    let resolve: egress::Resolve =
+        Arc::new(|_| Box::pin(async { Ok(vec![std::net::Ipv4Addr::LOCALHOST.into()]) }));
+    let send: egress::Deliver = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request.time_limit, egress::MODEL_TIME_LIMIT);
+            assert_eq!(
+                request.url,
+                "http://model.internal:8001/gateway/v1/messages"
+            );
+            assert!(
+                !request
+                    .headers
+                    .iter()
+                    .any(|(name, _)| matches!(name.as_str(), "authorization" | "x-api-key"))
+            );
+            let body: serde_json::Value = serde_json::from_slice(&request.body).expect("JSON");
+            assert_eq!(body["max_tokens"], 2048);
+            assert_ne!(body["stream"], true);
+            assert_eq!(
+                body["messages"][0]["content"][1],
+                serde_json::json!({
+                    "type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "YWJj"}
+                })
+            );
+            Ok(Answer {
+                status: 200,
+                body: serde_json::json!({
+                    "id": "msg_pic", "type": "message", "role": "assistant", "model": "claude",
+                    "content": [{"type": "text", "text": "read"}],
+                    "stop_reason": "end_turn", "stop_sequence": null,
+                    "usage": { "input_tokens": 10, "output_tokens": 1 }
+                })
+                .to_string()
+                .into_bytes(),
+            })
+        })
+    });
+    let wire = Wire::inside(Egress::stand_in(resolve, send), base);
+    let provider = RigProvider::new(Shape::Anthropic, wire, base, None, "claude");
+    let answer = agents::look_at(&provider, "Read receipts", "Read", "image/png", b"abc").await?;
+    assert_eq!(answer, "read");
+    let oversized = vec![0; agents::MOST_PICTURE_BYTES + 1];
+    let err = agents::look_at(&provider, "Read receipts", "Read", "image/png", &oversized)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "agents.picture_too_large");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_picture_limit_counts_decoded_bytes_before_any_provider_call() {
+    use agents::provider::{Reply, Scripted};
+
+    let provider = Scripted::new(vec![Reply {
+        words: Some("read".into()),
+        ..Reply::default()
+    }]);
+    let bytes = vec![0; agents::MOST_PICTURE_BYTES + 1];
+    // Both lengths have the same padded base64 length.
+    let read = |bytes| agents::look_at(&provider, "Read receipts", "Read", "image/png", bytes);
+    assert_eq!(
+        read(&bytes).await.unwrap_err().code,
+        "agents.picture_too_large"
+    );
+    assert!(provider.sent().is_empty());
+    assert_eq!(
+        read(&bytes[..agents::MOST_PICTURE_BYTES]).await.unwrap(),
+        "read"
+    );
+    let sent: serde_json::Value = serde_json::from_str(&provider.sent()[0]).unwrap();
+    assert_eq!(
+        sent["said"][0],
+        serde_json::json!({
+            "from": "looking", "words": "Read", "media_type": "image/png", "bytes": agents::MOST_PICTURE_BYTES
+        })
+    );
+}
+
+#[tokio::test]
+async fn openai_on_the_pinned_client_does_not_negotiate_compression() {
+    use agents::provider::{Asked, Said};
+    use agents::rig::{RigProvider, Wire};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = RigProvider::new(
+        Shape::Openai,
+        Wire::inside(Egress::real(), &base),
+        &base,
+        None,
+        "qwen",
+    );
+    let asked = Asked {
+        instructions: "Answer briefly",
+        workspace: None,
+        tools: vec![],
+        said: vec![Said::Person {
+            words: "Hello".into(),
+        }],
+        guard: None,
+    };
+    // A stand-in sees the request before reqwest adds its default headers.
+    let receive = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+        }
+        headers.to_ascii_lowercase()
+    };
+    let headers = tokio::select! {
+        headers = receive => headers,
+        _ = provider.reply(&asked) => panic!("provider finished before sending the request"),
+    };
+    assert!(headers.starts_with("post /v1/chat/completions http/1.1\r\n"));
+    assert!(headers.contains("\r\ncontent-type: application/json\r\n"));
+    assert!(headers.contains("\r\nauthorization: bearer local\r\n"));
+    assert!(!headers.contains("\r\naccept-encoding:"));
+}
+
+#[path = "../../http_settings.rs"]
+mod http_settings;
+
+#[tokio::test]
+async fn anthropic_http_settings_and_a_malformed_success() {
+    use agents::rig::{RigProvider, Wire};
+
+    let headers = http_settings::check(async |base| {
+        let provider = RigProvider::new(
+            Shape::Anthropic,
+            Wire::inside(Egress::real(), &base),
+            &base,
+            None,
+            "claude",
+        );
+        let err = agents::look_at(&provider, "Read receipts", "Read", "image/png", b"abc")
+            .await
+            .unwrap_err();
+        if base.starts_with("http://") {
+            assert_eq!(err.code, "agents.provider_failed");
+            assert_eq!(err.params["kind"], "response");
+        }
+    })
+    .await;
+    if let Some(headers) = headers {
+        assert!(headers.starts_with("post /v1/messages http/1.1\r\n"));
+        assert!(!headers.contains("\r\nx-stainless-"), "{headers}");
+        assert!(
+            headers.contains("\r\nanthropic-version: 2023-06-01\r\n"),
+            "{headers}"
+        );
     }
 }

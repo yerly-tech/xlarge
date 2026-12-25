@@ -223,6 +223,15 @@ rule is kept in the database; the float and rounding measurements are in
 `src/platform/tests/numbers.rs`, which is where they run. (This line used to
 point at 0014 for all five. 0014 does not mention floats.)
 
+## Unsafe code
+
+Unsafe code is denied across the workspace (`unsafe_code` in the root
+`Cargo.toml`). A deliberate use puts `#[allow(unsafe_code)]` on the smallest
+item that needs it, a function or an `extern` block, with a one-line
+`// unsafe_code: <why this needs unsafe>` beside it; every unsafe block inside
+still carries its `// SAFETY:` comment. A new allow is a question in review,
+not a formality.
+
 ## AI-assisted contributions
 
 Code written with an AI agent is welcome, on the same terms as any other code:
@@ -240,6 +249,12 @@ Code written with an AI agent is welcome, on the same terms as any other code:
 Agents working in this repository read `AGENTS.md` for its commands and rules.
 
 ## Before you open a pull request
+
+Add one file per change to your pull request at `changes/<section>-<short-name>.md`
+and leave `CHANGELOG.md` alone. Use `added`, `changed`, `removed`, `fixed` or
+`security` for the section and join lowercase words with hyphens, as in
+`fixed-invoice-total.md`. Write the entry exactly as it should appear in
+`CHANGELOG.md`, starting with `- `, so `just changelog-fold` can add it at release time.
 
 ```bash
 just fmt                # apply rustfmt; the check below only says what it would change

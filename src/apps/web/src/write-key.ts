@@ -5,16 +5,19 @@
 // short request is a guess. The same key goes out only when the same intent
 // is sent again — the same control, the same payload — and the last attempt
 // may still have landed. A changed payload is a new intent. So is a press
-// after the server has answered, so a second create is a second record.
+// after the server has answered and the page has been read again, so a second
+// create is a second record. Until that page is drawn the person still sees
+// what was there before the write, and the same press is the same intent.
 // The till's sales carry their own keys and do not come through here.
 
 /** What the last attempt means for the key that was sent. */
 export type Attempt = "landed" | "refused" | "uncertain";
 
 /** A 2xx landed. A busy answer, a limit, or a 5xx may have landed on the
- *  way. Any other status is a refusal, and the door gives the key back. */
-export function attemptOf(status: number): Attempt {
+ *  way. An in-flight conflict also leaves the original write unresolved. */
+export function attemptOf(status: number, code?: string): Attempt {
   if (status >= 200 && status < 300) return "landed";
+  if (status === 409 && code === "once.in_flight") return "uncertain";
   if (status === 408 || status === 429 || status === 503 || status >= 500) return "uncertain";
   return "refused";
 }

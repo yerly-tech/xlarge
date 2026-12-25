@@ -16,6 +16,7 @@ You can give a customer a link to a page where they see their own samples, repor
 5. The table shows **Issued by**, **Issued**, **Expires**, **Withdrawn** and **Last opened** for each link.
 
 ## Good to know
+- When the laboratory issues a PDF, **Download as PDF** gives the customer the exact file for the latest issued revision. The filename includes the report number and revision. Before the first issue, the sample page says that no report is available yet.
 - My account lists the customer's orders and whether each has shipped, and their addresses. They can add an address, change one, and mark one as the default. Quotes and invoices stay on their own pages.
 - A link is shown only once and cannot be shown again. If it is lost, issue a new one.
 - A customer has one live link. Issuing a new one withdraws the old one and closes any page it opened.

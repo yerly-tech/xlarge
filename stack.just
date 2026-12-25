@@ -428,14 +428,14 @@ _stack-advice:
     echo "          debug = \"line-tables-only\""
     echo "        Want the full map? Write debug = true there, and this stops asking."
 
-# Run the product for real: two-servers, boots-at-once, help-at-boot, table, crowd, connector, bell, listeners, restore, big-takeout, served-client, never-negative, four-eyes, thirty-first-day, confined, equipment, books, single-sign-on, outbox, report-recipients, talk, supplier-invoice, door-burst, modules, sign-up, takeout, group, dealers, pos, or all (docker and self-host need Docker and build from source: by hand, before a release; upgrade opens a store the previous SurrealDB wrote, by name when the pin moves; row-lookups times lists and a boot as tables grow, spec 138; index-boot rebuilds only the indexes that need it, spec 139; many-tenants-memory samples RSS as workspaces grow, spec 151; fifty-workspaces is the spec 145 F4 day on fifty)
+# Run the product for real: two-servers, boots-at-once, help-at-boot, table, crowd, connector, bell, listeners, restore, big-takeout, served-client, never-negative, four-eyes, thirty-first-day, confined, equipment, books, single-sign-on, outbox, report-recipients, talk, supplier-invoice, door-burst, modules, sign-up, takeout, group, dealers, pos, or all (docker and self-host need Docker and build from source: by hand, before a release; upgrade opens a store the previous SurrealDB wrote, by name when the pin moves; row-lookups times lists and a boot as tables grow, spec 138; index-boot rebuilds only the indexes that need it, spec 139; many-tenants-memory samples RSS as workspaces grow, spec 151; fifty-workspaces is the spec 145 F4 day on fifty; rollback builds the previous build and this one and starts the previous on the database this one brought forward, PREVIOUS=<commit or tag> to choose it)
 [group('rust')]
 rehearse name="all":
     #!/usr/bin/env bash
     set -euo pipefail
     names="{{name}}"
     # docker, self-host, how-heavy, how-many, a-busy-laboratory,
-    # many-workspaces, fifty-workspaces and many-tenants-memory are not in `all`: two build images from source and need
+    # many-workspaces, fifty-workspaces, many-tenants-memory and slow-tries are not in `all`: two build images from source and need
     # Docker (self-host builds two, the earlier build and this one; on GitHub
     # they run from .github/workflows/self-host-drill.yml, by hand), one seeds a
     # full workspace — a hundred thousand partners, twenty thousand products,
@@ -446,7 +446,11 @@ rehearse name="all":
     # lists as the tables they look in grow tenfold, and a boot over a hundred
     # thousand entries (spec 138); index-boot boots that workspace seven ways
     # to show a boot rebuilds only the indexes that need it (spec 139);
-    # many-tenants-memory samples RSS as workspaces grow (spec 151). All
+    # many-tenants-memory samples RSS as workspaces grow (spec 151);
+    # slow-tries counts the tries a slow contended write needs and refuses
+    # nothing; rollback
+    # builds the product twice and starts the older build on the newer's
+    # database (blue-green, phase 1). All
     # take minutes. Ask for them by name, and
     # before a release.
     # The server pinned in docs/upstream.toml, not the `surreal` on the PATH
@@ -1142,7 +1146,7 @@ outdated:
 # `scripts/` holds the rehearsals and the pre-commit hook's English check, neither
 # of which belongs to one part under src/.
 _root-allow:
-    @echo "Cargo.toml Cargo.lock rust-toolchain.toml deploy scripts"
+    @echo "Cargo.toml Cargo.lock rust-toolchain.toml deploy scripts changes"
 
 # What this stack needs on the machine, for `just doctor`: the command, then
 # where to get it. Not the backbone's five; a person who lacks one of these is

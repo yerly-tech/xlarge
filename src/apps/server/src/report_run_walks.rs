@@ -87,7 +87,7 @@ async fn seeded() -> Fixture {
     handle
         .conn()
         .query(
-            "LET $owner = (SELECT VALUE id FROM app_user LIMIT 1)[0];
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
              CREATE invoice:a SET number = 'INV2026000000001', profile = 'efatura',
                  state = 'draft', kind = 'sale', partner = type::record('partner', $first),
                  currency = 'TRY', places = 2, base_currency = 'TRY',
@@ -109,7 +109,7 @@ async fn seeded() -> Fixture {
              UPDATE invoice:a SET state = 'issued', version += 1;
              UPDATE invoice:b SET state = 'issued', version += 1;
              CREATE invoice_payment:a SET invoice = invoice:a, paid_on = '2026-09-15',
-                 amount = 100.00dec, method = 'transfer', created_by = $owner;
+                 amount = 0.10dec, method = 'transfer', created_by = $owner;
              CREATE invoice_payment:b SET invoice = invoice:b, paid_on = '2026-09-16',
                  amount = 200.00dec, method = 'cash', created_by = $owner;
              CREATE stock_location:a SET code = 'WH-A', name = 'Warehouse A',
@@ -396,4 +396,129 @@ async fn the_model_is_told_only_done_its_result_set_and_a_count() {
         Some(vec!["done".into(), "records".into()]),
         "{told}"
     );
+}
+
+/// A payment reports what it still holds: its amount less what was given back,
+/// in the rows and in the sum. A void contributes zero (invoice schema 37).
+#[tokio::test]
+async fn a_payment_reports_what_it_still_holds_after_a_refund() {
+    let fixture = seeded().await;
+    let owner = fixture.owner().await;
+    let handle = fixture.db.tenant(&fixture.tenant).await.expect("a handle");
+    handle
+        .conn()
+        .query(
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
+             CREATE invoice_refund SET payment = invoice_payment:b, invoice = invoice:b,
+                 amount = 50.00dec, refunded_on = '2026-09-20',
+                 base_settled = 5000, base_cash = 5000, created_by = $owner;",
+        )
+        .await
+        .expect("the refund")
+        .check()
+        .expect("the refund holds");
+    // The old full-refund path voided the receipt without a refund row.
+    handle
+        .conn()
+        .query(
+            "LET $owner = (SELECT VALUE id FROM app_user ORDER BY id LIMIT 1)[0];
+             CREATE invoice_payment:old SET invoice = invoice:a, paid_on = '2026-09-15',
+                 amount = 13dec, method = 'card', created_by = $owner;
+             UPDATE invoice_payment:old SET voided_at = time::now(), voided_by = $owner,
+                 void_reason = 'Full refund', version += 1;",
+        )
+        .await
+        .expect("a legacy full refund")
+        .check()
+        .expect("payment voided");
+    let of = |answer: &serde_json::Value, field: &str| {
+        let row = &answer["rows"][0];
+        let value = &row[field];
+        value
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| value.to_string())
+            .parse::<rust_decimal::Decimal>()
+            .unwrap_or_else(|_| panic!("{field}: {answer}"))
+    };
+    let rows = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source": "payments",
+            "columns": ["amount"],
+            "filters": [{ "field": "amount", "op": "eq", "value": 150 }],
+        }),
+    )
+    .await;
+    assert_eq!(rows["count"], 1, "{rows}");
+    assert_eq!(of(&rows, "amount"), rust_decimal::Decimal::from(150));
+    let sums = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source": "payments",
+            "group_by": "method",
+            "measures": [{ "fn": "sum", "field": "amount" }],
+            "filters": [{ "field": "method", "op": "eq", "value": "cash" }],
+        }),
+    )
+    .await;
+    assert_eq!(sums["count"], 1, "{sums}");
+    assert_eq!(of(&sums, "sum_amount"), rust_decimal::Decimal::from(150));
+    let all = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source":"payments","group_by":"method",
+            "measures":[{"fn":"sum","field":"amount"}]
+        }),
+    )
+    .await;
+    let old = all["rows"]
+        .as_array()
+        .expect("one row per payment method")
+        .iter()
+        .find(|r| r["method"] == "card")
+        .expect("voided card payment");
+    assert_eq!(
+        of(&serde_json::json!({"rows":[old]}), "sum_amount"),
+        rust_decimal::Decimal::ZERO
+    );
+}
+
+async fn check_payment_filter(op: &str, value: serde_json::Value) {
+    let fixture = seeded().await;
+    let owner = fixture.owner().await;
+    let answer = call(
+        &fixture,
+        &owner,
+        "report.run",
+        serde_json::json!({
+            "source": "payments",
+            "columns": ["method"],
+            "filters": [{ "field": "amount", "op": op, "value": value }],
+        }),
+    )
+    .await;
+    assert_eq!(answer["count"], 1, "{answer}");
+    assert_eq!(answer["rows"][0]["method"], "transfer", "{answer}");
+}
+
+#[tokio::test]
+async fn money_equality_compares_a_fractional_input_as_decimal() {
+    check_payment_filter("eq", serde_json::json!(0.1)).await;
+}
+
+#[tokio::test]
+async fn money_membership_binds_each_decimal() {
+    check_payment_filter("in", serde_json::json!([0.1, "0.20"])).await;
+}
+
+#[tokio::test]
+async fn money_range_includes_both_decimal_endpoints() {
+    check_payment_filter("between", serde_json::json!(["0.10", 0.1])).await;
 }

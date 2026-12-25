@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use xlarge_platform::db::{Db, Handle, TenantId};
+use xlarge_platform::db::{Db, Handle, TEST_BUDGET, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::{index_build, schema};
 
@@ -42,19 +42,30 @@ async fn building(handle: &Handle, index: &str, table: &str) -> Result<(String, 
     ))
 }
 
-/// Waits, ten seconds at most, for a background build to be `ready`.
 async fn ready(handle: &Handle, index: &str, table: &str) -> Result<Option<i64>> {
-    for _ in 0..200 {
-        let (status, initial) = building(handle, index, table).await?;
-        if status == "ready" {
-            return Ok(initial);
+    tokio::time::timeout(TEST_BUDGET, async {
+        // bounded: TEST_BUDGET above covers all polls, including the database reads.
+        loop {
+            let (status, initial) = building(handle, index, table).await?;
+            if status == "ready" {
+                return Ok(initial);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!(
-        "{index} is not ready after ten seconds: {:?}",
-        building(handle, index, table).await?
-    );
+    })
+    .await
+    .expect("index ready")
+}
+
+async fn recorded(handle: &Handle, module: &str, version: u32) -> Result<()> {
+    tokio::time::timeout(TEST_BUDGET, async {
+        while schema::current_version(handle, module).await? != Some(version) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok(())
+    })
+    .await
+    .expect("file recorded without another apply")
 }
 
 async fn rows(handle: &Handle, statement: &str) -> Result<()> {
@@ -238,42 +249,203 @@ async fn an_index_in_error_is_built_again_though_its_fingerprint_matches() -> Re
 }
 
 #[tokio::test]
-async fn a_file_whose_index_builds_behind_is_offered_again_until_it_is_built() -> Result<()> {
+async fn an_empty_table_finishes_its_new_index_in_the_first_schema_pass() -> Result<()> {
     let handle = a_workspace().await?;
-    let file = "DEFINE TABLE OVERWRITE ib_late SCHEMAFULL;
-                DEFINE FIELD OVERWRITE text ON ib_late TYPE string;";
-    assert!(schema::apply(&handle, "ib_lates", 1, file).await?);
+    let file = "DEFINE TABLE OVERWRITE ib_empty SCHEMAFULL;
+                DEFINE FIELD OVERWRITE text ON ib_empty TYPE string;";
+    assert!(schema::apply(&handle, "ib_empty", 1, file).await?);
+    let changed = format!("{file}\nDEFINE INDEX OVERWRITE ib_empty_text ON ib_empty FIELDS text;");
+    assert!(schema::apply(&handle, "ib_empty", 2, &changed).await?);
+    assert_eq!(schema::current_version(&handle, "ib_empty").await?, Some(2));
+    assert_eq!(
+        building(&handle, "ib_empty_text", "ib_empty").await?.0,
+        "ready"
+    );
+    assert!(!schema::apply(&handle, "ib_empty", 2, &changed).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_build_records_the_file_and_its_storage_upgrade() -> Result<()> {
+    let handle = a_workspace().await?;
+    let original = format!(
+        "{NOTES}
+        DEFINE FIELD OVERWRITE at ON ib_note TYPE datetime DEFAULT time::now();
+        DEFINE INDEX OVERWRITE ib_at ON ib_note FIELDS at;"
+    );
+    schema::apply(&handle, "notes", 1, &original).await?;
+    rows(&handle, FIVE_NOTES).await?;
     rows(
         &handle,
-        "FOR $n IN 1..=5 { CREATE ib_late SET text = <string> $n };",
+        "UPDATE _schema_version:notes SET index_format = NONE",
     )
     .await?;
-    let with_index = format!("{file}\nDEFINE INDEX OVERWRITE ib_late_text ON ib_late FIELDS text;");
-    assert!(schema::apply(&handle, "ib_lates", 1, &with_index).await?);
-    // Not recorded while it builds, or a build stopped half way with its
-    // database would never be looked at again.
-    let recorded: Vec<serde_json::Value> = handle
-        .conn()
-        .query("SELECT VALUE fingerprint FROM _schema_version:ib_lates")
-        .await?
-        .take(0)?;
-    let first = recorded.first().cloned();
-    assert_eq!(ready(&handle, "ib_late_text", "ib_late").await?, Some(5));
-    // The watch writes the index's fingerprint once it is ready; the next
-    // apply then finds it current and records the file.
-    for _ in 0..200 {
-        if schema::apply(&handle, "ib_lates", 1, &with_index).await? {
-            let now: Vec<serde_json::Value> = handle
-                .conn()
-                .query("SELECT VALUE fingerprint FROM _schema_version:ib_lates")
-                .await?
-                .take(0)?;
-            if now.first() != first.as_ref() {
-                assert!(!schema::apply(&handle, "ib_lates", 1, &with_index).await?);
-                return Ok(());
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    let changed = format!(
+        "{original}
+        DEFINE INDEX OVERWRITE ib_seen ON ib_note FIELDS seen;
+        DEFINE INDEX OVERWRITE ib_pair ON ib_note FIELDS seen, text;"
+    );
+    assert!(schema::apply(&handle, "notes", 2, &changed).await?);
+    assert_eq!(schema::current_version(&handle, "notes").await?, Some(1));
+    recorded(&handle, "notes", 2).await?;
+    assert_eq!(building(&handle, "ib_at", "ib_note").await?.1, Some(5));
+    for index in ["ib_seen", "ib_pair"] {
+        assert_eq!(building(&handle, index, "ib_note").await?.0, "ready");
     }
-    panic!("the file was never recorded once its index was built");
+    assert!(!schema::apply(&handle, "notes", 2, &changed).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_extensions_record_one_revision() -> Result<()> {
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "notes", 1, NOTES).await?;
+    rows(&handle, FIVE_NOTES).await?;
+    let key = "more__extends";
+    schema::apply_when_changed(&handle, key, "").await?;
+    let file = "DEFINE INDEX OVERWRITE ib_more ON ib_note FIELDS seen;";
+    let (one, two) = tokio::join!(
+        schema::apply_when_changed(&handle, key, file),
+        schema::apply_when_changed(&handle, key, file)
+    );
+    one?;
+    two?;
+    recorded(&handle, key, 2).await?;
+    assert!(!schema::apply_when_changed(&handle, key, file).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_background_build_leaves_the_file_for_a_later_start() -> Result<()> {
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "notes", 1, NOTES).await?;
+    rows(&handle, FIVE_NOTES).await?;
+    let fixed = format!("{NOTES}DEFINE INDEX OVERWRITE ib_retry ON ib_note FIELDS seen");
+    schema::apply(&handle, "notes", 2, &format!("{fixed} INVALID;")).await?;
+    tokio::time::timeout(TEST_BUDGET, async {
+        while !index_build::in_error()
+            .iter()
+            .any(|i| i.ends_with("ib_note.ib_retry"))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("build failure reported");
+    assert_eq!(schema::current_version(&handle, "notes").await?, Some(1));
+    assert!(schema::apply(&handle, "notes", 2, &format!("{fixed};")).await?);
+    recorded(&handle, "notes", 2).await?;
+    assert_eq!(building(&handle, "ib_retry", "ib_note").await?.0, "ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn unchanged_legacy_schema_rebuilds_affected_indexes_once() -> Result<()> {
+    const SCHEMA: &str = "DEFINE TABLE OVERWRITE item SCHEMAFULL;
+        DEFINE FIELD OVERWRITE name ON item TYPE string;
+        DEFINE FIELD OVERWRITE price ON item TYPE decimal;
+        DEFINE FIELD OVERWRITE at ON item TYPE datetime DEFAULT time::now();
+        DEFINE INDEX OVERWRITE item_name ON item FIELDS name FULLTEXT ANALYZER xlarge_search BM25;
+        DEFINE INDEX OVERWRITE item_price ON item FIELDS price;
+        DEFINE INDEX OVERWRITE item_at ON item FIELDS at;";
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "items", 1, SCHEMA).await?;
+    rows(
+        &handle,
+        "CREATE item:a SET name = 'Apricot', price = 0.10dec;
+        UPDATE _schema_version:items SET index_format = NONE;",
+    )
+    .await?;
+    assert!(schema::apply(&handle, "items", 1, SCHEMA).await?);
+    rows(
+        &handle,
+        "CREATE item:b SET name = 'Berry', price = 0.20dec;",
+    )
+    .await?;
+    assert!(!schema::apply(&handle, "items", 1, SCHEMA).await?);
+    for index in ["item_name", "item_price", "item_at"] {
+        assert_eq!(ready(&handle, index, "item").await?, Some(1), "{index}");
+    }
+    Ok(())
+}
+
+/// The rebuild reads what the database holds, not the file's text: a module's
+/// index over a field another module types is rebuilt, whether the index is
+/// written `IF NOT EXISTS` or plain, and so is one over a field nobody typed.
+#[tokio::test]
+async fn a_datetime_index_over_another_module_s_field_is_rebuilt() -> Result<()> {
+    const BASE: &str = "DEFINE TABLE OVERWRITE visit SCHEMAFULL;
+        DEFINE FIELD OVERWRITE at ON visit TYPE datetime;
+        DEFINE FIELD OVERWRITE who ON visit TYPE string;
+        DEFINE TABLE OVERWRITE tally SCHEMALESS;";
+    const PLANS: &str = "DEFINE INDEX IF NOT EXISTS visit_at ON visit FIELDS at;
+        DEFINE INDEX visit_who ON TABLE visit FIELDS who;
+        DEFINE INDEX IF NOT EXISTS tally_amount ON tally FIELDS amount;";
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "base", 1, BASE).await?;
+    schema::apply(&handle, "plans", 1, PLANS).await?;
+    for index in ["visit_at", "tally_amount"] {
+        let table = index.split('_').next().unwrap_or_default();
+        assert_eq!(ready(&handle, index, table).await?, Some(0), "{index}");
+    }
+    rows(
+        &handle,
+        "CREATE visit:a SET at = d'2026-01-01T00:00:00.001Z', who = 'Ada';
+        CREATE tally:a SET amount = 1.10dec;
+        UPDATE _schema_version SET index_format = NONE;",
+    )
+    .await?;
+    assert!(schema::apply(&handle, "plans", 1, PLANS).await?);
+    assert_eq!(ready(&handle, "visit_at", "visit").await?, Some(1));
+    assert_eq!(ready(&handle, "tally_amount", "tally").await?, Some(1));
+    // A string index keeps its order across the versions: nothing to rebuild.
+    assert_eq!(ready(&handle, "visit_who", "visit").await?, Some(0));
+    assert!(!schema::apply(&handle, "plans", 1, PLANS).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn positive_search_scores_exclude_unrelated_rows() -> Result<()> {
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "notes", 1,
+        "DEFINE TABLE OVERWRITE note SCHEMALESS;
+         DEFINE INDEX OVERWRITE note_body ON note FIELDS body FULLTEXT ANALYZER xlarge_search BM25;").await?;
+    rows(
+        &handle,
+        "CREATE note:a SET body = 'Apricot'; CREATE note:b SET body = 'Berry';",
+    )
+    .await?;
+    let hits: Vec<String> = handle.conn().query(
+        "SELECT VALUE body FROM (SELECT body, search::score(1) AS score FROM note WHERE body @1@ 'apricot') WHERE score > 0"
+    ).await?.take(0)?;
+    assert_eq!(hits, ["Apricot"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_one_shot_failure_names_the_index_and_finishes_its_siblings() -> Result<()> {
+    let handle = a_workspace().await?;
+    schema::apply(&handle, "notes", 1, NOTES).await?;
+    rows(&handle, FIVE_NOTES).await?;
+    let changed = format!(
+        "{NOTES}
+        DEFINE INDEX OVERWRITE ib_bad ON ib_note FIELDS seen INVALID;
+        DEFINE INDEX OVERWRITE ib_good ON ib_note FIELDS seen;"
+    );
+    let error = schema::one_shot(schema::apply(&handle, "notes", 2, &changed))
+        .await
+        .expect_err("the first index was invalid");
+    assert!(error.to_string().contains("ib_note.ib_bad"), "{error}");
+    assert_eq!(building(&handle, "ib_good", "ib_note").await?.0, "ready");
+    assert_eq!(schema::current_version(&handle, "notes").await?, Some(1));
+    assert_eq!(
+        schema::definitions_version(&handle, "notes").await?,
+        Some(2)
+    );
+    assert!(!schema::apply(&handle, "notes", 1, NOTES).await?);
+    let fixed = changed.replace("seen INVALID", "seen");
+    assert!(schema::one_shot(schema::apply(&handle, "notes", 2, &fixed)).await?);
+    assert_eq!(building(&handle, "ib_bad", "ib_note").await?.0, "ready");
+    assert_eq!(schema::current_version(&handle, "notes").await?, Some(2));
+    Ok(())
 }

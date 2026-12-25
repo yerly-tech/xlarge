@@ -395,7 +395,12 @@ test("suggested keeps five of the person's own screens and leaves out what is al
     await page.setViewportSize(at);
     const nav = await menuOf(page, say);
     const suggested = nav.getByRole("region", { name: say("shell.suggested") });
-    const shown = (await suggested.getByRole("button").allInnerTexts()).map((name) => name.trim());
+    // On a phone every entry also has a visible favourite button.
+    const entries = suggested.getByRole("button").and(page.locator("[data-menu-entry]"));
+    const shown = (await entries.allInnerTexts()).map((name) => name.trim());
+    if (!atADesk(page)) {
+      await expect(suggested.getByRole("button", { name: say("shell.favourite.add") })).toHaveCount(shown.length);
+    }
     expect(curated.every((code) => code !== "")).toBeTruthy();
     expect(own).toHaveLength(5);
     expect(own.every((code) => code !== "")).toBeTruthy();

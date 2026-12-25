@@ -1,5 +1,7 @@
 # A workspace's payment providers (spec 185). The iyzico key and secret are
 # written once and never shown again: the screen says only that one is kept.
+# PayTR's key and salt are kept the same way; its store number is shown, and a
+# key kept before the two were asked for has a line saying which to add.
 # Demo is for a trial. A transfer's IBAN is named here, one per currency.
 
 surface = "payment.settings"
@@ -210,3 +212,89 @@ field = "feeProfile"
 label = "payment.field.fee_profile"
 input = "text"
 default = "/shown/providers/2/feeProfile"
+
+[[components]]
+id = "paytr_no_store_number"
+type = "Text"
+parent = "root"
+code = "payment.text.paytr_add_store_number"
+when = "/shown/providers/7/needsStoreNumber"
+
+[[components]]
+id = "paytr_no_salt"
+type = "Text"
+parent = "root"
+code = "payment.text.paytr_add_salt"
+when = "/shown/providers/7/needsSalt"
+
+[[components]]
+id = "save_paytr"
+type = "Form"
+parent = "root"
+submit = "payment.save"
+submit_label = "payment.action.save_paytr"
+version = "/shown/providers/7/version"
+when = "/shown/canKeepASecret"
+
+[[components]]
+id = "paytr_kind"
+type = "Field"
+parent = "save_paytr"
+field = "kind"
+label = "payment.field.kind"
+input = "choice"
+options = ["paytr"]
+option_prefix = "payment.provider."
+default = "paytr"
+
+[[components]]
+id = "paytr_enabled"
+type = "Field"
+parent = "save_paytr"
+field = "enabled"
+label = "payment.field.enabled"
+input = "flag"
+default = "/shown/providers/7/enabled"
+
+[[components]]
+id = "paytr_live"
+type = "Field"
+parent = "save_paytr"
+field = "live"
+label = "payment.field.live"
+input = "flag"
+default = "/shown/providers/7/live"
+
+[[components]]
+id = "paytr_store_number"
+type = "Field"
+parent = "save_paytr"
+field = "storeNumber"
+label = "payment.field.store_number"
+input = "text"
+default = "/shown/providers/7/storeNumber"
+
+[[components]]
+id = "paytr_key"
+type = "Field"
+parent = "save_paytr"
+field = "apiKey"
+label = "payment.field.merchant_key"
+input = "password"
+
+[[components]]
+id = "paytr_salt"
+type = "Field"
+parent = "save_paytr"
+field = "merchantSalt"
+label = "payment.field.merchant_salt"
+input = "password"
+
+[[components]]
+id = "paytr_fee"
+type = "Field"
+parent = "save_paytr"
+field = "feeProfile"
+label = "payment.field.fee_profile"
+input = "text"
+default = "/shown/providers/7/feeProfile"

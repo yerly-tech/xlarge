@@ -1,9 +1,9 @@
-// turkish-on-purpose: the lira's minor unit is named in the source on purpose.
 //! Wires the ledger into the account-figures port a dashboard tile asks
 //! (ADR 0050). The call lives in this file so `modules.rs` still names each
 //! module once.
 //!
-//! The books keep lira. The tile is answered in whole kuruş. An exact account
+//! The books keep decimal amounts. The tile is answered in whole minor units
+//! of the workspace's currency. An exact account
 //! code beats a prefix, so a group is every code that starts with the text
 //! and is not itself an account. No such code is unknown, never zero. An
 //! account that did not move answers zero.
@@ -72,7 +72,10 @@ async fn of_ledger(ctx: &Ctx, asked: &Ask) -> Result<i64> {
         };
         sum = xlarge_platform::formula::add(sum, part)?;
     }
-    kurus_of(sum)
+    let places =
+        xlarge_platform::money::base_places(ctx, xlarge_module_currency::published::places_of)
+            .await?;
+    minor_of(sum, places)
 }
 
 /// Five hundred pages of twenty is ten thousand accounts (spec 176).
@@ -145,19 +148,20 @@ fn named(codes: &[String], account: &str) -> Result<Vec<String>> {
     Ok(group)
 }
 
-// turkish-on-purpose: the lira's minor unit is named in the source on purpose.
-/// A decimal amount of the books' currency as whole kuruş, half away from zero.
-fn kurus_of(amount: Decimal) -> Result<i64> {
-    let rounded = amount.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    let minor = rounded * Decimal::from(100);
-    minor
-        .to_i64()
+/// A decimal amount of the books' currency as whole minor units at `places`,
+/// half away from zero.
+fn minor_of(amount: Decimal, places: u32) -> Result<i64> {
+    let rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
+    10_i64
+        .checked_pow(places)
+        .and_then(|scale| rounded.checked_mul(Decimal::from(scale)))
+        .and_then(|minor| minor.to_i64())
         .ok_or_else(|| AppError::new("formula.overflow"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CHART_PAGE, CHART_PAGES, kurus_of, named, read_codes, wire};
+    use super::{CHART_PAGE, CHART_PAGES, minor_of, named, read_codes, wire};
 
     #[test]
     fn the_host_wires_the_ledger_into_the_tile() {
@@ -197,10 +201,12 @@ mod tests {
             "figures.no_such_account"
         );
         let lira = |text: &str| text.parse::<rust_decimal::Decimal>().expect("a decimal");
-        assert_eq!(kurus_of(lira("10.10")).expect("fits"), 1010);
-        assert_eq!(kurus_of(lira("2.555")).expect("half away"), 256);
-        assert_eq!(kurus_of(lira("-1.50")).expect("credit"), -150);
-        assert_eq!(kurus_of(lira("0")).expect("still"), 0);
+        assert_eq!(minor_of(lira("10.10"), 2).expect("fits"), 1010);
+        assert_eq!(minor_of(lira("2.555"), 2).expect("half away"), 256);
+        assert_eq!(minor_of(lira("-1.50"), 2).expect("credit"), -150);
+        assert_eq!(minor_of(lira("0"), 2).expect("still"), 0);
+        assert_eq!(minor_of(lira("2000"), 0).expect("yen"), 2000);
+        assert_eq!(minor_of(lira("1.234"), 3).expect("dinars"), 1234);
     }
 
     #[test]

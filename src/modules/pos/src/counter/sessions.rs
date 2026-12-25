@@ -263,7 +263,7 @@ pub async fn verify_pin(handle: &Handle, user: &str, pin: &str) -> Result<()> {
         )
         .bind("user", user.to_string())
         .bind("pin", pin.to_string())
-        .run()
+        .run_block()
         .await?;
     let outcome: Option<String> = counted.answer()?;
     match outcome.as_deref() {

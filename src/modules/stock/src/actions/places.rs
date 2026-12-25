@@ -41,7 +41,7 @@ const LOCATION_LIST_FIELDS: &str = "record::id(id) AS id, code, code_key, name, 
 pub async fn held_place(handle: &Handle, partner: &str, name: &str) -> Result<String> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner LIMIT 1")
+        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner ORDER BY id LIMIT 1")
         .bind(("partner", partner.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -64,7 +64,7 @@ pub async fn held_place(handle: &Handle, partner: &str, name: &str) -> Result<St
         .await?;
     let mut response = handle
         .conn()
-        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner LIMIT 1")
+        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner ORDER BY id LIMIT 1")
         .bind(("partner", partner.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -149,7 +149,7 @@ pub(crate) async fn add_location_in(
 
 /// The warehouse a place is on, by id. Read on the editor connection: a
 /// company session would not see another company's warehouse.
-async fn place_warehouse(handle: &Handle, place: &str) -> Result<Option<String>> {
+pub(crate) async fn place_warehouse(handle: &Handle, place: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()
         .query(
@@ -393,28 +393,36 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 }
 
 /// The warnings this module keeps declared on every start (spec 016): a batch
-/// on a shelf whose last day is within thirty days. Declared, not sown, so a
-/// workspace made before it is given it and one that turned it off keeps it
-/// off (`notify::ensure_rule`).
+/// on a shelf within its product's alert window (default `batches::SOON_DAYS`).
+/// Read the item by product ID, as written by `levels::set_item`, because
+/// alert rules cannot use `$parent`. Existing rules keep their enabled state.
 pub async fn declare_rules(handle: &Handle) -> Result<()> {
-    xlarge_platform::notify::ensure_rule(
-        handle,
-        xlarge_platform::notify::NewRule {
-            key: "stock.lot_expiring".into(),
-            name: "A batch on a shelf expires within thirty days".into(),
-            query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
-                    WHERE expires_on != NONE AND expires_on >= $today \
-                    AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
-                    AND id IN (SELECT VALUE lot FROM stock_on_hand \
-                               WHERE qty > 0dec AND location.kind = 'internal')"
-                .into(),
-            code: "stock.alert.lot_expiring".into(),
-            level: Some(xlarge_platform::notify::Level::Warning),
-            role: Some(xlarge_platform::identity::Role::Manager),
-            link: Some("screen:stock.on_hand".into()),
-        },
-    )
-    .await?;
+    use xlarge_platform::notify;
+
+    const OLD_NAME: &str = "A batch on a shelf expires within thirty days";
+    const OLD_QUERY: &str = "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
+                       WHERE expires_on != NONE AND expires_on >= $today \
+                       AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
+                       AND id IN (SELECT VALUE lot FROM stock_on_hand \
+                                  WHERE qty > 0dec AND location.kind = 'internal')";
+    let rule = notify::NewRule {
+        key: "stock.lot_expiring".into(),
+        name: "A batch on a shelf expires within the product's alert window".into(),
+        query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
+                WHERE expires_on != NONE AND expires_on >= $today \
+                AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
+                    duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d') \
+                AND id IN (SELECT VALUE lot FROM stock_on_hand \
+                           WHERE qty > 0dec AND location.kind = 'internal')"
+            .into(),
+        code: "stock.alert.lot_expiring".into(),
+        level: Some(notify::Level::Warning),
+        role: Some(xlarge_platform::identity::Role::Manager),
+        link: Some("screen:stock.on_hand".into()),
+    };
+    if !notify::ensure_rule(handle, rule.clone()).await? {
+        notify::replace_shipped_rule(handle, OLD_NAME, OLD_QUERY, &rule).await?;
+    }
     Ok(())
 }
 

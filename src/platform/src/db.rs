@@ -25,14 +25,16 @@ mod sign_in;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "test-support")]
+pub use guarded::conflict_once;
 pub(crate) use guarded::first_real_error;
-use guarded::refuse_own_transaction;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
 pub(crate) use guarded::{
-    RETRY_FOR, SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for,
-    define_again_on_conflict, pause_before,
+    SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for, define_again_on_conflict,
+    pause_before, worth_another_try,
 };
+use guarded::{refuse_early_return, refuse_own_transaction};
 use sign_in::{SigningIn, http_twin, open};
 
 /// A tenant's identity. Also the suffix of its database name.
@@ -181,6 +183,8 @@ pub(crate) fn quiet_databases(
 /// that build returns 0. The bytes that matter there are the ones never
 /// allocated (spec 154). None of these calls report a byte count except
 /// macOS, so the others return 0 after asking.
+// unsafe_code: returning free pages to the system is a C call into the allocator.
+#[allow(unsafe_code)]
 fn release_unused_pages() -> usize {
     // The host build, unless `just check-linux` is typechecking the glibc path
     // in its place. That path is `target_env = "gnu"`, which neither the development machine
@@ -240,6 +244,8 @@ fn release_unused_pages() -> usize {
 /// leak from pages the allocator kept after free (spec 154). A rehearsal
 /// reads the pair at after-idle next to RSS (spec 151).
 #[must_use]
+// unsafe_code: the allocator and Windows memory counters are C calls; std has neither.
+#[allow(unsafe_code)]
 pub fn allocator_held() -> (usize, usize) {
     #[cfg(target_os = "macos")]
     {
@@ -560,8 +566,7 @@ pub(crate) async fn define_again_on_conflict_for(
 ) -> Result<()> {
     again_on_conflict_for(wait, || async move {
         // The cause is what decides whether to try again.
-        let mut response = conn.query(text.to_string()).await.map_err(AppError::from)?;
-        every_statement_ran(response.take_errors())
+        every_statement_ran(conn.query(text.to_string()).await.map_err(AppError::from)?)
     })
     .await
 }
@@ -569,9 +574,8 @@ pub(crate) async fn define_again_on_conflict_for(
 /// What `check` says, with the cause: in a transaction that failed, every
 /// other statement answers with an error too, "was not executed", and `check`
 /// takes the first.
-pub(crate) fn every_statement_ran(
-    errors: std::collections::HashMap<usize, surrealdb::Error>,
-) -> Result<()> {
+pub(crate) fn every_statement_ran(mut response: surrealdb::IndexedResults) -> Result<()> {
+    let errors = response.take_errors();
     if errors.is_empty() {
         Ok(())
     } else {
@@ -581,10 +585,20 @@ pub(crate) fn every_statement_ran(
 
 impl Guarded<'_> {
     pub async fn run(self) -> Result<Committed> {
+        self.run_inner(None).await
+    }
+
+    /// Bind one clock reading for the whole transaction, refreshed on each retry.
+    pub async fn run_with_now(self, key: &str) -> Result<Committed> {
+        self.run_inner(Some(key)).await
+    }
+
+    async fn run_inner(self, now_key: Option<&str>) -> Result<Committed> {
         // Literals and comments blanked first, so the word COMMIT inside a
         // string is data rather than a statement.
         let code = crate::surql::code_only(&self.body);
         refuse_own_transaction(&code)?;
+        refuse_early_return(&code)?;
 
         let body = self.body.trim().trim_end_matches(';');
         let statement = format!("BEGIN;\n{body};\nCOMMIT;");
@@ -608,7 +622,15 @@ impl Guarded<'_> {
                     serde_json::json!(i64::from(crate::event::script_depth())),
                 ));
             }
-            let checked = match query.await.map_err(AppError::from) {
+            if let Some(key) = now_key {
+                query = query.bind((key.to_owned(), serde_json::json!(self.handle.now())));
+            }
+            let execute = async {
+                #[cfg(feature = "test-support")]
+                guarded::inject_conflict(&self.body)?;
+                query.await.map_err(AppError::from)
+            };
+            let checked = match execute.await {
                 Err(err) => Err(err),
                 Ok(mut results) => {
                     let statements = results.num_statements();
@@ -639,7 +661,7 @@ impl Guarded<'_> {
                 Err(err)
                     if err.code == "db.conflict"
                         && attempt < self.attempts
-                        && started.elapsed() < RETRY_FOR =>
+                        && worth_another_try(attempt, started) =>
                 {
                     tracing::debug!(attempt, "two writers collided; running the body again");
                     tokio::time::sleep(pause_before(attempt)).await;

@@ -26,6 +26,10 @@ struct Shirt {
 }
 
 async fn shirt(world: &rules::World) -> Result<Shirt> {
+    with_extra(world, 1_500).await
+}
+
+async fn with_extra(world: &rules::World, extra: i64) -> Result<Shirt> {
     let made = products::create(
         &world.handle,
         NewRecord {
@@ -75,7 +79,7 @@ async fn shirt(world: &rules::World) -> Result<Shirt> {
             code: Some("TS-M".into()),
             barcode: None,
             values: vec![size.values[0].id.clone()],
-            price_extra: Some(1_500),
+            price_extra: Some(extra),
             cost: Some(800),
         },
     )
@@ -246,5 +250,95 @@ async fn an_old_line_reads_as_the_default_variant() -> Result<()> {
         read.lines[0].row.variant.as_deref(),
         Some(shirt.default.as_str())
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_kwd_variant_extra_stays_in_hundredths() -> Result<()> {
+    let world = rules::ready_in("2026-09-30T09:00:00Z", "KWD").await?;
+    let shirt = shirt(&world).await?;
+    let quote = actions::create(
+        &world.ctx,
+        NewQuote {
+            partner: world.customer.clone(),
+            currency: None,
+            valid_until: None,
+            note: None,
+            prepayment_percent: None,
+        },
+    )
+    .await?;
+    let sized =
+        actions::add_line(&world.ctx, product_line(&quote.row.id, Some(&shirt.medium))).await?;
+    assert_eq!(
+        sized.line.row.variant.as_deref(),
+        Some(shirt.medium.as_str())
+    );
+    assert_eq!(sized.line.row.unit_price, d("115"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn precise_unit_price_on_a_quote() -> Result<()> {
+    let world = rules::ready().await?;
+    let item = with_extra(&world, 50).await?;
+    world
+        .handle
+        .guarded("UPDATE list_price SET price = 0.0375dec")
+        .run()
+        .await?;
+    let quote = actions::create(
+        &world.ctx,
+        NewQuote {
+            partner: world.customer.clone(),
+            currency: None,
+            valid_until: None,
+            note: None,
+            prepayment_percent: None,
+        },
+    )
+    .await?;
+    for (variant, price, net) in [
+        (None, "0.0375", "3.75"),
+        (Some(item.medium.as_str()), "0.5375", "53.75"),
+    ] {
+        let mut input = product_line(&quote.row.id, variant);
+        input.qty = d("100");
+        let added = actions::add_line(&world.ctx, input).await?;
+        assert_eq!(added.line.row.unit_price, d(price));
+        assert_eq!(added.line.net, d(net));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn precise_unit_price_on_an_order() -> Result<()> {
+    let world = rules::ready().await?;
+    let item = with_extra(&world, 50).await?;
+    world
+        .handle
+        .guarded("UPDATE list_price SET price = 0.0375dec")
+        .run()
+        .await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    for (variant, price, net) in [
+        (None, "0.0375", "3.75"),
+        (Some(item.medium.as_str()), "0.5375", "53.75"),
+    ] {
+        let mut input = product_line(&order.row.id, variant);
+        input.qty = d("100");
+        let added = orders::add_line(&world.ctx, input).await?;
+        assert_eq!(added.line.row.unit_price, d(price));
+        assert_eq!(added.line.net, d(net));
+    }
     Ok(())
 }

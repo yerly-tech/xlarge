@@ -80,6 +80,7 @@ pub(crate) fn revision_of(request: &Value) -> Option<&str> {
 pub(crate) fn tool_names(registry: &Registry) -> BTreeMap<String, &'static str> {
     registry
         .iter()
+        .filter(|def| def.name != "shell.ask")
         .map(|def| (def.name.replace('.', "_"), def.name))
         .collect()
 }
@@ -850,17 +851,18 @@ mod tests {
     /// `screen.open` is the one tool that is not an action. Every other tool
     /// is an action of this build, and nothing else is offered.
     #[tokio::test]
-    async fn every_action_is_offered_as_a_tool_and_nothing_else_is() {
+    async fn the_persons_palette_is_never_a_tool() {
         let reply = ask(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .await
             .expect("an answer");
         let tools = reply["result"]["tools"].as_array().expect("tools").clone();
-        assert_eq!(tools.len(), registry().len() + 1);
+        assert_eq!(tools.len(), registry().len());
 
         let offered: Vec<&str> = tools
             .iter()
             .map(|tool| tool["name"].as_str().expect("a name"))
             .collect();
+        assert!(!offered.contains(&"shell_ask"));
         assert!(offered.contains(&"partners_create"), "{offered:?}");
 
         // One named non-action: asking for a screen asks the door to draw it
@@ -1091,7 +1093,7 @@ mod tests {
         );
         assert_eq!(
             names.len(),
-            registry.len(),
+            registry.len() - 1,
             "no two actions share a tool name"
         );
     }

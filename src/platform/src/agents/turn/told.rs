@@ -58,7 +58,7 @@ pub fn told(
 
 /// The records of an answer that is a list: a page's `rows` (`page::Listing`),
 /// or `items`.
-fn listed(answer: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+pub(super) fn listed(answer: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
     answer
         .get("rows")
         .or_else(|| answer.get("items"))

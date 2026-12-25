@@ -322,6 +322,10 @@ fn attach_cors(headers: &mut HeaderMap, origin: HeaderValue) {
 }
 
 #[cfg(test)]
+#[path = "../../../http_settings.rs"]
+mod http_settings;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::confirm::{Recording, Refuse};
@@ -338,7 +342,11 @@ mod tests {
     }
 
     fn client() -> reqwest::Client {
-        reqwest::Client::new()
+        reqwest::Client::builder()
+            .no_proxy()
+            .no_gzip()
+            .build()
+            .expect("a client")
     }
 
     async fn get_json(url: String, extra: &[(&str, String)]) -> (StatusCode, Value) {
@@ -695,5 +703,13 @@ mod tests {
         )
         .await;
         assert!(card.signed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn http_settings_are_explicit() {
+        super::http_settings::check(async |url| {
+            let _ = client().get(url).send().await;
+        })
+        .await;
     }
 }

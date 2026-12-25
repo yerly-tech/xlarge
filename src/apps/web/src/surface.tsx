@@ -430,6 +430,21 @@ export function createSurface(
   /** Keys for writes this surface has not seen answered yet (spec 032). */
   const intents = intentHolder();
 
+  /** Writes that went through and whose page has not been read again yet,
+   *  with the newest screen asked for when each was answered. Until a later
+   *  screen is drawn the person still looks at the page as it was before the
+   *  write, so the same press again is the same write and sends the same key:
+   *  a payment saved behind a page that was never read again was entered
+   *  twice (issue 349). */
+  let unshown: { turn: number; settle: () => void }[] = [];
+
+  /** The screen numbered `turn` is on display: what was written before it was
+   *  asked for is on it, so the next press is a new write. */
+  function shownBy(turn: number): void {
+    for (const write of unshown) if (write.turn < turn) write.settle();
+    unshown = unshown.filter((write) => write.turn >= turn);
+  }
+
   /** The headers for one send. A read carries none: the door ignores a key
    *  on a read, and a write draws one only for its own intent. */
   function retryHeaders(
@@ -458,6 +473,7 @@ export function createSurface(
     after?: string,
     from?: string,
     fromPalette = false,
+    refused?: (error: AppError) => void,
   ): Promise<boolean> {
     // Every screen asked for is numbered, and a refresh is known by its own
     // number rather than by a flag: a person who pressed back while their
@@ -505,7 +521,7 @@ export function createSurface(
     // A form marked `once` is one write. The same key goes with every click
     // until the server accepts it. The action's name stays on the server;
     // this only reads the flag the surface drew.
-    const once = drawn.some((component) => {
+    const once = !refused && drawn.some((component) => {
       const props = component.properties;
       return (
         component.componentType === "Form" &&
@@ -542,11 +558,17 @@ export function createSurface(
     if ("failed" in read) {
       // The answer never arrived. The same press sends the same key.
       retry.finish("uncertain");
-      setNotice({ code: read.failed });
+      if (turn !== 0) lostTurn = turn;
+      (refused ?? setNotice)({ code: read.failed });
       return false;
     }
     const { response, body } = read;
-    retry.finish(response.ok ? "landed" : attemptOf(response.status));
+    if (response.ok && !refused && opened === generation && (after || screenNext(body))) {
+      // The page is read again after this, and the write is over once it is.
+      unshown.push({ turn: screenTurn, settle: () => retry.finish("landed") });
+    } else {
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
+    }
 
     // No session, or one the server no longer honours. Whatever was being
     // asked for is remembered, so that signing in lands where the person was
@@ -578,6 +600,17 @@ export function createSurface(
       return false;
     }
 
+    // A confirmation owns its result. Keep the assistant's answer on
+    // screen and put a refusal beside the fields the person reviewed.
+    if (refused) {
+      if (!response.ok) {
+        refused(errorOf(body));
+        return false;
+      }
+      events.acted?.(action);
+      return true;
+    }
+
     if (!response.ok) {
       const error = body as AppError;
       // Being told "you may not" is not an error to apologise for in small red
@@ -586,6 +619,7 @@ export function createSurface(
         for (const message of refusal(error)) apply(message);
         return false;
       }
+      if (turn !== 0) lostTurn = turn;
       // A refusal lands on the field that caused it when that field has a box
       // on this screen, and on the screen itself when it has not.
       //
@@ -618,6 +652,7 @@ export function createSurface(
       // refresh of the sample still on its way when the person pressed back
       // drew the sample again on top of the list they went back to.
       if (turn !== 0 && turn !== screenTurn) return false;
+      if (turn !== 0) shownBy(turn);
       // And this is what that screen is about, until another one is opened.
       // Set here rather than before the request, so a refused screen does not
       // leave the last one's subject behind for the next button to act on.
@@ -734,9 +769,9 @@ export function createSurface(
     // opened another screen: back from a kind of business, pressed while
     // applying it was still being saved, was painted over by the kind again.
     if (opened === generation) {
-      const next = record.next as { screen?: unknown; about?: unknown } | undefined;
-      if (next && typeof next.screen === "string" && next.screen.startsWith("screen:")) {
-        await dispatch(next.screen, next.about ?? undefined);
+      const next = screenNext(record);
+      if (next) {
+        tellIfNotShown(await dispatch(next.screen, next.about));
       } else if (after === BACK) {
         // Back to the screen this one was opened from (spec 080), which the
         // history opens again, read afresh (spec 078).
@@ -751,7 +786,7 @@ export function createSurface(
           after.startsWith("screen:") && typeof about === "object" && about !== null
             ? (about as Record<string, unknown>)
             : undefined;
-        await dispatch(after, onwards);
+        tellIfNotShown(await dispatch(after, onwards));
       }
     }
     if (said && typeof said.code === "string") setTold(said);
@@ -1017,7 +1052,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = await response.json();
-      retry.finish(response.ok ? "landed" : attemptOf(response.status));
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
       settled = true;
       if (response.status === 401) {
         setToken(null);
@@ -1060,7 +1095,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = (await response.json()) as Record<string, unknown>;
-      retry.finish(response.ok ? "landed" : attemptOf(response.status));
+      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();
@@ -1092,6 +1127,14 @@ export function createSurface(
   /** The number of the newest screen asked for, and of the refresh's own. */
   let screenTurn = 0;
   let refreshTurn = 0;
+  /** The number of the last screen that was asked for and did not come. */
+  let lostTurn = 0;
+
+  /** The write went through and the page after it did not come: said as that,
+   *  since "something went wrong" alone reads as a write that failed. */
+  function tellIfNotShown(shown: boolean): void {
+    if (!shown && lostTurn !== 0 && lostTurn === screenTurn) setNotice({ code: "shell.saved_not_shown" });
+  }
   /** A refresh's answer is being drawn: the screen keeps what was typed. */
   let applyingRefresh = false;
 
@@ -1209,7 +1252,7 @@ export function createSurface(
   const ctx: RenderContext = {
     model,
     dispatch: (action, context, after) => void dispatch(action, context, after),
-    send: (action, context, after, from) => dispatch(action, context, after, from),
+    send: (action, context, after, from, refused) => dispatch(action, context, after, from, false, refused),
     section,
     about: () => about,
     upload,
@@ -1293,6 +1336,7 @@ export function createSurface(
   return {
     apply,
     dispatch,
+    send: ctx.send,
     start,
     view,
     notice,
@@ -1373,6 +1417,13 @@ function refusal(error: AppError): ServerMessage[] {
 function isSet(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0;
   return value !== undefined && value !== null && value !== false && value !== "" && value !== 0;
+}
+
+/** The screen an action's answer itself says to go to (spec 008), if any. */
+function screenNext(body: unknown): { screen: string; about?: unknown } | null {
+  const next = (body as { next?: { screen?: unknown; about?: unknown } } | null)?.next;
+  if (typeof next?.screen !== "string" || !next.screen.startsWith("screen:")) return null;
+  return { screen: next.screen, about: next.about ?? undefined };
 }
 
 /** Write a value at a JSON Pointer, returning a new object. */

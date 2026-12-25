@@ -298,7 +298,6 @@ async fn back_to_back_is_booked_an_overlap_is_not_and_a_cancel_frees_the_time() 
     Ok(())
 }
 
-// invariant 773
 /// A booking is refused for an instrument put away, one out of service, and
 /// one that is already over; one made before its instrument stopped is kept
 /// and marked; staff may not book; a key the form does not send is refused.
@@ -403,7 +402,7 @@ async fn a_booking_needs_an_instrument_in_use_and_in_service_and_a_time_to_come(
         .book("operator", &hplc, "2026-10-14T10:00", "2026-10-14T12:00")
         .await?;
 
-    // Put away, it is not booked (773).
+    // Put away, it is not booked.
     let item = world
         .call(&operator, "equipment.get", json!({ "id": gc }))
         .await?;
@@ -599,7 +598,7 @@ async fn one_workspace_s_bookings_and_readings_are_nobody_else_s() -> Result<()>
     let ours = acme.handle.clone();
     let mine: Option<String> = ours
         .conn()
-        .query("RETURN (SELECT VALUE record::id(id) FROM equipment LIMIT 1)[0]")
+        .query("RETURN (SELECT VALUE record::id(id) FROM equipment ORDER BY id LIMIT 1)[0]")
         .await
         .map_err(AppError::from)?
         .take(0)

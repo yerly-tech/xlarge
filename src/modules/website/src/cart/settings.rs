@@ -25,7 +25,7 @@ pub async fn remind(ctx: &Ctx) -> Result<usize> {
             "SELECT record::id(id) AS id, email, touched_at FROM shop_cart
              WHERE marketing = true AND reminded = false
                AND order_id = NONE AND email != NONE
-             LIMIT 500",
+             ORDER BY id LIMIT 500",
         )
         .await
         .map_err(AppError::from)?;
@@ -191,7 +191,7 @@ async fn published_href(handle: &Handle, slug: Option<String>) -> Result<Option<
         .conn()
         .query(
             "SELECT VALUE record::id(id) FROM page
-             WHERE slug = $slug AND published = true AND archived = false LIMIT 1",
+             WHERE slug = $slug AND published = true AND archived = false ORDER BY id LIMIT 1",
         )
         .bind(("slug", slug.clone()))
         .await

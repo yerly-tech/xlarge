@@ -1,5 +1,5 @@
-# Product margins (spec 178): sales beside purchases for a period, in whole
-# kuruş. The screen opens on today. A cost that nobody set stays blank.
+# Product margins (spec 178): sales beside purchases for a period, in the currency's
+# smallest unit. The screen opens on today. A cost that nobody set stays blank.
 
 surface = "invoice.margins"
 title = "invoice.title.margins"

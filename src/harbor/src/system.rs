@@ -366,7 +366,12 @@ fn cached_sysinfo() -> Live {
         cached.live = live_of(&cached.machine);
         return cached.live;
     }
-    let mut machine = sysinfo::System::new_with_specifics(sysinfo_kind());
+    let Ok(mut machine) = sysinfo::System::new_with_specifics(sysinfo_kind()) else {
+        return Live {
+            cpu_percent: 0,
+            memory: MemoryInfo::default(),
+        };
+    };
     std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     machine.refresh_cpu_usage();
     let live = live_of(&machine);
@@ -381,7 +386,7 @@ fn cached_sysinfo() -> Live {
 #[cfg(not(target_os = "linux"))]
 fn sysinfo_kind() -> sysinfo::RefreshKind {
     sysinfo::RefreshKind::nothing()
-        .with_cpu(sysinfo::CpuRefreshKind::nothing().with_cpu_usage())
+        .with_cpu(sysinfo::CpuRefreshKind::nothing().with_usage())
         .with_memory(sysinfo::MemoryRefreshKind::nothing().with_ram())
 }
 

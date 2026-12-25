@@ -77,7 +77,9 @@ impl References {
         self.kept.push(Kept {
             action,
             id: id_of(answer),
-            name: answer
+            name: super::told::listed(answer)
+                .filter(|rows| rows.len() == 1)
+                .map_or(answer, |rows| &rows[0])
                 .get("name")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
@@ -118,6 +120,68 @@ impl References {
         }
         self.values.push(value.to_string());
         format!("@p{}", self.values.len())
+    }
+
+    fn name_records(&self, value: &mut serde_json::Value) {
+        use serde_json::Value;
+        match value {
+            Value::Array(rows) => rows.iter_mut().for_each(|row| self.name_records(row)),
+            Value::Object(fields) => fields
+                .values_mut()
+                .for_each(|field| self.name_records(field)),
+            Value::String(id) => {
+                if let Some(name) = self
+                    .names
+                    .iter()
+                    .find(|n| n.id == id.as_str())
+                    .map(|n| &n.display)
+                    .or_else(|| {
+                        self.kept
+                            .iter()
+                            .find(|r| r.id.as_deref() == Some(id.as_str()))
+                            .and_then(|r| r.name.as_ref())
+                    })
+                {
+                    id.clone_from(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Resolve names while the run still holds them. Mask before looking
+    /// up names so a personal record field cannot be uncovered by its label.
+    pub(super) fn preview(
+        &self,
+        registry: &crate::registry::Registry,
+        def: &crate::registry::ActionDef,
+        input: &serde_json::Value,
+    ) -> BTreeMap<String, serde_json::Value> {
+        let safe = crate::registry::conceal(def.personal, input.clone());
+        let mut safe = super::masked(safe, &registry.guarded_fields(def.name));
+        self.name_records(&mut safe);
+        let mut fields = BTreeMap::new();
+        let serde_json::Value::Object(values) = safe else {
+            return fields;
+        };
+        for (key, value) in values {
+            fields.insert(key, serde_json::json!({ "value": value }));
+        }
+        for ((action, path), review) in registry.screens().flat_map(|screen| &screen.review_fields)
+        {
+            if action != def.name {
+                continue;
+            }
+            if let Some(field) = fields.get_mut(path) {
+                field["label"] = review.label.clone().into();
+                field["format"] = review.format.clone().into();
+            } else if let Some((key, column)) = path.split_once('.')
+                && let Some(field) = fields.get_mut(key)
+            {
+                field["columns"][column] = serde_json::json!(review);
+            }
+        }
+        fields
     }
 
     /// Every reference this run has, resolved for the person's screen: a result

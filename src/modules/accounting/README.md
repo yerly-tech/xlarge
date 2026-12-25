@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 34 |
+| Schema version | 39 |
 
 ## What it holds
 
@@ -26,7 +26,8 @@ the ledger's card on the management overview.
 - **The journal** (`journal_entry`): numbered entries of balanced lines, each
   line an account, a partner where it carries one, a debit or a credit. Kept;
   a mistake is reversed by another entry, on the same journal. A line may also
-  carry analytic portions, in whole kuruş, copied from the document's
+  carry analytic portions, in whole minor units of the
+  workspace's currency, copied from the document's
   distribution. Each entry belongs to one journal: sales (`SAT-`), purchase
   (`ALS-`), bank (`BNK-`), cash (`NAK-`) or general (`YEV-`). Each journal
   numbers its own entries, again each year. A posting chooses the journal
@@ -46,10 +47,15 @@ the ledger's card on the management overview.
   workspace currency. It changes neither base nor the other ledger; reversing
   it writes the opposite lines once in that same ledger, with another reason.
   The closed-period guard covers every write. A lock exception names one person,
-  month and ledger: a single-ledger adjustment needs its own grant, while a dual
+  month and ledger. New grants expire at midnight at the end of the chosen day
+  in the workspace's time zone. A single-ledger adjustment needs its own grant, while a dual
   base posting into a closed month needs both grants. The migration labels an
   existing grant VUK and preserves every other field, so it cannot be granted
   a second time under a different stored ledger value.
+  Each entry advances `journal_watermark` only if its stamp is newer for that
+  company, ledger and journal. Editor writes use the later of the two instants
+  to check the grant. Record sessions use database time. The upgrade seeds the
+  marks from stored entries without changing them.
   This single boundary covers hand-written, opening and provider-fee entries;
   scheduled journal drafts and deferral slices; invoices, payments, returns,
   notes, exchange differences and rounding; and every books-intake producer,
@@ -70,7 +76,7 @@ the ledger's card on the management overview.
   account beats a general one; two that name the same thing, the lower code.
   It lands on the income or expense line, or on the stock line when the
   entry has neither. The report adds those portions by analytic account and
-  period, in whole kuruş. A debit portion is positive and a credit portion is
+  period, in the same minor units. A debit portion is positive and a credit portion is
   negative, so a reversal nets to zero.
 - **Months** (`fiscal_period`, `fiscal_period_key`): closed by the owner,
   reopened with a reason; nothing is written into a closed month.
@@ -86,11 +92,27 @@ the ledger's card on the management overview.
   A payment in another currency clears the receivable at the invoice's rate.
   The gap to the rate of the day the money arrived is its own entry, once:
   a gain on 646 or a loss on 656, against the same cash account (spec 178, A8).
+  Money given back of a payment is a document of its own (`refund:<id>`), on
+  the day it was given back, under the payment's own profile with its amounts
+  below nought, and its exchange difference is its own entry too. The
+  payment's entries are never touched by it, so a refund after the month
+  closed leaves that month as it was. Refunds and both exchange differences
+  follow the cash account debited by the posted payment, even if the profile
+  changes. A closing difference follows the invoice's receivable account.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on
   646 or a loss on 656. In the workspace's own currency 153 is credited the
   IADE's net. An entry already posted is not posted again.
+  A document whose amount comes out below nought (a share of a receivable
+  that payments an older build recorded had already passed) is posted as a
+  correction: each line that comes out below nought goes, above nought, to
+  the other side, so the VAT and the withholding keep theirs and the entry
+  balances. A document whose gross is nought while another part is not (a
+  customer return whose withholding cancels such a share) is posted the same
+  way and judged by its drafted lines. An entry stands for its document while its amount is the same
+  and no account both name has moved to the other side: a gain that becomes
+  a loss of the same amount is reversed and posted again.
 - **What the books are owed for goods** (`posting_intake`, spec 079): stock and
   purchase write the platform's `books.entry_due` inside the transaction that
   moved the goods, so this module depends on neither; its subscriber keeps each
@@ -121,12 +143,15 @@ the ledger's card on the management overview.
   actuals are never stored: the budgets screen reads them from the journal,
   the VUK ledger, over the line's days, an income, liability or equity
   account read the other way up, and an analytic line reading only its cost
-  centre's portions. A blocking budget is enforced by the journal's own
+  centre's portions, at the places of the workspace's currency. The line
+  keeps those places (schema version 39), because the journal's event cannot
+  read the workspace's currency. A blocking budget is enforced by the journal's own
   event: the entry that would pass it is refused, and two entries posting to
   one budget line at the same moment collide on the line's key row, so the
   one run again reads the other's write. Only the VUK row of a pair is
   checked; the TFRS/IFRS mirror is the same money. Budgets and their lines
-  are kept, never deleted; a budget put away stops watching.
+  are kept, never deleted; a budget put away stops watching. The budgets
+  screen lists the lines by budget name, then account code and cost centre.
 
 ## The rules the database keeps
 
@@ -209,9 +234,9 @@ ledger the same way. The net-style figures are that one ledger's; a TFRS-only
 reclassification or a VUK-only reversal shows on its own screen and never on
 the other, and both stay in the audit chain.
 
-The trial balance says e-Defter is enterprise filing (spec 186). Spec 163's
-community e-Defter download moved there. This build writes no berat and
-sends none. The journal stays, and the download on that screen stays the
-trial balance. Nothing is signed, and this build holds no signing key. The
-statutory action reads VUK only, whatever ledger the shared trial-balance
-query names (spec 204).
+The trial balance says that XL makes no e-Defter file, VAT return or Ba-Bs form
+(spec 186), and that an approved provider makes the e-Defter file. No module
+here writes a berat or sends one. The journal stays, and the download on that
+screen stays the trial balance. Nothing is signed, and this build holds no
+signing key. The statutory action reads VUK only, whatever ledger the shared
+trial-balance query names (spec 204).

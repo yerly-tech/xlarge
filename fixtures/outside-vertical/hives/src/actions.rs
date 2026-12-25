@@ -45,7 +45,7 @@ pub async fn of_scale(handle: &Handle, key: &str) -> Result<Option<Hive>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM hive WHERE scale_key = $key LIMIT 1"
+            "SELECT {FIELDS} FROM hive WHERE scale_key = $key ORDER BY id LIMIT 1"
         ))
         .bind(("key", key.to_string()))
         .await
@@ -76,7 +76,7 @@ pub async fn record(handle: &Handle, hive: &str, weight: &NewWeight) -> Result<R
         .conn()
         .query(
             "SELECT VALUE id FROM hive_weight
-             WHERE hive = type::record('hive', $hive) AND at = <datetime> $at LIMIT 1",
+             WHERE hive = type::record('hive', $hive) AND at = <datetime> $at ORDER BY id LIMIT 1",
         )
         .bind(("hive", hive.to_string()))
         .bind(("at", at.to_rfc3339()))

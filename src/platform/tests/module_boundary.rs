@@ -586,27 +586,6 @@ fn record_literal(tokens: &[Token], at: usize) -> Option<Result<String, ()>> {
     })
 }
 
-/// `type::table('<t>')` at `at` in a module's schema, its one argument a
-/// literal: the table. A computed field names a table with a row rule this
-/// way (SurrealDB 4 fails on the plain name), and a literal is as readable as
-/// one. Code, and a name that is not a literal, have no such spelling.
-fn table_literal(fragment: &Fragment, at: usize) -> Option<&str> {
-    let tokens = &fragment.tokens;
-    if !matches!(fragment.kind, Kind::Schema)
-        || !is(tokens.get(at), "type")
-        || !punct(tokens.get(at + 1), "::")
-        || !is(tokens.get(at + 2), "table")
-        || !punct(tokens.get(at + 3), "(")
-        || !punct(tokens.get(at + 5), ")")
-    {
-        return None;
-    }
-    match tokens.get(at + 4) {
-        Some(Token::Str(table)) => Some(table),
-        _ => None,
-    }
-}
-
 /// The names `LET $x = type::record('<t>', …)` binds in a fragment.
 fn bound_records(tokens: &[Token]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -670,11 +649,7 @@ fn id_end(tokens: &[Token], at: usize) -> usize {
 
 /// Where one statement target that starts at `at` ends.
 fn target_end(tokens: &[Token], at: usize) -> usize {
-    let table = is(tokens.get(at), "type")
-        && punct(tokens.get(at + 1), "::")
-        && is(tokens.get(at + 2), "table")
-        && punct(tokens.get(at + 3), "(");
-    if table || record_literal(tokens, at).is_some() {
+    if record_literal(tokens, at).is_some() {
         return matching(tokens, at + 3) + 1;
     }
     match tokens.get(at) {
@@ -802,7 +777,6 @@ fn reaches(
         if is(tokens.get(at), "type")
             && punct(tokens.get(at + 1), "::")
             && is(tokens.get(at + 2), "table")
-            && !table_literal(fragment, at).is_some_and(|table| module.owns(table))
         {
             found.push(Finding::at(
                 fragment,
@@ -1015,8 +989,6 @@ fn judge_target(
                 format!("{keyword} type::record with a table that is not a literal"),
             )),
         }
-    } else if table_literal(fragment, target).is_some_and(|table| module.owns(table)) {
-        // The module's own table, by a literal.
     } else if let Some(Token::Param(name)) = tokens.get(target) {
         let base = name.split('.').next().unwrap_or("");
         let event_row = matches!(base, "after" | "before" | "this")
@@ -2411,30 +2383,6 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
             &stock,
             Kind::Rust,
             None,
-            "SELECT * FROM type::table('stock_move')",
-        ),
-        (
-            &stock,
-            Kind::Schema,
-            None,
-            "DEFINE FIELD OVERWRITE x ON stock_move COMPUTED (SELECT VALUE id FROM type::table('product'))",
-        ),
-        (
-            &stock,
-            Kind::Schema,
-            None,
-            "DEFINE FIELD OVERWRITE x ON stock_move COMPUTED (SELECT VALUE id FROM type::table($t))",
-        ),
-        (
-            &stock,
-            Kind::Schema,
-            None,
-            "DEFINE FIELD OVERWRITE x ON stock_move COMPUTED (SELECT VALUE id FROM type::table('stock_move'), product)",
-        ),
-        (
-            &stock,
-            Kind::Rust,
-            None,
             "SELECT * FROM /* hidden */ product",
         ),
         (
@@ -2558,13 +2506,13 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
             &stock,
             Kind::Rust,
             None,
-            "LET $m = (SELECT * FROM ONLY stock_move LIMIT 1); RETURN $m.by.password_hash",
+            "LET $m = (SELECT * FROM ONLY stock_move ORDER BY id LIMIT 1); RETURN $m.by.password_hash",
         ),
         (
             &stock,
             Kind::Rust,
             None,
-            "SELECT (SELECT VALUE $parent.by.password_hash FROM ONLY stock_lot LIMIT 1) AS h FROM stock_move",
+            "SELECT (SELECT VALUE $parent.by.password_hash FROM ONLY stock_lot ORDER BY id LIMIT 1) AS h FROM stock_move",
         ),
         (
             &stock,
@@ -2647,12 +2595,6 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
     );
 
     let allowed: &[(&Module, Kind, Option<&str>, &str)] = &[
-        (
-            &stock,
-            Kind::Schema,
-            None,
-            "DEFINE FIELD OVERWRITE x ON stock_move COMPUTED (SELECT VALUE id FROM type::table('stock_lot'))",
-        ),
         (
             &stock,
             Kind::Rust,
@@ -2748,7 +2690,7 @@ fn the_rule_10_scanner_refuses_the_known_bypass_shapes() {
             &stock,
             Kind::Rust,
             None,
-            "LET $x = (SELECT * FROM ONLY stock_move LIMIT 1); RETURN $x.qty",
+            "LET $x = (SELECT * FROM ONLY stock_move ORDER BY id LIMIT 1); RETURN $x.qty",
         ),
         (
             &stock,

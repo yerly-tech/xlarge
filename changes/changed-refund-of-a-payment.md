@@ -1,0 +1,1 @@
+- Money given back of an invoice's payment is now a record of its own, on its own day and at that day's rate, and is posted as its own entry with its own exchange difference. The payment and its entry are never changed by it, a full refund no longer voids the payment, and a payment with a refund cannot be voided. A refund in another currency than the invoice's is refused by name.

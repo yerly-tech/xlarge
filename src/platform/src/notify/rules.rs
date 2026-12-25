@@ -130,6 +130,34 @@ pub async fn ensure_rule(handle: &Handle, input: NewRule) -> Result<bool> {
     Ok(true)
 }
 
+/// Upgrade a module's previous declaration without overwriting a person's
+/// changes. Match and update in one statement so a concurrent edit wins.
+pub async fn replace_shipped_rule(
+    handle: &Handle,
+    old_name: &str,
+    old_query: &str,
+    replacement: &NewRule,
+) -> Result<()> {
+    crate::surql::single_read(&replacement.query)?;
+    crate::surql::reaches_no_secret(&replacement.query)?;
+    handle
+        .conn()
+        .query(
+            "UPDATE type::record('alert_rule', $key)
+             SET name = $name, query = $query
+             WHERE enabled AND author = NONE AND name = $old_name AND query = $old_query",
+        )
+        .bind(("key", replacement.key.clone()))
+        .bind(("name", replacement.name.clone()))
+        .bind(("query", replacement.query.clone()))
+        .bind(("old_name", old_name.to_string()))
+        .bind(("old_query", old_query.to_string()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
 /// A page of the rules, by key.
 pub async fn rules_page(
     handle: &Handle,

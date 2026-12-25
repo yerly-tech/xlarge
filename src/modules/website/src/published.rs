@@ -182,7 +182,7 @@ pub async fn shown(handle: &Handle, path: &str) -> Result<Option<Shown>> {
              published, noindex ?? false AS noindex, archived, version
              FROM page
              WHERE slug = $slug AND published = true AND archived = false
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("slug", slug))
         .await

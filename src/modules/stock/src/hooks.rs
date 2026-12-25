@@ -43,19 +43,43 @@ pub fn definitions() -> Vec<HookDef> {
                     // the point, and a reservation that refuses must not take
                     // it with it.
                     crate::routes::after_confirm(ctx.handle(), &id).await?;
-                    crate::delivery::reserve_order(ctx.handle(), &id).await?;
+                    let today = ctx.today().to_string();
+                    crate::delivery::reserve_order(ctx.handle(), &id, &today).await?;
                     // One step, from stock, adds nothing: the delivery note is
                     // that step. Two or three steps, or a make-to-order line,
                     // are the route (spec 181). Confirming still does not fail
                     // for want of stock.
                     // The supplier-to-customer trace. No value, so 153 is not
                     // touched (spec 178, C18).
-                    crate::routes::trace_dropship(ctx.handle(), &ctx.today().to_string(), &id)
-                        .await?;
+                    crate::routes::trace_dropship(ctx.handle(), &today, &id).await?;
                     // The request stays in stock. Purchase or manufacturing
                     // takes it only through the port the host wired (spec 178,
                     // ADR 0050). Unwired, or not taken, it stays open.
                     crate::fulfil::open(&ctx, &id).await
+                })
+            },
+        },
+        HookDef {
+            name: "stock.reserves_a_line_added_to_a_confirmed_order",
+            action: "sales.add_order_line",
+            // After: the line is already written. A draft waits for its
+            // confirmation; a confirmed order holds what this line needs now.
+            when: When::After,
+            summary: "A stocked line added to a confirmed order holds what the shelves have free",
+            handler: |ctx, input, _| {
+                Box::pin(async move {
+                    let id = input["id"].as_str().unwrap_or_default().to_string();
+                    let Some(order) =
+                        xlarge_module_sales::published::order_to_deliver(ctx.handle(), &id).await?
+                    else {
+                        return Ok(());
+                    };
+                    if order.state != "confirmed" {
+                        return Ok(());
+                    }
+                    crate::delivery::reserve_order(ctx.handle(), &id, &ctx.today().to_string())
+                        .await?;
+                    Ok(())
                 })
             },
         },
@@ -113,7 +137,7 @@ pub async fn refuse_if_it_moved(handle: &xlarge_platform::db::Handle, product: &
         .conn()
         .query(
             "SELECT VALUE count() FROM stock_move
-             WHERE product = type::record('product', $product) LIMIT 1",
+             WHERE product = type::record('product', $product) ORDER BY id LIMIT 1",
         )
         .bind(("product", product.to_string()))
         .await

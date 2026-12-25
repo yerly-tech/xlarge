@@ -841,7 +841,12 @@ async fn a_dropship_line_moves_from_the_supplier_to_the_customer() -> Result<()>
         },
     )
     .await?;
-    xlarge_module_stock::delivery::reserve_order(&world.handle, &confirmed.row.id).await?;
+    xlarge_module_stock::delivery::reserve_order(
+        &world.handle,
+        &confirmed.row.id,
+        &world.ctx.today().to_string(),
+    )
+    .await?;
     routes::after_confirm(&world.handle, &confirmed.row.id).await?;
     routes::trace_dropship(&world.handle, "2026-10-02", &confirmed.row.id).await?;
     routes::trace_dropship(&world.handle, "2026-10-02", &confirmed.row.id).await?;

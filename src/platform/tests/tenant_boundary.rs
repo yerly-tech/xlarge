@@ -118,6 +118,19 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "modules/accounting/src/ledger/journal.rs",
+        "entry.sql",
+        "the journal entry's own `format!` in `prepare`, which splices only the \
+         series' `taking` statements (a key checked by `series::taking`); every \
+         value of the entry is bound",
+    ),
+    (
+        "modules/accounting/src/ledger/journal.rs",
+        "first.sql",
+        "the same `prepare` body as `entry.sql`, for the first of two entries \
+         written together; the second's values are bound under their own names",
+    ),
+    (
         "platform/src/audit.rs",
         "statement",
         "the chain's own `CREATE` (its `FIELDS` const), alone or inside one of          two fixed transactions that also close the open write, chosen by          `Closing`; every value is bound (ADR 0011)",
@@ -128,6 +141,16 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`counted` is handed one of the four `const &str` bodies above it \
          (`SALES`, `COLLECTIONS`, `OPEN_INVOICES`, `STOCK_ALERTS`); the period \
          is bound and no caller reaches the name the mail reads (spec 178)",
+    ),
+    (
+        "apps/server/src/erasure_walks/partners.rs",
+        "READ_ERASURES",
+        "Harbor's fixed erasure_read.surql compiled into the two-store test by include_str!",
+    ),
+    (
+        "apps/server/src/erasure_walks/partners.rs",
+        "WRITE_ERASURES",
+        "Harbor's fixed erasure_write.surql compiled by include_str! with the copies bound as data",
     ),
     (
         "apps/server/src/samples.rs",
@@ -162,6 +185,35 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          letters, digits and underscore — and a workspace carrying any other \
          name is refused whole before anything is spliced. So is every event, \
          function and parameter name that follows it",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "body",
+        "one of this file's `const &str` statements (`MOVE_GRANTS`, `MOVE_JOBS`, \
+         `MOVE_SEED_NOTE`, `MOVE_SCHEMA_VERSION`) handed to `run`, or the batch \
+         `move_table` writes from its own text around `table` and `recode` (see \
+         those); every value is bound",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "table",
+        "a table name read back out of the workspace's own `INFO FOR DB` that begins \
+         with a renamed module's earlier key, a constant in that module's crate, and \
+         `_`; spliced into `REMOVE TABLE` because the statement takes no bound name. \
+         `plain` (ASCII letters, digits and underscore) checks it first and any other \
+         name is refused",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "recode",
+        "one `UPDATE $to SET <field> = …` per code field the renamed module names in \
+         a constant (`Rename::codes`), run on each copied row; the field is checked \
+         by `plain` and refused otherwise, the record and every value are bound",
+    ),
+    (
+        "platform/src/module_rename.rs",
+        "MOVE_PLATFORM",
+        "this file's own `const &str`; the workspace and both keys are bound",
     ),
     (
         "door/src/restore.rs",
@@ -244,6 +296,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`series::taking(...)` for an issued cheque's number: the key is the \
          literal `bank.cheque` and the period `series::period_at`'s, the year of \
          the day (spec 178)",
+    ),
+    (
+        "modules/calibration/src/actions/overview.rs",
+        "cursor",
+        "one of two literals in `for_each_active`: the comparison with the last \
+         id read, or an empty string on the first chunk. The id is bound as \
+         `$after`",
     ),
     (
         "modules/campaigns/src/sending/consent.rs",
@@ -330,25 +389,25 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          `SERIES` constant and the period `series::period_now`'s (spec 158)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/payments.rs",
         "PAYMENT_RECORDED",
         "a `const &str` of this file: a payment's CREATE and its invoice's \
          version, every value read from the bound `$invoice_payment` (spec 071)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/payments.rs",
         "PAYMENT_VOIDED",
         "a `const &str` of this file: a payment voided and its invoice's version, \
          every value read from the bound `$voided_payment` (spec 071)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/returns.rs",
         "body",
         "a return's CREATE, a string literal three lines above it in the same \
          function, put after the number is taken or bound (spec 026)",
     ),
     (
-        "modules/invoice/src/collections.rs",
+        "modules/invoice/src/collections/returns.rs",
         "take",
         "`series::taking(...)` for an expense voucher's or a return form's number: \
          the key is one of two constants `series_of` picks by kind, and the period \
@@ -359,6 +418,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "DRAFT_WRITTEN",
         "a `const &str` of this file: a draft's CREATE, every value read from the \
          bound `$invoice_draft`, shared with the return to a supplier (spec 025)",
+    ),
+    (
+        "modules/invoice/src/invoices/drafts.rs",
+        "filter",
+        "one of two fixed string literals this file wrote: whether the first \
+         company also asks about a stored NONE, or the company equality alone. \
+         No caller text reaches it; the company and number are bound parameters",
     ),
     (
         "modules/invoice/src/invoices/figures.rs",
@@ -752,20 +818,20 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code counts; every value the evidence answered is bound (spec 108)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "after",
         "one of two literals in this function: the cursor comparison, or an \
          empty string when there is no cursor. The cursor's time and id are \
          bound as `$after` and `$after_id`",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "take",
         "`series::taking(...)` for an opening's number: the key is the module's `SERIES` \
          constant and the period `series::period_now`'s (spec 119)",
     ),
     (
-        "modules/recruitment/src/hiring.rs",
+        "modules/recruitment/src/hiring/openings.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant \
          `db::READ_DEADLINE`, which nothing outside the crate sets",
@@ -816,7 +882,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          `taking` refuses anything else before a word is written (spec 013)",
     ),
     (
-        "modules/sales/src/orders.rs",
+        "modules/sales/src/orders/write.rs",
         "take",
         "`series::taking(...)` for a sales order's number, as for a quote's: \
          the platform's SurrealQL in the write's own transaction, so a refused \
@@ -911,7 +977,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          module's `SERIES` constant and the period `series::period_now`'s (spec 017)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "books",
         "`books::statement()`: the platform's own `&'static str`, a fixed \
          CREATE of a `books.entry_due` outbox row whose every value is a bound \
@@ -919,7 +985,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
-        "modules/stock/src/delivery.rs",
+        "modules/stock/src/delivery/shipping.rs",
         "take",
         "`series::taking(...)` for a delivery note's number, as for a quote's: \
          the platform's SurrealQL in the write's own transaction, so a refused \
@@ -1321,13 +1387,19 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/index_build.rs",
+        "start_statement(index)",
+        "the complete DEFINE INDEX statement from a compiled schema file, \
+         split by surql::overwritten_indexes, with no request values (spec 139)",
+    ),
+    (
+        "platform/src/index_build.rs",
         "questions(index)",
         "`INFO FOR TABLE` and `INFO FOR INDEX` over an index of a schema file \
          compiled into the program (spec 139); `surql::overwritten_indexes` \
          keeps only plain identifiers, and the fingerprint's key is bound",
     ),
     (
-        "platform/src/outgoing.rs",
+        "platform/src/outgoing/retention.rs",
         "forget_person_sql",
         "the fixed statement that clears a person's mail: its only outside value \
          is the person, written as `$person` inside `forget_person` and bound \
@@ -1335,7 +1407,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          code's words (spec 030, spec 076)",
     ),
     (
-        "platform/src/outgoing.rs",
+        "platform/src/outgoing/limits.rs",
         "statement",
         "a `&'static str`: one of the two literals `Count::take` writes, one per \
          count table, the key and the cap bound (spec 076)",
@@ -1428,6 +1500,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/schema.rs",
+        "checks",
+        "fixed INFO statements over compiled schema names that surql::defined_indexes \
+         limits to ASCII identifiers. The expected definitions are bound",
+    ),
+    (
+        "platform/src/schema.rs",
         "definitions",
         "the same file down to its `-- recompute` line, split in `schema.rs`. \
          Still the program's own text; the split only says which half is \
@@ -1476,6 +1554,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "platform/src/schema/defaults.rs",
         "page",
         "the ids a fill reads a page at a time, with the same condition `whole` carries from a schema file compiled into the program; the table and the last id are bound",
+    ),
+    (
+        "platform/src/schema/defaults.rs",
+        "probe",
+        "missing-field conditions from the compiled schema, with the table bound as for the fill",
     ),
     (
         "platform/src/schema/defaults.rs",

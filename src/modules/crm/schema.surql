@@ -1,4 +1,4 @@
--- crm, schema version 12 (spec 091, spec 174, spec 175, spec 178, spec 196, spec 199): leads in the
+-- crm, schema version 14 (spec 091, spec 174, spec 175, spec 178, spec 196, spec 199): leads in the
 -- workspace's own pipeline, their activities, the reasons a lead is lost, the
 -- website's form, and deals on one or more pipelines. The default pipeline is
 -- Sales. A duplicate is merged into the older lead: the newer one stays, marked
@@ -243,17 +243,24 @@ DEFINE FIELD OVERWRITE title ON crm_deal TYPE string
 DEFINE FIELD OVERWRITE partner ON crm_deal TYPE record<partner>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE amount ON crm_deal TYPE decimal DEFAULT 0dec ASSERT $value >= 0dec;
--- Monthly recurring revenue, whole minor currency units. None: the deal is not recurring.
+-- Monthly recurring revenue, whole minor units of the workspace's currency at
+-- `monthly_places`. None: the deal is not recurring.
 -- The deal amount is a separate figure and is never divided into this.
 DEFINE FIELD OVERWRITE monthly_kurus ON crm_deal TYPE option<int>
     ASSERT $value = NONE OR $value >= 0;
+-- How many places the monthly figure was counted at. None is two: a figure
+-- from before version 14, which is not rewritten.
+DEFINE FIELD OVERWRITE monthly_places ON crm_deal TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 -- A recurring plan and the amount one period of it comes to, in whole
--- minor currency units (spec 196). The plan's months turn that into the monthly figure
+-- minor units at `recurring_places` (spec 196). The plan's months turn that into the monthly figure
 -- above; the amount is never divided into the deal's own amount.
 DEFINE FIELD OVERWRITE recurring_plan ON crm_deal TYPE option<record<crm_recurring_plan>>
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE recurring_kurus ON crm_deal TYPE option<int>
     ASSERT $value = NONE OR $value >= 0;
+DEFINE FIELD OVERWRITE recurring_places ON crm_deal TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE salesperson ON crm_deal TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE stage ON crm_deal TYPE record<crm_stage>
@@ -670,7 +677,7 @@ UPDATE crm_credit_once SET company_ref = type::record('company', 'the') WHERE co
 IF array::len(SELECT VALUE id FROM crm_pipeline WHERE name = 'crm.pipeline.sales' LIMIT 1) = 0 {
     CREATE crm_pipeline SET name = 'crm.pipeline.sales', position = 1;
 };
-LET $sales = (SELECT VALUE id FROM crm_pipeline WHERE name = 'crm.pipeline.sales' LIMIT 1)[0];
+LET $sales = (SELECT VALUE id FROM crm_pipeline WHERE name = 'crm.pipeline.sales' ORDER BY id LIMIT 1)[0];
 UPDATE crm_stage SET pipeline = $sales, version = version + 1 WHERE pipeline = NONE;
 UPDATE crm_deal SET state = 'active', version = version + 1 WHERE state = NONE;
 UPDATE crm_lead SET priority = 'low', version = version + 1 WHERE priority = NONE;

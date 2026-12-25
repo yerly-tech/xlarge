@@ -123,7 +123,7 @@ async fn orphan(handle: &Handle, order_id: &str) -> Result<Option<String>> {
                AND kind = 'down_payment' AND state = 'draft'
                AND id NOT IN (SELECT VALUE invoice FROM invoice_down_payment)
                AND {READ_IN}
-             LIMIT 1"
+             ORDER BY id LIMIT 1"
         ))
         .bind(("order", order_id.to_string()))
         .bind(("xl_open", open))
@@ -246,7 +246,7 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
             "SELECT unit_price, signed_gross, vat_code, vat_rate, description
              FROM invoice_line
              WHERE invoice = type::record('invoice', $down) AND line_kind = 'down_payment'
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
         )
         .bind(("down", down_id.to_string()))
         .await

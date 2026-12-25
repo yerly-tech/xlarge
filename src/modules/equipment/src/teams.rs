@@ -79,7 +79,7 @@ async fn member_pair(handle: &Handle, team: &str, employee: &str) -> Result<Opti
             "SELECT {MEMBER_FIELDS} FROM maintenance_team_member
              WHERE team = type::record('maintenance_team', $team)
                AND employee = type::record('employees', $employee) {}
-             LIMIT 1",
+             ORDER BY id LIMIT 1",
             READ_AND
         ))
         .bind(("team", team.to_string()))

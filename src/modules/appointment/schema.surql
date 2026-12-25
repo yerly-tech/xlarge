@@ -1,7 +1,3 @@
--- appointment, schema version 2: the offered weekdays are
--- checked without a closure, which SurrealDB 4 does not run in a definition.
--- The rule is the same. Version 1 stays.
---
 -- appointment, schema version 1 (spec 125): the kinds of appointment a
 -- workspace offers, with their length, how many at once and the hours they
 -- are offered in; the appointments booked on their grid, by the staff or by
@@ -21,7 +17,7 @@ DEFINE FIELD OVERWRITE capacity ON appointment_type TYPE int ASSERT $value >= 1 
 DEFINE FIELD OVERWRITE bookable ON appointment_type TYPE bool DEFAULT false;
 -- The weekdays it is offered on, Monday 1 to Sunday 7, and its hours.
 DEFINE FIELD OVERWRITE days ON appointment_type TYPE array<int> DEFAULT [1, 2, 3, 4, 5]
-    ASSERT $value ALLINSIDE [1, 2, 3, 4, 5, 6, 7];
+    ASSERT array::all($value, |$d| $d >= 1 AND $d <= 7);
 DEFINE FIELD OVERWRITE opens ON appointment_type TYPE string
     ASSERT string::matches($value, '^[0-2][0-9]:[0-5][0-9]$');
 DEFINE FIELD OVERWRITE closes ON appointment_type TYPE string

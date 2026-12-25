@@ -79,6 +79,7 @@ fields = [
     "product.website_images",
     "product.category",
     "product_variant.product",
+    "product_variant.combination_key",
     "product_variant.code",
     "product_variant.price_extra",
     "product_variant.cost",

@@ -14,6 +14,7 @@ import { createEffect, createMemo, createSignal } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { density, setDensity, type Density } from "./density";
 import { language, other, t } from "./i18n";
+import { languages } from "./languages";
 import { Icon } from "./icons";
 import { nextTheme, setTheme, theme, type Theme } from "./theme";
 
@@ -23,17 +24,6 @@ const DENSITIES: Density[] = ["comfortable", "compact"];
 /** From this many languages on, the list has a search box (spec 210 brings
  *  sixty). Three need none. */
 const SEARCH_FROM = 8;
-
-/** A language's name in that language, with a capital (English, Deutsch),
- *  or its code when this browser cannot name it. */
-export function languageName(code: string): string {
-  try {
-    const name = new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code;
-    return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
-  } catch {
-    return code.toUpperCase();
-  }
-}
 
 /**
  * Close on Escape and on a press outside `root`, while `open` says so;
@@ -120,7 +110,6 @@ function Heading(props: { id: string; children: JSX.Element }): JSX.Element {
  * again. Appearance and density change at once and leave it open.
  */
 export function SettingsPanel(props: {
-  languages: readonly string[];
   onLanguage: (chosen: string) => void;
   onClose: () => void;
   /** Where the panel hangs: under the corner, or under the person's menu. */
@@ -138,9 +127,9 @@ export function SettingsPanel(props: {
   };
   const listed = createMemo(() => {
     const wanted = query().trim().toLocaleLowerCase(language());
-    if (!wanted) return [...props.languages];
-    return props.languages.filter(
-      (code) => code.includes(wanted) || languageName(code).toLocaleLowerCase(language()).includes(wanted),
+    if (!wanted) return [...languages];
+    return languages.filter(
+      ({ tag, endonym }) => tag.toLowerCase().includes(wanted) || endonym.toLocaleLowerCase(language()).includes(wanted),
     );
   });
 
@@ -163,7 +152,7 @@ export function SettingsPanel(props: {
     >
       <section aria-labelledby="xl-settings-language">
         <Heading id="xl-settings-language">{t("shell.language")}</Heading>
-        <Show when={props.languages.length >= SEARCH_FROM}>
+        <Show when={languages.length >= SEARCH_FROM}>
           <input
             type="search"
             class="xl-input mb-1.5"
@@ -175,7 +164,7 @@ export function SettingsPanel(props: {
         </Show>
         <ul aria-label={t("shell.language")} class="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
           <For each={listed()}>
-            {(code) => (
+            {({ tag: code, endonym }) => (
               <li>
                 <button
                   type="button"
@@ -185,7 +174,7 @@ export function SettingsPanel(props: {
                   aria-current={language() === code ? "true" : undefined}
                   onClick={() => choose(code)}
                 >
-                  <span class="min-w-0 flex-1 break-words">{languageName(code)}</span>
+                  <span class="min-w-0 flex-1 break-words">{endonym}</span>
                   <span class="shrink-0 text-xs font-semibold text-xl-muted uppercase">{code}</span>
                   <Show when={language() === code}>
                     <Icon name="check" class="size-4 shrink-0 text-xl-blue" />
@@ -250,7 +239,6 @@ export function SettingsPanel(props: {
 /** The corner of the sign-in door and the front page: the theme, the other
  *  language and Settings. */
 export function Corner(props: {
-  languages: readonly string[];
   onLanguage: (chosen: string) => void;
   /** Over the page, for the sign-in door, which keeps its card and has no bar. */
   float?: boolean;
@@ -301,7 +289,6 @@ export function Corner(props: {
       </button>
       <Show when={open()}>
         <SettingsPanel
-          languages={props.languages}
           onLanguage={props.onLanguage}
           onClose={() => setOpen(false)}
           class="absolute top-full end-0 mt-1"

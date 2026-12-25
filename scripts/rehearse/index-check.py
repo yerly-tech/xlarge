@@ -60,7 +60,7 @@ for table in sorted(sql("INFO FOR DB;")[0]["tables"]):
             continue
         values = "".join(f"LET $v{i} = $row.{f};" for i, f in enumerate(fields))
         same = " AND ".join(f"{f} = $v{i}" for i, f in enumerate(fields))
-        plan = sql(f"LET $row = (SELECT * FROM `{table}` WITH NOINDEX WHERE {present} LIMIT 1)[0];{values}"
+        plan = sql(f"LET $row = (SELECT * FROM `{table}` WITH NOINDEX WHERE {present} ORDER BY id LIMIT 1)[0];{values}"
                    f"SELECT VALUE id FROM `{table}` WITH INDEX {name} WHERE {same} EXPLAIN;")[-1]
         if "IndexScan" not in json.dumps(plan):
             wrong.append(f"{table}.{name}: the lookup is not an index scan: {json.dumps(plan)[:200]}")

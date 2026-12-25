@@ -68,14 +68,16 @@ Running it needs Docker and 4 GB of memory (8 GB and a 4 GB swap file to build
 the image; `docs/self-host.md` says why). From a clone of this repository:
 
 ```sh
-cp deploy/.env.example deploy/.env      # then set XLARGE_DB_PASSWORD and the rest
-chmod 600 deploy/.env
+[ -e deploy/.env ] || {
+  sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
+  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+}
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
 openssl rand -hex 32 > deploy/secrets/db_password
 printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
   "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
-: > deploy/secrets/smtp_url                # or the smtps:// URL
+[ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml exec server \
@@ -84,7 +86,7 @@ docker compose -f deploy/docker-compose.yml exec server \
 
 The last command makes a workspace with every community module and prints a
 sign-in code. Open http://localhost:3001, choose "I have a code", and sign in
-with the address and the code. [`deploy/README.md`](deploy/README.md) says
+with the address and the code. [`docs/self-host.md`](docs/self-host.md) says
 what each line does.
 
 ## Run it on your own server, free

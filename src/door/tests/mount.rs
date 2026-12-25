@@ -8,6 +8,8 @@ use xlarge_platform::db::{Db, TenantId};
 use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant::{self, NewTenant};
 
+#[path = "mount/restore.rs"]
+mod restore;
 mod support;
 use support::{Books, fake};
 
@@ -300,4 +302,157 @@ async fn a_mounted_set_migrates_and_sows_its_tables() {
     let categories: Vec<serde_json::Value> = answer.take(0).expect("categories");
     assert!(!categories.is_empty(), "the expense categories are sown");
     mount.migrate_all(&handle).await.expect("migrated twice");
+}
+
+/// Simulate a detail query supplied by a host that this product does not run.
+fn without_partner_query(
+    manifest: fn() -> xlarge_platform::error::Result<xlarge_platform::ModuleManifest>,
+) -> xlarge_door::mount::Mount {
+    let mut modules = xlarge_door::mounted_modules![xlarge_module_partners];
+    modules[0].actions = || {
+        let mut actions = xlarge_module_partners::actions::definitions();
+        actions.retain(|action| action.name != "partners.get");
+        actions
+    };
+    modules[0].manifest = manifest;
+    xlarge_door::mount::Mount::new(modules, vec![]).expect("one module")
+}
+
+#[test]
+fn a_mounted_screen_without_its_query_is_left_out_and_logged_once() {
+    let mount = without_partner_query(|| {
+        let mut manifest = xlarge_module_partners::manifest()?;
+        manifest
+            .spoken
+            .retain(|entry| entry.action != "partners.get");
+        Ok(manifest)
+    });
+    static LOG: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+    let log = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(|| tracing_subscriber::fmt::MakeWriter::make_writer(&LOG))
+        .finish();
+    // While only one subscriber lives in the process, a log line first reached
+    // by another test's thread is asked of that thread's own subscriber (none)
+    // and switched off for everyone. A second one makes tracing ask them all.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    tracing::subscriber::with_default(log, || {
+        for _ in 0..2 {
+            let mut registry = Registry::new();
+            mount.add_to(&mut registry).expect("the product starts");
+            assert!(registry.screen("partners.partner").is_none());
+            assert!(registry.screen("partners.list").is_some());
+            assert!(
+                registry
+                    .spoken()
+                    .any(|entry| entry.action == "partners.create")
+            );
+        }
+    });
+    let bytes = LOG.lock().expect("the log");
+    let text = String::from_utf8_lossy(&bytes);
+    assert_eq!(
+        text.lines()
+            .filter(
+                |line| line.contains("module=partners") && line.contains("screen=partners.partner")
+            )
+            .count(),
+        1,
+        "{text}"
+    );
+}
+
+#[test]
+fn a_mounted_spoken_entry_still_needs_its_screen_and_action() {
+    let screen = without_partner_query(|| {
+        let mut manifest = xlarge_module_partners::manifest()?;
+        manifest
+            .spoken
+            .retain(|entry| entry.action == "partners.create");
+        manifest.spoken[0].screen = "partners.partner".into();
+        Ok(manifest)
+    });
+    let action = without_partner_query(xlarge_module_partners::manifest);
+    for (mount, name, reason) in [
+        (screen, "partners.create", "registry.spoken_unknown_screen"),
+        (action, "partners.get", "registry.spoken_unknown_action"),
+    ] {
+        let err = mount
+            .add_to(&mut Registry::new())
+            .expect_err("an invalid spoken entry");
+        assert_eq!(err.code, reason);
+        assert_eq!(err.params["module"], "partners");
+        assert_eq!(err.params["action"], name);
+    }
+}
+
+fn with_review_table(table: &'static str) -> xlarge_door::mount::Mount {
+    let mut modules = xlarge_door::mounted_modules![xlarge_module_partners];
+    let mut screens = xlarge_module_partners::SURFACES.to_vec();
+    screens.push(("partners.lines", table));
+    modules[0].surfaces = screens.leak();
+    xlarge_door::mount::Mount::new(modules, vec![]).expect("one module")
+}
+
+const LINES: &str = r#"
+surface = "partners.lines"
+title = "partners.title.list"
+profile = "full"
+[query]
+action = "partners.list"
+key = "lines"
+[[components]]
+id = "root"
+type = "Card"
+[[components]]
+id = "lines"
+parent = "root"
+type = "Table"
+rows = "/lines"
+review_action = "partners.create"
+[[components.columns]]
+field = "name"
+review_field = "partner"
+review_lookup = "partners.get"
+label = "partners.field.name"
+"#;
+
+#[test]
+fn mounted_forms_and_columns_supply_review_fields() {
+    let mut registry = Registry::new();
+    with_review_table(LINES)
+        .add_to(&mut registry)
+        .expect("valid screens");
+    let detail = registry.screen("partners.partner").expect("detail read");
+    assert!(!detail.submits.iter().any(|action| action == "erasure.ask"));
+    assert!(
+        !detail
+            .review_fields
+            .keys()
+            .any(|(action, _)| action == "erasure.ask")
+    );
+    let form = registry.screen("partners.form").expect("form");
+    let name = &form.review_fields[&("partners.create".into(), "name".into())];
+    assert_eq!(name.label, "partners.field.name");
+    assert_eq!(name.format, "text");
+    assert!(form.draft_fields.is_empty());
+    let table = registry.screen("partners.lines").expect("table");
+    let partner = &table.review_fields[&("partners.create".into(), "lines.partner".into())];
+    assert_eq!(partner.label, "partners.field.name");
+    assert_eq!(partner.format, "record");
+    assert_eq!(partner.lookup.as_deref(), Some("partners.get"));
+}
+
+#[test]
+fn an_invalid_review_lookup_refuses_the_whole_mount() {
+    for lookup in ["partners.create", "partners.unknown"] {
+        let mut registry = Registry::new();
+        let err = with_review_table(LINES.replace("partners.get", lookup).leak())
+            .add_to(&mut registry)
+            .expect_err("a lookup must name a read");
+        assert_eq!(err.params["surface"], "partners.lines");
+        assert!(registry.iter().next().is_none());
+        assert!(registry.screens().next().is_none());
+        assert!(registry.spoken().next().is_none());
+    }
 }

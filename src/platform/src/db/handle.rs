@@ -78,7 +78,7 @@ impl Handle {
                 params: serde_json::json!({ "user": user }),
             })
             .await
-            .map_err(AppError::from)?;
+            .map_err(|err| sign_in::session_error(&err))?;
         session
             .conn()
             .use_ns(&self.namespace)
@@ -311,7 +311,7 @@ impl Handle {
             handle: self,
             body: body.into(),
             binds: Vec::new(),
-            // Bounded by time (`RETRY_FOR`); `attempts` lowers it for a body
+            // Bounded by `worth_another_try`; `attempts` lowers it for a body
             // that must not run as often.
             attempts: u32::MAX,
         }

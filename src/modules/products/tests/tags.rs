@@ -69,7 +69,17 @@ async fn a_product_carries_the_tags_it_is_given_and_a_new_set_replaces_them() ->
     assert_eq!(carrying.tags, vec![cold.id.clone(), hazard.id.clone()]);
     assert_eq!(carrying.version, made.version + 1);
 
-    tags::set(&handle, &made.id, carrying.version, vec![hazard.id.clone()]).await?;
+    tags::set(
+        &handle,
+        &made.id,
+        carrying.version,
+        vec![hazard.id.clone(), cold.id.clone()],
+    )
+    .await?;
+    let reversed = actions::get(&handle, &made.id).await?;
+    assert_eq!(reversed.tags, vec![hazard.id.clone(), cold.id.clone()]);
+
+    tags::set(&handle, &made.id, reversed.version, vec![hazard.id.clone()]).await?;
     let one = actions::get(&handle, &made.id).await?;
     assert_eq!(one.tags, vec![hazard.id.clone()]);
 

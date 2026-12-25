@@ -17,7 +17,7 @@ fn d(text: &str) -> Decimal {
 }
 
 fn kurus(price: Decimal) -> i64 {
-    kurus_of(price).expect("a price in kuruş")
+    kurus_of(price, 2).expect("a price in hundredths")
 }
 
 async fn product(world: &rules::World, sku: &str) -> Result<xlarge_module_products::model::Record> {
@@ -220,5 +220,35 @@ async fn a_combo_price_is_spread_over_the_quote_and_the_order() -> Result<()> {
         .map(|line| kurus(line.row.unit_price))
         .collect();
     assert_eq!(shares, vec![166, 166, 168]);
+    Ok(())
+}
+
+/// A combo that cannot be found is named in the refusal (upstream issue 43).
+#[tokio::test]
+async fn a_missing_combo_is_named_in_the_refusal() -> Result<()> {
+    let world = rules::ready().await?;
+    let quote = xlarge_module_sales::actions::create(
+        &world.ctx,
+        NewQuote {
+            partner: world.customer.clone(),
+            currency: None,
+            valid_until: None,
+            note: None,
+            prepayment_percent: None,
+        },
+    )
+    .await?;
+    let refused = combos::add_quote(
+        &world.ctx,
+        AddCombo {
+            id: quote.row.id,
+            combo: "GONE-COMBO".into(),
+            choices: vec![],
+        },
+    )
+    .await
+    .expect_err("no such combo");
+    assert_eq!(refused.code, "sales.no_such_product");
+    assert_eq!(refused.params["product"], "GONE-COMBO");
     Ok(())
 }

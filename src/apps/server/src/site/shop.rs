@@ -12,7 +12,7 @@ pub(super) async fn shop_index(
 ) -> Response {
     let query = address_query(&uri);
     let chosen = chosen_attributes(query);
-    let Some(page) = shop_html(
+    let page = match shop_page(
         &api,
         tenant.as_ref(),
         &headers,
@@ -24,8 +24,9 @@ pub(super) async fn shop_index(
         "",
     )
     .await
-    else {
-        return missing_page(&headers);
+    {
+        Ok(page) => page,
+        Err(refused) => return refused,
     };
     let button = chat_button(&api, tenant.as_ref(), uri.path(), &headers).await;
     document_button(
@@ -87,6 +88,9 @@ async fn shop_cart_at(
     };
     let Ok(handle) = api.db.tenant(&tenant.0).await else {
         return missing_page(&headers);
+    };
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(&headers);
     };
     let cookie = headers
         .get(axum::http::header::COOKIE)
@@ -185,8 +189,14 @@ async fn shop_cart_at(
     let mut coupon_refused = false;
     if fields.contains_key("coupon") {
         let code = fields.get("coupon").map(String::as_str).unwrap_or("");
-        if let Err(err) =
-            xlarge_module_website::cart::set_code(&handle, &cart_id, code, handle.now()).await
+        if let Err(err) = xlarge_module_website::cart::set_code(
+            &handle,
+            &cart_id,
+            code,
+            tender.places,
+            handle.now(),
+        )
+        .await
         {
             notice = Some(err.code);
             coupon_refused = true;
@@ -263,15 +273,7 @@ async fn shop_cart_at(
             Err(_) => notice = Some("website.cart.no_payment".to_string()),
         }
     }
-    let currency =
-        match xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await {
-            Ok(ctx) => xlarge_platform::tenant::get_by_handle(&ctx)
-                .await
-                .map(|tenant| tenant.base_currency)
-                .unwrap_or_else(|_| "TRY".to_string()),
-            Err(_) => "TRY".to_string(),
-        };
-    let Ok(mut view) = xlarge_module_website::cart::preview(&handle, &cart_id, &currency).await
+    let Ok(mut view) = xlarge_module_website::cart::preview(&handle, &cart_id, &tender.code).await
     else {
         return missing_page(&headers);
     };
@@ -290,6 +292,7 @@ async fn shop_cart_at(
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());
+    let notice = notice.map(|code| shop_notice(language_of(&headers), code));
     let html = xlarge_module_website::cart::html(
         &theme,
         language_of(&headers),
@@ -298,6 +301,29 @@ async fn shop_cart_at(
         page_url.as_deref(),
     );
     shop_cookie(&headers, html, &visitor)
+}
+
+/// Refusals only the merchant can fix: the visitor reads that payment is not
+/// available, not the merchant's instruction.
+const MERCHANT_ONLY: &[&str] = &["payment.keys_missing", "iyzico.keys_missing"];
+
+/// A refusal as the shop's visitor reads it (issue #26). The page draws a
+/// `website.*` code from the website's own dictionary, so that one stays a
+/// code; a code another module owns, such as `payment.*`, becomes its words
+/// from the dictionary this build serves, which holds every module's.
+pub(super) fn shop_notice(language: &str, code: String) -> String {
+    let code = if MERCHANT_ONLY.contains(&code.as_str()) {
+        "website.cart.payment_unavailable".to_string()
+    } else {
+        code
+    };
+    if code.starts_with("website.") {
+        return code;
+    }
+    crate::modules::dictionary(language)
+        .ok()
+        .and_then(|words| words.get(&code)?.as_str().map(str::to_string))
+        .unwrap_or(code)
 }
 
 fn shop_cookie(headers: &HeaderMap, html: String, visitor: &str) -> Response {
@@ -369,7 +395,11 @@ async fn shop_compare_at(
         .await
         .map(|ctx| ctx.workspace_has("stock"))
         .unwrap_or(false);
-    let Ok(page) = xlarge_module_website::compare::show(&handle, &slots, stock).await else {
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(&headers);
+    };
+    let Ok(page) = xlarge_module_website::compare::show(&handle, &slots, stock, &tender).await
+    else {
         return missing_page(&headers);
     };
     let theme = xlarge_module_website::shop::theme(&handle)
@@ -380,6 +410,7 @@ async fn shop_compare_at(
         language_of(&headers),
         &page,
         notice.as_deref(),
+        &tender,
     );
     let set = format!(
         "xl_compare={}; Path=/; HttpOnly; SameSite=Lax",
@@ -455,8 +486,11 @@ pub(super) fn document_recent(body: String, recent: Option<String>, button: &str
     response
 }
 
+/// The shop's list, or one product when `slug` names it, or the page that
+/// says why neither is drawn: not now while the currency cannot be read, not
+/// found for anything else.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn shop_html(
+pub(super) async fn shop_page(
     api: &Api,
     tenant: Option<&Extension<TenantId>>,
     headers: &HeaderMap,
@@ -466,8 +500,33 @@ pub(super) async fn shop_html(
     attributes: &[String],
     query: &str,
     cookie: &str,
+) -> std::result::Result<Drawn, Response> {
+    let Some(Extension(tenant)) = tenant else {
+        return Err(missing_page(headers));
+    };
+    let Some(tender) = tender_of(api, tenant).await else {
+        return Err(unread_page(headers));
+    };
+    shop_html(
+        api, tenant, headers, slug, chosen, order, attributes, query, cookie, &tender,
+    )
+    .await
+    .ok_or_else(|| missing_page(headers))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn shop_html(
+    api: &Api,
+    tenant: &TenantId,
+    headers: &HeaderMap,
+    slug: Option<String>,
+    chosen: Option<&str>,
+    order: &str,
+    attributes: &[String],
+    query: &str,
+    cookie: &str,
+    tender: &xlarge_module_website::tender::Tender,
 ) -> Option<Drawn> {
-    let tenant = &tenant?.0;
     let handle = api.db.tenant(tenant).await.ok()?;
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
@@ -479,7 +538,7 @@ pub(super) async fn shop_html(
             let (items, filters) = xlarge_module_website::shop::search(&handle, attributes)
                 .await
                 .ok()?;
-            let prices = xlarge_module_website::shop::shown_prices(&handle, &items)
+            let prices = xlarge_module_website::shop::shown_prices(&handle, &items, tender)
                 .await
                 .ok()?;
             let (items, prices) = xlarge_module_website::shop::order_catalogue(items, prices, sort);
@@ -507,6 +566,7 @@ pub(super) async fn shop_html(
                         sort,
                         path: "/shop",
                         attributes,
+                        tender,
                         detail: true,
                     },
                 ),
@@ -538,11 +598,12 @@ pub(super) async fn shop_html(
                 .await
                 .map(|ctx| ctx.workspace_has("stock"))
                 .unwrap_or(false);
-            let offer =
-                xlarge_module_website::shop::variant_offer(&handle, &item, attributes, stock)
-                    .await
-                    .ok()
-                    .flatten();
+            let offer = xlarge_module_website::shop::variant_offer(
+                &handle, &item, attributes, stock, tender,
+            )
+            .await
+            .ok()
+            .flatten();
             let showroom =
                 xlarge_module_website::shop::public_showroom(&handle, &item.product).await;
             let crumbs =
@@ -582,6 +643,7 @@ pub(super) async fn shop_html(
                     &crumbs,
                     &recent,
                     base.as_ref(),
+                    tender,
                 ),
                 recent: Some(xlarge_module_website::recent::encode(&noted)),
             })

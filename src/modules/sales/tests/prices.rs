@@ -51,7 +51,7 @@ fn line_on(id: &str, price: Option<&str>) -> NewLine {
 }
 
 fn kurus(price: Decimal) -> i64 {
-    kurus_of(price).expect("a price in kuruş")
+    kurus_of(price, 2).expect("a price in hundredths")
 }
 
 async fn save(world: &rules::World, input: PriceRuleChange) -> Result<PriceRule> {
@@ -193,5 +193,24 @@ async fn the_first_rule_prices_a_quote_an_order_and_not_a_typed_or_foreign_price
         .await?
         .check();
     assert!(gone.is_err(), "a price rule is archived, not deleted");
+    Ok(())
+}
+
+#[tokio::test]
+async fn currency_places_list_and_fixed_prices() -> Result<()> {
+    for (currency, list, expected) in [
+        ("TRY", "8.01", "4.01"),
+        ("JPY", "801", "401"),
+        ("KWD", "2.510", "1.255"),
+    ] {
+        let world = rules::ready_in("2026-09-30T09:00:00Z", currency).await?;
+        save(&world, change(10, "list", "50")).await?;
+        let found =
+            prices::for_sale(&world.ctx, "visit", None, Decimal::ONE, Some(d(list))).await?;
+        assert_eq!(found, Some(d(expected)), "{currency}");
+        save(&world, change(1, "fixed", expected)).await?;
+        let fixed = prices::for_sale(&world.ctx, "visit", None, Decimal::ONE, None).await?;
+        assert_eq!(fixed, found);
+    }
     Ok(())
 }

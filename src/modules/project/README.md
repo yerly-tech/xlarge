@@ -9,7 +9,7 @@ billed made a draft sales order at the project's hourly rate.
 | Edition | community |
 | Group | commercial (its menu entries are under daily work) |
 | Depends on | partners, products; uses sales to bill, employees for the hour cost, attendance for a work row of logged hours |
-| Schema version | 10 |
+| Schema version | 9 |
 
 ## The rules the database keeps
 

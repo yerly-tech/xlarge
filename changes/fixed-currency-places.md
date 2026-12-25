@@ -1,0 +1,1 @@
+- Landed costs, sales prices and margins now use the currency’s decimal places, preserving historical postings and stored surcharges; the public `UnitCost` trait now takes the currency’s places.

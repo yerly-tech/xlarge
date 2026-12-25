@@ -14,7 +14,7 @@ Eine Ausgabe bewegt ein Produkt von einem Ort an einen anderen: vom Regal in die
 3. Wählen Sie die beiden Orte unter **Von** und **Nach**, zum Beispiel von STOCK nach PRODUCTION.
 4. Geben Sie unter **Wie viel** die Menge in der Einheit des Produkts ein; fügen Sie bei Bedarf eine **Referenz** hinzu.
 5. Klicken Sie auf **Ausgeben**. Sie landen in der Liste **Chargen**.
-6. Was übrig ist, zeigt **Bestand**: je Produkt **Am Lager**, **Reserviert**, **Frei** und **Unterwegs**, die Chargen, die innerhalb von dreißig Tagen ablaufen, und jede Charge nach Lagerort.
+6. Was übrig ist, zeigt **Bestand**: je Produkt **Am Lager**, **Reserviert**, **Frei** und **Unterwegs** und jede Charge nach Lagerort. Chargen werden angezeigt, wenn sie innerhalb der für das Produkt festgelegten Hinweis-Tage ablaufen. Ohne Angabe sind es dreißig Hinweis-Tage.
 
 ## Gut zu wissen
 - Ein Regal fällt nie unter null. Wer mehr verlangt, wird abgewiesen und erfährt, wie viel da ist.

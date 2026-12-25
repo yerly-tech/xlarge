@@ -1,9 +1,4 @@
--- manufacturing, schema version 12: the rule that keeps an
--- order's copied steps is
--- checked without a closure, which SurrealDB 4 does not run in a definition.
--- The rule is the same. Versions 1 to 11 stay.
---
--- manufacturing, schema version 11 (spec 092; spec 199): work centres, bills of
+-- manufacturing, schema version 12 (spec 092; spec 199): work centres, bills of
 -- materials and the orders that make goods by them. Version 3 (spec 116): the
 -- shop floor's runs, the state log and the reasons, at the end. Version 6
 -- (spec 178): a bill's by-products and the copy an order keeps of them.
@@ -195,6 +190,9 @@ DEFINE FIELD OVERWRITE team ON mfg_order TYPE option<string>
 DEFINE FIELD OVERWRITE lot ON mfg_order TYPE option<string>;
 DEFINE FIELD OVERWRITE materials ON mfg_order TYPE option<decimal>;
 DEFINE FIELD OVERWRITE conversion ON mfg_order TYPE option<decimal>;
+-- Orders completed before version 12 have no scale and keep two places.
+DEFINE FIELD OVERWRITE places ON mfg_order TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE done_at ON mfg_order TYPE option<datetime>;
 DEFINE FIELD OVERWRITE done_on ON mfg_order TYPE option<string>;
 DEFINE FIELD OVERWRITE created_at ON mfg_order TYPE datetime DEFAULT time::now() READONLY;
@@ -215,8 +213,8 @@ DEFINE EVENT OVERWRITE mfg_order_copy_is_kept ON TABLE mfg_order
     WHEN $event = "UPDATE" AND $before.state != 'draft'
          AND ($after.copied_parts != $before.copied_parts
               OR ($after.copied_byproducts ?? []) != ($before.copied_byproducts ?? [])
-              OR $after.copied_steps.*.{ name, centre, rate, minutes }
-                 != $before.copied_steps.*.{ name, centre, rate, minutes })
+              OR array::map($after.copied_steps, |$s| [$s.name, $s.centre, $s.rate, $s.minutes])
+                 != array::map($before.copied_steps, |$s| [$s.name, $s.centre, $s.rate, $s.minutes]))
     THEN { THROW '{"code":"manufacturing.copy_kept","field":"state"}' };
 -- Done or cancelled, an order is what it was.
 DEFINE EVENT OVERWRITE mfg_order_done_is_final ON TABLE mfg_order

@@ -1,5 +1,5 @@
 use xlarge_platform::db::Handle;
-use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::error::Result;
 use xlarge_platform::ids;
 
 use crate::model::NewPosition;
@@ -53,68 +53,23 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 }
 
 /// One skill type and one skill, so the catalogue and the card's form have a
-/// first row. Sown once with the positions. Two servers may sow at once: the
-/// one whose write the code's unique index refuses takes the other's row.
+/// first row. Sown once with the positions.
 async fn seed_skills(handle: &Handle) -> Result<()> {
-    let type_id = match type_coded(handle, "TECH").await? {
-        Some(id) => id,
-        None => {
-            let id = ids::new_id();
-            let made = handle
-                .guarded(
-                    "CREATE type::record('skill_type', $id) SET
-                         code = 'TECH', name = 'Technical';",
-                )
-                .bind("id", &id)
-                .run()
-                .await;
-            match made {
-                Ok(_) => id,
-                Err(refusal) => type_coded(handle, "TECH").await?.ok_or(refusal)?,
-            }
-        }
-    };
-    if skill_coded(handle, "HPLC").await?.is_some() {
-        return Ok(());
-    }
-    let made = handle
+    // A second seeder can win either unique code. Link to the winning
+    // type even when its id differs from the one we just offered.
+    handle
         .guarded(
-            "CREATE type::record('skill', $id) SET
-                 code = 'HPLC', name = 'HPLC operation',
-                 type = type::record('skill_type', $type_id), level = 3;",
+            "INSERT IGNORE INTO skill_type { id: type::record('skill_type', $type_id),
+                 code: 'TECH', name: 'Technical' };
+             LET $tech = (SELECT VALUE id FROM skill_type WHERE code = 'TECH' LIMIT 1)[0];
+             INSERT IGNORE INTO skill { id: type::record('skill', $skill_id),
+                 code: 'HPLC', name: 'HPLC operation', type: $tech, level: 3 };",
         )
-        .bind("id", ids::new_id())
-        .bind("type_id", &type_id)
+        .bind("type_id", ids::new_id())
+        .bind("skill_id", ids::new_id())
         .run()
-        .await;
-    if let Err(refusal) = made
-        && skill_coded(handle, "HPLC").await?.is_none()
-    {
-        return Err(refusal);
-    }
+        .await?;
     Ok(())
-}
-
-/// The row of `skill_type` that carries this code.
-async fn type_coded(handle: &Handle, code: &str) -> Result<Option<String>> {
-    let mut found = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM skill_type WHERE code = $code LIMIT 1")
-        .bind(("code", code.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    found.take(0).map_err(AppError::from)
-}
-
-/// The row of `skill` that carries this code.
-async fn skill_coded(handle: &Handle, code: &str) -> Result<Option<String>> {
-    let mut found = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM skill WHERE code = $code LIMIT 1")
-        .bind(("code", code.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    found.take(0).map_err(AppError::from)
 }
 
 pub async fn seed_positions(handle: &Handle) -> Result<usize> {

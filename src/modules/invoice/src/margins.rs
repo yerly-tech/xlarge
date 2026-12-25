@@ -2,11 +2,12 @@
 //!
 //! Sold is the net of issued sales, returns and price notes, in the
 //! workspace's currency, the same lines the books are posted from. Cost is
-//! the unit cost sales asks for, times the quantity, in whole kuruş. No cost
+//! the unit cost sales asks for, times the quantity, in whole minor units of that
+//! currency. No cost
 //! is unknown, never zero. A price note moves what was sold and not the
 //! quantity. What was bought is the same question asked of purchase through
 //! the port invoice owns: quantity, total and average purchase price, also
-//! in whole kuruş. No purchase port is unknown, never zero.
+//! in those units. No purchase port is unknown, never zero.
 
 use std::collections::BTreeMap;
 
@@ -21,7 +22,7 @@ use xlarge_platform::registry::{ActionDef, ActionKind};
 use crate::posting::Sold;
 
 /// One product over the period. `sold`, `cost`, `margin`, `purchase_total`
-/// and `average_purchase` are whole kuruş. `cost` and `margin` are absent
+/// and `average_purchase` are whole minor units. `cost` and `margin` are absent
 /// when the unit cost is not known. The purchase figures are absent when
 /// nobody answered what was bought; a wired answer with no receipt is zero,
 /// and the average is absent when the bought quantity is zero.
@@ -75,7 +76,7 @@ pub async fn product_margins(ctx: &Ctx, query: MarginQuery) -> Result<Vec<Produc
     fold(ctx, &lines, &start, &end).await
 }
 
-/// The average purchase price in whole kurus, half up. Absent when nothing
+/// The average purchase price in whole minor units, half up. Absent when nothing
 /// was bought: a zero quantity has no price, and zero is not that answer.
 fn average_purchase(total_kurus: i64, qty: Decimal) -> Result<Option<i64>> {
     if qty == Decimal::ZERO {
@@ -89,6 +90,7 @@ fn average_purchase(total_kurus: i64, qty: Decimal) -> Result<Option<i64>> {
 }
 
 async fn fold(ctx: &Ctx, lines: &[Sold], start: &str, end: &str) -> Result<Vec<ProductMargin>> {
+    let places = xlarge_platform::money::base_places(ctx, crate::invoices::places_of).await?;
     let mut sums: BTreeMap<String, Acc> = BTreeMap::new();
     for line in lines {
         let Some(sku) = line
@@ -99,7 +101,7 @@ async fn fold(ctx: &Ctx, lines: &[Sold], start: &str, end: &str) -> Result<Vec<P
         else {
             continue;
         };
-        let sold = xlarge_module_sales::published::kurus_of(line.net)?;
+        let sold = xlarge_module_sales::published::kurus_of(line.net, places)?;
         let acc = sums.entry(sku.to_string()).or_insert(Acc {
             sold: 0,
             qty: Decimal::ZERO,
@@ -133,7 +135,9 @@ async fn fold(ctx: &Ctx, lines: &[Sold], start: &str, end: &str) -> Result<Vec<P
     let mut rows = Vec::with_capacity(sums.len());
     for (sku, acc) in sums {
         let unit = match xlarge_module_products::published::by_sku(handle, &sku).await? {
-            Some(product) => xlarge_module_sales::published::ask(handle, &product.id).await?,
+            Some(product) => {
+                xlarge_module_sales::published::ask(handle, &product.id, places).await?
+            }
             None => None,
         };
         let cost = match unit {
@@ -149,7 +153,7 @@ async fn fold(ctx: &Ctx, lines: &[Sold], start: &str, end: &str) -> Result<Vec<P
             None => None,
         };
         let (bought_qty, purchase_total, average_purchase) = if known {
-            let total = xlarge_module_sales::published::kurus_of(acc.purchase)?;
+            let total = xlarge_module_sales::published::kurus_of(acc.purchase, places)?;
             (
                 Some(acc.bought_qty),
                 Some(total),
@@ -178,7 +182,7 @@ pub fn definitions() -> Vec<ActionDef> {
         kind: ActionKind::Read,
         confirm: false,
         script_safe: true,
-        summary: "Sold, cost, margin and what was bought, by product over a period, in whole kuruş",
+        summary: "Sold, cost, margin and what was bought, by product over a period, in whole minor units",
         personal: &[],
         handler: |ctx, input| {
             Box::pin(async move {

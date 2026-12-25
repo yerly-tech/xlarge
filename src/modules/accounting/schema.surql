@@ -127,6 +127,10 @@ DEFINE FIELD OVERWRITE seal_previous ON journal_entry TYPE option<string> READON
 -- Present only inside one backfill transaction. Ordinary record sessions cannot
 -- write this table, and a failed transaction rolls the marker back with its work.
 DEFINE TABLE OVERWRITE ledger_backfill_active SCHEMAFULL PERMISSIONS FOR select FULL;
+-- One high-water mark per company, ledger and journal. Only the entry
+-- event and the upgrade write it, never a record session directly.
+DEFINE TABLE OVERWRITE journal_watermark SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE newest ON journal_watermark TYPE datetime;
 DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entry
     WHEN $event = "CREATE"
     THEN {
@@ -161,13 +165,26 @@ DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entr
         IF !record::exists(type::record('ledger_backfill_active', 'write')) {
             UPSERT type::record('fiscal_period_key', $after.period) SET at = time::now();
         };
+        -- Open months count too. A mirror carries its original stamp, so
+        -- repairing an older one cannot move the journal backwards.
+        LET $scope = [record::id($after.company ?? company:the),
+                      $after.ledger ?? 'VUK', $after.journal ?? 'general'];
+        LET $newest = (SELECT VALUE newest FROM type::record('journal_watermark', $scope))[0];
+        LET $at = time::max([$newest ?? $after.created_at, $after.created_at]);
+        IF $newest = NONE OR $at > $newest {
+            UPSERT type::record('journal_watermark', $scope) SET newest = $at;
+        };
         -- A closed month still refuses a posting, unless the owner granted
         -- this writer a lock exception for this month that has not run out
         -- (spec 196). The person is the user id stored on the entry.
         IF (SELECT VALUE state FROM type::record('fiscal_period', $after.period))[0] = 'closed'
             AND !record::exists(type::record('ledger_backfill_active', 'write')) {
+            -- Editor writes may commit out of stamp order. Check the later
+            -- instant so a clock step back cannot reopen an expired grant.
+            -- A record session cannot choose its own check time.
+            LET $check_at = IF $auth = NONE { $at } ELSE { time::now() };
             LET $excuse = (SELECT VALUE id FROM period_exception
-                WHERE period = $after.period AND person = $after.created_by AND until > time::now()
+                WHERE period = $after.period AND person = $after.created_by AND until > $check_at
                   AND (ledger ?? 'VUK') = ($after.ledger ?? 'VUK')
                 LIMIT 1)[0];
             IF $excuse = NONE {
@@ -216,8 +233,8 @@ DEFINE EVENT OVERWRITE journal_entry_is_kept ON TABLE journal_entry
 -- read; the usage is the signed sum over the journal's VUK rows between the
 -- budget's days, this entry's own matching lines added in, an income, a
 -- liability or an equity account read credit minus debit, and an analytic
--- budget line reading only its cost centre's portions in whole kuruş over
--- 100. Each check writes the budget line's key row, so two entries posting
+-- budget line reading only its cost centre's portions, whole minor units at
+-- the places the line keeps. Each check writes the budget line's key row, so two entries posting
 -- to one budget line at the same moment collide on it and the one run again
 -- reads the other's write.
 DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_entry
@@ -227,13 +244,14 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
             LET $account = type::record('account', record::id($line.account));
             LET $sign = IF $account.kind IN ['income', 'liability', 'equity']
                 THEN -1dec ELSE 1dec END;
-            FOR $hit IN (SELECT id, record::id(budget) AS budget, amount,
+            FOR $hit IN (SELECT id, record::id(budget) AS budget, amount, places,
                                  IF analytic = NONE THEN NONE ELSE record::id(analytic) END AS analytic,
                                  budget.first_day AS first_day, budget.last_day AS last_day
                          FROM budget_line
                          WHERE account = $account
                            AND budget.action = 'block' AND budget.archived = false
                            AND budget.first_day <= $after.day AND budget.last_day >= $after.day) {
+                LET $scale = [1dec, 10dec, 100dec, 1000dec, 10000dec][$hit.places ?? 2] ?? 100dec;
                 IF $hit.analytic != NONE
                     AND !($hit.analytic IN array::map($line.analytic ?? [], |$p| $p.account)) {
                     CONTINUE
@@ -241,18 +259,18 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                 LET $own = IF $hit.analytic = NONE THEN $line.debit - $line.credit
                     ELSE math::sum(array::map(
                         array::filter($line.analytic ?? [], |$p| <string> $hit.analytic = $p.account),
-                        |$p| $p.kurus)) / 100dec END;
+                        |$p| $p.kurus)) / $scale END;
                 IF $own = 0dec { CONTINUE };
                 LET $flat = array::flatten((SELECT VALUE lines FROM journal_entry
                     WHERE day >= $hit.first_day AND day <= $hit.last_day
                       AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
-                LET $before = IF $hit.analytic = NONE
+                LET $prior_balance = IF $hit.analytic = NONE
                     THEN (math::sum(array::map($mine, |$l| $l.debit)) ?? 0dec)
                          - (math::sum(array::map($mine, |$l| $l.credit)) ?? 0dec)
                     ELSE (math::sum(array::map(array::flatten(array::map($mine, |$l| $l.analytic ?? [])),
-                        |$p| IF <string> $hit.analytic = $p.account THEN $p.kurus ELSE 0 END)) ?? 0) / 100dec END;
-                LET $usage = $sign * ($before + $own);
+                        |$p| IF <string> $hit.analytic = $p.account THEN $p.kurus ELSE 0 END)) ?? 0) / $scale END;
+                LET $usage = $sign * ($prior_balance + $own);
                 IF $usage > $hit.amount {
                     THROW '{"code":"accounting.budget_exceeded","field":"lines","params":{"budget":"'
                         + $hit.budget + '","amount":"' + <string> $hit.amount
@@ -692,6 +710,13 @@ DEFINE FIELD OVERWRITE account ON budget_line TYPE record<account> READONLY
 DEFINE FIELD OVERWRITE analytic ON budget_line TYPE option<record<analytic_account>> READONLY
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE amount ON budget_line TYPE decimal ASSERT $value > 0dec;
+-- The places of the workspace's currency (schema version 39): what the event
+-- above divides a cost centre's portions by. The currency lives on the
+-- workspace, not in this database, so the line keeps it. None is a line
+-- written before it did: two, until the next posting run
+-- (`budget::keep_places`).
+DEFINE FIELD OVERWRITE places ON budget_line TYPE option<int>
+    ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE version ON budget_line TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE budget_line_once ON budget_line FIELDS budget, account, analytic UNIQUE;
 DEFINE EVENT OVERWRITE budget_line_held_once ON TABLE budget_line
@@ -824,3 +849,14 @@ DEFINE INDEX OVERWRITE accrual_source_once ON accrual_line
 DEFINE EVENT OVERWRITE accrual_line_is_kept ON TABLE accrual_line
     WHEN $event = 'UPDATE' OR $event = 'DELETE'
     THEN { THROW '{"code":"accounting.accrual_line_is_kept"}' };
+
+-- recompute
+-- Seed once on upgrade without modifying history. Legacy groups with
+-- missing fields can map to the same key as an explicit default.
+FOR $row IN (SELECT company, ledger, journal, time::max(created_at) AS latest
+             FROM journal_entry GROUP BY company, ledger, journal) {
+    LET $scope = [record::id($row.company ?? company:the),
+                  $row.ledger ?? 'VUK', $row.journal ?? 'general'];
+    UPSERT type::record('journal_watermark', $scope)
+        SET newest = time::max([newest ?? $row.latest, $row.latest]);
+};

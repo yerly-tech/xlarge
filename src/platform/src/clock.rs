@@ -103,19 +103,14 @@ impl LocalDay {
     /// query needs when it asks for everything that happened today.
     pub fn starts_at(&self) -> DateTime<Utc> {
         let zone = Self::zone(&self.timezone);
-        zone.from_local_datetime(&self.date.and_hms_opt(0, 0, 0).expect("midnight exists"))
-            // A day that begins twice, because the clocks went back, begins at
-            // the earlier of the two; a day whose midnight does not exist,
-            // because they went forward, begins at the first instant that does.
+        let midnight = self.date.and_hms_opt(0, 0, 0).expect("midnight exists");
+        // Take the earlier midnight if it repeats. If it was skipped, the
+        // transition itself is the first instant on the new side of the gap.
+        zone.from_local_datetime(&midnight)
             .earliest()
+            .or_else(|| chrono_tz::GapInfo::new(&midnight, &zone)?.end)
             .map(|local| local.with_timezone(&Utc))
-            .unwrap_or_else(|| {
-                let noon = self.date.and_hms_opt(12, 0, 0).expect("noon exists");
-                zone.from_local_datetime(&noon)
-                    .earliest()
-                    .map(|local| local.with_timezone(&Utc) - chrono::Duration::hours(12))
-                    .unwrap_or_else(|| Utc.from_utc_datetime(&noon))
-            })
+            .unwrap_or_else(|| midnight.and_utc())
     }
 
     /// The instant this day ends, which is when the next one begins.
@@ -124,8 +119,8 @@ impl LocalDay {
     }
 
     /// Noon on this day, as the rest of the world sees it: a half leave day
-    /// starts or ends here (spec 167). Same choice as [`Self::starts_at`] when
-    /// the clocks make noon happen twice or skip it.
+    /// starts or ends here (spec 167). Use the earlier noon if it repeats,
+    /// or UTC noon if the local time does not exist.
     pub fn noon_at(&self) -> DateTime<Utc> {
         let zone = Self::zone(&self.timezone);
         let noon = self.date.and_hms_opt(12, 0, 0).expect("noon exists");
@@ -462,6 +457,7 @@ mod tests {
         // 16th and ends at 21:00 UTC on the 17th.
         assert_eq!(day.starts_at().to_rfc3339(), "2026-09-16T21:00:00+00:00");
         assert_eq!(day.ends_at().to_rfc3339(), "2026-09-17T21:00:00+00:00");
+        assert_eq!(day.noon_at().to_rfc3339(), "2026-09-17T09:00:00+00:00");
         // And the instant we started from is inside its own day, which is the
         // property every "what happened today" query rests on.
         let at = Clock::fixed(LATE_IN_ISTANBUL).expect("an instant").now();
@@ -478,6 +474,12 @@ mod tests {
             timezone: "America/Santiago".to_string(),
         };
         let begins = day.starts_at();
+        assert_eq!(begins.to_rfc3339(), "2026-09-06T04:00:00+00:00");
+        let previous = LocalDay {
+            date: NaiveDate::from_ymd_opt(2026, 9, 5).expect("a date"),
+            timezone: day.timezone.clone(),
+        };
+        assert_eq!(previous.ends_at(), begins);
         assert!(
             begins < day.ends_at(),
             "a day must begin before it ends, even one an hour short"

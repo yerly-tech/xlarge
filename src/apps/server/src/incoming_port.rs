@@ -12,6 +12,13 @@ use xlarge_platform::incoming::{Arrived, OpeningMail};
 
 /// The host calls this from `registry`, once, when it mounts the modules.
 pub fn wire() {
+    xlarge_platform::incoming::refusal_words_with(|code| match code.split('.').next() {
+        Some("partners") => xlarge_module_partners::dictionary,
+        Some("helpdesk") => xlarge_module_helpdesk::dictionary,
+        Some("crm") => xlarge_module_crm::dictionary,
+        Some("recruitment") => xlarge_module_recruitment::dictionary,
+        _ => xlarge_platform::i18n::dictionary,
+    });
     xlarge_platform::incoming::land_leads_with(Arc::new(|ctx, arrived| {
         Box::pin(async move { land_lead(&ctx, arrived).await })
     }));
@@ -88,6 +95,74 @@ pub async fn land_lead(ctx: &Ctx, arrived: Arrived) -> Result<String> {
     Ok(row.id)
 }
 
+// Until the ticket is written no ticket links this customer to its company.
+// Only this claim in this company can recover it on a retry.
+async fn ticket_customer(
+    ctx: &Ctx,
+    ticket: &str,
+    company: &str,
+    arrived: &Arrived,
+    email: String,
+) -> Result<String> {
+    let customer_id =
+        |key: &str| identity::digest_of(&format!("{key}:{company}"))[..32].to_string();
+    let mut customer = customer_id(ticket);
+    loop {
+        match xlarge_module_partners::actions::get(ctx.handle(), &customer).await {
+            Ok(row) => {
+                if !row.archived
+                    && row
+                        .email
+                        .as_deref()
+                        .is_some_and(|address| address.eq_ignore_ascii_case(&email))
+                {
+                    return Ok(customer);
+                }
+                // Erased or reassigned. Give the replacement a stable id too.
+                customer = customer_id(&customer);
+            }
+            Err(err) if err.code == "partners.not_found" => break,
+            Err(err) => return Err(err),
+        }
+    }
+    let name = arrived
+        .from_name
+        .as_deref()
+        .map(|name| cut(name, 200))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| cut(&email, 200));
+    let created = xlarge_module_partners::actions::create_under(
+        ctx.handle(),
+        customer,
+        xlarge_module_partners::model::NewPartner {
+            code: None,
+            name,
+            kind: xlarge_module_partners::model::Kind::Customer,
+            tax_number: None,
+            email: Some(email),
+            phone: None,
+            address: None,
+            city: None,
+            street: None,
+            street_number: None,
+            unit: None,
+            zip: None,
+            country: None,
+            province: None,
+            gln: None,
+            leitweg_id: None,
+            endpoint_scheme: None,
+            endpoint_id: None,
+            latitude: None,
+            longitude: None,
+            parent: None,
+            relation: None,
+        },
+    )
+    .await?;
+    Ok(created.id)
+}
+
 /// A mail becomes a ticket for the partner that address already is in the
 /// mailbox's own company, or a new customer of that name when that company
 /// knows nobody at it: never a partner another company serves.
@@ -100,47 +175,16 @@ pub async fn land_ticket(ctx: &Ctx, arrived: Arrived) -> Result<String> {
         return Err(AppError::new("mail.incoming_no_address"));
     }
     let company = xlarge_platform::company::write_company(ctx.handle(), None)?;
+    let id = if arrived.record.is_empty() {
+        xlarge_platform::ids::new_id()
+    } else {
+        arrived.record.clone()
+    };
     let partner =
         match xlarge_module_helpdesk::desk::partner_for_mail(ctx.handle(), &email, &company).await?
         {
             Some(id) => id,
-            None => {
-                let name = arrived
-                    .from_name
-                    .as_deref()
-                    .map(|name| cut(name, 200))
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| cut(&email, 200));
-                xlarge_module_partners::actions::create(
-                    ctx.handle(),
-                    xlarge_module_partners::model::NewPartner {
-                        code: None,
-                        name,
-                        kind: xlarge_module_partners::model::Kind::Customer,
-                        tax_number: None,
-                        email: Some(email),
-                        phone: None,
-                        address: None,
-                        city: None,
-                        street: None,
-                        street_number: None,
-                        unit: None,
-                        zip: None,
-                        country: None,
-                        province: None,
-                        gln: None,
-                        leitweg_id: None,
-                        endpoint_scheme: None,
-                        endpoint_id: None,
-                        latitude: None,
-                        longitude: None,
-                        parent: None,
-                        relation: None,
-                    },
-                )
-                .await?
-                .id
-            }
+            None => ticket_customer(ctx, &id, &company, &arrived, email).await?,
         };
     let title = {
         let title = cut(&arrived.subject, 200);
@@ -153,11 +197,6 @@ pub async fn land_ticket(ctx: &Ctx, arrived: Arrived) -> Result<String> {
     let body = {
         let body = cut(&arrived.body, 8000);
         (!body.is_empty()).then_some(body)
-    };
-    let id = if arrived.record.is_empty() {
-        xlarge_platform::ids::new_id()
-    } else {
-        arrived.record.clone()
     };
     xlarge_module_helpdesk::desk::create_from_mail(
         ctx,
@@ -254,6 +293,11 @@ mod tests {
         )
         .await
         .expect("a tenant");
+        for app in ["partners", "helpdesk"] {
+            entitlement::grant(&db, "acme", app, None, None)
+                .await
+                .expect("granted");
+        }
         let handle = db
             .tenant(&TenantId::parse("acme").expect("the key"))
             .await
@@ -675,8 +719,158 @@ mod tests {
         )
     }
 
-    /// The night's read goes past a letter whose app is closed: the letter
-    /// after it lands, and the first one waits until its app is open.
+    async fn ticket_mailbox(letters: Vec<String>) -> Result<Ctx> {
+        use xlarge_platform::incoming;
+        crate::walk_helpers::no_network();
+        crate::modules::install();
+        wire();
+        let ctx = owner().await;
+        let handle = ctx.handle();
+        incoming::set_alias(
+            handle,
+            incoming::AliasSetting {
+                local: "help".into(),
+                target: "ticket".into(),
+                record: None,
+            },
+        )
+        .await?;
+        let port = a_mailbox(letters).await;
+        incoming::allow_inside(&format!("127.0.0.1:{port}"))?;
+        incoming::set(
+            handle,
+            incoming::BoxSetting {
+                host: "127.0.0.1".into(),
+                port: serde_json::json!(port),
+                security: "none".into(),
+                account: "inbox@acme.test".into(),
+                password: Some("a mailbox password".into()),
+                auth: None,
+                folder: None,
+                version: None,
+            },
+        )
+        .await?;
+        Ok(ctx)
+    }
+
+    #[tokio::test]
+    async fn a_bad_address_waits_while_the_next_ticket_lands() -> Result<()> {
+        let ctx = ticket_mailbox(vec![
+            mailed("help", "bad@example.com").replace("ada@example.com", "bad@host..com"),
+            mailed("help", "good@example.com"),
+        ])
+        .await?;
+        let read = xlarge_platform::incoming::fetch(&ctx).await?;
+        assert_eq!((read.failed, read.landed), (1, 1));
+        let mut found = ctx.handle().conn().query(
+            "SELECT VALUE refusal FROM mail_fetched WHERE message_id = 'bad@example.com' AND done = false AND review = 'refused' AND claim = NONE;
+             SELECT VALUE partner.email FROM ticket;"
+        ).await?;
+        let codes: Vec<String> = found.take(0)?;
+        assert_eq!(codes, ["field.not_an_email"]);
+        let addresses: Vec<String> = found.take(1)?;
+        assert_eq!(addresses, ["ada@example.com"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_mailed_ticket_and_its_customer_can_receive_replies() -> Result<()> {
+        use xlarge_platform::{inbound, incoming, talk};
+        let ctx = ticket_mailbox(vec![mailed("help", "first@example.com")]).await?;
+        assert_eq!(incoming::fetch(&ctx).await?.landed, 1);
+        let handle = ctx.handle();
+        let mut found = handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM ticket")
+            .await?;
+        let ids: Vec<String> = found.take(0)?;
+        let ticket = &ids[0];
+        let customer = xlarge_module_helpdesk::desk::ticket(&ctx, ticket)
+            .await?
+            .row
+            .partner;
+        assert!(talk::Id::parse(&talk::on_record("partner", &customer)).is_some());
+        assert_eq!(customer.len(), 32);
+        assert!(customer.chars().all(|c| c.is_ascii_hexdigit()));
+        let token = inbound::reply_token(handle, "partner", &customer)?;
+        assert_eq!(
+            inbound::reply_of(handle, &token),
+            Some(("partner".into(), customer))
+        );
+        let token = inbound::reply_token(handle, "ticket", ticket)?;
+        let reply = posted(&format!("reply+{token}"), "reply@example.com", &[]);
+        let filed = inbound::receive(
+            &ctx,
+            &inbound::Webhook,
+            reply["body"].as_str().unwrap().as_bytes(),
+        )
+        .await?;
+        assert_eq!(filed.target, "reply");
+        assert_eq!(filed.id.as_ref(), Some(ticket));
+        let mut found = handle
+            .conn()
+            .query("SELECT VALUE talk.about FROM talk_message")
+            .await?;
+        let threads: Vec<String> = found.take(0)?;
+        assert_eq!(threads, [format!("ticket:{ticket}")]);
+        Ok(())
+    }
+
+    async fn interrupted_ticket() -> Result<(Ctx, String)> {
+        use xlarge_platform::incoming;
+        let ctx = ticket_mailbox(vec![mailed("help", "retry@example.com")]).await?;
+        let handle = ctx.handle();
+        handle.conn().query("CREATE company:south SET name = 'South';
+            DEFINE EVENT refuse ON TABLE ticket WHEN $event = 'CREATE' THEN { THROW 'write failed' };")
+            .await?.check()?;
+        let first = incoming::fetch(&ctx).await;
+        let customers =
+            || xlarge_module_partners::published::ids_for_email(handle, "ada@example.com");
+        let created = customers().await?;
+        assert_eq!(created.len(), 1, "{first:?}");
+        assert!(first.is_err(), "{first:?}");
+        handle
+            .conn()
+            .query("REMOVE EVENT refuse ON TABLE ticket")
+            .await?
+            .check()?;
+        Ok((ctx, created[0].clone()))
+    }
+
+    #[tokio::test]
+    async fn retrying_a_ticket_reuses_the_partner_created_before_the_write_failed() -> Result<()> {
+        let (ctx, created) = interrupted_ticket().await?;
+        assert_eq!(xlarge_platform::incoming::fetch(&ctx).await?.landed, 1);
+        let customers =
+            xlarge_module_partners::published::ids_for_email(ctx.handle(), "ada@example.com")
+                .await?;
+        assert_eq!(customers, [created]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retrying_a_ticket_never_reuses_an_erased_customer() -> Result<()> {
+        let (ctx, erased) = interrupted_ticket().await?;
+        ctx.handle().conn().query("UPDATE type::record('partner', $id) SET email = NONE, name = 'Erased', version += 1")
+            .bind(("id", erased.clone())).await?.check()?;
+        assert_eq!(xlarge_platform::incoming::fetch(&ctx).await?.landed, 1);
+        let mut found = ctx
+            .handle()
+            .conn()
+            .query("SELECT VALUE record::id(partner) FROM ticket")
+            .await?;
+        let partners: Vec<String> = found.take(0)?;
+        assert_ne!(partners[0], erased);
+        assert_eq!(
+            xlarge_module_partners::published::email_of(ctx.handle(), &partners[0])
+                .await?
+                .as_deref(),
+            Some("ada@example.com")
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_mailbox_read_goes_past_a_letter_to_a_closed_app() {
         let server = ready().await;

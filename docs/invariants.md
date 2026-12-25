@@ -642,7 +642,7 @@ written before it carried a company keeps none and reads as `company:the`.
 | 408 | An invoice line's net amount must equal quantity times unit price rounded to four decimals; amounts are stored at four-decimal precision and a value that rounds to the stored amount is accepted. | validation | invoice_lines | check: invoice_lines_net_calc (plus invoice_lines_gross_calc; numeric(18,4) column coercion) | assert | C | yes | invoice_db_guards (4182-4382) | high | — |
 | 409 | An invoice's payment term days cannot be negative. | validation | invoices | check: invoices_payment_term_days_nonneg | assert | C | yes | invoice_payment_terms_set_due_date (4122-4180) | high | — |
 | 410 | An invoice's totals are internally consistent: grand total equals net total plus tax total, and each line's gross equals its net plus its tax amount. | validation | invoices, invoice_lines | check: named checks invoices_total_consistency; invoice_lines_net_calc; invoice_lines_gross_calc | assert | C | yes | invoice_from_so_issue_number_and_immutability (3702-3876) | medium | — |
-| 411 | Issuing an invoice leaves its due date and payment term days unchanged. | workflow | invoices | app_code: repo: InvoiceRepo::issue_invoice (touches only number/state/issued fields) | app_rule | C | yes | invoice_payment_terms_set_due_date (4122-4180) | high | — |
+| 411 | Issuing an invoice keeps its payment days and counts the due date, installments and early-payment discount from the issue day. Issued dates stay fixed. | workflow | invoices | app_code: repo: InvoiceRepo::issue_invoice | app_rule | C | yes | invoice_payment_terms_set_due_date (4122-4180) | high | — |
 
 ## accounting
 
@@ -1469,8 +1469,8 @@ tries to break it.
 
 | Rule | Where | Test |
 |---|---|---|
-| An archive entry unpacks to at most 16 MiB, all entries of one archive to at most 64 MiB, and one archive holds at most 128 entries; the declared size is checked before unpacking and `Read::take` stops a lying header. | `src/platform/src/archive.rs`; used by `import` and by the `odoo` module's `.xlsx` reader and PDF bundle | `a_highly_compressed_workbook_entry_is_refused_before_it_is_unpacked`, `a_highly_compressed_pdf_entry_is_refused_before_it_is_unpacked` |
-| A recorded JSON reply read by the `odoo` module has at most 10,000 rows, 256 columns, 500,000 cells and 64 KiB in one cell, checked before the grid is built. | `src/modules/odoo/src/rpc.rs` | `a_recorded_reply_cannot_amplify_a_small_file_into_a_huge_grid` |
+| An archive entry unpacks to at most 16 MiB, all entries of one archive to at most 64 MiB, and one archive holds at most 128 entries; the declared size is checked before unpacking and `Read::take` stops a lying header. | `src/platform/src/archive.rs`; used by `import` and by the `erp_import` module's `.xlsx` reader and PDF bundle | `a_highly_compressed_workbook_entry_is_refused_before_it_is_unpacked`, `a_highly_compressed_pdf_entry_is_refused_before_it_is_unpacked` |
+| A recorded JSON reply read by the `erp_import` module has at most 10,000 rows, 256 columns, 500,000 cells and 64 KiB in one cell, checked before the grid is built. | `src/modules/erp_import/src/rpc.rs` | `a_recorded_reply_cannot_amplify_a_small_file_into_a_huge_grid` |
 | A video upload is at most 64 MiB unless the operator raises `XLARGE_LARGEST_MEDIA_MB`, because the route holds the body in memory; the request body is handed to the store without a second `Vec` copy. | `src/apps/server/src/uploads.rs`, `src/door/src/http/files.rs` | `a_file_is_what_its_first_bytes_say` |
 | `GET /health` says only `degraded` when an index is in error; the index names go to the log, not to an unauthenticated caller. | `src/door/src/http/pages.rs` | `health_says_degraded_without_naming_an_index_and_stays_ok` |
 

@@ -123,3 +123,55 @@ for (const [width, height, name] of [
     expect(draftWide).toBeLessThanOrEqual(width);
   });
 }
+
+test("review and take a waiting step on the assistant screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const token = await signIn(page);
+  const text = await labels(page);
+  if (!(await act(page, token, "agents.model", {})).model) {
+    await act(page, token, "agents.set_model", {
+      place: "local", endpoint: "walk-model", model: "walk-model",
+    });
+  }
+  await act(page, token, "agents.lend", { rights: "sales.drafting_quotes" });
+  const entry = page.getByRole("button", { name: text("agents.nav.assistant"), exact: true });
+  if (!(await entry.isVisible())) await revealEntry(page, entry, text("agents.nav.assistant"));
+  await entry.click();
+
+  const input = { partner: "partner:7", other: "unlabelled" };
+  const writes: unknown[] = [];
+  await page.route("**/api/v1/action", (route) => {
+    const call = route.request().postDataJSON().action;
+    if (call?.name === "sales.create_quote") {
+      writes.push(call.context);
+      return route.fulfill({ json: {} });
+    }
+    if (call?.name !== "agents.ask") return route.continue();
+    const step = {
+      outcome: "waiting", action: "sales.create_quote", input,
+      preview: { partner: { label: "sales.field.partner", value: "Acme" } },
+    };
+    return route.fulfill({ json: { steps: [step] } });
+  });
+  const asking = page.locator("form").filter({
+    has: page.getByRole("button", { name: text("agents.action.ask"), exact: true }),
+  });
+  await asking.getByRole("combobox", { name: text("agents.field.rights"), exact: true })
+    .selectOption({ label: text("agents.rights.sales.drafting_quotes") });
+  await asking.getByLabel(text("agents.field.words"), { exact: true }).fill("prepare a quote");
+  await asking.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+  const steps = page.getByRole("list", { name: text("agents.steps") });
+  const take = steps.getByRole("button", { name: text("agents.action.take"), exact: true });
+  await take.press("Enter");
+  const review = steps.getByRole("alertdialog");
+  await expect(review).toContainText(text("sales.field.partner"));
+  await expect(review).toContainText("Acme");
+  await expect(review).toContainText("unlabelled");
+  await review.getByRole("button", { name: text("action.cancel") }).press("Enter");
+  await expect(review).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await take.press("Enter");
+  await review.getByRole("button", { name: text("action.yes_go_ahead") }).press("Enter");
+  await expect(steps).toContainText(text("agents.outcome.taken"));
+  expect(writes).toEqual([input]);
+});

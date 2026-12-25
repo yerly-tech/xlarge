@@ -18,6 +18,8 @@ mod admin;
 #[cfg(test)]
 mod agent_walks;
 #[cfg(test)]
+mod ask_walks;
+#[cfg(test)]
 mod assets_walks;
 mod auth;
 mod background;
@@ -123,6 +125,7 @@ mod pay_walks;
 #[cfg(test)]
 mod people_walks;
 mod personnel_walks;
+mod places_port;
 #[cfg(test)]
 mod plan_walks;
 mod pos_pay_port;
@@ -760,9 +763,10 @@ async fn enter() -> std::process::ExitCode {
     // agent speaks. A log line in the middle of that is not a cosmetic problem,
     // it is a corrupted answer, and it was found by driving the agent for real
     // rather than by reading this file.
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
+    use tracing_subscriber::prelude::*;
+    tracing_subscriber::registry()
+        .with(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .init();
 
     match run().await {
@@ -865,6 +869,14 @@ async fn meaning_retry(address: String, helper: bool) {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Admin(_)) {
+        // Includes registry migrations, tenant imports, grants and demo setup.
+        return xlarge_platform::schema::one_shot(dispatch(cli)).await;
+    }
+    dispatch(cli).await
+}
+
+async fn dispatch(cli: Cli) -> Result<()> {
     // Before anything else is read: a health check needs no database, no
     // files and no secret, and a container asks it every half minute.
     if let Command::Health { port } = &cli.command {
@@ -1396,9 +1408,12 @@ async fn run() -> Result<()> {
             install_walk_payments()?;
             match &served {
                 workspaces::Served::One(id) => {
-                    let record =
-                        wait_for_the_workspace(|| resolve_served_tenant(&db, id), LOOK_AGAIN_AFTER)
-                            .await?;
+                    let record = wait_for_the_workspace(
+                        || resolve_served_tenant(&db, id),
+                        || store.maintenance(),
+                        LOOK_AGAIN_AFTER,
+                    )
+                    .await?;
                     tracing::info!(tenant = record.key, state = record.state, "serving");
                     // Schema is applied as the server; every request afterwards
                     // is answered as the workspace's own user (`Db::tenant`).

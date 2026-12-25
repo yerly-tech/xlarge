@@ -51,7 +51,7 @@ async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<Cutoff
                                  ELSE type::record('product', $product) END
                    AND description = $description
                    AND unit_price = $unit_price AND discount = $discount
-                 LIMIT 1)[0];
+                 ORDER BY id LIMIT 1)[0];
              IF ($legacy = false) AND ($ambiguous != NONE) {
                  THROW '{\"code\":\"sales.accrual_legacy_line_ambiguous\",\"field\":\"line\"}';
              };

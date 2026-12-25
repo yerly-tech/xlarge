@@ -97,7 +97,7 @@ const SUB_FIELDS: &str = "record::id(id) AS id, record::id(partner) AS partner, 
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, record::id(subcontractor) AS subcontractor, \
      record::id(subcontractor.partner) AS partner, subcontractor.partner.name AS partner_name, \
      subcontractor.place AS place, bill, sku, qty, fee, shelf, note, state, parts, materials, \
-     worth, lot, sent_on, received_on, purchase_order, created_at, version";
+     worth, posted_fee, lot, sent_on, received_on, purchase_order, created_at, version";
 
 const STALE: &str = "{\"code\":\"subcontracting.stale\",\"field\":\"version\"}";
 
@@ -297,6 +297,22 @@ async fn components(handle: &Handle, bill: &str, qty: Decimal) -> Result<Vec<Sen
         .collect())
 }
 
+async fn fee_total(ctx: &Ctx, row: &OrderRow) -> Result<Decimal> {
+    if let Some(fee) = row.posted_fee {
+        return Ok(fee);
+    }
+    // Before version 4, adding the fee to a repeating average could lose
+    // a digit. Four places cover every supported currency.
+    if let (Some(worth), Some(materials)) = (row.worth, row.materials) {
+        return Ok((worth - materials)
+            .round_dp_with_strategy(4, RoundingStrategy::MidpointAwayFromZero)
+            .normalize());
+    }
+    let places =
+        xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
+    Ok((row.fee * row.qty).round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero))
+}
+
 pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
@@ -307,7 +323,7 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
     };
     let state = row.state.clone();
     Ok(Order {
-        fee_total: row.fee * row.qty,
+        fee_total: fee_total(ctx, &row).await?,
         draft: state == "draft",
         sent: state == "sent",
         received: state == "received",
@@ -463,8 +479,14 @@ enum BatchPick {
 /// shelf with enough of it, where the product is kept by batch. A split is
 /// not an error yet: the shelf may also be short, and that raises a resupply
 /// before anyone is told no single batch covers it.
-async fn a_batch(handle: &Handle, sku: &str, shelf: &str, qty: Decimal) -> Result<BatchPick> {
-    let batches = xlarge_module_stock::published::batches_on(handle, sku, shelf).await?;
+async fn a_batch(
+    handle: &Handle,
+    sku: &str,
+    shelf: &str,
+    qty: Decimal,
+    today: &str,
+) -> Result<BatchPick> {
+    let batches = xlarge_module_stock::published::batches_on(handle, sku, shelf, today).await?;
     if batches.is_empty() {
         return Ok(BatchPick::Open);
     }
@@ -487,9 +509,10 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
     let mut parts = components(handle, &was.bill, was.qty).await?;
+    let day = today(ctx);
     let mut split: Option<String> = None;
     for part in &mut parts {
-        match a_batch(handle, &part.sku, &was.shelf, part.qty).await? {
+        match a_batch(handle, &part.sku, &was.shelf, part.qty, &day).await? {
             BatchPick::Open => {}
             BatchPick::One(code) => part.lot = Some(code),
             BatchPick::Split if split.is_none() => split = Some(part.sku.clone()),
@@ -505,7 +528,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
         let unbatched =
             xlarge_module_stock::published::qty_of(handle, &part.sku, &was.shelf, None).await?;
         let batched: Decimal =
-            xlarge_module_stock::published::batches_on(handle, &part.sku, &was.shelf)
+            xlarge_module_stock::published::batches_on(handle, &part.sku, &was.shelf, &day)
                 .await?
                 .iter()
                 .map(|batch| batch.qty)
@@ -550,7 +573,6 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     )
     .await?;
     let by = ctx.actor().to_string();
-    let day = today(ctx);
     let mut moved: Vec<&SentPart> = Vec::new();
     let mut refused = None;
     for part in &parts {
@@ -686,6 +708,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
     if was.state != "sent" {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
+    let fee = fee_total(ctx, &was).await?;
     mark(
         handle,
         &was.id,
@@ -723,7 +746,6 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         }
     }
     let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
-    let fee = (was.fee * was.qty).round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
     let mut lot = None;
     if refused.is_none() {
         let goods = |lot: Option<String>| xlarge_module_stock::published::Producing {
@@ -784,7 +806,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         .guarded(format!(
             "LET $moved = (UPDATE type::record('subcontract_order', $id) SET state = 'received',
                  materials = <decimal> $materials, worth = <decimal> $worth, lot = $lot ?? NONE,
-                 received_on = $books_day, version = version + 1
+                 posted_fee = <decimal> $fee, received_on = $books_day, version = version + 1
                  WHERE version = $version AND state = 'receiving' RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
              LET $books_amount = <decimal> $fee;

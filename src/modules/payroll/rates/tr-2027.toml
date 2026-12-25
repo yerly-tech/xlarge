@@ -1,0 +1,128 @@
+# Turkey's payroll rates for 2027, private sector, employees under 4/a, as far
+# as they are published. Read from primary sources on 2026-12-25, every row
+# with the address it was read at. Check every row with your accountant
+# before a real payroll.
+#
+# What is not published yet is under `awaited`, by name and with no value: a
+# month that needs one of them does not work out and says which. Never put an
+# estimate here. When a figure is published, move it from `awaited` to a row
+# with its source and raise `version`; a workspace that loaded the file loads
+# it again and gets the new rows alone.
+
+file = "tr-2027"
+version = 1
+read_on = "2026-12-25"
+
+[[rows]]
+rate = "min_wage_monthly"
+value = "42966.00"
+first_day = "2027-01-01"
+last_day = "2027-12-31"
+kind = "yearly"
+source = "https://www.resmigazete.gov.tr/eskiler/2026/12/20261225-6-1.pdf"
+note = "The Minimum Wage Commission's decision 2026/1 of 22 December 2026: 1432.20 a day, 30 days."
+
+[[rows]]
+rate = "sgk_employee_rate"
+value = "0.14"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5510.pdf"
+note = "Law 5510 art. 81/1-a and f: disability, old age and death 9%, general health 5%."
+
+[[rows]]
+rate = "unemployment_employee_rate"
+value = "0.01"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.4447.pdf"
+note = "Law 4447 art. 49."
+
+[[rows]]
+rate = "sgk_employer_rate"
+value = "0.2175"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5510.pdf"
+note = "Law 5510 art. 81/1-a, c and f: disability, old age and death 12%, short-term branches 2.25%, general health 7.5%; before the treasury's discount."
+
+[[rows]]
+rate = "unemployment_employer_rate"
+value = "0.02"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.4447.pdf"
+note = "Law 4447 art. 49."
+
+[[rows]]
+rate = "treasury_discount_rate"
+value = "0.02"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5510.pdf"
+note = "Law 5510 art. 81/1-i: for an employer who files and pays on time and owes nothing."
+
+[[rows]]
+rate = "treasury_discount_manufacturing_rate"
+value = "0.05"
+first_day = "2027-01-01"
+last_day = "2027-12-31"
+kind = "by_law"
+source = "https://www.resmigazete.gov.tr/eskiler/2026/12/20261224-17.pdf"
+note = "Law 5510 provisional art. 108: manufacturing, extended until 31 December 2027 by the President's decision 12145."
+
+[[rows]]
+rate = "base_ceiling_multiple"
+value = "9"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5510.pdf"
+note = "Law 5510 art. 82."
+
+[[rows]]
+rate = "stamp_tax_rate"
+value = "0.00759"
+first_day = "2027-01-01"
+kind = "by_law"
+source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.488.pdf"
+note = "Stamp Tax Law 488, table (1) IV-1/b: 7.59 per thousand of the gross."
+
+[[awaited]]
+rates = [
+  "tax_bracket_1_upto", "tax_bracket_1_rate", "tax_bracket_2_upto", "tax_bracket_2_rate",
+  "tax_bracket_3_upto", "tax_bracket_3_rate", "tax_bracket_4_upto", "tax_bracket_4_rate",
+  "tax_bracket_5_rate",
+]
+first_day = "2027-01-01"
+last_day = "2027-12-31"
+note = "The year's income tariff, in the Income Tax General Communique the revenue administration publishes in the Official Gazette."
+
+[[awaited]]
+rates = ["meal_tax_exempt_daily", "travel_tax_exempt_daily"]
+first_day = "2027-01-01"
+last_day = "2027-12-31"
+note = "The same Income Tax General Communique."
+
+[[awaited]]
+rates = ["disability_1_monthly", "disability_2_monthly", "disability_3_monthly"]
+first_day = "2027-01-01"
+last_day = "2027-12-31"
+note = "The same Income Tax General Communique."
+
+[[awaited]]
+rates = ["meal_sgk_exempt_daily"]
+first_day = "2027-01-01"
+last_day = "2027-12-31"
+note = "The social security institution's circular on the year's figures (law 5510 art. 80/1-b)."
+
+[[awaited]]
+rates = ["severance_ceiling"]
+first_day = "2027-01-01"
+last_day = "2027-06-30"
+note = "The treasury's circular on public servants' pay for the first half of the year."
+
+[[awaited]]
+rates = ["severance_ceiling"]
+first_day = "2027-07-01"
+last_day = "2027-12-31"
+note = "The treasury's circular on public servants' pay for the second half of the year."

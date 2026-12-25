@@ -34,6 +34,7 @@ pub mod mount;
 pub mod rate;
 pub mod restore;
 pub mod schedules;
+pub mod screens;
 pub mod second_step;
 pub mod shell;
 pub mod workspaces;
@@ -150,17 +151,18 @@ pub trait Product: Send + Sync + 'static {
         let _ = handle;
         Box::pin(async { Ok(0) })
     }
-    /// What a workspace put back from its takeout is given, which lives in
-    /// the platform's database and so is not in the takeout: the modules it
-    /// may use. Answers the ones not given again by themselves, for the
-    /// operator to name.
+    /// Decide what to grant again and return the modules to name for the
+    /// operator. The takeout's module names are untrusted and older takeouts
+    /// supply no list.
     fn grant_restored<'a>(
         &'a self,
         db: &'a xlarge_platform::db::Db,
         handle: &'a Handle,
         tenant: &'a str,
+        switched_on: Option<&'a [String]>,
+        switched_off: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<String>>> {
-        let _ = (db, handle, tenant);
+        let _ = (db, handle, tenant, switched_on, switched_off);
         Box::pin(async { Ok(Vec::new()) })
     }
     /// What is somebody's personal data in this product's workspaces, which

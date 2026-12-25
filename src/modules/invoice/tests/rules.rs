@@ -549,6 +549,31 @@ async fn a_confirmed_order_is_drafted_once_and_issued_it_changes_no_more() -> Re
     Ok(())
 }
 
+// invariant 389
+#[tokio::test]
+async fn an_issued_invoice_without_a_number_is_refused() -> Result<()> {
+    let world = ready().await?;
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    let invoice = issued(&world, &draft, None).await?;
+    assert_eq!(invoice.row.number.as_deref(), Some("EAR2026000000001"));
+
+    let draft = a_draft(&world, &world.customer, None, &[("1", "100", "KDV20")]).await?;
+    for statement in [
+        "UPDATE type::record('invoice', $id) SET state = 'issued',
+             profile = 'earsiv', issued_on = '2026-09-30', version = version + 1",
+        "UPDATE type::record('invoice', $id) SET state = 'issued',
+             number = 'EAR2026000000090', issued_on = '2026-09-30', version = version + 1",
+        "UPDATE type::record('invoice', $id) SET state = 'issued',
+             number = 'EAR2026000000090', profile = 'earsiv', version = version + 1",
+    ] {
+        refused_with(
+            direct(&world.handle, statement, &draft.row.id).await,
+            "invoice.not_numbered",
+        );
+    }
+    Ok(())
+}
+
 /// The city, the tax office and whether the buyer is an e-invoice user are
 /// printed on the file. The rate's kind is part of the exchange snapshot.
 /// A direct write after issue meets the same wall as the note (invariant 393).
@@ -687,8 +712,8 @@ async fn each_profile_counts_on_its_own_without_a_gap() -> Result<()> {
     Ok(())
 }
 
-/// Payment terms give the due day, never below nought, and issuing leaves
-/// both alone; an invoice in dollars is issued only with the Central Bank's
+/// Payment days cannot be negative. Same-day issue keeps the due day.
+/// An invoice in dollars is issued only with the Central Bank's
 /// buying rate typed in, kept at six places with its kind and its day.
 // invariant 394
 // invariant 403
@@ -778,11 +803,15 @@ async fn an_invoice_in_dollars_keeps_the_central_bank_buying_rate_of_its_day() -
         Some(d("41.123457")),
         "six places, half up (403)"
     );
-    assert_eq!(invoice.row.rate_kind.as_deref(), Some("tcmb_forex_buying"));
+    assert_eq!(
+        invoice.row.rate_kind.as_deref(),
+        Some("typed"),
+        "a rate a person typed is not called the bank's"
+    );
     assert_eq!(invoice.row.rate_day.as_deref(), Some("2026-09-30"));
     assert_eq!(
         invoice.row.due_on, "2026-11-14",
-        "issuing leaves the due day (411)"
+        "same-day issue keeps the due day (411)"
     );
     assert_eq!(invoice.row.payment_days, 45);
 
@@ -1087,6 +1116,61 @@ async fn an_invoice_created_already_issued_is_as_whole_as_an_issued_one() -> Res
         )
         .await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fiscal_tax_mapping_marks_an_invalid_source_vat_code() -> Result<()> {
+    refused_fiscal_tax_codes("fromCode").await
+}
+
+#[tokio::test]
+async fn a_fiscal_tax_mapping_marks_an_invalid_destination_vat_code() -> Result<()> {
+    refused_fiscal_tax_codes("toCode").await
+}
+
+async fn refused_fiscal_tax_codes(field: &str) -> Result<()> {
+    use xlarge_module_invoice::fiscal::{self as positions, PositionInput, TaxMapInput};
+
+    let world = ready().await?;
+    let position = positions::save(
+        &world.handle,
+        PositionInput {
+            id: None,
+            version: None,
+            name: "Germany".into(),
+            country: Some(Some("DE".into())),
+            abroad: Some(false),
+            exemption_code: None,
+            archived: None,
+        },
+    )
+    .await?;
+    let mut fields = Vec::new();
+    for (invalid, code) in [
+        ("NO_SUCH_VAT", "invoice.no_such_vat"),
+        ("KDV20A", "invoice.vat_not_for_selling"),
+    ] {
+        let (from, to) = if field == "fromCode" {
+            (invalid, "KDV0")
+        } else {
+            ("KDV20", invalid)
+        };
+        let err = positions::map_tax(
+            &world.handle,
+            TaxMapInput {
+                position: position.id.clone(),
+                from_code: from.into(),
+                to_code: to.into(),
+                exemption_code: None,
+            },
+        )
+        .await
+        .expect_err("an invalid selling rate must be refused");
+        assert_eq!(err.code, code);
+        fields.push(err.field);
+    }
+    assert_eq!(fields, [Some(field.to_string()), Some(field.to_string())]);
     Ok(())
 }
 
@@ -1989,30 +2073,31 @@ async fn a_line_refused_is_answered_even_when_its_draft_cannot_be_thrown_away() 
     let counted: Vec<serde_json::Value> = response.take(0)?;
     assert_eq!(counted[0]["count"], 1, "the refused cleanup left the draft");
 
-    // The same refusal on a brought-in invoice, whose own discard goes
+    // A line refused on a brought-in invoice, whose own discard goes
     // through `delete_draft` rather than `published::drop_draft`.
     let refused = invoices::bring(
         &world.ctx,
         published::BroughtInvoice {
-            partner: world.customer.clone(),
+            partner: Some(world.customer.clone()),
+            partner_kind: None,
             number: "B-1".into(),
             currency: "TRY".into(),
             written_on: "2026-09-30".into(),
             due_on: "2026-10-30".into(),
-            total: d("10"),
+            total: d("12"),
             paid: Decimal::ZERO,
             lines: vec![published::BroughtLine {
-                sku: None,
+                sku: Some("NO-SUCH".into()),
                 description: "Something".into(),
-                qty: d("0"),
+                qty: d("1"),
                 unit_price: d("10"),
                 vat_code: "KDV20".into(),
             }],
         },
     )
     .await
-    .expect_err("a line of zero quantity");
-    assert_eq!(refused.code, "invoice.quantity_must_be_positive");
+    .expect_err("a line naming no product");
+    assert_eq!(refused.code, "invoice.no_such_product");
 
     let mut response = world
         .handle
@@ -2288,5 +2373,38 @@ async fn an_orders_issued_invoice_is_found_however_many_invoices_came_after() ->
         !published::has_issued_for_order(&world.handle, &world.customer, &order.row.id).await?,
         "a cancelled invoice does not count as issued"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_brought_number_keeps_its_printed_shape() -> Result<()> {
+    let world = ready().await?;
+    let input = published::BroughtInvoice {
+        partner: Some(world.customer),
+        partner_kind: None,
+        number: "inv-1".into(),
+        currency: "TRY".into(),
+        written_on: "2026-09-30".into(),
+        due_on: "2026-10-30".into(),
+        total: d("12"),
+        paid: Decimal::ZERO,
+        lines: vec![published::BroughtLine {
+            sku: None,
+            description: "Something".into(),
+            qty: d("1"),
+            unit_price: d("10"),
+            vat_code: "KDV20".into(),
+        }],
+    };
+    let preview = published::check_brought(&world.ctx, &input)
+        .await
+        .expect_err("lowercase number");
+    let refusal = published::bring(&world.ctx, input)
+        .await
+        .expect_err("lowercase number");
+    assert_eq!(preview.code, refusal.code);
+    assert_eq!(preview.field, refusal.field);
+    assert_eq!(refusal.code, "invoice.number_shape");
+    assert_eq!(refusal.field.as_deref(), Some("number"));
     Ok(())
 }

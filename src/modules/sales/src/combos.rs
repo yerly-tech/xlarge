@@ -1,7 +1,7 @@
 //! A combo on a quote or an order (spec 178, A25).
 //!
 //! The combo's price — a price rule when one matches, otherwise the list — is
-//! spread over the chosen products in whole kuruş, the remainder on the last
+//! spread over the chosen products in whole minor units, the remainder on the last
 //! line. Each of those products is its own line. A line typed in by hand is
 //! not this.
 
@@ -50,7 +50,11 @@ async fn parts(
         Some(found) => found,
         None => xlarge_module_products::published::by_id(handle, named)
             .await?
-            .ok_or_else(|| AppError::not_found("sales.no_such_product").on_field("combo"))?,
+            .ok_or_else(|| {
+                AppError::not_found("sales.no_such_product")
+                    .with("product", named)
+                    .on_field("combo")
+            })?,
     };
     let ids = xlarge_module_products::published::chosen(handle, &product.id, choices).await?;
     let (listed, combo_vat) = actions::listed_price(handle, &product.id).await?;
@@ -58,17 +62,24 @@ async fn parts(
     let price = ruled
         .or(listed)
         .ok_or_else(|| AppError::new("sales.price_required").on_field("combo"))?;
-    let shares =
-        xlarge_module_products::published::spread(crate::cost::kurus_of(price)?, ids.len())?;
+    let places = actions::places_of(handle, &base).await?;
+    let shares = xlarge_module_products::published::spread(
+        crate::cost::kurus_of(price, places)?,
+        ids.len(),
+    )?;
     let mut parts = Vec::with_capacity(ids.len());
     for (id, share) in ids.into_iter().zip(shares) {
         let found = xlarge_module_products::published::by_id(handle, &id)
             .await?
-            .ok_or_else(|| AppError::not_found("sales.no_such_product").on_field("choices"))?;
+            .ok_or_else(|| {
+                AppError::not_found("sales.no_such_product")
+                    .with("product", &id)
+                    .on_field("choices")
+            })?;
         let (_, vat) = actions::listed_price(handle, &id).await?;
         parts.push(Part {
             sku: found.sku,
-            price: prices::major_of(share),
+            price: prices::major_of(share, places),
             vat: vat.or_else(|| combo_vat.clone()),
         });
     }

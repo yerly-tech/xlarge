@@ -18,7 +18,38 @@ pub struct Guarded<'a> {
 /// request has its workspace's turn, which it may have waited up to ten
 /// seconds for (`door::workspaces::WAIT`). Each attempt is a transaction of its
 /// own, and nothing is held between two: no transaction, no lock.
-pub(crate) const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+///
+/// Only `worth_another_try` reads it, beside `LEAST_TRIES`.
+const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How many times a contended write is tried at least, however long one of the
+/// tries takes.
+///
+/// `RETRY_FOR` alone gave a write one try when its first took longer than
+/// that on a busy machine: it collided once and was answered `db.busy`. When
+/// every attempt is slower than the pause, one writer of a crowd lands each
+/// round, so a crowd needs about as many tries as it has people. Measured with
+/// `just rehearse slow-tries` (4.1.4 on surrealkv, attempts held 400 ms, ten
+/// rounds a size): five tries landed all of three at once and 39 of 40 with
+/// four at once; six landed every write of two, three, four and six at once.
+/// Eight at once needed eight and sixteen needed seventeen; a crowd that size
+/// is told it is busy once `RETRY_FOR` is over too.
+///
+/// A person does not wait without end for it. The tries are counted, a request
+/// is cut off at thirty seconds by the door (`xlarge_door::Limits::timeout`)
+/// and a read action by `READ_DEADLINE`, whatever try it is on. A write action
+/// has no deadline of its own, for the reason `READ_DEADLINE` gives.
+pub(super) const LEAST_TRIES: u32 = 6;
+
+/// Whether a write that collided on its `attempt`th try, the first of them at
+/// `started`, is tried again: every retry of a person's write asks here.
+pub(crate) fn worth_another_try(attempt: u32, started: std::time::Instant) -> bool {
+    worth_another_try_for(RETRY_FOR, attempt, started)
+}
+
+fn worth_another_try_for(wait: Duration, attempt: u32, started: std::time::Instant) -> bool {
+    attempt < LEAST_TRIES || started.elapsed() < wait
+}
 
 /// How long a schema waits for the apply another process is making (spec 006).
 ///
@@ -29,7 +60,7 @@ pub(crate) const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs
 /// answers `db.busy` rather than waiting for ever.
 pub(crate) const SCHEMA_RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// A collision that outlasted `RETRY_FOR` is told as what it is to a person:
+/// A collision that outlasted `RETRY_FOR` and `LEAST_TRIES` is told as what it is to a person:
 /// busy, try again in a moment. `db.conflict` never reaches anybody; a record
 /// another person changed since it was read is each module's `.stale`.
 pub fn spent(err: AppError) -> AppError {
@@ -104,8 +135,8 @@ pub(crate) async fn define_again_on_conflict(conn: &Surreal<Any>, text: &str) ->
     define_again_on_conflict_for(conn, text, RETRY_FOR).await
 }
 
-/// Run `run` again while it collides, for `RETRY_FOR` from its first try; a
-/// collision still there is `db.busy` (`spent`). Only for something that is
+/// Run `run` again while it collides, for `RETRY_FOR` from its first try and
+/// `LEAST_TRIES` times at least; a collision still there is `db.busy` (`spent`). Only for something that is
 /// the same sent twice as sent once: a definition, an `UPSERT` of the same
 /// content, a `USE`, live queries a failed opening ended. A transaction of
 /// several statements is `Handle::guarded`'s.
@@ -131,7 +162,9 @@ where
     loop {
         attempt += 1;
         match run().await {
-            Err(err) if err.code == "db.conflict" && started.elapsed() < wait => {
+            Err(err)
+                if err.code == "db.conflict" && worth_another_try_for(wait, attempt, started) =>
+            {
                 tracing::debug!(attempt, "two writers collided; trying again");
                 tokio::time::sleep(pause_before(attempt)).await;
             }
@@ -185,6 +218,14 @@ impl Guarded<'_> {
         self
     }
 
+    /// Run the body as a single statement with one answer. On 4.1 a RETURN
+    /// inside an IF exits its statement, so a plain batch would also execute
+    /// all writes following the early return.
+    pub async fn run_block(mut self) -> Result<Committed> {
+        self.body = format!("RETURN {{\n{}\n}}", self.body);
+        self.run().await
+    }
+
     /// How many times to run the body again when two writers collide. A
     /// conflicted transaction committed nothing, so running it again is safe —
     /// unless the body draws from a `DEFINE SEQUENCE`, which is not rolled
@@ -201,25 +242,34 @@ impl Guarded<'_> {
 /// Every statement of an aborted transaction carries a placeholder; exactly one
 /// carries the cause. Picking the lowest-numbered error picks a placeholder, so
 /// the cause is looked for by what it is not.
+///
+/// A placeholder is the whole message and nothing else. A cause may quote one:
+/// a THROW that names an earlier failure in its params is still the cause, and
+/// looking for the phrase inside the message dropped it as filler.
 pub(crate) fn first_real_error(
     errors: std::collections::HashMap<usize, surrealdb::Error>,
 ) -> AppError {
-    const PLACEHOLDERS: [&str; 2] = [
-        "was not executed due to a failed transaction",
-        "the transaction was aborted due to a prior error",
-    ];
     let mut ordered: Vec<(usize, surrealdb::Error)> = errors.into_iter().collect();
     ordered.sort_by_key(|(at, _)| *at);
-    let cause = ordered.iter().find(|(_, err)| {
-        let text = err.to_string();
-        !PLACEHOLDERS.iter().any(|filler| text.contains(filler))
-    });
+    let cause = ordered.iter().find(|(_, err)| !is_placeholder(err));
     match cause {
         Some((at, err)) => crate::error::from_database_error_at(err, Some(*at)),
         // Every error was a placeholder, which should not happen; say so rather
         // than inventing a code.
         None => AppError::internal("db.transaction_failed_without_a_cause"),
     }
+}
+
+/// The two messages SurrealDB 4.1.2 puts on the statements of a transaction
+/// that failed elsewhere (`finalise_slots` in its `dbs/executor.rs`): every
+/// statement before the failure, and the `COMMIT`.
+const PLACEHOLDERS: [&str; 2] = [
+    "The query was not executed due to a failed transaction",
+    "Cannot COMMIT: the transaction was aborted due to a prior error",
+];
+
+fn is_placeholder(err: &surrealdb::Error) -> bool {
+    PLACEHOLDERS.contains(&err.message())
 }
 
 /// A body may not open or close a transaction of its own: the platform's
@@ -248,6 +298,83 @@ pub(super) fn refuse_own_transaction(code: &str) -> Result<()> {
         .any(|token| token.eq_ignore_ascii_case("USE"))
     {
         return Err(AppError::internal("db.body_changes_database").with("statement", "USE"));
+    }
+    Ok(())
+}
+
+/// A body sent with `run` may not end early with a `RETURN` inside an `IF` or
+/// a `FOR` when more statements follow it.
+///
+/// On SurrealDB 4 such a `RETURN` ends only the statement it is in: the
+/// statements after it still run and commit, so a body that answers "already"
+/// writes again. `run_block` sends the body as one block, which the `RETURN`
+/// does end. A `RETURN` in the body's last statement ends nothing that follows,
+/// and an `UPDATE`'s own `RETURN` clause is not a statement of its own, so
+/// neither is refused. `code` has its literals and comments blanked.
+pub(super) fn refuse_early_return(code: &str) -> Result<()> {
+    let bytes = code.as_bytes();
+    // Top-level statements, each with whether it holds an early RETURN.
+    let mut statements: Vec<(bool, bool)> = Vec::new(); // (is IF or FOR, early RETURN)
+    let mut openers: Vec<u8> = Vec::new();
+    let mut start = 0usize;
+    let mut early = false;
+    let mut last_code: Option<u8> = None;
+    let mut i = 0usize;
+    let first_word = |from: usize, to: usize| -> String {
+        code[from..to]
+            .trim_start()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("")
+            .to_ascii_uppercase()
+    };
+    while i < bytes.len() {
+        let c = bytes[i];
+        match c {
+            b'{' | b'(' | b'[' => openers.push(c),
+            b'}' | b')' | b']' => {
+                openers.pop();
+            }
+            b';' if openers.is_empty() => {
+                let word = first_word(start, i);
+                if !code[start..i].trim().is_empty() {
+                    statements.push((word == "IF" || word == "FOR", early));
+                }
+                start = i + 1;
+                early = false;
+            }
+            _ => {}
+        }
+        let word_start = (c.is_ascii_alphabetic())
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'));
+        if word_start
+            && openers.last() == Some(&b'{')
+            && matches!(last_code, Some(b'{') | Some(b';'))
+            && code[i..].len() >= 6
+            && code[i..i + 6].eq_ignore_ascii_case("RETURN")
+            && code[i + 6..]
+                .chars()
+                .next()
+                .is_none_or(|n| !n.is_ascii_alphanumeric() && n != '_')
+        {
+            early = true;
+        }
+        if !c.is_ascii_whitespace() {
+            last_code = Some(c);
+        }
+        i += 1;
+    }
+    if !code[start..].trim().is_empty() {
+        let word = first_word(start, code.len());
+        statements.push((word == "IF" || word == "FOR", early));
+    }
+    let count = statements.len();
+    let early_and_more = statements
+        .iter()
+        .enumerate()
+        .any(|(at, (block, early))| *block && *early && at + 1 < count);
+    if early_and_more {
+        return Err(AppError::internal("db.early_return_needs_a_block"));
     }
     Ok(())
 }
@@ -285,4 +412,36 @@ impl Committed {
         let last = self.statements.saturating_sub(2);
         self.results.take::<T>(last).map_err(AppError::from)
     }
+}
+
+#[cfg(feature = "test-support")]
+tokio::task_local! {
+    static CONFLICT: (&'static str, std::cell::Cell<Option<(Db, crate::clock::Clock)>>);
+}
+
+/// Fail the first matching guarded attempt in this task and move the shared clock.
+#[cfg(feature = "test-support")]
+pub async fn conflict_once<T>(
+    db: &Db,
+    body_contains: &'static str,
+    at: crate::clock::Clock,
+    write: impl Future<Output = T>,
+) -> T {
+    let change = std::cell::Cell::new(Some((db.clone(), at)));
+    CONFLICT.scope((body_contains, change), write).await
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn inject_conflict(body: &str) -> Result<()> {
+    CONFLICT
+        .try_with(|(needle, change)| {
+            if body.contains(needle)
+                && let Some((db, at)) = change.take()
+            {
+                db.set_clock(at);
+                return Err(AppError::new("db.conflict"));
+            }
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
 }

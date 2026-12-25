@@ -28,6 +28,7 @@
 "customer_portal.write" = "Portallinks der Kunden ausstellen und zurückziehen"
 "customer_portal.portal" = "Eigene Proben über einen Portallink einsehen"
 "customer_portal.no_such_link" = "Dieser Link öffnet nichts. Bitten Sie das Labor um einen neuen."
+"customer_portal.no_report_yet" = "Für diese Probe wurde noch kein Bericht ausgestellt."
 "customer_portal.no_such_sample" = "Es gibt keine solche Probe."
 "customer_portal.no_such_partner" = "Es gibt keinen solchen Kunden."
 "customer_portal.already_withdrawn" = "Dieser Link wurde bereits zurückgezogen."

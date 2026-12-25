@@ -92,6 +92,8 @@ pub struct CartView {
     pub discount_kurus: i64,
     pub total_kurus: i64,
     pub currency: String,
+    /// How many places the currency has.
+    pub places: u32,
     pub coupon: Option<String>,
     pub coupon_notice: Option<String>,
     pub distance_href: Option<String>,
@@ -106,8 +108,8 @@ pub struct CartView {
     pub extras: Vec<String>,
 }
 
-/// One priced line. The price is the listing's own kuruş plus the variant's
-/// extra (spec 187). A product with only its default variant adds nothing.
+/// One priced line. The price is the listing's own plus the variant's
+/// extra (spec 187), in whole minor units of the workspace's currency. A product with only its default variant adds nothing.
 #[derive(Debug, Clone)]
 pub struct PricedLine {
     pub listing: String,
@@ -294,6 +296,7 @@ struct OrderWrite<'a> {
     delivery: i64,
     bill: &'a Bill,
     currency: &'a str,
+    places: u32,
     method: &'a str,
     method_name: &'a str,
     lines: &'a [PricedLine],
@@ -310,6 +313,7 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         delivery,
         bill,
         currency,
+        places,
         method,
         method_name,
         lines,
@@ -368,16 +372,9 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         .bind("card_id", quoted.card_id)
         .bind("card_version", quoted.card_version)
         .bind("program", quoted.program_id)
-        .bind("amount", major_text(bill.discount))
+        .bind("amount", crate::tender::major(bill.discount, places))
         .bind("lines", rows)
         .run()
         .await
         .map(|_| ())
-}
-
-/// Whole kuruş as the major unit loyalty stores, two places. 250 is `2.50`.
-fn major_text(kurus: i64) -> String {
-    let whole = kurus.div_euclid(100);
-    let frac = kurus.rem_euclid(100);
-    format!("{whole}.{frac:02}")
 }

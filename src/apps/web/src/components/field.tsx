@@ -687,13 +687,18 @@ function Scanning(props: { name: string; ctx: RenderContext }): JSX.Element {
   const [refused, setRefused] = createSignal(false);
   let stream: MediaStream | null = null;
   let stopped = false;
-  const stop = () => {
+  const release = () => {
     stopped = true;
     closeCamera(stream);
     stream = null;
+  };
+  // Disposal only releases the camera. A signal write during Solid cleanup
+  // throws when navigating away from a form with a scan button.
+  onCleanup(release);
+  const stop = () => {
+    release();
     setOpen(false);
   };
-  onCleanup(stop);
   const start = async (video: HTMLVideoElement) => {
     stopped = false;
     try {

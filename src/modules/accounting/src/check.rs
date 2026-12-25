@@ -36,28 +36,35 @@ pub struct Finding {
 /// Every finding, errors first, then by day.
 pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
     let handle = ctx.handle();
-    let documents = posting::documents(ctx).await?;
     let profiles: HashMap<String, posting::Profile> = posting::profiles(handle)
         .await?
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
+    let documents = posting::documents(ctx, &profiles).await?;
+    let mut drafter = posting::Drafter::new(handle).await?;
     let mut out = Vec::new();
     for document in documents {
         let standing = posting::standing(handle, &document.document).await?;
-        let wanted = document.live && document.gross > Decimal::ZERO;
-        let (day, kind) = match (&standing, wanted) {
-            (None, true) => (document.day.clone(), "not_posted"),
-            (Some(posted), true) if !posted.says(&document) => {
-                (ctx.today().to_string(), "amount_differs")
+        let wanted = posting::wanted(&document);
+        let differs = match (&standing, wanted) {
+            (Some(posted), true) => {
+                !drafter
+                    .still_says(handle, posted, &document, &profiles)
+                    .await?
             }
-            (Some(_), false) => (
-                document
-                    .undone_on
-                    .clone()
-                    .unwrap_or_else(|| ctx.today().to_string()),
-                "not_reversed",
-            ),
+            _ => false,
+        };
+        // The day the run would write it on: a change to something posted
+        // (undone, moved, or reversed and never replaced) on the run's day,
+        // a document never posted on its own.
+        let (day, kind) = match (&standing, wanted) {
+            (None, true) if posting::times_posted(handle, &document.document).await? > 0 => {
+                (ctx.today().to_string(), "not_posted")
+            }
+            (None, true) => (document.day.clone(), "not_posted"),
+            (Some(_), true) if differs => (ctx.today().to_string(), "amount_differs"),
+            (Some(_), false) => (ctx.today().to_string(), "not_reversed"),
             _ => continue,
         };
         // A document whose month is closed is not posted until somebody

@@ -4,6 +4,41 @@
 use super::*;
 
 #[tokio::test]
+async fn a_move_keeps_campaigns_switched_on_beyond_the_kind() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(!entitlement::live(&db, "acme").await?.contains("campaigns"));
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_on",
+            serde_json::json!({"id": "campaigns"}),
+        )
+        .await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("campaigns"));
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let new_db = Db::in_memory().await?;
+    let (_, not_granted) = restore(
+        &new_db,
+        &Store::in_memory(),
+        "acme",
+        "Acme",
+        &takeout,
+        "move",
+    )
+    .await?;
+    let granted = entitlement::live(&new_db, "acme").await?;
+    assert!(granted.contains("campaigns"));
+    assert!(granted.contains("pos"));
+    assert!(!granted.contains("manufacturing"));
+    assert!(not_granted.is_empty(), "{not_granted:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restored_workspace_can_use_what_the_original_could() -> Result<()> {
     // The README's rehearsal ends with signing in to the restored workspace
     // and opening a screen. Every module screen was refused there, because
@@ -462,11 +497,12 @@ async fn a_restore_that_stops_half_way_leaves_nothing_anybody_can_sign_in_to() -
     let store = Store::in_memory();
     a_stocked_workspace(&db).await?;
     // A name this build could not have written, which the clean-up
-    // refuses to splice — after the workspace exists.
+    // refuses to splice — after the workspace exists. A table, because a
+    // takeout's events are never replayed (`surql::without_events`).
     let tampered = a_takeout_with(
         &db,
         &store,
-        "DEFINE EVENT OVERWRITE `not-a-plain-name` ON TABLE stock_move WHEN true THEN {};",
+        "DEFINE TABLE OVERWRITE `not-a-plain-name` SCHEMALESS;",
     )
     .await?;
     let refused = restore(
@@ -630,5 +666,307 @@ async fn a_restore_does_not_lay_fresh_defaults_over_what_was_asked_back() -> Res
         !there.iter().any(|code| code == "H"),
         "a unit deleted on purpose came back: {there:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_move_keeps_pos_off_even_after_startup() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("pos"));
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_off",
+            serde_json::json!({"id": "pos"}),
+        )
+        .await?;
+    let live = entitlement::live(&db, "acme").await?;
+    assert!(!live.contains("pos"));
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let dest = Db::in_memory().await?;
+    let files = Store::in_memory();
+    restore(&dest, &files, "acme", "Acme", &takeout, "move").await?;
+    assert_eq!(entitlement::live(&dest, "acme").await?, live);
+    assert!(
+        entitlement::list(&dest, "acme")
+            .await?
+            .iter()
+            .any(|row| row.module == "pos" && !row.enabled)
+    );
+    // Run the schema and module pass that runs on restart.
+    schema_command(&dest, Some("acme".into()), false).await?;
+    assert_eq!(entitlement::live(&dest, "acme").await?, live);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_missing_module_list_restores_the_preset() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    for key in entitlement::live(&db, "acme").await? {
+        entitlement::revoke(&db, "acme", &key).await?;
+    }
+    let empty = tenant::export(&db, &store, "acme").await?;
+    restore(&db, &store, "empty", "Empty", &empty, "move").await?;
+    schema_command(&db, Some("empty".into()), false).await?;
+    assert!(entitlement::live(&db, "empty").await?.is_empty());
+
+    let (first, rest) = empty.split_once('\n').unwrap();
+    let mut header: serde_json::Value = serde_json::from_str(first).unwrap();
+    header.as_object_mut().unwrap().remove("switchedOn");
+    header.as_object_mut().unwrap().remove("switchedOff");
+    let older = format!("{header}\n{rest}");
+    restore(&db, &store, "older", "Older", &older, "move").await?;
+    assert!(entitlement::live(&db, "older").await?.contains("pos"));
+    Ok(())
+}
+
+async fn cafe_before_module(module: &str) -> Result<String> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains(module));
+    db.platform()
+        .await?
+        .conn()
+        .query("DELETE entitlement WHERE tenant = 'acme' AND module = $module")
+        .bind(("module", module.to_string()))
+        .await?
+        .check()?;
+    tenant::export(&db, &store, "acme").await
+}
+
+#[tokio::test]
+async fn a_preset_module_newer_than_the_takeout_arrives_at_startup() -> Result<()> {
+    let takeout = cafe_before_module("purchase").await?;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    restore(&db, &store, "acme", "Acme", &takeout, "move").await?;
+    assert!(!entitlement::live(&db, "acme").await?.contains("purchase"));
+    schema_command(&db, Some("acme".into()), false).await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("purchase"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restored_pos_brings_its_new_dependency_before_startup() -> Result<()> {
+    let takeout = cafe_before_module("sales").await?;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    restore(&db, &store, "acme", "Acme", &takeout, "move").await?;
+    let live = entitlement::live(&db, "acme").await?;
+    assert!(live.contains("pos"));
+    assert!(live.contains("sales"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restoring_over_a_deleted_key_discards_later_grants_and_plan() -> Result<()> {
+    use xlarge_platform::plan;
+
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision_as(&db, acme(), Some("cafe"), None).await?;
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    modules::registry()?
+        .call(
+            &ctx,
+            "workspace.switch_on",
+            serde_json::json!({"id": "campaigns"}),
+        )
+        .await?;
+    assert!(entitlement::live(&db, "acme").await?.contains("campaigns"));
+    assert!(plan::grandfather_if_unset(&db, "acme").await?);
+    tenant::delete(&db, &store, "acme").await?;
+
+    let to = Landing {
+        key: "acme",
+        name: "Acme",
+        over_deleted: true,
+    };
+    let open = || Ok(std::io::Cursor::new(takeout.as_bytes()));
+    restore_onto(&db, &store, to, open, "move").await?;
+    assert!(!entitlement::live(&db, "acme").await?.contains("campaigns"));
+    assert!(plan::of(&db.platform().await?, "acme").await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restored_rule_runs_and_identity_is_recorded_without_a_restart() -> Result<()> {
+    use xlarge_platform::schema;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    let source = tenant::create(&db, acme()).await?;
+    let handle = db.tenant(&source.id()?).await?;
+    identity::migrate(&handle).await?;
+    entitlement::grant(&db, "acme", "partners", None, None).await?;
+    modules::enable(&handle, "partners").await?;
+    let email = "owner@example.com";
+    let password = "a long enough password";
+    identity::create_user(
+        &handle,
+        NewUser {
+            email: email.into(),
+            name: "Owner".into(),
+            role: Role::Owner,
+            password: Some(password.into()),
+        },
+    )
+    .await?;
+    let grant = identity::sign_in(&handle, email, password).await?;
+    let owner = Ctx::open(&db, &store, "acme", &grant.token).await?;
+    let registry = modules::registry()?;
+    registry
+        .call(
+            &owner,
+            "automation.put",
+            serde_json::json!({
+                "name":"Welcome", "model":"partner", "when":"created",
+                "actions":[{"kind":"mail","address":email,"subject":"Welcome","body":"Hello"}]
+            }),
+        )
+        .await?;
+    // Force a background build even if the export carries the current indexes.
+    handle
+        .conn()
+        .query("DELETE _index_fingerprint:['automation_rule','automation_rule_model']")
+        .await?
+        .check()?;
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let (back, _) = restore(&db, &store, "back", "Back", &takeout, "acme.xlarge").await?;
+    let ctx = Ctx::system(&db, &store, &back.key).await?;
+    registry
+        .call(
+            &ctx,
+            "partners.create",
+            serde_json::json!({"name":"New partner"}),
+        )
+        .await?;
+    let outcomes: Vec<String> = ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE outcome FROM automation_run")
+        .await?
+        .take(0)?;
+    assert_eq!(outcomes, ["done"]);
+    tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, async {
+        while schema::current_version(ctx.handle(), "identity").await?
+            != Some(identity::SCHEMA_VERSION)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Result::Ok(())
+    })
+    .await
+    .expect("identity recorded")
+}
+
+/// Every row of every table stock owns, in order.
+async fn stock_rows(
+    handle: &xlarge_platform::db::Handle,
+) -> Result<std::collections::BTreeMap<String, Vec<serde_json::Value>>> {
+    let info: Option<serde_json::Value> = handle.conn().query("INFO FOR DB").await?.take(0)?;
+    let info = info.unwrap_or_default();
+    let tables = info["tables"].as_object().cloned().unwrap_or_default();
+    let mut found = std::collections::BTreeMap::new();
+    for (table, _) in tables {
+        if table.starts_with("stock_") {
+            let rows: Vec<serde_json::Value> = handle
+                .conn()
+                .query("SELECT * FROM type::table($table) ORDER BY id")
+                .bind(("table", table.clone()))
+                .await?
+                .take(0)?;
+            found.insert(table, rows);
+        }
+    }
+    Ok(found)
+}
+
+/// The place in transit: its warehouse, its usage and its version.
+async fn transit_place(handle: &xlarge_platform::db::Handle) -> Result<Vec<serde_json::Value>> {
+    Ok(handle
+        .conn()
+        .query(
+            "SELECT IF warehouse != NONE THEN record::id(warehouse) END AS warehouse,
+                 usage, version
+             FROM stock_location WHERE code = 'TRANSIT'",
+        )
+        .await?
+        .take(0)?)
+}
+
+/// A takeout from before the place in transit existed: the restored workspace
+/// is given the place on the default warehouse from its first write, so
+/// applying the schema again, as a copy of the workspace does, moves no row.
+#[tokio::test]
+async fn a_restored_workspace_and_its_copy_hold_the_same_place_in_transit() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision(&db, acme()).await?;
+    let old = db.tenant(&TenantId::parse("acme")?).await?;
+    old.conn()
+        .query("DELETE stock_location WHERE code = 'TRANSIT'")
+        .await?
+        .check()?;
+    assert!(transit_place(&old).await?.is_empty());
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let (back, _) = restore(&db, &store, "back", "Back", &takeout, "acme.xlarge").await?;
+    let back = db.tenant_as_server(&back.id()?).await?;
+    bring_up_to_date(&back).await?;
+    assert_eq!(
+        transit_place(&back).await?,
+        [serde_json::json!({ "warehouse": "ana", "usage": "transit", "version": 1 })]
+    );
+
+    let takeout = tenant::export(&db, &store, "back").await?;
+    let (copy, _) = restore(&db, &store, "copy", "Copy", &takeout, "back.xlarge").await?;
+    let copy = db.tenant_as_server(&copy.id()?).await?;
+    let rows = stock_rows(&back).await?;
+    assert_eq!(rows["stock_location"].len(), 7, "{rows:?}");
+    assert_eq!(stock_rows(&copy).await?, rows);
+    Ok(())
+}
+
+/// A workspace an earlier build gave the place without a warehouse is put
+/// right at its next start, once: the start after it writes nothing.
+#[tokio::test]
+async fn a_place_in_transit_without_a_warehouse_is_put_right_once() -> Result<()> {
+    let db = Db::in_memory().await?;
+    provision(&db, acme()).await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    // As the earlier build wrote it.
+    handle
+        .conn()
+        .query(
+            "DELETE stock_location WHERE code = 'TRANSIT';
+             CREATE stock_location SET code = 'TRANSIT', name = 'In transit',
+                 kind = 'transit', usage = 'transit';",
+        )
+        .await?
+        .check()?;
+    let before = transit_place(&handle).await?;
+    assert_eq!(
+        before[0]["warehouse"],
+        serde_json::Value::Null,
+        "{before:?}"
+    );
+    assert_eq!(before[0]["version"], 1, "{before:?}");
+
+    bring_up_to_date(&handle).await?;
+    assert_eq!(
+        transit_place(&handle).await?,
+        [serde_json::json!({ "warehouse": "ana", "usage": "transit", "version": 2 })]
+    );
+    let rows = stock_rows(&handle).await?;
+    bring_up_to_date(&handle).await?;
+    assert_eq!(stock_rows(&handle).await?, rows, "a second start wrote");
     Ok(())
 }

@@ -67,6 +67,9 @@ fn shop_actions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let record = input["record"].as_str().unwrap_or_default().to_string();
                     let what = input["what"].as_str().unwrap_or_default().to_string();
+                    if what == "cut-before" {
+                        BEFORE.pause().await;
+                    }
                     let mut written = ctx
                         .handle()
                         .guarded(
@@ -81,6 +84,14 @@ fn shop_actions() -> Vec<ActionDef> {
                         .bind("by", ctx.actor())
                         .run()
                         .await?;
+                    if what == "panic-after" {
+                        use std::sync::atomic::{AtomicBool, Ordering};
+                        static FIRST: AtomicBool = AtomicBool::new(true);
+                        assert!(!FIRST.swap(false, Ordering::Relaxed), "panic after insert");
+                    }
+                    if what == "cut-after" {
+                        AFTER.pause().await;
+                    }
                     let line: Vec<serde_json::Value> = written.take(1)?;
                     Ok(line.into_iter().next().unwrap_or_default())
                 })
@@ -139,6 +150,12 @@ fn shop_actions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    if input["hold"] == true {
+                        let _running = RUNNING.try_acquire().expect("room for all five waves");
+                        STARTED.add_permits(1);
+                        RELEASE.acquire().await.expect("release").forget();
+                        return Ok(serde_json::json!({}));
+                    }
                     let id = input["id"].as_str().unwrap_or_default();
                     let record = format!("tab:{id}");
                     ctx.handle()
@@ -213,7 +230,7 @@ async fn lines_of(ctx: &Ctx, record: &str) -> Result<serde_json::Value> {
     let mut found = ctx
         .handle()
         .conn()
-        .query("SELECT what, by, at FROM tab_line WHERE tab = type::record($record) ORDER BY at")
+        .query("SELECT record::id(id) AS id, what, by, at FROM tab_line WHERE tab = type::record($record) ORDER BY at")
         .bind(("record", record.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -308,7 +325,18 @@ show = "what"
 value = "what"
 "#;
 
+thread_local! {
+    // Each restore reconciliation asks for the build's definitions before
+    // walking every table. Count on the current-thread test runtime.
+    static SCHEMA_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Product for Shop {
+    fn schema_texts(&self) -> Vec<&'static str> {
+        SCHEMA_SCANS.set(SCHEMA_SCANS.get() + 1);
+        Vec::new()
+    }
+
     fn registry(&self) -> Result<Registry> {
         let mut registry = Registry::new();
         registry.add(xlarge_platform::actions::definitions())?;
@@ -2037,6 +2065,183 @@ async fn a_screen_that_follows_its_tab_says_what_to_follow() {
     );
 }
 
+// Only the disconnect walk uses these two markers in the shop fixture.
+#[derive(Default)]
+struct Cut {
+    paused: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    disconnected: tokio::sync::Notify,
+}
+static BEFORE: std::sync::LazyLock<Cut> = std::sync::LazyLock::new(Cut::default);
+static AFTER: std::sync::LazyLock<Cut> = std::sync::LazyLock::new(Cut::default);
+
+struct SignalOnDrop<'a>(&'a tokio::sync::Notify);
+impl Drop for SignalOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+impl Cut {
+    async fn pause(&self) {
+        self.paused.notify_one();
+        self.release.notified().await;
+    }
+}
+
+#[tokio::test]
+async fn once_finishes_when_the_socket_closes_before_the_write() {
+    cut_write(&BEFORE, "cut-before").await;
+}
+
+#[tokio::test]
+async fn once_finishes_when_the_socket_closes_after_the_write() {
+    cut_write(&AFTER, "cut-after").await;
+}
+
+async fn cut_write(cut: &'static Cut, key: &str) {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::timeout;
+    use xlarge_platform::db::TEST_BUDGET;
+
+    let shop = a_shop().await;
+    let pass = shop.pass("t4", "4444").await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+    let address = listener.local_addr().expect("address");
+    let router = shop.router.clone().layer(axum::middleware::from_fn(
+        move |request, next: axum::middleware::Next| async move {
+            let _connection = SignalOnDrop(&cut.disconnected);
+            next.run(request).await
+        },
+    ));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let input = serde_json::json!({ "what": key });
+    let body = serde_json::json!({ "surfaceId": "", "action": "shop.tab_add", "context": input });
+    let request = format!(
+        "POST /api/v1/action HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nAuthorization: Bearer {pass}\r\nIdempotency-Key: {key}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.to_string().len()
+    );
+    let mut socket = TcpStream::connect(address).await.expect("connect");
+    socket.write_all(request.as_bytes()).await.expect("send");
+    timeout(TEST_BUDGET, cut.paused.notified())
+        .await
+        .expect("write started");
+    drop(socket);
+    timeout(TEST_BUDGET, cut.disconnected.notified())
+        .await
+        .expect("handler dropped");
+    cut.release.notify_one();
+    // The same drain the server awaits on shutdown must include this
+    // write even though no HTTP handler is waiting for its answer.
+    timeout(TEST_BUDGET, xlarge_platform::once::drain())
+        .await
+        .expect("the disconnected write settled");
+    let (status, answer) = shop.action_once(&pass, key, "shop.tab_add", input).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["repeated"], true);
+    let lines = shop.lines_at("t4").await;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["id"], answer["id"]);
+    assert_eq!(lines[0]["what"], key);
+    server.abort();
+}
+
+#[tokio::test]
+async fn once_keeps_the_key_on_panic_after_an_insert() {
+    let shop = a_shop().await;
+    let pass = shop.pass("t4", "4444").await;
+    let input = serde_json::json!({"what":"panic-after"});
+    let (status, _) = shop
+        .action_once(&pass, "panic", "shop.tab_add", input.clone())
+        .await;
+    assert_eq!(status, 500);
+    let (status, answer) = shop
+        .action_once(&pass, "panic", "shop.tab_add", input)
+        .await;
+    assert_eq!(shop.lines_at("t4").await.len(), 1);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["code"], "once.in_flight");
+}
+
+// Only the workspace walk below holds counter writes. The running permit
+// drops on cancellation too, so the count measures live work, not starts.
+static RUNNING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(100);
+static STARTED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+static RELEASE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+
+#[tokio::test]
+async fn workspace_turns_bound_keyed_writes_after_callers_leave() {
+    use xlarge_door::workspaces::{IN_FLIGHT, Served, Turns};
+    use xlarge_platform::db::TEST_BUDGET;
+    let shop = a_shop().await;
+    let token = shop.token("owner@example.com").await;
+    let turns = Turns::default();
+    let permits = turns.of(&shop.tenant, true);
+    let router = xlarge_door::http::router(xlarge_door::http::Api {
+        db: shop.db.clone(),
+        files: shop.store.clone(),
+        registry: Shop.registry().expect("a registry"),
+        served: Served::ByHost {
+            domain: "lab.test".into(),
+        },
+        turns,
+        limits: xlarge_door::Limits::testing(),
+        client_header: None,
+    });
+    let mut counts = Vec::new();
+    // First, an unkeyed control. Then five waves with distinct keys.
+    for wave in 0..=5 {
+        let mut callers = tokio::task::JoinSet::new();
+        for n in 0..20 {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/action")
+                .header("host", "corner.lab.test")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"));
+            if wave > 0 {
+                request = request.header("idempotency-key", format!("held-{wave}-{n}"));
+            }
+            let body = serde_json::json!({
+                "surfaceId": "", "action": "shop.counter_close", "context": { "hold": true }
+            });
+            callers.spawn(
+                router
+                    .clone()
+                    .oneshot(request.body(Body::from(body.to_string())).expect("request")),
+            );
+        }
+        // Each caller either entered the handler or waited out its turn.
+        tokio::time::timeout(TEST_BUDGET, async {
+            for _ in 0..20 {
+                tokio::select! {
+                    start = STARTED.acquire() => start.expect("started").forget(),
+                    result = callers.join_next() => {
+                        let response = result.expect("caller").expect("task").expect("response");
+                        assert_eq!(response.status(), 429);
+                        let body = axum::body::to_bytes(response.into_body(), 4096).await.expect("body");
+                        let error: serde_json::Value = serde_json::from_slice(&body).expect("error");
+                        assert_eq!(error["code"], "workspace.busy");
+                    }
+                }
+            }
+        }).await.expect("all calls accounted for");
+        callers.shutdown().await;
+        counts.push(100 - RUNNING.available_permits());
+    }
+    RELEASE.add_permits(100);
+    tokio::time::timeout(TEST_BUDGET, xlarge_platform::once::drain())
+        .await
+        .expect("settled");
+    assert_eq!(
+        counts,
+        [0, IN_FLIGHT, IN_FLIGHT, IN_FLIGHT, IN_FLIGHT, IN_FLIGHT]
+    );
+    assert_eq!(permits.available_permits(), IN_FLIGHT);
+}
+
 /// A line sent twice with one retry key lands once, and both answers name the
 /// same line; the key for another action is refused (spec 032).
 #[tokio::test]
@@ -2690,6 +2895,7 @@ async fn a_product_puts_a_takeout_back() {
         .await
         .expect("a takeout");
 
+    SCHEMA_SCANS.set(0);
     let (restored, not_granted) = xlarge_door::restore::restore_from(
         &Shop,
         &shop.db,
@@ -2701,6 +2907,7 @@ async fn a_product_puts_a_takeout_back() {
     )
     .await
     .expect("put back");
+    assert_eq!(SCHEMA_SCANS.get(), 1, "restore needs one catalog cleanup");
     assert_eq!(restored.state, tenant::State::Active.to_string());
     assert!(not_granted.is_empty(), "{not_granted:?}");
 
@@ -2731,6 +2938,34 @@ async fn a_product_puts_a_takeout_back() {
         .expect("the chain");
     let noted: Vec<String> = noted.take(0).expect("entries");
     assert_eq!(noted.len(), 1, "{noted:?}");
+}
+
+/// A takeout's rows are put back without the field checks, so an account
+/// this build would refuse must keep the whole workspace closed, even when
+/// the other accounts could sign in.
+#[tokio::test]
+async fn a_takeout_with_an_invalid_email_stays_suspended() {
+    let shop = a_shop().await;
+    let takeout = tenant::export(&shop.db, &shop.store, "corner")
+        .await
+        .expect("a takeout");
+    let bad = takeout.replace("staff@example.com", "invalid-address");
+    assert_ne!(bad, takeout);
+    let refused = xlarge_door::restore::restore_from(
+        &Shop,
+        &shop.db,
+        &shop.store,
+        "corner_bad",
+        "The corner shop, broken",
+        || Ok(std::io::Cursor::new(bad.as_bytes())),
+        "a test",
+    )
+    .await
+    .expect_err("the bad address must stop the restore");
+    assert_eq!(refused.code, "db.invalid_value", "{refused:?}");
+    assert_eq!(refused.field.as_deref(), Some("email"), "{refused:?}");
+    let workspace = tenant::get(&shop.db, "corner_bad").await.expect("created");
+    assert_eq!(workspace.state, tenant::State::Suspended.to_string());
 }
 
 /// A picker filled by the screen's read about its record is told what that

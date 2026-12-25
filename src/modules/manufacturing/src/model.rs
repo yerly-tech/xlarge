@@ -199,6 +199,8 @@ pub struct OrderRow {
     pub lot: Option<String>,
     pub materials: Option<Decimal>,
     pub conversion: Option<Decimal>,
+    /// Currency precision at completion. Older orders used two places.
+    pub places: Option<u32>,
     pub done_at: Option<chrono::DateTime<chrono::Utc>>,
     pub version: i64,
 }

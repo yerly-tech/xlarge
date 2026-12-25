@@ -85,7 +85,7 @@ pub struct Server {
     /// The arguments a plan will run with. They are not part of the plan an
     /// agent reads.
     pending: BTreeMap<String, Map<String, Value>>,
-    /// The Odoo door. A call counts. `apply` is the only commit.
+    /// The import door. A call counts. `apply` is the only commit.
     import_door: Box<dyn office::ImportDoor>,
     /// The public keys a release manifest's two signatures are checked
     /// against, for install and update alike: the ones this binary carries. A
@@ -257,7 +257,7 @@ impl Server {
         pretty(&plan)
     }
 
-    /// Dry-run an Odoo export and remember the plan. The folder is counted.
+    /// Dry-run an export from another ERP and remember the plan. The folder is counted.
     /// Nothing is committed.
     fn plan_import(&mut self, arguments: &Map<String, Value>) -> Result<String, String> {
         let folder = required(arguments, "folder")?;
@@ -278,7 +278,7 @@ impl Server {
                 Offer {
                     action: "import".into(),
                     steps: vec![
-                        "count the export with odoo.preview and write nothing".into(),
+                        "count the export with erp_import.preview and write nothing".into(),
                         "commit those counts only when apply repeats this plan".into(),
                     ],
                     changes: format!(
@@ -399,7 +399,7 @@ struct Draft {
 /// The core's tools, then `apply`, then `import`, then the fleet tools.
 /// `tools/list` is this. [`tools`] stays the core list, so the 147 test that
 /// the two faces share one list still has nothing extra in it. `import` is
-/// the Odoo dry run (spec 182, task 11b): it returns a plan and writes nothing.
+/// the import dry run (spec 182, task 11b): it returns a plan and writes nothing.
 fn listed_tools() -> Vec<Value> {
     let mut all = tools();
     all.push(apply_tool());
@@ -408,11 +408,11 @@ fn listed_tools() -> Vec<Value> {
     all
 }
 
-/// `import` is the Odoo dry run, not one of the core's actions. `apply` commits it.
+/// `import` is the import dry run, not one of the core's actions. `apply` commits it.
 fn import_tool() -> Value {
     json!({
         "name": "import",
-        "description": "Dry-run an Odoo export (odoo.preview). Returns a plan and changes nothing. apply with the plan id commits it (odoo.commit) when the preview digest still matches.",
+        "description": "Dry-run an export from another ERP (erp_import.preview). Returns a plan and changes nothing. apply with the plan id commits it (erp_import.commit) when the preview digest still matches.",
         "inputSchema": {
             "type": "object",
             "properties": {

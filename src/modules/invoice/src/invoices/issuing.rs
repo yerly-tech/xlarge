@@ -61,15 +61,17 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         }
         None => ctx.today().to_string(),
     };
-    let (rate, rate_day) = if found.row.currency == found.row.base_currency {
-        (None, None)
+    let due_on = day_after(&today, found.row.payment_days)?;
+    let (rate, rate_kind, rate_day) = if found.row.currency == found.row.base_currency {
+        (None, None, None)
     } else if let Some(typed) = input.rate {
         if typed <= Decimal::ZERO {
             return Err(AppError::new("invoice.needs_a_rate").on_field("rate"));
         }
-        // Six places at most (403).
+        // Six places at most (403). It is the person's rate, not the bank's.
         (
             Some(xlarge_platform::money::Rounding::HalfUp.apply(typed, 6)),
+            Some("typed"),
             Some(today.clone()),
         )
     } else {
@@ -83,7 +85,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                 .with("currency", &found.row.currency)
                 .on_field("rate")
         })?;
-        (Some(bank.rate), Some(bank.day))
+        (Some(bank.rate), Some("tcmb_forex_buying"), Some(bank.day))
     };
     let identity = crate::identity::get(handle).await?;
     let letters = match profile {
@@ -132,6 +134,24 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     let places = u32::try_from(found.row.places).unwrap_or(2);
     let (plug, plug_account) =
         crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
+    // What the sale puts on the books in the workspace's currency, stored now
+    // in its whole minor units so a later run reads the same: the gross at
+    // the rate, the VAT converted on its own, the net the rest, and what is
+    // owed, the gross less the withheld VAT (the receivables spec, section 2).
+    // Our return to a supplier is the purchase's and keeps its own formula.
+    let base = if found.row.kind == "return" {
+        None
+    } else {
+        let at = places_of(handle, &found.row.base_currency).await?;
+        let gross = crate::allocation::converted(found.net + found.vat, rate, at)?;
+        let vat = crate::allocation::converted(found.vat, rate, at)?;
+        let withheld = crate::allocation::converted(found.withheld, rate, at)?;
+        Some((
+            crate::allocation::minus(gross, vat)?,
+            vat,
+            crate::allocation::minus(gross, withheld)?,
+        ))
+    };
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
@@ -144,12 +164,14 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
              }};
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
-                 profile = $profile, issued_on = $today,
+                 profile = $profile, issued_on = $today, due_on = $due_on,
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
-                 rate_kind = IF ($rate ?? NONE) = NONE THEN NONE ELSE 'tcmb_forex_buying' END,
+                 rate_kind = $rate_kind ?? NONE,
                  rate_day = $rate_day ?? NONE,
                  rounding = type::decimal($rounding),
                  rounding_account = $rounding_account ?? NONE,
+                 base_net = $base_net ?? NONE, base_vat = $base_vat ?? NONE,
+                 base_owed = $base_owed ?? NONE,
                  seller_account = {{ iban: $seller_iban ?? NONE }},
                  version = version + 1
              WHERE {READ_IN};
@@ -168,6 +190,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("profile", profile.to_string())
         .bind("today", today)
         .bind("rate", rate.map(|rate| rate.to_string()))
+        .bind("rate_kind", rate_kind)
         .bind("rate_day", rate_day)
         .bind("customs", customs)
         .bind("figures", figures_of(&found.lines))
@@ -182,8 +205,11 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("gross", (found.gross + plug).to_string())
         .bind("rounding", plug.to_string())
         .bind("rounding_account", plug_account)
+        .bind("base_net", base.map(|(net, _, _)| net))
+        .bind("base_vat", base.map(|(_, vat, _)| vat))
+        .bind("base_owed", base.map(|(_, _, owed)| owed))
         .bind("seller_iban", seller_iban)
-        .bind("due_on", found.row.due_on.clone())
+        .bind("due_on", due_on)
         .run()
         .await?;
     let issued = get(handle, &found.row.id).await?;
@@ -322,8 +348,7 @@ pub(crate) async fn the_series(handle: &Handle, key: &str) -> Result<()> {
     .map(|_| ())
 }
 
-/// Cancel an issued invoice before it is sent: only its state moves, and its
-/// number stays (397, 398).
+/// Cancel an issued invoice before it is sent, keeping its number (397, 398).
 pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     let handle = ctx.handle();
     let whole = get(handle, &at.id).await?;
@@ -332,8 +357,12 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     if found.state != "issued" {
         return Err(AppError::new("invoice.cannot_move").on_field("state"));
     }
-    // Something paid or returned against it is voided first (spec 026).
-    if whole.payments.iter().any(|payment| payment.live)
+    // Something paid or returned against it is voided first (spec 026). A
+    // payment given back whole holds nothing and is no reason to refuse.
+    if whole
+        .payments
+        .iter()
+        .any(|payment| payment.live && !payment.held.is_zero())
         || whole.returns.iter().any(|back| back.live)
     {
         return Err(AppError::new("invoice.has_payments").on_field("state"));
@@ -342,6 +371,14 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     if crate::notes::stands_against(handle, &found.id).await? {
         return Err(AppError::new("invoice.has_a_price_note").on_field("state"));
     }
+    let today = ctx.today().to_string();
+    let standing = crate::allocation::standing(handle, &whole, None).await?;
+    let differences = standing.closing_fx(
+        crate::allocation::minus(0, standing.owed)?,
+        crate::allocation::minus(0, standing.base)?,
+        format!("cancel:{}", found.id),
+        &today,
+    )?;
     // The other company's draft is cancelled first. A posted bill stays, and
     // the warning rides on the answer. A failed cancel leaves this invoice
     // issued, so the cancel can be retried (spec 189).
@@ -349,13 +386,17 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "UPDATE type::record('invoice', $id) SET state = 'cancelled', cancelled_on = $today,
-                 version = version + 1 WHERE {READ_IN};",
+            "LET $moved = (UPDATE type::record('invoice', $id) SET state = 'cancelled', cancelled_on = $today,
+                 settlement_fx = array::concat(settlement_fx ?? [], $differences),
+                 version = version + 1 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
         ))
         .bind("id", found.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
-        .bind("today", ctx.today().to_string())
+        .bind("today", today)
+        .bind("seen", standing.version)
+        .bind("differences", differences)
         .run()
         .await?;
     let mut invoice = get(handle, &found.id).await?;

@@ -56,6 +56,13 @@ impl cards::Cards for Fake {
                 .lock()
                 .expect("charges")
                 .push(charge.description.clone());
+            // What a charge that names no currency is sent in.
+            if charge.description.starts_with("in-") {
+                assert_eq!(
+                    charge.description,
+                    format!("in-{}-{}", charge.currency, charge.places)
+                );
+            }
             // Sent, and no answer in time: the money may have been taken.
             if charge.description.starts_with("timeout-") {
                 assert!(
@@ -96,6 +103,10 @@ impl cards::Cards for Fake {
 static WIRED: LazyLock<()> = LazyLock::new(|| cards::wire(&FAKE));
 
 async fn ready() -> Result<(Handle, Ctx)> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<(Handle, Ctx)> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-16T09:00:00Z").expect("an instant"));
@@ -105,7 +116,7 @@ async fn ready() -> Result<(Handle, Ctx)> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("UTC".into()),
-            base_currency: Some("TRY".into()),
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -151,15 +162,76 @@ async fn the_number_is_not_kept_and_the_token_is() -> Result<()> {
     assert_eq!(stored.card_token, "token-1");
     assert_eq!(stored.last_four, "1111");
     assert_eq!(stored.brand, "VISA");
-    // Nothing in the table holds a card number.
-    let raw = serde_json::to_string(&cards::listed(&handle).await?)
-        .map_err(|_| xlarge_platform::error::AppError::internal("test"))?;
-    assert!(!raw.contains("4111"), "{raw}");
-    assert!(!raw.contains("1111 1111"), "{raw}");
-    // The list is what `payment.read` is shown. The provider's token pays.
+    // Nothing stored in the row holds the card number, as a field of its own
+    // or inside another field.
+    let mut rows = handle
+        .conn()
+        .query("SELECT provider, card_token, brand, last_four, label, version FROM stored_card")
+        .await
+        .map_err(AppError::from)?;
+    let kept: Vec<serde_json::Value> = rows.take(0).map_err(AppError::from)?;
+    assert_eq!(kept.len(), 1, "one stored card row: {kept:?}");
+    let mut stored_fields = Vec::new();
+    for row in &kept {
+        fields_outside_ids_and_times(row, "stored_card", &mut stored_fields);
+    }
+    for (field, value) in &stored_fields {
+        assert!(
+            !value.contains("4111"),
+            "{field} holds the card number: {value}"
+        );
+    }
+    // The list is what `payment.read` is shown. Nothing shown holds the card
+    // number, and the provider token pays without being shown.
+    let listed = cards::listed(&handle).await?;
+    assert_eq!(listed.len(), 1, "the stored card is listed");
+    let listed_json = serde_json::to_value(&listed).map_err(|_| AppError::internal("test"))?;
+    let mut listed_fields = Vec::new();
+    fields_outside_ids_and_times(&listed_json, "listed", &mut listed_fields);
+    for (field, value) in &listed_fields {
+        assert!(
+            !value.contains("4111"),
+            "{field} shows the card number: {value}"
+        );
+    }
+    let raw = serde_json::to_string(&listed_json).map_err(|_| AppError::internal("test"))?;
     assert!(!raw.contains("token-1"), "{raw}");
     assert!(!raw.contains("cardToken"), "{raw}");
     Ok(())
+}
+
+/// Every string and whole number a value holds, except an id or a timestamp:
+/// the ULID of a row and its fractional seconds are not card fields and may
+/// hold any digits, including those of the number the person typed.
+fn fields_outside_ids_and_times(
+    value: &serde_json::Value,
+    at: &str,
+    out: &mut Vec<(String, String)>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                if key == "id" || key == "createdAt" || key == "created_at" {
+                    continue;
+                }
+                let path = if at.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{at}.{key}")
+                };
+                fields_outside_ids_and_times(child, &path, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                fields_outside_ids_and_times(child, &format!("{at}[{index}]"), out);
+            }
+        }
+        serde_json::Value::String(text) => out.push((at.to_string(), text.clone())),
+        serde_json::Value::Number(number) => out.push((at.to_string(), number.to_string())),
+        serde_json::Value::Bool(flag) => out.push((at.to_string(), flag.to_string())),
+        serde_json::Value::Null => {}
+    }
 }
 
 /// A log of what the person typed would be the number and the CVC. `Debug`
@@ -351,5 +423,51 @@ async fn storing_a_card_does_not_write_the_number_or_the_cvc_on_the_chain() -> R
     assert!(!chain.contains(cvc), "{chain}");
     assert!(!chain.contains("token-1"), "{chain}");
     assert!(chain.contains("[redacted]"), "{chain}");
+    Ok(())
+}
+
+/// A charge that names no currency is in the workspace's own, at the places
+/// that currency has: 12345 is so many yen, never so many kuruş.
+#[tokio::test]
+async fn a_charge_without_a_currency_is_in_the_workspace_s_own() -> Result<()> {
+    LazyLock::force(&WIRED);
+    for (currency, places) in [("JPY", 0), ("KWD", 3), ("TRY", 2)] {
+        let (_handle, ctx) = ready_in(currency).await?;
+        let stored = cards::store(&ctx, card()).await?;
+        let charged = cards::charge(
+            &ctx,
+            cards::Charging {
+                card: stored.id,
+                amount_kurus: 12345,
+                currency: None,
+                description: Some(format!("in-{currency}-{places}")),
+                idempotency_key: None,
+            },
+        )
+        .await?;
+        assert_eq!(charged.amount_kurus, 12345, "{currency}");
+    }
+    Ok(())
+}
+
+/// The terminal's adapter asks for lira. A till in another currency is
+/// refused by name; one in lira goes on to the missing key.
+#[tokio::test]
+async fn the_terminal_is_asked_for_lira_alone() -> Result<()> {
+    for (currency, code) in [
+        ("JPY", "payment.provider_currency"),
+        ("KWD", "payment.provider_currency"),
+        ("TRY", "payment.terminal_no_key"),
+    ] {
+        let (_handle, ctx) = ready_in(currency).await?;
+        let asked = xlarge_module_payment::terminal::Starting {
+            amount_kurus: 1234,
+            reference: "POS-1".into(),
+        };
+        let why = xlarge_module_payment::terminal::start(&ctx, asked)
+            .await
+            .expect_err("no payment is started");
+        assert_eq!(why.code, code, "{currency}");
+    }
     Ok(())
 }

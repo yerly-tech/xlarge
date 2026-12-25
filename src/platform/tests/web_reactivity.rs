@@ -76,3 +76,8 @@ fn a_list_with_a_parent_nests_what_it_already_holds_and_a_collapse_hides_the_chi
 fn a_write_keeps_one_key_until_the_server_has_answered_it() {
     run_web("tests/write-key.mjs");
 }
+
+#[test]
+fn assistant_steps_are_reviewed_and_sent_once() {
+    run_web("tests/assistant-step.mjs");
+}

@@ -1,0 +1,1 @@
+- Rich text is cleaned with ammonia 4.2.7, which closes RUSTSEC-2026-0716. The product's cleaner never allowed the tags it is about.

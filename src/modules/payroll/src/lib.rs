@@ -6,6 +6,7 @@ pub mod actions;
 pub mod approvals;
 pub mod cards;
 pub mod events;
+pub mod exemption;
 pub mod hooks;
 pub mod model;
 pub mod rates;

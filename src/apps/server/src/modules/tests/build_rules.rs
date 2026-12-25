@@ -586,3 +586,68 @@ fn no_module_declares_a_job_inside_its_seed() {
         wrong.join("\n")
     );
 }
+
+#[test]
+fn assistant_reviews_use_the_submitting_forms_words_and_formats() {
+    let built = registry().expect("the registry");
+    for (action, key, label, format) in [
+        (
+            "sales.create_quote",
+            "partner",
+            "sales.field.partner",
+            "record",
+        ),
+        (
+            "sales.create_quote",
+            "validUntil",
+            "sales.field.valid_until",
+            "date",
+        ),
+        (
+            "accounting.add_simple_entry",
+            "amount",
+            "accounting.field.amount",
+            "decimal",
+        ),
+        (
+            "invoice.record_payment",
+            "amount",
+            "invoice.field.amount",
+            "decimal",
+        ),
+        (
+            "accounting.add_entry",
+            "lines.account",
+            "accounting.field.account",
+            "record",
+        ),
+        (
+            "accounting.add_entry",
+            "lines.debit",
+            "accounting.field.debit",
+            "money",
+        ),
+        (
+            "accounting.add_entry",
+            "lines.credit",
+            "accounting.field.credit",
+            "money",
+        ),
+    ] {
+        let lookup = (action.to_string(), key.to_string());
+        let field = built
+            .screens()
+            .find_map(|screen| screen.review_fields.get(&lookup));
+        assert_eq!(
+            field.map(|field| (field.label.as_str(), field.format.as_str())),
+            Some((label, format)),
+            "{action} {key}"
+        );
+        if key == "lines.account" {
+            assert_eq!(
+                field.and_then(|field| field.lookup.as_deref()),
+                Some("accounting.account")
+            );
+        }
+    }
+}

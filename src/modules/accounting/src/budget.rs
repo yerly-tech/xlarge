@@ -153,6 +153,11 @@ struct StoredLine {
     id: String,
     budget: String,
     budget_name: String,
+    /// The folded name the list orders by: SurrealDB sorts only by what the
+    /// projection holds, so a path such as `budget.name_key` left out of it
+    /// would leave the rows in the order they happen to be read.
+    #[allow(dead_code)]
+    budget_key: String,
     budget_action: String,
     first_day: String,
     last_day: String,
@@ -198,9 +203,9 @@ fn signed(kind: &str, debit: Decimal, credit: Decimal) -> Decimal {
 }
 
 /// The actuals of one stored line, read from the journal the way the block
-/// event reads them: VUK rows over the line's days, portions in kurus over
-/// 100, nothing stored beside the line.
-fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
+/// event reads them: VUK rows over the line's days, portions as whole minor
+/// units at the currency's `places`, nothing stored beside the line.
+fn usage(line: &StoredLine, flat: &[FlatLine], places: u32) -> Decimal {
     let sign = if is_credit_normal(&line.account_kind) {
         -Decimal::ONE
     } else {
@@ -214,7 +219,7 @@ fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
                 .filter(|bit| &bit.account == cost_centre)
                 .map(|bit| bit.kurus)
                 .sum();
-            sign * Decimal::new(kurus, 2)
+            sign * Decimal::new(kurus, places)
         }
         None => {
             let (debit, credit) = own
@@ -226,10 +231,31 @@ fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
     }
 }
 
+/// The places of the workspace's currency, which a portion is stored at.
+async fn places(ctx: &Ctx) -> Result<u32> {
+    xlarge_platform::money::base_places(ctx, xlarge_module_currency::published::places_of).await
+}
+
+/// Put the currency's places on the lines written before a line kept them.
+/// The posting run calls this before it writes portions, and nothing else
+/// writes new ones. A currency of two places changes no line.
+pub async fn keep_places(ctx: &Ctx) -> Result<()> {
+    ctx.handle()
+        .guarded(
+            "UPDATE budget_line SET places = $places, version = version + 1
+             WHERE (places ?? 2) != $places;",
+        )
+        .bind("places", places(ctx).await?)
+        .run()
+        .await?;
+    Ok(())
+}
+
 /// Every budget line with its actuals against the amount, the budgets
 /// screen's rows. Budgets are a handful a workspace keeps by hand, so the
-/// list is read whole and paged in memory. The search box asks by the
-/// budget's name, the way every list answers what was typed into it.
+/// list is read whole and paged in memory, by budget name, then account code
+/// and cost centre. The search box asks by the budget's name, the way every
+/// list answers what was typed into it.
 pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>> {
     let handle = ctx.handle();
     let search = if page.searched().is_some() {
@@ -246,9 +272,10 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
                     account.code AS account_code, account.kind AS account_kind,
                     IF analytic = NONE THEN NONE ELSE record::id(analytic) END AS analytic,
                     analytic.code AS analytic_code,
-                    amount, version             FROM budget_line
+                    budget.name_key AS budget_key, amount, version
+             FROM budget_line
              WHERE ($all OR budget.archived = false){search}
-             ORDER BY budget.name_key, account_code, analytic_code"
+             ORDER BY budget_key, account_code, analytic_code"
         ))
         .bind(("all", tidy(filter.show).as_deref() == Some("all")))
         .bind(("query", page.searched().map(str::to_string)))
@@ -282,9 +309,10 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
         }
         _ => Vec::new(),
     };
+    let places = places(ctx).await?;
     let mut lines = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
-        let actual = usage(&row, &flat);
+        let actual = usage(&row, &flat, places);
         let remaining = row.amount - actual;
         lines.push(Line {
             id: row.id,
@@ -468,7 +496,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
                 "SELECT VALUE record::id(id) FROM budget_line
                  WHERE budget = type::record('budget', $budget) AND account = type::record('account', $account)
                    AND (IF analytic = NONE THEN 'none' ELSE record::id(analytic) END) = ($given ?? 'none')
-                 LIMIT 1",
+                 ORDER BY id LIMIT 1",
             )
             .bind(("budget", budget.id.clone()))
             .bind(("account", account.clone()))
@@ -488,8 +516,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
                  account = type::record('account', $account),
                  analytic = IF ($analytic ?? NONE) = NONE THEN NONE
                      ELSE type::record('analytic_account', $analytic) END,
-                 amount = type::decimal($amount);",
+                 amount = type::decimal($amount), places = $places;",
         )
+        .bind("places", places(ctx).await?)
         .bind("id", id.clone())
         .bind("budget", budget.id.clone())
         .bind("account", account)

@@ -1,0 +1,617 @@
+use std::cell::{RefCell, RefMut};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use super::model::written_out;
+use super::take::with_server_read_access;
+use super::*;
+use crate::Error;
+use crate::fake::{FakeDocker, FakeSystem, WorkspaceBytes, at};
+use crate::manifest::{Images, PinnedImage, ReleaseManifest};
+use crate::status::StatusReport;
+
+fn temp_folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!(
+        "harbor-backup-{name}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("temp folder");
+    folder
+}
+
+fn stack(folder: &Path) -> BackupRequest {
+    let install = folder.join("install");
+    std::fs::create_dir_all(&install).expect("install folder");
+    let manifest = ReleaseManifest {
+        database_version: Some(crate::manifest::BEFORE_4.into()),
+        version: "0.1.0".into(),
+        images: Images {
+            database: PinnedImage {
+                image: "surrealdb/surrealdb".into(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+            },
+            server: PinnedImage {
+                image: "ghcr.io/example/xlarge-server".into(),
+                digest: format!("sha256:{}", "b".repeat(64)),
+            },
+            caddy: PinnedImage {
+                image: "caddy".into(),
+                digest: format!("sha256:{}", "c".repeat(64)),
+            },
+        },
+    };
+    std::fs::write(
+        install.join("release.json"),
+        serde_json::to_string_pretty(&manifest).expect("json"),
+    )
+    .expect("release.json");
+    BackupRequest::new(install, folder.join("backups"))
+}
+
+/// A backup folder with `count` older backups in it, a day apart.
+fn older_backups(request: &BackupRequest, count: usize) -> Vec<String> {
+    let mut ids = Vec::new();
+    for day in 1..=count {
+        let id = format!("202605{day:02}T120000Z");
+        let folder = request.backup_dir.join(&id);
+        std::fs::create_dir_all(&folder).expect("backup folder");
+        std::fs::write(folder.join("database.xlarge"), "rows").expect("export");
+        let backup = Backup {
+            id: id.clone(),
+            time: written_out(&id),
+            version: Some("0.1.0".into()),
+            tenant: TENANT.into(),
+            bytes: 4,
+            files: 1,
+        };
+        seal(&folder, backup).expect("seal");
+        ids.push(id);
+    }
+    ids
+}
+
+#[test]
+fn a_backup_writes_the_export_and_the_data_folder_under_one_name() {
+    let folder = temp_folder("take");
+    let request = stack(&folder);
+    let system = FakeSystem::default();
+    let docker = FakeDocker::default();
+    let plan = BackupPlan::new(&request, &system).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+
+    let id = moment(&system);
+    assert_eq!(taken.id, id);
+    assert_eq!(taken.version.as_deref(), Some("0.1.0"));
+    assert_eq!(taken.tenant, TENANT);
+    let folder_of = request.backup_dir.join(&id);
+    assert!(folder_of.join("backup.json").is_file());
+    assert!(folder_of.join("database.xlarge").is_file());
+    assert!(
+        folder_of.join("files").is_dir(),
+        "the data folder is copied"
+    );
+    assert!(!request.backup_dir.join(format!(".{id}.part")).exists());
+
+    let execs = docker.execs.borrow();
+    assert!(
+        execs[0].starts_with(
+            "xlarge-server",
+            &["admin", "tenant", "export", "--tenant", TENANT]
+        ),
+        "the export the server already offers is reused: {:?}",
+        execs[0]
+    );
+    let copies = docker.copies.borrow();
+    assert!(
+        copies
+            .iter()
+            .any(|(from, _)| from == "server:/tmp/xlarge-backup.xlarge")
+    );
+    assert!(
+        copies
+            .iter()
+            .any(|(from, _)| from == "server:/srv/xlarge/files")
+    );
+
+    let listed = list(&request.backup_dir).expect("list");
+    assert_eq!(listed.entries.len(), 1);
+    assert_eq!(listed.entries[0].id, id);
+    assert!(listed.entries[0].files >= 2);
+    verify(&folder_of).expect("the backup matches its checksum and its count");
+    let mut bytes = std::fs::read(folder_of.join("database.xlarge")).expect("export");
+    bytes.push(b'x');
+    std::fs::write(folder_of.join("database.xlarge"), bytes).expect("tamper");
+    let error = verify(&folder_of).expect_err("a changed byte is refused");
+    assert!(matches!(error, Error::Plan(_)), "{error:?}");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_and_everything_in_it_is_private_even_when_the_folder_already_exists() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = temp_folder("private");
+    let request = stack(&folder);
+    std::fs::create_dir_all(&request.backup_dir).expect("backup folder");
+    std::fs::set_permissions(&request.backup_dir, std::fs::Permissions::from_mode(0o777))
+        .expect("world-readable backup folder");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    backup(&plan, &FakeDocker::default()).expect("backup");
+
+    let mut paths = vec![request.backup_dir.clone()];
+    while let Some(path) = paths.pop() {
+        let metadata = std::fs::metadata(&path).expect("metadata");
+        let expected = if metadata.is_dir() { 0o700 } else { 0o600 };
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            expected,
+            "{} is readable by another local user",
+            path.display()
+        );
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(&path).expect("entries") {
+                paths.push(entry.expect("entry").path());
+            }
+        }
+    }
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_compose_restore_reads_files_without_leaving_them_readable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = temp_folder("restore-modes");
+    let backup = folder.join("backup");
+    std::fs::create_dir_all(&backup).expect("backup");
+    let export = backup.join("database.xlarge");
+    std::fs::write(&export, "rows").expect("export");
+    restrict_tree(&folder).expect("private");
+    with_server_read_access(&backup, || {
+        for (path, expected) in [(&backup, 0o755), (&export, 0o644)] {
+            assert_eq!(
+                std::fs::metadata(path)
+                    .expect("metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                expected
+            );
+        }
+        Ok(())
+    })
+    .expect("copy");
+    for path in [&backup, &export] {
+        let metadata = std::fs::metadata(path).expect("metadata");
+        let expected = if metadata.is_dir() { 0o700 } else { 0o600 };
+        assert_eq!(metadata.permissions().mode() & 0o777, expected);
+    }
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn the_newest_are_kept_and_the_rest_go() {
+    let folder = temp_folder("keep");
+    let mut request = stack(&folder);
+    request.keep = 3;
+    let old = older_backups(&request, 3);
+    let system = FakeSystem::default();
+    let plan = BackupPlan::new(&request, &system).expect("plan");
+    assert_eq!(plan.prune, vec![old[0].clone()], "the oldest goes");
+    let taken = backup(&plan, &FakeDocker::default()).expect("backup");
+    let listed = list(&request.backup_dir).expect("list");
+    assert_eq!(listed.entries.len(), 3);
+    assert_eq!(listed.entries[0].id, taken.id);
+    assert!(listed.find(&old[0]).is_none());
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_folder_with_nothing_in_it_is_a_list_with_nothing_in_it() {
+    let folder = temp_folder("empty");
+    let listed = list(&folder.join("nowhere")).expect("list");
+    assert!(listed.is_empty());
+    std::fs::write(folder.join("stray.txt"), "not a backup").expect("file");
+    std::fs::create_dir_all(folder.join("not-a-backup")).expect("folder");
+    assert!(list(&folder).expect("list").is_empty());
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_docker_that_refuses_leaves_no_half_backup() {
+    let folder = temp_folder("refused");
+    let request = stack(&folder);
+    let system = FakeSystem::default();
+    let plan = BackupPlan::new(&request, &system).expect("plan");
+    let docker = FakeDocker {
+        refuse: Some("permission denied".into()),
+        ..FakeDocker::default()
+    };
+    let error = backup(&plan, &docker).expect_err("refused");
+    assert!(matches!(error, Error::Docker(_)));
+    assert!(list(&request.backup_dir).expect("list").is_empty());
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_restore_takes_a_backup_of_the_stack_as_it_is_first() {
+    let folder = temp_folder("restore");
+    let request = stack(&folder);
+    let system = FakeSystem {
+        clock: at(2026)
+            .checked_add(std::time::Duration::from_secs(86_400))
+            .expect("a day"),
+        ..FakeSystem::default()
+    };
+    let docker = FakeDocker::default();
+    let old = older_backups(&request, 1);
+    let plan = RestorePlan::new(&request, &old[0], &system).expect("plan");
+    assert_eq!(plan.steps().len(), 5);
+    let restored = restore(&plan, &docker, &system).expect("restore");
+
+    assert_eq!(restored.from, old[0]);
+    assert_eq!(restored.safety, moment(&system));
+    assert!(restored.healthy());
+    let listed = list(&request.backup_dir).expect("list");
+    assert!(
+        listed.find(&restored.safety).is_some(),
+        "the safety backup is kept"
+    );
+
+    let execs = docker.execs.borrow();
+    assert!(
+        execs
+            .iter()
+            .any(|exec| exec.starts_with("xlarge-server", &["admin", "tenant", "import"])),
+        "the export is replayed"
+    );
+    assert!(docker.ups.get() >= 1);
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_backup_that_is_not_there_cannot_be_restored() {
+    let folder = temp_folder("unknown");
+    let request = stack(&folder);
+    let error = RestorePlan::new(&request, "20990101T000000Z", &FakeSystem::default())
+        .expect_err("refused");
+    assert!(matches!(error, Error::Plan(_)));
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_timer_is_written_and_turned_on_only_with_yes() {
+    let folder = temp_folder("timer");
+    let request = stack(&folder);
+    let system = FakeSystem::default();
+    let mut plan = SchedulePlan::new(&request, &system);
+    plan.unit_dir = folder.join("systemd");
+    plan.program = "/usr/local/bin/xlarge".into();
+
+    let planned = schedule(&plan, &system, false).expect("written");
+    assert_eq!(planned.kind, ScheduleKind::Systemd);
+    assert!(!planned.enabled);
+    assert_eq!(planned.files.len(), 2);
+    for file in &planned.files {
+        assert!(file.is_file(), "{} is written", file.display());
+    }
+    assert!(planned.text.contains(ON_CALENDAR));
+    assert!(system.runs.borrow().is_empty(), "nothing was turned on");
+
+    let on = schedule(&plan, &system, true).expect("enabled");
+    assert!(on.enabled);
+    let runs = system.runs.borrow();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].0, "systemctl");
+    assert_eq!(runs[1].1, vec!["enable", "--now", "xlarge-backup.timer"]);
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn without_systemd_a_cron_line_is_printed() {
+    let folder = temp_folder("cron");
+    let request = stack(&folder);
+    let system = FakeSystem {
+        systemd: false,
+        ..FakeSystem::default()
+    };
+    let mut plan = SchedulePlan::new(&request, &system);
+    plan.unit_dir = folder.join("systemd");
+    plan.program = "/usr/local/bin/xlarge".into();
+    let printed = schedule(&plan, &system, true).expect("printed");
+    assert_eq!(printed.kind, ScheduleKind::Cron);
+    assert!(printed.files.is_empty());
+    assert!(!printed.enabled);
+    assert!(printed.text.starts_with(CRON_TIME));
+    assert!(
+        printed.text.contains("--backup-dir"),
+        "it names the command"
+    );
+    assert!(printed.text.contains("/usr/local/bin/xlarge"));
+    assert!(!plan.unit_dir.exists(), "a cron machine gets no units");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_report_is_json_a_script_can_read() {
+    let folder = temp_folder("json");
+    let request = stack(&folder);
+    let system = FakeSystem::default();
+    let plan = BackupPlan::new(&request, &system).expect("plan");
+    let taken = backup(&plan, &FakeDocker::default()).expect("backup");
+    let value = serde_json::to_value(&taken).expect("json");
+    assert_eq!(value["tenant"], TENANT);
+    assert_eq!(value["version"], "0.1.0");
+    assert!(value["bytes"].is_number());
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// A stack whose server holds a workspace, and the moment a day later.
+fn lived_in(database: &str) -> FakeDocker {
+    FakeDocker {
+        workspace: RefCell::new(Some(WorkspaceBytes::new(
+            database.as_bytes().to_vec(),
+            BTreeMap::from([("note.txt".to_string(), b"file-alpha\n".to_vec())]),
+        ))),
+        ..FakeDocker::default()
+    }
+}
+
+fn workspace(docker: &FakeDocker) -> RefMut<'_, WorkspaceBytes> {
+    RefMut::map(docker.workspace.borrow_mut(), |slot| {
+        slot.as_mut().expect("a workspace")
+    })
+}
+
+fn days_later(days: u64) -> FakeSystem {
+    FakeSystem {
+        clock: at(2026)
+            .checked_add(std::time::Duration::from_secs(days * 86_400))
+            .expect("a day"),
+        ..FakeSystem::default()
+    }
+}
+
+fn ran(docker: &FakeDocker, word: &str) -> bool {
+    docker
+        .execs
+        .borrow()
+        .iter()
+        .any(|exec| exec.command.iter().any(|got| got == word))
+}
+
+/// Spec 147: backup then restore brings a workspace back. The export and
+/// the data file are changed after the backup, and the restore puts the
+/// first bytes back. The safety copy keeps what was there in between.
+#[test]
+fn a_backup_then_a_restore_brings_the_workspace_back() {
+    let folder = temp_folder("roundtrip");
+    let request = stack(&folder);
+    let docker = lived_in("workspace-alpha\n");
+    let system = FakeSystem::default();
+    let plan = BackupPlan::new(&request, &system).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    let kept = request.backup_dir.join(&taken.id);
+    assert_eq!(
+        std::fs::read(kept.join("database.xlarge")).expect("export"),
+        b"workspace-alpha\n"
+    );
+    assert_eq!(
+        std::fs::read(kept.join("files").join("note.txt")).expect("file"),
+        b"file-alpha\n"
+    );
+
+    workspace(&docker).database = b"workspace-beta\n".to_vec();
+    workspace(&docker)
+        .files
+        .insert("note.txt".into(), b"file-beta\n".to_vec());
+
+    let later = days_later(1);
+    let restore_plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    let restored = restore(&restore_plan, &docker, &later).expect("restore");
+    assert_eq!(restored.from, taken.id);
+    assert!(restored.healthy());
+    assert_eq!(workspace(&docker).database, b"workspace-alpha\n");
+    assert_eq!(workspace(&docker).files["note.txt"], b"file-alpha\n");
+    assert!(!workspace(&docker).maintenance());
+    let safety = request.backup_dir.join(&restored.safety);
+    assert_eq!(
+        std::fs::read(safety.join("database.xlarge")).expect("safety export"),
+        b"workspace-beta\n"
+    );
+    assert_eq!(
+        std::fs::read(safety.join("files").join("note.txt")).expect("safety file"),
+        b"file-beta\n"
+    );
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// A byte changed on the disk, and a takeout that was already cut short when
+/// its backup was sealed. Neither costs anybody anything.
+#[test]
+fn a_backup_that_is_not_good_is_refused_before_anything_is_touched() {
+    for (name, sealed_again) in [("corrupt", false), ("truncated", true)] {
+        let folder = temp_folder(name);
+        let request = stack(&folder);
+        let docker = lived_in("workspace-alpha\n");
+        let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+        let taken = backup(&plan, &docker).expect("backup");
+        std::fs::write(plan.folder.join("database.xlarge"), "workspace-al").expect("cut");
+        if sealed_again {
+            seal(&plan.folder, taken.clone()).expect("seal");
+        }
+        workspace(&docker).database = b"workspace-beta\n".to_vec();
+
+        let later = days_later(1);
+        let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+        let _refused = restore(&plan, &docker, &later).expect_err("a bad backup is refused");
+        assert!(!ran(&docker, "delete"), "{name}: the workspace was deleted");
+        assert_eq!(workspace(&docker).database, b"workspace-beta\n", "{name}");
+        assert!(!workspace(&docker).maintenance(), "{name}");
+        assert!(
+            !plan.safety.folder.exists(),
+            "{name}: the server was paused"
+        );
+        std::fs::remove_dir_all(&folder).ok();
+    }
+}
+
+/// Somebody writes the whole time, and the restore stops half way. Every row
+/// the server took is there afterwards: none was taken between the copy and
+/// the moment the copy went back.
+#[test]
+fn a_write_during_a_restore_is_refused_and_none_is_lost() {
+    let folder = temp_folder("busy");
+    let request = stack(&folder);
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+
+    workspace(&docker).busy = true;
+    workspace(&docker).failing_imports = 1;
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    let _stopped = restore(&plan, &docker, &later).expect_err("stopped half way");
+
+    let now = workspace(&docker);
+    let there = String::from_utf8_lossy(&now.database)
+        .matches("a row")
+        .count();
+    assert!(now.written > 0, "nobody wrote, so this proved nothing");
+    assert_eq!(there, now.written, "a row the server took was lost");
+    drop(now);
+    assert!(ran(&docker, "end-sessions"), "everybody is signed out");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// A step before the swap fails, and turning maintenance off fails too.
+/// The error names both, says the server still refuses writes, and names
+/// the command that ends it.
+#[test]
+fn a_restore_that_cannot_leave_maintenance_says_both_failures() {
+    struct Stuck {
+        on: std::cell::Cell<bool>,
+    }
+    impl Stack for Stuck {
+        fn tenant(&self, args: &[&str]) -> Result<String, Error> {
+            Ok(match args.first().copied() {
+                Some("list") => "acme                 active\n".into(),
+                _ => String::new(),
+            })
+        }
+        fn stage(&self, _export: &Path) -> Result<String, Error> {
+            Ok(RESTORE_IN_CONTAINER.into())
+        }
+        fn maintenance(&self, on: bool) -> Result<(), Error> {
+            if on {
+                self.on.set(true);
+                Ok(())
+            } else {
+                Err(Error::Docker("the container is gone".into()))
+            }
+        }
+        fn back_up(&self, _plan: &BackupPlan) -> Result<Backup, Error> {
+            Err(Error::Docker("the export could not be taken".into()))
+        }
+        fn copy_in(&self, _entry: &Path) -> Result<(), Error> {
+            Ok(())
+        }
+        fn restart(&self) -> Result<StatusReport, Error> {
+            unreachable!("a restore that never swapped must not restart")
+        }
+    }
+
+    let folder = temp_folder("stuck");
+    let request = stack(&folder);
+    let old = older_backups(&request, 1);
+    let plan = RestorePlan::new(&request, &old[0], &FakeSystem::default()).expect("plan");
+    let stack = Stuck {
+        on: std::cell::Cell::new(false),
+    };
+    let said = restore_stack(&plan, &stack)
+        .expect_err("stopped before the swap")
+        .to_string();
+    assert!(said.contains("the export could not be taken"), "{said}");
+    assert!(said.contains("the container is gone"), "{said}");
+    assert!(said.contains("still refuses writes"), "{said}");
+    assert!(
+        said.contains(&format!("xlarge restore {} --yes", old[0])),
+        "{said}"
+    );
+    assert!(stack.on.get(), "the test stack stopped refusing writes");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_restore_that_stops_half_way_puts_the_safety_copy_back_by_itself() {
+    let folder = temp_folder("half");
+    let request = stack(&folder);
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    workspace(&docker).database = b"workspace-beta\n".to_vec();
+
+    workspace(&docker).failing_imports = 1;
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    let error = restore(&plan, &docker, &later).expect_err("stopped half way");
+    let said = error.to_string();
+    assert!(said.contains(&plan.safety.id()), "{said}");
+    assert!(said.contains("the database went away"), "{said}");
+    assert_eq!(workspace(&docker).database, b"workspace-beta\n");
+    assert!(!workspace(&docker).maintenance(), "people can work again");
+
+    // The undo stops too: the copy is named, nobody writes into the half
+    // workspace, and restoring that copy by hand still works.
+    workspace(&docker).failing_imports = 2;
+    let later = days_later(2);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    let said = restore(&plan, &docker, &later)
+        .expect_err("both stopped")
+        .to_string();
+    assert!(said.contains(&format!("xlarge restore {}", plan.safety.id())));
+    assert!(workspace(&docker).maintenance());
+    let later = days_later(3);
+    let by_hand = RestorePlan::new(&request, &plan.safety.id(), &later).expect("plan");
+    restore(&by_hand, &docker, &later).expect("by hand");
+    assert_eq!(workspace(&docker).database, b"workspace-beta\n");
+    assert!(!workspace(&docker).maintenance());
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// The state every failed restore left behind before 2026-12-04: the
+/// workspace is deleted, so there is nothing to copy first.
+#[test]
+fn a_workspace_that_is_already_deleted_is_put_back() {
+    let folder = temp_folder("gone");
+    let request = stack(&folder);
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    workspace(&docker).database.clear();
+    workspace(&docker).deleted = true;
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    restore(&plan, &docker, &later).expect("restore");
+    assert_eq!(workspace(&docker).database, b"workspace-alpha\n");
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// The copy taken first pushes the oldest backup out, and the oldest may be
+/// the one being restored.
+#[test]
+fn restoring_the_oldest_backup_does_not_delete_it() {
+    let folder = temp_folder("oldest");
+    let mut request = stack(&folder);
+    request.keep = 3;
+    let old = older_backups(&request, 3);
+    let plan = RestorePlan::new(&request, &old[0], &FakeSystem::default()).expect("plan");
+    assert!(plan.safety.prune.is_empty(), "{:?}", plan.safety.prune);
+    restore(&plan, &FakeDocker::default(), &FakeSystem::default()).expect("restore");
+    assert!(old.iter().all(|id| request.backup_dir.join(id).is_dir()));
+    std::fs::remove_dir_all(&folder).ok();
+}

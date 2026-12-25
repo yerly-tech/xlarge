@@ -33,13 +33,13 @@ pub fn accept(id: &str) -> Result<String> {
 /// that has no schema yet, is treated as having chosen nothing, so a test
 /// that never migrates identity keeps the old seeds.
 pub async fn chosen(handle: &Handle) -> Result<Option<String>> {
-    let version = crate::schema::current_version(handle, "identity").await?;
+    let version = crate::schema::definitions_version(handle, "identity").await?;
     if version.is_none_or(|version| version < COUNTRY_VERSION) {
         return Ok(None);
     }
     let mut response = handle
         .conn()
-        .query("SELECT VALUE package FROM workspace_country LIMIT 1")
+        .query("SELECT VALUE package FROM workspace_country ORDER BY id LIMIT 1")
         .await
         .map_err(AppError::from)?;
     let found: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -70,7 +70,7 @@ pub async fn mark_existing(db: &crate::db::Db, handle: &Handle, key: &str) -> Re
     if record.country.is_some() {
         return Ok(false);
     }
-    let version = crate::schema::current_version(handle, "identity").await?;
+    let version = crate::schema::definitions_version(handle, "identity").await?;
     if version.is_none_or(|version| version < COUNTRY_VERSION) {
         return Ok(false);
     }

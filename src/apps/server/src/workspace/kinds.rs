@@ -352,6 +352,18 @@ pub async fn grant_kinds(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<Vec<String>> {
+    grant_modules(db, handle, tenant, kind, None, &[]).await
+}
+
+/// Restore the owner's choices and let startup handle new preset modules.
+pub(crate) async fn grant_modules(
+    db: &Db,
+    handle: &Handle,
+    tenant: &str,
+    kind: Option<&str>,
+    switched_on: Option<&[String]>,
+    switched_off: &[String],
+) -> Result<Vec<String>> {
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
     let mut chosen = remembered(handle).await?;
@@ -364,15 +376,23 @@ pub async fn grant_kinds(
             chosen.push(asked);
         }
     }
-    let wanted = if chosen.is_empty() {
+    let wants = if chosen.is_empty() {
         given_to_no_kind(&manifests)
     } else {
-        let wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
-        given(&manifests, &wants)
+        chosen.into_iter().flat_map(|p| p.modules).collect()
     };
-    // On the hosted service, only what it gives for nothing (spec 084): the
-    // rest of what the kind wants is shown as paid, and asked for.
-    let wanted = free.keep(&manifests, wanted);
+    let (wanted, not_granted) = grants(&manifests, &free, &wants, switched_on);
+    // Only a recorded switch should block a future arrival. Resolve names
+    // against this build even if its free list currently excludes them.
+    for manifest in &manifests {
+        let key = &manifest.key;
+        if manifest.edition == Edition::Community
+            && switched_off.contains(key)
+            && !wanted.contains(key)
+        {
+            entitlement::restore_disabled(db, tenant, key).await?;
+        }
+    }
     for key in &wanted {
         entitlement::grant(db, tenant, key, Some("community edition".into()), None).await?;
         // Tables and starting data, once ever. On a restore this writes
@@ -390,11 +410,31 @@ pub async fn grant_kinds(
             .ok_or_else(|| crate::kinds::no_such(key))?;
         remember(handle, "kind", &preset).await?;
     }
-    Ok(manifests
+    Ok(not_granted)
+}
+
+/// Resolve the takeout's names against this build and the destination's free
+/// list. Keep the enterprise notices even for takeouts without module names.
+pub(super) fn grants(
+    manifests: &[ModuleManifest],
+    free: &Free,
+    wants: &[String],
+    switched_on: Option<&[String]>,
+) -> (Vec<String>, Vec<String>) {
+    let wanted = free.keep(manifests, given(manifests, switched_on.unwrap_or(wants)));
+    let mut not_granted: BTreeSet<_> = manifests
         .iter()
         .filter(|m| m.edition == Edition::Enterprise)
         .map(|m| m.key.clone())
-        .collect())
+        .collect();
+    not_granted.extend(
+        switched_on
+            .unwrap_or_default()
+            .iter()
+            .filter(|key| !wanted.contains(key))
+            .cloned(),
+    );
+    (wanted, not_granted.into_iter().collect())
 }
 
 /// A module a workspace's kind or bundles wanted, which this build is the
@@ -404,6 +444,9 @@ pub async fn grant_kinds(
 /// nothing new, as before: a build that ships a module does not hand it to
 /// every customer who already had a login.
 pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
+    // A renamed module's grant moves to its key now before the grants are
+    // read: otherwise it reads as a module this build is the first to carry.
+    modules::move_renamed_grants(db, tenant).await?;
     // A plan, including one that still keeps what the workspace uses, decides
     // the modules. A server of one's own has no row and is unchanged.
     if xlarge_platform::plan::of(&db.platform().await?, tenant)

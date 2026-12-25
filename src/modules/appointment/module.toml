@@ -2,7 +2,7 @@ key = "appointment"
 name = "Appointments"
 group = "commercial"
 edition = "community"
-schema_version = 2
+schema_version = 1
 # An appointment is a customer's, a partner of the workspace's.
 depends_on = ["partners"]
 # The working days a type is offered on when it names none (spec 112).
