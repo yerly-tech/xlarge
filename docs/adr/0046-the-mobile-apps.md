@@ -253,8 +253,15 @@ and changed where it is when there is one. On Android each workspace has a key
 of its own in the Keystore, and its file is written under another name and put
 in place in one step. A key the system no longer honours is replaced, with the
 one token it encrypted. A token from before, when one key encrypted them all, is
-read with that key until it is kept again or removed. Signing out ends the
-session on the server too when the server can be reached.
+read with that key until it is kept again or removed.
+
+**Signing out.** The phone forgets first and asks nobody for it: the pages are
+cleared and the token is removed from the safe before anything is sent. Then the
+server is told, with the token taken along for that one request. A phone with no
+connection shows that nobody is signed in and why there is no sign-in page yet; a
+server that was not told ends the session when it runs out. What was asked for
+in a session that is over changes nothing in the next one, a refusal of the old
+token included.
 
 **What was typed.** It stays in its box until the server has said that the write
 was done, in every kind of part. The renderer takes an action for sent as soon as

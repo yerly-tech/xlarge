@@ -44,5 +44,6 @@
   "screen.signed_out": "Ihre Sitzung ist beendet. Melden Sie sich erneut an.",
   "fault.not_sent_gone": "Es wurde nicht gesendet, und die Seite mit Ihren Eingaben ist geschlossen.",
   "fault.maybe_sent_gone": "Es kann trotzdem ausgeführt worden sein. Die Seite mit Ihren Eingaben ist geschlossen; sehen Sie nach, bevor Sie es erneut eingeben.",
-  "screen.unasked": "Dieser Bildschirm wollte etwas ändern, ohne dass jemand darauf gedrückt hat. Es wurde nicht gesendet."
+  "screen.unasked": "Dieser Bildschirm wollte etwas ändern, ohne dass jemand darauf gedrückt hat. Es wurde nicht gesendet.",
+  "screen.out": "Sie sind nicht angemeldet. Die Anmeldeseite kommt vom Server."
 }

@@ -127,18 +127,45 @@ export class Door {
     await this.#vault.forget(this.place);
   }
 
-  #headers(): Record<string, string> {
+  /** Forgets the session here, and gives it once more, to tell the server. */
+  async leave(): Promise<string | null> {
+    let token = this.#token;
+    this.#token = null;
+    if (token === null) {
+      const kept = await this.#vault.read(this.place);
+      token = kept === "refused" ? null : (kept?.token ?? null);
+    }
+    await this.#vault.forget(this.place);
+    return token;
+  }
+
+  /** Tells the server that a session is over. When nobody hears it, the
+   *  session runs out there; this phone has forgotten it. */
+  async over(token: string): Promise<void> {
+    try {
+      await this.#send({ name: "auth.sign_out", context: {} }, token);
+    } catch (error) {
+      if (!(error instanceof NetFault)) throw error;
+    }
+  }
+
+  #headers(token = this.#token): Record<string, string> {
     return {
       "content-type": MEDIA_TYPE,
       "x-xl-language": this.#language(),
-      ...(this.#token === null ? {} : { authorization: `Bearer ${this.#token}` }),
+      ...(token === null ? {} : { authorization: `Bearer ${token}` }),
     };
   }
 
-  async send(sent: Sent): Promise<Answer> {
+  send(sent: Sent): Promise<Answer> {
+    return this.#send(sent, this.#token);
+  }
+
+  async #send(sent: Sent, token: string | null): Promise<Answer> {
+    const headers = this.#headers(token);
     const response = await this.#ask(`${this.place.origin}/api/v1/action`, {
       method: "POST",
-      headers: sent.key === undefined ? this.#headers() : withRetryKey(this.#headers(), sent.key),
+      headers: sent.key === undefined ? headers : withRetryKey(headers, sent.key),
       body: JSON.stringify({
         version: PROTOCOL_VERSION,
         action: {

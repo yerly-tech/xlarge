@@ -67,6 +67,11 @@ export function Server(props: {
                 {say("screen.loading")}
               </Text>
             </If>
+            <If when={!shell.busy() && !shell.signedIn() && !shell.locked()}>
+              <Text testID="out" class="text-center text-base text-muted-foreground">
+                {say("screen.out")}
+              </Text>
+            </If>
             <If when={shell.locked()}>
               <Action testID="anew" quiet label={say("safe.anew")} onPress={() => void shell.anew()} />
             </If>

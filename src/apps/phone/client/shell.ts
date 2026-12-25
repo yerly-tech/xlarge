@@ -131,6 +131,9 @@ export function createShell(door: Door): Shell {
   const writing = new Set<Seat>();
   let paging = false;
   let gone = false;
+  /** Which session this is, counted. What was asked in one that is over changes
+   *  nothing after it, a refusal of its token included. */
+  let era = 0;
   /** The part whose write was just done, until the renderer has drawn that, and
    *  what to say of it when the renderer is to open what comes after. */
   let done: {
@@ -152,6 +155,15 @@ export function createShell(door: Door): Shell {
   const isOpen = (seat: Seat): boolean => untracked(nav.routes).includes(seat.page);
   const isOnTop = (seat: Seat): boolean => untracked(nav.routes).at(-1) === seat.page;
 
+  /** Whatever is on its way belongs to a session that is over. */
+  function newEra(): void {
+    era += 1;
+    turn += 1;
+    running.set(0);
+    writing.clear();
+    paging = false;
+  }
+
   /** What is known of a write that nobody answered. */
   const unanswered = (name: string, unsent: boolean, seat: Seat): string => {
     if (!isOpen(seat)) return say(unsent ? "fault.not_sent_gone" : "fault.maybe_sent_gone");
@@ -166,12 +178,13 @@ export function createShell(door: Door): Shell {
     work: () => Promise<T>,
     how: { readonly retry: () => void } | { readonly wrote: string; readonly from: Seat },
   ): Promise<T | undefined> {
+    const mine = era;
     running.set(running() + 1);
     try {
       const got = await work();
-      return gone ? undefined : got;
+      return gone || mine !== era ? undefined : got;
     } catch (error) {
-      if (gone) return undefined;
+      if (gone || mine !== era) return undefined;
       if (!(error instanceof NetFault)) throw error;
       const why = say(`fault.${error.fault}`);
       const offline = error.fault === "offline";
@@ -183,7 +196,7 @@ export function createShell(door: Door): Shell {
       }
       return undefined;
     } finally {
-      running.set(running() - 1);
+      if (mine === era) running.set(running() - 1);
     }
   }
 
@@ -362,6 +375,7 @@ export function createShell(door: Door): Shell {
 
   async function sessionEnded(asked: { name: string; context: Json }): Promise<void> {
     const had = signedIn();
+    newEra();
     await door.forget();
     signedIn.set(false);
     pending = asked.name === HOME ? null : asked;
@@ -447,10 +461,10 @@ export function createShell(door: Door): Shell {
 
   async function onlyReads(page: Page, name: string): Promise<boolean> {
     if (!page.atTheDoor && reads === null) {
-      const described = await read(
-        page,
-        await door.send({ name: "shell.describe", context: { reads: true } }),
-      );
+      const mine = era;
+      const answer = await door.send({ name: "shell.describe", context: { reads: true } });
+      if (mine !== era) return false;
+      const described = await read(page, answer);
       if (described === null) return false;
       const names = described["reads"];
       reads = new Set(Array.isArray(names) ? names : []);
@@ -522,6 +536,7 @@ export function createShell(door: Door): Shell {
     const name = next["action"];
     if (typeof name !== "string") return;
     const input = isObject(next["input"]) ? next["input"] : {};
+    const mine = era;
     paging = true;
     try {
       const answer = await reading(
@@ -542,7 +557,7 @@ export function createShell(door: Door): Shell {
         restOf(name, input, record),
       );
     } finally {
-      paging = false;
+      if (mine === era) paging = false;
     }
   }
 
@@ -561,6 +576,7 @@ export function createShell(door: Door): Shell {
     const slot = intentSlot(name, source);
     const payload = payloadOf(context);
     const mine = intents;
+    const now = era;
     const key = mine.key(slot, payload);
     writing.add(seat);
     let answer: Answer | undefined;
@@ -630,7 +646,7 @@ export function createShell(door: Door): Shell {
     done = { page, source };
     setTimeout(() => {
       done = null;
-      if (!gone) void afterIt(seat, from.properties["after"], told);
+      if (!gone && now === era) void afterIt(seat, from.properties["after"], told);
     }, 0);
     return true;
   }
@@ -720,8 +736,11 @@ export function createShell(door: Door): Shell {
   // A line that comes back asks again for what it lost.
   effect(() => {
     if (!network().online) return;
-    const waiting = untracked(notice);
-    if (waiting?.offline === true) waiting.retry?.();
+    // Untracked: what asking again changes would start this once more, for ever.
+    untracked(() => {
+      const waiting = notice();
+      if (waiting?.offline === true) waiting.retry?.();
+    });
   });
 
   return {
@@ -740,21 +759,21 @@ export function createShell(door: Door): Shell {
     },
     dismiss: () => notice.set(null),
     async signOut() {
-      // The server is told when it can be; this phone forgets either way.
-      if (!door.signedIn) await door.resume();
-      if (door.signedIn) {
-        try {
-          await door.send({ name: "auth.sign_out", context: {} });
-        } catch {
-          // Nobody answered: the session ends here and runs out there.
-        }
-      }
-      await door.forget();
+      // This phone first, and nobody is asked for it: whoever holds it next
+      // sees nothing of a customer's, connection or none.
+      newEra();
+      nav.setRoutes([]);
+      swept();
+      notice.set(null);
       signedIn.set(false);
       locked.set(false);
       pending = null;
-      intents = intentHolder();
       reads = null;
+      intents = intentHolder();
+      unshown.length = 0;
+      const token = await door.leave();
+      // Then the server, with the token taken along for this one request.
+      if (token !== null) void door.over(token);
     },
     dispose() {
       gone = true;
