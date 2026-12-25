@@ -132,6 +132,57 @@ fn a_short_name_is_a_word_of_its_own() {
     assert!(matches!(run.hit("lattes"), Some(Hit::Name)));
 }
 
+/// A short name of one word, as a first and a family name are, is not made out
+/// of the end of one word and the start of the next. It is still found as a
+/// word, inside a longer one, in any case, and written letter by letter.
+#[test]
+fn a_short_value_is_not_made_of_two_words() {
+    let mut run = run();
+    // turkish-on-purpose: a Turkish name and its letters are what is measured.
+    run.record(
+        "partners.list",
+        &json!({ "firstName": "Ada", "familyName": "Işık", "code": "A1B", "name": "Al Ver" }),
+    );
+    for text in [
+        r#"{"name":"tools__load","arguments":"{}"}"#,
+        "a bad argument",
+        "the crisis I know",
+    ] {
+        assert!(run.hit(text).is_none(), "{text}: {:?}", run.hit(text));
+    }
+    for text in [
+        "Ada",
+        r#"{"firstName":"Ada"}"#,
+        "ADA'nın faturası",
+        "x\\nAda",
+        "Adaya",
+        "A d a",
+        "A.D.A.",
+        "ışık",
+        "ISIK",
+        "bay Işık'ın",
+        // A value with a digit or of two words is found as before.
+        "a1 b",
+        "alver",
+        "al-ver",
+    ] {
+        assert!(
+            matches!(run.hit(text), Some(Hit::ToolValue { .. })),
+            "{text}"
+        );
+    }
+    // The same letters answered as two words by the same tool are two words.
+    run.record("partners.list", &json!({ "name": "A da" }));
+    assert!(run.hit("a bad argument").is_some());
+    // A longer one is still looked for across what stands between.
+    run.record("partners.list", &json!({ "familyName": "Karaca" }));
+    assert!(run.hit("kara ca").is_some());
+    // A display name of one short word follows the same rule.
+    run.names = vec![DisplayName::new("Kurt", "partner", "partner:one")];
+    assert!(run.hit("a book, urtext").is_none());
+    assert!(matches!(run.hit("kurt'a"), Some(Hit::Name)));
+}
+
 #[test]
 fn masked_and_full_show_tool_answers_by_design_but_still_guard_the_person() {
     for level in [Level::Masked, Level::Full] {

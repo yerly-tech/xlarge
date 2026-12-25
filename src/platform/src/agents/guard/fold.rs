@@ -23,6 +23,7 @@ pub(super) fn inside(allowed: &[(usize, usize)], start: usize, end: usize) -> bo
 pub(super) fn first_plain(
     plain: &str,
     needle: &str,
+    one_word: bool,
     allowed: &[(usize, usize)],
     raw: &str,
     at: &[usize],
@@ -31,13 +32,40 @@ pub(super) fn first_plain(
         return None;
     }
     let digits = needle.chars().all(|ch| ch.is_ascii_digit());
+    let short = one_word && needle.len() <= SHORT_WORD;
     plain
         .match_indices(needle)
         .map(|(found, _)| found)
         .find(|found| {
             let end = *found + needle.len();
-            !inside(allowed, *found, end) && !(digits && digit_touches(raw, at, *found, end))
+            !inside(allowed, *found, end)
+                && !(digits && digit_touches(raw, at, *found, end))
+                && !(short && joins_two_words(raw, at, *found, end))
         })
+}
+
+/// The longest value of one word that is not looked for across two. A longer
+/// one does not come out of two neighbours by chance.
+const SHORT_WORD: usize = 5;
+
+/// Whether a value, as it was written, is one word of letters: the only kind
+/// [`SHORT_WORD`] is about.
+pub(super) fn one_word(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.chars().all(char::is_alphabetic)
+}
+
+/// Whether this match is there only because folding took out what stood
+/// between two words: `"load","arguments"` holds the first name `Ada`, and
+/// every call after a list with an Ada in it was refused. The same letters in
+/// one word are the value wherever they stand in it, and so are letters
+/// written one by one (`A d a`, `A.D.A.`).
+fn joins_two_words(raw: &str, at: &[usize], folded_start: usize, folded_end: usize) -> bool {
+    let Some((start, end)) = raw_span(at, folded_start, folded_end) else {
+        return false;
+    };
+    let words = words(&raw[start..end]);
+    words.len() > 1 && words.iter().any(|(_, word)| word.chars().count() > 1)
 }
 
 /// Whether a digit in the original text sits against this folded span.
