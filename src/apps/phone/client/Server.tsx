@@ -8,7 +8,7 @@ import { Door } from "./door";
 import { asker } from "./net";
 import { Action, NoticeBar } from "./parts";
 import { createShell } from "./shell";
-import { storageVault } from "./vault";
+import { vault } from "./vault";
 import { language, say } from "./words";
 
 export function Server(props: {
@@ -18,7 +18,7 @@ export function Server(props: {
 }): JSX.Element {
   const place = props.place;
   const shell = createShell(
-    new Door(place, asker(() => network().online), storageVault, language),
+    new Door(place, asker(() => network().online), vault, language),
   );
   cleanup(() => shell.dispose());
   void shell.start();

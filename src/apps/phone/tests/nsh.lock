@@ -8,6 +8,12 @@
       "exports": {
         "a2ui-nsh": "src/index.ts"
       }
+    },
+    {
+      "name": "phone-safe",
+      "version": "0.1.0",
+      "path": "../safe",
+      "module": "phone-safe"
     }
   ]
 }

@@ -62,7 +62,7 @@ function manifest(settings) {
     },
     capabilities: { network: network(door) },
     android: { allowBackup: false, usesCleartextTraffic: false },
-    dependencies: { "a2ui-nsh": { path: RENDERER } },
+    dependencies: { "a2ui-nsh": { path: RENDERER }, "phone-safe": { path: "../safe" } },
     resolve: { alias: { "a2ui-nsh": `${RENDERER}/src/index.ts` } },
   };
 }

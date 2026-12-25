@@ -171,6 +171,39 @@ export class FakeServer {
   }
 }
 
+/** The phone's safe, standing in for the Keychain and the Keystore. It outlives
+ *  an app that is opened again, and an app that is removed. */
+export class FakeSafe {
+  readonly items = new Map<string, string>();
+  /** How often something was put in. */
+  kept = 0;
+  /** What it answers instead of doing what it is asked. It quotes what it was
+   *  given, which is the worst a safe could do. */
+  refuses: "nothing" | "to remove" | "everything" = "nothing";
+
+  readonly #does = <T>(asked: readonly unknown[], removes: boolean, work: () => T): T => {
+    if (this.refuses === "everything" || (removes && this.refuses === "to remove")) {
+      throw new Error(`the safe refused ${asked.join(" ")}`);
+    }
+    return work();
+  };
+
+  /** `open`'s `modules`: this safe in the place of the native one. */
+  readonly modules = {
+    "phone-safe": {
+      "Safe.read": (name: string) => this.#does([name], false, () => this.items.get(name) ?? null),
+      "Safe.keep": (name: string, value: string) =>
+        this.#does([name, value], false, () => {
+          this.kept += 1;
+          this.items.set(name, value);
+        }),
+      "Safe.remove": (name: string) => this.#does([name], true, () => void this.items.delete(name)),
+      "Safe.clear": () => this.#does([], true, () => this.items.clear()),
+      "Safe.leaveOutOfBackup": () => undefined,
+    },
+  };
+}
+
 /** The network a test's app has: these servers, and nobody else. */
 export function network(
   ...servers: readonly FakeServer[]

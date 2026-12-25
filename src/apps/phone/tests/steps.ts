@@ -1,11 +1,16 @@
 import { open, type App, type OpenOptions } from "nsh/test";
-import { EMAIL, FakeServer, PASSWORD, network } from "./fake";
+import { EMAIL, FakeSafe, FakeServer, PASSWORD, network } from "./fake";
 
 export const place = (origin: string, key: string): string => JSON.stringify({ origin, key });
 
 /** Yerly XL, opened on servers that stand in for real ones. */
 export const xl = (servers: readonly FakeServer[], options: Partial<OpenOptions> = {}): Promise<App> =>
-  open("../xl/App.tsx", { locale: "en-US", ...options, network: network(...servers) });
+  open("../xl/App.tsx", {
+    locale: "en-US",
+    modules: new FakeSafe().modules,
+    ...options,
+    network: network(...servers),
+  });
 
 export async function toOwnServer(app: App, address: string, key: string): Promise<void> {
   await app.waitFor("id:own");

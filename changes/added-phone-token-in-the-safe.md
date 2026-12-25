@@ -1,0 +1,1 @@
+- The phone app keeps its session token in the phone's own safe: the Keychain on iOS, for this device only, and under a key of the Keystore on Android. A token an earlier build wrote to a plain file moves over once. If the safe refuses, nothing is written down and the person signs in again. The app's folder, with the server's address in it, is left out of the phone's backups.

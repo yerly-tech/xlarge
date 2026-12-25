@@ -1210,7 +1210,8 @@ e2e-path grep="@path":
 
 # The phone app needs nsh 0.10.1 on the machine and the a2ui-nsh renderer at the
 # commit in src/apps/phone/a2ui-nsh.rev. CI has neither, so these recipes are
-# run by whoever changes the app. None opens a simulator or a window.
+# run by whoever changes the app. Only phone-safe and phone-on-disk need a
+# simulator or an emulator, and neither starts or stops one.
 
 # Fetch the phone app's A2UI renderer at its pinned commit into target/a2ui-nsh; give a local clone of a2ui-nsh to fetch from it instead of from GitHub
 [group('phone')]
@@ -1235,6 +1236,20 @@ phone-check: phone-deps
 [group('phone')]
 phone-test file="": phone-deps
     {{nice}} nsh test {{phone_dir}}/tests/{{file}}
+
+# The phone app's session token in the phone's own safe, on a simulator or an emulator that runs: just phone-safe ios <UDID>, just phone-safe android <serial>
+[group('phone')]
+phone-safe target device: phone-deps
+    nsh test {{phone_dir}}/live/safe.test.tsx --target {{target}} --device {{device}}
+
+# The icon is another one here: the build's own is 512 pixels wide, which Apple's
+# tool does not take.
+#
+# Package Yerly XL for the iOS simulator and look, on one that runs, at what it leaves on the phone: its files, its Keychain item, its log, and a second installation
+[group('phone')]
+phone-on-disk udid: phone-deps
+    nsh package {{phone_dir}}/xl --target ios-simulator -o target/phone-on-disk --icon src/apps/web/public/favicon.svg
+    node {{phone_dir}}/live/on-disk.mjs "target/phone-on-disk/Yerly XL.app" {{udid}}
 
 # Walk the phone app, headless, against a real server started here on an in-memory database: key and certificate check, sign-in, the list, its pages, a record, a second step. --capture writes the tests' fixtures again
 [group('phone')]

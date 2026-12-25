@@ -85,6 +85,9 @@
   "dependencies": {
     "a2ui-nsh": {
       "path": "../../../../target/a2ui-nsh"
+    },
+    "phone-safe": {
+      "path": "../safe"
     }
   },
   "resolve": {

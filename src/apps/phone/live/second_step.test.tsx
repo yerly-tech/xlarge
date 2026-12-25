@@ -2,6 +2,7 @@
  *  a code from their authenticator app. */
 
 import { describe, expect, open, test } from "nsh/test";
+import { FakeSafe } from "../tests/fake";
 
 const origin = process.env["XL_PHONE_ORIGIN"] ?? "";
 const secret = process.env["XL_PHONE_SECRET"] ?? "";
@@ -22,7 +23,9 @@ function code(): string {
 
 describe("against a real server", () => {
   test("a second step: the token that waits is not kept, the session is", async () => {
+    const safe = new FakeSafe();
     const app = await open("./App.tsx", {
+      modules: safe.modules,
       network: "live",
       locale: "en-US",
       host: { params: { origin, key: "dev" } },
@@ -33,13 +36,16 @@ describe("against a real server", () => {
     await app.press("id:auth.sign-in:root:submit");
     await app.waitFor("id:auth.second-step:enter:submit", { timeout: 20_000 });
     expect(app.storage()).toEqual({});
+    expect(safe.items.size).toBe(0);
     await app.type("id:auth.second-step:code", code());
     await app.press("id:auth.second-step:enter:submit");
     await app.waitFor("id:partners.list:table", { timeout: 60_000 });
     expect(Object.keys(app.storage())).toEqual([`session ${origin} dev`]);
+    expect([...safe.items.keys()]).toEqual([`session ${origin} dev`]);
 
     await app.press("id:sign-out");
     await app.waitFor("label:E-mail", { timeout: 20_000 });
     expect(app.storage()).toEqual({});
+    expect(safe.items.size).toBe(0);
   });
 });

@@ -1,0 +1,23 @@
+[package]
+name = "phone-safe"
+version = "0.1.0"
+edition = "2024"
+license = "FSL-1.1-ALv2"
+publish = false
+description = "The phone app's native part: a few secrets in the iOS Keychain and under a key of the Android Keystore."
+
+# Built by nsh with the phone app, never with the server's workspace.
+[workspace]
+
+[dependencies]
+nsh-core = "0.10.1"
+
+# The Keychain. Both are of the family nsh's own iOS part is built on.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFData", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFError"] }
+objc2-security = { version = "0.3.2", default-features = false, features = ["std", "SecBase", "SecItem"] }
+
+# The Keystore, reached through the JNI nsh hands on.
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = "0.10.1"
+ndk-context = "0.1"

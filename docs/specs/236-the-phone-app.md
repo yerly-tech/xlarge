@@ -48,17 +48,43 @@ A session is kept under the address and key of the server that gave it, and
 only a request to that address carries it. Leaving a server forgets its session.
 A token is never logged.
 
-nsh 0.10.1 and nsh-extra 0.10.1 have no module for the phone's secure store
-(nsh-extra has camera, location, photos, push, share and speech). The token
-therefore lives in nsh's `Storage`, a file in the app's private folder, behind
-one interface, `SessionVault`. **Missing before a store build:** a small Rust
-nshm over the iOS Keychain and the Android Keystore, put behind that interface.
+The token lies in the phone's own safe. nsh 0.10.1 and nsh-extra 0.10.1 have no
+module for one (nsh-extra has camera, location, photos, push, share and speech),
+so the app carries its own, the Rust crate `src/apps/phone/safe`:
+
+- **iOS:** a Keychain item of this device only, readable after the first unlock,
+  never synchronised.
+- **Android:** a file in the folder Android leaves out of backups, encrypted
+  with a key that is made in the Keystore and cannot be taken out of it.
+
+nsh's `Storage` says only that a session is in the safe. What the safe holds
+without that note is never read and is dropped, so an app removed and installed
+again on iOS starts signed out. A token an earlier version wrote in the clear
+moves over once. When the safe refuses, the session lasts as long as the app is
+open, nothing is written down and the person signs in again. Signing out, a
+session the server ended and changing the server each remove the token.
+
+## What lies on the phone
+
+| What | Where | A backup | Another app |
+|---|---|---|---|
+| The session's token | The Keychain; on Android an encrypted file and its key in the Keystore | No | No |
+| The server's address, the workspace's key, and that there is a session | `storage.json` and `storage.log` in the app's private folder, readable text | No: the folder is marked on iOS, and the manifest says so on Android | No |
+| Customers and other records | Nowhere: they are in memory while the app is open, and no answer is cached | – | – |
+| The server's certificate | Nowhere: the phone's own list of authorities decides each time | – | – |
+| What iOS learnt of the server while asking it | `Library/HTTPStorages` in the app's folder; Android has none | No: marked | No |
+| A picture of the last screen, for the list of open apps | The system takes and keeps it: `Library/SplashBoard` in the app's folder on iOS, its own folder on Android | No on iOS: marked | No |
 
 ## Known limits
 
 - Why a request failed is read from nsh's message, since it gives no code. The
   sentences were measured on macOS; those of iOS and Android were not, and a
   sentence the app does not know is told as a server that does not answer.
+- nsh's `Storage` appends to `storage.log`, where a removed value can still be
+  read until the log is 64 KiB long. The app makes it start over after it moved a
+  token out. The address of a server the person left can stay in it for a while.
+- The system's picture of the last screen can show a customer, to whoever holds
+  the unlocked phone. The app does not cover the screen when it is left.
 - Every row read stays drawn. After 10,000 a new page takes seconds on a busy
   Mac; a list that draws only what is in view waits for the renderer.
 - Passkeys, single sign-on and file downloads need a browser or a file, and say
@@ -90,4 +116,7 @@ camera (so no QR code for the address yet), no payment.
       2026-12-24: `list.test.tsx`, "a line that is lost".
 - [x] 320 points wide, large text, dark mode and three languages have a test.
       2026-12-24: `look.test.tsx`, at text sizes 1 and 2.
+- [x] The session's token is in the phone's own safe and in no file, log or backup.
+      2026-12-25: `safe.test.tsx`; on an Android 15 emulator `just phone-safe`; on an
+      iOS 27.2 simulator `just phone-on-disk`, a second installation included.
 - [ ] Measured on real phones: not in this job.

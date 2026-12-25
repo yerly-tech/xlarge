@@ -3,10 +3,12 @@ import { Connect } from "./Connect";
 import { Server } from "./Server";
 import type { Place } from "./address";
 import type { Settings } from "./settings";
-import { forgetPlace, keepPlace, lastPlace } from "./vault";
+import { forgetPlace, keepPlace, lastPlace, settle } from "./vault";
 
 export function PhoneApp(props: { settings: Settings }): JSX.Element {
   const { own, ask } = props.settings.door;
+  // Before anybody connects: what an app removed earlier left goes now.
+  void settle();
   const place = signal<Place | null>(own === undefined ? null : { origin: `https://${own}`, key: "" });
   const ready = signal(own !== undefined);
   if (own === undefined) {

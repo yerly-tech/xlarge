@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "nsh/test";
 import en from "../client/i18n/en.json";
-import { CODE, FakeServer } from "./fake";
+import { CODE, FakeSafe, FakeServer } from "./fake";
 import { place, signIn, xl } from "./steps";
 
 const ONE = "https://one.example.com";
@@ -20,10 +20,12 @@ describe("a session", () => {
 
   test("a sign-in that waits for its second step is not kept, and the session after it is", async () => {
     const server = new FakeServer(ONE, { key: "one", secondStep: true });
-    const app = await xl([server], { storage: { place: place(ONE, "one") } });
+    const safe = new FakeSafe();
+    const app = await xl([server], { storage: { place: place(ONE, "one") }, modules: safe.modules });
     await signIn(app);
     await app.waitFor("id:auth.second-step:enter:submit");
     expect(Object.keys(app.storage())).toEqual(["place"]);
+    expect(safe.items.size).toBe(0);
     await app.type("id:auth.second-step:code", "000000");
     await app.press("id:auth.second-step:enter:submit");
     await app.waitFor("text:The code is wrong or was used already.");
@@ -31,15 +33,16 @@ describe("a session", () => {
     await app.type("id:auth.second-step:code", CODE);
     await app.press("id:auth.second-step:enter:submit");
     await app.waitFor("id:partners.list:table");
-    expect(app.storage()[`session ${ONE} one`]).toBe([...server.sessions][0]);
+    expect(safe.items.get(`session ${ONE} one`)).toBe([...server.sessions][0]);
   });
 
   test("is still there when the app opens again", async () => {
     const server = new FakeServer(ONE, { key: "one" });
-    const first = await xl([server], { storage: { place: place(ONE, "one") } });
+    const { modules } = new FakeSafe();
+    const first = await xl([server], { storage: { place: place(ONE, "one") }, modules });
     await signIn(first);
     await first.waitFor("id:partners.list:table");
-    const again = await xl([server], { storage: first.storage() });
+    const again = await xl([server], { storage: first.storage(), modules });
     await again.waitFor("id:partners.list:table");
     expect(again.requests().some((request) => request.body?.includes("auth.sign_in\""))).toBe(false);
   });
