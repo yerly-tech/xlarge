@@ -17,7 +17,7 @@ use xlarge_platform::tenant::{self, NewTenant};
 
 const PASSWORD: &str = "a long enough password";
 
-pub(crate) static KEY: LazyLock<Key> = LazyLock::new(Key::generate);
+static KEY: LazyLock<Key> = LazyLock::new(Key::generate);
 
 pub(crate) struct Ready {
     pub(crate) db: Db,
@@ -27,7 +27,11 @@ pub(crate) struct Ready {
 }
 
 impl Ready {
-    pub(crate) async fn call(&self, name: &str, input: serde_json::Value) -> Result<serde_json::Value> {
+    pub(crate) async fn call(
+        &self,
+        name: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value> {
         self.registry.call(&self.owner, name, input).await
     }
 }
