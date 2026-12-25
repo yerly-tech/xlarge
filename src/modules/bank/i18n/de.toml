@@ -140,7 +140,6 @@
 "bank.statement_empty" = "Die Datei hat keine Zeilen."
 "bank.statement_account" = "Die Datei nennt das Konto {iban}, und das ist nicht das Konto, das Sie gewählt haben."
 "bank.statement_line" = "Zeile {line} des Auszugs konnte nicht gelesen werden."
-"bank.statement_repeated" = "Die Referenz {id} steht zweimal in der Datei."
 "bank.statement_too_long" = "Eine Auszugsdatei trägt höchstens {max} Zeilen."
 "bank.rule_name" = "Eine Regel braucht einen Namen, höchstens 80 Zeichen."
 "bank.rule_text" = "Der Text, den eine Regel sucht, ist höchstens 200 Zeichen."

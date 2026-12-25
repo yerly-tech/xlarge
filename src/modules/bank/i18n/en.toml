@@ -140,7 +140,6 @@
 "bank.statement_empty" = "The file has no lines."
 "bank.statement_account" = "The file names account {iban}, which is not the account you chose."
 "bank.statement_line" = "Line {line} of the statement could not be read."
-"bank.statement_repeated" = "Reference {id} is in the file twice."
 "bank.statement_too_long" = "A statement file holds at most {max} lines."
 "bank.rule_name" = "A rule needs a name, of at most 80 characters."
 "bank.rule_text" = "The text a rule matches is at most 200 characters."

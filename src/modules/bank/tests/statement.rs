@@ -281,3 +281,235 @@ async fn a_rule_proposes_the_account_and_the_partner_and_a_person_confirms() -> 
     );
     Ok(())
 }
+
+const IBAN: &str = "TR330006100519786457841326";
+
+/// The example statement of a public Turkish bank guide, line for line, with
+/// a made-up payee and account numbers. Every reference is a filler, one line
+/// has no `:86:`, and the closing balance is what its lines come to: the
+/// guide prints a smaller one.
+const GUIDE: &str = "\
+:20:1000000000000001
+:25:TR330006100519786457841326
+:28C:00001/001
+:60F:C180309TRY26741,88
+:61:180309CY125128,00NDDB9999999999
+:86:1753Z00078 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/ATMKU
+RUM:ORNEK-ORNEK KURUM
+:61:180309CY691,00NDDB9999999999
+:86:1753Z00094 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/SUBEK
+URUM:ORNEK-ORNEK KURUM
+:61:180309CY23359,50NDDB9999999999
+:86:1753Z00113 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/OPERA
+SYON MERKEZIKURUM:ORNEK-ORNEK KURUM
+:61:180309CY256378,87NDDB9999999999
+:86:1753Z00125 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/MOBIL
+KURUM:ORNEK-ORNEK KURUM
+:61:180309CY51453,47NDDB9999999999
+:86:1753Z00126 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/OTOMA
+TIKKURUM:ORNEK-ORNEK KURUM
+:61:180309CY141991,12NDDB9999999999
+:86:1753Z00127 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/WEB S
+ERVISKURUM:ORNEK-ORNEK KURUM
+:61:180309CY60,00NDDB9999999999
+:86:1753Z00146 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/WAP
+KURUM:ORNEK-ORNEK KURUM
+:61:180309CY116161,53NDDB9999999999
+:86:1753Z00178 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/INTER
+NETKURUM:ORNEK-ORNEK KURUM
+:61:180309CY43748,00NDDB9999999999
+:86:1753Z00179 KUL.AKTARIM -SB:1753-HSPNO:100000000 5452-DVZ:TRY/KREDI
+KARTIKURUM:ORNEK-ORNEK KURUM
+:61:180309CY76,00NDDB9999999999
+FATURA ODEMESI EK:1 FATURA/000000000000000000000000/00000000001
+:61:180309DY24,10NMSCNONREF
+:86:1753F00037 EFT MESAJ UCRETI TUTARI
+:62F:C180309TRY785765,27
+";
+
+async fn mt940(world: &World, text: &str) -> Result<statement::ImportResult> {
+    statement::import(&world.ctx, "Main", "mt940", text).await
+}
+
+/// One `:61:` with its `:86:`: `261101`, `C100,00NTRFNONREF`, words.
+fn entry(day: &str, rest: &str, words: &str) -> String {
+    format!(":61:{day}{rest}\n:86:{words}\n")
+}
+
+fn file(entries: &[String]) -> String {
+    format!(":20:START\n:25:{IBAN}\n{}", entries.concat())
+}
+
+#[tokio::test]
+async fn a_guide_s_file_of_filler_references_loads_once() -> Result<()> {
+    let world = ready().await?;
+    let first = mt940(&world, GUIDE).await?;
+    assert_eq!((first.added, first.skipped), (11, 0));
+    assert_eq!(first.lines[0].amount, d("125128.00"));
+    assert_eq!(first.lines[10].direction, "out");
+    assert!(
+        first.lines[9].description.contains("FATURA ODEMESI"),
+        "{}",
+        first.lines[9].description
+    );
+    let again = mt940(&world, GUIDE).await?;
+    assert_eq!((again.added, again.skipped), (0, 11));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_next_day_s_line_with_the_same_filler_lands() -> Result<()> {
+    for filler in [
+        "NONREF",
+        "nonref",
+        "NONREF//0",
+        "NONREF//NONREF",
+        "0",
+        "0000000000",
+        "9999999999",
+        "//0",
+    ] {
+        let world = ready().await?;
+        let monday = file(&[entry("261102", &format!("C100,00NTRF{filler}"), "HAVALE")]);
+        let tuesday = file(&[entry("261103", &format!("C250,00NTRF{filler}"), "HAVALE")]);
+        for (text, added, skipped) in [(&monday, 1, 0), (&tuesday, 1, 0), (&monday, 0, 1)] {
+            let loaded = mt940(&world, text).await?;
+            assert_eq!((loaded.added, loaded.skipped), (added, skipped), "{filler}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_equal_payments_on_one_day_both_land_once() -> Result<()> {
+    for reference in ["NONREF", "NONREF//1012"] {
+        let world = ready().await?;
+        let one = entry("261102", &format!("C100,00NTRF{reference}"), "HAVALE");
+        let text = file(&[one.clone(), one]);
+        let first = mt940(&world, &text).await?;
+        assert_eq!((first.added, first.skipped), (2, 0), "{reference}");
+        let again = mt940(&world, &text).await?;
+        assert_eq!((again.added, again.skipped), (0, 2), "{reference}");
+    }
+    Ok(())
+}
+
+/// A constant that does not look like one (a loan's number) is told by the
+/// line it is on, whether it repeats in one file or from one file to the next.
+#[tokio::test]
+async fn a_reference_that_repeats_is_no_reference() -> Result<()> {
+    let world = ready().await?;
+    let monday = entry("261102", "C100,00NTRFNONREF//1012", "A");
+    let tuesday = entry("261103", "C250,00NTRFNONREF//1012", "B");
+    let wednesday = entry("261104", "D40,00NTRFNONREF//1012", "C");
+    let loads = [
+        (vec![&monday], 1, 0),
+        (vec![&tuesday], 1, 0),
+        (vec![&monday, &tuesday], 0, 2),
+        (vec![&monday, &tuesday, &wednesday], 1, 2),
+        (vec![&wednesday], 0, 1),
+        (vec![&tuesday], 0, 1),
+    ];
+    for (at, (entries, added, skipped)) in loads.into_iter().enumerate() {
+        let entries: Vec<String> = entries.into_iter().cloned().collect();
+        let loaded = mt940(&world, &file(&entries)).await?;
+        assert_eq!((loaded.added, loaded.skipped), (added, skipped), "{at}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_real_reference_is_still_the_line_s_own() -> Result<()> {
+    let world = ready().await?;
+    let first = mt940(
+        &world,
+        &file(&[entry("261102", "C100,00NTRFREF1//BANK1", "KIRA")]),
+    )
+    .await?;
+    assert_eq!(first.lines[0].bank_id.as_deref(), Some("BANK1"));
+    // The bank words it differently the second time: the same line.
+    let again = mt940(
+        &world,
+        &file(&[entry("261102", "C100,00NTRFREF1//BANK1", "KIRA ODEMESI")]),
+    )
+    .await?;
+    assert_eq!((again.added, again.skipped), (0, 1));
+    // The bank's side is a filler and the customer's is not.
+    let own = mt940(
+        &world,
+        &file(&[entry("261103", "C100,00NTRFINV-7//0", "KIRA")]),
+    )
+    .await?;
+    assert_eq!(own.lines[0].bank_id.as_deref(), Some("INV-7"));
+    Ok(())
+}
+
+/// A file of one line loaded before fillers were known left the filler as the
+/// line's id. The same file does not add that line again.
+#[tokio::test]
+async fn a_line_recorded_under_a_filler_is_known() -> Result<()> {
+    let world = ready().await?;
+    let recorded = NewLine {
+        account: "Main".into(),
+        bank_id: Some("0".into()),
+        day: "2026-11-02".into(),
+        amount: d("100"),
+        direction: Some("in".into()),
+        description: Some("HAVALE".into()),
+        counterparty: None,
+        balance: None,
+    };
+    banking::add_line(&world.ctx, recorded).await?;
+    let one = entry("261102", "C100,00NTRFNONREF//0", "HAVALE");
+    let same = mt940(&world, &file(std::slice::from_ref(&one))).await?;
+    assert_eq!((same.added, same.skipped), (0, 1));
+    let two = mt940(&world, &file(&[one.clone(), one])).await?;
+    assert_eq!((two.added, two.skipped), (1, 1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_filler_in_a_spreadsheet_or_an_xml_file_is_no_reference_either() -> Result<()> {
+    let world = ready().await?;
+    let csv = |day: &str, amount: &str| {
+        format!("day,amount,description,id\n2026-11-{day},{amount},HAVALE,NONREF\n")
+    };
+    let camt = |day: &str, amount: &str| {
+        format!(
+            "<Document><Stmt><Ntry><Amt>{amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd>\
+             <BookgDt><Dt>2026-11-{day}</Dt></BookgDt><AcctSvcrRef>NOTPROVIDED</AcctSvcrRef>\
+             </Ntry></Stmt></Document>"
+        )
+    };
+    for (format, text) in [
+        ("csv", csv("02", "100")),
+        ("csv", csv("03", "250")),
+        ("camt.053", camt("04", "100")),
+        ("camt.053", camt("05", "250")),
+    ] {
+        let first = statement::import(&world.ctx, "Main", format, &text).await?;
+        assert_eq!((first.added, first.skipped), (1, 0), "{text}");
+        let again = statement::import(&world.ctx, "Main", format, &text).await?;
+        assert_eq!((again.added, again.skipped), (0, 1), "{text}");
+    }
+    Ok(())
+}
+
+/// The running balance tells apart what one constant in the id column cannot.
+#[tokio::test]
+async fn a_spreadsheet_s_constant_id_is_told_by_the_balance() -> Result<()> {
+    let world = ready().await?;
+    let head = "day,amount,description,balance,id\n";
+    let monday = "2026-11-02,100,HAVALE,1100,K-17\n";
+    let tuesday = "2026-11-03,100,HAVALE,1200,K-17\n";
+    let loads = [
+        (format!("{head}{monday}{monday}{tuesday}"), 2, 1),
+        (format!("{head}{tuesday}"), 0, 1),
+        (format!("{head}{monday}{tuesday}"), 0, 2),
+    ];
+    for (text, added, skipped) in loads {
+        let loaded = statement::import(&world.ctx, "Main", "csv", &text).await?;
+        assert_eq!((loaded.added, loaded.skipped), (added, skipped), "{text}");
+    }
+    Ok(())
+}

@@ -140,7 +140,6 @@
 "bank.statement_empty" = "Dosyada satır yok."
 "bank.statement_account" = "Dosya {iban} hesabını adlandırıyor; seçtiğiniz hesap bu değil."
 "bank.statement_line" = "Ekstrenin {line}. satırı okunamadı."
-"bank.statement_repeated" = "{id} referansı dosyada iki kez var."
 "bank.statement_too_long" = "Bir ekstre dosyası en çok {max} satır taşır."
 "bank.rule_name" = "Kuralın bir adı olmalı; en çok 80 karakter."
 "bank.rule_text" = "Kuralın aradığı metin en çok 200 karakter."

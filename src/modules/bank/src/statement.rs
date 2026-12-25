@@ -4,6 +4,12 @@
 //! read from the text, then half-up at the account currency's places — the
 //! platform's rounding, so a kuruş is whole. A file loaded again adds
 //! nothing that was already recorded.
+//!
+//! Many banks write the same words in every line's reference (`NONREF`,
+//! noughts, nines). Such a filler is no reference: the line is told by its
+//! day, its amount, its text and its place among the equal lines of the file.
+
+use std::collections::HashMap;
 
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
@@ -30,6 +36,9 @@ pub struct ParsedLine {
     pub balance: Option<Decimal>,
     /// The bank's own reference, when the file gives one.
     pub bank_id: Option<String>,
+    /// What stood in the reference's place and is none. A line loaded before
+    /// fillers were known carries it as its id.
+    pub filler: Option<String>,
 }
 
 /// What a statement file says: the account it names, when it names one, and
@@ -90,17 +99,13 @@ pub async fn import(ctx: &Ctx, account: &str, format: &str, text: &str) -> Resul
         }
     }
     let places = places(ctx.handle(), &found.currency).await?;
-    let mut rows = rounded(&parsed.lines, places)?;
-    for row in &mut rows {
-        row.account.clone_from(&found.iban);
-    }
+    let rows = rounded(&parsed.lines, places, &found.iban)?;
     let mut added = Vec::new();
     let mut skipped = 0_i64;
     for row in rows {
-        match banking::add_line(ctx, row).await {
-            Ok(line) => added.push(line),
-            Err(err) if err.code == "bank.line_recorded" => skipped += 1,
-            Err(err) => return Err(err),
+        match add_once(ctx, &found.id, row).await? {
+            Some(line) => added.push(line),
+            None => skipped += 1,
         }
     }
     let count = i64::try_from(added.len()).unwrap_or(i64::MAX);
@@ -118,8 +123,80 @@ pub(crate) async fn places(handle: &xlarge_platform::db::Handle, currency: &str)
         .unwrap_or(2))
 }
 
-fn rounded(lines: &[ParsedLine], places: u32) -> Result<Vec<NewLine>> {
-    let mut seen: Vec<(String, usize)> = Vec::new();
+/// A line ready to write, and the names it may already be recorded under.
+struct Row {
+    line: NewLine,
+    /// The bank's reference, when it is this line's alone in the file.
+    reference: Option<String>,
+    /// The id worked out from the line itself. None where there is no
+    /// reference and the running balance tells the line apart
+    /// (`banking::add_line`).
+    worked_out: Option<String>,
+    /// The filler in the reference's place, on the first of equal lines.
+    filler: Option<String>,
+}
+
+impl Row {
+    /// The recorded line is this one: the same day, direction and amount.
+    fn is(&self, recorded: &banking::Recorded) -> bool {
+        recorded.day == self.line.day
+            && Some(&recorded.direction) == self.line.direction.as_ref()
+            && recorded.amount == self.line.amount
+    }
+}
+
+/// Write a line, or nothing when it is already recorded.
+///
+/// A reference recorded for another day or another amount was not this line's:
+/// the bank writes one constant for all, and the line is told by itself.
+async fn add_once(ctx: &Ctx, account: &str, row: Row) -> Result<Option<Line>> {
+    let handle = ctx.handle();
+    if let Some(filler) = &row.filler
+        && let Some(recorded) = banking::recorded(handle, account, filler).await?
+        && row.is(&recorded)
+        && Some(&recorded.description) == row.line.description.as_ref()
+    {
+        return Ok(None);
+    }
+    let mut bank_id = row.worked_out.clone();
+    if let Some(reference) = &row.reference {
+        match banking::recorded(handle, account, reference).await? {
+            Some(recorded) if row.is(&recorded) => return Ok(None),
+            Some(_) => {}
+            None => {
+                // In an earlier file the same reference stood on several lines.
+                if let Some(worked_out) = &row.worked_out
+                    && banking::recorded(handle, account, worked_out)
+                        .await?
+                        .is_some()
+                {
+                    return Ok(None);
+                }
+                bank_id = Some(reference.clone());
+            }
+        }
+    }
+    match banking::add_line(
+        ctx,
+        NewLine {
+            bank_id,
+            ..row.line
+        },
+    )
+    .await
+    {
+        Ok(line) => Ok(Some(line)),
+        Err(err) if err.code == "bank.line_recorded" => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn rounded(lines: &[ParsedLine], places: u32, account: &str) -> Result<Vec<Row>> {
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    for id in lines.iter().filter_map(|line| line.bank_id.as_deref()) {
+        *times.entry(id).or_default() += 1;
+    }
+    let mut equal: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::with_capacity(lines.len());
     for (at, line) in lines.iter().enumerate() {
         let amount = Rounding::HalfUp.apply(line.amount, places);
@@ -129,46 +206,49 @@ fn rounded(lines: &[ParsedLine], places: u32) -> Result<Vec<NewLine>> {
         let balance = line
             .balance
             .map(|balance| Rounding::HalfUp.apply(balance, places));
-        let bank_id = match &line.bank_id {
-            Some(id) => {
-                if seen.iter().any(|(known, _)| known == id) {
-                    return Err(AppError::new("bank.statement_repeated")
-                        .with("id", id.as_str())
-                        .on_field("id"));
-                }
-                seen.push((id.clone(), at));
-                Some(id.clone())
-            }
-            None if balance.is_some() => None,
-            None => Some(synthetic(line, &amount, balance, &mut seen)),
+        let mut key = line_key(line, &amount, balance);
+        if let Some(id) = &line.bank_id {
+            key = format!("{key}|{id}");
+        }
+        let nth = equal.entry(key.clone()).or_default();
+        let first = *nth == 0;
+        // Equal lines with one running balance are one line written twice.
+        let place = if balance.is_some() { 0 } else { *nth };
+        let digest = hex::encode(Sha256::digest(format!("{key}|{place}").as_bytes()));
+        *nth += 1;
+        let repeats = line
+            .bank_id
+            .as_deref()
+            .is_some_and(|id| times.get(id).is_some_and(|times| *times > 1));
+        let (reference, filler) = if repeats {
+            (None, line.bank_id.clone())
+        } else {
+            (line.bank_id.clone(), line.filler.clone())
         };
-        out.push(NewLine {
-            account: String::new(),
-            bank_id,
-            day: line.day.clone(),
-            amount,
-            direction: Some(line.direction.clone()),
-            description: Some(line.description.clone()),
-            counterparty: line.counterparty.clone(),
-            balance,
+        out.push(Row {
+            line: NewLine {
+                account: account.to_string(),
+                bank_id: None,
+                day: line.day.clone(),
+                amount,
+                direction: Some(line.direction.clone()),
+                description: Some(line.description.clone()),
+                counterparty: line.counterparty.clone(),
+                balance,
+            },
+            reference,
+            worked_out: (balance.is_none() || line.bank_id.is_some())
+                .then(|| format!("stmt-{}", &digest[..16])),
+            filler: filler.filter(|_| first),
         });
     }
     Ok(out)
 }
 
-/// The account is filled in by the caller of `add_line` from the account the
-/// person named. `NewLine.account` is set here to a placeholder and replaced
-/// just before the write — see [`import`].
-fn synthetic(
-    line: &ParsedLine,
-    amount: &Decimal,
-    balance: Option<Decimal>,
-    seen: &mut Vec<(String, usize)>,
-) -> String {
-    let balance = balance
-        .map(|balance| balance.normalize().to_string())
-        .unwrap_or_default();
-    let key = format!(
+/// What a line without a reference of its own is told by. Lines already
+/// recorded carry its digest, so its shape does not change.
+fn line_key(line: &ParsedLine, amount: &Decimal, balance: Option<Decimal>) -> String {
+    format!(
         "{}|{}|{}|{}|{}|{}",
         line.day,
         line.direction,
@@ -176,15 +256,35 @@ fn synthetic(
         fold(&line.description),
         fold(line.counterparty.as_deref().unwrap_or("")),
         balance
-    );
-    let nth = seen
-        .iter()
-        .filter(|(known, _)| known.starts_with(&key))
-        .count();
-    let digest = hex::encode(Sha256::digest(format!("{key}|{nth}").as_bytes()));
-    let id = format!("stmt-{}", &digest[..16]);
-    seen.push((format!("{key}|{nth}"), 0));
-    id
+            .map(|balance| balance.normalize().to_string())
+            .unwrap_or_default()
+    )
+}
+
+/// What a bank writes when it has no reference to give: the standard's own
+/// words, noughts, or one digit over and over.
+fn is_filler(reference: &str) -> bool {
+    let bare: String = reference
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let mut digits = bare.chars();
+    let Some(first) = digits.next() else {
+        // Only marks, such as a dash. Other alphabets are words.
+        return reference.is_ascii();
+    };
+    matches!(bare.as_str(), "NONREF" | "NOTPROVIDED")
+        || bare == "0"
+        || (first.is_ascii_digit() && bare.len() > 1 && digits.all(|digit| digit == first))
+}
+
+/// A reference as the file gave it: the line's own, or a filler.
+fn told_apart(reference: Option<String>) -> (Option<String>, Option<String>) {
+    match tidy(reference) {
+        Some(id) if is_filler(&id) => (None, Some(id)),
+        id => (id, None),
+    }
 }
 
 fn line_error(at: usize) -> AppError {
@@ -319,7 +419,14 @@ fn parse_camt(text: &str) -> Result<ParsedStatement> {
         } else {
             description
         };
-        let bank_id = first_text(entry, "acctsvcrref").or_else(|| first_text(entry, "ntryref"));
+        let own = |name: &str| first_text(entry, name).map(|id| clip(&id, 80));
+        let (bank_id, filler) = match told_apart(own("acctsvcrref")) {
+            (None, filler) => {
+                let (other, second) = told_apart(own("ntryref"));
+                (other, filler.or(second))
+            }
+            own => own,
+        };
         let credit = fold(&mark) == "crdt";
         let counterparty = if credit {
             child_text(entry, "dbtr", "nm")
@@ -333,7 +440,8 @@ fn parse_camt(text: &str) -> Result<ParsedStatement> {
             description: clip(&description, 500),
             counterparty: counterparty.map(|name| clip(name.trim(), 200)),
             balance: None,
-            bank_id: bank_id.map(|id| clip(id.trim(), 80)),
+            bank_id,
+            filler,
         });
         if lines
             .last()
@@ -354,8 +462,10 @@ fn parse_mt940(text: &str) -> Result<ParsedStatement> {
         }
         if let Some((tag, value)) = mt_tag(line) {
             fields.push((tag.to_string(), value.to_string()));
-        } else if let Some((_, value)) = fields.last_mut() {
-            value.push(' ');
+        } else if let Some((tag, value)) = fields.last_mut() {
+            // A `:61:` has the bank's own words on its second line; anywhere
+            // else a new line only wraps the text.
+            value.push(if tag == "61" { '\n' } else { ' ' });
             value.push_str(line.trim());
         }
     }
@@ -407,12 +517,10 @@ fn mt_tag(line: &str) -> Option<(&str, &str)> {
 }
 
 fn mt_line(value: &str, narrative: Option<&str>) -> std::result::Result<ParsedLine, ()> {
-    let value = value.trim();
-    if value.len() < 7 {
-        return Err(());
-    }
-    let day = mt_day(&value[..6])?;
-    let mut rest = &value[6..];
+    let (value, more) = value.trim().split_once('\n').unwrap_or((value.trim(), ""));
+    let more = more.replace('\n', " ");
+    let (day, mut rest) = value.split_at_checked(6).ok_or(())?;
+    let day = mt_day(day)?;
     if rest.len() >= 4 && rest.as_bytes()[..4].iter().all(|b| b.is_ascii_digit()) {
         rest = &rest[4..];
     }
@@ -441,24 +549,28 @@ fn mt_line(value: &str, narrative: Option<&str>) -> std::result::Result<ParsedLi
     let after = rest[amount_end..].trim();
     let (reference, bank_ref) = after.split_once("//").unwrap_or((after, ""));
     let reference = reference.get(4..).unwrap_or(reference).trim();
-    let bank_id = tidy(Some(if bank_ref.trim().is_empty() {
-        reference.to_string()
-    } else {
-        bank_ref.trim().to_string()
-    }))
-    .map(|id| clip(&id, 80));
-    let description = narrative
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(reference);
+    // The bank's own reference before the customer's, and a real one before a
+    // filler. The words of the second line stay with it, as they always have.
+    let whole = |id: &str| clip(format!("{id} {more}").trim(), 80);
+    let given = [bank_ref.trim(), reference]
+        .into_iter()
+        .filter(|id| !id.is_empty());
+    let bank_id = given.clone().find(|id| !is_filler(id)).map(whole);
+    let filler = given.clone().find(|id| is_filler(id)).map(whole);
+    let narrative = narrative.map(str::trim).filter(|text| !text.is_empty());
+    let description = match narrative {
+        Some(text) => text.to_string(),
+        None => format!("{reference} {more}"),
+    };
     Ok(ParsedLine {
         day,
         direction: if credit { "in" } else { "out" }.to_string(),
         amount,
-        description: clip(description, 500),
+        description: clip(&description, 500),
         counterparty: None,
         balance: None,
         bank_id,
+        filler,
     })
 }
 
@@ -490,6 +602,7 @@ fn signed_line(
         None if amount < Decimal::ZERO => "out",
         None => "in",
     };
+    let (bank_id, filler) = told_apart(bank_id);
     Ok(ParsedLine {
         day,
         direction: direction.to_string(),
@@ -497,7 +610,8 @@ fn signed_line(
         description,
         counterparty: counterparty.filter(|text| !text.is_empty()),
         balance,
-        bank_id: bank_id.filter(|text| !text.is_empty()),
+        bank_id,
+        filler,
     })
 }
 

@@ -21,5 +21,5 @@ Bankaya gelen paranın hangi faturayı kapattığını, ekstre satırlarını e�
 - Bankanın satır kimliği aynı hesapta zaten kayıtlıysa satır ikinci kez eklenmez.
 - IBAN'ın uzunluğu ya da kontrol haneleri yanlışsa hesap kaydedilmez.
 - Sahip ya da yönetici **Toplu eşleştir** ile, verdiği **En düşük puan** ya da üstündeki bütün önerileri bir seferde onaylayabilir.
-- CSV, CAMT.053 ya da MT940 dosyası satırlarını hesaba yükler. Zaten kayıtlı bir satır atlanır. Tutar, para biriminin basamağına yarı yukarı yuvarlanır.
+- CSV, CAMT.053 ya da MT940 dosyası satırlarını hesaba yükler. Zaten kayıtlı bir satır atlanır. Banka her satıra aynı referansı yazıyorsa (NONREF, 0, 9999999999) satır; gününden, tutarından, açıklamasından ve eş satırlar arasındaki sırasından tanınır. Tutar, para biriminin basamağına yarı yukarı yuvarlanır.
 - **Mutabakat kuralları**, açıklamadan, tutardan ya da ikisinden bir defter hesabı ve bir cari önerir. Öneriyi onaylamak bu seçimi kaydeder. Tahsilat yazmaz.
