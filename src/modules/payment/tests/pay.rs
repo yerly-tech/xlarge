@@ -230,6 +230,47 @@ pub(crate) fn hold_demo_script() -> std::sync::MutexGuard<'static, ()> {
     GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whoever holds a pay link, or reads a payment's id or its reference, learns
+/// nothing of another link: none of them counts on from the last. A link made
+/// before keeps its payment.
+#[tokio::test]
+async fn a_pay_link_says_nothing_of_another() -> Result<()> {
+    let ready = crate::secrets::ready().await?;
+    ready
+        .call(
+            "payment.save",
+            serde_json::json!({ "kind": "demo", "enabled": true, "version": 0 }),
+        )
+        .await?;
+    let mut seen: Vec<String> = Vec::new();
+    for cart in 0..20 {
+        let opened = engine::begin(
+            &ready.owner,
+            "demo",
+            "cart",
+            &format!("cart-{cart}"),
+            1234,
+            "TRY",
+        )
+        .await?;
+        seen.push(opened.id.to_ascii_lowercase());
+        let link = kept(&ready.handle, &opened.id).await?.link;
+        assert_eq!(link.len(), 32, "128 bits, in hex: {link}");
+        assert!(link.bytes().all(|byte| byte.is_ascii_hexdigit()), "{link}");
+        seen.push(link);
+    }
+    // Two that count on share their first half, the clock's.
+    for (at, one) in seen.iter().enumerate().filter(|(at, _)| at % 2 == 1) {
+        for (other_at, other) in seen.iter().enumerate() {
+            assert!(
+                at == other_at || one[..10] != other[..10],
+                "{one} is near {other}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The pay link on a real quote and a real invoice (spec 185, task 5).
 ///
 /// A second open returns the same transaction. Demo then takes the payment.

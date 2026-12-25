@@ -157,7 +157,8 @@ async fn begin_with_key(
         return Err(AppError::new("payment.demo_live"));
     }
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
-    let link = ids::new_id();
+    // Whoever has the link has the payer's page, so no other id leads to it.
+    let link = ids::unguessable();
     // A transfer has nothing to show until the document's company named an
     // account IBAN for this currency. That IBAN is copied onto the transfer,
     // so one named later does not change what it shows. The reference is the

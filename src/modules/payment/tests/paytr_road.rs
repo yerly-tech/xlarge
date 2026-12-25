@@ -278,6 +278,23 @@ async fn a_refusal_and_a_success_at_once_end_paid() -> Result<()> {
     Ok(())
 }
 
+/// A link made before links were drawn at random still opens its payment.
+#[tokio::test]
+async fn a_link_made_before_still_opens_its_payment() -> Result<()> {
+    let mut road = Road::open(false).await?;
+    road.link = xlarge_platform::ids::new_id();
+    road.rows(&format!(
+        "UPDATE payment_transaction SET link = '{}', version = version + 1",
+        road.link
+    ))
+    .await?;
+    assert_eq!(road.standing().await?, Standing::Ready);
+    let order = road.start().await?;
+    assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Paid);
+    assert_eq!(road.standing().await?, Standing::Paid);
+    Ok(())
+}
+
 /// Two payers of one link, or one who presses twice: one order, one page.
 #[tokio::test]
 async fn two_payers_at_once_open_one_order() -> Result<()> {
