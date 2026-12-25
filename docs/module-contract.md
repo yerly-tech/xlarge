@@ -259,6 +259,19 @@ places, a line's net and then the VAT on that net, the arithmetic of `sales`'
 `COMPUTED` from them, which is read and never stored (`invoice.owed`, spec 026).
 A test holds the database's answer to the screen's.
 
+**What a definition cannot do on SurrealDB 4.** A `COMPUTED` field whose own
+`SELECT` names a table with a company rule answers a person's company session
+with an internal error, when it reads the field or the whole row and when it
+writes the row; the server and the request's own connection never see it. Put
+the `SELECT` in a closure inside the field and call it with the row, as
+`purchase_invoice.owed` and `project_task.waiting_on` do: it runs, and the rule
+still picks the rows. A field or an event does not see a variable of the query
+that set it off, set by `LET` or bound: it reads what stands in the tables. And
+inside a block, a `LET` of `$event`, `$before`, `$after`, `$value`, `$input`,
+`$this`, `$self` or `$parent` is refused, so give it another name. All measured
+on 4.1.5; `src/platform/tests/surrealdb_idioms.rs` refuses a schema file that
+breaks either of the first two.
+
 **And when a fold moves, say so in the same file.** Redefining the column
 changes what the next write computes and nothing already stored, and redefining
 the unique index over it indexes what is stored — so an existing workspace goes

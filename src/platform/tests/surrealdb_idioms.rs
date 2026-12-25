@@ -681,3 +681,112 @@ fn no_computed_field_queries_a_table_with_a_row_rule_outside_a_closure() {
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+/// The names a field or an event reads without setting them itself, apart from
+/// what the database gives every definition.
+fn borrowed_names(definition: &str) -> Vec<String> {
+    const GIVEN: [&str; 14] = [
+        "event",
+        "before",
+        "after",
+        "value",
+        "this",
+        "input",
+        "parent",
+        "self",
+        "auth",
+        "session",
+        "token",
+        "access",
+        "request",
+        "reference",
+    ];
+    fn name_at(text: &str) -> &str {
+        let end = text
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(text.len());
+        &text[..end]
+    }
+    // What stands between quotes is words, not a variable.
+    let code: String = definition.split('\'').step_by(2).collect();
+    let mut set: Vec<&str> = ["LET $", "FOR $"]
+        .iter()
+        .flat_map(|word| code.split(word).skip(1))
+        .map(name_at)
+        .collect();
+    for (at, _) in code.match_indices("|$") {
+        let params = code[at + 1..].split('|').next().unwrap_or_default();
+        set.extend(params.split('$').skip(1).map(name_at));
+    }
+    code.split('$')
+        .skip(1)
+        .map(name_at)
+        .filter(|read| !read.is_empty() && !GIVEN.contains(read) && !set.contains(read))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A field or an event does not see a variable of the query that set it off,
+/// set by `LET` or bound: it reads none (measured on 4.1.5; 3 did see it). A
+/// guard that asked one would stay shut, or stand open, without a word.
+#[tokio::test]
+async fn no_definition_reads_a_variable_of_the_query_that_set_it_off() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = tenant(&db, "acme").await?;
+    handle
+        .conn()
+        .query(
+            "DEFINE TABLE told SCHEMALESS;
+             DEFINE TABLE said SCHEMALESS;
+             DEFINE FIELD heard ON said VALUE $mine ?? 'nothing';
+             DEFINE EVENT tell ON TABLE said WHEN true
+                 THEN { CREATE told SET heard = $mine ?? 'nothing' };",
+        )
+        .await?
+        .check()?;
+    handle
+        .conn()
+        .query("BEGIN; LET $mine = 'a word'; CREATE said; COMMIT;")
+        .await?
+        .check()?;
+    handle
+        .conn()
+        .query("CREATE said")
+        .bind(("mine", "a word"))
+        .await?
+        .check()?;
+    let mut answer = handle
+        .conn()
+        .query("SELECT VALUE heard FROM said; SELECT VALUE heard FROM told;")
+        .await?;
+    assert_eq!(answer.take::<Vec<String>>(0)?, ["nothing", "nothing"]);
+    assert_eq!(answer.take::<Vec<String>>(1)?, ["nothing", "nothing"]);
+
+    // The reader sees the shape it is for, and what a definition sets itself.
+    assert_eq!(
+        borrowed_names("EVENT x ON t WHEN $rebuild != true THEN { THROW '$no' }"),
+        ["rebuild"]
+    );
+    assert!(
+        borrowed_names(
+            "FIELD x ON t VALUE { LET $f = |$a: int, $b| $a + $b; RETURN $f($value, 1) }"
+        )
+        .is_empty()
+    );
+
+    let mut found = Vec::new();
+    for (file, text) in workspace_schemas() {
+        let definitions = text.split("\n-- recompute").next().unwrap_or_default();
+        for one in definitions
+            .split("DEFINE ")
+            .filter(|one| one.starts_with("FIELD ") || one.starts_with("EVENT "))
+        {
+            for name in borrowed_names(one) {
+                let head = one.lines().next().unwrap_or_default();
+                found.push(format!("{file}: ${name} in {head}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}
