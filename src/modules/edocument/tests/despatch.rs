@@ -148,3 +148,24 @@ async fn a_foreign_plate_is_one_the_person_says_is_foreign() -> Result<()> {
     assert_eq!(older.xml, file.xml);
     Ok(())
 }
+
+/// Everything that can name a person is hidden where the write is recorded.
+#[test]
+fn the_carrier_is_concealed_like_the_driver() {
+    let action = xlarge_module_edocument::actions::definitions()
+        .into_iter()
+        .find(|action| action.name == "edocument.download_despatch")
+        .expect("the action");
+    for field in [
+        "driverFirstName",
+        "driverFamilyName",
+        "driverNumber",
+        "carrierName",
+        "carrierTaxNumber",
+    ] {
+        assert!(
+            action.personal.contains(&field),
+            "{field} is in plain sight"
+        );
+    }
+}

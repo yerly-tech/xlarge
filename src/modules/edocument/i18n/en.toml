@@ -140,6 +140,8 @@
 "erasure.field.edocument_despatch.driver_first_name" = "Driver's first name"
 "erasure.field.edocument_despatch.driver_family_name" = "Driver's family name"
 "erasure.field.edocument_despatch.driver_number" = "Driver's identity number"
+"erasure.field.edocument_despatch.carrier_name" = "Carrier"
+"erasure.field.edocument_despatch.carrier_tax_number" = "Carrier's tax number"
 "erasure.table.edocument_despatch" = "E-despatch"
 "edocument.bad_time" = "Write the time as 09:30."
 "edocument.despatch_needs_seller" = "An e-despatch names your company, and this workspace has no invoices module to keep its tax number."

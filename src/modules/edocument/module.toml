@@ -60,12 +60,16 @@ group = "commercial"
 icon = "upload"
 order = 42
 
-# A driver named on a despatch advice. The document is a fiscal record, so
-# the names go ten years after it was written, not before.
+# A driver named on a despatch advice, and a carrier, who may be a person with
+# an identity number of eleven digits. The document is a fiscal record, so the
+# names go ten years after it was written, not before.
 [[personal]]
 table = "edocument_despatch"
 since_schema = 2
-fields = ["driver_first_name", "driver_family_name", "driver_number"]
+fields = [
+    "driver_first_name", "driver_family_name", "driver_number",
+    "carrier_name", "carrier_tax_number",
+]
 kept_from = "written_at"
 legal_years = 10
 

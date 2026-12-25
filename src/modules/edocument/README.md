@@ -16,7 +16,7 @@ Enterprise modules run only in the hosted service (ADR 0005). The e-document con
 
 A draft needs a supplier name, a number and a UUID, each non-blank. Net and VAT are whole kuruş and cannot be negative. The same UUID cannot be kept twice. A line needs a name, and its amounts cannot be negative. A write that does not move `version` by one is refused. Archiving sets `archived`; there is no delete. Confirming without a named order does not insert `purchase_invoice`.
 
-A delivery's e-despatch number is stored once, with the plate, the hour, the driver and the carrier the file was written with. The number is three letters, the year and nine digits. A stored value stays, and a second download is the same file. A number taken before version 5 keeps its plate; what that file lacked is asked for at the next download. The driver's name and identity number are personal data. Sending stays enterprise.
+A delivery's e-despatch number is stored once, with the plate, the hour, the driver and the carrier the file was written with. The number is three letters, the year and nine digits. A stored value stays, and a second download is the same file. A number taken before version 5 keeps its plate; what that file lacked is asked for at the next download. The driver's name and identity number are personal data, and so are the carrier's: a carrier may be a person. Sending stays enterprise.
 
 ## GİB's own rules
 

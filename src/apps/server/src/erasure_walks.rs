@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 mod campaigns;
+mod despatches;
 mod leads;
 mod partners;
 mod recruitment;
