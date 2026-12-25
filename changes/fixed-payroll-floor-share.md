@@ -1,0 +1,1 @@
+- When somebody earns less than the social security floor, the employer pays both shares of the premiums on the difference (law 5510, article 82, and law 4447, article 49 for unemployment insurance). Payroll took the worker's share of the difference from the worker.
