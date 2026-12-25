@@ -20,6 +20,7 @@ Ein **Abrechnungsmonat** ist die Lohnabrechnung eines Monats: eine Zeile für je
 - Ein Parameter ist eine Zeile mit einem ersten und letzten Tag. Ändert er sich im Monat, zählt jeder Tag mit seiner eigenen.
 - Die Einkommensteuer wird auf die bisherige Grundlage des Jahres berechnet; die eigene Einkommen- und Stempelsteuer des Mindestlohns ist befreit. Die Befreiung zählt ab dem Monat, in dem die Person diese Arbeit begann (Eintrittstag der Personalkarte, sonst die erste Lohnkarte), und nicht über eine Unterbrechung.
 - Hat ein abgeschlossener Monat zu wenig einbehalten, weil er ab Januar zählte, sagt es **Berechnen**: bei wem, welcher Monat und um wie viel. Der abgeschlossene Monat bleibt; berichtigen Sie ihn mit Ihrer Steuerberatung.
+- Wer weniger als den Mindestlohn verdient, ist auf den Mindestlohn versichert: Der Arbeitgeber zahlt beide Anteile auf den Unterschied, und der Person wird nur der Anteil auf ihren Verdienst abgezogen.
 - Ein Unternehmen rechnet einen Monat einmal ab. **Monat stornieren** vor dem Abschluss gibt den Monat dieses Unternehmens zurück.
 - Jede Person sieht ihre eigenen Lohnzettel unter **Meine Lohnzettel**, sobald der Monat abgeschlossen ist.
 - Lohnkarten und Lohnzettel werden 10 Jahre behalten, auch wenn die Person ihre Löschung verlangt.

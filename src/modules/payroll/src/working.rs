@@ -5,8 +5,9 @@
 //!
 //! - The month is cut wherever a rate changes inside it, and each piece is
 //!   weighed by its days: its share of the pay, the base of social security
-//!   capped at that piece's ceiling, and each share of it at that piece's
-//!   rate.
+//!   between that piece's floor and ceiling, and each share of it at that
+//!   piece's rate. Pay under the floor is raised to it for the base, and the
+//!   employer pays both shares on the difference.
 //! - The income tax is the year's tariff, in force on the month's last day,
 //!   on the cumulative base: what the year's closed months already taxed,
 //!   and this one. The minimum wage's own tax, worked out on the minimum
@@ -233,6 +234,11 @@ pub fn work(
     let mut employer_sgk = Decimal::ZERO;
     let mut employer_unemployment = Decimal::ZERO;
     let mut discount = Decimal::ZERO;
+    // The worker's shares on the difference up to the floor, which the
+    // employer pays (law 5510 art. 82; unemployment insurance by law 4447
+    // art. 49, which applies the same article).
+    let mut floor_sgk = Decimal::ZERO;
+    let mut floor_unemployment = Decimal::ZERO;
     let days_share = Decimal::from(pay.days) / Decimal::from(30);
     for piece in pieces {
         let weight = Decimal::from(piece.days()) / Decimal::from(all_days);
@@ -245,10 +251,16 @@ pub fn work(
             wage * rate(rates, "base_ceiling_multiple", piece.from)? * days_share * weight;
         let floor = wage * days_share * weight;
         let piece_base = piece_pay.max(floor).min(ceiling);
+        // What the worker earned, and what is missing up to the floor.
+        let earned = piece_pay.min(piece_base);
+        let difference = piece_base - earned;
         base += piece_base;
-        employee_sgk += piece_base * rate(rates, "sgk_employee_rate", piece.from)?;
-        employee_unemployment +=
-            piece_base * rate(rates, "unemployment_employee_rate", piece.from)?;
+        let sgk = rate(rates, "sgk_employee_rate", piece.from)?;
+        employee_sgk += earned * sgk;
+        floor_sgk += difference * sgk;
+        let unemployment = rate(rates, "unemployment_employee_rate", piece.from)?;
+        employee_unemployment += earned * unemployment;
+        floor_unemployment += difference * unemployment;
         employer_sgk += piece_base * rate(rates, "sgk_employer_rate", piece.from)?;
         employer_unemployment +=
             piece_base * rate(rates, "unemployment_employer_rate", piece.from)?;
@@ -267,8 +279,10 @@ pub fn work(
     let treasury_discount = cents(discount);
     // A discount larger than the share, or deductions past the pay, stay at
     // zero. A rate that would do the first is refused when it is written.
-    let employer_sgk = (cents(employer_sgk) - treasury_discount).max(Decimal::ZERO);
-    let employer_unemployment = cents(employer_unemployment);
+    // The discount is taken from the employer's own share alone.
+    let employer_sgk =
+        (cents(employer_sgk) - treasury_discount).max(Decimal::ZERO) + cents(floor_sgk);
+    let employer_unemployment = cents(employer_unemployment) + cents(floor_unemployment);
 
     // The income tax, by the tariff of the month's last day.
     let rates = &last.rates;

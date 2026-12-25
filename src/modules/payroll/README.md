@@ -42,6 +42,11 @@ figure to a row; loading it again writes the new rows alone.
   by its days: its share of the pay, the base of social security between the
   minimum wage and the ceiling (its multiple), each share at that piece's
   rate, the treasury's discount where the owner says the workspace takes it.
+- Pay under the minimum wage is insured on it. The worker's own premiums are
+  on what they earned; both shares of the difference are the employer's (law
+  5510 art. 82, and law 4447 art. 49 for unemployment insurance), inside
+  `employer_sgk` and `employer_unemployment`. The treasury's discount is
+  never taken from them.
 - The income tax is the year's tariff (the month's last day's) on the
   cumulative base of the year's closed months and this one; the minimum
   wage's own tax, on the minimum wage's own cumulative base, is exempt, never
