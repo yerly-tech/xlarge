@@ -58,5 +58,7 @@ label = "edocument.field.day"
 format = "date"
 
 [[components.columns]]
-field = "netKurus"
+field = "net"
 label = "edocument.field.net"
+format = "money"
+currency_field = "currency"

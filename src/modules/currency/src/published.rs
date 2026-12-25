@@ -43,7 +43,12 @@ pub async fn by_code(handle: &Handle, code: &str) -> Result<Option<CurrencyRef>>
 /// copy it and cannot be changed, and a workspace without this module has no
 /// such rows, yet its amounts are in a currency too.
 pub async fn places_of(_handle: &Handle, code: &str) -> Result<u32> {
-    Ok(crate::iso::find(code).map_or(2, |currency| currency.places))
+    Ok(iso_places(code))
+}
+
+/// The same list for file readers and formatters without a database handle.
+pub fn iso_places(code: &str) -> u32 {
+    crate::iso::find(code).map_or(2, |currency| currency.places)
 }
 
 /// Whether a document may be written in this currency here: it is the
