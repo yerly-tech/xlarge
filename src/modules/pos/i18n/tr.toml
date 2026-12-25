@@ -195,7 +195,7 @@
 "pos.field.version" = "Sürüm"
 "pos.field.note" = "Not"
 "pos.field.positions" = "Satırlar, birden sayarak"
-"pos.field.tip" = "Bahşiş, kuruş"
+"pos.field.tip" = "Bahşiş"
 "pos.field.due" = "Ödenen"
 "pos.field.loyalty_discount" = "Sadakat indirimi"
 "pos.field.sale" = "Satış"
