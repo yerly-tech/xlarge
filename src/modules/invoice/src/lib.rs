@@ -24,7 +24,7 @@ pub mod mailing;
 pub mod margins;
 pub(crate) mod meet;
 pub mod model;
-pub(crate) mod needs;
+pub mod needs;
 pub mod notes;
 pub mod payee;
 pub mod posting;

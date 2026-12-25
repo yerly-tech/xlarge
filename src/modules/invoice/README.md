@@ -12,6 +12,12 @@ name it (spec 020).
   tax number, tax office, address, country — so a later change to the partner
   changes no invoice. A draft counts payment days from the day it was
   written. Manual and automatic posting count them from the issue day.
+  A draft the daily job cannot issue stays a draft with the refusal on it
+  (`post_refused`), an alert tells the managers, and the run goes on to the
+  other drafts, the journal drafts and the suppliers' bills; it is tried again
+  the next day. Only a failure that is about no document, a database that is
+  down among them, stops the run. Switching automatic posting on, for a draft
+  or for a partner, asks at once for what the partner's card lacks.
   Issued invoices keep their dates. A named term — net 30, 2/10 net 30, or installments by
   percentage and days — sets that day to the latest installment and keeps
   the schedule on the invoice. Each installment is a whole number of the

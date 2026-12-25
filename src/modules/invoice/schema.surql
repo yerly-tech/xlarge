@@ -1,3 +1,7 @@
+-- invoice, schema version 41: why the daily job left a draft (`post_refused`).
+-- Only fields are added.
+-- Versions 1 to 40 stay.
+--
 -- invoice, schema version 40: what an invoice to a customer abroad sold
 -- (`sold_abroad`). Goods keep the export profile; a service or an advance does
 -- not take it. Only a field is added.
@@ -581,6 +585,11 @@ DEFINE FIELD OVERWRITE auto_post ON invoice TYPE option<string> DEFAULT 'no'
     ASSERT $value = NONE OR $value IN ['no', 'at_date'];
 DEFINE FIELD OVERWRITE post_on ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+-- Schema 41. Why the daily job left this draft: the refusal's code and its
+-- parameters, for the screen to say. Written while it is a draft, and gone when
+-- it is issued or its automatic posting is set again.
+DEFINE FIELD OVERWRITE post_refused ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE post_refused_params ON invoice TYPE option<object> FLEXIBLE;
 -- The customer as it was when the invoice was written (385), and kept: a
 -- later change to the partner changes no invoice. An export invoice's buyer
 -- is abroad (406).

@@ -79,6 +79,8 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
             sold_abroad: None,
             file_rules: Some("2026-12".into()),
             auto_post: "no".into(),
+            post_refused: None,
+            post_refused_params: None,
             post_on: None,
             customer_name: "Buyer".into(),
             customer_tax_number: Some("1111111111".into()),

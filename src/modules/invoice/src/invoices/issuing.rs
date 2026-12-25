@@ -232,6 +232,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                  customer_first_name = $buyer.first_name ?? NONE,
                  customer_family_name = $buyer.family_name ?? NONE,
                  file_rules = $file_rules,
+                 post_refused = NONE, post_refused_params = NONE,
                  version = version + 1
              WHERE {READ_IN};
              LET $event_payload = {{
@@ -313,6 +314,9 @@ pub async fn set_autopost(ctx: &Ctx, input: crate::model::Autopost) -> Result<In
             .ok_or_else(|| AppError::new("invoice.autopost_needs_a_day").on_field("postOn"))?;
         chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
             .map_err(|_| AppError::new("invoice.bad_post_on").on_field("postOn"))?;
+        // Asked today, while a person is here to fill it in: on the day itself
+        // the job can only leave the draft where it is.
+        crate::needs::card_of(handle, &found).await?;
         Some(day.to_string())
     } else {
         None
@@ -321,7 +325,8 @@ pub async fn set_autopost(ctx: &Ctx, input: crate::model::Autopost) -> Result<In
     handle
         .guarded(format!(
             "UPDATE type::record('invoice', $id) SET
-                 auto_post = $auto_post, post_on = $post_on, version = version + 1
+                 auto_post = $auto_post, post_on = $post_on ?? NONE,
+                 post_refused = NONE, post_refused_params = NONE, version = version + 1
              WHERE state = 'draft' AND {READ_IN};"
         ))
         .bind("id", found.row.id.clone())
@@ -342,8 +347,10 @@ struct DueDraft {
 }
 
 /// Post drafts whose day has arrived, when the document and its partner both
-/// opted in. A late job still dates the invoice on `post_on`. One that
-/// cannot be issued stops the run, so a bug is not swallowed.
+/// opted in. A late job still dates the invoice on `post_on`. One that is
+/// refused stays a draft with its reason on it, and the rest are posted. A
+/// failure that is not about the draft, a database that is down among them,
+/// stops the run.
 pub async fn autopost_due(ctx: &Ctx) -> Result<u32> {
     let handle = ctx.handle();
     let today = ctx.today().to_string();
@@ -366,19 +373,45 @@ pub async fn autopost_due(ctx: &Ctx) -> Result<u32> {
     let due: Vec<DueDraft> = response.take(0).map_err(AppError::from)?;
     let mut posted = 0u32;
     for row in due {
-        issue_on(
+        let issued = issue_on(
             ctx,
             crate::model::Issuing {
-                id: row.id,
+                id: row.id.clone(),
                 version: row.version,
                 rate: None,
             },
             Some(&row.post_on),
         )
-        .await?;
-        posted += 1;
+        .await;
+        match issued {
+            Ok(_) => posted += 1,
+            Err(refused) if refused.status >= 500 => return Err(refused),
+            Err(refused) => left(handle, &row.id, &refused).await?,
+        }
     }
     Ok(posted)
+}
+
+/// Say on the draft why the daily job left it. The same reason a second day
+/// writes nothing.
+async fn left(handle: &Handle, id: &str, refused: &AppError) -> Result<()> {
+    tracing::warn!(invoice = id, code = %refused.code, "a draft was not posted on its day");
+    let (open, companies) = company::bound(handle);
+    handle
+        .guarded(format!(
+            "UPDATE type::record('invoice', $id) SET
+                 post_refused = $code, post_refused_params = $params, version = version + 1
+             WHERE state = 'draft' AND {READ_IN}
+               AND (post_refused != $code OR post_refused_params != $params);"
+        ))
+        .bind("id", id.to_string())
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("code", refused.code.clone())
+        .bind("params", serde_json::json!(refused.params))
+        .run()
+        .await
+        .map(|_| ())
 }
 
 /// The longest a bulletin is taken for a later day: a long weekend with a

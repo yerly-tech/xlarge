@@ -41,6 +41,7 @@ const FIELDS: &str = "record::id(id) AS id, number, profile, state, brought ?? f
      note, rounding ?? 0dec AS rounding, rounding_account, incoterm, \
      transport_mode, sold_abroad, file_rules, \
      auto_post ?? 'no' AS auto_post, post_on, \
+     post_refused, post_refused_params, \
      customer_name, customer_tax_number, customer_tax_office, customer_address, \
      customer_city, customer_district, customer_first_name, customer_family_name, \
      customer_country, customer_e_invoice, cancelled_on, kind, refers_to_number, \

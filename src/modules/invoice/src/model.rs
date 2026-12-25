@@ -78,6 +78,12 @@ pub struct InvoiceRow {
     /// The day the daily job posts this draft, when `auto_post` is `at_date`.
     #[serde(default)]
     pub post_on: Option<String>,
+    /// Why the daily job left this draft, as the refusal's code and what the
+    /// sentence names. None once it is issued.
+    #[serde(default)]
+    pub post_refused: Option<String>,
+    #[serde(default)]
+    pub post_refused_params: Option<std::collections::BTreeMap<String, String>>,
     pub customer_name: String,
     pub customer_tax_number: Option<String>,
     pub customer_tax_office: Option<String>,

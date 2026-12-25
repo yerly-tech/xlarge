@@ -157,6 +157,56 @@ pub(crate) async fn parties(
     Ok((found, country))
 }
 
+/// What this partner's card lacks for the file its invoices go out with, asked
+/// when automatic posting is switched on. Nothing is asked of one whose
+/// invoices are e-Archive.
+pub async fn card(handle: &Handle, partner: &str) -> Result<()> {
+    let fiscal = crate::identity::partner_fiscal(handle, partner).await?;
+    let found = xlarge_module_partners::published::fiscal_of(handle, partner).await?;
+    let Some(found) = found.filter(|_| fiscal.e_invoice) else {
+        return Ok(());
+    };
+    customer(&Buyer {
+        name: &found.name,
+        tax_number: found.tax_number.as_deref(),
+        city: found.city.as_deref(),
+        district: found.district.as_deref(),
+        first_name: found.first_name.as_deref(),
+        family_name: found.family_name.as_deref(),
+    })
+}
+
+/// Answers partners' question when somebody switches a partner's automatic
+/// posting on. The host wires it.
+pub struct Asked;
+
+pub static ASKED: Asked = Asked;
+
+impl xlarge_module_partners::autopost::Card for Asked {
+    fn whole<'a>(
+        &'a self,
+        ctx: &'a xlarge_platform::context::Ctx,
+        partner: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if !ctx.workspace_has("invoice") {
+                return Ok(());
+            }
+            card(ctx.handle(), partner).await
+        })
+    }
+}
+
+/// The same for the customer of one draft, whose own copy counts as well.
+pub(crate) async fn card_of(handle: &Handle, invoice: &Invoice) -> Result<()> {
+    let mut row = invoice.row.clone();
+    fill(handle, &mut row).await?;
+    if row.customer_e_invoice {
+        customer(&Buyer::from(&row))?;
+    }
+    Ok(())
+}
+
 /// A Turkish IBAN as the public-sector scenario takes it.
 fn turkish_iban(iban: Option<&str>) -> bool {
     iban.is_some_and(|iban| {
