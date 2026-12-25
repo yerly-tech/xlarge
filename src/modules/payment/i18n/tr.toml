@@ -39,6 +39,8 @@
 "payment.paytr_no_key" = "PayTR için mağaza parolası (merchant_key) gerekir."
 "payment.paytr_no_salt" = "PayTR için mağaza gizli anahtarı (merchant_salt) gerekir."
 "payment.store_number_long" = "Bu mağaza numarası çok uzun."
+"payment.paytr_order_number" = "PayTR yalnızca harf ve rakamdan oluşan, en çok 64 karakterlik bir sipariş numarası alır."
+"payment.paytr_buyer" = "PayTR ne alındığını, alıcının adını, adresini, telefonunu ve e-postasını ve dönülecek sayfayı ister; biri eksik ya da çok uzun."
 "payment.secret_too_long" = "Bu sır çok uzun."
 "payment.fee_profile_long" = "Bu komisyon profilinin adı çok uzun."
 "payment.secret_unreadable" = "Mühürlü sır açılamadı."

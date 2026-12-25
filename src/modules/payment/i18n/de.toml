@@ -39,6 +39,8 @@
 "payment.paytr_no_key" = "PayTR braucht den Händlerschlüssel (merchant_key)."
 "payment.paytr_no_salt" = "PayTR braucht das Händler-Salt (merchant_salt)."
 "payment.store_number_long" = "Diese Händlernummer ist zu lang."
+"payment.paytr_order_number" = "PayTR nimmt nur eine Bestellnummer aus Buchstaben und Ziffern, höchstens 64."
+"payment.paytr_buyer" = "PayTR fragt nach dem Gekauften, nach Name, Adresse, Telefon und E-Mail des Käufers und nach der Rückkehrseite; eines davon fehlt oder ist zu lang."
 "payment.secret_too_long" = "Dieses Geheimnis ist zu lang."
 "payment.fee_profile_long" = "Dieser Name des Gebührenprofils ist zu lang."
 "payment.secret_unreadable" = "Das versiegelte Geheimnis konnte nicht geöffnet werden."

@@ -39,6 +39,8 @@
 "payment.paytr_no_key" = "PayTR needs its merchant key (merchant_key)."
 "payment.paytr_no_salt" = "PayTR needs its merchant salt (merchant_salt)."
 "payment.store_number_long" = "That store number is too long."
+"payment.paytr_order_number" = "PayTR takes an order number of letters and digits only, 64 at most."
+"payment.paytr_buyer" = "PayTR asks for what is bought, the buyer's name, address, telephone and e-mail and the page to come back to, and one is missing or too long."
 "payment.secret_too_long" = "That secret is too long."
 "payment.fee_profile_long" = "That fee profile name is too long."
 "payment.secret_unreadable" = "The sealed secret could not be opened."

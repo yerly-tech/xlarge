@@ -6,14 +6,16 @@ use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use xlarge_module_payment::engine;
 use xlarge_module_payment::providers::{self, Hosted, Refund};
 use xlarge_module_payment::settings;
 use xlarge_platform::egress::{Answer, Deliver, Egress, Outgoing, Resolve};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
+use xlarge_platform::second_step;
 use xlarge_platform::tenant;
 
-use crate::secrets::{KEY, Lines, Ready, ready};
+use crate::secrets::{Lines, Ready, ready};
 
 /// PayTR's place in the list the screen is shown.
 const PAYTR: usize = 7;
@@ -31,7 +33,13 @@ async fn rows(ready: &Ready, sql: &str) -> Result<Vec<serde_json::Value>> {
 /// What a build before the store number and the salt kept: a pair, and a
 /// provider row with neither.
 async fn set_up_before(ready: &Ready, key: &str) -> Result<()> {
-    let sealed = KEY.seal(json!({ "apiKey": key, "secret": "kept-before" }).to_string().as_bytes())?;
+    // The first test of this process to serve a sealing key names it.
+    let served = second_step::key().expect("a sealing key");
+    let sealed = served.seal(
+        json!({ "apiKey": key, "secret": "kept-before" })
+            .to_string()
+            .as_bytes(),
+    )?;
     ready
         .handle
         .conn()
@@ -42,7 +50,7 @@ async fn set_up_before(ready: &Ready, key: &str) -> Result<()> {
                  provider = 'paytr', sealed_secret = $sealed, key_id = $key_id;",
         )
         .bind(("sealed", sealed))
-        .bind(("key_id", KEY.id().to_string()))
+        .bind(("key_id", served.id().to_string()))
         .await
         .map_err(AppError::from)?
         .check()
@@ -88,7 +96,10 @@ async fn the_salt_is_kept_as_the_key_is_and_the_store_number_is_shown() -> Resul
         let found = rows(&ready, &format!("SELECT * FROM {table}")).await?;
         assert!(!found.is_empty(), "{table}");
         let text = serde_json::to_string(&found).expect("text");
-        assert!(!text.contains(&key) && !text.contains(&salt), "{table}: {text}");
+        assert!(
+            !text.contains(&key) && !text.contains(&salt),
+            "{table}: {text}"
+        );
     }
     let takeout = tenant::export(&ready.db, &Store::in_memory(), "acme").await?;
     assert!(takeout.contains("payment_provider:"));
@@ -126,8 +137,16 @@ async fn paytr_is_not_kept_without_all_three_and_says_which_is_missing() -> Resu
         assert_eq!(why.code, code);
         assert_eq!(why.field.as_deref(), Some(lacking));
     }
-    assert!(rows(&ready, "SELECT * FROM payment_provider").await?.is_empty());
-    assert!(rows(&ready, "SELECT * FROM payment_secret").await?.is_empty());
+    assert!(
+        rows(&ready, "SELECT * FROM payment_provider")
+            .await?
+            .is_empty()
+    );
+    assert!(
+        rows(&ready, "SELECT * FROM payment_secret")
+            .await?
+            .is_empty()
+    );
 
     // The two are PayTR's alone: another provider keeps neither.
     let shown = ready
@@ -137,7 +156,10 @@ async fn paytr_is_not_kept_without_all_three_and_says_which_is_missing() -> Resu
                     "secret": "s-1", "storeNumber": "100001", "merchantSalt": "salt-1" }),
         )
         .await?;
-    assert_eq!(shown["providers"][2]["storeNumber"], serde_json::Value::Null);
+    assert_eq!(
+        shown["providers"][2]["storeNumber"],
+        serde_json::Value::Null
+    );
     assert_eq!(shown["providers"][2]["needsSalt"], false);
     let opened = settings::open_keys(&ready.handle).await?.expect("kept");
     assert_eq!(opened.merchant_salt, None);
@@ -226,7 +248,10 @@ async fn the_schema_runs_twice_over_a_kept_provider_and_changes_nothing() -> Res
             .map_err(AppError::from)?
             .check()
             .map_err(AppError::from)?;
-        assert_eq!(rows(&ready, "SELECT * FROM payment_provider").await?, before);
+        assert_eq!(
+            rows(&ready, "SELECT * FROM payment_provider").await?,
+            before
+        );
     }
     Ok(())
 }
@@ -304,5 +329,166 @@ async fn a_store_set_up_before_is_told_what_its_adapter_lacks() -> Result<()> {
         .err()
         .expect("no store number");
     assert_eq!(why.code, "payment.paytr_no_store_number");
+    Ok(())
+}
+
+/// What PayTR posts for ORDER1. The hashes were worked out with openssl, over
+/// the order, the salt, the status and the total.
+fn notice(status: &str, total: &str, rest: &str, hash: &str) -> Vec<u8> {
+    let hash = hash
+        .replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D");
+    format!("merchant_oid=ORDER1&status={status}&total_amount={total}{rest}&hash={hash}")
+        .into_bytes()
+}
+
+const PAID: &str = "qa7EnZOVDohyFm8hK82lLH9SlKmk822z5TlgLS/rWX8=";
+const PAID_MORE: &str = "mTi3T5t8NaFcnnP5jNibkyRtR2dxAw+7WKNXghHvWO8=";
+const PAID_LESS: &str = "fOGvIidWBb//PV51JsT1/6o8Fv1/Ptf9s/ZMkvlJgNU=";
+const FAILED: &str = "Zavk30lRx/pI8tAwd/ttmYlj42tGyMEIw2xjbKk9BCw=";
+const ASKED: &str = "&payment_amount=1234&currency=TL";
+
+async fn standing(ready: &Ready) -> Result<(String, i64)> {
+    let found = rows(ready, "SELECT state, version FROM payment_transaction").await?;
+    Ok((
+        found[0]["state"].as_str().expect("a state").to_string(),
+        found[0]["version"].as_i64().expect("a version"),
+    ))
+}
+
+#[tokio::test]
+async fn only_a_notice_signed_for_this_amount_pays_and_only_once() -> Result<()> {
+    let ready = ready().await?;
+    paytr_on(&ready).await?;
+    engine::begin_keyed(
+        &ready.owner,
+        "paytr",
+        "cart",
+        "cart-1",
+        1234,
+        "TRY",
+        "ORDER1",
+    )
+    .await?;
+    let pending = standing(&ready).await?;
+    assert_eq!(pending.0, "pending");
+
+    for (body, code) in [
+        // The signature: none of PayTR's, another notice's, a changed total.
+        (
+            notice("success", "1234", ASKED, "bm90IHRoZSBoYXNo"),
+            "payment.bad_signature",
+        ),
+        (
+            notice("success", "1234", ASKED, FAILED),
+            "payment.bad_signature",
+        ),
+        (
+            notice("success", "1500", ASKED, PAID),
+            "payment.bad_signature",
+        ),
+        // The amount: less collected, another asked, another currency.
+        (
+            notice("success", "1233", ASKED, PAID_LESS),
+            "payment.not_settled",
+        ),
+        (
+            notice(
+                "success",
+                "1233",
+                "&payment_amount=1233&currency=TL",
+                PAID_LESS,
+            ),
+            "payment.not_settled",
+        ),
+        (
+            notice("success", "1234", "&payment_amount=1234&currency=USD", PAID),
+            "payment.not_settled",
+        ),
+        (
+            notice("success", "1234", "", PAID),
+            "payment.provider_bad_answer",
+        ),
+    ] {
+        let why = engine::paytr_notice(&ready.owner, &body)
+            .await
+            .expect_err("nothing is paid");
+        assert_eq!(why.code, code, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(standing(&ready).await?, pending);
+    }
+    let failed = notice("failed", "1234", "&failed_reason_code=6", FAILED);
+    assert_eq!(
+        engine::paytr_notice(&ready.owner, &failed).await?.state,
+        "pending"
+    );
+    assert_eq!(standing(&ready).await?, pending);
+
+    let paid = notice("success", "1500", ASKED, PAID_MORE);
+    assert_eq!(
+        engine::paytr_notice(&ready.owner, &paid).await?.state,
+        "done"
+    );
+    let done = standing(&ready).await?;
+    assert_eq!(done, ("done".to_string(), pending.1 + 1));
+
+    // PayTR repeats a notice until it is answered. Nothing moves again, nor
+    // for a late failure, nor once the money was given back.
+    for again in [&paid, &notice("success", "1234", ASKED, PAID), &failed] {
+        assert_eq!(
+            engine::paytr_notice(&ready.owner, again).await?.state,
+            "done"
+        );
+        assert_eq!(standing(&ready).await?, done);
+    }
+    ready
+        .handle
+        .conn()
+        .query(
+            "UPDATE payment_transaction SET state = 'refunded', refunded_kurus = 1234,
+                 version = version + 1",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    assert_eq!(
+        engine::paytr_notice(&ready.owner, &paid).await?.state,
+        "refunded"
+    );
+    assert_eq!(
+        standing(&ready).await?,
+        ("refunded".to_string(), done.1 + 1)
+    );
+    Ok(())
+}
+
+/// A payment tried while the store was in test does not count once it is live.
+#[tokio::test]
+async fn a_test_notice_pays_nothing_on_a_live_store() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .call(
+            "payment.save",
+            json!({ "kind": "paytr", "enabled": true, "live": true, "version": 0,
+                    "storeNumber": "100001", "apiKey": "k-1", "merchantSalt": "salt-1" }),
+        )
+        .await?;
+    engine::begin_keyed(
+        &ready.owner,
+        "paytr",
+        "cart",
+        "cart-1",
+        1234,
+        "TRY",
+        "ORDER1",
+    )
+    .await?;
+    let tried = notice("success", "1234", &format!("{ASKED}&test_mode=1"), PAID);
+    let why = engine::paytr_notice(&ready.owner, &tried)
+        .await
+        .expect_err("no money came");
+    assert_eq!(why.code, "payment.not_settled");
+    assert_eq!(standing(&ready).await?.0, "pending");
     Ok(())
 }
