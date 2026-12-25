@@ -31,6 +31,8 @@ xlarge-module-employees = { path = "../employees" }
 xlarge-module-attendance = { path = "../attendance" }
 
 [dev-dependencies]
+# The log a test reads (`test_support::log`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 # The days of the cards past the old cap, built in the test.
 chrono = { workspace = true }
 # A run closed is walked through to the journal.

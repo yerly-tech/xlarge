@@ -13,9 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use tracing::level_filters::LevelFilter;
-use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::Subscriber;
-use tracing::{Event, Metadata};
+use tracing::span::{Attributes, Id};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::prelude::__tracing_subscriber_SubscriberExt as SubscriberExt;
@@ -1179,55 +1177,10 @@ where
     }
 }
 
-/// See the calibration list test: one dispatcher lets another thread cache
-/// "never" for `execute`, and this run then sees no query. Same capture.
-struct QueryEnabler;
-
-impl Subscriber for QueryEnabler {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= &tracing::Level::TRACE
-    }
-
-    fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(LevelFilter::TRACE)
-    }
-
-    fn register_callsite(&self, _: &'static Metadata<'static>) -> tracing::subscriber::Interest {
-        tracing::subscriber::Interest::always()
-    }
-
-    fn new_span(&self, _: &Attributes<'_>) -> Id {
-        Id::from_u64(1)
-    }
-
-    fn record(&self, _: &Id, _: &Record<'_>) {}
-
-    fn record_follows_from(&self, _: &Id, _: &Id) {}
-
-    fn event(&self, _: &Event<'_>) {}
-
-    fn enter(&self, _: &Id) {}
-
-    fn exit(&self, _: &Id) {}
-}
-
-fn keep_query_spans_enabled() {
-    use std::sync::Once;
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let enabler = tracing::Dispatch::new(QueryEnabler);
-        let anchor = tracing::Dispatch::new(tracing_subscriber::registry());
-        std::mem::forget(enabler);
-        std::mem::forget(anchor);
-    });
-}
-
 async fn queries_during<T>(work: impl std::future::Future<Output = T>) -> (T, usize) {
-    keep_query_spans_enabled();
     let count = Arc::new(AtomicUsize::new(0));
     let subscriber = tracing_subscriber::registry().with(QuerySpans(Arc::clone(&count)));
-    let _guard = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let _listening = xlarge_platform::test_support::log::listen(subscriber);
     let value = work.await;
     (value, count.load(Ordering::Relaxed))
 }

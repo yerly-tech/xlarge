@@ -119,18 +119,6 @@ fn code_of(err: &AppError) -> &str {
     &err.code
 }
 
-struct Lines(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Lines {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("logs").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Off by default; empty calls nobody; a salesperson is refused; turning it
 /// on names the address and the phone number id, and the screen is told the
 /// secrets are kept.
@@ -203,16 +191,7 @@ async fn off_by_default_and_empty_calls_nobody() -> Result<()> {
 #[tokio::test]
 async fn the_secrets_are_sealed_and_nowhere_else() -> Result<()> {
     let ready = ready().await?;
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     let shown = ready
         .call(&ready.owner, "crm.set_whatsapp", turning_on())
@@ -256,7 +235,7 @@ async fn the_secrets_are_sealed_and_nowhere_else() -> Result<()> {
         "the switch and the public address travel"
     );
 
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(!logs.is_empty(), "the test read the log");
     for secret in [&*TOKEN, &*APP_SECRET, &*VERIFY] {
         assert!(!logs.contains(secret), "{secret} in {logs}");
@@ -1159,23 +1138,6 @@ fn crm_registry() -> Result<Registry> {
     Ok(registry)
 }
 
-fn listen() -> (tracing::subscriber::DefaultGuard, Arc<Mutex<Vec<u8>>>) {
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    (tracing::subscriber::set_default(subscriber), logged)
-}
-
-fn logged_text(logged: &Arc<Mutex<Vec<u8>>>) -> String {
-    String::from_utf8(logged.lock().expect("logs").clone()).expect("text")
-}
-
 async fn send_chain(handle: &Handle) -> Result<String> {
     let found: Vec<serde_json::Value> = handle
         .conn()
@@ -1240,7 +1202,7 @@ async fn a_reply_goes_and_keeps_its_id() -> Result<()> {
     let lead = only_lead(&ready.handle).await?;
     let words = "kept-on-the-card";
     answer_with(200, r#"{"messages":[{"id":"wamid.KEPT1"}]}"#);
-    let (_logging, logged) = listen();
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
     tracing::debug!("whatsapp.test_listening");
     let sent = ready
         .call(
@@ -1376,7 +1338,7 @@ async fn a_reply_goes_and_keeps_its_id() -> Result<()> {
     assert!(chain.contains("[personal]"), "{chain}");
     assert!(!chain.contains(words), "{chain}");
     assert!(!chain.contains(&token), "{chain}");
-    let logs = logged_text(&logged);
+    let logs = log.text();
     assert!(logs.contains("whatsapp.test_listening"), "{logs}");
     assert!(!logs.contains(&token), "{logs}");
     assert!(!logs.contains(words), "{logs}");
@@ -1761,7 +1723,7 @@ async fn a_meta_error_keeps_its_code_and_not_its_text() -> Result<()> {
         400,
         r#"{"error":{"message":"SECRET customer text","code":131047}}"#,
     );
-    let (_logging, logged) = listen();
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
     tracing::debug!("whatsapp.test_listening");
     let refused = ready
         .call(
@@ -1781,7 +1743,7 @@ async fn a_meta_error_keeps_its_code_and_not_its_text() -> Result<()> {
     assert!(!shown.contains(&token), "{shown}");
     assert_eq!(posts().len(), 1, "Meta was asked, and only then refused");
     assert_eq!(rows_of(&ready.handle, "reply").await?, 0);
-    let logs = logged_text(&logged);
+    let logs = log.text();
     assert!(logs.contains("whatsapp.test_listening"), "{logs}");
     assert!(!logs.contains("SECRET customer text"), "{logs}");
     assert!(!logs.contains(&token), "{logs}");

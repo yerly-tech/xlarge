@@ -144,6 +144,8 @@ mimalloc = { version = "0.1.52", optional = true }
 snmalloc-rs = { version = "0.7.6", optional = true, default-features = false, features = ["build_cc"] }
 
 [dev-dependencies]
+# The log a test reads (`test_support::log`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 # The published A2UI 1.0 schema the MCP screen walk validates against (spec
 # 208, spec 211 section 9), the same validator the catalog conformance test uses.
 jsonschema = { workspace = true }

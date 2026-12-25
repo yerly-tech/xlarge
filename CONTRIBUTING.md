@@ -201,6 +201,11 @@ Each of these cost somebody a day.
   lets a second row past a unique index about once in fifty races. Guarantees
   about two writers meeting are proved in `just rehearse`, against a real
   server.
+- **A log line is wanted or not once for the whole process.** Another test that
+  reaches the line first, with nobody listening, can switch it off for the test
+  that listens, and a test that says a secret is in no line then passes without
+  having read one. Read the log with `xlarge_platform::test_support::log`
+  (`read`, `listen`, `listen_everywhere`); a test refuses any other way.
 - **A check and the write it guards must be one statement.** Two `query()` calls
   are two transactions — `query("BEGIN")` answers `Ok` and does nothing. Use
   `Handle::guarded`, which wraps a body in `BEGIN … COMMIT` and sends it as one.

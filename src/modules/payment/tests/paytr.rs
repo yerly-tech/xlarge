@@ -15,7 +15,7 @@ use xlarge_platform::files::Store;
 use xlarge_platform::second_step;
 use xlarge_platform::tenant;
 
-use crate::secrets::{Lines, Ready, ready};
+use crate::secrets::{Ready, ready};
 
 /// PayTR's place in the list the screen is shown.
 const PAYTR: usize = 7;
@@ -63,16 +63,7 @@ async fn the_salt_is_kept_as_the_key_is_and_the_store_number_is_shown() -> Resul
     let ready = ready().await?;
     let key = format!("merchant-key-{}", xlarge_platform::ids::new_id());
     let salt = format!("merchant-salt-{}", xlarge_platform::ids::new_id());
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     let shown = ready
         .call(
@@ -105,7 +96,7 @@ async fn the_salt_is_kept_as_the_key_is_and_the_store_number_is_shown() -> Resul
     assert!(takeout.contains("payment_provider:"));
     assert!(!takeout.contains("payment_secret:"));
     assert!(!takeout.contains(&key) && !takeout.contains(&salt));
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(!logs.is_empty(), "the test read the log");
     assert!(!logs.contains(&key) && !logs.contains(&salt), "{logs}");
 
