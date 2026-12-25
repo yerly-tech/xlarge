@@ -389,9 +389,9 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
             WHERE invoice = $invoice AND issued_withheld != NONE)
     ELSE $withheld END;
     -- What older reversals left of a line that has ended since (schema 39).
-    LET $closed = <decimal> math::sum(
-        SELECT VALUE net + vat - withheld FROM ($this.reversal_closings ?? []))
-        / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
+    LET $closings = $this.reversal_closings ?? [];
+    LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat)
+        - math::sum($closings.withheld)) / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
     LET $open = $charged + $plug - $held - $paid - ($returned - $returned_withheld) - $credited + $debited - $closed;
     -- A counter sale already collected what the customer paid (spec 088):
     -- the rounded gross less any withholding. `pos_sale` is added by that
@@ -509,8 +509,8 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'debit');
     LET $charged = IF $kept THEN $kept_gross ELSE $gross - $loyalty END;
-    LET $closed = <decimal> math::sum(
-        SELECT VALUE net + vat FROM ($this.reversal_closings ?? []))
+    LET $closings = $this.reversal_closings ?? [];
+    LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat))
         / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
     RETURN $charged + ($this.rounding ?? 0dec) - $returned - $credited + $debited - $closed;
 };

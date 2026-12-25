@@ -791,7 +791,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
              WHERE document_on >= $from AND document_on <= $to AND {THROUGH_INVOICE}
              ORDER BY id;
              SELECT VALUE record::id(id) FROM invoice
-             WHERE reversal_closings != NONE AND brought != true{READ_AND} ORDER BY number;",
+             WHERE reversal_closings != NONE AND brought != true {READ_AND} ORDER BY number;",
         ))
         .bind(("from", from.to_string()))
         .bind(("to", to.to_string()))
