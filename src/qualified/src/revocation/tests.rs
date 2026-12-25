@@ -211,8 +211,10 @@ fn a_list_counts_when_it_is_whole_and_the_issuers() {
     let old = mint_crl(&office.issuer, &[], NOW - 9 * DAY, NOW - 8 * DAY, &[]);
     assert!(!office.look(&old).expect("reads").is_about(NOW, NOW));
 
-    let delta = ("2.5.29.27", true, number(6));
-    assert_eq!(list(&[], &[delta]), None, "only what changed");
+    for critical in [true, false] {
+        let delta = ("2.5.29.27", critical, number(6));
+        assert_eq!(list(&[], &[delta]), None, "only what changed");
+    }
     let point = |fields: &[u8]| ("2.5.29.28", true, der::sequence(&[fields]));
     let at = |address: &str| der::tlv(0xa0, &der::tlv(0xa0, &der::tlv(0x86, address.as_bytes())));
     assert!(list(&[], &[point(&at("http://crl.test/issuer"))]).is_some());

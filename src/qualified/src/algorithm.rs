@@ -117,12 +117,23 @@ pub(crate) fn verify(
     let mut fields = der::whole(key, der::SEQUENCE)?.inside();
     let mut key_algorithm = fields.take(der::SEQUENCE)?.inside();
     let bits = fields.take(der::BITS)?.bits()?;
+    fields.end()?;
     let kind = key_algorithm.take(der::OID)?.body;
     let method = if kind == EC_KEY {
         ecdsa(scheme, key_algorithm.take(der::OID)?.body, hash)?
     } else {
+        // A key for PSS may name the one hash it is for, and the shortest
+        // salt (RFC 4055, 3.3). Our salts are as long as the hash.
+        if kind.strip_prefix(PKCS1) == Some(&[RSA_PSS]) && !key_algorithm.done() {
+            let (named, salt) = pss_parameters(&mut key_algorithm)?;
+            if named != hash || salt > hash.length() {
+                return Err(Fault::Weak);
+            }
+        }
+        key_algorithm.maybe(der::NULL)?;
         rsa(scheme, kind, bits, hash)?
     };
+    key_algorithm.end()?;
     UnparsedPublicKey::new(method, bits)
         .verify(message, signature)
         .map_err(|_| Fault::Wrong)
@@ -204,6 +215,16 @@ fn scheme(algorithm: &Item<'_>) -> Result<(Scheme, Option<Hash>), Fault> {
 /// RSASSA-PSS-params (RFC 4055). The defaults are SHA-1, so the hash and the
 /// mask have to be written, and the salt is as long as the hash.
 fn pss_hash(mut fields: Reader<'_>) -> Result<Hash, Fault> {
+    let (hash, salt) = pss_parameters(&mut fields)?;
+    fields.end()?;
+    if salt != hash.length() {
+        return Err(Fault::Weak);
+    }
+    Ok(hash)
+}
+
+/// The hash and the length of the salt.
+fn pss_parameters(fields: &mut Reader<'_>) -> Result<(Hash, u64), Fault> {
     let mut parameters = fields.maybe(der::SEQUENCE)?.ok_or(Fault::Weak)?.inside();
     let hash = parameters.maybe(0xa0)?.ok_or(Fault::Weak)?;
     let hash = Hash::named(&der::whole(hash.body, der::SEQUENCE)?)?;
@@ -215,16 +236,14 @@ fn pss_hash(mut fields: Reader<'_>) -> Result<Hash, Fault> {
         return Err(Fault::Weak);
     }
     let salt = parameters.maybe(0xa2)?.ok_or(Fault::Weak)?;
-    if der::whole(salt.body, der::INTEGER)?.number()? != hash.length() {
-        return Err(Fault::Weak);
-    }
+    let salt = der::whole(salt.body, der::INTEGER)?.number()?;
     if let Some(trailer) = parameters.maybe(0xa3)?
         && der::whole(trailer.body, der::INTEGER)?.number()? != 1
     {
         return Err(Fault::Weak);
     }
     parameters.end()?;
-    Ok(hash)
+    Ok((hash, salt))
 }
 
 /// SHA-1, for naming a certificate in an OCSP question and nothing else.

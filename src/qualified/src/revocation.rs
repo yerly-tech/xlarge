@@ -25,6 +25,7 @@ const NONCE: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x02];
 /// id-ce, the extensions beside one revocation and of a whole list.
 const REASON: &[u8] = &[0x55, 0x1d, 21];
 const INVALID_SINCE: &[u8] = &[0x55, 0x1d, 24];
+const ONLY_CHANGES: &[u8] = &[0x55, 0x1d, 27];
 const PART_OF: &[u8] = &[0x55, 0x1d, 28];
 
 /// What an answer says about one certificate.
@@ -371,6 +372,9 @@ fn read_crl(
         for (name, critical, value) in read_extensions(extensions.body)? {
             let is_followed = match name {
                 PART_OF => covers(value, certificate)?,
+                // It says what changed since a whole list, and a number that
+                // is not on it says nothing, critical or not.
+                ONLY_CHANGES => false,
                 _ => !critical,
             };
             if !is_followed {

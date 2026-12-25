@@ -76,7 +76,10 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    nonce and imprint, an accepted policy, a certificate that is for time
    stamping only, and a chain to a listed root.
 9. **Hostile input.** Sizes, nesting, counts and offsets are bounded and
-   nothing panics.
+   nothing panics. A value that is not what it should be is a refusal and
+   never something to go on without: what says how a stream opens is written
+   in the stream's own dictionary, a reference names its object by both
+   numbers, and a classic table does not follow a stream.
 
 Each refusal has its own key and a sentence in Turkish, English and German.
 

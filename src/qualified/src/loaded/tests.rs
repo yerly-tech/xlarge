@@ -1,4 +1,5 @@
 use super::*;
+use crate::algorithm::Hash;
 use crate::mint::*;
 use crate::pdf::{Kind, append_field};
 use crate::world::{Clockwork, World, paper};
@@ -467,4 +468,25 @@ fn an_issuer_is_held_to_what_its_own_certificate_allows() {
     ] {
         assert_eq!(refused(&world), messages::NOT_ON_THE_LIST, "{what}");
     }
+}
+
+/// A key may be only for PSS, and then only with the hash it names.
+#[test]
+fn a_key_for_one_hash_does_not_sign_with_another() {
+    let with = |hash: Hash, salt: u64| {
+        let mut world = World::new(Scheme::P256);
+        let scheme = Scheme::Pss(Hash::Sha256);
+        let mut draft = person("Ada", NAMED, 3);
+        draft.info = Some(Key::new(scheme).info_for_pss(hash, salt));
+        world.signer = draft.mint(scheme, Some(&world.middle));
+        check(&world, &signed(&world), NOW).map(|_| ())
+    };
+    with(Hash::Sha256, 32).expect("the hash the key names");
+    with(Hash::Sha256, 20).expect("a longer salt than the key asks for");
+    assert_eq!(with(Hash::Sha384, 48), Err(messages::WEAK));
+    assert_eq!(
+        with(Hash::Sha256, 48),
+        Err(messages::WEAK),
+        "a shorter salt"
+    );
 }
