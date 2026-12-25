@@ -151,7 +151,7 @@ function closing(
         accessibilityLabel={isClosed() ? words.sendingLabel : undefined}
         accessibilityState={isClosed() ? { disabled: true, busy: true } : undefined}
         class="disabled:opacity-60"
-        style={{ display: isDrawn(props) ? "flex" : "none" }}
+        style={isDrawn(props) ? undefined : { display: "none" }}
       >
         <View
           accessibilityElementsHidden={isClosed()}
