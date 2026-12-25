@@ -6,6 +6,7 @@ import tr from "../client/i18n/tr.json";
 import { adapted } from "../client/adapt";
 import { faultOf } from "../client/net";
 import { createVault, type Files } from "../client/vault";
+import { tell } from "../client/words";
 import plus from "../plus/settings.json";
 import xl from "../xl/settings.json";
 import { FakeSafe } from "./fake";
@@ -83,6 +84,17 @@ describe("an address that is not a plain one", () => {
     // A name of a host is 63 characters at most.
     expect(hostOf({ origin: "https://lab.example", key: "a".repeat(63) })?.length).toBe(83);
     expect(hostOf({ origin: "https://lab.example", key: "a_" })).toBe(null);
+  });
+});
+
+describe("words", () => {
+  test("a code no dictionary has shows as it is, whatever it is called", () => {
+    for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(tell({}, code)).toBe(code);
+      expect(tell({ "a.b": "x {n}" }, "a.b", { n: code })).toBe(`x ${code}`);
+      expect(tell({ "a.b": `x {${code}}` }, "a.b")).toBe("x …");
+    }
+    expect(tell({ "a.b": "{n} left", "c.d": "Two" }, "a.b", { n: "c.d" })).toBe("Two left");
   });
 });
 

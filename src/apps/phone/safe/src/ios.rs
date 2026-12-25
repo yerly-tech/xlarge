@@ -63,6 +63,7 @@ fn delete(name: Option<&str>) -> Result<(), String> {
 }
 
 pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
+    // SAFETY: a constant of Core Foundation, which is linked and never released.
     let yes: &CFBoolean = unsafe { kCFBooleanTrue }.ok_or("no true")?;
     let mut found: *const CFType = std::ptr::null();
     // SAFETY: as in `delete`; `found` is written only with a retained object.
@@ -143,6 +144,7 @@ fn leave_out(folder: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(folder)
         .map_err(|error| format!("the app's folder: {}", error.kind()))?;
     let url = CFURL::from_directory_path(folder).ok_or("the app's folder has no address")?;
+    // SAFETY: as in `read`.
     let yes = unsafe { kCFBooleanTrue }.ok_or("no true")?;
     // SAFETY: the key takes a boolean; no error object is asked for.
     let done = unsafe {
