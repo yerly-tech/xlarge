@@ -10,11 +10,29 @@
 //!
 //! The difference of two rounded totals is less than one smallest amount of
 //! the currency from the document's own net times the rate. That is what the
-//! revenue administration's file allows (0.01 in lira). A line whose own VAT
-//! is further than that from its rate, because the invoice was rounded on its
-//! total or an older build rounded each return alone, cannot keep both. The
-//! document then stays within the tolerance, and the difference is spread over
-//! the documents that follow.
+//! revenue administration's file allows (0.01 in lira).
+//!
+//! What holds, and what does not:
+//! - Of a line whose own VAT and withholding are its rates, rounded once, every
+//!   running total is its rate, rounded once. Each line rounded on its own is
+//!   such a line.
+//! - An invoice rounded on its total can leave a line further from its rate.
+//!   The running total then lies between the rate, rounded once, and the
+//!   line's own difference from it, so it is never further off than the
+//!   invoice's line is. It is off only where meeting the rate would put this
+//!   document, or the rest of the line taken back in one piece, more than one
+//!   smallest amount from its own net's tax, or its withholding above its VAT.
+//! - Some orders of documents could have met the rate every time, had the
+//!   later ones been known. They are not known when the first is written, and
+//!   its file is judged alone, so the tolerance wins over the running total.
+//!   Of 1 x 0.02, 1 x 0.02 and 3 x 0.02 at 20% the last line has 0.02 of VAT.
+//!   A first 0.02 of it takes 0.01, not 0.00: the 0.04 that stay may come
+//!   back as one, and 0.02 on 0.04 is 0.012 from the rate.
+//! - The document that ends a line takes what is left of it, so the sum is the
+//!   line's own. Only of a line more than one smallest amount from its rate can
+//!   that last one be further than the tolerance from its own net's tax.
+//! - What a build before schema 39 rounded document by document can leave a
+//!   rest no document can carry. `closing` posts that on its own.
 use xlarge_platform::formula;
 
 use super::*;
@@ -68,19 +86,18 @@ fn share_of(
 impl Credits {
     /// The VAT and the withholding a document takes with `net` of a line. A
     /// price credit and a return both ask this. `line` is one of
-    /// `reversible`, `taken` is what the same document takes on other lines,
-    /// and `last` says the goods end with it even if the net would not.
+    /// `reversible`, the document's own other lines are counted already, and
+    /// `last` says the goods end with it even if the net would not.
     pub(crate) fn taxes_of(
         &self,
         invoice: &Returned,
         line: &Line,
-        taken: &Returned,
         net: Decimal,
         last: bool,
         places: u32,
     ) -> Result<(Decimal, Decimal)> {
         let before = self.lines.get(&line.row.id).cloned().unwrap_or_default();
-        let left = self.left(invoice, line, taken);
+        let left = self.left(invoice, line);
         let total = before.net + net;
         if last || total >= line.net {
             return Ok((left.vat, left.withheld.min(left.vat)));

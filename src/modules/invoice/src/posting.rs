@@ -25,11 +25,15 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
+use crate::allocation::Closing;
+
 /// One document, as the ledger posts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToPost {
     /// `invoice:<id>`, `payment:<id>`, `refund:<id>`, `fx:<id>` (of a payment
-    /// or a refund), `return:<id>`, `note:<id>` or `rounding:<id>`.
+    /// or a refund), `return:<id>`, `note:<id>`, `rounding:<id>`, or
+    /// `closing:<document>:<line>`, what older reversals left of a line that
+    /// document ended.
     pub document: String,
     /// Which posting profile: `sale.home`, `sale.abroad`, `return.supplier`,
     /// `payment.<method>`, `return.invoice`, `return.slip`, `credit.price`,
@@ -254,6 +258,32 @@ fn exchange_difference(of: &ToPost, id: &str, difference: Decimal) -> ToPost {
     }
 }
 
+/// What older reversals left of a line, as its own document: a price credit's
+/// amounts, signed, on the day the line ended.
+fn closing_entry(of: Closing, partner: &str, company: &str, places: u32) -> ToPost {
+    let withheld = amount(of.base_withheld, places);
+    let gross = amount(of.base_settled, places) + withheld;
+    let vat = amount(of.base_vat, places);
+    ToPost {
+        document: format!("closing:{}:{}", of.document, of.position),
+        profile: of.profile,
+        day: of.day,
+        partner: partner.to_string(),
+        reference: of.words,
+        live: true,
+        undone_on: None,
+        net: gross - vat,
+        vat,
+        other: Decimal::ZERO,
+        gross,
+        withheld,
+        account: None,
+        debit_of: None,
+        contra: None,
+        company: Some(company.to_string()),
+    }
+}
+
 #[derive(Deserialize, SurrealValue)]
 pub(crate) struct Refunded {
     id: String,
@@ -329,14 +359,19 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     #[derive(Deserialize, SurrealValue)]
     struct Issued {
         id: String,
+        partner: String,
+        base_currency: String,
         differences: Vec<Difference>,
+        closings: Vec<Closing>,
     }
     // Invoices that were issued: those standing, and those cancelled since.
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, settlement_fx ?? [] AS differences, number FROM invoice
+            "SELECT record::id(id) AS id, record::id(partner) AS partner, base_currency, number,
+                    settlement_fx ?? [] AS differences, reversal_closings ?? [] AS closings
+             FROM invoice
              WHERE number != NONE AND brought != true {READ_AND} ORDER BY number"
         ))
         .bind(("xl_open", open))
@@ -347,7 +382,23 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     // What the goods of our returns took off the stock, asked of purchase
     // once, at the first return that needs it.
     let mut sent_back: Option<std::collections::HashMap<String, Decimal>> = None;
-    for Issued { id, differences } in issued {
+    for Issued {
+        id,
+        partner,
+        base_currency,
+        differences,
+        closings,
+    } in issued
+    {
+        // Posted by the profile of the note or the return that ended the line,
+        // which a counter sale's invoice has too.
+        if !closings.is_empty() {
+            let company = crate::invoices::company_of(handle, &id).await?;
+            let places = places_of(&base_currency).await?;
+            for closing in closings {
+                out.push(closing_entry(closing, &partner, &company, places));
+            }
+        }
         // A counter sale already posted the revenue, the VAT and the money
         // (spec 088). Issuing the draft must not post them again.
         if crate::invoices::paid_by_counter_sale(handle, &id).await? {
@@ -738,7 +789,9 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
              ORDER BY number;
              SELECT VALUE record::id(id) FROM invoice_return
              WHERE document_on >= $from AND document_on <= $to AND {THROUGH_INVOICE}
-             ORDER BY id;",
+             ORDER BY id;
+             SELECT VALUE record::id(id) FROM invoice
+             WHERE reversal_closings != NONE AND brought != true{READ_AND} ORDER BY number;",
         ))
         .bind(("from", from.to_string()))
         .bind(("to", to.to_string()))
@@ -748,6 +801,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         .map_err(AppError::from)?;
     let issued: Vec<String> = response.take(0).map_err(AppError::from)?;
     let returned: Vec<String> = response.take(1).map_err(AppError::from)?;
+    let closed: Vec<String> = response.take(2).map_err(AppError::from)?;
     let noted = crate::notes::issued_between(handle, from, to).await?;
     for id in issued {
         let invoice = crate::invoices::get(handle, &id).await?;
@@ -800,6 +854,32 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
                 partner_name: row.customer_name.clone(),
                 net: -net,
                 qty: -line.row.qty,
+            });
+        }
+    }
+    // What older reversals left of a line's net, on the day the line ended.
+    for id in closed {
+        let invoice = crate::invoices::get(handle, &id).await?;
+        let places = crate::invoices::places_of(handle, &invoice.row.base_currency).await?;
+        for closing in crate::allocation::closings_of(handle, &id).await? {
+            if closing.day.as_str() < from || closing.day.as_str() > to {
+                continue;
+            }
+            let line = invoice
+                .lines
+                .iter()
+                .find(|line| line.row.id == closing.line);
+            let entry = closing_entry(closing, &invoice.row.partner, "", places);
+            if entry.net.is_zero() {
+                continue;
+            }
+            out.push(Sold {
+                product: line.and_then(|line| line.row.product.clone()),
+                description: line.map_or_else(String::new, |line| line.row.description.clone()),
+                partner: entry.partner,
+                partner_name: invoice.row.customer_name.clone(),
+                net: -entry.net,
+                qty: Decimal::ZERO,
             });
         }
     }

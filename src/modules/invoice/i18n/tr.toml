@@ -293,6 +293,7 @@
 "invoice.mail_not_queued" = "Fatura kuyruğa girmedi."
 "invoice.mail_not_marked" = "Gönderildi kaydı yazılmadı."
 "invoice.credit_exceeds_line" = "Alacak tutarı bu fatura satırında kalan net tutarı aşıyor."
+"invoice.closes_an_old_difference" = "{number}: önceki iade ve fiyat alacak notlarından kalan eski yuvarlama veya tevkifat farkının kapatılması"
 "invoice.return_has_later_reversal" = "Bu satırda daha sonra kaydedilmiş geçerli bir iade veya fiyat alacak notu var."
 "invoice.credit_exceeds_invoice" = "Bu tutar, faturanın toplamından daha önceki fiyat notları düşüldükten sonra kalanı aşıyor."
 "invoice.note_needs_a_line" = "Bir fiyat notunun en az bir satırı olur."

@@ -44,7 +44,8 @@ async fn read_book_searched(
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, number, record::id(partner) AS partner, customer_name,
-                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on
+                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on,
+                    reversal_closings ?? [] AS closings
                  FROM invoice WITH INDEX invoice_state
                  WHERE {RECEIVABLES_SEARCH}{READ_AND} ORDER BY id LIMIT $limit;
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
@@ -98,7 +99,8 @@ async fn read_book_all(
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, number, record::id(partner) AS partner, customer_name,
-                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on
+                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on,
+                    reversal_closings ?? [] AS closings
                  FROM invoice WHERE state = 'issued' AND kind != 'return'{READ_AND} ORDER BY id DESC;
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
@@ -143,6 +145,7 @@ struct BookHead {
     rounding: Decimal,
     issued_on: Option<String>,
     due_on: String,
+    closings: Vec<crate::allocation::Closing>,
 }
 #[derive(Deserialize, SurrealValue)]
 struct BookCharge {
@@ -414,6 +417,9 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
         let at = places.get(head.id.as_str()).copied().unwrap_or(2);
         let mut sums = sums.get(head.id.as_str()).copied().unwrap_or_default();
         sums.gross += head.rounding;
+        for closing in &head.closings {
+            sums.credited += crate::allocation::amount(closing.payable()?, at);
+        }
         sums.gross.rescale(at);
         sums.withheld.rescale(at);
         sums.credited.rescale(at);

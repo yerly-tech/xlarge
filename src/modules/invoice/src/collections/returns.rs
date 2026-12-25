@@ -7,7 +7,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
-use crate::allocation::{Credits, Returned};
+use crate::allocation::{Credits, Ending, KEEP_CLOSINGS, Returned, words};
 use crate::invoices::tidy;
 use crate::model::{
     Line, NewReturn, NewReturnLine, Return, ReturnLine, ReturnLineRow, ReturnRow, Returnable,
@@ -214,12 +214,11 @@ pub(crate) fn return_taxes(
     credits: &Credits,
     invoice: &Returned,
     line: &Line,
-    taken: &Returned,
     qty: Decimal,
     last_goods: bool,
     places: u32,
 ) -> Result<Returned> {
-    let left = credits.left(invoice, line, taken).net;
+    let left = credits.left(invoice, line).net;
     let net = if last_goods {
         left
     } else {
@@ -227,7 +226,7 @@ pub(crate) fn return_taxes(
             .max(Decimal::ZERO)
             .min(left)
     };
-    let (vat, withheld) = credits.taxes_of(invoice, line, taken, net, last_goods, places)?;
+    let (vat, withheld) = credits.taxes_of(invoice, line, net, last_goods, places)?;
     Ok(Returned { net, vat, withheld })
 }
 
@@ -278,29 +277,66 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
     let standing = crate::allocation::standing(handle, &invoice, Some(&found.row.id)).await?;
     // This return's other rows, which `standing` leaves out.
-    let others = Returned {
-        net: found.net,
-        vat: found.vat,
-        withheld: found.lines.iter().map(|back| back.withheld).sum(),
-    };
+    let mut whole = Returned::default();
+    let mut credits = standing.credits.clone();
+    for back in &found.lines {
+        let took = Returned {
+            net: back.net,
+            vat: back.vat,
+            withheld: back.withheld,
+        };
+        whole.add(&took);
+        if let Some(line) = sources
+            .iter()
+            .find(|line| line.row.position == back.row.position)
+        {
+            credits.add(&line.row.id, &took);
+            if back.row.allocated_net.is_none() {
+                *credits.older.entry(line.row.id.clone()).or_default() += 1;
+            }
+        }
+    }
+    let charged = Returned::whole(&invoice);
     let took = return_taxes(
-        &standing.credits,
-        &Returned::whole(&invoice),
+        &credits,
+        &charged,
         source,
-        &others,
         input.qty,
         input.qty == line.left,
         places,
     )?;
-    let net = others.net + took.net;
-    let vat = others.vat + took.vat;
-    let withheld = others.withheld + took.withheld;
-    let (base_vat, base_withheld) = standing.credit_taxes(vat, withheld)?;
-    let base_settled = standing.takes(crate::allocation::minor(net + vat - withheld, places)?)?;
+    whole.add(&took);
+    credits.add(&source.row.id, &took);
+    let stay = credits
+        .stays(&charged, &sources, source, places)
+        .map(|left| (source, left));
+    let (base_vat, base_withheld) = standing.credit_taxes(whole.vat, whole.withheld)?;
+    let base_settled = standing.takes(crate::allocation::minor(
+        whole.net + whole.vat - whole.withheld,
+        places,
+    )?)?;
+    let closings = standing.closings(
+        &whole,
+        base_settled,
+        (base_vat, base_withheld),
+        stay.into_iter().collect(),
+        &Ending {
+            document: format!("return:{}", found.row.id),
+            day: ctx.today().to_string(),
+            profile: if found.row.document_kind == "return_invoice" {
+                "return.invoice"
+            } else {
+                "return.slip"
+            },
+            words: words(ctx.language(), &invoice),
+        },
+        places,
+    )?;
     let (open, companies) = company::bound(handle);
     let written = handle
         .guarded(format!(
-            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1
+            "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1,
+                 {KEEP_CLOSINGS}
                  WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
              LET $line = (SELECT VALUE id FROM invoice_line
@@ -315,6 +351,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
                  WHERE {THROUGH_INVOICE};",
         ))
         .bind("seen", standing.version)
+        .bind("closings", closings)
         .bind("base_settled", base_settled)
         .bind("net", took.net.to_string())
         .bind("vat", took.vat.to_string())
@@ -355,7 +392,9 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
     }
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
-    let standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let mut standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let places = u32::try_from(invoice.row.places).unwrap_or(2);
+    let closings = standing.reopen(&found.id, &ctx.today().to_string(), places)?;
     let differences = standing.closing_fx(
         0,
         0,
@@ -371,13 +410,15 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
                  WHERE {THROUGH_INVOICE} RETURN VALUE id);
              IF array::len($voided) = 0 {{ THROW '{{\"code\":\"invoice.no_such_return\",\"field\":\"id\"}}' }};
              LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1,
-                 settlement_fx = array::concat(settlement_fx ?? [], $differences)
+                 settlement_fx = array::concat(settlement_fx ?? [], $differences),
+                 {KEEP_CLOSINGS}
                  WHERE version = $seen AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
         ))
         .bind("id", found.id.clone())
         .bind("seen", standing.version)
         .bind("differences", differences)
+        .bind("closings", closings)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("invoice", found.invoice.clone())

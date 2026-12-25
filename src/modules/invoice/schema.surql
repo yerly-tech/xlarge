@@ -2,6 +2,8 @@
 -- VAT and withholding on price note lines and base withholding on notes.
 -- The invoice version orders reversals even when a return was opened
 -- before its lines were added. Missing amounts retain the previous rules.
+-- What such older rows leave of a line is kept in `reversal_closings` when a
+-- later note or return ends it.
 --
 -- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
 -- person entered at issue. Issued invoices keep the kind they have.
@@ -386,7 +388,11 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
         <decimal> math::sum(SELECT VALUE issued_withheld FROM invoice_line
             WHERE invoice = $invoice AND issued_withheld != NONE)
     ELSE $withheld END;
-    LET $open = $charged + $plug - $held - $paid - ($returned - $returned_withheld) - $credited + $debited;
+    -- What older reversals left of a line that has ended since (schema 39).
+    LET $closed = <decimal> math::sum(
+        SELECT VALUE net + vat - withheld FROM ($this.reversal_closings ?? []))
+        / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
+    LET $open = $charged + $plug - $held - $paid - ($returned - $returned_withheld) - $credited + $debited - $closed;
     -- A counter sale already collected what the customer paid (spec 088):
     -- the rounded gross less any withholding. `pos_sale` is added by that
     -- module where it is on. Where the field is absent the read is NONE, and
@@ -503,7 +509,10 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'debit');
     LET $charged = IF $kept THEN $kept_gross ELSE $gross - $loyalty END;
-    RETURN $charged + ($this.rounding ?? 0dec) - $returned - $credited + $debited;
+    LET $closed = <decimal> math::sum(
+        SELECT VALUE net + vat FROM ($this.reversal_closings ?? []))
+        / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
+    RETURN $charged + ($this.rounding ?? 0dec) - $returned - $credited + $debited - $closed;
 };
 -- The workspace's own currency when it was written, which a rate turns into.
 DEFINE FIELD OVERWRITE base_currency ON invoice TYPE string READONLY;
@@ -562,6 +571,29 @@ DEFINE FIELD OVERWRITE settlement_fx.*.amount ON invoice TYPE int ASSERT $value 
 DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON invoice
     WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
         AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
+    THEN { THROW '{"code":"invoice.kept","field":"state"}' };
+-- Schema 39. Reversals from before it rounded each document alone. When a note
+-- or a return ends such a line, what they left of its net, VAT and withholding
+-- is kept here beside that document, never written into an old one: signed, in
+-- whole minor units, in the invoice's currency and (`base_`) the workspace's.
+-- The posting run posts each as an entry of its own. Voiding that return
+-- appends the opposite. An invoice with no older reversal never has the field.
+DEFINE FIELD OVERWRITE reversal_closings ON invoice TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE reversal_closings.*.document ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.line ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.position ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.day ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.profile ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.words ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.net ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.vat ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.withheld ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.base_settled ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.base_vat ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.base_withheld ON invoice TYPE int;
+DEFINE EVENT OVERWRITE invoice_keeps_reversal_closings ON invoice
+    WHEN $event = "UPDATE" AND $before.reversal_closings != NONE
+        AND array::slice($after.reversal_closings ?? [], 0, array::len($before.reversal_closings)) != $before.reversal_closings
     THEN { THROW '{"code":"invoice.kept","field":"state"}' };
 -- One of the eleven Incoterms 2020 codes, or none. Written to UBL DeliveryTerms.
 DEFINE FIELD OVERWRITE incoterm ON invoice TYPE option<string>

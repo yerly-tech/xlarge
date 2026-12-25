@@ -107,7 +107,8 @@ pub(crate) struct Settled {
     pub returned_withheld: Decimal,
     pub payments: Vec<Payment>,
     pub returns: Vec<ReturnRow>,
-    /// Price credit notes, net of withholding.
+    /// Price credit notes, net of withholding, and what older reversals left
+    /// of a line that has ended since.
     pub credited: Decimal,
     /// Price debit notes, net of withholding. They raise what is owed.
     pub debited: Decimal,
@@ -147,7 +148,13 @@ pub(crate) async fn settled(
     let returns: Vec<ReturnRow> = response.take(1).map_err(AppError::from)?;
     let back: Vec<Back> = response.take(2).map_err(AppError::from)?;
     let (mut credited, mut debited) = (Decimal::ZERO, Decimal::ZERO);
-    for note in crate::notes::of_invoice(handle, invoice, places, lines).await? {
+    let notes = crate::notes::of_invoice(handle, invoice, places, lines).await?;
+    if !notes.is_empty() || !back.is_empty() {
+        for closing in crate::allocation::closings_of(handle, invoice).await? {
+            credited += crate::allocation::amount(closing.payable()?, places);
+        }
+    }
+    for note in notes {
         let payable = note.net + note.vat - note.withheld;
         if note.direction == "debit" {
             debited += payable;

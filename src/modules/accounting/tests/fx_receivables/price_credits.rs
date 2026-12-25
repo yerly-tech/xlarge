@@ -408,6 +408,31 @@ impl Order<'_> {
         self.check().await
     }
 
+    /// Pays a part of what is open and gives it back in two refunds, which
+    /// leaves the invoice where it was.
+    async fn pay_and_refund(&mut self, dice: &mut Dice) -> Result<()> {
+        let open = sum_of(&self.left).owed();
+        let unit = Decimal::new(1, open.scale());
+        let units = i64::try_from((open / unit).trunc().mantissa()).expect("units");
+        if units < 1 {
+            return Ok(());
+        }
+        let paying = dice.between(1, units);
+        let first = dice.between(1, paying);
+        self.told += &format!("pay {paying} and refund {first} first; ");
+        let id = &self.sale.row.id;
+        let paid = pay(self.world, id, &(Decimal::from(paying) * unit).to_string()).await?;
+        let ran = posting::run(&self.world.ctx).await?;
+        assert!(ran.refused.is_empty(), "{:?}", ran.refused);
+        for part in [first, paying - first] {
+            if part > 0 {
+                let part = Decimal::from(part) * unit;
+                refund_payment(self.world, &paid, &part.to_string()).await?;
+            }
+        }
+        self.check().await
+    }
+
     /// Voids one live return. One a later reversal of its line depends on
     /// is refused and changes nothing.
     async fn void(&mut self, which: usize) -> Result<bool> {
@@ -435,37 +460,86 @@ impl Order<'_> {
 
     /// A document's taxes are its own net's, and its line's running total is
     /// what the rate gives for all the net taken back, rounded once. Rounding
-    /// on the total can give a line another VAT of its own, which only the
-    /// arithmetic's own test follows.
+    /// on the total can put a line further from its rate than half the smallest
+    /// amount. Its running total then lies between that and the line's own
+    /// difference, and is off only where meeting the rate would put this
+    /// document, or the rest of the line in one piece, further than the
+    /// smallest amount from its own net's tax.
     fn check_taxes(&self, at: usize, took: Part) {
+        let told = || format!("{took:?} after {}", self.told);
         assert!(
             Decimal::ZERO <= took.held && took.held <= took.vat,
-            "{took:?} after {}",
-            self.told
+            "{}",
+            told()
         );
         let line = &self.sale.lines[at];
-        let places = line.net.scale();
-        let rounded = |of: Decimal| {
-            of.round_dp_with_strategy(places, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
-        };
-        let rate = line.row.vat_rate / Decimal::ONE_HUNDRED;
-        let fraction = line.row.withholding_fraction.unwrap_or_default();
-        if line.vat != rounded(line.net * rate) || line.withheld != rounded(line.vat * fraction) {
+        let left = self.left[at];
+        if left.net.is_zero() {
             return;
         }
-        assert!(
-            (took.vat - took.net * rate).abs() <= Decimal::new(1, places),
-            "{took:?} after {}",
-            self.told
-        );
-        let left = self.left[at];
-        let vat = rounded((line.net - left.net) * rate);
-        assert_eq!(
-            (line.vat - left.vat, line.withheld - left.held),
-            (vat, rounded(vat * fraction)),
-            "{took:?} after {}",
-            self.told
-        );
+        let unit = Decimal::new(1, line.net.scale());
+        // A line no document can carry (a VAT below nought, a withholding above
+        // its VAT) trades its smallest amounts with the invoice's other lines,
+        // so each can be that much further off.
+        let odd = |line: &xlarge_module_invoice::model::Line| {
+            line.withheld < Decimal::ZERO || line.withheld > line.vat
+        };
+        let traded = self.sale.lines.iter().any(odd);
+        let room = if traded {
+            unit * Decimal::from(self.sale.lines.len() as i64)
+        } else {
+            Decimal::ZERO
+        };
+        let vat_taken = line.vat - left.vat;
+        for (rate, base, tax, capped) in [
+            (
+                line.row.vat_rate / Decimal::ONE_HUNDRED,
+                [line.net, line.net - left.net, took.net],
+                [line.vat, vat_taken, took.vat],
+                false,
+            ),
+            (
+                line.row.withholding_fraction.unwrap_or_default(),
+                [line.vat, vat_taken, took.vat],
+                [line.withheld, line.withheld - left.held, took.held],
+                true,
+            ),
+        ] {
+            let exact = base[1] * rate;
+            let wanted = exact.round_dp_with_strategy(
+                line.net.scale(),
+                rust_decimal::RoundingStrategy::MidpointAwayFromZero,
+            );
+            let own = tax[0] - base[0] * rate;
+            if !traded && own.abs() <= unit {
+                assert!((tax[2] - base[2] * rate).abs() <= unit, "{}", told());
+            }
+            if tax[1] == wanted {
+                continue;
+            }
+            let leaning = exact + own;
+            assert!(
+                tax[1] >= wanted.min(leaning) - room && tax[1] <= wanted.max(leaning) + room,
+                "{} is further from {exact} than the line: {}",
+                tax[1],
+                told()
+            );
+            let reaches = |base: Decimal, tax: Decimal| {
+                tax >= Decimal::ZERO
+                    && (tax - base * rate).abs() <= unit
+                    && !(capped && tax > base)
+                    && !(base.is_zero() && !tax.is_zero())
+            };
+            let instead = wanted - (tax[1] - tax[2]);
+            assert!(
+                traded
+                    || !reaches(base[2], instead)
+                    || !reaches(base[0] - base[1], tax[0] - wanted),
+                "{} where {wanted} was in reach: {}",
+                tax[1],
+                told()
+            );
+        }
     }
 
     /// Nothing is past nought: not a line, the invoice or an account.
@@ -571,7 +645,8 @@ async fn one_order(world: &World, currency: &str, rate: Option<&str>, seed: u64)
     let unit = Decimal::new(1, places);
     for _ in 0..dice.between(2, 8) {
         let at = usize::try_from(dice.below(order.left.len() as i64)).expect("a line");
-        match dice.below(6) {
+        match dice.below(7) {
+            6 => order.pay_and_refund(dice).await?,
             0..=2 => {
                 let mut taking = Vec::new();
                 let both = dice.below(4) == 0;
@@ -629,14 +704,21 @@ async fn one_order(world: &World, currency: &str, rate: Option<&str>, seed: u64)
     check_reversed(world, &order.sale.row.id).await
 }
 
-const WORLDS: u64 = 2;
-const INVOICES: u64 = 2;
-
-async fn random_orders(currency: &str, rate: Option<&str>, mut seed: u64) -> Result<()> {
-    for rounding in ["line", "total"] {
-        for number in 0..WORLDS {
+/// `invoices` in each of `worlds` workspaces, for each way of rounding.
+async fn random_orders(
+    currency: &str,
+    rate: Option<&str>,
+    mut seed: u64,
+    roundings: &[&str],
+    (worlds, invoices): (u64, u64),
+) -> Result<()> {
+    for rounding in roundings {
+        for number in 0..worlds {
             let world = ready().await?;
             prepare_withholding(&world, currency).await?;
+            if let Some(rate) = rate {
+                day_rate(&world, currency, "2026-09-30", rate).await?;
+            }
             let profiles = ["sale.home", "credit.price", "return.slip"];
             // A company may keep what is withheld on an account of its own or
             // on 360, taxes payable.
@@ -646,10 +728,14 @@ async fn random_orders(currency: &str, rate: Option<&str>, mut seed: u64) -> Res
                 post_withheld_to(&world, "360", &profiles).await?;
             }
             round_at(&world, rounding).await?;
-            for _ in 0..INVOICES {
+            for _ in 0..invoices {
                 one_order(&world, currency, rate, seed).await?;
                 seed += 1;
             }
+            println!(
+                "{currency} {rounding}: {} invoices",
+                (number + 1) * invoices
+            );
         }
     }
     Ok(())
@@ -657,20 +743,72 @@ async fn random_orders(currency: &str, rate: Option<&str>, mut seed: u64) -> Res
 
 #[tokio::test]
 async fn any_order_of_reversals_ends_at_zero_in_lira() -> Result<()> {
-    random_orders("TRY", None, 0).await
+    random_orders("TRY", None, 0, &["line", "total"], (2, 2)).await
 }
 
 #[tokio::test]
 async fn any_order_of_reversals_ends_at_zero_in_dollars() -> Result<()> {
-    random_orders("USD", Some("41.5"), 100).await
+    random_orders("USD", Some("41.5"), 100, &["line", "total"], (2, 2)).await
 }
 
 #[tokio::test]
 async fn any_order_of_reversals_ends_at_zero_in_yen() -> Result<()> {
-    random_orders("JPY", Some("0.26"), 200).await
+    random_orders("JPY", Some("0.26"), 200, &["line", "total"], (2, 2)).await
 }
 
 #[tokio::test]
 async fn any_order_of_reversals_ends_at_zero_in_dinars() -> Result<()> {
-    random_orders("KWD", Some("135.5"), 300).await
+    random_orders("KWD", Some("135.5"), 300, &["line", "total"], (2, 2)).await
+}
+
+/// A hundred invoices of a currency and a way of rounding, posted after every
+/// step: two hundred of each currency.
+const MANY: (u64, u64) = (25, 4);
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_lira_rounded_on_the_line() -> Result<()> {
+    random_orders("TRY", None, 10000, &["line"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_lira_rounded_on_the_total() -> Result<()> {
+    random_orders("TRY", None, 11000, &["total"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_dollars_rounded_on_the_line() -> Result<()> {
+    random_orders("USD", Some("41.5"), 20000, &["line"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_dollars_rounded_on_the_total() -> Result<()> {
+    random_orders("USD", Some("41.5"), 21000, &["total"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_yen_rounded_on_the_line() -> Result<()> {
+    random_orders("JPY", Some("0.26"), 30000, &["line"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_yen_rounded_on_the_total() -> Result<()> {
+    random_orders("JPY", Some("0.26"), 31000, &["total"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_dinars_rounded_on_the_line() -> Result<()> {
+    random_orders("KWD", Some("135.5"), 40000, &["line"], MANY).await
+}
+
+#[tokio::test]
+#[ignore = "takes long: run it by name when the running total changes"]
+async fn a_hundred_invoices_end_at_zero_in_dinars_rounded_on_the_total() -> Result<()> {
+    random_orders("KWD", Some("135.5"), 41000, &["total"], MANY).await
 }

@@ -293,6 +293,7 @@
 "invoice.mail_not_queued" = "Die Rechnung wurde nicht eingereiht."
 "invoice.mail_not_marked" = "Der Sende-Vermerk wurde nicht geschrieben."
 "invoice.credit_exceeds_line" = "Die Gutschrift übersteigt den verbleibenden Nettobetrag dieser Rechnungsposition."
+"invoice.closes_an_old_difference" = "{number}: Ausgleich einer alten Rundungs- oder Einbehaltsdifferenz aus früheren Rückgaben und Gutschriften"
 "invoice.return_has_later_reversal" = "Für diese Position gibt es noch eine spätere Rückgabe oder Preisgutschrift."
 "invoice.credit_exceeds_invoice" = "Das ist mehr als die Rechnungssumme abzüglich früherer Preisnotizen."
 "invoice.note_needs_a_line" = "Eine Preisnotiz braucht eine Position."

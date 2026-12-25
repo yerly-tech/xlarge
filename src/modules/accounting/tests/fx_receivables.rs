@@ -21,15 +21,20 @@ use xlarge_platform::error::{AppError, Result};
 
 use crate::posting::{World, an_invoice, d, posted, ready};
 
+mod old_rounding;
 mod price_credits;
 
 type Lines = Vec<(String, Decimal, Decimal, Option<String>)>;
 
 /// The dollar's rate on a day, as the currency screen types it.
 async fn usd_rate(world: &World, day: &str, rate: &str) -> Result<()> {
+    day_rate(world, "USD", day, rate).await
+}
+
+async fn day_rate(world: &World, currency: &str, day: &str, rate: &str) -> Result<()> {
     xlarge_module_currency::actions::set_rate(
         &world.handle,
-        serde_json::from_value(json!({ "currency": "USD", "day": day, "rate": rate }))
+        serde_json::from_value(json!({ "currency": currency, "day": day, "rate": rate }))
             .expect("a rate"),
         "TRY",
         "2026-09-30",

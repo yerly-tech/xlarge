@@ -18,7 +18,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
-use crate::allocation::{Credits, Returned};
+use crate::allocation::{Credits, Ending, KEEP_CLOSINGS, Returned, words};
 
 /// One amount on the note, naming a line of the original invoice by its position.
 #[derive(Debug, Clone, Deserialize)]
@@ -190,7 +190,6 @@ pub(crate) fn credit_taxes(
     credits: &Credits,
     invoice: &Returned,
     line: &crate::model::Line,
-    taken: &Returned,
     net: Decimal,
     places: u32,
 ) -> Result<(Decimal, Decimal)> {
@@ -205,7 +204,7 @@ pub(crate) fn credit_taxes(
             .with("left", net_left.normalize().to_string())
             .on_field("net"));
     }
-    credits.taxes_of(invoice, line, taken, net, false, places)
+    credits.taxes_of(invoice, line, net, false, places)
 }
 
 /// One price note of an invoice as what it settles is worked out: its net and
@@ -214,6 +213,8 @@ pub(crate) fn credit_taxes(
 #[derive(Debug, Clone)]
 pub(crate) struct Noted {
     pub lines: Vec<(String, Returned)>,
+    /// The lines it named before schema 39 kept what a note takes of each.
+    pub older: Vec<String>,
     pub base_vat: Option<i64>,
     pub direction: String,
     pub net: Decimal,
@@ -265,7 +266,7 @@ pub(crate) async fn of_invoice(
     let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     let mut out = Vec::with_capacity(heads.len());
     for head in heads {
-        let mut parts = Vec::new();
+        let (mut parts, mut older) = (Vec::new(), Vec::new());
         let (mut net, mut vat, mut withheld) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
         for row in rows.iter().filter(|row| row.document == head.id) {
             let line = lines
@@ -273,6 +274,9 @@ pub(crate) async fn of_invoice(
                 .find(|line| line.row.id == row.line)
                 .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
             let (line_net, line_vat) = amounts(row.net, line, places)?;
+            if row.vat.is_none() {
+                older.push(row.line.clone());
+            }
             let line_vat = row.vat.unwrap_or(line_vat);
             parts.push((
                 row.line.clone(),
@@ -290,6 +294,7 @@ pub(crate) async fn of_invoice(
         vat.rescale(places);
         out.push(Noted {
             lines: parts,
+            older,
             base_vat: head.base_vat,
             direction: head.direction,
             net,
@@ -551,6 +556,11 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut adding = Returned::default();
+    // What stays of the lines the note ends, where an older build took part of
+    // them, each counted before the next line is worked out.
+    let mut stay = Vec::new();
+    let mut credits = standing.credits.clone();
+    let whole = Returned::whole(&invoice);
     for line in &copied {
         if !seen.insert(line.position) {
             return Err(AppError::new("invoice.note_line_twice").on_field("position"));
@@ -575,22 +585,26 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?,
             )
         } else {
-            credit_taxes(
-                &standing.credits,
-                &Returned::whole(&invoice),
-                original,
-                &adding,
-                net,
-                places,
-            )?
+            credit_taxes(&credits, &whole, original, net, places)?
         };
-        adding.net += net;
-        adding.vat += vat;
-        adding.withheld += held;
+        let took = Returned {
+            net,
+            vat,
+            withheld: held,
+        };
+        if !debit {
+            credits.add(&original.row.id, &took);
+            if let Some(left) = credits.stays(&whole, &sources, original, places) {
+                credits.add(&original.row.id, &left);
+                stay.push((original, left));
+            }
+        }
+        adding.add(&took);
         lines.push(serde_json::json!({
             "id": original.row.id, "net": line.net.to_string(), "vat": vat.to_string(), "withheld": held.to_string()
         }));
     }
+    let took = adding.clone();
     let Returned {
         net,
         vat: mut adding_vat,
@@ -705,6 +719,26 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         )?,
         None => Vec::new(),
     };
+    let closings = match base_settled {
+        Some(settled) => standing.closings(
+            &took,
+            settled,
+            (base_vat, base_withheld),
+            stay,
+            &Ending {
+                document: format!("note:{id}"),
+                day: on.clone(),
+                profile: if profile == "export" {
+                    "credit.price.abroad"
+                } else {
+                    "credit.price"
+                },
+                words: words(ctx.language(), &invoice),
+            },
+            places,
+        )?,
+        None => Vec::new(),
+    };
     // The invoice's version moves only from the one what the note settles was
     // worked out at ($seen): a payment or a note recorded in between refuses
     // this one as stale. It moves first, so that refusal comes before the
@@ -716,7 +750,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     };
     let written = handle.guarded(format!(
         "LET $moved = (UPDATE type::record('invoice', $invoice) SET version = version + 1,
-             settlement_fx = array::concat(settlement_fx ?? [], $differences)
+             settlement_fx = array::concat(settlement_fx ?? [], $differences),
+             {KEEP_CLOSINGS}
              WHERE version = $seen AND {READ_IN} RETURN VALUE id);
          IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
          {take}"
@@ -729,6 +764,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         .bind("xl_companies", companies)
         .bind("seen", standing.version)
         .bind("differences", differences)
+        .bind("closings", closings)
         .bind("base_settled", base_settled)
         .bind("base_gross", base_gross)
         .bind("base_vat", base_vat)

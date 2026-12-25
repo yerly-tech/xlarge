@@ -73,6 +73,7 @@ fn exercise(
         base,
         settled: 0,
         taken: 0,
+        closed: Vec::new(),
     };
     let mut movements = vec![Movement {
         receivable: base,
@@ -246,6 +247,7 @@ fn balances(refunds: &[(i64, Decimal)], places: u32, paid_at: Decimal) -> Result
         base: brought,
         settled: total,
         taken: brought,
+        closed: Vec::new(),
     };
     let mut receipt = Receipt {
         amount: total,

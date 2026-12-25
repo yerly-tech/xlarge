@@ -198,14 +198,37 @@ name it (spec 020).
   smallest amount of the currency (0.01 in lira, 1 in yen) of its own net
   times the rate, and its withholding is never more than its VAT. The
   document that ends the line takes exactly what is left of it. None takes
-  more than the line and the invoice have left. Taxes rounded on the total
-  can put a line further from its rate than that: each document then stays
-  within the smallest amount and takes part of the difference, and the one
-  that ends the line takes the rest of it, as the invoice did. Where that
+  more than the line and the invoice have left.
+  With each line rounded on its own, every running total is the rate on the
+  net taken back so far, rounded once. Taxes rounded on the total can put a
+  line further from its rate, and then not every running total meets it. It
+  lies between the rate and the line's own difference from it, never further
+  off than the invoice's line is. It is off only where meeting the rate would
+  put this document, or the rest of the line taken back in one piece, more
+  than one smallest amount from its own net's tax. Which documents follow is
+  not known when one is written, so another order could have met the rate
+  throughout: of lines of 0.02, 0.02 and 3 x 0.02 at 20%, a first 0.02 of the
+  last line takes 0.01 of VAT and not 0.00. The document that ends the line
+  takes the rest of the difference, as the invoice did. Where that
   rounding left a line with a VAT below nought or a withholding above its
   VAT, those smallest amounts come back with the invoice's other lines.
   Base amounts use the same difference
   on converted totals, as the invoice converts each tax once.
+- **Lines older builds reversed in part** (`reversal_closings`, schema 39).
+  Before schema 39 each return rounded its own share and a price credit gave
+  back no withholding, so what they left of a line can be more withholding
+  than VAT, or less than nothing. Nothing old is changed. The note or return
+  that ends such a line takes what it can and keeps its withholding within its
+  VAT. What stays of the net, the VAT and the withholding is kept on the
+  invoice beside that document, and the posting run posts it once as
+  `closing:<document>:<line number>`, by that document's profile and on the
+  day the line ended, with words that say it closes an old difference. 120,
+  the withheld account and 391 then end at nought and the customer is owed
+  nothing. Voiding that return posts the opposite. A line old documents
+  already ended is closed by the one that ends the invoice, and stays as it is
+  when nothing follows. What an older build credited and took back twice is
+  no rounding: it stays the customer's credit. An invoice whose notes and
+  returns are all from schema 39 on never gets such an entry.
   The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
   It names the original invoice in BillingReference and writes quantity 1 because
   UBL requires a quantity; the stored line has none.
