@@ -4,7 +4,7 @@
 //! test builds one such file and expects a refusal. The checks on what a page
 //! shows are also asked alone, so that neither leans on the other.
 
-use super::tests::{by_hand, cover, paper, paper_with, read, refusal, update};
+use super::tests::{by_hand, cover, deflate, paper, paper_with, read, refusal, update};
 use super::*;
 use crate::messages;
 
@@ -363,4 +363,385 @@ fn a_page_with_a_drawing_of_its_own_is_read() {
         &format!("<< {PAGE} /Annots [6 0 R] >>"),
     );
     assert_eq!(refusal(&original, &by_hand(&original, &[])), "accepted");
+}
+
+/// A revision whose cross-reference is a stream and whose objects are partly
+/// in an object stream, both written as the test says.
+struct Packed<'t> {
+    plain: Vec<(u32, String)>,
+    container: String,
+    held: Vec<u8>,
+    inside: Vec<u32>,
+    reference: &'t str,
+}
+
+const CONTAINER: u32 = 40;
+
+impl Packed<'_> {
+    fn write(&self, before: &[u8]) -> Vec<u8> {
+        let mut out = before.to_vec();
+        let mut rows: Vec<(u32, [u8; 4])> = Vec::new();
+        let row = |at: usize| [1, (at >> 8) as u8, at as u8, 0];
+        for (number, body) in &self.plain {
+            rows.push((*number, row(out.len())));
+            out.extend(format!("{number} 0 obj\n{body}\nendobj\n").into_bytes());
+        }
+        rows.push((CONTAINER, row(out.len())));
+        out.extend(
+            format!(
+                "{CONTAINER} 0 obj\n<< {} /Length {} >>\nstream\n",
+                self.container,
+                self.held.len()
+            )
+            .into_bytes(),
+        );
+        out.extend(&self.held);
+        out.extend(b"\nendstream\nendobj\n");
+        for (index, number) in self.inside.iter().enumerate() {
+            rows.push((*number, [2, 0, CONTAINER as u8, index as u8]));
+        }
+        let at = out.len();
+        rows.push((41, row(at)));
+        rows.sort_unstable();
+        let index: String = rows
+            .iter()
+            .map(|(number, _)| format!("{number} 1 "))
+            .collect();
+        let data: Vec<u8> = rows.iter().flat_map(|(_, row)| *row).collect();
+        let entries = if self.reference.is_empty() {
+            format!("/Type /XRef /W [1 2 1] /Index [{index}] /Size 42")
+        } else {
+            self.reference.replace("INDEX", &index)
+        };
+        out.extend(
+            format!(
+                "41 0 obj\n<< {entries} /Root 1 0 R /Info 5 0 R /Prev {} /Length {} >>\nstream\n",
+                super::tests::last_xref(before),
+                data.len()
+            )
+            .into_bytes(),
+        );
+        out.extend(data);
+        out.extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").into_bytes());
+        cover(out)
+    }
+}
+
+/// The signature's own objects, and what its dictionary points at beside them.
+fn signature_objects(beside: &[(u32, &str)]) -> Vec<(u32, String)> {
+    let pointed: String = beside
+        .iter()
+        .map(|(number, _)| format!("/X{number} {number} 0 R "))
+        .collect();
+    let mut objects = vec![
+        (
+            1,
+            catalog("/Metadata 8 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >>"),
+        ),
+        (21, format!("<< {FIELD} /V 22 0 R >>")),
+        (
+            22,
+            format!(
+                "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached {pointed}/ByteRange [0 1111111111 2222222222 3333333333] /Contents <616263000000> >>"
+            ),
+        ),
+    ];
+    objects.extend(
+        beside
+            .iter()
+            .map(|(number, body)| (*number, body.to_string())),
+    );
+    objects
+}
+
+const HONEST: &str = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [6 0 R 21 0 R] >>";
+
+/// The honest page in an object stream. Every case below is one step from it.
+fn honest() -> Packed<'static> {
+    let held = format!("3 0 {HONEST}");
+    Packed {
+        plain: signature_objects(&[]),
+        container: "/Type /ObjStm /N 1 /First 4".into(),
+        held: held.into_bytes(),
+        inside: vec![3],
+        reference: "",
+    }
+}
+
+/// One stream that holds two pages: the honest one for who ignores the
+/// predictor, a forged one for who applies it.
+#[test]
+fn a_stream_that_reads_two_ways_is_refused() {
+    let original = paper();
+    read(&original, &honest().write(&original)).expect("the honest page");
+    let forged = HONEST.replace("4 0 R", "30 0 R");
+    let mut row = b"\x003 0      %".to_vec();
+    row.extend(format!("{forged}\n{HONEST}").into_bytes());
+    let columns = row.len() - 1;
+    let drawing = "<< /Length 14 >>\nstream\n0 0 9 9 re f  \nendstream";
+    let predictor = format!("<< /Predictor 12 /Columns {columns} >>");
+    for (name, parameters) in [
+        ("behind a reference", "31 0 R".to_string()),
+        ("behind a reference in a list", "[31 0 R]".to_string()),
+        ("in place", predictor.clone()),
+    ] {
+        let two = Packed {
+            plain: signature_objects(&[(30, drawing), (31, &predictor)]),
+            container: format!(
+                "/Type /ObjStm /N 1 /First 10 /Filter /FlateDecode /DecodeParms {parameters}"
+            ),
+            held: deflate(&row),
+            ..honest()
+        };
+        let forged = two.write(&original);
+        assert_ne!(refusal(&original, &forged), "accepted", "{name}");
+        assert_ne!(
+            shown_alone(&original, 0, &forged),
+            "accepted",
+            "{name}, alone"
+        );
+    }
+}
+
+/// No entry that says how a stream opens is dropped when it is not what it
+/// should be.
+#[test]
+fn an_entry_that_opens_a_stream_is_never_ignored() {
+    let original = paper();
+    let page = format!("3 0 {HONEST}");
+    let packed = deflate(page.as_bytes());
+    let right = "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode";
+    let with = |container: &str, held: &[u8], beside: &[(u32, &str)]| {
+        let made = Packed {
+            plain: signature_objects(beside),
+            container: container.to_string(),
+            held: held.to_vec(),
+            ..honest()
+        };
+        refusal(&original, &made.write(&original))
+    };
+    assert_eq!(with(right, &packed, &[]), "accepted");
+    assert_eq!(
+        with(&format!("{right} /DecodeParms null"), &packed, &[]),
+        "accepted"
+    );
+    assert_eq!(
+        with(&format!("{right} /DecodeParms [null]"), &packed, &[]),
+        "accepted"
+    );
+    assert_eq!(
+        with(
+            &format!("{right} /DecodeParms << /Predictor 1 >>"),
+            &packed,
+            &[]
+        ),
+        "accepted"
+    );
+    let long = [&packed[..], b"3 0 (more)"].concat();
+    let short = &packed[..packed.len() - 6];
+    let two = format!("3 0 {HONEST} (nobody named this)");
+    let cases: Vec<(&str, String, &[u8], Vec<(u32, &str)>)> = vec![
+        (
+            "the kind",
+            right.replace("/ObjStm", "30 0 R"),
+            &packed,
+            vec![(30, "/ObjStm")],
+        ),
+        (
+            "the count",
+            right.replace("/N 1", "/N 30 0 R"),
+            &packed,
+            vec![(30, "1")],
+        ),
+        (
+            "the start",
+            right.replace("/First 4", "/First 30 0 R"),
+            &packed,
+            vec![(30, "4")],
+        ),
+        (
+            "the filter",
+            right.replace("/FlateDecode", "30 0 R"),
+            &packed,
+            vec![(30, "/FlateDecode")],
+        ),
+        (
+            "a word for parameters",
+            format!("{right} /DecodeParms /None"),
+            &packed,
+            vec![],
+        ),
+        (
+            "a number for parameters",
+            format!("{right} /DecodeParms 12"),
+            &packed,
+            vec![],
+        ),
+        (
+            "a parameter nobody knows",
+            format!("{right} /DecodeParms << /Predicter 12 >>"),
+            &packed,
+            vec![],
+        ),
+        (
+            "a predictor behind a reference",
+            format!("{right} /DecodeParms << /Predictor 30 0 R >>"),
+            &packed,
+            vec![(30, "12")],
+        ),
+        (
+            "parameters without a filter",
+            "/Type /ObjStm /N 1 /First 4 /DecodeParms << /Predictor 12 >>".into(),
+            page.as_bytes(),
+            vec![],
+        ),
+        (
+            "a stream in another file",
+            format!("{right} /F (other.bin)"),
+            &packed,
+            vec![],
+        ),
+        ("bytes after the packed ones", right.into(), &long, vec![]),
+        ("packed bytes that stop early", right.into(), short, vec![]),
+        (
+            "bytes between the objects",
+            "/Type /ObjStm /N 1 /First 4".into(),
+            two.as_bytes(),
+            vec![],
+        ),
+    ];
+    for (name, container, held, beside) in cases {
+        assert_ne!(with(&container, held, &beside), "accepted", "{name}");
+    }
+    let right = "/Type /XRef /W [1 2 1] /Index [INDEX] /Size 42";
+    for (name, reference, beside) in [
+        ("as it should be", right.to_string(), vec![]),
+        (
+            "a word among the widths",
+            right.replace("[1 2 1]", "[1 2 /Wide 1]"),
+            vec![],
+        ),
+        (
+            "a width behind a reference",
+            right.replace("[1 2 1]", "[1 2 30 0 R 1]"),
+            vec![(30, "1")],
+        ),
+        (
+            "the widths behind a reference",
+            right.replace("[1 2 1]", "30 0 R"),
+            vec![(30, "[1 2 1]")],
+        ),
+        (
+            "the index behind a reference",
+            right.replace("[INDEX]", "30 0 R"),
+            vec![(30, "[1 1]")],
+        ),
+        (
+            "the size behind a reference",
+            right.replace("42", "30 0 R"),
+            vec![(30, "42")],
+        ),
+        (
+            "parameters without a filter",
+            format!("{right} /DecodeParms << /Predictor 12 /Columns 3 >>"),
+            vec![],
+        ),
+        (
+            "parameters behind a reference",
+            format!("{right} /DecodeParms 30 0 R"),
+            vec![(30, "<< /Predictor 12 /Columns 3 >>")],
+        ),
+    ] {
+        let made = Packed {
+            plain: signature_objects(&beside),
+            reference: &reference,
+            ..honest()
+        };
+        let got = refusal(&original, &made.write(&original));
+        assert_eq!(
+            got == "accepted",
+            name == "as it should be",
+            "{name}: {got}"
+        );
+    }
+}
+
+/// Values that are not what they should be, in the signature's own objects.
+#[test]
+fn a_value_that_is_not_what_it_should_be_is_not_skipped() {
+    let original = paper();
+    let field = |more: &str| {
+        format!(
+            "<< /FT /Sig /T (S) /V 22 0 R /Type /Annot /Subtype /Widget /P 3 0 R /AP << /N 24 0 R >> {more} >>"
+        )
+    };
+    let sig = |range: &str| {
+        format!(
+            "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange {range} /Contents <616263000000> >>"
+        )
+    };
+    let range = "1111111111 2222222222 3333333333";
+    for (name, number, body, accepted) in [
+        (
+            "the right rectangle",
+            21,
+            field("/Rect [0 0 0 0] /F 4"),
+            true,
+        ),
+        (
+            "a word in the rectangle",
+            21,
+            field("/Rect [0 /Wide 0 0 0] /F 4"),
+            false,
+        ),
+        (
+            "a side behind a reference",
+            21,
+            field("/Rect [0 0 0 0 30 0 R] /F 4"),
+            false,
+        ),
+        (
+            "flags that are a word",
+            21,
+            field("/Rect [0 0 0 0] /F /Hidden"),
+            false,
+        ),
+        ("the right range", 22, sig(&format!("[0 {range}]")), true),
+        (
+            "junk after the range",
+            22,
+            sig(&format!("[0 {range} /Junk]")),
+            false,
+        ),
+        (
+            "junk in the range",
+            22,
+            sig(&format!("[0 (x) {range}]")),
+            false,
+        ),
+        (
+            "a negative start",
+            22,
+            sig(&format!("[-1 0 {range}]")),
+            false,
+        ),
+    ] {
+        let signed = by_hand(&original, &[(number, &body)]);
+        assert_eq!(
+            refusal(&original, &signed) == "accepted",
+            accepted,
+            "{name}"
+        );
+    }
+    let signed = by_hand(&original, &[]);
+    for (name, trailer) in [
+        ("an id that is a word", "/ID /None"),
+        ("a stream beside the table", "/XRefStm /None"),
+    ] {
+        assert_ne!(
+            refusal(&original, &update(&signed, &[], trailer)),
+            "accepted",
+            "{name}"
+        );
+    }
 }

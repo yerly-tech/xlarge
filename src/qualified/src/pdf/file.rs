@@ -8,11 +8,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::value::{Broken, Dict, Places, Reader, Value, get};
+use super::value::{Broken, Dict, Places, Reader, Value, get, is_space};
 use crate::check::Refusal;
 use crate::messages;
 
@@ -302,7 +301,17 @@ impl Scan {
             .filter(|_| object.data.is_some())
             .and_then(|dict| get(dict, "Type"))
             .cloned();
+        if matches!(kind, Some(Value::Ref(..))) {
+            return Err(unreadable());
+        }
         if kind.as_ref().is_some_and(|kind| kind.is_name("XRef")) {
+            if self
+                .lengths
+                .last()
+                .is_some_and(|(held, ..)| *held == number)
+            {
+                return Err(unreadable());
+            }
             let trailer = dict(object.value.clone())?;
             let section = stream_section(reader.bytes, &object, budget)?;
             self.scaffolding.insert(number);
@@ -475,6 +484,13 @@ fn stream_start(reader: &mut Reader<'_>) -> Result<usize, Refusal> {
     Ok(reader.at)
 }
 
+/// A number written in the dictionary itself, when the name is there.
+fn number(dict: &Dict, name: &str) -> Result<Option<usize>, Refusal> {
+    get(dict, name)
+        .map(|value| value.as_usize().ok_or_else(unreadable))
+        .transpose()
+}
+
 fn dict(value: Value) -> Result<Dict, Refusal> {
     match value {
         Value::Dict(dict) => Ok(dict),
@@ -550,8 +566,8 @@ fn stream_section(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<S
         .and_then(Value::as_list)
         .ok_or_else(unreadable)?
         .iter()
-        .filter_map(Value::as_usize)
-        .collect();
+        .map(|width| width.as_usize().ok_or_else(unreadable))
+        .collect::<Result<_, _>>()?;
     let [kind_width, one_width, two_width] = widths[..] else {
         return Err(unreadable());
     };
@@ -640,15 +656,32 @@ fn open_container(
             // In order and apart, so one value is not read a million times.
             .filter(|at| *at >= after && *at < data.len())
             .ok_or_else(unreadable)?;
+        only_a_gap(&data, after, at)?;
         let mut reader = Reader::new(&data, at);
         held.push((number, reader.value()?));
         after = reader.at;
     }
+    only_a_gap(&data, header.at, first)?;
+    only_a_gap(&data, after, data.len())?;
     Ok(held)
+}
+
+/// Between two values there may be spaces and comments.
+fn only_a_gap(data: &[u8], from: usize, to: usize) -> Result<(), Refusal> {
+    let mut reader = Reader::new(data, from);
+    reader.gap();
+    if reader.at < to {
+        return Err(unreadable());
+    }
+    Ok(())
 }
 
 /// A stream's bytes, opened. Only what cross-references use: no filter, or
 /// Flate with or without a PNG predictor.
+///
+/// Whatever says how to open it is written in the stream's own dictionary. A
+/// reference there, or anything else we would have to skip, is a refusal: a
+/// reader that follows it sees another stream than one that does not.
 fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Refusal> {
     let raw = object
         .data
@@ -656,38 +689,84 @@ fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Re
         .and_then(|range| bytes.get(range))
         .ok_or_else(unreadable)?;
     let entries = object.value.as_dict().ok_or_else(unreadable)?;
-    let single = |name| match get(entries, name) {
-        Some(Value::List(list)) if list.len() <= 1 => Ok(list.first()),
-        Some(Value::List(_)) => Err(unreadable()),
-        other => Ok(other),
-    };
-    let Some(filter) = single("Filter")? else {
-        return Ok(raw.to_vec());
-    };
-    if !filter.is_name("FlateDecode") {
+    // The bytes of these streams are in another file.
+    if ["F", "FFilter", "FDecodeParms"]
+        .iter()
+        .any(|name| get(entries, name).is_some())
+    {
         return Err(unreadable());
     }
-    let mut opened = Vec::new();
-    flate2::read::ZlibDecoder::new(raw)
-        .take(budget.get() + 1)
-        .read_to_end(&mut opened)
-        .map_err(|_| unreadable())?;
-    let left = budget.get().checked_sub(opened.len() as u64);
-    budget.set(left.ok_or_else(|| Refusal::new(messages::TOO_LARGE))?);
-    let Some(parameters) = single("DecodeParms")?.and_then(Value::as_dict) else {
-        return Ok(opened);
+    let single = |name| match get(entries, name) {
+        Some(Value::List(list)) => match &list[..] {
+            [] | [Value::Null] => Ok(None),
+            [only] => Ok(Some(only)),
+            _ => Err(unreadable()),
+        },
+        other => Ok(other),
     };
-    let setting = |name, otherwise| match get(parameters, name) {
-        Some(value) => value.as_usize().ok_or_else(unreadable),
-        None => Ok(otherwise),
+    let none = Dict::new();
+    let parameters = match single("DecodeParms")? {
+        Some(Value::Dict(parameters)) => parameters,
+        Some(_) => return Err(unreadable()),
+        None => &none,
     };
-    match setting("Predictor", 1)? {
-        1 => Ok(opened),
-        10..=15 if setting("Colors", 1)? == 1 && setting("BitsPerComponent", 8)? == 8 => {
-            unpredict(&opened, setting("Columns", 1)?)
-        }
+    match single("Filter")? {
+        Some(filter) if filter.is_name("FlateDecode") => {}
+        None if parameters.is_empty() => return Ok(raw.to_vec()),
+        _ => return Err(unreadable()),
+    }
+    let mut settings = [1, 1, 8, 1];
+    for (name, value) in parameters {
+        let place = match name.as_slice() {
+            b"Predictor" => 0,
+            b"Colors" => 1,
+            b"BitsPerComponent" => 2,
+            b"Columns" => 3,
+            _ => return Err(unreadable()),
+        };
+        settings[place] = value.as_usize().ok_or_else(unreadable)?;
+    }
+    let opened = inflate(raw, budget.get())?;
+    budget.set(budget.get().saturating_sub(opened.len() as u64));
+    match settings {
+        [1, ..] => Ok(opened),
+        [10..=15, 1, 8, columns] => unpredict(&opened, columns),
         _ => Err(unreadable()),
     }
+}
+
+/// Open Flate to its own end. Bytes that stop early, or go on after it, are
+/// not a stream every reader opens the same way.
+fn inflate(raw: &[u8], limit: u64) -> Result<Vec<u8>, Refusal> {
+    let mut machine = flate2::Decompress::new(true);
+    let mut out = Vec::new();
+    loop {
+        if out.len() == out.capacity() {
+            out.reserve_exact((out.len() / 2).max(4096));
+        }
+        let (from, held) = (read_by(&machine), out.len());
+        let status = machine
+            .decompress_vec(&raw[from..], &mut out, flate2::FlushDecompress::None)
+            .map_err(|_| unreadable())?;
+        if out.len() as u64 > limit {
+            return Err(Refusal::new(messages::TOO_LARGE));
+        }
+        if status == flate2::Status::StreamEnd {
+            break;
+        }
+        if read_by(&machine) == from && out.len() == held {
+            return Err(unreadable());
+        }
+    }
+    if raw[read_by(&machine)..].iter().all(|byte| is_space(*byte)) {
+        Ok(out)
+    } else {
+        Err(unreadable())
+    }
+}
+
+fn read_by(machine: &flate2::Decompress) -> usize {
+    usize::try_from(machine.total_in()).unwrap_or(usize::MAX)
 }
 
 /// Undo the PNG row filters (one byte per pixel).
@@ -784,7 +863,7 @@ impl<'a> Original<'a> {
             for (number, place) in section {
                 original.places.entry(number).or_insert(place);
             }
-            if let Some(at) = get(&trailer, "XRefStm").and_then(Value::as_usize) {
+            if let Some(at) = number(&trailer, "XRefStm")? {
                 let mut reader = Reader::new(bytes, at);
                 let (section, _) = Scan::default()
                     .object(&mut reader, &original.budget)?
@@ -793,12 +872,14 @@ impl<'a> Original<'a> {
                     original.places.entry(number).or_insert(place);
                 }
             }
-            next = get(&trailer, "Prev").and_then(Value::as_usize);
+            next = number(&trailer, "Prev")?;
             if original.trailer.is_empty() {
                 original.trailer = trailer;
             }
         }
-        if get(&original.trailer, "Encrypt").is_some() {
+        if get(&original.trailer, "Encrypt").is_some()
+            || number(&original.trailer, "Size")?.is_none()
+        {
             return Err(unreadable());
         }
         Ok(original)

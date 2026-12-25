@@ -336,12 +336,13 @@ impl<'f, 'a> Step<'f, 'a> {
         if get(before, "Root") != get(after, "Root") {
             return refuse(self.changed_key);
         }
-        let first = |trailer| {
-            get(trailer, "ID")
-                .and_then(Value::as_list)
-                .and_then(|id| id.first())
+        // A trailer may leave the id out. One that has it has ours.
+        let first = |trailer| match get(trailer, "ID") {
+            Some(Value::List(id)) => Ok(id.first()),
+            Some(_) => refuse(messages::UNREADABLE),
+            None => Ok(None),
         };
-        if let (Some(old), Some(new)) = (first(before), first(after))
+        if let (Some(old), Some(new)) = (first(before)?, first(after)?)
             && old != new
         {
             return refuse(messages::NOT_OUR_FILE);
@@ -596,8 +597,8 @@ impl<'f, 'a> Step<'f, 'a> {
             .and_then(Value::as_list)
             .ok_or_else(not_covered)?
             .iter()
-            .filter_map(Value::as_usize)
-            .collect();
+            .map(|number| number.as_usize().ok_or_else(not_covered))
+            .collect::<Result<_, _>>()?;
         let [0, first, second, length] = range[..] else {
             return refuse(messages::NOT_COVERED);
         };
@@ -828,7 +829,13 @@ impl<'f, 'a> Step<'f, 'a> {
                 }
                 self.file.stream(&object).map(Some)
             };
-        let old_text = read(self.before, old)?.unwrap_or_default();
+        let old_text = match old {
+            Some(_) => read(self.before, old)?,
+            None => Some(Vec::new()),
+        };
+        let Some(old_text) = old_text else {
+            return refuse(messages::UNREADABLE);
+        };
         let Some(new_text) = read(self.after, new)? else {
             return refuse(self.changed_key);
         };
@@ -980,18 +987,17 @@ impl<'f, 'a> Step<'f, 'a> {
 /// Whether the widget covers any of the page.
 pub(super) fn is_drawn(view: View<'_, '_>, widget: &Dict) -> Result<bool, Refusal> {
     const HIDDEN: usize = 2;
-    if get(widget, "F")
-        .and_then(Value::as_usize)
-        .is_some_and(|flags| flags & HIDDEN != 0)
-    {
-        return Ok(false);
+    match get(widget, "F").map(Value::as_usize) {
+        Some(None) => return refuse(messages::UNREADABLE),
+        Some(Some(flags)) if flags & HIDDEN != 0 => return Ok(false),
+        _ => {}
     }
     let rect = list(view, get(widget, "Rect"))?;
     if rect.is_empty() {
         return Ok(false);
     }
-    let sides: Vec<f64> = rect.iter().filter_map(Value::as_f64).collect();
-    let [left, bottom, right, top] = sides[..] else {
+    let sides: Option<Vec<f64>> = rect.iter().map(Value::as_f64).collect();
+    let Some([left, bottom, right, top]) = sides.as_deref() else {
         return refuse(messages::UNREADABLE);
     };
     Ok(left != right && bottom != top)
@@ -1023,7 +1029,12 @@ fn is_widget_key(name: &[u8]) -> bool {
 
 /// The page objects, in order.
 pub(crate) fn pages(view: View<'_, '_>, catalog: &Dict) -> Result<Vec<u32>, Refusal> {
-    let mut waiting = Vec::from_iter(get(catalog, "Pages").and_then(Value::as_ref));
+    let named = |place: Option<&Value>| {
+        place
+            .and_then(Value::as_ref)
+            .ok_or_else(|| Refusal::new(messages::UNREADABLE))
+    };
+    let mut waiting = vec![named(get(catalog, "Pages"))?];
     let mut seen = BTreeSet::new();
     let mut pages = Vec::new();
     while let Some((number, _)) = waiting.pop() {
@@ -1033,7 +1044,9 @@ pub(crate) fn pages(view: View<'_, '_>, catalog: &Dict) -> Result<Vec<u32>, Refu
         let node = view.dict(Some(&Value::Ref(number, 0)))?;
         if get(&node, "Kids").is_some() {
             let kids = list(view, get(&node, "Kids"))?;
-            waiting.extend(kids.iter().rev().filter_map(Value::as_ref));
+            for kid in kids.iter().rev() {
+                waiting.push(named(Some(kid))?);
+            }
         } else {
             pages.push(number);
         }
