@@ -31,6 +31,7 @@ pub mod posting;
 pub mod published;
 pub mod purchases;
 pub mod rounding;
+pub mod rules;
 pub mod tags;
 pub mod tax_engine;
 pub mod terms;

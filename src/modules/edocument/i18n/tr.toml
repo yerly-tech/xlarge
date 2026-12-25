@@ -130,6 +130,10 @@
 "edocument.gib.delivered_quantity" = "{about} için sevk edilen miktar eksik."
 "edocument.gib.item_name" = "{about}. satırda malın adı eksik."
 "edocument.gib.line_number" = "“{about}” satır numarası bir sayı değil."
+"edocument.gib.day" = "“{about}” tarihi bugünden ileri ya da 2005'ten önce."
+"edocument.gib.currency" = "“{about}” GİB'in para birimi listesinde yok."
+"edocument.gib.country" = "“{about}” GİB'in ülke listesinde yok."
+"edocument.gib.customs_buyer" = "Alıcının {about} numarası gümrük idaresinindir; yalnız ihracat ve kamu faturasında yazılabilir."
 
 "edocument.field.time" = "Sevk saati"
 "edocument.field.driver_first_name" = "Şoförün adı"

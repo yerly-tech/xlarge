@@ -10234,6 +10234,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "lopdf",
+ "roxmltree",
  "rust_decimal",
  "serde",
  "serde_json",

@@ -130,6 +130,10 @@
 "edocument.gib.delivered_quantity" = "The delivered quantity of {about} is missing."
 "edocument.gib.item_name" = "Line {about} has no item name."
 "edocument.gib.line_number" = "The line number “{about}” is not a number."
+"edocument.gib.day" = "The day “{about}” is after today or before 2005."
+"edocument.gib.currency" = "“{about}” is not a currency on the tax authority's list."
+"edocument.gib.country" = "“{about}” is not a country on the tax authority's list."
+"edocument.gib.customs_buyer" = "The buyer's number {about} is the customs administration's; only an export or a public-sector invoice may name it."
 
 "edocument.field.time" = "Time of despatch"
 "edocument.field.driver_first_name" = "Driver's first name"

@@ -11969,7 +11969,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
- "roxmltree",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -12183,6 +12182,7 @@ dependencies = [
  "chrono",
  "lopdf",
  "proptest",
+ "roxmltree",
  "rust_decimal",
  "serde",
  "serde_json",

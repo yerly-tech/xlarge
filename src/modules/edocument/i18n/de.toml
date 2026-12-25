@@ -130,6 +130,10 @@
 "edocument.gib.delivered_quantity" = "Die gelieferte Menge von {about} fehlt."
 "edocument.gib.item_name" = "In Zeile {about} fehlt der Name der Ware."
 "edocument.gib.line_number" = "Die Zeilennummer „{about}“ ist keine Zahl."
+"edocument.gib.day" = "Der Tag „{about}“ liegt nach heute oder vor 2005."
+"edocument.gib.currency" = "„{about}“ steht nicht auf der Währungsliste der Steuerbehörde."
+"edocument.gib.country" = "„{about}“ steht nicht auf der Länderliste der Steuerbehörde."
+"edocument.gib.customs_buyer" = "Die Nummer {about} des Käufers gehört der Zollverwaltung; nur eine Export- oder Behördenrechnung darf sie nennen."
 
 "edocument.field.time" = "Versandzeit"
 "edocument.field.driver_first_name" = "Vorname des Fahrers"
