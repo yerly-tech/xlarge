@@ -759,12 +759,18 @@ pub fn document_with_gln(
         .collect();
     let profile = profile_of(row.profile.as_deref(), back);
     // The cash-rounding plug is part of the extension and of what is payable,
-    // and it carries no VAT (spec 178). An export has no line for it: every
-    // line there is goods with a customs code. The authority's guide gives
-    // the totals a place of their own for it, `PayableRoundingAmount`: the
-    // amount between the total and what is paid (UBL-TR common elements 0.7,
-    // MonetaryTotal).
-    let (rounding, apart) = if profile == "IHRACAT" {
+    // and it carries no VAT (spec 178). Two kinds of invoice have no line for
+    // it: an export, where every line is goods with a customs code, and one
+    // with exemption 555, where the authority takes no line at 0% VAT. Its
+    // guide gives the totals a place of their own, `PayableRoundingAmount`:
+    // the amount between the total and what is paid (UBL-TR common elements
+    // 0.7, MonetaryTotal). No rule of the package forbids it there.
+    let on_no_line = profile == "IHRACAT"
+        || invoice
+            .lines
+            .iter()
+            .any(|line| line.row.exemption_code.as_deref() == Some("555"));
+    let (rounding, apart) = if on_no_line {
         (Decimal::ZERO, row.rounding)
     } else {
         (row.rounding, Decimal::ZERO)

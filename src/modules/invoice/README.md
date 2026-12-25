@@ -246,7 +246,8 @@ name it (spec 020).
   currency, and the difference is stored on the invoice. Posting writes
   that difference on its own, to the account copied at issue, and leaves
   the revenue lines as the lines add up. In the UBL file it is a line of its
-  own, and on an export, where a line needs a customs code, it is the totals'
+  own. On an export, where a line needs a customs code, and beside exemption
+  555, where GİB takes no line at 0% VAT, it is the totals'
   `PayableRoundingAmount`. It cannot be turned on without an
   account. A draft may also carry one of the eleven Incoterms 2020 codes,
   which the UBL file writes as DeliveryTerms, and how the goods travel

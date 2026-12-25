@@ -210,8 +210,9 @@ fn unexplained(rates: &[&str], code: Option<&str>, on: &[i64]) -> bool {
         .any(|(rate, at)| *rate == "KDV0" && (code.is_none() || !on.contains(&at)))
 }
 
-fn takes_555(kind: &str, rates: &[&str], rounded: bool) -> bool {
-    kind != "kamu" && !rounded && !rates.contains(&"KDV0")
+/// Rounded to cash or not: the totals say the rounding beside 555.
+fn takes_555(kind: &str, rates: &[&str]) -> bool {
+    kind != "kamu" && !rates.contains(&"KDV0")
 }
 
 #[tokio::test]
@@ -235,7 +236,7 @@ async fn a_sale_at_home_takes_a_number_only_for_a_file_that_keeps_the_rules() ->
                     let allowed = buyer.known
                         && !unexplained(rates, code, on)
                         && match code {
-                            Some("555") => takes_555(buyer.kind, rates, round),
+                            Some("555") => takes_555(buyer.kind, rates),
                             Some("701" | "801") => false,
                             _ => true,
                         };
@@ -303,7 +304,7 @@ async fn a_withheld_sale_takes_a_number_only_for_a_file_that_keeps_the_rules() -
                     let allowed = buyer.known
                         && !unexplained(&rates, code, &[2])
                         && match code {
-                            Some("555") => takes_555(buyer.kind, &rates, round),
+                            Some("555") => takes_555(buyer.kind, &rates),
                             Some("701" | "801") => false,
                             code => !exempts(code),
                         };

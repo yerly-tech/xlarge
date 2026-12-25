@@ -1578,9 +1578,8 @@ async fn a_free_line_at_a_rate_above_zero_says_why_too() -> Result<()> {
 }
 
 /// Combinations the authority refuses are refused before a number is taken:
-/// 555 to a public body, beside a line without VAT or beside the cash-rounding
-/// line; a withheld line on a registered export; 702 without the buyer's permit
-/// line.
+/// 555 to a public body or beside a line without VAT; a withheld line on a
+/// registered export; 702 without the buyer's permit line.
 #[tokio::test]
 async fn what_the_authority_refuses_together_takes_no_number() -> Result<()> {
     let world = ready().await?;
@@ -1641,14 +1640,14 @@ async fn what_the_authority_refuses_together_takes_no_number() -> Result<()> {
             .expect("a setting"),
     )
     .await?;
-    let err = issue(&world, &fixed, None).await.expect_err("rounded");
-    assert_eq!(err.code, "invoice.file_refuses_555");
+    // Cash rounding is no line without VAT: the totals carry it.
+    let sold = issue(&world, &fixed, None).await?;
+    assert_eq!(sold.row.rounding, d("0.40"));
     rounding::set(
         &world.ctx,
         serde_json::from_value(json!({ "enabled": false, "step": "0.01" })).expect("a setting"),
     )
     .await?;
-    issue(&world, &fixed, None).await?;
 
     let holder = company(&world, "Holding", "5555555553").await?;
     receives(&world, &holder, Some("temel"), None, None).await?;
@@ -1835,5 +1834,72 @@ async fn an_issued_file_is_the_same_bytes_for_ever() -> Result<()> {
     let note = notes::get(&world.handle, &note.id).await?;
     let identity = identity::get(&world.handle).await?;
     assert_eq!(ubl::note_document(&note, &now, &identity), credit);
+    Ok(())
+}
+
+/// 555 stands beside no line without VAT, and the cash-rounding line is one. So
+/// the difference is said in the totals (`PayableRoundingAmount`), in each
+/// currency at its own places, and the totals add up.
+#[tokio::test]
+async fn a_555_rounded_to_cash_says_so_in_its_totals() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let buyer = company(&world, "Deniz Su", "1111111114").await?;
+    let asset = position(&world, "Fixed assets", "KDV20", "555").await?;
+    receives(&world, &buyer, Some("ticari"), Some(&asset), None).await?;
+    rounding::set(
+        &world.ctx,
+        serde_json::from_value(json!({ "enabled": true, "step": "1.00", "account": "679" }))
+            .expect("a setting"),
+    )
+    .await?;
+    for code in ["KWD", "JPY"] {
+        raw(
+            &world,
+            "UPDATE currency SET in_use = true, version = version + 1 WHERE code = $id",
+            code,
+        )
+        .await?;
+    }
+    // One at 10.125 with 20% VAT. Lira and euros round the net to two places.
+    // Dinars have three (12.150, rounded to 12.000), and the file two. Yen have
+    // none, and nothing to round.
+    for (currency, net, gross, rounded, payable) in [
+        (None, "10.13", "12.16", "-0.16", "12.00"),
+        (Some("EUR"), "10.13", "12.16", "-0.16", "12.00"),
+        (Some("KWD"), "10.13", "12.16", "-0.16", "12.00"),
+        (Some("JPY"), "10", "12", "", "12"),
+    ] {
+        let sale = draft(&world, &buyer, currency, &[]).await?;
+        invoices::add_line(
+            &world.ctx,
+            serde_json::from_value(json!({
+                "id": sale.row.id, "description": "Press", "qty": "1", "unitPrice": "10.125",
+                "vatCode": "KDV20",
+            }))
+            .expect("a line"),
+        )
+        .await?;
+        let sold = issue(&world, &sale, currency.map(|_| "47.5")).await?;
+        let xml = file(&world, &sold).await?;
+        assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+        check::check(&xml)?;
+        assert!(xml.contains(">555<"), "{xml}");
+        assert_eq!(xml.matches("<cac:InvoiceLine>").count(), 1, "{xml}");
+        let of = |tag: &str| {
+            let at = xml.find(&format!("<cbc:{tag} "))?;
+            let text = &xml[at + xml[at..].find('>')? + 1..];
+            Some(&text[..text.find('<')?])
+        };
+        let what = currency.unwrap_or("TRY");
+        assert_eq!(of("TaxExclusiveAmount"), Some(net), "{what}\n{xml}");
+        assert_eq!(of("TaxInclusiveAmount"), Some(gross), "{what}\n{xml}");
+        assert_eq!(of("PayableRoundingAmount").unwrap_or(""), rounded, "{what}");
+        assert_eq!(of("PayableAmount"), Some(payable), "{what}\n{xml}");
+        assert_eq!(
+            d(gross) + if rounded.is_empty() { d("0") } else { d(rounded) },
+            d(payable)
+        );
+    }
     Ok(())
 }
