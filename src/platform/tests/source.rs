@@ -1401,6 +1401,7 @@ fn a_change_to_the_phone_app_runs_its_headless_tests() {
         ("stack.just", "true"),
         (".github/workflows/ci.yml", "true"),
         ("src/catalog/catalog.json", "true"),
+        ("src/apps/web/src/write-key.ts", "true"),
         // Behind a file that already asks for the Rust suite.
         ("Cargo.toml\nsrc/apps/phone/client/shell.ts", "true"),
         ("src/apps/server/src/main.rs", "false"),
@@ -1423,6 +1424,7 @@ fn a_change_to_the_phone_app_runs_its_headless_tests() {
             .unwrap_or_else(|| panic!("the phone job has no `{wanted}`"))
     };
     let checked = position("sha256sum --check");
+    position("just phone-lint");
     assert!(checked < position("just phone-check"));
     assert!(checked < position("just phone-test"));
 
