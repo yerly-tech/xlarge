@@ -23,8 +23,9 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 - Mağaza numarası ve gizli anahtar sorulmadan önce kurulan PayTR, anahtarını korur. Ekran ikisinden hangisinin ekleneceğini söyler.
 - Müşteri kartını PayTR'nin sayfasına yazar, buraya değil. PayTR onaylayana kadar ikiniz de PayTR'nin beklendiğini okursunuz; PayTR'nin sayfası başarılı demiş olsa bile.
 - PayTR kartı reddederse müşteri aynı sayfadan yeniden deneyebilir. Aynı bağlantıyı açan iki kişi tek bir PayTR sayfasına gider, bu yüzden fatura bir kez ödenir.
-- PayTR'nin bildirimi gelmezse PayTR'ye kendiliğinden sorulur, ilk kez beş dakika sonra. Belirsiz kalanlar ve PayTR'nin iki kez tahsil ettiği para **Bakılacak PayTR ödemeleri** altında listelenir.
+- PayTR'nin bildirimi gelmezse PayTR'ye kendiliğinden sorulur, ilk kez beş dakika sonra. Belirsiz kalanlar, PayTR'nin iki kez tahsil ettiği para ve alındığı halde faturaya kaydedilemeyen para **Bakılacak PayTR ödemeleri** altında listelenir.
 - Test modunda yapılan bir PayTR ödemesi **Test, para yok** diye görünür ve faturadaki referansı TEST ile başlar.
+- Test ödemesi de faturasını gerçek para gibi kapatır. Geri almak için faturadan tahsilatı açın: sahip ya da yönetici gerekçesini yazıp **Tahsilatı iptal et**'e basar ve fatura yeniden açılır. Ödeme bağlantısı kullanılmış kalır; bu yüzden testi, müşterinizin PayTR ile ödemeyeceği bir faturayla yapın.
 - Bir PayTR ödemesi PayTR'nin kendi panelinden iade edilir.
 - Canlı bir çalışma alanı Demo'yu açamaz.
 - **Canlı**, iyzico'yu canlı adresine gönderir. Kapalıyken deneme adresi kullanılır.
