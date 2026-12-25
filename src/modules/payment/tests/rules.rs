@@ -185,11 +185,11 @@ async fn one_link_and_one_document() -> Result<()> {
 }
 
 #[test]
-fn the_readme_matches_schema_13_and_the_providers_this_module_depends_on() {
+fn the_readme_matches_schema_14_and_the_providers_this_module_depends_on() {
     let readme = include_str!("../README.md");
     assert!(
-        readme.contains("| Schema version | 13 |"),
-        "module.toml is schema 13"
+        readme.contains("| Schema version | 14 |"),
+        "module.toml is schema 14"
     );
     assert!(
         readme.contains("| Depends on | bank, invoice, sales, partners |"),

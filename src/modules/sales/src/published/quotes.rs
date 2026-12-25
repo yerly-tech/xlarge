@@ -320,6 +320,8 @@ pub async fn quote_sent(handle: &Handle, id: &str) -> Result<SentQuote> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuoteToPay {
     pub id: String,
+    /// What the payer knows it by: `TKF-2026-0001`, or with its revision.
+    pub label: String,
     pub currency: String,
     pub places: i64,
     pub gross: Decimal,
@@ -330,6 +332,7 @@ pub async fn quote_to_pay(handle: &Handle, id: &str) -> Result<QuoteToPay> {
     let quote = crate::actions::get(handle, id).await?;
     Ok(QuoteToPay {
         id: quote.row.id,
+        label: quote.label,
         currency: quote.row.currency,
         places: quote.places,
         gross: quote.gross,

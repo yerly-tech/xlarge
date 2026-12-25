@@ -4,7 +4,7 @@ module = "payment"
 lang = "en"
 title = "Taking a payment"
 screens = ["payment.settings"]
-asks = ["how do I turn on a payment provider", "where is the iyzico key stored", "what does PayTR need"]
+asks = ["how do I turn on a payment provider", "where is the iyzico key stored", "what does PayTR need", "which address do I give PayTR", "how does my customer pay with PayTR", "why does a payment say waiting for PayTR"]
 +++
 A workspace takes a payment on a quote, an invoice, a shop cart or a public course with its own provider. The card is never typed here.
 
@@ -14,11 +14,18 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 3. Turn **Bank transfer** on with **Save bank transfer**. Pick a **Currency** and an **IBAN** of one of your company's bank accounts. Each company names its own IBAN, one per currency.
 4. For **iyzico**, type the **API key** and the **Secret**, then **Save iyzico**. Leave both empty later to keep the pair already stored.
 5. For **PayTR**, type the **Store number**, the **Merchant key** and the **Merchant salt** from the Information page of PayTR's merchant panel, then **Save PayTR**. Leave the key and the salt empty later to keep the ones already stored.
+6. Copy the **Address for PayTR's notice** from the same screen into the notification address (Bildirim URL) in PayTR's merchant panel. PayTR calls it when a payment ends.
+7. Pay one invoice yourself while **Live** is off. The page says it is a test and no money is taken. When PayTR has switched your store to live, turn **Live** on and save.
+8. To be paid, open the invoice or the quote, press **Open a PayTR pay link** and send the **Page for the payer** to your customer.
 
 ## Good to know
 - The key, the secret and PayTR's salt are sealed. The screen, a takeout and the log do not show them. **Secret kept** says only that one is there.
 - PayTR set up before the store number and the salt were asked for keeps its key. The screen says which of the two to add.
-- A pay link does not open PayTR's page yet, and a PayTR payment is given back in PayTR's own panel.
+- The customer types the card on PayTR's page, never here. Until PayTR confirms, both of you read that we are waiting for PayTR, even if PayTR's page already said success.
+- If PayTR refuses the card the customer can try again from the same page. Two people with one link are sent to one PayTR page, so the invoice is paid once.
+- If PayTR's notice does not arrive, PayTR is asked by itself, first after five minutes. What stays unclear, and money PayTR collected twice, is listed under **PayTR payments to look at**.
+- A PayTR payment made in test mode reads **Test, no money**, and its reference on the invoice begins with TEST.
+- A PayTR payment is given back in PayTR's own panel.
 - A live workspace cannot turn Demo on.
 - **Live** sends iyzico to its live host. Off uses the sandbox.
 - A transfer shows the IBAN of the company the quote or invoice belongs to, never another company's. You can name an IBAN only for a company you belong to.

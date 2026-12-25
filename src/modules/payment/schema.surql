@@ -1,3 +1,9 @@
+-- payment, schema version 14: each time a payer opens PayTR's page is a row of
+-- its own (`payment_try`), its id the order number PayTR is given, because
+-- PayTR takes an order number once. A payment has one open at a time. A
+-- transaction says whether it was a test store's (`test`). A row written before
+-- version 14 says neither. Versions 1 to 13 stay.
+--
 -- payment, schema version 13: a provider keeps the store's number PayTR gives
 -- (`store_number`), which is shown. PayTR's salt is sealed beside its key on
 -- `payment_secret`. A row written before version 13 has neither, and the
@@ -127,6 +133,9 @@ DEFINE FIELD OVERWRITE done_on ON payment_transaction TYPE option<string>
 -- NONE on any other provider. Set, it never moves.
 DEFINE FIELD OVERWRITE iban ON payment_transaction TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$');
+-- Whether the money was a test store's, which is none (schema version 14).
+-- NONE on a provider that does not say, and on a row written before it.
+DEFINE FIELD OVERWRITE test ON payment_transaction TYPE option<bool>;
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON payment_transaction TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE payment_transaction_link ON payment_transaction FIELDS link UNIQUE;
@@ -166,6 +175,51 @@ DEFINE EVENT OVERWRITE payment_transaction_moves ON TABLE payment_transaction
              ['pending', 'done'], ['pending', 'failed'],
              ['done', 'partly_refunded'], ['done', 'refunded'],
              ['partly_refunded', 'refunded']]
+    THEN { THROW '{"code":"payment.cannot_move","field":"state"}' };
+
+-- ─────────────────────────── PayTR's orders ───────────────────────────
+--
+-- One opening of PayTR's page for one payment (schema version 14). The row's id
+-- is the order number (`merchant_oid`) PayTR was given, and what PayTR says of
+-- that number is kept here: refused, or paid. The payer's name, address,
+-- telephone, e-mail and network address are sent to PayTR and not written.
+DEFINE TABLE OVERWRITE payment_try SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE payment ON payment_try TYPE record<payment_transaction>;
+-- open: PayTR has not said yet. lapsed: PayTR's page closed and PayTR knows
+-- no payment by this number.
+DEFINE FIELD OVERWRITE state ON payment_try TYPE string DEFAULT 'open'
+    ASSERT $value IN ['open', 'refused', 'paid', 'lapsed'];
+-- The payment's id while the row is open, NONE after. A UNIQUE index skips
+-- NONE, so a payment has one open order and any number of closed ones.
+DEFINE FIELD OVERWRITE holds ON payment_try TYPE option<string>
+    ASSERT ($value != NONE) = ($this.state = 'open');
+-- The address of PayTR's page, sealed under the server's key while it may
+-- still be opened. NONE once the row is closed.
+DEFINE FIELD OVERWRITE page ON payment_try TYPE option<string>
+    ASSERT $value = NONE OR $this.state = 'open';
+DEFINE FIELD OVERWRITE test ON payment_try TYPE bool DEFAULT false;
+-- PayTR's own number for why it refused (`failed_reason_code`), never its words.
+DEFINE FIELD OVERWRITE reason ON payment_try TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{1,4}$');
+-- Why money PayTR collected is not on the payment: it was already paid, or
+-- closed. A person gives it back in PayTR's panel.
+DEFINE FIELD OVERWRITE unplaced ON payment_try TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['payment.paytr_paid_twice', 'payment.paytr_closed'];
+DEFINE FIELD OVERWRITE created_at ON payment_try TYPE datetime DEFAULT time::now() READONLY;
+-- When PayTR closes its page. NONE on a row a notice made.
+DEFINE FIELD OVERWRITE closes_at ON payment_try TYPE option<datetime>;
+-- When PayTR is next asked about an open order, how often it was, and the code
+-- of what came of the last question. NONE for the next: no more by itself.
+DEFINE FIELD OVERWRITE next_ask_at ON payment_try TYPE option<datetime>;
+DEFINE FIELD OVERWRITE asks ON payment_try TYPE int DEFAULT 0
+    ASSERT $value >= 0;
+DEFINE FIELD OVERWRITE trouble ON payment_try TYPE option<string>
+    ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
+DEFINE INDEX OVERWRITE payment_try_holds ON payment_try FIELDS holds UNIQUE;
+DEFINE INDEX OVERWRITE payment_try_payment ON payment_try FIELDS payment;
+-- Money PayTR collected stays collected: a paid order does not move.
+DEFINE EVENT OVERWRITE payment_try_paid_stays ON TABLE payment_try
+    WHEN $event = "UPDATE" AND $before.state = 'paid' AND $after.state != 'paid'
     THEN { THROW '{"code":"payment.cannot_move","field":"state"}' };
 
 -- ─────────────────────────── stored cards ───────────────────────────

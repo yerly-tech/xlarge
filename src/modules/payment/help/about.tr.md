@@ -4,7 +4,7 @@ module = "payment"
 lang = "tr"
 title = "Tahsilat almak"
 screens = ["payment.settings"]
-asks = ["ödeme sağlayıcısını nasıl açarım", "iyzico anahtarı nerede durur", "PayTR için ne gerekir"]
+asks = ["ödeme sağlayıcısını nasıl açarım", "iyzico anahtarı nerede durur", "PayTR için ne gerekir", "PayTR'ye hangi adresi vereceğim", "müşterim PayTR ile nasıl öder", "ödeme neden PayTR bekleniyor diyor"]
 +++
 Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir kursta kendi sağlayıcısıyla tahsilat alır. Kart buraya yazılmaz.
 
@@ -14,11 +14,18 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 3. **Havale**'yi **Havaleyi kaydet** ile açın. Bir **Para birimi** ve şirketinizin banka hesaplarından birinin **IBAN**'ını seçin. Her şirket kendi IBAN'ını, para birimi başına bir tane adlandırır.
 4. **iyzico** için **API anahtarı** ve **Sır** yazın, sonra **iyzico'yu kaydet**. İkisini sonra boş bırakmak, saklı çifti tutar.
 5. **PayTR** için PayTR mağaza panelindeki Bilgi sayfasından **Mağaza no**, **Mağaza parolası** ve **Mağaza gizli anahtarı** değerlerini yazın, sonra **PayTR'yi kaydet**. Parolayı ve gizli anahtarı sonra boş bırakmak, saklı olanları tutar.
+6. Aynı ekrandaki **PayTR bildirim adresi**ni PayTR mağaza panelindeki Bildirim URL alanına kopyalayın. PayTR bir ödeme bitince bu adresi çağırır.
+7. **Canlı** kapalıyken bir faturayı kendiniz ödeyin. Sayfa bunun test olduğunu söyler ve para çekilmez. PayTR mağazanızı canlıya geçirince **Canlı**'yı açıp kaydedin.
+8. Tahsilat için faturayı ya da teklifi açın, **PayTR ödeme bağlantısı aç** düğmesine basın ve **Ödeyenin sayfası**nı müşterinize gönderin.
 
 ## Bilmekte fayda var
 - Anahtar, sır ve PayTR gizli anahtarı mühürlenir. Ekran, dışa aktarma ve günlük onları göstermez. **Sır saklı** yalnızca birinin durduğunu söyler.
 - Mağaza numarası ve gizli anahtar sorulmadan önce kurulan PayTR, anahtarını korur. Ekran ikisinden hangisinin ekleneceğini söyler.
-- Ödeme bağlantısı henüz PayTR sayfasını açmaz ve bir PayTR ödemesi PayTR'nin kendi panelinden iade edilir.
+- Müşteri kartını PayTR'nin sayfasına yazar, buraya değil. PayTR onaylayana kadar ikiniz de PayTR'nin beklendiğini okursunuz; PayTR'nin sayfası başarılı demiş olsa bile.
+- PayTR kartı reddederse müşteri aynı sayfadan yeniden deneyebilir. Aynı bağlantıyı açan iki kişi tek bir PayTR sayfasına gider, bu yüzden fatura bir kez ödenir.
+- PayTR'nin bildirimi gelmezse PayTR'ye kendiliğinden sorulur, ilk kez beş dakika sonra. Belirsiz kalanlar ve PayTR'nin iki kez tahsil ettiği para **Bakılacak PayTR ödemeleri** altında listelenir.
+- Test modunda yapılan bir PayTR ödemesi **Test, para yok** diye görünür ve faturadaki referansı TEST ile başlar.
+- Bir PayTR ödemesi PayTR'nin kendi panelinden iade edilir.
 - Canlı bir çalışma alanı Demo'yu açamaz.
 - **Canlı**, iyzico'yu canlı adresine gönderir. Kapalıyken deneme adresi kullanılır.
 - Havale, teklifin ya da faturanın ait olduğu şirketin IBAN'ını gösterir, hiçbir zaman başka bir şirketinkini göstermez. Yalnızca üyesi olduğunuz bir şirket için IBAN adlandırabilirsiniz.

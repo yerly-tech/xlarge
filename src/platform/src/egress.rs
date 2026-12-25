@@ -83,10 +83,23 @@ pub struct Egress {
 
 static CURRENT: OnceLock<Egress> = OnceLock::new();
 
+tokio::task_local! {
+    /// A test's stand-in, scoped to its task so that tests running at the same
+    /// moment do not answer one another. The server sets none.
+    static TASK: Egress;
+}
+
 /// The egress the jobs of this process use: the real network unless a test
 /// build said otherwise first.
 pub fn current() -> Egress {
-    CURRENT.get_or_init(Egress::real).clone()
+    TASK.try_with(Clone::clone)
+        .unwrap_or_else(|_| CURRENT.get_or_init(Egress::real).clone())
+}
+
+/// Run `work` with `egress` answering every call it makes, for a test. A task
+/// that `work` spawns is not covered.
+pub async fn stand_in_for_this_task<F: Future>(egress: Egress, work: F) -> F::Output {
+    TASK.scope(egress, work).await
 }
 
 /// A stand-in for every call this process makes, set before the first one —

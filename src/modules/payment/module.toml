@@ -4,14 +4,14 @@ name = "Payment"
 # names every community module (spec 081).
 group = "commercial"
 edition = "community"
-schema_version = 13
+schema_version = 14
 depends_on = ["bank", "invoice", "sales", "partners"]
 # The fee is posted only where the workspace has the ledger (spec 081, spec 185).
 uses = ["accounting"]
 
 [extends]
 schema = []
-actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.for_document", "payment.open_link", "payment.confirm", "payment.refund", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
+actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.ask_paytr", "payment.for_document", "payment.offers", "payment.open_link", "payment.open_paytr_link", "payment.confirm", "payment.refund", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
 hooks = []
 events = []
 approvals = ["payment.save"]  # a change of a transfer IBAN already named waits for a yes
@@ -57,6 +57,7 @@ quantities = [
   "payment_transaction.fee_kurus",
   "payment_transaction.refunded_kurus",
   "payment_transaction.version",
+  "payment_try.asks",
 ]
 
 [invariants.later]
@@ -71,7 +72,9 @@ quantities = [
 money = [
   "payment.save",
   "payment.iyzico_webhook",
+  "payment.ask_paytr",
   "payment.open_link",
+  "payment.open_paytr_link",
   "payment.confirm",
   "payment.refund",
   "payment.store_card",

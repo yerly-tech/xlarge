@@ -6,7 +6,8 @@ use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
-use super::{Attempt, begin, existing_document, load, minor_of};
+use super::rows::enabled;
+use super::{Attempt, Standing, begin, existing_document, load, minor_of};
 
 /// The pay link for one quote or invoice. The amount is what is still owed,
 /// in that document's currency. A link already opened is returned as it is.
@@ -58,22 +59,104 @@ pub async fn for_document(ctx: &Ctx, input: &serde_json::Value) -> Result<Vec<Li
         .handle()
         .conn()
         .query(
-            "SELECT link, state FROM payment_transaction
+            "SELECT link, state, provider, unrecorded, id FROM payment_transaction
              WHERE document_kind = $kind AND document_id = $id ORDER BY id LIMIT 1",
         )
         .bind(("kind", kind))
         .bind(("id", id))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    let mut listed = Vec::with_capacity(rows.len());
+    for row in rows {
+        listed.push(viewed(ctx, row).await?);
+    }
+    Ok(listed)
 }
 
 /// One pay link, as the screen lists it.
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkView {
     pub link: String,
     pub state: String,
+    /// The payer's page, to send to them. PayTR's alone has one, and only
+    /// where this server knows the workspace's address.
+    pub page: Option<String>,
+    /// The code of whether the money is a test's or real. PayTR's alone.
+    pub mode: Option<&'static str>,
+    /// The code of what is still open about it, when something is.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Row {
+    link: String,
+    state: String,
+    provider: String,
+    unrecorded: Option<String>,
+}
+
+async fn viewed(ctx: &Ctx, row: Row) -> Result<LinkView> {
+    let unrecorded = row
+        .unrecorded
+        .map(|_| "payment.note.unrecorded".to_string());
+    if row.provider != "paytr" {
+        return Ok(LinkView {
+            link: row.link,
+            state: row.state,
+            page: None,
+            mode: None,
+            note: unrecorded,
+        });
+    }
+    let (page, unplaced) = super::paytr::of_document(ctx, &row.link).await?;
+    let standing = match page.standing {
+        Standing::Waiting => Some("payment.note.waiting"),
+        Standing::Refused => Some("payment.note.refused"),
+        Standing::Closed => Some("payment.note.closed"),
+        _ => None,
+    };
+    Ok(LinkView {
+        page: crate::settings::address_at(ctx, &format!("/pay/{}", row.link)),
+        mode: Some(if page.test {
+            "payment.mode.test"
+        } else {
+            "payment.mode.live"
+        }),
+        note: unplaced.or(unrecorded).or(standing.map(str::to_string)),
+        link: row.link,
+        state: row.state,
+    })
+}
+
+/// What the screen offers for one quote or invoice.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Offers {
+    /// PayTR is on, and this document has no payment yet.
+    pub paytr: bool,
+}
+
+/// Whether a pay link with PayTR can be opened for the quote or invoice on
+/// screen.
+pub async fn offers(ctx: &Ctx, input: &serde_json::Value) -> Result<Offers> {
+    let Some((kind, id)) = asked(input) else {
+        return Ok(Offers::default());
+    };
+    let paytr = enabled(ctx.handle(), "paytr").await?
+        && existing_document(ctx.handle(), &kind, &id).await?.is_none();
+    Ok(Offers { paytr })
+}
+
+/// Open the pay link with PayTR for the document whose screen this is. A
+/// record's id is never two documents', so it says which of the two it is.
+pub async fn open_paytr_link(ctx: &Ctx, id: &str) -> Result<Attempt> {
+    let kind = match xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), id).await {
+        Ok(_) => "invoice",
+        Err(err) if err.status == 404 => "quote",
+        Err(err) => return Err(err),
+    };
+    open_link(ctx, "paytr", kind, id).await
 }
 
 fn field<'a>(input: &'a serde_json::Value, key: &str) -> Option<&'a str> {

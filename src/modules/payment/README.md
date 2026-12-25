@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 13 |
+| Schema version | 14 |
 
 ## The rules the database keeps
 
@@ -35,6 +35,24 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - PayTR is turned on only with its store number, its key and its salt, and the refusal names the one missing. A key kept before the other two were asked for stays, and the settings screen says what to add.
 - A PayTR refund names the order's own number and is signed over the store's number, that order, the amount and the store's salt, as PayTR's refund page says. The salt is never sent, and without the two store values no refund is sent. A payment an older build started may hold the page's token instead of the order's number; PayTR knows no order by it, and the refund is refused as `payment.paytr_no_such_order`.
 - A PayTR payment is started and its notice checked as PayTR's two iFrame API pages say. The start signs the store number, the order and the salt, among the other fields, and an order PayTR's form does not take is refused before it is sent. The notice's signature is over the order, the salt, the status and the total collected; what was asked is not signed and is believed only up to that total.
-- A PayTR notice marks a payment paid only when it is signed, for the payment's own amount and currency, and not a test's on a live store. A repeated one changes nothing (`engine::paytr_notice`). No address of the server receives it yet.
+- A PayTR notice marks a payment paid only when it is signed, for the payment's own amount and currency, and not a test's on a live store. A repeated one changes nothing (`engine::paytr_told`).
+- PayTR posts its notice to `/pay/paytr/notice` on the workspace's own address. The host names the workspace, as it does for every page of the server, and that is only where to look: the notice is then checked with that workspace's own key and salt, so one signed by another store, or sent to another workspace's address, is refused. The answer is the plain text `OK` once what the notice says is stored, or was stored before; a refusal and a busy database have no `OK` and no reason, and PayTR sends the notice again.
+- Each time a payer opens PayTR's page is an order of its own (`payment_try`), because PayTR takes an order number once. A payment has one open order at a time, held by a unique index, so two payers of one link are sent to the same page. A refusal closes its order and leaves the payment pending; a success pays it whenever it comes, after a refusal too. The first success is the payment. Money for a second order, or for a payment that is closed, is kept on its order by name and shown under **PayTR payments to look at**.
+- The payer's page is `/pay/<link>`. It says ready, waiting, refused, paid, given back or closed from the books alone; what the browser brings back from PayTR is not read, and PayTR's own page saying success is shown as waiting until its notice is here. An invoice paid or cancelled another way meanwhile is not paid again.
+- PayTR's page is a visit, not a frame. PayTR's page describes a frame and does not say that its page may not be visited; a frame would need our page's content policy opened to PayTR and to whatever bank its card check leads to, and a visit opens nothing.
+- An order whose notice does not come is asked about on PayTR's status page (`payment.ask_paytr`): by a job, first five minutes after it was opened and then less and less often for about three days, and by a person at any time. An answer for the payment's own amount and currency is taken as a notice is. Error 004, no successful payment by that number, closes the order only once PayTR's page has been closed for five minutes. Any other answer leaves it open and shown to a person.
+- A payment of a store in test mode is told apart from real money on the payer's page, on the document's pay link, in the list to look at, and on the invoice, where its reference begins with `TEST`.
+- The payer's name, address, telephone, e-mail and network address are sent to PayTR and written nowhere. The address of PayTR's page is sealed while it is open and dropped after.
 - A currency the provider's document does not name is refused as `payment.provider_currency`, and an amount finer than the provider counts as `payment.provider_amount`, both before anything is sent. No factor is assumed.
 - The card terminal is asked for lira alone.
+
+## PayTR's own pages
+
+Every field and rule of PayTR in this module is from these, read on 2026-12-25:
+
+| Page | What is from it |
+|---|---|
+| [iFrame API, step 1](https://dev.paytr.com/en/iframe-api/iframe-api-1-adim) | The start: its fields and their lengths, the signature, `test_mode`, `lang`, the thirty minutes the page stays open, the page's address, and that `merchant_ok_url` may be reached before the payment is approved. |
+| [iFrame API, step 2](https://dev.paytr.com/en/iframe-api/iframe-api-2-adim) | The notice: its fields, the signature, the plain `OK`, the repeats, and that no session may guard its address. |
+| [Status inquiry](https://dev.paytr.com/en/durum-sorgu) | The question, its signature, the decimal amounts and error 004. The page names no answer for a payment still under way. |
+| [Refund](https://dev.paytr.com/en/iade-api) | The refund's signature and its answers. |

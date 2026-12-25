@@ -4,7 +4,7 @@ module = "payment"
 lang = "de"
 title = "Eine Zahlung annehmen"
 screens = ["payment.settings"]
-asks = ["wie schalte ich einen Zahlungsanbieter ein", "wo liegt der iyzico-Schlüssel", "was braucht PayTR"]
+asks = ["wie schalte ich einen Zahlungsanbieter ein", "wo liegt der iyzico-Schlüssel", "was braucht PayTR", "welche Adresse gebe ich PayTR", "wie bezahlt mein Kunde mit PayTR", "warum steht bei einer Zahlung, dass auf PayTR gewartet wird"]
 +++
 Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Warenkorb oder einen öffentlichen Kurs mit dem eigenen Anbieter an. Die Karte wird hier nie eingetippt.
 
@@ -14,11 +14,18 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 3. Schalten Sie **Überweisung** mit **Überweisung speichern** ein. Wählen Sie eine **Währung** und die **IBAN** eines Bankkontos Ihrer Firma. Jede Firma nennt ihre eigene IBAN, eine je Währung.
 4. Für **iyzico** tippen Sie den **API-Schlüssel** und das **Geheimnis**, dann **iyzico speichern**. Beide später leer lassen behält das hinterlegte Paar.
 5. Für **PayTR** tippen Sie die **Händlernummer**, den **Händlerschlüssel** und das **Händler-Salt** von der Seite Information des PayTR-Händlerbereichs, dann **PayTR speichern**. Schlüssel und Salt später leer lassen behält die hinterlegten.
+6. Kopieren Sie die **Adresse für die Meldung von PayTR** vom selben Bildschirm in das Feld Bildirim URL im PayTR-Händlerbereich. PayTR ruft sie auf, wenn eine Zahlung endet.
+7. Bezahlen Sie bei ausgeschaltetem **Live** selbst eine Rechnung. Die Seite sagt, dass es ein Test ist, und es wird kein Geld eingezogen. Wenn PayTR Ihr Geschäft auf live gestellt hat, schalten Sie **Live** ein und speichern.
+8. Um bezahlt zu werden, öffnen Sie die Rechnung oder das Angebot, drücken **PayTR-Zahlungs-Link öffnen** und senden die **Seite für den Zahler** an Ihren Kunden.
 
 ## Gut zu wissen
 - Schlüssel, Geheimnis und das Salt von PayTR werden versiegelt. Der Bildschirm, eine Mitnahme und das Protokoll zeigen sie nicht. **Geheimnis hinterlegt** sagt nur, dass eines da ist.
 - Ein PayTR, das vor der Frage nach Händlernummer und Salt eingerichtet wurde, behält seinen Schlüssel. Der Bildschirm sagt, was davon fehlt.
-- Ein Zahlungs-Link öffnet die Seite von PayTR noch nicht, und eine PayTR-Zahlung geben Sie im Händlerbereich von PayTR zurück.
+- Der Kunde gibt die Karte auf der Seite von PayTR ein, nie hier. Bis PayTR bestätigt, lesen Sie beide, dass auf PayTR gewartet wird, auch wenn die Seite von PayTR schon Erfolg gemeldet hat.
+- Lehnt PayTR die Karte ab, kann der Kunde es auf derselben Seite erneut versuchen. Zwei Personen mit einem Link kommen auf eine Seite von PayTR, die Rechnung wird also einmal bezahlt.
+- Kommt die Meldung von PayTR nicht an, wird PayTR von selbst gefragt, zuerst nach fünf Minuten. Was unklar bleibt, und Geld, das PayTR zweimal eingezogen hat, steht unter **PayTR-Zahlungen zum Prüfen**.
+- Eine PayTR-Zahlung im Testmodus zeigt **Test, kein Geld**, und ihre Referenz auf der Rechnung beginnt mit TEST.
+- Eine PayTR-Zahlung geben Sie im Händlerbereich von PayTR zurück.
 - Ein laufender Arbeitsbereich kann Demo nicht einschalten.
 - **Live** schickt iyzico an den Live-Host. Aus verwendet die Sandbox.
 - Eine Überweisung zeigt die IBAN der Firma, zu der das Angebot oder die Rechnung gehört, nie die einer anderen Firma. Sie können eine IBAN nur für eine Firma nennen, der Sie angehören.

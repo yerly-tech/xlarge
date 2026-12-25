@@ -228,6 +228,87 @@ code = "payment.text.paytr_add_salt"
 when = "/shown/providers/7/needsSalt"
 
 [[components]]
+id = "paytr_steps"
+type = "Text"
+parent = "root"
+code = "payment.text.paytr_notice"
+when = "/shown/canKeepASecret"
+
+[[components]]
+id = "paytr_address"
+type = "Detail"
+parent = "root"
+record = "/shown"
+when = "/shown/paytrNoticeAddress"
+rows = [
+  { field = "paytrNoticeAddress", label = "payment.field.paytr_notice_address" },
+]
+
+[[components]]
+id = "paytr_no_address"
+type = "Text"
+parent = "root"
+code = "payment.text.paytr_no_address"
+unless = "/shown/paytrNoticeAddress"
+
+[[components]]
+id = "paytr_test"
+type = "Text"
+parent = "root"
+code = "payment.text.paytr_test"
+unless = "/shown/providers/7/live"
+
+[[components]]
+id = "look_at"
+type = "Card"
+parent = "root"
+title = "payment.title.look_at"
+when = "/shown/anyToLookAt"
+
+[[components]]
+id = "look_at_rows"
+type = "Table"
+parent = "look_at"
+rows = "/shown/lookAt"
+
+[[components.columns]]
+field = "openedAt"
+label = "payment.field.opened_at"
+format = "datetime"
+
+[[components.columns]]
+field = "order"
+label = "payment.field.paytr_order"
+
+[[components.columns]]
+field = "amount"
+label = "payment.field.amount"
+format = "decimal"
+
+[[components.columns]]
+field = "currency"
+label = "payment.field.currency"
+
+[[components.columns]]
+field = "test"
+label = "payment.field.test"
+format = "flag"
+
+[[components.columns]]
+field = "why"
+label = "payment.field.note"
+enum_prefix = ""
+
+[[components]]
+id = "ask_paytr"
+type = "Button"
+parent = "look_at"
+label = "payment.action.ask_paytr"
+action = "payment.ask_paytr"
+after = "screen:payment.settings"
+icon = "search"
+
+[[components]]
 id = "save_paytr"
 type = "Form"
 parent = "root"

@@ -25,6 +25,13 @@ pub struct Shown {
     /// asked for one. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
+    /// PayTR payments a person has to look at.
+    pub look_at: Vec<crate::engine::LookAt>,
+    /// Whether there is one, for the screen.
+    pub any_to_look_at: bool,
+    /// Where PayTR's notice is to be sent, to copy into its panel. None where
+    /// this server was not told the workspace's address.
+    pub paytr_notice_address: Option<String>,
     /// The server has a sealing key, so an iyzico secret can be kept at all.
     pub can_keep_a_secret: bool,
 }

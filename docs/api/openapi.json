@@ -9611,6 +9611,14 @@
       "confirm": false
     },
     {
+      "name": "payment.ask_paytr",
+      "module": "payment",
+      "summary": "Ask PayTR about the payments it has not told us the end of",
+      "permission": "payment.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "payment.buy_credits",
       "module": "payment",
       "summary": "Buy one credit package through a payment provider",
@@ -9675,9 +9683,25 @@
       "confirm": false
     },
     {
+      "name": "payment.offers",
+      "module": "payment",
+      "summary": "Whether a PayTR pay link can be opened for one quote or invoice",
+      "permission": "payment.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "payment.open_link",
       "module": "payment",
       "summary": "Open the pay link for one quote or invoice",
+      "permission": "payment.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "payment.open_paytr_link",
+      "module": "payment",
+      "summary": "Open the PayTR pay link for the quote or invoice on screen",
       "permission": "payment.write",
       "kind": "write",
       "confirm": false

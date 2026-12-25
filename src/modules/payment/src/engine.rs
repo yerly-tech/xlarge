@@ -12,15 +12,20 @@ mod links;
 mod money;
 mod notice;
 mod orders;
+mod paytr;
 mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, paytr_notice, webhook};
-pub use links::{LinkView, for_document, open_link};
+pub use checkout::{Page, Payer, checkout, webhook};
+pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
 pub use orders::{Opened, opened, release_failed, take_order, take_order_keyed};
+pub use paytr::{
+    AskedAbout, Buyer, LookAt, PayPage, Said, Standing, Told, look_at, pay_page, pay_start,
+    paytr_ask, paytr_notice, paytr_told,
+};
 pub use provider::{Demo, Hosted, Iyzico, Provider, Reply, Taken, Transfer};
 pub use script::{
     Step, Stop, clear_script, overlap_for_test, script, scripted, stop_once_for_test,
@@ -609,7 +614,13 @@ async fn invoice_payment_for(
                 .unwrap_or_else(|| ctx.today().to_string()),
             amount,
             method: method.to_string(),
-            reference: Some(row.id.clone()),
+            // A test's money is none, and the invoice's own screen says so
+            // where the payment is listed.
+            reference: Some(if row.test == Some(true) {
+                format!("TEST {}", row.id)
+            } else {
+                row.id.clone()
+            }),
         },
     )
     .await

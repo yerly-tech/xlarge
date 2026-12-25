@@ -89,7 +89,11 @@ fn note(
 }
 
 /// Refuse a burst before any retrieve. The address is logged as its digest.
-async fn admit(api: &Api, headers: &HeaderMap, peer: Option<SocketAddr>) -> Result<(), AppError> {
+pub(crate) async fn admit(
+    api: &Api,
+    headers: &HeaderMap,
+    peer: Option<SocketAddr>,
+) -> Result<(), AppError> {
     let caller = xlarge_door::http::caller(api.client_header.as_ref(), headers, peer).await;
     let now = api.db.clock().now();
     if fits(caller.clone(), now) {
@@ -103,7 +107,7 @@ async fn admit(api: &Api, headers: &HeaderMap, peer: Option<SocketAddr>) -> Resu
     Err(AppError::too_many("door.too_many_requests").with("seconds", wait))
 }
 
-fn limited(err: AppError) -> Response {
+pub(crate) fn limited(err: AppError) -> Response {
     let wait = err
         .params
         .get("seconds")
@@ -118,7 +122,9 @@ fn limited(err: AppError) -> Response {
     response
 }
 
-fn peer_of(peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>) -> Option<SocketAddr> {
+pub(crate) fn peer_of(
+    peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
+) -> Option<SocketAddr> {
     peer.map(|axum::Extension(ConnectInfo(at))| at)
 }
 
