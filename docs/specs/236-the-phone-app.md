@@ -117,6 +117,7 @@ camera (so no QR code for the address yet), no payment.
 - [x] 320 points wide, large text, dark mode and three languages have a test.
       2026-12-24: `look.test.tsx`, at text sizes 1 and 2.
 - [x] The session's token is in the phone's own safe and in no file, log or backup.
-      2026-12-25: `safe.test.tsx`; on an Android 15 emulator `just phone-safe`; on an
-      iOS 27.2 simulator `just phone-on-disk`, a second installation included.
+      2026-12-25: `tests/safe.test.tsx`; with the real safes `just phone-safe` on an
+      iOS 27.2 simulator and an Android 15 emulator; `just phone-on-disk` on that
+      simulator, a second installation included.
 - [ ] Measured on real phones: not in this job.
