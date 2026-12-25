@@ -348,6 +348,30 @@ $c exec server xlarge-server admin tenant import --tenant acme --name "Acme" \
 $c restart server
 $c exec server xlarge-server admin user list --tenant acme
 $c exec server xlarge-server admin audit --tenant acme
+# Still in maintenance on 4.1.5. Keep the original takeout for rollback.
+$c exec server xlarge-server admin tenant export --tenant acme \
+  --out /srv/xlarge/files/after-surrealdb-4.xlarge
+$c cp server:/srv/xlarge/files/after-surrealdb-4.xlarge ./after-surrealdb-4.xlarge
+scripts/rehearse/compare-datastores before-surrealdb-4.xlarge after-surrealdb-4.xlarge
+```
+
+Run the comparison on the host with Python 3 and its SQLite module, once per
+workspace. Protect both exports and allow private temporary disk space for a
+copy of the records. The tool reads the exported rows and definitions without
+executing them. It checks the attachment count only. Keep the restore check.
+
+A is the 3.3.5 export and B the 4.1.5 export. Review every missing, extra or
+changed id and field path. The report omits field values and definition bodies.
+It includes events even though import replaces them with this build's events.
+Exit 0 means equal records and definitions, including cases where only spelling
+or layout changed. Those differences are named and counted as representations.
+Exit 1 means data or definitions differ. Check the changes against the expected
+schema and audit entries. Exit 2 means the comparison was incomplete. Resolve
+the error and repeat it before allowing writes.
+
+Only after reviewing the results for every workspace, resume service.
+
+```sh
 $c exec server rm -f /srv/xlarge/files/maintenance
 ```
 

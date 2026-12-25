@@ -1,0 +1,725 @@
+#!/usr/bin/env python3
+"""Read-only comparison of workspace takeouts and SurrealDB servers (spec 230)."""
+
+import argparse
+import base64
+import enum
+import http.client
+import itertools
+import json
+import os
+import pickle
+import re
+import shutil
+import sqlite3
+import struct
+import sys
+import tempfile
+import urllib.parse
+import uuid
+from collections import namedtuple
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+
+sys.dont_write_bytecode = True
+import takeout_rows
+
+
+class Fatal(Exception):
+    """Nothing more can be read: no connection, no login, no such answer."""
+
+
+class Refused(Exception):
+    """A read failed. The comparison is incomplete."""
+
+
+class Unencodable(Refused):
+    """The server could not write an answer as CBOR (a stored regex, on 3.3.5)."""
+
+
+# ── Values ───────────────────────────────────────────────────────────────────
+# CBOR, not JSON: SurrealDB's JSON writes a table, a record and a string alike,
+# and a decimal as text.
+
+Record = namedtuple("Record", "table key")
+Table = namedtuple("Table", "name")
+Datetime = namedtuple("Datetime", "seconds nanos")  # since 1970, UTC
+Duration = namedtuple("Duration", "seconds nanos")
+Set = namedtuple("Set", "items")
+# A geometry, a range, a file, or a tag a later server brings: compared whole.
+Tagged = namedtuple("Tagged", "tag value")
+
+
+class Marker(enum.Enum):
+    NONE = 0
+    UNREADABLE = 1
+
+
+NONE, UNREADABLE = Marker
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def instant(text):
+    """An ISO 8601 moment as a Datetime. It has to say its offset."""
+    found = re.fullmatch(r"(\d{4}-\d\d-\d\d)[Tt ](\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?([Zz]|[+-]\d\d:\d\d)", text)
+    if not found:
+        raise ValueError(f"not a moment with an offset, like 2026-12-13T09:00:00Z: {text}")
+    day, clock, fraction, offset = found.groups()
+    offset = "+00:00" if offset in "Zz" else offset
+    passed = datetime.fromisoformat(f"{day}T{clock}{offset}") - EPOCH
+    return Datetime(passed.days * 86400 + passed.seconds, int((fraction or "").ljust(9, "0")))
+
+
+def tagged(tag, value):
+    """A CBOR tag as SurrealDB writes it (measured on 3.3.0 and 3.3.5)."""
+    if tag == 6:
+        return NONE
+    if tag == 0:
+        return instant(value)
+    if tag == 7:
+        return Table(value)
+    if tag == 8 and isinstance(value, list):
+        return Record(*value)
+    if tag == 10:
+        return Decimal(value)
+    if tag in (12, 14):
+        seconds, nanos = (value + [0, 0])[:2]
+        return (Datetime if tag == 12 else Duration)(seconds, nanos)
+    if tag in (9, 37):
+        return uuid.UUID(bytes=value) if isinstance(value, bytes) else uuid.UUID(value)
+    if tag == 56:
+        return Set(value)
+    return Tagged(tag, value)
+
+
+def decode(data):
+    """One CBOR document as Python values."""
+    value, end = decode_at(data, 0)
+    if end != len(data):
+        raise ValueError("there is more after the CBOR document")
+    return value
+
+
+def decode_at(data, at):
+    major, extra = data[at] >> 5, data[at] & 31
+    at += 1
+    if extra > 27:
+        raise ValueError(f"a CBOR length this reader does not know: {extra}")
+    size = 1 << (extra - 24) if extra > 23 else 0
+    head = data[at:at + size]
+    if len(head) != size:
+        raise ValueError("the CBOR document is cut short")
+    number = int.from_bytes(head, "big") if size else extra
+    at += size
+    if major == 0:
+        return number, at
+    if major == 1:
+        return -1 - number, at
+    if major in (2, 3):
+        body = data[at:at + number]
+        if len(body) != number:
+            raise ValueError("the CBOR document is cut short")
+        return (body if major == 2 else body.decode()), at + number
+    if major == 4:
+        items = []
+        for _ in range(number):
+            item, at = decode_at(data, at)
+            items.append(item)
+        return items, at
+    if major == 5:
+        fields = {}
+        for _ in range(number):
+            key, at = decode_at(data, at)
+            fields[key], at = decode_at(data, at)
+        return fields, at
+    if major == 6:
+        value, at = decode_at(data, at)
+        return tagged(number, value), at
+    if size >= 2:
+        return struct.unpack({2: ">e", 4: ">f", 8: ">d"}[size], head)[0], at
+    simple = {20: False, 21: True, 22: None, 23: NONE}
+    if number not in simple:
+        raise ValueError(f"a CBOR simple value this reader does not know: {number}")
+    return simple[number], at
+
+
+def quoted(text, mark):
+    return mark + text.replace("\\", "\\\\").replace(mark, "\\" + mark) + mark
+
+
+def literal(value):
+    """A value as SurrealQL, exact: what a page starts after is written so."""
+    if isinstance(value, takeout_rows.Reference):
+        return str(value)
+    if value is NONE:
+        return "NONE"
+    if value is None:
+        return "NULL"
+    if value is UNREADABLE:
+        return "(unreadable)"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value!r}f"
+    if isinstance(value, Decimal):
+        return f"{value:f}dec"
+    if isinstance(value, str):
+        return quoted(value, "'")
+    if isinstance(value, bytes):
+        return f'b"{value.hex().upper()}"'
+    if isinstance(value, uuid.UUID):
+        return f"u'{value}'"
+    if isinstance(value, Table):
+        return quoted(value.name, "`")
+    if isinstance(value, Record):
+        key = quoted(value.key, "`") if isinstance(value.key, str) else literal(value.key)
+        return f"{quoted(value.table, '`')}:{key}"
+    if isinstance(value, Datetime):
+        try:
+            moment = EPOCH + timedelta(seconds=value.seconds)
+        except OverflowError:
+            return f"datetime({value.seconds}, {value.nanos})"
+        fraction = f".{value.nanos:09}".rstrip("0") if value.nanos else ""
+        return f"d'{moment.replace(tzinfo=None).isoformat()}{fraction}Z'"
+    if isinstance(value, Duration):
+        return f"{value.seconds}s{value.nanos}ns"
+    if isinstance(value, Set):
+        return "{" + ", ".join(sorted(map(literal, value.items))) + ",}"
+    if isinstance(value, Tagged):
+        return f"tag{value.tag}({literal(value.value)})"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(literal, value)) + "]"
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{quoted(k, chr(34))}: {literal(value[k])}" for k in sorted(value)) + " }"
+    raise TypeError(f"no SurrealQL for {type(value).__name__}")
+
+
+# ── Comparing ────────────────────────────────────────────────────────────────
+
+def is_number(value):
+    return isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+
+
+def exact(number):
+    # A float by the digits it prints with: 0.1f is the 0.1 a person wrote, not
+    # the binary fraction nearest to it, so it equals 0.1dec.
+    return Decimal(repr(number)) if isinstance(number, float) else Decimal(number)
+
+
+def same_number(a, b):
+    a, b = exact(a), exact(b)
+    return a == b or (a.is_nan() and b.is_nan())
+
+
+def kind_of(value):
+    if value is NONE or value is None:
+        return "NONE" if value is NONE else "NULL"
+    names = {bool: "bool", int: "int", float: "float", Decimal: "decimal", str: "string", bytes: "bytes",
+             list: "array", dict: "object", uuid.UUID: "uuid"}
+    return names.get(type(value)) or type(value).__name__.lower()
+
+
+def field_path(path, key):
+    name = key if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) else quoted(key, "`")
+    return f"{path}.{name}" if path else name
+
+
+def differences(a, b, path=""):
+    """Every place two values differ, as (path, what is different, a, b)."""
+    if is_number(a) and is_number(b):
+        if not same_number(a, b):
+            yield path, "changed", a, b
+        elif {type(a), type(b)} == {float, Decimal}:
+            yield path, f"same number, {kind_of(a)} in A and {kind_of(b)} in B", a, b
+    elif type(a) is not type(b):
+        yield path, f"{kind_of(a)} in A, {kind_of(b)} in B", a, b
+    elif isinstance(a, dict):
+        for key in sorted(a.keys() | b.keys()):
+            here = field_path(path, key)
+            x, y = a.get(key, NONE), b.get(key, NONE)
+            if (x is NONE) != (y is NONE):
+                yield here, "only in B" if x is NONE else "only in A", x, y
+            else:
+                yield from differences(x, y, here)
+    elif isinstance(a, (list, Set)):
+        if isinstance(a, Set):
+            a, b = sorted(a.items, key=literal), sorted(b.items, key=literal)
+        for index, (x, y) in enumerate(zip(a, b)):
+            yield from differences(x, y, f"{path}[{index}]")
+        for index in range(len(b), len(a)):
+            yield f"{path}[{index}]", "only in A", a[index], NONE
+        for index in range(len(a), len(b)):
+            yield f"{path}[{index}]", "only in B", NONE, b[index]
+    elif isinstance(a, takeout_rows.Scalar):
+        if a != b and not takeout_rows.representation(a, b):
+            yield path, "changed", a, b
+    elif literal(a) != literal(b):
+        yield path, "changed", a, b
+
+
+def born(record):
+    """When a record was made, as far as the record itself says.
+
+    Its created_at, or the time in an id that carries one (a ulid, a version 7
+    uuid). Nothing else: a field such as `at` may be the time the record is
+    about, and a record is not left out of a list on a guess.
+    """
+    made = record.get("created_at")
+    if isinstance(made, Datetime):
+        return made
+    key = record["id"].key
+    millis = None
+    if isinstance(key, uuid.UUID) and key.version == 7:
+        millis = key.int >> 80
+    elif isinstance(key, str) and re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", key):
+        millis = 0
+        for letter in key[:10]:
+            millis = millis * 32 + "0123456789ABCDEFGHJKMNPQRSTVWXYZ".index(letter)
+    return None if millis is None else Datetime(millis // 1000, millis % 1000 * 1_000_000)
+
+
+# ── A server ─────────────────────────────────────────────────────────────────
+
+class Server:
+    def __init__(self, name, url, login, page):
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise Fatal(f"{name}: the address starts with http:// or https://")
+        if parts.username is not None or parts.password is not None:
+            raise Fatal(f"{name}: the login does not go in the address; see --help")
+        kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        # One connection kept open: a request per table and database on a new
+        # one each runs a machine out of ports. It follows no redirect and no
+        # proxy setting, so the login goes to the address given and no further.
+        self.connection = kind(parts.hostname, parts.port, timeout=600)
+        self.name, self.page, self.path = name, page, parts.path.rstrip("/")
+        self.address = f"{parts.scheme}://{parts.netloc}{self.path}"
+        self.login = "Basic " + base64.b64encode(":".join(login).encode()).decode()
+
+    def send(self, method, path, body=None, headers=None):
+        for last_try in (False, True):
+            try:
+                self.connection.request(method, self.path + path, body, headers or {})
+                answer = self.connection.getresponse()
+                return answer.status, answer.getheader("Content-Type") or "", answer.read()
+            except (http.client.HTTPException, OSError) as error:
+                # The server may close a connection that stood idle. Everything
+                # sent is a read, so it is safe to send again.
+                self.connection.close()
+                if last_try:
+                    raise Fatal(f"{self.name}: connection failed") from error
+
+    def version(self):
+        status, _, body = self.send("GET", "/version")
+        return body.decode(errors="replace").strip() if status == 200 else "version not told"
+
+    def ask(self, statement, namespace=None, database=None):
+        """The answer to one read.
+
+        The namespace and the database go in the headers: `USE` makes the ones
+        that do not exist (measured on 3.3.5), and this tool writes nothing.
+        """
+        if not statement.startswith(("INFO FOR ", "SELECT ")):
+            raise ValueError(f"not a read: {statement}")
+        headers = {"Accept": "application/cbor", "Authorization": self.login}
+        for header, name in ("Surreal-NS", namespace), ("Surreal-DB", database):
+            if name is None:
+                continue
+            # 3.3.5 refuses any other name in a header as if the login were wrong.
+            if not (name.isascii() and name.isprintable()):
+                raise Fatal(f"{self.name} ({self.address}): {name} cannot be asked for: "
+                            "an HTTP header carries a name in ASCII only")
+            headers[header] = name
+        status, kind, body = self.send("POST", "/sql", statement.encode(), headers)
+        if status in (401, 403):
+            raise Fatal(f"{self.name} ({self.address}): the login was refused")
+        if status == 500:
+            raise Unencodable(f"{self.name} answered HTTP 500")
+        if status != 200:
+            raise Refused(f"HTTP {status}")
+        if "cbor" not in kind:
+            raise Fatal(f"{self.name} ({self.address}): /sql answered {kind or 'no type'}, not CBOR")
+        try:
+            (answer,) = decode(body)
+        except (ValueError, IndexError) as error:
+            raise Fatal(f"{self.name}: unreadable CBOR") from error
+        if answer.get("status") != "OK":
+            if str(answer.get("result")).startswith("Unsupported value type:"):
+                raise Unencodable()
+            raise Refused("read refused")
+        return answer["result"]
+
+    def names(self, what, of, namespace=None, database=None):
+        found = self.ask(f"INFO FOR {what};", namespace, database).get(of)
+        if not isinstance(found, dict):
+            raise Fatal(f"{self.name} ({self.address}): INFO FOR {what} does not list its {of}")
+        return set(found)
+
+    def records(self, place, fields="*"):
+        """Every record of a table, a page at a time in the order of the ids."""
+        namespace, database, table = place
+        name = quoted(table, "`")
+        source, size, pages, read = name, self.page, 0, 0
+        while True:
+            tail = f"FROM {source} ORDER BY id LIMIT {size};"
+            try:
+                rows = self.ask(f"SELECT {fields} {tail}", namespace, database)
+            except Unencodable:
+                if size > 1:
+                    size = max(1, size // 10)
+                    continue
+                try:
+                    rows = [{"id": row["id"], "": UNREADABLE} for row in self.ask(f"SELECT id {tail}", namespace, database)]
+                except Unencodable:
+                    raise Refused("the server cannot send the id of a record")
+            yield from rows
+            pages, read = pages + 1, read + len(rows)
+            if len(rows) < size:
+                break
+            key = literal(Record(table, rows[-1]["id"].key))
+            source, size = f"{key}>..", min(self.page, size * 10)
+        # One statement reads one moment, so a table that fits in a page is
+        # whole. The count is what proves that the pages of a longer one are.
+        # Each request costs the server 25 ms of checking the password.
+        if pages == 1:
+            return
+        counted = self.ask(f"SELECT count() FROM {name} GROUP ALL;", namespace, database)
+        counted = counted[0]["count"] if counted else 0
+        if counted != read:
+            raise Refused(f"{self.name} counts {counted} records and {read} were read: "
+                          "something is writing to it, or a page missed some")
+
+
+# ── The report ───────────────────────────────────────────────────────────────
+
+def shown(value):
+    """Text for a terminal: no control character out of a record reaches it."""
+    text = value if isinstance(value, str) else literal(value)
+    # A plain name reads better bare; `123` keeps its marks, being no number.
+    text = re.sub(r"`([A-Za-z0-9_]*[A-Za-z_][A-Za-z0-9_]*)`", r"\1", text)
+    text = "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+    return text
+
+
+class Index:
+    """Two ordered streams on disk. No list of unmatched records or differences."""
+
+    def __init__(self, db):
+        self.db = db
+        db.execute("PRAGMA cache_size = -2048")
+        db.execute("CREATE TABLE rows (scope TEXT, id TEXT, side INTEGER, data BLOB, "
+                   "PRIMARY KEY(scope,id,side)) WITHOUT ROWID")
+        db.execute("CREATE TABLE definitions (scope TEXT, kind TEXT, name TEXT, side INTEGER, body TEXT, "
+                   "PRIMARY KEY(scope,kind,name,side)) WITHOUT ROWID")
+
+    def put(self, side, scope, key, record):
+        # Only this process writes the private scratch database. Pickle retains
+        # CBOR types and field order. No input file is ever opened as a pickle.
+        self.db.execute("INSERT INTO rows VALUES (?,?,?,?)",
+                        (scope, key, side, pickle.dumps(record)))
+
+    def define(self, side, scope, kind, key, body):
+        self.db.execute("INSERT INTO definitions VALUES (?,?,?,?,?)",
+                        (scope, kind, key, side, json.dumps(body)))
+
+    def load(self, side, path):
+        def record(obj):
+            rid = obj["id"]
+            self.put(side, rid.table, str(rid), obj)
+
+        def define(scope, kind, key, body):
+            self.define(side, scope, kind, key, body)
+
+        with open(path, encoding="utf-8") as source:
+            takeout_rows.Reader(source, NONE).read(record, define)
+
+    def scopes(self):
+        return self.db.execute("SELECT DISTINCT scope FROM rows UNION "
+                               "SELECT name FROM definitions WHERE kind='table' ORDER BY 1")
+
+    def pairs(self, scope):
+        # One primary-key scan, even for disjoint or reversed tables. The
+        # uniqueness constraint permits at most two rows per group.
+        rows = self.db.execute("SELECT id,side,data FROM rows WHERE scope=? ORDER BY id,side", (scope,))
+        for key, group in itertools.groupby(rows, lambda row: row[0]):
+            pair = [None, None]
+            for _, side, data in group:
+                pair[side] = pickle.loads(data)
+            yield key, pair
+
+
+def representations(a, b, path=""):
+    """Changes to spelling and layout are visible even beside a real change."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        if [k for k in a if k in b] != [k for k in b if k in a]:
+            yield path or "(record)", "field order"
+        for key in sorted(a.keys() | b.keys()):
+            here = field_path(path, key)
+            if key in a and key in b:
+                yield from representations(a[key], b[key], here)
+            elif a.get(key, b.get(key)) is NONE:
+                yield here, "NONE vs missing"
+    elif isinstance(a, list) and isinstance(b, list):
+        for i, (x, y) in enumerate(zip(a, b)):
+            yield from representations(x, y, f"{path}[{i}]")
+    elif is_number(a) and is_number(b) and int in (type(a), type(b)) and type(a) != type(b) and same_number(a, b):
+        yield path, "number spelling"
+    elif isinstance(a, Decimal) and isinstance(b, Decimal) and a == b and str(a) != str(b):
+        yield path, "decimal spelling"
+    elif isinstance(a, takeout_rows.Scalar) and isinstance(b, takeout_rows.Scalar) and a != b:
+        if reason := takeout_rows.representation(a, b):
+            yield path, reason
+
+
+class Report:
+    def __init__(self, index, since=None):
+        self.index, self.since = index, since
+        self.found = self.older = self.tables = self.in_a = self.in_b = 0
+        self.unfinished = 0
+
+    def definitions(self, prefix=""):
+        for scope, kind, name, first, count, variants in self.index.db.execute(
+                "SELECT scope,kind,name,min(side),count(*),count(DISTINCT body) FROM definitions "
+                "GROUP BY scope,kind,name ORDER BY scope,kind,name"):
+            if count == 2 and variants == 1:
+                continue
+            what = "changed" if count == 2 else "only in " + "AB"[first]
+            label = prefix + (scope + "." if scope else "") + name
+            print(f"{kind} {shown(label)}: {what}")
+            self.found += 1
+
+    def live(self, servers):
+        def union(what, names, prefix, present):
+            a, b = [names(s) if there else set() for s, there in zip(servers, present)]
+            for name in sorted(b if self.since else a | b):
+                sides = name in a, name in b
+                if not all(sides) and all(present) and not self.since:
+                    self.found += 1
+                    print(f"{what} {shown(prefix + name)}: only in {'A' if sides[0] else 'B'}")
+                yield name, sides
+
+        for ns, present in union("namespace", lambda s: s.names("ROOT", "namespaces"), "", (True, True)):
+            for db, sides in union("database", lambda s: s.names("NS", "databases", ns), ns + "/", present):
+                prefix = f"{ns}/{db} "
+                tables = []
+                for side, (server, there) in enumerate(zip(servers, sides)):
+                    info = server.ask("INFO FOR DB;", ns, db) if there else None
+                    tables.append(set(info["tables"]) if there else set())
+                    if there and not self.since:
+                        for kind in ("table", "function"):
+                            for key, body in info[kind + "s"].items():
+                                self.index.define(side, "", kind, key, body)
+                for table in sorted(tables[1] if self.since else set.union(*tables)):
+                    for side, server in enumerate(servers):
+                        if table not in tables[side]:
+                            continue
+                        if not self.since:
+                            info = server.ask(f"INFO FOR TABLE {quoted(table, '`')};", ns, db)
+                            for kind, group in (("field", "fields"), ("index", "indexes"), ("event", "events")):
+                                for key, body in info[group].items():
+                                    self.index.define(side, table, kind, key, body)
+                        fields = "id" if self.since and side == 0 else "*"
+                        for record in server.records((ns, db, table), fields):
+                            self.index.put(side, table, literal(record["id"]), record)
+                    self.table(table, prefix)
+                    self.index.db.execute("DELETE FROM rows")
+                self.definitions(prefix)
+                self.index.db.execute("DELETE FROM definitions")
+
+    def table(self, scope, prefix=""):
+        self.tables += 1
+        missing = extra = changed = spelling = paired = 0
+        # Keep the original order (pairs, missing, extra) without buffering
+        # even a table's worth of ids in memory.
+        with (tempfile.TemporaryFile(mode="w+", encoding="utf-8") as lines,
+              tempfile.TemporaryFile(mode="w+", encoding="utf-8") as absent,
+              tempfile.TemporaryFile(mode="w+", encoding="utf-8") as added):
+            for key, (a, b) in self.index.pairs(scope):
+                if a is None:
+                    extra += 1
+                elif b is None:
+                    missing += 1
+                else:
+                    paired += 1
+                if self.since:
+                    if a is None:
+                        self.new(key, b, lines)
+                    continue
+                blind = [s for s, obj in zip("AB", (a, b)) if obj and obj.get("") is UNREADABLE]
+                if blind:
+                    self.unfinished += 1
+                    print(f"  different {shown(key)}", file=lines)
+                    print(f"      the server cannot send this record: {' and '.join(blind)}", file=lines)
+                elif a is None or b is None:
+                    word = "extra" if a is None else "missing"
+                    print(f"  {word:<9} {shown(key)}", file=added if a is None else absent)
+                else:
+                    first = True
+                    for path, what, _, _ in differences(a, b):
+                        if first:
+                            changed += 1
+                            print(f"  different {shown(key)}", file=lines)
+                            first = False
+                        print(f"      {shown(path)}: {what}", file=lines)
+                    for path, reason in representations(a, b):
+                        spelling += 1
+                        print(f"  representation {shown(key)} {shown(path)}: {reason}", file=lines)
+            self.in_a += paired + missing
+            self.in_b += paired + extra
+            self.found += extra if self.since else missing + extra + changed
+            label = shown(prefix + scope)
+            if not self.since:
+                print(f"{label}: missing {missing}, extra {extra}, changed {changed}, representations {spelling}")
+            if not self.since or lines.tell():
+                print(f"{label}: A {paired + missing}, B {paired + extra}")
+                for stream in (lines, absent, added):
+                    stream.seek(0)
+                    shutil.copyfileobj(stream, sys.stdout)
+
+    def new(self, key, record, lines):
+        made = born(record)
+        if made is not None and made < self.since:
+            self.older += 1
+            return
+        when = f"made {literal(made)[2:-1]}" if made else "does not say when it was made"
+        print(f"  new       {shown(key)}  {when}", file=lines)
+
+    def end(self):
+        print(f"{self.tables} tables, {self.in_a} records in A, {self.in_b} in B")
+        if self.unfinished:
+            print(f"comparison incomplete, unreadable records: {self.unfinished}")
+            return 2
+        if self.since:
+            print(f"{self.found} records in B and not in A, {self.found - self.older} of them listed above")
+            if self.older:
+                print(f"{self.older} not listed: made before the moment given, so A has lost or deleted them")
+        else:
+            print(f"differences: {self.found}" if self.found else "no difference")
+        return 1 if self.found else 0
+
+
+def login_of(side, path):
+    env = os.environ
+    user = env.get(f"COMPARE_{side}_USER") or env.get("XLARGE_DB_USER") or "root"
+    password = env.get(f"COMPARE_{side}_PASS") or env.get("XLARGE_DB_PASS")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as source:
+                lines = source.read().splitlines()
+        except (OSError, ValueError) as error:
+            raise Fatal(f"{side}: unreadable login file") from error
+        if len(lines) not in (1, 2) or not all(lines):
+            raise Fatal(f"{side}: {path} holds the user and the password on two lines, or the password on one")
+        user, password = (lines[0], lines[1]) if len(lines) == 2 else (user, lines[0])
+    if not password:
+        raise Fatal(f"{side}: no password: set COMPARE_{side}_PASS or XLARGE_DB_PASS, or name a file with --login-{side.lower()}")
+    return user, password
+
+
+def at_least_one(text):
+    if int(text) < 1:
+        raise ValueError(text)
+    return int(text)
+
+
+# turkish-on-purpose: The command ships its own English, Turkish and German help.
+HELP = {
+    "en": (
+        """Compare two workspace takeouts or two SurrealDB servers with writes paused.
+Before upgrading, run admin tenant export on 3.3.5. Import into a fresh
+4.1.5 store, export again during maintenance, then run
+  just compare-datastores before.xlarge after.xlarge
+Review missing, extra and changed ids, field paths and definitions. Values
+are omitted. Representation changes are listed separately. Protect scratch
+disk space for both exports. Exit 0 for equal data, 1 for differences,
+2 for an incomplete comparison. For two HTTP URLs use COMPARE_A_PASS and
+COMPARE_B_PASS (users COMPARE_A_USER and COMPARE_B_USER, default root)
+or shared XLARGE_DB_USER and XLARGE_DB_PASS.""",
+        "takeout or server URL", "server login file (user and password on separate lines, or password only)",
+        "records per request", "servers only, list additions since an ISO timestamp (include unknown dates)",
+        "show this help", "help language"),
+    "tr": (
+        """İki çalışma alanı dışa aktarımını veya yazma işlemleri durdurulmuş iki sunucuyu karşılaştırın.
+Yükseltmeden önce 3.3.5 üzerinde admin tenant export çalıştırın. Boş bir
+4.1.5 deposuna aktarın. Bakım sırasında yeniden dışa aktarın ve çalıştırın
+  just compare-datastores before.xlarge after.xlarge
+Eksik, fazla ve değişmiş kayıt kimliklerini, alan yollarını ve tanımları
+inceleyin. Değerler gösterilmez. Gösterim farkları ayrı sayılır. İki dosya
+için güvenli geçici disk alanı ayırın. Çıkış kodu 0 eşit, 1 farklı, 2 eksik
+karşılaştırma. İki HTTP adresi için COMPARE_A_PASS ve COMPARE_B_PASS
+(kullanıcılar COMPARE_A_USER ve COMPARE_B_USER, varsayılan root) veya
+ortak XLARGE_DB_USER ve XLARGE_DB_PASS kullanın.""",
+        "dışa aktarım dosyası veya sunucu adresi", "ayrı satırlarda kullanıcı ve parola veya yalnızca parola",
+        "istek başına kayıt", "yalnız sunucularda ISO tarihinden beri eklenenler (tarihi bilinmeyenler dahil)",
+        "yardımı göster", "yardım dili"),
+    "de": (
+        """Zwei Arbeitsbereichsexporte oder zwei Server ohne laufende Schreibzugriffe vergleichen.
+Vor dem Upgrade admin tenant export unter 3.3.5 ausführen. In einen leeren
+4.1.5-Speicher importieren, im Wartungsmodus erneut exportieren und ausführen
+  just compare-datastores before.xlarge after.xlarge
+Fehlende, zusätzliche und geänderte IDs, Feldpfade und Definitionen prüfen.
+Werte bleiben verborgen. Darstellungsunterschiede werden getrennt gezählt.
+Geschützten temporären Speicher für beide Exporte vorsehen. Rückgabecode
+0 bei Gleichheit, 1 bei Unterschieden, 2 bei unvollständigem Vergleich.
+Für zwei HTTP-Adressen COMPARE_A_PASS und COMPARE_B_PASS (Benutzer
+COMPARE_A_USER und COMPARE_B_USER, Vorgabe root) oder gemeinsam
+XLARGE_DB_USER und XLARGE_DB_PASS verwenden.""",
+        "Exportdatei oder Serveradresse", "Benutzer und Passwort in getrennten Zeilen oder nur Passwort",
+        "Datensätze pro Anfrage", "nur Server, Zugänge seit ISO-Zeitpunkt einschließlich unbekannter Zeitangaben",
+        "Hilfe anzeigen", "Sprache der Hilfe"),
+}
+
+
+def main(arguments=None):
+    language = argparse.ArgumentParser(add_help=False)
+    language.add_argument("--lang", choices=HELP, default="en")
+    selected, _ = language.parse_known_args(arguments)
+    description, source, login_help, page, additions, help_text, lang = HELP[selected.lang]
+    parser = argparse.ArgumentParser(prog="compare-datastores", add_help=False,
+                                     description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-h", "--help", action="help", help=help_text)
+    parser.add_argument("--lang", choices=HELP, help=lang)
+    parser.add_argument("a", metavar="A", help=source)
+    parser.add_argument("b", metavar="B", help=source)
+    parser.add_argument("--new-only", metavar="SINCE", type=instant, help=additions)
+    parser.add_argument("--login-a", metavar="FILE", help=login_help)
+    parser.add_argument("--login-b", metavar="FILE", help=login_help)
+    parser.add_argument("--page", type=at_least_one, default=1000, help=page)
+    options = parser.parse_args(arguments)
+    sys.stdout.reconfigure(line_buffering=True)
+    try:
+        # An empty SQLite filename creates an isolated, temporary disk database.
+        with closing(sqlite3.connect("")) as db:
+            index = Index(db)
+            report = Report(index, options.new_only)
+            paths = options.a, options.b
+            live = [path.startswith(("http://", "https://")) for path in paths]
+            if all(live):
+                servers = [Server(side, url, login_of(side, login), options.page)
+                           for side, url, login in zip("AB", paths, (options.login_a, options.login_b))]
+                for server in servers:
+                    print(f"{server.name}: {server.address}, {shown(server.version())}")
+                report.live(servers)
+            elif any(live) or options.new_only or options.login_a or options.login_b:
+                raise Fatal("supply two takeouts or two servers")
+            else:
+                for side, path in enumerate(paths):
+                    index.load(side, path)
+                report.definitions()
+                for scope, in index.scopes():
+                    report.table(scope)
+            return report.end()
+    except Fatal as error:
+        print(f"compare-datastores: {shown(str(error))}", file=sys.stderr)
+    except (Refused, OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError,
+            InvalidOperation, OverflowError, RecursionError, AttributeError):
+        # Never echo a parser exception, server response or SQL containing data.
+        print("compare-datastores: could not read or compare the stores", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
