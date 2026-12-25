@@ -1,0 +1,1 @@
+- A company session, such as an alert rule a person writes, can read and change a whole task that waits on another. The database answered an internal error before (project schema 10).

@@ -1386,6 +1386,7 @@
 "registry.spoken_unknown_input" = "Diese Eingabe ist für die Aktion nicht vorgesehen."
 "registry.spoken_inputs_unknown" = "Für diese Aktion sind keine Eingaben bekannt."
 "registry.spoken_record_not_list" = "Die Datenquelle muss Datensätze auflisten."
+"registry.named_not_list" = "Eine Liste, die nach Namen antwortet, muss eine eigene Liste des Moduls sein."
 "registry.spoken_record_step_up" = "Die Datenquelle erfordert eine erneute Anmeldung."
 "registry.spoken_unknown_action" = "Bei uns ist etwas schiefgelaufen."
 "registry.spoken_unknown_field" = "Bei uns ist etwas schiefgelaufen."

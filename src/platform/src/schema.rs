@@ -895,13 +895,16 @@ async fn recompute(
     // worst case: if the new fold makes two rows collide on a unique index,
     // the workspace refuses to come up to date and says which two rows, rather
     // than carrying a duplicate nobody can see.
-    handle
+    // The cause, not the first "was not executed" of a transaction that failed.
+    let mut response = handle
         .conn()
         .query(row_statements.to_string())
         .await
-        .map_err(AppError::from)?
-        .check()
         .map_err(AppError::from)?;
+    let errors = response.take_errors();
+    if !errors.is_empty() {
+        return Err(crate::db::first_real_error(errors));
+    }
     tracing::info!(
         module,
         database = handle.database(),

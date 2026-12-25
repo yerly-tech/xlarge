@@ -76,12 +76,15 @@ pub(super) async fn answer(ctx: &Ctx, input: Value) -> Result<Value> {
         if registry.authorize(ctx, read).is_err() {
             return Ok(none);
         }
+        let named = registry
+            .answers_by_name(read)
+            .then(|| spoken::normal_form(ctx.language(), value.words));
         let Some(matches) = records(ctx.language(), value.words, deadline, |cursor| {
-            registry.call(
-                ctx,
-                read,
-                json!({"limit":xlarge_platform::page::MAX_LIMIT,"cursor":cursor}),
-            )
+            let mut input = json!({"limit":xlarge_platform::page::MAX_LIMIT,"cursor":cursor});
+            if let Some(named) = &named {
+                input["named"] = json!(named);
+            }
+            registry.call(ctx, read, input)
         })
         .await?
         else {
@@ -145,7 +148,9 @@ impl Matches {
 
 // Page the authorised list without forwarding the sentence. A list's search
 // may ignore punctuation, omit short words or match prefixes. Neither its
-// first hit nor its first page establishes uniqueness.
+// first hit nor its first page establishes uniqueness. A list that answers by
+// name is asked for the name alone and may answer other names with it, so its
+// pages are read and compared the same way.
 async fn records<F: Future<Output = Result<Value>> + Send>(
     language: &str,
     words: &str,

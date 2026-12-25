@@ -15,10 +15,28 @@ mod takeout_files;
 // ─────────────────────── from the previous phase ───────────────────────
 
 /// The workspace schema as it stood when phase 1 closed and phase 2 was
-/// approved (commit 41bb60b), kept as a file. The platform's own database
-/// and the partners schema have not changed since, so this is the whole
-/// of what a phase-1 workspace was.
+/// approved (commit 41bb60b), kept as a file.
 const PHASE_1_TENANT: &str = include_str!("../tests/fixtures/phase-1/tenant.surql");
+
+/// The partners schema without the key a whole name is found by: that key is
+/// made by a function the platform's schema has since identity version 111, and
+/// a real upgrade brings the platform's schema before any module's. The rest of
+/// it is today's.
+fn partners_before_the_name_key() -> String {
+    let from = xlarge_module_partners::SCHEMA
+        .find("DEFINE FIELD OVERWRITE name_key ON partner TYPE")
+        .expect("the key");
+    let index = "DEFINE INDEX OVERWRITE partner_name_key ON partner FIELDS name_key;";
+    let to = xlarge_module_partners::SCHEMA
+        .find(index)
+        .expect("its index")
+        + index.len();
+    format!(
+        "{}{}",
+        &xlarge_module_partners::SCHEMA[..from],
+        &xlarge_module_partners::SCHEMA[to..]
+    )
+}
 
 /// A workspace as a phase-1 server left it: the platform at identity
 /// version 3, partners granted and at its first version, an owner who
@@ -31,7 +49,8 @@ async fn a_phase_1_workspace() -> Result<(Db, xlarge_platform::db::Handle)> {
     let record = tenant::create(&db, acme()).await?;
     let handle = db.tenant(&record.id()?).await?;
     xlarge_platform::schema::apply(&handle, "identity", 3, PHASE_1_TENANT).await?;
-    xlarge_platform::schema::apply(&handle, "partners", 1, xlarge_module_partners::SCHEMA).await?;
+    let partners = partners_before_the_name_key();
+    xlarge_platform::schema::apply(&handle, "partners", 1, &partners).await?;
     xlarge_platform::entitlement::grant(
         &db,
         "acme",
@@ -300,11 +319,24 @@ async fn a_workspace_from_the_previous_phase_takes_this_phase_s_modules_and_keep
     assert_eq!(added.len(), 1, "the company gained its partner");
     assert_eq!(added[0]["code"], "co-the");
     for old in &before {
+        // Given the key of its name, a row moves its version by one, as every
+        // write of it does (`schema::defaults`). Nothing else of it changes.
+        let mut old = old.clone();
+        old["version"] = serde_json::json!(old["version"].as_i64().expect("a version") + 1);
         assert!(
-            after.iter().any(|row| row == old),
+            after.contains(&old),
             "a partner changed in the upgrade: {old}"
         );
     }
+    // Each has the key its whole name is found by, which it was written without.
+    let keyless: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE code FROM partner WHERE name_key IN ['', NONE]")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    assert!(keyless.is_empty(), "no key after the upgrade: {keyless:?}");
     // The chain still verifies, and holds at least what it held.
     match audit::verify(&handle).await? {
         audit::Verdict::Whole { entries } => assert!(entries >= chain_before),

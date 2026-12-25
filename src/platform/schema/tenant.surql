@@ -862,6 +862,32 @@ DEFINE FUNCTION OVERWRITE fn::fold_key($text: string) -> string {
     RETURN string::lowercase(string::replace(string::replace($text, 'İ', 'I'), 'ı', 'i'));
 };
 
+-- What a whole name is looked up by (issue 342). Two names a person would call
+-- the same, in any of the product's languages, have one key; two different
+-- names may share one, so whoever asks compares the names it is given.
+--
+-- turkish-on-purpose: the two Turkish I's are folded as fn::fold_key folds them.
+-- An i with a combining dot is what English rules make of the dotted capital,
+-- so it is an i here. The final sigma is a sigma. Runs of spaces are one.
+--
+-- An empty key says that the name cannot be told by a key: it may have a
+-- second spelling in Unicode (a letter and a mark for one accented letter),
+-- and the database has no `nfc` to make the two one. The ranges cover every
+-- character that a composed text can lack or that composes with the one
+-- before it, marks newer than the database's own Unicode tables included;
+-- `the_database_and_rust_make_one_key` reads them all. A search by
+-- key always asks for the empty one too (`names::NAMED`).
+--
+-- Never call this in a condition: the planner then reads the whole table
+-- (measured on surrealdb 4.1.4). Compare the column with `names::key`.
+DEFINE FUNCTION OVERWRITE fn::name_key($name: string) -> string {
+    LET $plain = string::replace($name, 'i\u{307}', 'i');
+    IF string::matches($plain, '[\\p{M}\\x{340}-\\x{345}\\x{374}\\x{37E}\\x{387}\\x{5C8}-\\x{5C9}\\x{1ACF}-\\x{1AF0}\\x{10ECB}-\\x{10ECF}\\x{10EF0}-\\x{10EFB}\\x{16D67}\\x{1D127}-\\x{1D128}\\x{1D250}-\\x{1D252}\\x{1D25B}-\\x{1D25C}\\x{1D25F}\\x{1D280}-\\x{1D281}\\x{1E6E3}\\x{1E6E6}\\x{1E6EE}-\\x{1E6EF}\\x{1E6F5}\\x{958}-\\x{95F}\\x{9DC}-\\x{9DF}\\x{A33}\\x{A36}\\x{A59}-\\x{A5E}\\x{B5C}\\x{B5D}\\x{F43}-\\x{F69}\\x{1160}-\\x{11FF}\\x{1F00}-\\x{1FFF}\\x{2000}\\x{2001}\\x{2126}\\x{212A}\\x{212B}\\x{2329}\\x{232A}\\x{2ADC}\\x{F900}-\\x{FAFF}\\x{FB1D}-\\x{FB4F}\\x{1D15E}-\\x{1D1C0}\\x{2F800}-\\x{2FA1F}]') {
+        RETURN '';
+    };
+    RETURN string::replace(array::join(string::words(fn::fold_key($plain)), ' '), '\u{3C2}', '\u{3C3}');
+};
+
 -- Who a row names as having acted, as a person reads it (spec 029). A row
 -- keeps the account's id, never its address, so deleting the account leaves
 -- nothing that ties the id back to one; the address is the account's own,
