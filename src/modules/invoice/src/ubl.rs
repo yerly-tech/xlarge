@@ -173,11 +173,10 @@ pub fn party_parts(of: &PartyOf<'_>) -> String {
     if scheme(filled(of.tax_number)) == "TCKN"
         && let (Some(first), Some(family)) = (filled(of.first_name), filled(of.family_name))
     {
-        out += &format!(
-            "<cac:Person>{}{}</cac:Person>",
-            element("FirstName", first),
-            element("FamilyName", family)
-        );
+        out += "<cac:Person>";
+        out += &element("FirstName", first);
+        out += &element("FamilyName", family);
+        out += "</cac:Person>";
     }
     out
 }

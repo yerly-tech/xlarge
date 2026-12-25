@@ -15,6 +15,9 @@ use surrealdb::types::SurrealValue;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
+/// What says whether a partner's drafts may be posted by themselves.
+pub use crate::autopost::Card;
+
 /// A partner, as much of it as another module needs to name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct PartnerRef {

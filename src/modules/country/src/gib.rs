@@ -67,7 +67,7 @@ pub struct Names;
 /// The one instance the host wires.
 pub static NAMES: Names = Names;
 
-impl xlarge_module_invoice::exemption::ExemptionList for Names {
+impl xlarge_module_invoice::published::ExemptionList for Names {
     fn name_of(&self, code: &str) -> Option<String> {
         list()
             .exemptions
@@ -317,7 +317,7 @@ mod tests {
             exemption("diger", "555"),
             Some("KDV Oran Kontrolüne Tabi Olmayan Satışlar")
         );
-        use xlarge_module_invoice::exemption::ExemptionList;
+        use xlarge_module_invoice::published::ExemptionList;
         assert_eq!(NAMES.name_of("301").as_deref(), Some("11/1-a Mal İhracatı"));
         assert_eq!(NAMES.name_of("999"), None);
 

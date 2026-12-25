@@ -215,7 +215,7 @@ pub struct Asked;
 
 pub static ASKED: Asked = Asked;
 
-impl xlarge_module_partners::autopost::Card for Asked {
+impl xlarge_module_partners::published::Card for Asked {
     fn whole<'a>(
         &'a self,
         ctx: &'a xlarge_platform::context::Ctx,

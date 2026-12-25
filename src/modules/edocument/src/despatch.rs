@@ -131,11 +131,10 @@ pub fn document(note: &Note<'_>) -> Result<String> {
             })
         );
     }
-    x += &format!(
-        "<cac:Despatch>{}{}</cac:Despatch></cac:Delivery></cac:Shipment>",
-        tag("ActualDespatchDate", &day),
-        tag("ActualDespatchTime", &note.shipped_at)
-    );
+    x += "<cac:Despatch>";
+    x += &tag("ActualDespatchDate", &day);
+    x += &tag("ActualDespatchTime", &note.shipped_at);
+    x += "</cac:Despatch></cac:Delivery></cac:Shipment>";
     for line in &note.lines {
         x += "<cac:DespatchLine>";
         x += &tag("ID", &line.position.to_string());
@@ -177,12 +176,11 @@ fn stage(carried: &Carried) -> String {
         carried.driver_family_name.as_deref(),
         carried.driver_number.as_deref(),
     ) {
-        inside += &format!(
-            "<cac:DriverPerson>{}{}{}</cac:DriverPerson>",
-            tag("FirstName", first),
-            tag("FamilyName", family),
-            tag("NationalityID", number)
-        );
+        inside += "<cac:DriverPerson>";
+        inside += &tag("FirstName", first);
+        inside += &tag("FamilyName", family);
+        inside += &tag("NationalityID", number);
+        inside += "</cac:DriverPerson>";
     }
     if inside.is_empty() {
         return inside;

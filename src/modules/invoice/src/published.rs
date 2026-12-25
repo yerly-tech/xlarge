@@ -11,6 +11,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 pub use crate::down::{check_down_payment, issue_down_payment};
+pub use crate::exemption::ExemptionList;
 pub use crate::intercompany::{Bills, Mirror, MirrorLine};
 pub use crate::model::{Identity, Invoice, PaymentInstallment, PaymentSchedule};
 pub use crate::purchases::{Bought, Purchases, SentBack};
