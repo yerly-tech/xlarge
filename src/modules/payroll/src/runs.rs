@@ -683,7 +683,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                      stamp_tax = <decimal> $f.stamp_tax, net = <decimal> $f.net,
                      employer_cost = <decimal> $f.employer_cost,
                      tax_short = <decimal> $line.tax_short,
-                     tax_short_months = $line.tax_short_months.map(|$short| {{
+                     tax_short_months = array::map($line.tax_short_months, |$short| {{
                          month: $short.month, amount: <decimal> $short.amount }});
              }};"
         ))
