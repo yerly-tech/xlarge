@@ -256,6 +256,17 @@ one token it encrypted. A token from before, when one key encrypted them all, is
 read with that key until it is kept again or removed. Signing out ends the
 session on the server too when the server can be reached.
 
+**What was typed.** It stays in its box until the server has said that the write
+was done, in every kind of part. The renderer takes an action for sent as soon as
+the app has it, so the app answers it itself, when the server has
+(`client/sending.ts`). A refusal, a lost answer and a lost connection leave the
+box as it was, and the words beside it say which it was; when the page has been
+closed meanwhile they say that instead. An answer that comes late changes the page
+it was sent from and no other. A page read again after a write takes the new
+values and keeps its boxes when the server sends the same parts; a page with
+other parts, or with a list that is searched, is drawn anew, and what was typed
+elsewhere on it is lost.
+
 **A write.** Every write of somebody signed in carries the server's retry key,
 by the web client's own rule (`src/apps/web/src/write-key.ts`): the same input
 sent again is the same key, and the server does it once. "It was not sent" is

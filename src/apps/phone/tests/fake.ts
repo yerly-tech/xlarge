@@ -51,6 +51,8 @@ export class FakeServer {
   readonly writes = new Map<string, (input: Row) => Row>();
   /** What an action is refused with, by its name. */
   readonly fails = new Map<string, StubResponse>();
+  /** How long an action's answer takes, in milliseconds, by its name. */
+  readonly slow = new Map<string, number>();
   /** What was done, each time it was: a write and its input. */
   readonly did: { readonly name: string; readonly input: Row }[] = [];
   /** The actions that only read, as `shell.describe` names them. */
@@ -124,6 +126,15 @@ export class FakeServer {
   }
 
   answer(request: StubRequest): StubResponse {
+    const answer = this.#answer(request);
+    const { action } = (request.body?.startsWith("{") === true ? JSON.parse(request.body) : {}) as {
+      action?: { name: string };
+    };
+    const delay = this.slow.get(action?.name ?? "");
+    return delay === undefined ? answer : { ...answer, delay };
+  }
+
+  #answer(request: StubRequest): StubResponse {
     if (this.down !== null) return { error: this.down };
     const url = new URL(request.url);
     const label = this.options.key.replaceAll("_", "-");

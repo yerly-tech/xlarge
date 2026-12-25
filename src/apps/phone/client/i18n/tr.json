@@ -41,5 +41,7 @@
   "screen.loading": "Yükleniyor…",
   "screen.broken": "Bu ekran çizilemedi. Sunucu bu uygulamadan yeni olabilir.",
   "screen.not_here": "Bu, telefon uygulamasında henüz yok. Tarayıcıda açın.",
-  "screen.signed_out": "Oturumunuz sona erdi. Yeniden giriş yapın."
+  "screen.signed_out": "Oturumunuz sona erdi. Yeniden giriş yapın.",
+  "fault.not_sent_gone": "Gönderilmedi ve yazdığınız sayfa kapandı.",
+  "fault.maybe_sent_gone": "Yine de yapılmış olabilir. Yazdığınız sayfa kapandı; yeniden girmeden önce bakın."
 }

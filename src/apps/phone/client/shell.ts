@@ -20,6 +20,7 @@ import { NetFault } from "./net";
 import { pulling, type Pulled } from "./paging";
 import { BY_ITSELF, pressed } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
+import { answeredBy, type Sending } from "./sending";
 import { say, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
 import {
@@ -51,6 +52,10 @@ export interface Page {
   readonly context: Json;
   readonly surface: SurfaceSignalStore;
   readonly registry: ComponentRegistry;
+  /** Whether it is one of the door's own, which nobody goes back from. */
+  readonly atTheDoor: boolean;
+  /** The parts it is made of, as they were drawn, to tell the same page again. */
+  readonly parts: string;
   readonly answer: (record: Json) => void;
   /** Whether a list on it says it has more rows. */
   readonly hasMore: Accessor<boolean>;
@@ -85,11 +90,15 @@ export interface Shell {
   dispose(): void;
 }
 
-/** Thrown through the renderer so that a form keeps what was typed until the
- *  server has answered; the renderer reads a dispatch that threw as not sent. */
-class Waiting extends Error {}
+/** A page's place in the stack. The page there may be read again and be another
+ *  object, so what is about "the page this came from" is about its place. */
+interface Seat {
+  page: Page;
+  /** How often it was asked for again: only the newest answer is put there. */
+  asked: number;
+}
 
-type Place = "push" | "replace" | "root";
+type Place = "push" | "root" | Seat;
 
 /** The rows key of a list on the surface that has another page. */
 function listWithMore(surface: SurfaceSignalStore, more: unknown): string | undefined {
@@ -117,17 +126,35 @@ export function createShell(door: Door): Shell {
   /** The newest screen asked for: an older one's answer is not drawn over it. */
   let turn = 0;
   const drawn = new Set<Page>();
-  let writing = false;
+  const seats = new WeakMap<Page, Seat>();
+  /** The pages a write is on its way from: one at a time from each. */
+  const writing = new Set<Seat>();
   let paging = false;
   let gone = false;
+  /** The part whose write was just done, until the renderer has drawn that, and
+   *  what to say of it when the renderer is to open what comes after. */
+  let done: {
+    readonly page: Page;
+    readonly source: string;
+    readonly told?: Notice | null;
+  } | null = null;
   /** What was asked for when the session was found to have ended. */
   let pending: { readonly name: string; readonly context: Json } | null = null;
 
   const words = (code: string, params?: Readonly<Record<string, string>>): string =>
     tell(dictionary, code, params);
 
+  const seatOf = (page: Page): Seat => {
+    const seat = seats.get(page) ?? { page, asked: 0 };
+    seats.set(page, seat);
+    return seat;
+  };
+  const isOpen = (seat: Seat): boolean => untracked(nav.routes).includes(seat.page);
+  const isOnTop = (seat: Seat): boolean => untracked(nav.routes).at(-1) === seat.page;
+
   /** What is known of a write that nobody answered. */
-  const unanswered = (name: string, unsent: boolean): string => {
+  const unanswered = (name: string, unsent: boolean, seat: Seat): string => {
+    if (!isOpen(seat)) return say(unsent ? "fault.not_sent_gone" : "fault.maybe_sent_gone");
     if (unsent) return say("fault.not_sent");
     // The door takes no retry key from who is not signed in yet.
     return say(name.startsWith("auth.") ? "fault.maybe_sent_door" : "fault.maybe_sent");
@@ -137,18 +164,19 @@ export function createShell(door: Door): Shell {
    *  `wrote` names a write, which is not offered to be asked again. */
   async function asking<T>(
     work: () => Promise<T>,
-    how: { readonly retry: () => void } | { readonly wrote: string },
+    how: { readonly retry: () => void } | { readonly wrote: string; readonly from: Seat },
   ): Promise<T | undefined> {
     running.set(running() + 1);
     try {
-      return await work();
+      const got = await work();
+      return gone ? undefined : got;
     } catch (error) {
       if (gone) return undefined;
       if (!(error instanceof NetFault)) throw error;
       const why = say(`fault.${error.fault}`);
       const offline = error.fault === "offline";
       if ("wrote" in how) {
-        notice.set({ text: `${why} ${unanswered(how.wrote, error.unsent)}`, offline });
+        notice.set({ text: `${why} ${unanswered(how.wrote, error.unsent, how.from)}`, offline });
       } else {
         const kept = nav.routes().length > 0 ? ` ${say("fault.kept")}` : "";
         notice.set({ text: why + kept, offline, retry: how.retry });
@@ -185,19 +213,16 @@ export function createShell(door: Door): Shell {
       picture: (source) => door.picture(source),
       noPicture: say("picture.none"),
     });
-    let page: Page | null = null;
     const store = new A2uiStore({
       catalogs: [Catalog.fromJson(catalog)],
       // A server newer than this app may send what its catalog has not; the
       // rest of the screen is still worth drawing.
       strictMode: false,
       onError: () => undefined,
-      onAction: (envelope) => {
-        if (page !== null && act(page, envelope.action)) throw new Waiting();
-      },
     });
+    const laidOut = adapted(messages, untracked(windowSize).width);
     try {
-      store.processMessages(adapted(messages, untracked(windowSize).width) as never);
+      store.processMessages(laidOut as never);
     } catch {
       store.dispose();
       return null;
@@ -207,17 +232,20 @@ export function createShell(door: Door): Shell {
       store.dispose();
       return null;
     }
-    const left = surface.dataSignal(`/${MORE}`);
-    page = {
+    const rest = surface.dataSignal(`/${MORE}`);
+    const page: Page = {
       name,
       context,
+      atTheDoor: AT_THE_DOOR.has(name),
+      parts: JSON.stringify(laidOut.filter((each) => !isObject(each) || !("updateDataModel" in each))),
       surface,
       registry,
       answer: (record) => answer.set(record),
-      hasMore: () => listWithMore(surface, left()) !== undefined,
+      hasMore: () => listWithMore(surface, rest()) !== undefined,
       near: pulling(),
       dispose: () => store.dispose(),
     };
+    answeredBy(surface, (action) => act(page, action));
     return page;
   }
 
@@ -230,12 +258,14 @@ export function createShell(door: Door): Shell {
   function put(page: Page, place: Place): void {
     for (const settle of unshown.splice(0)) settle();
     const before = untracked(nav.routes);
-    const after =
-      place === "root"
-        ? [page]
-        : place === "replace"
-          ? [...before.slice(0, -1), page]
-          : [...before, page];
+    let after: Page[];
+    if (place === "push") after = [...before, page];
+    else if (place === "root") after = [page];
+    else {
+      after = before.map((each) => (each === place.page ? page : each));
+      place.page = page;
+      seats.set(page, place);
+    }
     drawn.add(page);
     nav.setRoutes(after);
   }
@@ -257,48 +287,84 @@ export function createShell(door: Door): Shell {
     for (const name of [screen, ...covers]) spoken.add(name);
   }
 
-  async function open(name: string, context: Json, place: Place): Promise<void> {
-    const mine = ++turn;
-    const atTheDoor = AT_THE_DOOR.has(name);
-    // Starting again lets go of a sign-in that waits for its second step.
-    if (name === SIGN_IN && !signedIn()) door.letGo();
+  /** A screen, asked for and drawn, or `null` when there is none to put. */
+  async function fetched(
+    name: string,
+    context: Json,
+    retry: () => void,
+    isWanted: () => boolean,
+  ): Promise<Page | null> {
     const got = await asking(
       () =>
         Promise.all([
           door.send({ name, context, surfaceId: nav.routes().at(-1)?.surface.surfaceId ?? "" }),
           learn(name.slice("screen:".length)),
         ]),
-      { retry: () => void open(name, context, place) },
+      { retry },
     );
-    if (got === undefined || gone || mine !== turn) return;
+    if (got === undefined || !isWanted()) return null;
     const [answer] = got;
     if (answer.kind === "refused") {
-      if (answer.status === 401 && !atTheDoor) await sessionEnded({ name, context });
+      if (answer.status === 401 && !AT_THE_DOOR.has(name)) await sessionEnded({ name, context });
       else refuse(answer.refusal);
-      return;
+      return null;
     }
     const page = answer.kind === "screen" ? draw(name, context, answer.messages) : null;
-    if (page === null) {
-      notice.set({ text: say("screen.broken"), offline: false });
-      return;
-    }
-    if (!atTheDoor) notice.set(null);
-    put(page, atTheDoor ? "root" : place);
+    if (page === null) notice.set({ text: say("screen.broken"), offline: false });
+    return page;
   }
 
-  async function sessionEnded(asked: { name: string; context: Json } | null): Promise<void> {
+  /** Opens a screen; `over` is the page it was asked for on, and once that is
+   *  no longer on top, nothing is put over the one that is. */
+  async function open(name: string, context: Json, place: Place, over?: Seat): Promise<boolean> {
+    const mine = ++turn;
+    // Starting again lets go of a sign-in that waits for its second step.
+    if (name === SIGN_IN && !signedIn()) door.letGo();
+    const page = await fetched(
+      name,
+      context,
+      () => void open(name, context, place, over),
+      () => mine === turn && (over === undefined || isOnTop(over)),
+    );
+    if (page === null) return false;
+    if (!page.atTheDoor) notice.set(null);
+    put(page, page.atTheDoor ? "root" : place);
+    return true;
+  }
+
+  /** The screen in this place read again about the same thing, wherever it lies
+   *  in the stack; nothing when it was gone back from. */
+  async function again(seat: Seat): Promise<void> {
+    if (!isOpen(seat)) return;
+    const mine = ++seat.asked;
+    const { name, context } = seat.page;
+    const page = await fetched(
+      name,
+      context,
+      () => void again(seat),
+      () => mine === seat.asked && isOpen(seat),
+    );
+    if (page === null) return;
+    if (isOnTop(seat)) notice.set(null);
+    // The same parts only take what is new: whatever else is typed in one of
+    // them, the next message for one, stays. A list with a search is drawn
+    // again, for its box would say what its rows no longer are.
+    if (page.parts === seat.page.parts && !page.parts.includes('"searchAction"')) {
+      for (const settle of unshown.splice(0)) settle();
+      seat.page.surface.setData("/", page.surface.surface.dataModel.get("/"));
+      page.dispose();
+      return;
+    }
+    put(page, seat);
+  }
+
+  async function sessionEnded(asked: { name: string; context: Json }): Promise<void> {
     const had = signedIn();
     await door.forget();
     signedIn.set(false);
-    pending = asked?.name === HOME ? null : asked;
+    pending = asked.name === HOME ? null : asked;
     await open(SIGN_IN, {}, "root");
     if (had) notice.set({ text: say("screen.signed_out"), offline: false });
-  }
-
-  /** The screen on top, read again about the same thing. */
-  async function again(): Promise<void> {
-    const top = nav.routes().at(-1);
-    if (top !== undefined) await open(top.name, top.context, "replace");
   }
 
   async function granted(token: string, next: unknown): Promise<void> {
@@ -378,7 +444,7 @@ export function createShell(door: Door): Shell {
   let reads: ReadonlySet<string> | null = null;
 
   async function onlyReads(page: Page, name: string): Promise<boolean> {
-    if (AT_THE_DOOR.has(page.name)) return false;
+    if (page.atTheDoor) return false;
     if (reads === null) {
       const described = await read(
         page,
@@ -408,12 +474,12 @@ export function createShell(door: Door): Shell {
     );
 
   /** What a part of a screen started without a press. */
-  async function byItself(page: Page, name: string, context: Json, source: string): Promise<void> {
+  async function byItself(page: Page, name: string, context: Json, source: string): Promise<boolean> {
     if (!Object.hasOwn(BY_ITSELF, name)) {
-      const again = (): void => void byItself(page, name, context, source);
-      const record = await read(page, await reading(page, name, context, again));
+      const retry = (): void => void byItself(page, name, context, source);
+      const record = await read(page, await reading(page, name, context, retry));
       if (record !== null) page.answer(record);
-      return;
+      return record !== null;
     }
     const slot = intentSlot(name, source);
     const payload = payloadOf(context);
@@ -422,17 +488,19 @@ export function createShell(door: Door): Shell {
       const key = mine.key(slot, payload);
       await door.send({ name, context, surfaceId: page.surface.surfaceId, source, key });
       mine.settle(slot, payload, "landed");
+      return true;
     } catch (error) {
       // Nobody asked for it, so nobody is told.
       if (!(error instanceof NetFault)) throw error;
+      return false;
     }
   }
 
   let searches = 0;
   async function search(page: Page, key: string, name: string, input: Json): Promise<void> {
     const mine = ++searches;
-    const again = (): void => void search(page, key, name, input);
-    const answer = await reading(page, name, input, again);
+    const retry = (): void => void search(page, key, name, input);
+    const answer = await reading(page, name, input, retry);
     if (mine !== searches) return;
     const record = await read(page, answer);
     if (record === null) return;
@@ -475,8 +543,9 @@ export function createShell(door: Door): Shell {
     }
   }
 
-  /** A write, sent once. It is never repeated without the person, and when they
-   *  send the same again before a page showed it done, it carries the same
+  /** A write, sent once; answers whether it was done, and until then what was
+   *  typed stays where it is. It is never repeated without the person, and when
+   *  they send the same again before a page showed it done, it carries the same
    *  retry key, so the server does it once. */
   async function write(
     page: Page,
@@ -484,54 +553,58 @@ export function createShell(door: Door): Shell {
     context: Json,
     source: string,
     from: { readonly type: string; readonly properties: Json } | undefined,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const seat = seatOf(page);
     const slot = intentSlot(name, source);
     const payload = payloadOf(context);
     const mine = intents;
     const key = mine.key(slot, payload);
-    writing = true;
+    writing.add(seat);
     let answer: Answer | undefined;
     try {
       answer = await asking(
         () => door.send({ name, context, surfaceId: page.surface.surfaceId, source, key }),
-        { wrote: name },
+        { wrote: name, from: seat },
       );
     } finally {
-      writing = false;
+      writing.delete(seat);
     }
-    if (answer === undefined || gone) return;
+    if (answer === undefined) return false;
     if (answer.kind === "refused") {
       const { code, params } = answer.refusal;
       const attempt = attemptOf(answer.status, code);
       mine.settle(slot, payload, attempt);
-      if (code === "once.in_flight") {
+      if (code === "once.in_flight" && isOpen(seat)) {
         notice.set({ text: say("fault.in_flight"), offline: false });
-        return;
+        return false;
       }
       // 503 is the door's own "not now", said before anything is done.
       if (answer.status >= 500 && answer.status !== 503) {
-        notice.set({ text: `${words(code, params)} ${unanswered(name, false)}`, offline: false });
-        return;
+        notice.set({ text: `${words(code, params)} ${unanswered(name, false, seat)}`, offline: false });
+        return false;
       }
-      if (answer.refusal.code === "identity.second_step_too_many_wrong") {
+      if (code === "identity.second_step_too_many_wrong") {
         await open(SIGN_IN, {}, "root");
         refuse(answer.refusal);
-      } else if (answer.status === 401 && !AT_THE_DOOR.has(page.name)) {
+      } else if (answer.status === 401 && !page.atTheDoor) {
         await sessionEnded({ name: page.name, context: page.context });
       } else refuse(answer.refusal);
-      return;
+      return false;
     }
     const settle = (): void => mine.settle(slot, payload, "landed");
-    if (answer.kind !== "record") return settle();
+    if (answer.kind !== "record") {
+      settle();
+      return true;
+    }
     const record = answer.record;
     if (typeof record["token"] === "string") {
       settle();
       await granted(record["token"], record["next"]);
-      return;
+      return true;
     }
     page.answer(record);
     const told = saidOf(record);
-    notice.set(null);
+    if (isOnTop(seat)) notice.set(null);
     // A form that shows part of its answer stays, and a field's or a table's
     // own question changed nothing.
     if (
@@ -541,18 +614,41 @@ export function createShell(door: Door): Shell {
       from.type === "Table"
     ) {
       settle();
-      if (isRepeated(record)) notice.set(told);
-      return;
+      if (isRepeated(record)) {
+        notice.set(told);
+        done = { page, source, told };
+        setTimeout(() => (done = null), 0);
+      }
+      return true;
     }
     unshown.push(settle);
-    const after = from.properties["after"];
+    // The renderer hears first that it was done, and empties what was typed. It
+    // would then open by itself what comes after, and the app does that.
+    done = { page, source };
+    setTimeout(() => {
+      done = null;
+      if (!gone) void afterIt(seat, from.properties["after"], told);
+    }, 0);
+    return true;
+  }
+
+  /** What follows a write that was done. An answer may come late: it changes
+   *  the page it was sent from, and no other that was opened meanwhile. */
+  async function afterIt(seat: Seat, after: unknown, told: Notice | null): Promise<void> {
     if (after === "back") {
-      nav.pop();
-      await again();
-    } else if (typeof after === "string" && after.startsWith("screen:")) {
-      await open(after, page.context, after === page.name ? "replace" : "push");
+      const top = isOnTop(seat);
+      if (top) nav.pop();
+      else if (isOpen(seat)) nav.remove(seat.page);
+      const under = nav.routes().at(-1);
+      if (top && under !== undefined) await again(seatOf(under));
+    } else if (
+      typeof after === "string" &&
+      after.startsWith("screen:") &&
+      after !== seat.page.name
+    ) {
+      if (isOnTop(seat)) await open(after, seat.page.context, "push", seat);
     } else {
-      await again();
+      await again(seat);
     }
     // What the page now drawn could not be read for matters more.
     if (told !== null && notice() === null) notice.set(told);
@@ -567,15 +663,15 @@ export function createShell(door: Door): Shell {
     return { text: words(said["code"], params), offline: false };
   }
 
-  /** What a part of a screen sent. Answers whether the renderer must keep the form. */
-  function act(
-    page: Page,
-    action: { readonly name: string; readonly sourceComponentId: string; readonly context: Json },
-  ): boolean {
+  /** What a part of a screen sent. Answers whether it was done: the renderer
+   *  keeps what was typed until then. */
+  async function act(page: Page, action: Sending): Promise<boolean> {
     const { name, context, sourceComponentId } = action;
+    const before = done?.page === page && done.source === sourceComponentId ? done : null;
+    if (before !== null && before.told === undefined) return true;
     if (NOT_HERE.has(name) || name.startsWith("export:")) {
       notice.set({ text: say("screen.not_here"), offline: false });
-      return true;
+      return false;
     }
     const from = page.surface.surface.components.get(sourceComponentId);
     // A form, and a button that names nothing itself, act on what the screen
@@ -587,8 +683,12 @@ export function createShell(door: Door): Shell {
         ? { ...page.context, ...context }
         : context;
     if (name.startsWith("screen:")) {
-      void open(name, about, name === page.name ? "replace" : "push");
-      return false;
+      const seat = seatOf(page);
+      // The answers to what was asked of it before are older than this one.
+      if (name === page.name) seat.asked += 1;
+      const opened = await open(name, about, name === page.name ? seat : "push", seat);
+      if (opened && before?.told) notice.set(before.told);
+      return opened;
     }
     // A table's own search, or a form that narrows one.
     const table =
@@ -599,17 +699,17 @@ export function createShell(door: Door): Shell {
       const rows = table.properties["rows"];
       const path = isObject(rows) ? rows["@path"] : undefined;
       if (typeof path === "string") {
-        void search(page, path.replace(/^\//, ""), name, context);
-        return true;
+        await search(page, path.replace(/^\//, ""), name, context);
+        // What narrows a list stays beside it.
+        return false;
       }
     }
-    if (!pressed(from, name)) {
-      void byItself(page, name, context, sourceComponentId);
+    if (!pressed(from, name)) return byItself(page, name, context, sourceComponentId);
+    if (writing.has(seatOf(page))) {
+      notice.set({ text: say("fault.in_flight"), offline: false });
       return false;
     }
-    if (writing) return true;
-    void write(page, name, about, sourceComponentId, from);
-    return from?.type === "Form" || from?.properties["after"] !== undefined;
+    return write(page, name, about, sourceComponentId, from);
   }
 
   // A line that comes back asks again for what it lost.

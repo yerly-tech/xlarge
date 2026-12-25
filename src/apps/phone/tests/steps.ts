@@ -12,6 +12,10 @@ export const xl = (servers: readonly FakeServer[], options: Partial<OpenOptions>
     network: network(...servers),
   });
 
+/** How often the server was asked for an action. */
+export const asked = (app: App, name: string): number =>
+  app.requests().filter((request) => request.body?.includes(`"name":"${name}"`)).length;
+
 export async function toOwnServer(app: App, address: string, key: string): Promise<void> {
   await app.waitFor("id:own");
   await app.press("id:own");

@@ -1,0 +1,279 @@
+/** What a person typed is theirs until the server has said that it was done. */
+
+import { describe, expect, test, type App } from "nsh/test";
+import en from "../client/i18n/en.json";
+import { FakeServer, screen } from "./fake";
+import { asked, place, xl } from "./steps";
+
+const ONE = "https://one.example.com";
+const FORM = "screen:partners.form";
+const RECORD = "screen:partners.partner";
+const NO_LINE = "io: Network is unreachable";
+
+type Part = Record<string, unknown>;
+
+const LIST_COLUMNS = [{ field: "name", label: "partners.field.name" }];
+const NAME: Part = { id: "name", component: "Field", field: "name", label: "partners.field.name" };
+
+async function signedIn(ready: (server: FakeServer) => void = () => undefined): Promise<{
+  app: App;
+  server: FakeServer;
+}> {
+  const server = new FakeServer(ONE, { key: "one" });
+  server.sessions.add("kept");
+  for (const name of ["talk.write", "partners.update", "partners.create", "dashboards.save"]) {
+    server.writes.set(name, () => ({ id: "done" }));
+  }
+  server.screens.set("screen:shell.boards", screen("screen:shell.boards", [
+    { component: "Text", text: "The boards" },
+  ]));
+  ready(server);
+  const app = await xl([server], {
+    storage: { place: place(ONE, "one"), [`session ${ONE} one`]: "kept" },
+  });
+  await app.waitFor("text:Customer 1 of one");
+  return { app, server };
+}
+
+async function onRecord(): Promise<{ app: App; server: FakeServer }> {
+  const at = await signedIn();
+  await at.app.press("label:Customer 2 of one");
+  await at.app.waitFor("id:partners.partner:talk:text");
+  return at;
+}
+
+async function onForm(
+  parts: readonly Part[],
+  model: Part = {},
+): Promise<{ app: App; server: FakeServer }> {
+  const at = await signedIn((server) => void server.screens.set(FORM, screen(FORM, parts, model)));
+  await at.app.press("text:Add partner");
+  await at.app.waitFor(`id:scroll:${FORM}`);
+  return at;
+}
+
+const said = (app: App): string => app.texts().join(" ");
+
+/** Sends it when the line is gone, when the server refuses it and when the
+ *  answer is lost, looks each time at what was typed, and then sends it. */
+async function survives(
+  { app, server }: { app: App; server: FakeServer },
+  write: string,
+  send: () => Promise<void>,
+  typed: () => unknown,
+): Promise<void> {
+  const before = typed();
+  server.down = NO_LINE;
+  await app.setNetworkState({ kind: "none" });
+  await send();
+  await app.waitFor("id:notice");
+  expect(["no line", typed()]).toEqual(["no line", before]);
+  expect(said(app)).toContain(en["fault.not_sent"]);
+  server.down = null;
+  await app.setNetworkState({ kind: "wifi" });
+  await app.press("id:dismiss");
+
+  server.fails.set(write, { status: 400, body: { code: "partners.title.list" } });
+  await send();
+  await app.waitFor("id:notice-text");
+  expect(["refused", typed()]).toEqual(["refused", before]);
+  expect(said(app)).toContain("Partners");
+  server.fails.clear();
+  await app.press("id:dismiss");
+  expect(server.did).toEqual([]);
+
+  server.loses = "to a proxy";
+  await send();
+  await app.waitFor("id:notice");
+  expect(["lost", typed()]).toEqual(["lost", before]);
+  expect(said(app)).toContain(en["fault.maybe_sent"]);
+  server.loses = "nothing";
+
+  // The same again: the server did it the first time, and the app says so.
+  await send();
+  await app.waitFor(`text:${en["write.repeated"]}`);
+  expect(server.did.map((each) => each.name)).toEqual([write]);
+}
+
+describe("what was typed stays until it was done", () => {
+  test("in the message box of a record", async () => {
+    const at = await onRecord();
+    const { app, server } = at;
+    const box = "id:partners.partner:talk:text";
+    await app.type(box, "Call back on Monday");
+    await survives(at, "talk.write", () => app.press("id:partners.partner:talk:send"), () => app.value(box));
+    expect(server.did[0]?.input["text"]).toBe("Call back on Monday");
+    // Then the record is read again, once, and the box is empty.
+    await app.waitUntil(() => (app.value(box) ?? "") === "");
+    await app.wait(100);
+    expect(asked(app, RECORD)).toBe(2);
+  });
+
+  test("in a row of a record that is corrected", async () => {
+    const at = await onRecord();
+    const { app, server } = at;
+    const box = "id:partners.partner:details:edit:city";
+    await app.press("id:partners.partner:details:value:city");
+    await app.type(box, "Izmir");
+    await survives(at, "partners.update", () => app.press("id:partners.partner:details:save:city"), () => app.value(box));
+    expect(server.did[0]?.input["city"]).toBe("Izmir");
+    await app.waitFor(box, { state: "gone" });
+  });
+
+  test("in a form of several pages that opens nothing after it", async () => {
+    const at = await onForm([
+      { component: "Wizard", submit: "partners.create", children: ["page"] },
+      { id: "page", component: "Card", plain: true, children: ["name"] },
+      NAME,
+    ]);
+    const { app, server } = at;
+    const box = "id:partners.form:name";
+    await app.type(box, "Harbor Tools");
+    await survives(at, "partners.create", () => app.press("id:partners.form:root:next"), () => app.value(box));
+    expect(server.did[0]?.input).toEqual({ name: "Harbor Tools" });
+  });
+
+  test("in the form a table draws for a board", async () => {
+    const at = await onForm(
+      [{ component: "Table", build: "dashboards.save", columns: LIST_COLUMNS, rows: { "@path": "/boards" } }],
+      { boards: [] },
+    );
+    const { app, server } = at;
+    await app.type("id:partners.form:root:build:name", "Sales");
+    await app.type("id:partners.form:root:build:title", "This month");
+    await app.press("id:partners.form:root:build:add");
+    const card = "id:partners.form:root:build:card:0";
+    await app.waitFor(card);
+    await survives(at, "dashboards.save", () => app.press("id:partners.form:root:build:save"), () => [
+      app.value("id:partners.form:root:build:name"),
+      app.shows(card),
+    ]);
+    expect((server.did[0]?.input["cards"] as unknown[]).length).toBe(1);
+    await app.waitFor("text:The boards");
+  });
+
+  test("in a form in a window of its own, and the window stays open", async () => {
+    const at = await onForm([
+      { component: "Form", submit: "partners.create", dialog: true, title: "partners.title.list", children: ["name"] },
+      NAME,
+    ]);
+    const { app } = at;
+    const box = "id:partners.form:name";
+    await app.press("id:partners.form:root:open");
+    await app.type(box, "Harbor Tools");
+    await survives(at, "partners.create", () => app.press("id:partners.form:root:submit"), () => app.value(box));
+    await app.waitFor(box, { state: "gone" });
+  });
+});
+
+describe("what was typed beside a write that was done", () => {
+  test("stays while the record is read again, the next message too", async () => {
+    const { app, server } = await onRecord();
+    const box = "id:partners.partner:talk:text";
+    await app.type(box, "Call back on Monday");
+    server.writes.set("partners.update", (input) => {
+      Object.assign(server.rows[1] ?? {}, { city: input["city"] });
+      return { id: "one-2" };
+    });
+    await app.press("id:partners.partner:details:value:city");
+    await app.type("id:partners.partner:details:edit:city", "Izmir");
+    await app.press("id:partners.partner:details:save:city");
+    // The new value is drawn, and the message is where it was.
+    await app.waitFor("label:City: Izmir");
+    expect(app.value(box)).toBe("Call back on Monday");
+
+    server.slow.set(RECORD, 800);
+    await app.press("id:partners.partner:talk:send");
+    await app.waitUntil(() => (app.value(box) ?? "") === "");
+    await app.type(box, "And on Tuesday");
+    await app.wait(1_000);
+    expect(app.value(box)).toBe("And on Tuesday");
+    expect(server.did.map((each) => each.name)).toEqual(["partners.update", "talk.write"]);
+  });
+});
+
+describe("an answer that comes late", () => {
+  const BACK: readonly Part[] = [
+    { component: "Form", submit: "partners.create", after: "back", children: ["name"] },
+    NAME,
+  ];
+  const box = "id:partners.partner:talk:text";
+
+  test("leaves the page that was opened meanwhile, and what was typed there", async () => {
+    for (const refused of [false, true]) {
+      const { app, server } = await onForm(BACK);
+      server.slow.set("partners.create", 1_500);
+      if (refused) server.fails.set("partners.create", { status: 502, body: "gone" });
+      await app.type("id:partners.form:name", "Harbor Tools");
+      await app.press("id:partners.form:root:submit");
+      await app.back();
+      await app.press("label:Customer 2 of one");
+      await app.waitFor(box);
+      await app.type(box, "Half a thought");
+      await app.wait(1_700);
+      expect(app.shows("text:customer2@one.example")).toBe(true);
+      expect(app.value(box)).toBe("Half a thought");
+      // The form is closed, so nobody is told that it still holds anything.
+      expect(said(app).includes(en["fault.maybe_sent_gone"])).toBe(refused);
+      expect(said(app)).not.toContain(en["fault.maybe_sent"]);
+      await app.back();
+      await app.waitFor("text:Customer 1 of one");
+    }
+  });
+
+  test("reads the page it was sent from again where that lies, under the one on top", async () => {
+    const { app, server } = await onForm([
+      { component: "Card", children: ["form", "go"] },
+      { id: "form", component: "Form", submit: "partners.create", children: ["name"] },
+      NAME,
+      { id: "go", component: "Button", action: RECORD, context: { id: "one-2" }, label: "action.save" },
+    ]);
+    server.slow.set("partners.create", 1_500);
+    await app.type("id:partners.form:name", "Harbor Tools");
+    await app.press("id:partners.form:form:submit");
+    await app.press("id:partners.form:go");
+    await app.waitFor(box);
+    await app.type(box, "Half a thought");
+    await app.waitUntil(() => asked(app, FORM) === 2);
+    await app.wait(100);
+    expect(app.value(box)).toBe("Half a thought");
+    await app.back();
+    await app.waitFor("id:partners.form:name");
+    expect(app.value("id:partners.form:name") ?? "").toBe("");
+  });
+
+  test("does not hold up what is sent from another page, and the same page says that it waits", async () => {
+    const { app, server } = await onRecord();
+    const save = (field: string): Promise<void> => app.press(`id:partners.partner:details:save:${field}`);
+    server.slow.set("partners.update", 1_500);
+    await app.press("id:partners.partner:details:value:city");
+    await app.type("id:partners.partner:details:edit:city", "Izmir");
+    await save("city");
+    await app.type(box, "Call back on Monday");
+    await app.press("id:partners.partner:talk:send");
+    expect(said(app)).toContain(en["fault.in_flight"]);
+    expect(app.value(box)).toBe("Call back on Monday");
+    await app.back();
+    await app.press("label:Customer 3 of one");
+    await app.waitFor("text:customer3@one.example");
+    await app.type(box, "Hello");
+    await app.press("id:partners.partner:talk:send");
+    await app.waitUntil(() => server.did.some((each) => each.name === "talk.write"), { timeout: 1_000 });
+    expect(server.did.map((each) => each.input["text"] ?? each.input["city"])).toEqual(["Izmir", "Hello"]);
+  });
+
+  test("to a page that was gone back from opens nothing over the one that is there", async () => {
+    const { app, server } = await onForm([
+      { component: "Form", submit: "partners.create", after: "screen:shell.boards", children: ["name"] },
+      NAME,
+    ]);
+    server.slow.set("partners.create", 600);
+    await app.type("id:partners.form:name", "Harbor Tools");
+    await app.press("id:partners.form:root:submit");
+    await app.back();
+    await app.waitUntil(() => server.did.length === 1);
+    await app.wait(800);
+    expect(app.shows("text:Customer 1 of one")).toBe(true);
+    expect(asked(app, "screen:shell.boards")).toBe(0);
+  });
+});
