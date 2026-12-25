@@ -82,7 +82,12 @@ fn scheme(tax_number: Option<&str>) -> &'static str {
     }
 }
 
-fn amount(tag: &str, value: Decimal, currency: &str) -> String {
+/// The rules take two decimals. A currency counted in thousandths is written
+/// with two where its third is nought.
+fn amount(tag: &str, mut value: Decimal, currency: &str) -> String {
+    if value.scale() > 2 && value.round_dp(2) == value {
+        value.rescale(2);
+    }
     format!(
         r#"<cbc:{tag} currencyID="{}">{value}</cbc:{tag}>"#,
         esc(currency)
@@ -330,11 +335,34 @@ struct Paper<'a> {
     transport_mode: Option<&'a str>,
     net: Decimal,
     vat: Decimal,
+    /// What stands between the total and what is paid, when no line says it.
+    rounding: Decimal,
     payable: Decimal,
     gross: Decimal,
     taxes: Vec<Tax>,
     withheld: Vec<Withheld>,
     lines: Vec<PaperLine<'a>>,
+}
+
+/// The totals with two decimals, which is all the rules take. A currency
+/// counted in thousandths has a third; each total is rounded on its own then,
+/// and what that leaves between them is said where a rounding is
+/// (`PayableRoundingAmount`), as the European files do it.
+fn carried(mut paper: Paper<'_>) -> Paper<'_> {
+    let two = |value: Decimal| xlarge_platform::money::Rounding::HalfUp.apply(value, 2);
+    let exact = [paper.net, paper.vat, paper.gross, paper.payable]
+        .into_iter()
+        .all(|total| two(total) == total);
+    if exact {
+        return paper;
+    }
+    let withheld = two(paper.withheld.iter().map(|share| share.withheld).sum());
+    paper.net = two(paper.net);
+    paper.vat = two(paper.vat);
+    paper.gross = paper.net + paper.vat;
+    paper.payable = two(paper.payable);
+    paper.rounding = paper.payable - (paper.gross - withheld);
+    paper
 }
 
 fn written(paper: &Paper<'_>) -> String {
@@ -416,6 +444,9 @@ fn written(paper: &Paper<'_>) -> String {
     x += &amount("LineExtensionAmount", paper.net, currency);
     x += &amount("TaxExclusiveAmount", paper.net, currency);
     x += &amount("TaxInclusiveAmount", paper.gross, currency);
+    if !paper.rounding.is_zero() {
+        x += &amount("PayableRoundingAmount", paper.rounding, currency);
+    }
     x += &amount("PayableAmount", paper.payable, currency);
     x += "</cac:LegalMonetaryTotal>";
     for line in &paper.lines {
@@ -541,38 +572,51 @@ fn exempt_of(line: &Line) -> Option<Exempt> {
 /// The document's VAT, by rate and by exemption. One exemption under a rate
 /// takes the rate's own rounded figures; several under one split it by line.
 /// `less` takes the withheld part off, as a withheld return is written.
+///
+/// An advance that covers the whole invoice takes back all the VAT charged at
+/// its rate. The two are written apart then: together they are a nought, which
+/// the rules read as VAT nobody was charged.
 fn taxes_of(invoice: &Invoice, less: bool) -> Vec<Tax> {
     let mut out = Vec::new();
     for share in &invoice.vat_by_rate {
-        let mut found: Vec<Tax> = Vec::new();
+        let mut found: Vec<(bool, Tax)> = Vec::new();
         let mut withheld = Decimal::ZERO;
-        for line in invoice
+        let lines: Vec<&Line> = invoice
             .lines
             .iter()
             .filter(|line| line.row.vat_code == share.code && line.row.vat_rate == share.rate)
-        {
+            .collect();
+        let covered = share.vat.is_zero() && lines.iter().any(|line| line.vat > Decimal::ZERO);
+        for line in lines {
+            let back = covered && line.vat < Decimal::ZERO;
             let exempt = exempt_of(line);
             let held = if less { line.withheld } else { Decimal::ZERO };
             withheld += held;
-            match found.iter_mut().find(|tax| tax.exempt == exempt) {
-                Some(tax) => {
+            match found
+                .iter_mut()
+                .find(|(taken, tax)| *taken == back && tax.exempt == exempt)
+            {
+                Some((_, tax)) => {
                     tax.base += line.net;
                     tax.vat += line.vat - held;
                 }
-                None => found.push(Tax {
-                    rate: share.rate,
-                    exempt,
-                    base: line.net,
-                    vat: line.vat - held,
-                }),
+                None => found.push((
+                    back,
+                    Tax {
+                        rate: share.rate,
+                        exempt,
+                        base: line.net,
+                        vat: line.vat - held,
+                    },
+                )),
             }
         }
         if found.len() > 1 {
-            out.append(&mut found);
+            out.extend(found.into_iter().map(|(_, tax)| tax));
         } else {
             out.push(Tax {
                 rate: share.rate,
-                exempt: found.pop().and_then(|tax| tax.exempt),
+                exempt: found.pop().and_then(|(_, tax)| tax.exempt),
                 base: share.base,
                 vat: share.vat - withheld,
             });
@@ -622,15 +666,33 @@ fn seller_of<'a>(seller: &'a Identity, gln: Option<&'a str>) -> PartyOf<'a> {
     }
 }
 
+/// The number an e-Archive file gives a person who gave none: eleven ones,
+/// beside the person's own two names, as the authority's guide has it.
+const NO_NUMBER_GIVEN: &str = "11111111111";
+
 /// The buyer's number on a file that is not an export's. A customer abroad has
 /// no Turkish one, unless it is an e-invoice user: a company in a free zone.
+/// `names` are a person's two, when the customer is one.
 fn buyer_number<'a>(
     row: &crate::model::InvoiceRow,
     number: Option<&'a str>,
+    names: [Option<&str>; 2],
     profile: &str,
 ) -> Option<&'a str> {
-    if row.customer_country != "TR" && !row.customer_e_invoice && profile != "IHRACAT" {
+    let archived = profile == "EARSIVFATURA";
+    let turkish = filled(number).is_some_and(|number| {
+        matches!(number.len(), 10 | 11) && number.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    if row.customer_country != "TR"
+        && profile != "IHRACAT"
+        && (!row.customer_e_invoice || (archived && !turkish))
+    {
         Some(crate::abroad::NO_TURKISH_NUMBER)
+    } else if archived
+        && filled(number).is_none()
+        && names.into_iter().all(|name| filled(name).is_some())
+    {
+        Some(NO_NUMBER_GIVEN)
     } else {
         number
     }
@@ -695,9 +757,18 @@ pub fn document_with_gln(
             customs: line.row.customs_code.as_deref(),
         })
         .collect();
+    let profile = profile_of(row.profile.as_deref(), back);
     // The cash-rounding plug is part of the extension and of what is payable,
-    // and it carries no VAT (spec 178).
-    let rounding = row.rounding;
+    // and it carries no VAT (spec 178). An export has no line for it: every
+    // line there is goods with a customs code. The authority's guide gives
+    // the totals a place of their own for it, `PayableRoundingAmount`: the
+    // amount between the total and what is paid (UBL-TR common elements 0.7,
+    // MonetaryTotal).
+    let (rounding, apart) = if profile == "IHRACAT" {
+        (Decimal::ZERO, row.rounding)
+    } else {
+        (row.rounding, Decimal::ZERO)
+    };
     if !rounding.is_zero() {
         lines.push(PaperLine {
             id: "Rounding".into(),
@@ -713,8 +784,7 @@ pub fn document_with_gln(
             customs: None,
         });
     }
-    let profile = profile_of(row.profile.as_deref(), back);
-    written(&Paper {
+    written(&carried(Paper {
         profile,
         type_code: type_code(invoice),
         number: row.number.as_deref().unwrap_or(""),
@@ -734,7 +804,15 @@ pub fn document_with_gln(
             .flatten(),
         seller: seller_of(seller, supplier_gln),
         buyer: PartyOf {
-            tax_number: buyer_number(row, row.customer_tax_number.as_deref(), profile),
+            tax_number: buyer_number(
+                row,
+                row.customer_tax_number.as_deref(),
+                [
+                    row.customer_first_name.as_deref(),
+                    row.customer_family_name.as_deref(),
+                ],
+                profile,
+            ),
             gln: customer_gln,
             name: &row.customer_name,
             first_name: row.customer_first_name.as_deref(),
@@ -752,12 +830,13 @@ pub fn document_with_gln(
         transport_mode: row.transport_mode.as_deref(),
         net: invoice.net + rounding,
         vat: invoice.vat - taken,
-        gross: invoice.gross - taken,
+        rounding: apart,
+        gross: invoice.gross - taken - apart,
         payable: invoice.gross - invoice.withheld,
         taxes: taxes_of(invoice, less),
         withheld,
         lines,
-    })
+    }))
 }
 
 /// A price note as UBL-TR (spec 178).
@@ -769,8 +848,9 @@ pub fn document_with_gln(
 /// A debit is a sale. GIB's InvoiceTypeCode list has no debit-note type: the
 /// codes are SATIS, IADE, TEVKIFAT, TEVKIFATIADE, ISTISNA, OZELMATRAH and
 /// IHRACKAYITLI. A price difference or late interest that raises the original
-/// is therefore an ordinary sale invoice (ISTISNA when its line is exempt),
-/// and the original is named in a note. BillingReference is how an IADE
+/// is therefore an ordinary sale invoice (ISTISNA when its line is exempt,
+/// IHRACKAYITLI when the original is a registered export), and the original is
+/// named in a note. BillingReference is how an IADE
 /// points back; a SATIS does not carry one.
 ///
 /// The stored lines have no quantity. UBL requires InvoicedQuantity, so the
@@ -837,10 +917,12 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         "IHRACAT" => "EARSIVFATURA",
         profile => profile,
     };
-    written(&Paper {
+    written(&carried(Paper {
         profile,
         type_code: match (credit, exempted) {
             (true, _) => "IADE",
+            // It raises a sale that was one, and its lines say so (7xx).
+            (false, _) if row.registered_export => "IHRACKAYITLI",
             (false, true) => "ISTISNA",
             (false, false) => "SATIS",
         },
@@ -850,7 +932,11 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         notes,
         currency: &note.currency,
         base_currency: &note.base_currency,
-        rate: note.rate.zip(row.rate_day.as_deref()),
+        // An invoice from before the rate's day was kept had the rate of its
+        // own day.
+        rate: note
+            .rate
+            .zip(row.rate_day.as_deref().or(row.issued_on.as_deref())),
         original: credit.then(|| {
             (
                 original,
@@ -859,7 +945,15 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         }),
         seller: seller_of(seller, None),
         buyer: PartyOf {
-            tax_number: buyer_number(row, note.customer_tax_number.as_deref(), profile),
+            tax_number: buyer_number(
+                row,
+                note.customer_tax_number.as_deref(),
+                [
+                    note.customer_first_name.as_deref(),
+                    note.customer_family_name.as_deref(),
+                ],
+                profile,
+            ),
             gln: None,
             name: &row.customer_name,
             first_name: note.customer_first_name.as_deref(),
@@ -877,12 +971,13 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         transport_mode: row.transport_mode.as_deref(),
         net: note.net,
         vat: note.vat,
+        rounding: Decimal::ZERO,
         gross: note.gross,
         payable: note.gross,
         taxes,
         withheld: Vec::new(),
         lines,
-    })
+    }))
 }
 
 /// The file the action and the mailing hand out, the same bytes each time:

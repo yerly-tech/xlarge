@@ -55,7 +55,7 @@ pub(super) struct World {
     pub(super) ctx: Ctx,
 }
 
-fn d(text: &str) -> Decimal {
+pub(super) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
@@ -170,7 +170,7 @@ pub(super) async fn whole_seller(world: &World) -> Result<()> {
     .await
 }
 
-async fn partner(world: &World, card: serde_json::Value) -> Result<String> {
+pub(super) async fn partner(world: &World, card: serde_json::Value) -> Result<String> {
     Ok(xlarge_module_partners::actions::create(
         &world.handle,
         serde_json::from_value(card).expect("a partner"),
@@ -179,7 +179,7 @@ async fn partner(world: &World, card: serde_json::Value) -> Result<String> {
     .id)
 }
 
-async fn receives(
+pub(super) async fn receives(
     world: &World,
     partner: &str,
     profile: Option<&str>,
@@ -215,7 +215,12 @@ pub(super) async fn company(world: &World, name: &str, tax: &str) -> Result<Stri
     .await
 }
 
-async fn draft(
+/// A customer with a name and nothing else.
+pub(super) async fn bare(world: &World, name: &str) -> Result<String> {
+    partner(world, json!({ "name": name, "kind": "customer" })).await
+}
+
+pub(super) async fn draft(
     world: &World,
     partner: &str,
     currency: Option<&str>,
@@ -251,7 +256,7 @@ async fn draft(
     invoices::get(&world.handle, &draft.row.id).await
 }
 
-async fn issue(world: &World, draft: &Invoice, rate: Option<&str>) -> Result<Invoice> {
+pub(super) async fn issue(world: &World, draft: &Invoice, rate: Option<&str>) -> Result<Invoice> {
     let now = invoices::get(&world.handle, &draft.row.id).await?;
     invoices::issue(
         &world.ctx,
@@ -264,13 +269,13 @@ async fn issue(world: &World, draft: &Invoice, rate: Option<&str>) -> Result<Inv
     .await
 }
 
-async fn file(world: &World, invoice: &Invoice) -> Result<String> {
+pub(super) async fn file(world: &World, invoice: &Invoice) -> Result<String> {
     let seller = identity::get(&world.handle).await?;
     ubl::file(&world.handle, invoice, &seller).await
 }
 
 /// The draft marked as a sale recorded for a later export.
-async fn for_export(world: &World, draft: &Invoice) -> Result<Invoice> {
+pub(super) async fn for_export(world: &World, draft: &Invoice) -> Result<Invoice> {
     invoices::update(
         &world.ctx,
         serde_json::from_value(json!({
@@ -282,7 +287,7 @@ async fn for_export(world: &World, draft: &Invoice) -> Result<Invoice> {
 }
 
 /// A fiscal position that sends 20% to `to` and keeps `code` with it.
-async fn position(world: &World, name: &str, to: &str, code: &str) -> Result<String> {
+pub(super) async fn position(world: &World, name: &str, to: &str, code: &str) -> Result<String> {
     let made = fiscal::save(
         &world.handle,
         serde_json::from_value(json!({ "name": name, "exemptionCode": code })).expect("one"),
@@ -1074,7 +1079,7 @@ async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named()
 }
 
 /// What the file cannot go without is asked for before a number is taken,
-/// naming the partner and the field; an e-Archive customer is not asked.
+/// naming the partner and the field.
 #[tokio::test]
 async fn a_missing_field_is_asked_for_before_the_number_is_taken() -> Result<()> {
     let world = ready().await?;
@@ -1245,6 +1250,62 @@ async fn a_missing_field_is_asked_for_before_the_number_is_taken() -> Result<()>
         .await
         .expect_err("customs code");
     refused(&err, "invoice.file_needs_customs_code", "lines");
+    Ok(())
+}
+
+/// An export of goods whose total is rounded to cash: every line of its file is
+/// goods with a customs code, so the difference stands in the totals, where the
+/// authority's guide has a place for it.
+#[tokio::test]
+async fn an_export_rounded_to_cash_says_so_in_its_totals() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    rounding::set(
+        &world.ctx,
+        serde_json::from_value(json!({ "enabled": true, "step": "1.00", "account": "679" }))
+            .expect("a setting"),
+    )
+    .await?;
+    let abroad = partner(
+        &world,
+        json!({ "name": "Rhein Labor", "kind": "customer", "city": "Cologne" }),
+    )
+    .await?;
+    receives(&world, &abroad, None, None, Some("DE")).await?;
+    let goods = draft(&world, &abroad, Some("EUR"), &[]).await?;
+    invoices::add_line(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": goods.row.id, "product": "BUFFER", "qty": "1", "unitPrice": "10.25",
+            "vatCode": "KDV0",
+        }))
+        .expect("a line"),
+    )
+    .await?;
+    let goods = invoices::get(&world.handle, &goods.row.id).await?;
+    rounding::set_incoterm(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": goods.row.id, "version": goods.row.version,
+            "incoterm": "CIF", "transportMode": "3",
+        }))
+        .expect("the terms"),
+    )
+    .await?;
+    let sent = issue(&world, &goods, Some("47.5")).await?;
+    assert_eq!(sent.row.rounding, d("-0.25"));
+    assert_eq!(sent.gross, d("10"));
+    let xml = file(&world, &sent).await?;
+    assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+    assert_eq!(xml.matches("<cac:InvoiceLine>").count(), 1, "{xml}");
+    for total in [
+        r#"<cbc:TaxExclusiveAmount currencyID="EUR">10.25<"#,
+        r#"<cbc:TaxInclusiveAmount currencyID="EUR">10.25<"#,
+        r#"<cbc:PayableRoundingAmount currencyID="EUR">-0.25<"#,
+        r#"<cbc:PayableAmount currencyID="EUR">10.00<"#,
+    ] {
+        assert!(xml.contains(total), "{total}\n{xml}");
+    }
     Ok(())
 }
 
@@ -1710,7 +1771,7 @@ async fn an_address_is_taken_whole_or_not_at_all() -> Result<()> {
     Ok(())
 }
 
-async fn raw(world: &World, sql: &str, id: &str) -> Result<()> {
+pub(super) async fn raw(world: &World, sql: &str, id: &str) -> Result<()> {
     world
         .handle
         .conn()

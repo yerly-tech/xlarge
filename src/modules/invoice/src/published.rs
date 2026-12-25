@@ -41,6 +41,9 @@ pub async fn seller(handle: &Handle) -> Result<Seller> {
     })
 }
 
+/// The tax authority's rules, which edocument's checks read as well.
+pub use crate::rules;
+
 /// The writer of a party and an address on the tax authority's files, for the
 /// module that writes the despatch advice: one shape for both files.
 pub use crate::ubl::{PartyOf, address as party_address, party_parts};
