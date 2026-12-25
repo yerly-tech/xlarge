@@ -51,7 +51,6 @@ impl published::SellerAccount for Account {
 }
 
 pub(super) struct World {
-    pub(super) db: Db,
     pub(super) handle: Handle,
     pub(super) ctx: Ctx,
 }
@@ -145,7 +144,7 @@ pub(super) async fn ready() -> Result<World> {
         "2026-08-01",
     )
     .await?;
-    Ok(World { db, handle, ctx })
+    Ok(World { handle, ctx })
 }
 
 async fn seller(world: &World, change: serde_json::Value) -> Result<()> {
