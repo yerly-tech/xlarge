@@ -1,0 +1,1 @@
+- The assistant finds a short name that was split in two also beside a line break, an emoji or a currency sign, and a name beside an e-mail address.

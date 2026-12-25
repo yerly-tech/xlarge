@@ -129,7 +129,7 @@ pub fn rewrite(
     // The names, grouped by their folded form so two records with one name are
     // one match with two candidates.
     let (plain, at) = guard::folded(text);
-    let map = RawMap::new(&at, plain.len());
+    let map = guard::RawMap::new(&at, plain.len());
     let mut groups: Vec<(String, Vec<&DisplayName>)> = Vec::new();
     for name in names {
         if name.folded.len() < guard::SHORTEST_NAME {
@@ -149,7 +149,7 @@ pub fn rewrite(
         // A common key can only come from a one-word display name: folding
         // "Ada" is "ada", and "Ada Kafe" is "adakafe".
         let one_word_common = COMMON.contains(&folded.as_str());
-        for (start, _) in plain.match_indices(folded.as_str()) {
+        for start in guard::matches(&plain, folded) {
             let Some(raw_start) = map.start(start) else {
                 continue;
             };
@@ -193,6 +193,14 @@ pub fn rewrite(
             });
         }
     }
+
+    // A match that touches an e-mail, a phone or another of those that win over
+    // a name is none, so it must not take the place of a name beside it.
+    occurrences.retain(|found| {
+        !paired
+            .iter()
+            .any(|(start, end, kind)| *kind != "number" && found.start < *end && *start < found.end)
+    });
 
     // turkish-on-purpose: the overlapping names and the words around them are Turkish.
     // A longer name wins where two names overlap: `Deniz Yılmaz` is one name,
@@ -282,43 +290,6 @@ struct Edit {
     start: usize,
     end: usize,
     replacement: String,
-}
-
-/// The raw span of each folded byte, so a match in the folded text can become
-/// the person's original spelling.
-struct RawMap {
-    starts: Vec<usize>,
-    ends: Vec<usize>,
-}
-
-impl RawMap {
-    fn new(at: &[usize], len: usize) -> Self {
-        let mut starts = vec![usize::MAX; len];
-        let mut ends = vec![0; len];
-        for (raw, folded) in at.iter().enumerate() {
-            if *folded == usize::MAX || *folded >= len {
-                continue;
-            }
-            starts[*folded] = starts[*folded].min(raw);
-            ends[*folded] = ends[*folded].max(raw + 1);
-        }
-        Self { starts, ends }
-    }
-
-    fn start(&self, folded: usize) -> Option<usize> {
-        self.starts
-            .get(folded)
-            .copied()
-            .filter(|at| *at != usize::MAX)
-    }
-
-    fn end(&self, folded_end: usize) -> Option<usize> {
-        folded_end
-            .checked_sub(1)
-            .and_then(|last| self.ends.get(last))
-            .copied()
-            .filter(|at| *at != 0)
-    }
 }
 
 /// Whether a match is a whole word: no letter or digit touches it.
@@ -521,6 +492,26 @@ mod tests {
         let mut references = References::for_a_run();
         match rewrite(&names(), text, &[], &mut references) {
             Rewrite::Words(words) => words,
+            Rewrite::Choose(candidates) => panic!("unexpected choice: {candidates:?}"),
+        }
+    }
+
+    /// The end of a word and a name's first letter are the name's own letters
+    /// once more: the name after them is still seen.
+    #[test]
+    fn a_name_after_a_word_that_ends_as_it_begins_is_seen() {
+        assert_eq!(words("load Ada"), "load @n1");
+        assert_eq!(words("Ad Ada"), "Ad @n1");
+        assert_eq!(words("tun Deniz"), "tun @n1");
+    }
+
+    /// `Ana, ana` would be the longer match and is part of an address.
+    #[test]
+    fn a_name_beside_an_address_is_not_lost_to_a_match_inside_it() {
+        let names = [DisplayName::new("Ana Ana", "contact", "contact:ana")];
+        let mut references = References::for_a_run();
+        match rewrite(&names, "Ann Ana Ana, ana@b.co", &[], &mut references) {
+            Rewrite::Words(words) => assert_eq!(words, "Ann @n1, @p1"),
             Rewrite::Choose(candidates) => panic!("unexpected choice: {candidates:?}"),
         }
     }
