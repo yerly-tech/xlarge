@@ -2,7 +2,7 @@ key = "accounting"
 name = "Accounting"
 group = "commercial"
 edition = "community"
-schema_version = 38
+schema_version = 39
 # A journal line may name a partner; a tax rate names its ledger account; the
 # posting run reads what invoice issued, was paid and came back, and rounds
 # what goods cost to the places of the workspace's currency. What stock and
@@ -229,7 +229,7 @@ quantities = [
   "posting_intake.amount", "posting_intake.lines.*.qty", "posting_intake.lines.*.cost",
   # A period budget (schema version 33): the amount a line watches, and the
   # counters the two tables move on every write.
-  "budget_line.amount", "budget_line.version", "budget.version",
+  "budget_line.amount", "budget_line.places", "budget_line.version", "budget.version",
 ]
 
 # Rule number to the phase that will hold it, or to the module it really

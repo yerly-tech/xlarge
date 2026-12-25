@@ -14,6 +14,7 @@ pub(super) fn ubl(
     invoice: &Invoice,
     seller: &Identity,
     extras: &FileExtras<'_>,
+    rounding: Decimal,
     xrechnung: bool,
 ) -> String {
     let row = &invoice.row;
@@ -89,11 +90,14 @@ pub(super) fn ubl(
     ));
     x.push_str(&ubl_tax(invoice, currency));
     let extension = invoice.net + invoice.row.rounding;
-    let payable = invoice.gross - invoice.withheld;
+    let payable = invoice.gross - invoice.withheld + rounding;
     x.push_str("<cac:LegalMonetaryTotal>");
     x.push_str(&amount("LineExtensionAmount", extension, currency));
     x.push_str(&amount("TaxExclusiveAmount", extension, currency));
     x.push_str(&amount("TaxInclusiveAmount", invoice.gross, currency));
+    if !rounding.is_zero() {
+        x.push_str(&amount("PayableRoundingAmount", rounding, currency));
+    }
     x.push_str(&amount("PayableAmount", payable, currency));
     x.push_str("</cac:LegalMonetaryTotal>");
     for line in &invoice.lines {

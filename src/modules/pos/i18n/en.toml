@@ -195,7 +195,7 @@
 "pos.field.version" = "Version"
 "pos.field.note" = "Note"
 "pos.field.positions" = "Lines, counted from one"
-"pos.field.tip" = "Tip, kuruş"
+"pos.field.tip" = "Tip"
 "pos.field.due" = "Paid"
 "pos.field.loyalty_discount" = "Loyalty discount"
 "pos.field.sale" = "Sale"

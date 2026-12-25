@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 38 |
+| Schema version | 39 |
 
 ## What it holds
 
@@ -26,7 +26,8 @@ the ledger's card on the management overview.
 - **The journal** (`journal_entry`): numbered entries of balanced lines, each
   line an account, a partner where it carries one, a debit or a credit. Kept;
   a mistake is reversed by another entry, on the same journal. A line may also
-  carry analytic portions, in whole kuruş, copied from the document's
+  carry analytic portions, in whole minor units of the
+  workspace's currency, copied from the document's
   distribution. Each entry belongs to one journal: sales (`SAT-`), purchase
   (`ALS-`), bank (`BNK-`), cash (`NAK-`) or general (`YEV-`). Each journal
   numbers its own entries, again each year. A posting chooses the journal
@@ -75,7 +76,7 @@ the ledger's card on the management overview.
   account beats a general one; two that name the same thing, the lower code.
   It lands on the income or expense line, or on the stock line when the
   entry has neither. The report adds those portions by analytic account and
-  period, in whole kuruş. A debit portion is positive and a credit portion is
+  period, in the same minor units. A debit portion is positive and a credit portion is
   negative, so a reversal nets to zero.
 - **Months** (`fiscal_period`, `fiscal_period_key`): closed by the owner,
   reopened with a reason; nothing is written into a closed month.
@@ -142,7 +143,9 @@ the ledger's card on the management overview.
   actuals are never stored: the budgets screen reads them from the journal,
   the VUK ledger, over the line's days, an income, liability or equity
   account read the other way up, and an analytic line reading only its cost
-  centre's portions. A blocking budget is enforced by the journal's own
+  centre's portions, at the places of the workspace's currency. The line
+  keeps those places (schema version 39), because the journal's event cannot
+  read the workspace's currency. A blocking budget is enforced by the journal's own
   event: the entry that would pass it is refused, and two entries posting to
   one budget line at the same moment collide on the line's key row, so the
   one run again reads the other's write. Only the VUK row of a pair is

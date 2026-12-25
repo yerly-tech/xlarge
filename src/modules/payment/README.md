@@ -31,5 +31,6 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 ## The rules the code keeps
 
 - A card provider is asked for an amount in the unit its own document names, which is not always the currency's own: Stripe and Adyen count an Icelandic króna times a hundred, PayPal counts whole forints. The table of each is in `src/units.rs`. An amount in an answer or a notice is read back at the same unit.
+- A PayTR refund names the order's own number and is signed over the store's number, that order, the amount and the store's salt, as PayTR's refund page says. The salt is never sent, and without the two store values no refund is sent.
 - A currency the provider's document does not name is refused as `payment.provider_currency`, and an amount finer than the provider counts as `payment.provider_amount`, both before anything is sent. No factor is assumed.
 - The card terminal is asked for lira alone.

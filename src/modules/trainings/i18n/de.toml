@@ -213,7 +213,7 @@
 "trainings.title.attempt_history" = "Versuchsverlauf"
 "trainings.title.competence_history" = "Kompetenzverlauf"
 "trainings.outside.closed" = "Dieser Kurs steht nicht auf der Seite."
-"trainings.outside.price" = "Der Preis ist eine ganze Zahl Kuruş, oder der Kurs ist kostenlos."
+"trainings.outside.price" = "Der Preis ist eine ganze Zahl der kleinsten Währungseinheit, oder der Kurs ist kostenlos."
 "trainings.outside.email" = "Das ist keine E-Mail-Adresse."
 "trainings.outside.no_payment" = "Zahlungen sind in diesem Arbeitsbereich nicht an."
 "trainings.outside.not_in" = "Diese Lektion öffnet sich, wenn der Kurs kostenlos oder bezahlt ist."
