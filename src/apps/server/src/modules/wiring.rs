@@ -12,6 +12,8 @@ macro_rules! wiring_in_this_build {
 
         // Use one decision for both the actions and the screens that query them.
         pub(crate) fn registry_with_scripts(scripts: bool) -> Result<Registry> {
+            #[cfg(test)]
+            REGISTRIES_BUILT.with(|built| built.set(built.get() + 1));
             install();
             // Sales asks for a unit cost through its own port. Stock answers
             // with the moving average it already keeps (ADR 0050). Named in
