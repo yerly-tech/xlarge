@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { TAX_NUMBER, namesTheSeller } from "./filing";
+import { namesTheSeller, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // Companies (spec 189). The owner adds company B, switches to it, and issues
@@ -76,7 +76,7 @@ test("an invoice issued in company B stays visible to its owner after switching 
   expect(there.currentCompany).toBe(id);
 
   await namesTheSeller(call);
-  await call("partners.create", { name: customer, kind: "customer", taxNumber: TAX_NUMBER });
+  await call("partners.create", { name: customer, kind: "customer", taxNumber: taxNumber() });
   await call("products.create", { sku, name: "Branch visit", unit: "PCS" });
 
   await openEntry(page, text("invoice.nav.invoices"));

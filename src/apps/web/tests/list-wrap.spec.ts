@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { TAX_NUMBER, namesTheSeller } from "./filing";
+import { namesTheSeller, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // A list carries values to be read. At a laptop's width a value that does not
@@ -75,7 +75,7 @@ test("a list's cells wrap at a laptop's width instead of being cut short", async
   const partner = await call("partners.create", {
     name: customer,
     kind: "customer",
-    taxNumber: TAX_NUMBER,
+    taxNumber: taxNumber(),
     phone: "+90 212 555 01 02",
     email: `kalite.kontrol.ve.musteri.iliskileri.${stamp}@marmara-cevre-analiz.example.com`,
   });

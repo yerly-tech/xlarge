@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { TAX_NUMBER, namesTheSeller, saysWhyThereIsNoVat } from "./filing";
+import { namesTheSeller, saysWhyThereIsNoVat, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // turkish-on-purpose: the lira's hundredth, the unit these amounts are written in, is named in Turkish.
@@ -28,7 +28,7 @@ test("the margin report shows the purchase total beside the sales margin, in kur
   const tag = unique();
   const sku = `MRG-${tag}`.slice(0, 24);
   await namesTheSeller(call);
-  const customer = await call("partners.create", { name: `Buyer ${tag}`, kind: "customer", taxNumber: TAX_NUMBER });
+  const customer = await call("partners.create", { name: `Buyer ${tag}`, kind: "customer", taxNumber: taxNumber() });
   await saysWhyThereIsNoVat(call, customer.id);
   const supplier = await call("partners.create", { name: `Seller ${tag}`, kind: "supplier" });
   await call("products.create", { sku, name: "Margin goods", unit: "PCS" });

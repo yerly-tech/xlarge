@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { TAX_NUMBER, namesTheSeller } from "./filing";
+import { namesTheSeller, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // A draft invoice opts in to posting on a chosen day (spec 196).
@@ -27,7 +27,7 @@ test("a draft invoice is set to post on a chosen day", async ({ page }) => {
   const customer = `Autopost ${tag}`;
   const sku = `AUTO-${tag}`;
   await namesTheSeller(call);
-  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: TAX_NUMBER });
+  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: taxNumber() });
   await call("products.create", { sku, name: "Automatic visit", unit: "PCS" });
   const made = await call("invoice.create", { partner: partner.id, paymentDays: 30 });
   await call("invoice.add_line", {
