@@ -12,7 +12,7 @@ pub(super) async fn shop_index(
 ) -> Response {
     let query = address_query(&uri);
     let chosen = chosen_attributes(query);
-    let Some(page) = shop_html(
+    let page = match shop_page(
         &api,
         tenant.as_ref(),
         &headers,
@@ -24,8 +24,9 @@ pub(super) async fn shop_index(
         "",
     )
     .await
-    else {
-        return missing_page(&headers);
+    {
+        Ok(page) => page,
+        Err(refused) => return refused,
     };
     let button = chat_button(&api, tenant.as_ref(), uri.path(), &headers).await;
     document_button(
@@ -88,6 +89,9 @@ async fn shop_cart_at(
     let Ok(handle) = api.db.tenant(&tenant.0).await else {
         return missing_page(&headers);
     };
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(&headers);
+    };
     let cookie = headers
         .get(axum::http::header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -104,7 +108,6 @@ async fn shop_cart_at(
     else {
         return missing_page(&headers);
     };
-    let tender = tender_of(api, &tenant.0).await;
     let mut notice = None;
     let intent = text_field(&fields, "intent");
     if let Some(listing) = text_field(&fields, "listing") {
@@ -392,7 +395,9 @@ async fn shop_compare_at(
         .await
         .map(|ctx| ctx.workspace_has("stock"))
         .unwrap_or(false);
-    let tender = tender_of(api, &tenant.0).await;
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(&headers);
+    };
     let Ok(page) = xlarge_module_website::compare::show(&handle, &slots, stock, &tender).await
     else {
         return missing_page(&headers);
@@ -481,8 +486,11 @@ pub(super) fn document_recent(body: String, recent: Option<String>, button: &str
     response
 }
 
+/// The shop's list, or one product when `slug` names it, or the page that
+/// says why neither is drawn: not now while the currency cannot be read, not
+/// found for anything else.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn shop_html(
+pub(super) async fn shop_page(
     api: &Api,
     tenant: Option<&Extension<TenantId>>,
     headers: &HeaderMap,
@@ -492,21 +500,45 @@ pub(super) async fn shop_html(
     attributes: &[String],
     query: &str,
     cookie: &str,
+) -> std::result::Result<Drawn, Response> {
+    let Some(Extension(tenant)) = tenant else {
+        return Err(missing_page(headers));
+    };
+    let Some(tender) = tender_of(api, tenant).await else {
+        return Err(unread_page(headers));
+    };
+    shop_html(
+        api, tenant, headers, slug, chosen, order, attributes, query, cookie, &tender,
+    )
+    .await
+    .ok_or_else(|| missing_page(headers))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn shop_html(
+    api: &Api,
+    tenant: &TenantId,
+    headers: &HeaderMap,
+    slug: Option<String>,
+    chosen: Option<&str>,
+    order: &str,
+    attributes: &[String],
+    query: &str,
+    cookie: &str,
+    tender: &xlarge_module_website::tender::Tender,
 ) -> Option<Drawn> {
-    let tenant = &tenant?.0;
     let handle = api.db.tenant(tenant).await.ok()?;
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());
     let language = language_of(headers);
-    let tender = tender_of(api, tenant).await;
     match slug {
         None => {
             let (view, sort) = xlarge_module_website::shop::catalogue_choice(query);
             let (items, filters) = xlarge_module_website::shop::search(&handle, attributes)
                 .await
                 .ok()?;
-            let prices = xlarge_module_website::shop::shown_prices(&handle, &items, &tender)
+            let prices = xlarge_module_website::shop::shown_prices(&handle, &items, tender)
                 .await
                 .ok()?;
             let (items, prices) = xlarge_module_website::shop::order_catalogue(items, prices, sort);
@@ -534,7 +566,7 @@ pub(super) async fn shop_html(
                         sort,
                         path: "/shop",
                         attributes,
-                        tender: &tender,
+                        tender,
                         detail: true,
                     },
                 ),
@@ -567,7 +599,7 @@ pub(super) async fn shop_html(
                 .map(|ctx| ctx.workspace_has("stock"))
                 .unwrap_or(false);
             let offer = xlarge_module_website::shop::variant_offer(
-                &handle, &item, attributes, stock, &tender,
+                &handle, &item, attributes, stock, tender,
             )
             .await
             .ok()
@@ -611,7 +643,7 @@ pub(super) async fn shop_html(
                     &crumbs,
                     &recent,
                     base.as_ref(),
-                    &tender,
+                    tender,
                 ),
                 recent: Some(xlarge_module_website::recent::encode(&noted)),
             })

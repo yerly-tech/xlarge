@@ -243,6 +243,8 @@
 # Die öffentliche Website, wenn eine Seite nicht veröffentlicht ist (spec 179).
 "site.missing.title" = "Seite nicht gefunden"
 "site.missing.body" = "Diese Seite ist nicht veröffentlicht."
+"site.unread.title" = "Gerade nicht verfügbar"
+"site.unread.body" = "Diese Seite kann im Moment nicht angezeigt werden. Bitte versuchen Sie es gleich noch einmal."
 
 # Eine Formel, die über den Kontenplan hinaus lesen müsste, und eine
 # Gruppenzahl, die sich nicht addieren lässt.

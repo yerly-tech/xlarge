@@ -41,7 +41,7 @@
 "sales.field.vat" = "MwSt."
 "sales.field.position" = "#"
 "sales.field.net" = "Betrag"
-"sales.field.margin" = "Marge (Kuruş)"
+"sales.field.margin" = "Marge (kleinste Währungseinheit)"
 "sales.field.dropship" = "Lieferant liefert an den Kunden"
 "sales.margin.unknown" = "Unbekannt"
 "sales.field.vat_amount" = "MwSt.-Betrag"

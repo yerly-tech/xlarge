@@ -435,7 +435,7 @@ rehearse name="all":
     set -euo pipefail
     names="{{name}}"
     # docker, self-host, how-heavy, how-many, a-busy-laboratory,
-    # many-workspaces, fifty-workspaces and many-tenants-memory are not in `all`: two build images from source and need
+    # many-workspaces, fifty-workspaces, many-tenants-memory and slow-tries are not in `all`: two build images from source and need
     # Docker (self-host builds two, the earlier build and this one; on GitHub
     # they run from .github/workflows/self-host-drill.yml, by hand), one seeds a
     # full workspace — a hundred thousand partners, twenty thousand products,
@@ -446,7 +446,9 @@ rehearse name="all":
     # lists as the tables they look in grow tenfold, and a boot over a hundred
     # thousand entries (spec 138); index-boot boots that workspace seven ways
     # to show a boot rebuilds only the indexes that need it (spec 139);
-    # many-tenants-memory samples RSS as workspaces grow (spec 151); rollback
+    # many-tenants-memory samples RSS as workspaces grow (spec 151);
+    # slow-tries counts the tries a slow contended write needs and refuses
+    # nothing; rollback
     # builds the product twice and starts the older build on the newer's
     # database (blue-green, phase 1). All
     # take minutes. Ask for them by name, and

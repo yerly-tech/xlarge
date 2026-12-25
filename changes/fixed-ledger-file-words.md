@@ -1,0 +1,1 @@
+- The trial balance and the help no longer send you to an enterprise filing module for the e-Defter file, the VAT return and the Ba-Bs forms: there is no such module. They say what XL does, which is keep the journal and give the trial balance, and that an approved provider makes the e-Defter file.
