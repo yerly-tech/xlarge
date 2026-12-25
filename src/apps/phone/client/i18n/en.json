@@ -43,5 +43,6 @@
   "screen.not_here": "This is not in the phone app yet. Open it in a browser.",
   "screen.signed_out": "Your session has ended. Sign in again.",
   "fault.not_sent_gone": "It was not sent, and the page it was typed on is closed.",
-  "fault.maybe_sent_gone": "It may have been done all the same. The page it was typed on is closed, so look before you enter it again."
+  "fault.maybe_sent_gone": "It may have been done all the same. The page it was typed on is closed, so look before you enter it again.",
+  "screen.unasked": "This screen asked for something to be changed that nobody pressed for, so it was not sent."
 }

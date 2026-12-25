@@ -18,9 +18,9 @@ import type { Answer, Door } from "./door";
 import { adapted, reachable } from "./adapt";
 import { NetFault } from "./net";
 import { pulling, type Pulled } from "./paging";
-import { BY_ITSELF, pressed } from "./pressed";
+import { BY_ITSELF, byItsButton } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
-import { answeredBy, type Sending } from "./sending";
+import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import { say, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
 import {
@@ -193,6 +193,7 @@ export function createShell(door: Door): Shell {
   function draw(name: string, context: Json, messages: readonly unknown[]): Page | null {
     const answer = signal<Json | null>(null);
     const translate = (code: string): string => words(code);
+    const clock = typingClock();
     const drawing = registerXlargeCatalogComponents(new ComponentRegistry(), {
       translate,
       requiredMessage: words("action.bad_input"),
@@ -205,6 +206,7 @@ export function createShell(door: Door): Shell {
       confirmQuestion: words("action.confirm"),
       serverOrigin: door.place.origin,
       answer: () => answer(),
+      timers: clock.timers,
     });
     const registry = reachable(drawing, {
       translate,
@@ -245,7 +247,7 @@ export function createShell(door: Door): Shell {
       near: pulling(),
       dispose: () => store.dispose(),
     };
-    answeredBy(surface, (action) => act(page, action));
+    answeredBy(surface, clock, (action, began) => act(page, action, began));
     return page;
   }
 
@@ -444,8 +446,7 @@ export function createShell(door: Door): Shell {
   let reads: ReadonlySet<string> | null = null;
 
   async function onlyReads(page: Page, name: string): Promise<boolean> {
-    if (page.atTheDoor) return false;
-    if (reads === null) {
+    if (!page.atTheDoor && reads === null) {
       const described = await read(
         page,
         await door.send({ name: "shell.describe", context: { reads: true } }),
@@ -454,7 +455,9 @@ export function createShell(door: Door): Shell {
       const names = described["reads"];
       reads = new Set(Array.isArray(names) ? names : []);
     }
-    return reads.has(name);
+    if (!page.atTheDoor && reads?.has(name) === true) return true;
+    notice.set({ text: say("screen.unasked"), offline: false });
+    return false;
   }
 
   /** A read that nobody pressed for, or whose name is the server's to choose:
@@ -663,9 +666,9 @@ export function createShell(door: Door): Shell {
     return { text: words(said["code"], params), offline: false };
   }
 
-  /** What a part of a screen sent. Answers whether it was done: the renderer
-   *  keeps what was typed until then. */
-  async function act(page: Page, action: Sending): Promise<boolean> {
+  /** What a part of a screen sent, and how it began. Answers whether it was
+   *  done: the renderer keeps what was typed until then. */
+  async function act(page: Page, action: Sending, began: Began): Promise<boolean> {
     const { name, context, sourceComponentId } = action;
     const before = done?.page === page && done.source === sourceComponentId ? done : null;
     if (before !== null && before.told === undefined) return true;
@@ -704,7 +707,9 @@ export function createShell(door: Door): Shell {
         return false;
       }
     }
-    if (!pressed(from, name)) return byItself(page, name, context, sourceComponentId);
+    if (began !== "pressed" || !byItsButton(from, name)) {
+      return byItself(page, name, context, sourceComponentId);
+    }
     if (writing.has(seatOf(page))) {
       notice.set({ text: say("fault.in_flight"), offline: false });
       return false;

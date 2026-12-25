@@ -1,8 +1,9 @@
 /**
- * Which of a screen's actions a person started. The renderer says of every
- * action that it was pressed, one it sends while somebody types included, so
- * the app decides it by the part an action came from: a part sends its write
- * from its own button and from nowhere else.
+ * Which of a screen's actions a person may start, and from where: a part sends
+ * its write from its own button and from nowhere else. Whether somebody did
+ * press is known by what happened (sending.ts), not by a part's properties: one
+ * action may be both what a part asks while somebody types and what its button
+ * sends.
  */
 
 import type { Json } from "./protocol";
@@ -27,15 +28,12 @@ const BY_A_PRESS: Readonly<Record<string, (part: Json) => readonly unknown[]>> =
   Wizard: (part) => [part["submit"]],
 };
 
-/** What a part asks while somebody types in it, whatever else it names so. */
-const BY_TYPING = ["matrix", "variantChoices", "suggest", "from"];
-
-export function pressed(
+/** Whether a press on this part may send this action. */
+export function byItsButton(
   from: { readonly type: string; readonly properties: Json } | undefined,
   action: string,
 ): boolean {
   if (from === undefined) return false;
-  if (BY_TYPING.some((name) => from.properties[name] === action)) return false;
   // Its actions are in an answer, each beside a button of its own that asks.
   if (from.type === "Steps") return true;
   return Object.hasOwn(BY_A_PRESS, from.type)

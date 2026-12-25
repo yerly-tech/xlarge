@@ -2,8 +2,9 @@
  *  anything: a read, or an action on the app's own short list. */
 
 import { describe, expect, test, type App } from "nsh/test";
+import en from "../client/i18n/en.json";
 import { FakeServer, screen } from "./fake";
-import { place, xl } from "./steps";
+import { asked, place, xl } from "./steps";
 
 const ONE = "https://one.example.com";
 const FORM = "screen:partners.form";
@@ -31,11 +32,51 @@ async function at(
   return { app, server };
 }
 
-const asked = (app: App, name: string): number =>
-  app.requests().filter((request) => request.body?.includes(`"name":"${name}"`)).length;
 const product = { id: "product", component: "Field", field: "product", label: "partners.field.name" };
 
+/** A record whose name is corrected in its row, with this in the row's field. */
+const corrected = (edit: Part, update = "partners.wipe"): readonly Part[] => [
+  {
+    component: "Detail",
+    record: { "@path": "/partner" },
+    rows: [{ field: "name", label: "partners.field.name", edit: { input: "text", ...edit } }],
+    update,
+  },
+];
+const PARTNER = { partner: { id: "one-1", name: "Cobalt", version: 1 } };
+const ROW = "id:partners.form:root";
+
 describe("without a press", () => {
+  test("a write is not sent by a field inside a record's row", async () => {
+    // The row's own action, and one no button of the record names.
+    for (const update of ["partners.wipe", "partners.create"]) {
+      const { app, server } = await at(corrected({ suggest: "partners.wipe" }, update), PARTNER);
+      await app.press(`${ROW}:value:name`);
+      await app.type(`${ROW}:edit:name`, " Harbor");
+      await app.wait(700);
+      expect(asked(app, "partners.wipe")).toBe(0);
+      expect(server.did).toEqual([]);
+      // Nor is it dropped without a word, and what was typed is there.
+      expect(app.texts().join(" ")).toContain(en["screen.unasked"]);
+      expect(app.value(`${ROW}:edit:name`)).toBe("Cobalt Harbor");
+    }
+  });
+
+  test("a write is not sent by the search of a picker inside a record's row", async () => {
+    const rows = Array.from({ length: 12 }, (_, n) => ({ id: String(n), name: `Row ${n}` }));
+    const { app, server } = await at(
+      corrected({ input: "record", from: "partners.wipe", value: "id", show: ["name"] }),
+      { ...PARTNER, "partners.wipe": rows },
+    );
+    await app.press(`${ROW}:value:name`);
+    await app.waitFor(`${ROW}:edit:name:search`);
+    await app.type(`${ROW}:edit:name:search`, "Row 1");
+    await app.wait(700);
+    expect(asked(app, "partners.wipe")).toBe(0);
+    expect(server.did).toEqual([]);
+    expect(app.texts().join(" ")).toContain(en["screen.unasked"]);
+  });
+
   test("a write is not sent because something was typed", async () => {
     const typed: readonly Part[][] = [
       [{ component: "Form", submit: "partners.create", variantChoices: "partners.wipe", children: ["product"] }, product],
@@ -112,6 +153,33 @@ describe("without a press", () => {
 });
 
 describe("with a press", () => {
+  test("a write that the same part also asks while somebody types is sent, once", async () => {
+    // By a record's row.
+    const row = await at(corrected({ suggest: "partners.wipe" }), PARTNER);
+    await row.app.press(`${ROW}:value:name`);
+    await row.app.type(`${ROW}:edit:name`, " Harbor");
+    await row.app.wait(700);
+    expect(row.server.did).toEqual([]);
+    await row.app.press(`${ROW}:save:name`);
+    await row.app.waitUntil(() => row.server.did.length === 1);
+    expect(row.server.did[0]?.input).toEqual({ id: "one-1", version: 1, name: "Cobalt Harbor" });
+    // And by a form's own button.
+    for (const typed of ["matrix", "variantChoices"]) {
+      const { app, server } = await at([
+        { component: "Form", submit: "partners.wipe", [typed]: "partners.wipe", children: ["product"] },
+        product,
+      ]);
+      await app.type("id:partners.form:product", "Bolt M8");
+      await app.wait(700);
+      expect([typed, server.did]).toEqual([typed, []]);
+      await app.press("id:partners.form:root:submit");
+      await app.waitUntil(() => server.did.length === 1);
+      expect(server.did[0]?.input["product"]).toBe("Bolt M8");
+      await app.wait(700);
+      expect(server.did.length).toBe(1);
+    }
+  });
+
   test("a form's own button and a button send their writes", async () => {
     const { app, server } = await at([
       { component: "Card", children: ["form", "wipe"] },

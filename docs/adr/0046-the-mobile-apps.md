@@ -282,9 +282,13 @@ An address is a host and a port; anything more is refused with words, and
 
 **What a screen starts by itself.** An action that came without a press is sent
 when the server describes it as a read, or when it is on the list in
-`client/pressed.ts` with its reason. One is: `talk.seen`. The renderer calls
-everything it sends a press, so the app goes by the part an action came from
-and the property that names it: a form sends its write from its own button.
+`client/pressed.ts` with its reason. One is: `talk.seen`. Anything else is not
+sent, and the person is told. The renderer calls everything it sends a press,
+but it takes the clock on which it waits for somebody to stop typing from the
+app, so the app knows what was typed and what was pressed. An action may be both
+in one part: it is decided by what happened, however deep in the part it is
+named. A press still counts only from a part's own button: a form sends its write
+from there and from nowhere else.
 
 **Pictures.** The app draws the catalog's `Image` itself, and gives the renderer's
 `QrCode` what it draws: the server's own drawing when it is shapes alone, and any
