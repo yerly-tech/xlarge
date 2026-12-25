@@ -158,6 +158,19 @@ describe("a code to scan", () => {
       await app.waitFor(PART);
       expect([inside, drawn(app), askedFor(app)]).toEqual([inside, 0, []]);
     }
+    // Shapes alone, with something on them that no code of the server's has.
+    for (const has of [
+      'onload="go()"',
+      "onclick='go()'",
+      'filter="blur"',
+      'fill="u\\72l(//tracker.example.net/a.svg#b)"',
+      "fill=red",
+      "hidden",
+    ]) {
+      const { app } = await code(CODE.replace("</svg>", `<rect width="9" height="9" ${has}/></svg>`));
+      await app.waitFor(PART);
+      expect([has, drawn(app), askedFor(app)]).toEqual([has, 0, []]);
+    }
     const outside = CODE.replace("<svg", '<!DOCTYPE svg [<!ENTITY a SYSTEM "https://tracker.example.net/a">]><svg');
     const { app } = await code(outside);
     expect([drawn(app), askedFor(app)]).toEqual([0, []]);

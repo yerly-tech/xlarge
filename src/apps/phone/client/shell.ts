@@ -405,7 +405,8 @@ export function createShell(door: Door): Shell {
   /** The server does not know the session any more. `asked` is what it was
    *  asked for, to open after the next sign-in, or the page it was asked on:
    *  the pages stay as they are, under the sign-in, for the person whose session
-   *  it was. `typed` says that something was, and could not be sent. */
+   *  it was. When the server never said who that is, nothing is kept and nothing
+   *  opened later. `typed` says that something was, and could not be sent. */
   async function sessionEnded(
     asked: { name: string; context: Json } | Seat,
     typed = false,
@@ -416,14 +417,15 @@ export function createShell(door: Door): Shell {
     if (had) {
       left = who === null ? null : { whose: who, pages: [...nav.routes()] };
       const { name, context } = onPage ? asked.page : asked;
-      pending = name === HOME || (onPage && left !== null) ? null : { name, context };
+      pending = name === HOME || onPage || left === null ? null : { name, context };
       signedIn.set(false);
       who = null;
       await door.forget();
     }
     const shown = await open(SIGN_IN, {}, "root");
     if (had && shown) {
-      const word = typed && left !== null ? "screen.signed_out_typed" : "screen.signed_out";
+      const whatOfIt = left === null ? "screen.signed_out_lost" : "screen.signed_out_typed";
+      const word = typed ? whatOfIt : "screen.signed_out";
       notice.set({ text: say(word), offline: false });
     }
   }

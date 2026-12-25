@@ -48,5 +48,6 @@
   "fault.maybe_sent_gone": "Yine de yapılmış olabilir. Yazdığınız sayfa kapandı; yeniden girmeden önce bakın.",
   "screen.unasked": "Bu ekran, kimse basmadan bir şeyi değiştirmek istedi; bu yüzden gönderilmedi.",
   "screen.signed_out_typed": "Oturumunuz sona erdi. Yeniden giriş yapın: yazdıklarınız duruyor.",
+  "screen.signed_out_lost": "Oturumunuz sona erdi. Yeniden giriş yapın. Yazdıklarınız saklanamadı.",
   "screen.out": "Giriş yapmadınız. Giriş sayfası sunucudan gelir."
 }

@@ -471,6 +471,31 @@ describe("a session that ended while something was typed", () => {
     expect(theirs === first).toBe(false);
   });
 
+  test("whose it was the server never said has lost it, says so, and opens nothing for whoever is next", async () => {
+    for (const how of ["sending", "opening"]) {
+      const { app, server } = await signedIn((each) => {
+        each.fails.set("shell.describe", { status: 503, body: { code: "db.busy" } });
+      });
+      if (how === "sending") {
+        await app.press("label:Customer 2 of one");
+        await app.waitFor(box);
+        await app.type(box, "Call back on Monday");
+      }
+      server.sessions.clear();
+      await app.press(how === "sending" ? "id:partners.partner:talk:send" : "label:Customer 2 of one");
+      await app.waitFor("id:auth.sign-in:root:submit");
+      expect([how, said(app).includes(en["screen.signed_out_lost"])]).toEqual([how, how === "sending"]);
+      expect(said(app)).not.toContain(en["screen.signed_out_typed"]);
+      const before = asked(app, RECORD);
+      server.email = OTHER;
+      await signIn(app, PASSWORD, OTHER);
+      await app.waitFor("text:Customer 1 of one");
+      await app.wait(100);
+      expect([how, asked(app, RECORD)]).toEqual([how, before]);
+      expect(app.shows(box)).toBe(false);
+    }
+  });
+
   test("shows somebody else who signs in nothing of it", async () => {
     const { app, server } = await ended();
     server.email = OTHER;

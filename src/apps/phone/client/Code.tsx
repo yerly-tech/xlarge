@@ -10,13 +10,33 @@ import type { PictureParts } from "./Picture";
 
 /** What a code is drawn with, by src/platform/src/report/print.rs. */
 const SHAPES = new Set(["svg", "g", "path", "rect"]);
+const ATTRIBUTES = new Set([
+  "xmlns",
+  "version",
+  "width",
+  "height",
+  "viewBox",
+  "shape-rendering",
+  "x",
+  "y",
+  "fill",
+  "d",
+]);
 
-/** Whether a drawing is shapes alone. SVG is a document: a picture, a style or
- *  an entity in it may name an address, and then it is not drawn. */
+/** A tag with its attributes, whose values call nothing and escape nothing. */
+const TAG = /^\/?([\w-]+)((?:\s+[\w:-]+="[^"\\()&]*")*)\s*\/?$/;
+
+/** Whether a drawing is shapes alone, with nothing on them but what a code
+ *  has. SVG is a document: a picture, a style or an entity in it may name an
+ *  address, and then it is not drawn. */
 function onlyShapes(drawing: string): boolean {
   const body = drawing.replace(/^<\?xml[^<>]*\?>\s*/, "");
-  if (!body.startsWith("<svg") || /&|<[!?]|url\s*\(|href|style/i.test(body)) return false;
-  return [...body.matchAll(/<\/?([^\s/>]*)/g)].every(([, name]) => SHAPES.has(name ?? ""));
+  if (!body.startsWith("<svg") || body.replace(/<[^<>]*>/g, "").trim() !== "") return false;
+  return [...body.matchAll(/<([^<>]*)>/g)].every(([, inside]) => {
+    const [, name, attributes] = TAG.exec(inside ?? "") ?? [];
+    if (name === undefined || !SHAPES.has(name)) return false;
+    return [...(attributes ?? "").matchAll(/([\w:-]+)="/g)].every(([, each]) => ATTRIBUTES.has(each ?? ""));
+  });
 }
 
 function One(props: {

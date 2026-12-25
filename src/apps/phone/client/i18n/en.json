@@ -48,5 +48,6 @@
   "fault.maybe_sent_gone": "It may have been done all the same. The page it was typed on is closed, so look before you enter it again.",
   "screen.unasked": "This screen asked for something to be changed that nobody pressed for, so it was not sent.",
   "screen.signed_out_typed": "Your session has ended. Sign in again: what you typed is still there.",
+  "screen.signed_out_lost": "Your session has ended. Sign in again. What you typed could not be kept.",
   "screen.out": "You are not signed in. The sign-in page comes from the server."
 }

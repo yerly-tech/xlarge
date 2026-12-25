@@ -48,5 +48,6 @@
   "fault.maybe_sent_gone": "Es kann trotzdem ausgeführt worden sein. Die Seite mit Ihren Eingaben ist geschlossen; sehen Sie nach, bevor Sie es erneut eingeben.",
   "screen.unasked": "Dieser Bildschirm wollte etwas ändern, ohne dass jemand darauf gedrückt hat. Es wurde nicht gesendet.",
   "screen.signed_out_typed": "Ihre Sitzung ist beendet. Melden Sie sich erneut an: Ihre Eingaben sind noch da.",
+  "screen.signed_out_lost": "Ihre Sitzung ist beendet. Melden Sie sich erneut an. Ihre Eingaben konnten nicht behalten werden.",
   "screen.out": "Sie sind nicht angemeldet. Die Anmeldeseite kommt vom Server."
 }

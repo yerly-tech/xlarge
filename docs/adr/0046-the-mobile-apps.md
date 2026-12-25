@@ -267,7 +267,9 @@ token included.
 goes back past it. They are there again when the same person signs in, by the
 e-mail the server says the session is of (`shell.describe`, and the sign-in's own
 answer), with what was typed on them. For anybody else, and when the server had
-not said yet whose the session was, they are dropped.
+not said yet whose the session was, they are dropped; in that second case the
+person is told that what they typed could not be kept, and the record that was
+open is not opened for whoever signs in next.
 
 **What was typed.** It stays in its box until the server has said that the write
 was done, in every kind of part. The renderer takes an action for sent as soon as
@@ -313,7 +315,8 @@ named. A press still counts only from a part's own button: a form sends its writ
 from there and from nowhere else.
 
 **Pictures.** The app draws the catalog's `Image` itself, and gives the renderer's
-`QrCode` what it draws: the server's own drawing when it is shapes alone, and any
+`QrCode` what it draws: the server's own drawing when it is shapes alone, with
+only the attributes the server's codes have, and any
 address through the app's door. No other part of the renderer takes an address to
 the phone; `tests/pictures.test.tsx` lists them all and fails when one comes that
 nobody has looked at. A picture is let go of at 20 MB while it is read, and four
