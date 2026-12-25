@@ -205,10 +205,6 @@ DEFINE FIELD OVERWRITE reason ON payment_try TYPE option<string>
 -- closed. A person gives it back in PayTR's panel.
 DEFINE FIELD OVERWRITE unplaced ON payment_try TYPE option<string>
     ASSERT $value = NONE OR $value IN ['payment.paytr_paid_twice', 'payment.paytr_closed'];
--- What a notice did to this order that the audit chain does not say yet: set
--- with it, and cleared once the chain has the line.
-DEFINE FIELD OVERWRITE unnoted ON payment_try TYPE option<string>
-    ASSERT $value = NONE OR $value IN ['paid', 'refused', 'unplaced'];
 DEFINE FIELD OVERWRITE created_at ON payment_try TYPE datetime DEFAULT time::now() READONLY;
 -- When PayTR closes its page. NONE on a row a notice made.
 DEFINE FIELD OVERWRITE closes_at ON payment_try TYPE option<datetime>;

@@ -23,9 +23,8 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 - Ein PayTR, das vor der Frage nach Händlernummer und Salt eingerichtet wurde, behält seinen Schlüssel. Der Bildschirm sagt, was davon fehlt.
 - Der Kunde gibt die Karte auf der Seite von PayTR ein, nie hier. Bis PayTR bestätigt, lesen Sie beide, dass auf PayTR gewartet wird, auch wenn die Seite von PayTR schon Erfolg gemeldet hat.
 - Lehnt PayTR die Karte ab, kann der Kunde es auf derselben Seite erneut versuchen. Zwei Personen mit einem Link kommen auf eine Seite von PayTR, die Rechnung wird also einmal bezahlt.
-- Kommt die Meldung von PayTR nicht an, wird PayTR von selbst gefragt, zuerst nach fünf Minuten. Was unklar bleibt, Geld, das PayTR zweimal eingezogen hat, und Geld, dessen Zahlung die Rechnung nicht angenommen hat, steht unter **PayTR-Zahlungen zum Prüfen**.
+- Kommt die Meldung von PayTR nicht an, wird PayTR von selbst gefragt, zuerst nach fünf Minuten. Was unklar bleibt, und Geld, das PayTR zweimal eingezogen hat, steht unter **PayTR-Zahlungen zum Prüfen**.
 - Eine PayTR-Zahlung im Testmodus zeigt **Test, kein Geld**, und ihre Referenz auf der Rechnung beginnt mit TEST.
-- Eine Testzahlung schließt ihre Rechnung wie echtes Geld. Um sie zurückzunehmen, öffnen Sie die Zahlung von der Rechnung aus: Der Inhaber oder ein Manager drückt **Zahlung stornieren** und nennt einen Grund, und die Rechnung ist wieder offen. Ihr Zahlungs-Link bleibt verbraucht; testen Sie also mit einer Rechnung, die Ihr Kunde nicht mit PayTR bezahlen wird.
 - Eine PayTR-Zahlung geben Sie im Händlerbereich von PayTR zurück.
 - Ein laufender Arbeitsbereich kann Demo nicht einschalten.
 - **Live** schickt iyzico an den Live-Host. Aus verwendet die Sandbox.

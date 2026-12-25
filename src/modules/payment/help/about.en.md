@@ -23,9 +23,8 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 - PayTR set up before the store number and the salt were asked for keeps its key. The screen says which of the two to add.
 - The customer types the card on PayTR's page, never here. Until PayTR confirms, both of you read that we are waiting for PayTR, even if PayTR's page already said success.
 - If PayTR refuses the card the customer can try again from the same page. Two people with one link are sent to one PayTR page, so the invoice is paid once.
-- If PayTR's notice does not arrive, PayTR is asked by itself, first after five minutes. What stays unclear, money PayTR collected twice, and money whose invoice did not take the payment are listed under **PayTR payments to look at**.
+- If PayTR's notice does not arrive, PayTR is asked by itself, first after five minutes. What stays unclear, and money PayTR collected twice, is listed under **PayTR payments to look at**.
 - A PayTR payment made in test mode reads **Test, no money**, and its reference on the invoice begins with TEST.
-- A test payment closes its invoice as real money does. To undo it, open the payment from the invoice: the owner or a manager presses **Void the payment** and gives a reason, and the invoice is owed again. Its pay link stays used, so test with an invoice your customer will not pay with PayTR.
 - A PayTR payment is given back in PayTR's own panel.
 - A live workspace cannot turn Demo on.
 - **Live** sends iyzico to its live host. Off uses the sandbox.

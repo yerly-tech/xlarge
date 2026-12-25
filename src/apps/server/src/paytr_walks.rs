@@ -418,59 +418,6 @@ async fn a_host_a_visitor_names_opens_no_page() {
     .await;
 }
 
-/// The money was stored and the chain could not be written. PayTR is not
-/// answered OK, says it again, and the line is there once.
-#[tokio::test]
-async fn a_line_the_chain_lost_is_written_once_by_the_next_notice() {
-    let server = ready().await;
-    paytr_on(&server, false).await;
-    let ctx = machine(&server).await;
-    engine::begin_keyed(&ctx, "paytr", "cart", "cart-1", 1234, "TRY", "ORDER1")
-        .await
-        .expect("a payment");
-    ctx.handle()
-        .conn()
-        .query(
-            "DEFINE EVENT chain_is_lost ON TABLE audit
-                 WHEN $event = 'CREATE' AND $after.action = 'payment.paytr_notice'
-                 THEN { THROW 'lost' }",
-        )
-        .await
-        .expect("a query")
-        .check()
-        .expect("an event");
-    let paid = fake::paid("ORDER1", 1234);
-    let lost = told(&server, paid.clone()).await;
-    assert_eq!(state(&ctx).await.0, "done", "the money is in the books");
-    assert_eq!(lost, (StatusCode::SERVICE_UNAVAILABLE, String::new()));
-    let lines = || {
-        rows(
-            &ctx,
-            "SELECT * FROM audit WHERE action = 'payment.paytr_notice'",
-        )
-    };
-    assert!(lines().await.is_empty());
-
-    ctx.handle()
-        .conn()
-        .query("REMOVE EVENT chain_is_lost ON TABLE audit")
-        .await
-        .expect("a query")
-        .check()
-        .expect("no event");
-    let (left, right) = tokio::join!(told(&server, paid.clone()), told(&server, paid.clone()));
-    for again in [left, right, told(&server, paid).await] {
-        assert_eq!(again, (StatusCode::OK, "OK".into()));
-    }
-    let kept = lines().await;
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(
-        kept[0]["input"],
-        json!({ "id": "ORDER1", "order": "ORDER1", "said": "paid" })
-    );
-    assert_eq!(state(&ctx).await.0, "done");
-}
-
 /// A link that names nothing, and one of another provider's, say the same.
 #[tokio::test]
 async fn a_link_that_is_not_paytr_s_has_no_page() {
