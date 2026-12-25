@@ -71,13 +71,6 @@ impl Value {
         }
     }
 
-    pub(crate) fn as_f64(&self) -> Option<f64> {
-        match self {
-            Self::Number(text) => text.parse().ok(),
-            _ => None,
-        }
-    }
-
     pub(crate) fn is_name(&self, text: &str) -> bool {
         matches!(self, Self::Name(name) if name == text.as_bytes())
     }

@@ -996,10 +996,14 @@ pub(super) fn is_drawn(view: View<'_, '_>, widget: &Dict) -> Result<bool, Refusa
     if rect.is_empty() {
         return Ok(false);
     }
-    let sides: Option<Vec<f64>> = rect.iter().map(Value::as_f64).collect();
-    let Some([left, bottom, right, top]) = sides.as_deref() else {
+    // A number has one spelling once it is read, so two sides are the same
+    // when they are written the same.
+    let [left, bottom, right, top] = &rect[..] else {
         return refuse(messages::UNREADABLE);
     };
+    if !rect.iter().all(|side| matches!(side, Value::Number(_))) {
+        return refuse(messages::UNREADABLE);
+    }
     Ok(left != right && bottom != top)
 }
 

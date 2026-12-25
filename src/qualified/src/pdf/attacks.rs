@@ -689,6 +689,18 @@ fn a_value_that_is_not_what_it_should_be_is_not_skipped() {
             true,
         ),
         (
+            "one point, written twice",
+            21,
+            field("/Rect [1.50 2 +1.5 2.0] /F 4"),
+            true,
+        ),
+        (
+            "a line thinner than a float can tell from none",
+            21,
+            field("/Rect [1 0 1.0000000000000000000001 1] /F 4"),
+            false,
+        ),
+        (
             "a word in the rectangle",
             21,
             field("/Rect [0 /Wide 0 0 0] /F 4"),
