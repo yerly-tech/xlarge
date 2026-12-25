@@ -550,7 +550,7 @@ list is one function, `from_database_text` in `src/platform/src/error.rs`:
 | `db.invalid_value` | a field's `ASSERT`, including `record::exists` | the field |
 | `db.readonly` | a field marked `READONLY` | the field |
 | `db.duplicate` | a `UNIQUE` index | `params.index`, and **no field** |
-| `db.conflict` | two writers meeting; `Handle::guarded` already retried seven times | — |
+| `db.conflict` | two writers meeting, or an index replaced under a write; `Handle::guarded` already retried seven times | — |
 | `db.not_permitted`, `db.unexpected` | ours to answer for, not the caller's | — |
 
 They all have words in the platform's dictionary, and every module's dictionary
