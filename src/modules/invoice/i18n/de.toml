@@ -134,7 +134,7 @@
 "invoice.withholding_needs_both" = "Ein Quellensteuer-Code und sein Anteil bleiben zusammen."
 "invoice.withholding_and_exemption" = "Eine Position trägt nicht zugleich eine Exportbefreiung und eine Quellensteuer."
 "invoice.withholding_from_a_list" = "Codes werden nur aus einer datierten Liste übernommen, mit Seite und Tag. Keiner wird aus dem Gedächtnis eingetragen. Die Tabelle wird leer ausgeliefert."
-"invoice.export_is_abroad" = "Eine Exportrechnung geht an einen Kunden im Ausland, und ein Kunde im Ausland bekommt eine Exportrechnung."
+"invoice.export_is_abroad" = "Eine Exportrechnung gilt für Ware an einen Kunden im Ausland, und Ware ins Ausland bekommt eine Exportrechnung."
 "invoice.needs_a_rate" = "Eine Rechnung in Fremdwährung braucht den heutigen Ankaufskurs der Zentralbank. Tragen Sie ihn ein, um auszustellen."
 "invoice.not_numbered" = "Eine ausgestellte Rechnung hat ihre Nummer, ihre Art und ihren Tag."
 "invoice.number_shape" = "Eine Nummer aus einem anderen Programm hat höchstens 40 Zeichen: Großbuchstaben A bis Z, Ziffern, Punkte, Bindestriche und Schrägstriche. Sie beginnt mit einem Buchstaben oder einer Ziffer."
@@ -447,5 +447,6 @@
 "invoice.file_needs_incoterm" = "Der Export an {partner} braucht eine Lieferbedingung. Wählen Sie sie in diesem Entwurf."
 "invoice.file_needs_transport_mode" = "Der Export an {partner} muss den Transportweg nennen. Wählen Sie ihn in diesem Entwurf."
 "invoice.file_needs_customs_code" = "Der Export braucht eine Zolltarifnummer für „{line}“. Tragen Sie sie auf der Karte des Produkts ein."
+"invoice.file_needs_goods_or_service" = "Ist „{line}“ eine Ware oder eine Dienstleistung? Ins Ausland bekommen beide verschiedene Rechnungen. Wählen Sie in der Position das Produkt oder bei Ware die Lieferbedingung in diesem Entwurf."
 
 "invoice.only_for_incentive" = "308 und 339 gelten nur für Rechnungen mit Investitionsförderbescheinigung, die hier nicht ausgestellt werden. Wählen Sie einen anderen Code."

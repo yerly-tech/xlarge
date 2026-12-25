@@ -1,3 +1,8 @@
+-- invoice, schema version 40: what an invoice to a customer abroad sold
+-- (`sold_abroad`). Goods keep the export profile; a service or an advance does
+-- not take it. Only a field is added.
+-- Versions 1 to 39 stay.
+--
 -- invoice, schema version 39: what the tax authority's file names apart: the
 -- district, a person's two names, the way an export travels and an exemption
 -- in words. `file_rules` marks a document issued since; one without it keeps
@@ -595,6 +600,12 @@ DEFINE FIELD OVERWRITE customer_family_name ON invoice TYPE option<string>;
 -- How an export travels (UNECE Recommendation 19), for the customs file.
 DEFINE FIELD OVERWRITE transport_mode ON invoice TYPE option<string>
     ASSERT $value = NONE OR $value IN ['1', '2', '3', '4', '5', '6', '7', '8'];
+-- What an invoice to a customer abroad sold, stored at issue. Goods pass
+-- customs and take the export profile; a service and an advance do not. None
+-- at home, for a return, and on an invoice issued before schema 40, which was
+-- an export whatever it sold.
+DEFINE FIELD OVERWRITE sold_abroad ON invoice TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['goods', 'service', 'advance'];
 -- Which rules its e-invoice file is written to, stored at issue. None on an
 -- invoice issued before schema 39, whose file stays as it was.
 DEFINE FIELD OVERWRITE file_rules ON invoice TYPE option<string>;
@@ -651,6 +662,7 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR $after.customer_first_name != $before.customer_first_name
               OR $after.customer_family_name != $before.customer_family_name
               OR $after.transport_mode != $before.transport_mode
+              OR $after.sold_abroad != $before.sold_abroad
               OR $after.file_rules != $before.file_rules
               OR $after.customer_country != $before.customer_country
               OR $after.customer_e_invoice != $before.customer_e_invoice
@@ -669,7 +681,8 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR ($before.state = 'cancelled' AND $after.cancelled_on != $before.cancelled_on))
     THEN { THROW '{"code":"invoice.frozen","field":"state"}' };
 -- What an issued invoice must carry: a number and a profile, a rate for
--- another currency (405), a buyer abroad for an export (406). A brought
+-- another currency (405), a buyer abroad for an export (406), and an export
+-- profile for goods sold abroad. A brought
 -- invoice (spec 164) keeps the number it arrived with and no profile: it is
 -- not an e-invoice of this product, and no series number is taken for it.
 -- A row created past the draft is asked the same (schema version 32). A
@@ -692,7 +705,9 @@ DEFINE EVENT OVERWRITE invoice_is_whole_when_issued ON TABLE invoice
             IF $after.currency != $after.base_currency AND $after.rate = NONE {
                 THROW '{"code":"invoice.needs_a_rate","field":"rate"}'
             };
-            IF ($after.profile = 'export') != ($after.customer_country != 'TR') {
+            IF ($after.profile = 'export') != ($after.customer_country != 'TR'
+                    AND ($after.sold_abroad ?? 'goods') = 'goods')
+                OR ($after.sold_abroad != NONE AND $after.customer_country = 'TR') {
                 THROW '{"code":"invoice.export_is_abroad","field":"profile"}'
             };
         };

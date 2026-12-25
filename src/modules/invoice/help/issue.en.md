@@ -18,11 +18,12 @@ An invoice tells a customer what you bill them for. It starts as a draft; issued
 
 ## Good to know
 - Use **Rewrite a tax tag** to replace a declaration tag on invoices issued on or after a day you choose, and the log records which lines changed.
-- The kind is chosen by itself: **e-Fatura** for a customer marked as receiving e-invoices (basic, commercial or public-sector, set on the partner), **Export** for one abroad, **e-Arşiv** for anyone else. Set this on the partner's screen, with **Receives e-invoices**, **e-Fatura profile** and **Country**. A draft marked **Registered export** is type IHRACKAYITLI.
+- The kind is chosen by itself: **e-Fatura** for a customer marked as receiving e-invoices (basic, commercial or public-sector, set on the partner), **Export** for goods sold to one abroad, **e-Arşiv** for anyone else. Set this on the partner's screen, with **Receives e-invoices**, **e-Fatura profile** and **Country**. A draft marked **Registered export** is type IHRACKAYITLI.
 - On one line, **Quantity** times **Unit price**, before any discount, must stay below 1,000,000,000,000,000 (1,000 trillion). A larger line is not added: lower the quantity or the price, or split it into several lines.
 - An e-Fatura needs the tax number, **City** and **District** of both companies, and **First name** and **Family name** for a person. When one is missing, issuing says whose and which, and takes no number. An e-Arşiv invoice and a draft are never held back for it.
-- On an export draft, choose **Incoterm** and **How it travels** and click **Save delivery terms**: the export file needs both, and the product's customs code.
-- An export invoice carries no VAT. The export fiscal position sets the zero rate and fills in exemption 301; a partner or a country can name another position.
+- On an export draft, choose **Incoterm** and **How it travels** and click **Save delivery terms**: the export file needs both, the product's customs code, the customer's **City** and your own **Tax office**. When one is missing, issuing asks for it and takes no number.
+- A service sold abroad is not an export: when every line's product is a service, the invoice is an e-Arşiv one with exemption 302 and is not asked for delivery terms. A customer in a free zone who receives e-invoices gets an e-Fatura.
+- An invoice to a customer abroad carries no VAT. The export fiscal position sets the zero rate and fills in exemption 301, or 302 for a service; a partner or a country can name another position.
 - An issued invoice is never changed or deleted; a wrong one is cancelled with **Cancel the invoice** and keeps its number, once any payment or return on it is voided. A payment refunded in full does not stand in the way.
 - An issued invoice keeps the net, VAT and withholding of each line as they were shown when it was issued; changing whether prices include VAT, the rounding, or a product later changes nothing on it, nor the VAT it declared. A draft follows today's settings.
 - **Throw the draft away** discards a draft; its order can then be invoiced again.

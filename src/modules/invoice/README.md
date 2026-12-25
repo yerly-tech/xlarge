@@ -30,8 +30,8 @@ name it (spec 020).
   of the gross.
 - **Issuing** picks the profile — e-Fatura for a customer marked as an
   e-invoice user (TEMELFATURA, or TICARIFATURA / KAMU when the partner's
-  e-Fatura profile says so, spec 178), export for a customer abroad, e-Arşiv
-  for anybody else — and takes the next number of that profile's series: three
+  e-Fatura profile says so, spec 178), export for goods sold to a customer
+  abroad, e-Arşiv for anybody else — and takes the next number of that profile's series: three
   letters, the year and nine digits, `EAR2026000000001`, gapless and starting
   again each year. TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
@@ -42,7 +42,13 @@ name it (spec 020).
   invoice in another currency is issued only with the Central Bank's buying
   rate of the day typed in (spec 023 fetches it), kept at six places with its
   day and its kind: `tcmb_forex_buying` for the rate the bank published,
-  `typed` for one a person entered at issue. An export invoice carries no VAT. The export fiscal
+  `typed` for one a person entered at issue. A service sold abroad does not pass customs and is not an
+  export invoice: it is an e-Arşiv one with exemption 302, or a basic or
+  commercial e-Fatura when the customer, in a free zone, receives e-invoices
+  (the tax authority's questions and answers on communique 509, question 6;
+  code lists 1.44). So is an advance. The invoice keeps which it was
+  (`sold_abroad`, schema version 40). The line's product says it; a line
+  without one is asked about. An invoice to a customer abroad carries no VAT. The export fiscal
   position (spec 178) writes the zero rate and exemption 301 onto the lines
   as they are added. A position the partner names wins; otherwise one for
   the partner's country; otherwise the export position when the country is
@@ -62,7 +68,9 @@ name it (spec 020).
   carries the seller's tax number. It is not stored on the invoice. The file
   keeps GİB's rules of the package dated 2026-12-23. What it cannot go without
   is asked for at issue, before a number is taken, and only of an e-Fatura and
-  of an export that names its delivery terms or how it travels: the tax number,
+  of an export of goods. An export is asked for the seller's tax office, the
+  delivery terms, how the goods travel, the customer's city and each line's
+  customs code; an e-Fatura for the tax number,
   city and district of both parties, the first and family name of a person, the
   exemption of a line without VAT, the sixteen-character number of the invoice
   a return names, and the seller's Turkish account for a public body. A draft,

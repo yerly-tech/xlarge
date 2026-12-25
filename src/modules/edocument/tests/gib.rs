@@ -110,9 +110,10 @@ pub(super) async fn ready() -> Result<World> {
     .await?;
     let grant = people::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
-    for (sku, name, customs) in [
-        ("BUFFER", "pH 7 buffer", Some("382200000000")),
-        ("PLAIN", "Unnumbered goods", None),
+    for (sku, name, customs, kind) in [
+        ("BUFFER", "pH 7 buffer", Some("382200000000"), None),
+        ("PLAIN", "Unnumbered goods", None, None),
+        ("ADVICE", "Method advice", None, Some("service")),
     ] {
         xlarge_module_products::actions::create(
             &handle,
@@ -122,7 +123,7 @@ pub(super) async fn ready() -> Result<World> {
                 barcode: None,
                 customs_code: customs.map(str::to_string),
                 unit: "KG".into(),
-                kind: None,
+                kind: kind.map(str::to_string),
             },
         )
         .await?;
@@ -469,6 +470,10 @@ async fn files(world: &World) -> Result<Vec<(&'static str, String)>> {
     let export = issue(world, &export, Some("47.5")).await?;
     out.push(("export", file(world, &export).await?));
 
+    let service = draft(world, &abroad, None, &[(Some("ADVICE"), "KDV0", None)]).await?;
+    let service = issue(world, &service, None).await?;
+    out.push(("service_abroad", file(world, &service).await?));
+
     let delivery = shipped(world, &buyer).await?;
     let advice = despatch::file(&world.ctx, driven(&delivery)).await?;
     out.push(("despatch_driver", advice.xml));
@@ -599,6 +604,7 @@ async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named()
         ("public_body", "KAMU", "SATIS"),
         ("foreign_currency", "TICARIFATURA", "SATIS"),
         ("export", "IHRACAT", "ISTISNA"),
+        ("service_abroad", "EARSIVFATURA", "ISTISNA"),
     ] {
         let read = check::check(find(&files, name))?;
         assert_eq!(
@@ -1172,7 +1178,7 @@ async fn a_missing_field_is_asked_for_before_the_number_is_taken() -> Result<()>
         .expect_err("555 with no VAT");
     refused(&err, "invoice.file_refuses_exemption", "lines");
 
-    // An export that names its terms is asked for the rest.
+    // An export is asked for what its file needs.
     let abroad = partner(&world, json!({ "name": "Rhein Labor", "kind": "customer" })).await?;
     receives(&world, &abroad, None, None, Some("DE")).await?;
     let plain = draft(
@@ -1274,5 +1280,115 @@ async fn a_despatch_asks_for_what_the_file_needs() -> Result<()> {
     assert_eq!(err.code, "edocument.bad_time");
     let written = ask(|_| {}).await?;
     assert_eq!(written.number, "EIR2026000000001", "the refusals took none");
+    Ok(())
+}
+
+/// An export that names neither its terms nor how it travels is asked for
+/// both, and takes no number until every field its file needs is there.
+#[tokio::test]
+async fn an_export_with_no_terms_is_asked_for_them() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let abroad = partner(
+        &world,
+        json!({ "name": "Rhein Labor", "kind": "customer", "city": "Cologne" }),
+    )
+    .await?;
+    receives(&world, &abroad, None, None, Some("DE")).await?;
+    let goods = draft(&world, &abroad, None, &[(Some("BUFFER"), "KDV0", None)]).await?;
+    let err = issue(&world, &goods, None).await.expect_err("no terms");
+    assert_eq!(err.code, "invoice.file_needs_incoterm");
+    let terms = |mode: Option<&'static str>| {
+        let (ctx, handle, id) = (&world.ctx, &world.handle, goods.row.id.clone());
+        async move {
+            let now = invoices::get(handle, &id).await?;
+            rounding::set_incoterm(
+                ctx,
+                serde_json::from_value(json!({
+                    "id": id, "version": now.row.version, "incoterm": "FOB",
+                    "transportMode": mode,
+                }))
+                .expect("the terms"),
+            )
+            .await
+        }
+    };
+    terms(None).await?;
+    let err = issue(&world, &goods, None).await.expect_err("no mode");
+    assert_eq!(err.code, "invoice.file_needs_transport_mode");
+    terms(Some("1")).await?;
+    let sent = issue(&world, &goods, None).await?;
+    assert_eq!(sent.row.number.as_deref(), Some("EXP2026000000001"));
+    assert_eq!(sent.row.sold_abroad.as_deref(), Some("goods"));
+    let xml = file(&world, &sent).await?;
+    assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+
+    // Goods and a service on one invoice go with the goods.
+    let both = draft(
+        &world,
+        &abroad,
+        None,
+        &[
+            (Some("ADVICE"), "KDV0", None),
+            (Some("BUFFER"), "KDV0", None),
+        ],
+    )
+    .await?;
+    let err = issue(&world, &both, None).await.expect_err("goods too");
+    assert_eq!(err.code, "invoice.file_needs_incoterm");
+    Ok(())
+}
+
+/// A service sold abroad passes no customs: it is an e-Archive invoice with
+/// exemption 302 and is not asked for delivery terms, and a company in a free
+/// zone that receives e-invoices gets a basic one. A line nobody can tell from
+/// goods is asked about.
+#[tokio::test]
+async fn a_service_sold_abroad_is_not_an_export_of_goods() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let abroad = partner(
+        &world,
+        json!({ "name": "Rhein Labor", "kind": "customer", "taxNumber": "1111111114",
+                "city": "Mersin", "district": "Akdeniz" }),
+    )
+    .await?;
+    receives(&world, &abroad, None, None, Some("DE")).await?;
+    let advice = &[(Some("ADVICE"), "KDV0", None)];
+    let service = draft(&world, &abroad, None, advice).await?;
+    let service = issue(&world, &service, None).await?;
+    assert_eq!(service.row.profile.as_deref(), Some("earsiv"));
+    assert_eq!(service.row.number.as_deref(), Some("EAR2026000000001"));
+    assert_eq!(service.row.sold_abroad.as_deref(), Some("service"));
+    assert_eq!(service.lines[0].row.exemption_code.as_deref(), Some("302"));
+    let xml = file(&world, &service).await?;
+    assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+    let read = check::check(&xml)?;
+    assert_eq!(read.profile, "EARSIVFATURA");
+    assert_eq!(read.type_code, "ISTISNA");
+    assert!(
+        xml.contains(r#"<cbc:ID schemeID="VKN">2222222222</cbc:ID>"#),
+        "{xml}"
+    );
+
+    receives(&world, &abroad, Some("temel"), None, Some("DE")).await?;
+    let zone = draft(&world, &abroad, None, advice).await?;
+    let zone = issue(&world, &zone, None).await?;
+    assert_eq!(zone.row.profile.as_deref(), Some("efatura"));
+    let xml = file(&world, &zone).await?;
+    assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+    let read = check::check(&xml)?;
+    assert_eq!(read.profile, "TEMELFATURA");
+    assert_eq!(read.type_code, "ISTISNA");
+    assert!(
+        xml.contains(r#"<cbc:ID schemeID="VKN">1111111114</cbc:ID>"#),
+        "{xml}"
+    );
+
+    let unsaid = draft(&world, &abroad, None, &[(None, "KDV0", None)]).await?;
+    let err = issue(&world, &unsaid, None).await.expect_err("which");
+    assert_eq!(err.code, "invoice.file_needs_goods_or_service");
+    assert_eq!(err.field.as_deref(), Some("lines"));
+    assert_eq!(err.params["line"], "Sampling & analysis");
     Ok(())
 }

@@ -389,7 +389,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             document: format!("invoice:{id}"),
             profile: if row.kind == "return" {
                 "return.supplier".into()
-            } else if row.profile.as_deref() == Some("export") {
+            } else if row.customer_country != "TR" {
                 "sale.abroad".into()
             } else {
                 "sale.home".into()
@@ -656,7 +656,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                 (net, vat, net + vat)
             }
         };
-        let abroad = note.profile == "export";
+        let abroad = note.customer_country != "TR";
         let profile = match (note.direction.as_str(), abroad) {
             ("debit", true) => "debit.note.abroad",
             ("debit", false) => "debit.note",

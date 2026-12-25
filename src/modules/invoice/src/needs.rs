@@ -1,11 +1,11 @@
 //! What the tax authority's e-invoice file cannot go without, asked for before
 //! the number is taken.
 //!
-//! Only an invoice that goes as an e-invoice is asked: a customer marked as an
-//! e-invoice user, and an export that names how it is delivered or travels. A
-//! draft, a printed invoice and an e-Archive one are issued as before; their
-//! file is written with what there is. Each refusal names one missing thing,
-//! and whose it is.
+//! Only an invoice that goes as an e-invoice is asked: one to a customer marked
+//! as an e-invoice user, and an export of goods. A draft and an e-Archive
+//! invoice are issued as before, a service sold abroad among them; their file
+//! is written with what there is. Each refusal names one missing thing, and
+//! whose it is.
 
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -220,9 +220,11 @@ fn lines(invoice: &Invoice) -> Result<()> {
     Ok(())
 }
 
+/// Goods that leave through customs. A return to a supplier abroad has the
+/// export's number and an e-Archive file, which asks for none of this.
 fn export(invoice: &Invoice, identity: &Identity, unnumbered: Option<&str>) -> Result<()> {
     let row = &invoice.row;
-    if row.incoterm.is_none() && row.transport_mode.is_none() {
+    if row.kind == "return" {
         return Ok(());
     }
     own(identity)?;

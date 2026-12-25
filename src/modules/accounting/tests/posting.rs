@@ -95,6 +95,14 @@ pub(crate) async fn ready() -> Result<World> {
     let customer = partner(json!({ "name": "Deniz Su", "kind": "customer" })).await?;
     let abroad = partner(json!({ "name": "Rhein Labor GmbH", "kind": "customer" })).await?;
     let supplier = partner(json!({ "name": "Reagent Co", "kind": "supplier" })).await?;
+    // What this workspace sells abroad with no product on the line is analysis,
+    // a service.
+    let services = xlarge_module_invoice::fiscal::save(
+        &handle,
+        serde_json::from_value(json!({ "name": "Services abroad", "exemptionCode": "302" }))
+            .expect("a position"),
+    )
+    .await?;
     let found = fiscal::partner_fiscal(&handle, &abroad).await?;
     fiscal::set_partner_fiscal(
         &ctx,
@@ -106,7 +114,7 @@ pub(crate) async fn ready() -> Result<World> {
             e_profile: None,
             tax_office: None,
             country: Some("de".into()),
-            fiscal_position: None,
+            fiscal_position: Some(Some(services.id)),
         },
     )
     .await?;

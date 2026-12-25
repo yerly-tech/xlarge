@@ -1,6 +1,7 @@
 //! invoice (spec 020): invoices, their profiles and numbers, the UBL-TR file,
 //! and the workspace's fiscal identity.
 
+pub(crate) mod abroad;
 pub mod actions;
 pub(crate) mod allocation;
 pub mod approvals;

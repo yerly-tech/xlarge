@@ -6,6 +6,28 @@ use super::*;
 /// listens — a webhook among them (spec 023).
 pub const ISSUED: &str = "invoice.issued";
 
+/// The profile an invoice goes under: the export's for goods sold abroad and
+/// for a return to a supplier there, the customer's own for an e-invoice user,
+/// e-Archive for anybody else. A public body is one at home.
+pub(crate) fn profile_for(
+    row: &InvoiceRow,
+    e_profile: &str,
+    sold: Option<crate::abroad::Sold>,
+) -> &'static str {
+    let abroad = row.customer_country != "TR";
+    if abroad && matches!(sold, None | Some(crate::abroad::Sold::Goods)) {
+        "export"
+    } else if row.customer_e_invoice {
+        match e_profile {
+            "ticari" => "ticari",
+            "kamu" if !abroad => "kamu",
+            _ => "efatura",
+        }
+    } else {
+        "earsiv"
+    }
+}
+
 pub async fn issue(ctx: &Ctx, input: Issuing) -> Result<Invoice> {
     issue_on(ctx, input, None).await
 }
@@ -29,24 +51,16 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     let mut found = get(handle, &input.id).await?;
     crate::needs::fill(handle, &mut found.row).await?;
     let fiscal = crate::identity::partner_fiscal(handle, &found.row.partner).await?;
-    let profile = if found.row.customer_country != "TR" {
-        "export"
-    } else if found.row.customer_e_invoice {
-        match fiscal.e_profile.as_str() {
-            "ticari" => "ticari",
-            "kamu" => "kamu",
-            _ => "efatura",
-        }
-    } else {
-        "earsiv"
-    };
-    if profile == "export" && found.lines.iter().any(|line| !line.row.vat_rate.is_zero()) {
+    let abroad = found.row.customer_country != "TR";
+    let sold = crate::abroad::sold(handle, &found).await?;
+    let profile = profile_for(&found.row, &fiscal.e_profile, sold);
+    if abroad && found.lines.iter().any(|line| !line.row.vat_rate.is_zero()) {
         return Err(AppError::new("invoice.export_has_no_vat").on_field("lines"));
     }
-    // An export line keeps exemption 301. It does not also carry withholding
+    // A line sold abroad keeps its exemption. It does not also carry withholding
     // (spec 163). The database refuses the pair as well, when the exemption
     // is written onto a line that already names a code.
-    if profile == "export"
+    if abroad
         && found
             .lines
             .iter()
@@ -89,12 +103,22 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         (Some(bank.rate), Some("tcmb_forex_buying"), Some(bank.day))
     };
     let identity = crate::identity::get(handle).await?;
-    // An export line says why it carries no VAT (301) and what it is at the
-    // border (the product's customs code).
-    let mut customs: Vec<serde_json::Value> = Vec::new();
+    // A line sold abroad says why it carries no VAT, and an export's what it
+    // is at the border (the product's customs code).
+    if let Some(sold) = sold {
+        for line in &mut found.lines {
+            line.row.exemption_code = Some(sold.exemption(line.row.exemption_code.take()));
+        }
+    } else if abroad {
+        for line in &mut found.lines {
+            line.row
+                .exemption_code
+                .get_or_insert_with(|| crate::abroad::GOODS.into());
+        }
+    }
     let mut unnumbered = None;
     if profile == "export" {
-        for line in &found.lines {
+        for line in &mut found.lines {
             let code = match &line.row.product {
                 Some(sku) => match xlarge_module_products::published::by_sku(handle, sku).await? {
                     Some(product) => {
@@ -108,21 +132,18 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
             if code.is_none() && unnumbered.is_none() {
                 unnumbered = Some(line.row.description.clone());
             }
-            customs.push(serde_json::json!({ "id": line.row.id, "customs": code }));
+            line.row.customs_code = code;
         }
     }
-    // Each exemption in the list's own words, kept with the line.
-    let reasons: Vec<serde_json::Value> = found
+    // Each exemption with the list's own words for it, kept with the line.
+    let exempted: Vec<serde_json::Value> = found
         .lines
         .iter()
         .filter_map(|line| {
-            let code = line
-                .row
-                .exemption_code
-                .as_deref()
-                .or((profile == "export").then_some("301"))?;
+            let code = line.row.exemption_code.as_deref()?;
             Some(serde_json::json!({
-                "id": line.row.id, "reason": crate::exemption::reason(code)
+                "id": line.row.id, "code": code, "reason": crate::exemption::reason(code),
+                "customs": line.row.customs_code,
             }))
         })
         .collect();
@@ -184,17 +205,15 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .guarded(format!(
             "{take}
              LET $number = $letters + $year + $sequence;
-             FOR $line IN $customs {{
+             FOR $line IN $exempted {{
                  UPDATE type::record('invoice_line', $line.id) SET
-                     exemption_code = exemption_code ?? '301',
+                     exemption_code = $line.code, exemption_reason = $line.reason,
                      customs_code = $line.customs ?? NONE;
-             }};
-             FOR $line IN $reasons {{
-                 UPDATE type::record('invoice_line', $line.id) SET exemption_reason = $line.reason;
              }};
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
-                 profile = $profile, issued_on = $today, due_on = $due_on,
+                 profile = $profile, sold_abroad = $sold_abroad ?? NONE,
+                 issued_on = $today, due_on = $due_on,
                  rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  rate_kind = $rate_kind ?? NONE,
                  rate_day = $rate_day ?? NONE,
@@ -229,8 +248,8 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("rate", rate.map(|rate| rate.to_string()))
         .bind("rate_kind", rate_kind)
         .bind("rate_day", rate_day)
-        .bind("customs", customs)
-        .bind("reasons", reasons)
+        .bind("exempted", exempted)
+        .bind("sold_abroad", sold.map(crate::abroad::Sold::word))
         .bind(
             "buyer",
             serde_json::json!({

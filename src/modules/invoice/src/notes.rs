@@ -96,6 +96,8 @@ pub struct Note {
     pub customer_first_name: Option<String>,
     #[serde(default)]
     pub customer_family_name: Option<String>,
+    /// The invoice's own: a note on a sale abroad is one abroad.
+    pub customer_country: String,
     /// Which rules its e-invoice file was written to. None on a note issued
     /// before: that one keeps its old file.
     #[serde(default)]
@@ -124,6 +126,7 @@ struct NoteRow {
     customer_district: Option<String>,
     customer_first_name: Option<String>,
     customer_family_name: Option<String>,
+    customer_country: String,
     file_rules: Option<String>,
 }
 
@@ -146,7 +149,7 @@ const FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, dire
      record::id(partner) AS partner, \
      invoice.currency AS currency, invoice.base_currency AS base_currency, invoice.rate AS rate, \
      invoice.customer_name AS customer_name, customer_district, customer_first_name, \
-     customer_family_name, file_rules";
+     customer_family_name, invoice.customer_country AS customer_country, file_rules";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, net, line.position AS position, \
      line.description AS description, \
@@ -432,6 +435,7 @@ fn assemble(
         customer_district: row.customer_district,
         customer_first_name: row.customer_first_name,
         customer_family_name: row.customer_family_name,
+        customer_country: row.customer_country,
         file_rules: row.file_rules,
         lines: out,
         net,

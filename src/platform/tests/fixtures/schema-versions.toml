@@ -109,8 +109,8 @@ extends_sha256 = "da2334353a81b5daccb7532fb5506265f97ac4f2f9b9a2443e96532a14ce03
 
 [[module]]
 key = "edocument"
-schema_version = 4
-schema_sha256 = "1c7a3a625b83365e5c39aa0dd23a7659cf2b9e04f89f14067e894c84d64227e8"
+schema_version = 7
+schema_sha256 = "1ca2ec066b4adb9ec723e24e1ef5bc2e67df40b27c13760d761b5510c2848624"
 extends_sha256 = "bc5a7973b989adef4cf32acdfdf67a22ca42f98db9c0b1d914b1f1154b0f3767"
 
 [[module]]
@@ -180,8 +180,8 @@ extends_sha256 = "91e0b46503eff99a790bed631ee6a61a55ccf3fbbed14c3e7d1e3c2d9aac4a
 
 [[module]]
 key = "invoice"
-schema_version = 38
-schema_sha256 = "d2baddbf3b8284bba1e5e1919672f3aad241214dd6424102a0e43a3e11e112b7"
+schema_version = 40
+schema_sha256 = "42a0cce3be7c38c2666a317caa3b80ca624bde9e29b830742ac816cdc1e2dafe"
 extends_sha256 = "4c83e7343596ba5547c1e14f2b505504592c991a05c3d89b1d3d1e3aa83c0322"
 
 [[module]]

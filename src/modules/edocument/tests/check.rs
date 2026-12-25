@@ -76,6 +76,7 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
             rounding_account: None,
             incoterm: export.then(|| "CIF".into()),
             transport_mode: export.then(|| "3".into()),
+            sold_abroad: None,
             file_rules: Some("2026-12".into()),
             auto_post: "no".into(),
             post_on: None,

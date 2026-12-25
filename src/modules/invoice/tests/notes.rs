@@ -150,6 +150,75 @@ async fn issued(world: &World, partner: &str, price: &str, vat: &str) -> Result<
     .await
 }
 
+/// Goods sold abroad, with what their file needs.
+async fn exported(world: &World, price: &str) -> Result<Invoice> {
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "BUFFER".into(),
+            name: "pH 7 buffer".into(),
+            barcode: None,
+            customs_code: Some("382200000000".into()),
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await?;
+    fiscal::set(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "legalName": "Acme Lab", "taxNumber": "1234567890", "city": "Istanbul",
+            "district": "Kadikoy", "taxOffice": "Kozyatagi",
+        }))
+        .expect("an identity"),
+    )
+    .await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.abroad.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    invoices::add_line(
+        &world.ctx,
+        NewLine {
+            id: draft.row.id.clone(),
+            product: Some("BUFFER".into()),
+            description: None,
+            qty: d("1"),
+            unit: None,
+            unit_price: d(price),
+            discount: None,
+            vat_code: "KDV0".into(),
+            withholding_code: None,
+        },
+    )
+    .await?;
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let draft = xlarge_module_invoice::rounding::set_incoterm(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": draft.row.id, "version": draft.row.version,
+            "incoterm": "CIF", "transportMode": "3",
+        }))
+        .expect("the terms"),
+    )
+    .await?;
+    invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id.clone(),
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await
+}
+
 fn credit(invoice: &str, net: &str) -> notes::NewNote {
     notes::NewNote {
         invoice: invoice.into(),
@@ -321,7 +390,7 @@ async fn a_price_credit_lowers_what_is_open_and_stops_at_the_invoice() -> Result
 #[tokio::test]
 async fn an_export_price_credit_reverses_foreign_revenue() -> Result<()> {
     let world = ready().await?;
-    let invoice = issued(&world, &world.abroad, "80", "KDV0").await?;
+    let invoice = exported(&world, "80").await?;
     assert_eq!(invoice.row.profile.as_deref(), Some("export"));
     assert_eq!(invoice.open, d("80.00"));
     let note = notes::credit_note(&world.ctx, credit(&invoice.row.id, "30")).await?;
@@ -414,7 +483,7 @@ async fn a_price_debit_raises_what_is_open_and_leaves_the_credit_cap() -> Result
 #[tokio::test]
 async fn an_export_price_debit_adds_foreign_revenue() -> Result<()> {
     let world = ready().await?;
-    let invoice = issued(&world, &world.abroad, "80", "KDV0").await?;
+    let invoice = exported(&world, "80").await?;
     let note = notes::debit_note(&world.ctx, credit(&invoice.row.id, "15")).await?;
     assert!(note.number.starts_with("DBT2026"), "{}", note.number);
     assert_eq!(note.vat, d("0.00"));

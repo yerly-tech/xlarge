@@ -562,7 +562,10 @@ async fn a_version_32_count_survives_but_grants_no_permission() -> Result<()> {
     use xlarge_platform::schema;
     let world = setup(true).await?;
     let handle = world.ctx.handle();
-    assert_eq!(schema::current_version(handle, "invoice").await?, Some(38));
+    assert_eq!(
+        schema::current_version(handle, "invoice").await?,
+        Some(xlarge_module_invoice::manifest()?.schema_version)
+    );
     let mut rows = handle
         .conn()
         .query("SELECT VALUE lines FROM tax_tag_rewrite:legacy WHERE moved = NONE;")

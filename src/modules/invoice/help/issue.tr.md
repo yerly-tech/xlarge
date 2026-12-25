@@ -18,11 +18,12 @@ Fatura, müşteriye neyi faturaladığınızı söyler. Elle ya da onaylanmış 
 
 ## Bilmeniz gerekenler
 - **Vergi etiketini yeniden yaz** ile seçtiğiniz gün ve sonrasında kesilen faturaların beyan etiketini değiştirebilirsiniz ve değişen satırlar kaydedilir.
-- Faturanın türü kendiliğinden seçilir: e-Fatura kullanıcısı olarak işaretli müşteriye **e-Fatura** (temel, ticari ya da kamu, caride ayarlanır), yurt dışındaki müşteriye **İhracat**, diğerlerine **e-Arşiv**. Bunu carinin ekranında **e-Fatura kullanıcısı**, **e-Fatura senaryosu** ve **Ülke** değerleriyle ayarlarsınız. **İhraç kayıtlı** işaretli taslak tipi IHRACKAYITLI olur.
+- Faturanın türü kendiliğinden seçilir: e-Fatura kullanıcısı olarak işaretli müşteriye **e-Fatura** (temel, ticari ya da kamu, caride ayarlanır), yurt dışındaki müşteriye satılan mala **İhracat**, diğerlerine **e-Arşiv**. Bunu carinin ekranında **e-Fatura kullanıcısı**, **e-Fatura senaryosu** ve **Ülke** değerleriyle ayarlarsınız. **İhraç kayıtlı** işaretli taslak tipi IHRACKAYITLI olur.
 - Bir satırda **Miktar** çarpı **Birim fiyat**, indirimden önce, 1.000.000.000.000.000 (1 katrilyon) sayısının altında kalmalıdır. Daha büyük satır eklenmez: miktarı ya da fiyatı düşürün veya satırı birkaç satıra bölün.
 - e-Fatura için iki şirketin de vergi numarası, **Şehir** ve **İlçe** bilgisi, kişi için ayrıca **Adı** ve **Soyadı** gerekir. Biri eksikse kesim, kimin hangi bilgisinin eksik olduğunu söyler ve numara almaz. e-Arşiv faturası ve taslak bunun için bekletilmez.
-- İhracat taslağında **Teslim şekli** ve **Gönderim şekli** seçip **Teslim bilgisini sakla**'ya tıklayın: ihracat dosyası ikisini de, ürünün gümrük kodunu da ister.
-- İhracat faturasında KDV olmaz. İhracat mali konumu sıfır oranını yazar ve 301 istisna kodunu doldurur; bir cari ya da bir ülke başka bir konum adlandırabilir.
+- İhracat taslağında **Teslim şekli** ve **Gönderim şekli** seçip **Teslim bilgisini sakla**'ya tıklayın: ihracat dosyası ikisini de, ürünün gümrük kodunu, müşterinin **Şehir** bilgisini ve sizin **Vergi dairesi** bilginizi de ister. Biri eksikse kesim onu sorar ve numara almaz.
+- Yurt dışına satılan hizmet ihracat faturası değildir: bütün satırların ürünü hizmetse fatura 302 istisna koduyla e-Arşiv olur ve teslim şekli sorulmaz. Serbest bölgedeki e-Fatura kullanıcısı müşteriye e-Fatura kesilir.
+- Yurt dışındaki müşterinin faturasında KDV olmaz. İhracat mali konumu sıfır oranını yazar ve 301 istisna kodunu, hizmette 302'yi doldurur; bir cari ya da bir ülke başka bir konum adlandırabilir.
 - Kesilen fatura değişmez ve silinmez. Yanlışsa **Faturayı iptal et** ile iptal edilir ve numarasını korur; tahsilatı ya da iadesi olan fatura, bunlar iptal edilmeden iptal edilemez. Tamamı geri verilmiş bir tahsilat buna engel olmaz.
 - Kesilen fatura, her satırın netini, KDV'sini ve tevkifatını kesildiğinde gösterildiği gibi tutar; fiyatların KDV'yi içerip içermemesi, yuvarlama ya da bir ürün sonradan değişse bile faturada ve bildirdiği KDV'de hiçbir şey değişmez. Taslak bugünün ayarlarını izler.
 - Taslak **Taslağı sil** ile atılabilir; siparişi yeniden faturalanabilir.

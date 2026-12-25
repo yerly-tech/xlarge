@@ -134,7 +134,7 @@
 "invoice.withholding_needs_both" = "A withholding code and its fraction are kept together."
 "invoice.withholding_and_exemption" = "A line does not carry both an export exemption and a withholding."
 "invoice.withholding_from_a_list" = "Codes are copied from a dated list, with the page and the day. None are typed from memory. This table ships empty."
-"invoice.export_is_abroad" = "An export invoice is for a customer abroad, and a customer abroad gets an export invoice."
+"invoice.export_is_abroad" = "An export invoice is for goods sold to a customer abroad, and goods sold abroad get an export invoice."
 "invoice.needs_a_rate" = "An invoice in another currency needs the Central Bank's buying rate of today. Type it in to issue."
 "invoice.not_numbered" = "An issued invoice has its number, its kind and its day."
 "invoice.number_shape" = "A number brought from another program has at most 40 characters: capital letters A to Z, digits, dots, dashes and slashes. It starts with a letter or a digit."
@@ -447,5 +447,6 @@
 "invoice.file_needs_incoterm" = "The export to {partner} needs delivery terms. Choose them on this draft."
 "invoice.file_needs_transport_mode" = "The export to {partner} must say how the goods travel. Choose it on this draft."
 "invoice.file_needs_customs_code" = "The export needs a customs code for “{line}”. Fill it in on the product's card."
+"invoice.file_needs_goods_or_service" = "Is “{line}” goods or a service? The two take different invoices abroad. Choose its product on the line, or for goods choose the delivery terms on this draft."
 
 "invoice.only_for_incentive" = "308 and 339 are only for invoices under an investment incentive certificate, which are not issued here. Choose another code."

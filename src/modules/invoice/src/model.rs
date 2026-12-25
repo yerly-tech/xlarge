@@ -64,6 +64,10 @@ pub struct InvoiceRow {
     /// How an export travels, as UNECE Recommendation 19 numbers it, or none.
     #[serde(default)]
     pub transport_mode: Option<String>,
+    /// What an invoice to a customer abroad sold: `goods`, a `service` or an
+    /// `advance`, stored at issue. None at home, and on one issued before.
+    #[serde(default)]
+    pub sold_abroad: Option<String>,
     /// Which rules its e-invoice file was written to, stored at issue. None on
     /// a draft, and on an invoice issued before: that one keeps its old file.
     #[serde(default)]

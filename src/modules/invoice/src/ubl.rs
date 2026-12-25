@@ -607,6 +607,16 @@ fn seller_of<'a>(seller: &'a Identity, gln: Option<&'a str>) -> PartyOf<'a> {
     }
 }
 
+/// The buyer's number on a file that is not an export's. A customer abroad has
+/// no Turkish one, unless it is an e-invoice user: a company in a free zone.
+fn buyer_number<'a>(row: &'a crate::model::InvoiceRow, profile: &str) -> Option<&'a str> {
+    if row.customer_country != "TR" && !row.customer_e_invoice && profile != "IHRACAT" {
+        Some(crate::abroad::NO_TURKISH_NUMBER)
+    } else {
+        row.customer_tax_number.as_deref()
+    }
+}
+
 /// The whole file, without a GLN. Callers that already hold the file's shape
 /// stay on this; the action and the mailing look the numbers up.
 pub fn document(invoice: &Invoice, seller: &Identity) -> String {
@@ -684,8 +694,9 @@ pub fn document_with_gln(
             customs: None,
         });
     }
+    let profile = profile_of(row.profile.as_deref(), back);
     written(&Paper {
-        profile: profile_of(row.profile.as_deref(), back),
+        profile,
         type_code: type_code(invoice),
         number: row.number.as_deref().unwrap_or(""),
         id: &row.id,
@@ -704,7 +715,7 @@ pub fn document_with_gln(
             .flatten(),
         seller: seller_of(seller, supplier_gln),
         buyer: PartyOf {
-            tax_number: row.customer_tax_number.as_deref(),
+            tax_number: buyer_number(row, profile),
             gln: customer_gln,
             name: &row.customer_name,
             first_name: row.customer_first_name.as_deref(),
@@ -800,8 +811,14 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
     }
     let exempted = row.profile.as_deref() == Some("export")
         || exempts(note.lines.iter().map(|line| line.exemption_code.as_deref()));
+    // A note moves a price, not goods: nothing passes customs with it, so one
+    // on an export goes as an e-Archive invoice.
+    let profile = match profile_of(Some(&note.profile), credit) {
+        "IHRACAT" => "EARSIVFATURA",
+        profile => profile,
+    };
     written(&Paper {
-        profile: profile_of(Some(&note.profile), credit),
+        profile,
         type_code: match (credit, exempted) {
             (true, _) => "IADE",
             (false, true) => "ISTISNA",
@@ -822,7 +839,7 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         }),
         seller: seller_of(seller, None),
         buyer: PartyOf {
-            tax_number: row.customer_tax_number.as_deref(),
+            tax_number: buyer_number(row, profile),
             gln: None,
             name: &row.customer_name,
             first_name: note.customer_first_name.as_deref(),

@@ -134,6 +134,18 @@ pub(super) async fn ready() -> Result<World> {
         },
     )
     .await?;
+    xlarge_module_products::actions::create(
+        &handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "ADVICE".into(),
+            name: "Method advice".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "PCS".into(),
+            kind: Some("service".into()),
+        },
+    )
+    .await?;
     Ok(World {
         db,
         handle,
@@ -149,7 +161,7 @@ async fn a_whole_seller(ctx: &Ctx) -> Result<()> {
         ctx,
         serde_json::from_value::<IdentityChange>(json!({
             "legalName": "Acme Lab", "taxNumber": "1234567890",
-            "city": "Istanbul", "district": "Kadikoy",
+            "city": "Istanbul", "district": "Kadikoy", "taxOffice": "Kozyatagi",
         }))
         .expect("an identity"),
     )
@@ -335,6 +347,19 @@ fn at(invoice: &Invoice) -> At {
         id: invoice.row.id.clone(),
         version: invoice.row.version,
     }
+}
+
+/// How an export leaves: what its draft must say before it is issued.
+async fn leaving(world: &World, draft: &Invoice) -> Result<Invoice> {
+    xlarge_module_invoice::rounding::set_incoterm(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": draft.row.id, "version": draft.row.version,
+            "incoterm": "CIF", "transportMode": "3",
+        }))
+        .expect("the terms"),
+    )
+    .await
 }
 
 /// A write straight to the database, past every action.
@@ -1018,7 +1043,9 @@ async fn an_export_invoice_carries_no_vat_and_its_customs_codes() -> Result<()> 
     assert_eq!(charged.row.vat_code, "KDV0");
     assert_eq!(charged.row.vat_rate, d("0"));
     assert_eq!(charged.row.exemption_code.as_deref(), Some("301"));
+    a_whole_seller(&world.ctx).await?;
     let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let draft = leaving(&world, &draft).await?;
     let invoice = issued(&world, &draft, Some("47.5")).await?;
     assert_eq!(invoice.row.profile.as_deref(), Some("export"));
     assert_eq!(invoice.row.number.as_deref(), Some("EXP2026000000001"));
@@ -1693,7 +1720,11 @@ async fn the_portal_shows_a_customer_only_their_issued_invoices() -> Result<()> 
         },
     )
     .await?;
-    invoices::add_line(&world.ctx, a_line(&theirs, None, "1", "10", "KDV0")).await?;
+    invoices::add_line(
+        &world.ctx,
+        a_line(&theirs, Some("ADVICE"), "1", "10", "KDV0"),
+    )
+    .await?;
     let theirs = invoices::get(&world.handle, &theirs.row.id).await?;
     issued(&world, &theirs, None).await?;
     let shown = published::issued_for_customer(&world.handle, &world.customer).await?;

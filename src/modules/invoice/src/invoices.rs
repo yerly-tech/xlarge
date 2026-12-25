@@ -39,7 +39,7 @@ const FIELDS: &str = "record::id(id) AS id, number, profile, state, brought ?? f
      due_on, payment_term_name, payment_discount_percent, payment_discount_days, \
      IF payment_term = NONE THEN NONE ELSE record::id(payment_term) END AS payment_term, \
      note, rounding ?? 0dec AS rounding, rounding_account, incoterm, \
-     transport_mode, file_rules, \
+     transport_mode, sold_abroad, file_rules, \
      auto_post ?? 'no' AS auto_post, post_on, \
      customer_name, customer_tax_number, customer_tax_office, customer_address, \
      customer_city, customer_district, customer_first_name, customer_family_name, \
