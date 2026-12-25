@@ -1,0 +1,1 @@
+- The payment settings hold PayTR's store number, key and salt. The salt is sealed as the key is and left out of answers, exports and logs; the store number is shown. PayTR is turned on only with all three, and the refusal names the one missing. A workspace that set PayTR up before keeps its key, and the screen says what to add.

@@ -131,6 +131,8 @@ pub(crate) async fn with_base(
                 live: false,
                 api_key: None,
                 secret: None,
+                store_number: None,
+                merchant_salt: None,
                 fee_profile: None,
                 iban,
                 currency,

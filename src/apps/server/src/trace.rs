@@ -318,7 +318,8 @@ mod tests {
             })
             .layer(axum::middleware::from_fn(thread));
 
-        tracing::subscriber::with_default(subscriber, || {
+        {
+            let _listening = xlarge_platform::test_support::log::listen(subscriber);
             runtime.block_on(async {
                 for uri in [
                     "/rate/SECRET-RATE/5?shape=pdf&x=SECRET-QUERY",
@@ -343,7 +344,7 @@ mod tests {
                         .expect("a response");
                 }
             });
-        });
+        }
 
         let written = written.0.lock().expect("the lines");
         let paths: Vec<&str> = written.iter().map(|(_, path)| path.as_str()).collect();
@@ -439,12 +440,10 @@ mod tests {
         use tracing_subscriber::layer::SubscriberExt;
 
         let misfiled = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        // For the whole test process, not per thread. Whether a span is wanted
-        // is decided once per call site, on whichever thread reaches it first,
-        // and other tests in this binary reach the request span on threads a
-        // per-thread subscriber never saw, which switched it off here too. The
-        // layer only looks at lines that say which request they expect, so
-        tracing::subscriber::set_global_default(
+        // For the whole test process: the requests move between the runtime's
+        // threads. The layer only looks at lines that say which request they
+        // expect, so the other tests' lines do not matter.
+        xlarge_platform::test_support::log::listen_everywhere(
             tracing_subscriber::registry()
                 .with(Misfiled(misfiled.clone()))
                 // INFO and above only: a trace call site that SurrealDB owns
@@ -452,7 +451,7 @@ mod tests {
                 // the driver's trace path overflows a 2 MiB test stack.
                 .with(tracing_subscriber::filter::LevelFilter::INFO),
         )
-        .expect("no other test in this binary installs a subscriber");
+        .expect("no other test in this binary listens for the whole process");
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()

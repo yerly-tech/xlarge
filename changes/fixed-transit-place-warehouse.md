@@ -1,0 +1,1 @@
+- The place in transit belongs to the default warehouse as soon as it is made. A workspace restored from an older takeout got it without a warehouse, so a copy of that workspace differed from it by one row; a workspace that already has it that way is put right at its next start.

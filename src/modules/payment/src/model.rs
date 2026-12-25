@@ -1,7 +1,7 @@
 //! What a payment screen sends and is shown (spec 185).
 //!
-//! A secret is never one of these. The key and the secret are write-only on
-//! [`Save`] and are sealed before they are stored. [`Shown`] says only whether
+//! A secret is never one of these. The key, the secret and PayTR's salt are
+//! write-only on [`Save`] and are sealed before they are stored. [`Shown`] says only whether
 //! one is kept.
 
 use serde::{Deserialize, Serialize};
@@ -48,13 +48,20 @@ pub struct ProviderShown {
     pub live: bool,
     pub secret_set: bool,
     pub fee_profile: Option<String>,
+    /// The store's number at PayTR. Not a secret. None for any other.
+    pub store_number: Option<String>,
+    /// A PayTR key is kept from before the store number was asked for: the
+    /// screen says to add it.
+    pub needs_store_number: bool,
+    /// The same, for the salt.
+    pub needs_salt: bool,
     pub version: i64,
 }
 
 /// What the owner sends to turn one provider on or to change it.
 ///
-/// `api_key` and `secret` are named so the registry's redaction hides them
-/// from the chain. Empty keeps the pair already sealed. Not [`Debug`]: a log
+/// `api_key`, `secret` and `merchant_salt` are named so the registry's
+/// redaction hides them from the chain. Empty keeps the pair already sealed. Not [`Debug`]: a log
 /// of this value would be the secret.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,6 +75,12 @@ pub struct Save {
     pub api_key: Option<String>,
     #[serde(default)]
     pub secret: Option<String>,
+    /// The store's number at PayTR. Empty keeps the one already named.
+    #[serde(default)]
+    pub store_number: Option<String>,
+    /// PayTR's salt, sealed beside its key. Empty keeps the one sealed.
+    #[serde(default)]
+    pub merchant_salt: Option<String>,
     #[serde(default)]
     pub fee_profile: Option<String>,
     /// A transfer's default IBAN for `currency`, in the company whose bank

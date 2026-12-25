@@ -43,6 +43,15 @@ pub struct Parameter {
     #[serde(flatten)]
     pub row: ParameterRow,
     pub accepted: bool,
+    /// What the product's file says for some of its days, where that is
+    /// another value: a row accepted before the file was corrected.
+    pub file_differs: bool,
+    pub file_value: Option<Decimal>,
+    pub file_source: Option<String>,
+    pub file_note: Option<String>,
+    /// Whether this person may take the file's value for the days no closed
+    /// run used, if any is left.
+    pub may_take: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -53,7 +62,8 @@ pub struct ParameterFilter {
     pub year: Option<String>,
     #[serde(default)]
     pub key: Option<String>,
-    /// `all` (the default), `waiting` (not accepted) or `accepted`.
+    /// `all` (the default), `waiting` (not accepted), `accepted`, or
+    /// `differs` (the product's file says another value).
     #[serde(default)]
     pub show: Option<String>,
 }
@@ -85,7 +95,7 @@ pub struct Accepting {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Loading {
-    /// One of the files the product offers: `tr-2026`.
+    /// One of the files the product offers: `tr-2026`, `tr-2027`.
     pub file: String,
 }
 
@@ -97,6 +107,31 @@ pub struct Loaded {
     pub file: String,
     pub written: usize,
     pub left: Vec<String>,
+    /// The rows there already whose value is not the file's.
+    pub differs: Vec<Differs>,
+}
+
+/// A figure a file of the product still awaits: the rate, its days, and who
+/// publishes it when.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Awaited {
+    pub key: String,
+    pub first_day: String,
+    pub last_day: String,
+    pub note: String,
+    pub file: String,
+}
+
+/// A row that is there and what the file says instead.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Differs {
+    pub id: String,
+    pub key: String,
+    pub first_day: String,
+    pub value: Decimal,
+    pub file_value: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -208,6 +243,30 @@ pub struct LineRow {
     pub stamp_tax: Decimal,
     pub net: Decimal,
     pub employer_cost: Decimal,
+    /// What the year's closed months withheld too little, because the minimum
+    /// wage's exemption was counted from before the person started; each of
+    /// those months and its amount. Said, never put right by itself.
+    pub tax_short: Decimal,
+    pub has_tax_short: bool,
+    pub tax_short_months: Vec<ShortMonth>,
+}
+
+/// A closed month whose income tax was too low, and by how much.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortMonth {
+    pub month: String,
+    pub amount: Decimal,
+}
+
+/// The same on a run: whose month it was. `id` is the person's line.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortLine {
+    pub id: String,
+    pub employee_name: String,
+    pub month: String,
+    pub amount: Decimal,
 }
 
 /// A run, its lines and its totals.
@@ -226,6 +285,11 @@ pub struct Run {
     pub stamp_tax: Decimal,
     pub social_security: Decimal,
     pub employer_cost: Decimal,
+    /// The closed months that withheld too little income tax, of everybody
+    /// in the run, and what they come to.
+    pub tax_short: Decimal,
+    pub has_tax_short: bool,
+    pub short: Vec<ShortLine>,
     pub may_work_out: bool,
     pub may_review: bool,
     pub may_reopen: bool,

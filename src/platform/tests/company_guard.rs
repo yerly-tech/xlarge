@@ -529,6 +529,21 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "payroll/src/rates.rs",
+        item: "last_closed_month",
+        reason: "a rate is a shared list, like the chart. A month any company \
+                 closed keeps its rates, so this read is not narrowed to the \
+                 company the person is working in. The editor connection sees \
+                 every run",
+    },
+    Exception {
+        file: "payroll/src/rates.rs",
+        item: "take",
+        reason: "a rate is a shared list, like the chart. A closed run of any \
+                 company used it, as in delete below. The editor connection sees \
+                 every run",
+    },
+    Exception {
+        file: "payroll/src/rates.rs",
         item: "delete",
         reason: "a rate is a shared list, like the chart. A closed run of any \
                  company used it, so this read is not narrowed to the company \

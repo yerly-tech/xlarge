@@ -676,6 +676,44 @@ async fn a_read_past_its_deadline_is_cut_off_and_says_so() -> Result<()> {
     Ok(())
 }
 
+/// A write that collides every time, each attempt a second long.
+fn a_collision_without_an_end(ctx: Ctx, _: serde_json::Value) -> ActionResult {
+    Box::pin(async move {
+        ctx.handle()
+            .guarded("sleep(1s); THROW 'Transaction conflict: held by the test'")
+            .run()
+            .await?;
+        Ok(serde_json::json!({}))
+    })
+}
+
+/// The deadline around a read ends the tries inside it. By themselves they go
+/// on for three seconds and a few tries at least, and would say `db.busy`.
+#[tokio::test]
+async fn a_deadline_ends_the_tries_of_a_collision_inside_it() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let ctx = ready(&db).await?;
+    let mut registry = Registry::new().with_read_deadline(std::time::Duration::from_millis(1500));
+    registry
+        .add([ActionDef {
+            name: "notes.collide",
+            permission: "notes.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: true,
+            summary: "Collide every time",
+            personal: &[],
+            handler: a_collision_without_an_end,
+        }])
+        .expect("one name");
+    let refused = registry
+        .call(&ctx, "notes.collide", serde_json::json!({}))
+        .await
+        .expect_err("a collision past the deadline");
+    assert_eq!(refused.code, "action.took_too_long");
+    Ok(())
+}
+
 /// A server's reads have thirty seconds; only a test says otherwise.
 #[test]
 fn a_read_has_thirty_seconds_unless_a_test_says_otherwise() {

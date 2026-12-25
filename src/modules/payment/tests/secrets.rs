@@ -1,7 +1,7 @@
 //! A sealed iyzico key (spec 185): absent from a read, a log, a row a person
 //! can select, and a takeout. A second workspace opens its own key.
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use xlarge_module_payment::model::Save;
 use xlarge_module_payment::settings;
@@ -19,15 +19,19 @@ const PASSWORD: &str = "a long enough password";
 
 static KEY: LazyLock<Key> = LazyLock::new(Key::generate);
 
-struct Ready {
-    db: Db,
-    handle: Handle,
-    owner: Ctx,
+pub(crate) struct Ready {
+    pub(crate) db: Db,
+    pub(crate) handle: Handle,
+    pub(crate) owner: Ctx,
     registry: Registry,
 }
 
 impl Ready {
-    async fn call(&self, name: &str, input: serde_json::Value) -> Result<serde_json::Value> {
+    pub(crate) async fn call(
+        &self,
+        name: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value> {
         self.registry.call(&self.owner, name, input).await
     }
 }
@@ -80,7 +84,7 @@ async fn workspace(db: &Db, key: &str) -> Result<(Handle, Ctx)> {
     Ok((handle, owner))
 }
 
-async fn ready() -> Result<Ready> {
+pub(crate) async fn ready() -> Result<Ready> {
     second_step::serve(second_step::Served {
         key: || Some(&*KEY),
         everybody: || false,
@@ -115,33 +119,12 @@ fn saving(
     })
 }
 
-struct Lines(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Lines {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("logs").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn a_secret_is_sealed_and_nowhere_else() -> Result<()> {
     let ready = ready().await?;
     let api_key = format!("iyzi-key-{}", xlarge_platform::ids::new_id());
     let secret = format!("iyzi-secret-{}", xlarge_platform::ids::new_id());
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     let shown = ready
         .call("payment.save", saving("iyzico", true, 0, &api_key, &secret))
@@ -177,7 +160,7 @@ async fn a_secret_is_sealed_and_nowhere_else() -> Result<()> {
     assert!(!takeout.contains("payment_secret:"));
     assert!(takeout.contains("payment_provider:"));
 
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(!logs.is_empty(), "the test read the log");
     assert!(!logs.contains(&api_key), "{logs}");
     assert!(!logs.contains(&secret), "{logs}");
@@ -209,6 +192,8 @@ async fn a_second_workspace_opens_its_own_key() -> Result<()> {
             live: false,
             api_key: Some(first_key.clone()),
             secret: Some(first_secret.clone()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -224,6 +209,8 @@ async fn a_second_workspace_opens_its_own_key() -> Result<()> {
             live: false,
             api_key: Some(second_key.clone()),
             secret: Some(second_secret.clone()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -263,6 +250,8 @@ async fn demo_is_refused_on_a_live_workspace_and_kept_on_a_trial() -> Result<()>
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -284,6 +273,8 @@ async fn demo_is_refused_on_a_live_workspace_and_kept_on_a_trial() -> Result<()>
             live: true,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -314,6 +305,8 @@ async fn an_unknown_provider_and_a_stale_save_are_refused() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -331,6 +324,8 @@ async fn an_unknown_provider_and_a_stale_save_are_refused() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -346,6 +341,8 @@ async fn an_unknown_provider_and_a_stale_save_are_refused() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -370,6 +367,8 @@ async fn iyzico_on_without_a_key_is_refused_and_an_empty_paste_keeps_the_old_one
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -389,6 +388,8 @@ async fn iyzico_on_without_a_key_is_refused_and_an_empty_paste_keeps_the_old_one
             live: true,
             api_key: Some(api_key.clone()),
             secret: Some(secret.clone()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: Some("fee.card".into()),
             iban: None,
             currency: None,
@@ -406,6 +407,8 @@ async fn iyzico_on_without_a_key_is_refused_and_an_empty_paste_keeps_the_old_one
             live: true,
             api_key: Some("  ".into()),
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: Some("fee.card".into()),
             iban: None,
             currency: None,

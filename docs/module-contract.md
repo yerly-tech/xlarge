@@ -259,6 +259,19 @@ places, a line's net and then the VAT on that net, the arithmetic of `sales`'
 `COMPUTED` from them, which is read and never stored (`invoice.owed`, spec 026).
 A test holds the database's answer to the screen's.
 
+**What a definition cannot do on SurrealDB 4.** A `COMPUTED` field whose own
+`SELECT` names a table with a company rule answers a person's company session
+with an internal error, when it reads the field or the whole row and when it
+writes the row; the server and the request's own connection never see it. Put
+the `SELECT` in a closure inside the field and call it with the row, as
+`purchase_invoice.owed` and `project_task.waiting_on` do: it runs, and the rule
+still picks the rows. A field or an event does not see a variable of the query
+that set it off, set by `LET` or bound: it reads what stands in the tables. And
+inside a block, a `LET` of `$event`, `$before`, `$after`, `$value`, `$input`,
+`$this`, `$self` or `$parent` is refused, so give it another name. All measured
+on 4.1.5; `src/platform/tests/surrealdb_idioms.rs` refuses a schema file that
+breaks either of the first two.
+
 **And when a fold moves, say so in the same file.** Redefining the column
 changes what the next write computes and nothing already stored, and redefining
 the unique index over it indexes what is stored — so an existing workspace goes
@@ -550,7 +563,7 @@ list is one function, `from_database_text` in `src/platform/src/error.rs`:
 | `db.invalid_value` | a field's `ASSERT`, including `record::exists` | the field |
 | `db.readonly` | a field marked `READONLY` | the field |
 | `db.duplicate` | a `UNIQUE` index | `params.index`, and **no field** |
-| `db.conflict` | two writers meeting; `Handle::guarded` already retried seven times | — |
+| `db.busy` | two writers meeting, or an index replaced under a write (`db.conflict` inside the platform); `Handle::guarded` already tried again for three seconds, and six times at least when each try is slow. A body that sets `attempts` stops at that number | — |
 | `db.not_permitted`, `db.unexpected` | ours to answer for, not the caller's | — |
 
 They all have words in the platform's dictionary, and every module's dictionary
@@ -1067,11 +1080,38 @@ person and compares whole names (or titles), including Turkish apostrophe
 suffixes. Return an `id` and a `name` or `title` per row, and a `code` to
 distinguish namesakes. Only visible rows count. Record lookups share a
 750 ms budget per sentence. If a list cannot be read in time, the palette
-asks for clarification and discards partial results. It offers up to
+asks for clarification and discards partial results. A list that may grow
+past a few thousand rows answers by whole name from an index (below). It offers up to
 five choices and counts the rest. Missing names are identified by their
 range in the current input. No typed text goes into a screen address.
 A write offers only its empty screen and creates no proposal. A person
 without permission gets the same answer as for an unknown sentence.
+
+**A list that answers by whole name: `answers_by_name`.** Reading every page
+of a large list takes longer than the sentence's budget. Name the module's
+own paged list at the top of `module.toml`, above the tables:
+
+```toml
+answers_by_name = ["partners.list"]
+```
+
+The door then sends such a list `named`, the whole name in the sentence, and
+reads only the rows that may have it. A list not named here is paged as
+before. An action that is not one of the module's paged lists stops startup
+with `registry.named_not_list`. To answer `named`:
+
+- keep a key beside the name and index it:
+  `DEFINE FIELD OVERWRITE name_key ON <table> TYPE string DEFAULT '' VALUE
+  fn::name_key(name);` and `DEFINE INDEX OVERWRITE <table>_name_key ON <table>
+  FIELDS name_key;`. The default lets the platform give older rows their key.
+- take `named` as an optional input. Add `names::NAMED` to the list's own
+  conditions and `names::named_binds` to its binds, so the caller's rights,
+  the company wall and what the list leaves out stay the list's.
+
+One key may cover different names, and a name Unicode can spell in two ways
+is answered whatever was asked. The caller compares the names, as the door
+does. Do not call `fn::name_key` in a condition: SurrealDB 4.1.4 then reads
+the whole table instead of the index.
 
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of
