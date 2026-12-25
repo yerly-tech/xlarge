@@ -137,6 +137,9 @@ pub(crate) struct Customer {
     tax_office: Option<String>,
     address: Option<String>,
     city: Option<String>,
+    district: Option<String>,
+    first_name: Option<String>,
+    family_name: Option<String>,
     country: String,
     e_invoice: bool,
 }
@@ -164,6 +167,9 @@ pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer
         tax_office: own.tax_office,
         address: fiscal.address,
         city: fiscal.city,
+        district: fiscal.district,
+        first_name: fiscal.first_name,
+        family_name: fiscal.family_name,
         country: own.country,
         e_invoice: own.e_invoice,
     })

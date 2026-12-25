@@ -71,6 +71,9 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         plug,
         plug_account,
     } = ready(ctx, &mut found, input.rate, &today, &company).await?;
+    let parties = crate::identity::now_of(handle, &found.row.partner, &identity).await?;
+    let seller_party = serde_json::to_value(&parties.seller)
+        .map_err(|_| AppError::internal("invoice.bad_identity"))?;
     let letters = match profile {
         "efatura" | "ticari" | "kamu" => identity.efatura_letters,
         "export" => identity.export_letters,
@@ -138,6 +141,8 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                  customer_district = $buyer.district ?? NONE,
                  customer_first_name = $buyer.first_name ?? NONE,
                  customer_family_name = $buyer.family_name ?? NONE,
+                 seller_party = $seller_party, seller_gln = $seller_gln ?? NONE,
+                 customer_gln = $customer_gln ?? NONE,
                  file_rules = $file_rules,
                  post_refused = NONE, post_refused_params = NONE,
                  version = version + 1
@@ -172,6 +177,9 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                 "family_name": found.row.customer_family_name,
             }),
         )
+        .bind("seller_party", seller_party)
+        .bind("seller_gln", parties.seller_gln)
+        .bind("customer_gln", parties.customer_gln)
         .bind("file_rules", crate::ubl::RULES)
         .bind("figures", figures_of(&found.lines))
         .bind("event_name", ISSUED)

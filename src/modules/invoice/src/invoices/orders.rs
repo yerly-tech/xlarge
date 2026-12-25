@@ -147,6 +147,9 @@ async fn supplier_named(handle: &Handle, id: &str) -> Result<Customer> {
         tax_office: own.tax_office,
         address: fiscal.address,
         city: fiscal.city,
+        district: fiscal.district,
+        first_name: fiscal.first_name,
+        family_name: fiscal.family_name,
         country: own.country,
         e_invoice: own.e_invoice,
     })

@@ -27,7 +27,7 @@ how a laboratory's specification line, loaded from a spreadsheet, names the
 customer it is for without reading this module's table (contract rule 10).
 `published::gln_of` is the GLN stored on one partner, and
 `published::gln_for_tax_number` is a GLN of a partner who carries a tax
-number. An invoice asks both when it writes the UBL-TR file.
+number. An invoice asks both when it is issued, and keeps them.
 
 ## The rules the database keeps
 

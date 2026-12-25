@@ -130,8 +130,8 @@ fn one_gln(found: Vec<Option<String>>) -> Option<String> {
         .find(|gln| !gln.is_empty())
 }
 
-/// The GS1 GLN stored on a partner, or none. An invoice writes it on the
-/// UBL-TR file when that file is made, and does not keep a copy (spec 178).
+/// The GS1 GLN stored on a partner, or none. An invoice keeps a copy when it is
+/// issued, for its UBL-TR file (spec 178).
 pub async fn gln_of(handle: &Handle, id: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()

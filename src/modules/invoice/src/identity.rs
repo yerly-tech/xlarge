@@ -56,6 +56,72 @@ pub async fn get(handle: &Handle) -> Result<Identity> {
     }))
 }
 
+/// Who an issued document names beside its customer, as it was that day.
+#[derive(Debug, Clone)]
+pub(crate) struct Kept {
+    pub seller: Identity,
+    pub seller_gln: Option<String>,
+    pub customer_gln: Option<String>,
+}
+
+/// What this invoice kept of its parties when it was issued. None on a draft
+/// and on an invoice issued before they were kept.
+pub(crate) async fn kept_on(handle: &Handle, invoice: &str) -> Result<Option<Kept>> {
+    #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+    struct Row {
+        seller_party: Option<serde_json::Value>,
+        seller_gln: Option<String>,
+        customer_gln: Option<String>,
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT seller_party, seller_gln, customer_gln
+             FROM ONLY type::record('invoice', $id)",
+        )
+        .bind(("id", invoice.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let row: Option<Row> = response.take(0).map_err(AppError::from)?;
+    let Some(row) = row else { return Ok(None) };
+    let Some(seller) = row.seller_party else {
+        return Ok(None);
+    };
+    Ok(Some(Kept {
+        seller: serde_json::from_value(seller)
+            .map_err(|_| AppError::internal("invoice.bad_identity"))?,
+        seller_gln: row.seller_gln,
+        customer_gln: row.customer_gln,
+    }))
+}
+
+/// The parties of a document that has none kept, as they are now: the
+/// customer's GLN, and that of a partner who carries the seller's tax number.
+pub(crate) async fn now_of(handle: &Handle, partner: &str, seller: &Identity) -> Result<Kept> {
+    let tax = seller
+        .tax_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|number| !number.is_empty());
+    let seller_gln = match tax {
+        Some(tax) => xlarge_module_partners::published::gln_for_tax_number(handle, tax).await?,
+        None => None,
+    };
+    Ok(Kept {
+        seller: seller.clone(),
+        seller_gln,
+        customer_gln: xlarge_module_partners::published::gln_of(handle, partner).await?,
+    })
+}
+
+/// The seller an issued invoice names: the one it kept, or today's.
+pub async fn of_invoice(handle: &Handle, invoice: &str) -> Result<Identity> {
+    match kept_on(handle, invoice).await? {
+        Some(kept) => Ok(kept.seller),
+        None => get(handle).await,
+    }
+}
+
 fn letters(given: Option<String>) -> Result<Option<String>> {
     match given.map(|text| text.trim().to_ascii_uppercase()) {
         None => Ok(None),

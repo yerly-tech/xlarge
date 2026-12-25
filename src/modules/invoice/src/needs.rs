@@ -26,24 +26,57 @@ fn goes_out(profile: &str) -> bool {
     matches!(profile, "efatura" | "ticari" | "kamu")
 }
 
-/// Fill what the copy of the customer lacks from the partner as it is now.
-/// What the copy has stays.
+/// Take from the partner as it is now what the copy of the customer lacks, on
+/// a draft being issued: what is issued is what is kept, and no download reads
+/// the partner again.
+///
+/// An address is one thing. A district from the card beside a city from the
+/// copy is a place that does not exist, so the copy's address stays, or the
+/// card's replaces the whole of it. It does when the copy lacks a part its file
+/// names and the card has every one of those, or when the copy has none at all.
+/// A person's two names are one thing as well, and they belong to the number
+/// they were typed with.
 pub(crate) async fn fill(handle: &Handle, row: &mut InvoiceRow) -> Result<()> {
     let Some(now) = xlarge_module_partners::published::fiscal_of(handle, &row.partner).await?
     else {
         return Ok(());
     };
-    for (kept, found) in [
-        (&mut row.customer_tax_number, now.tax_number),
-        (&mut row.customer_address, now.address),
-        (&mut row.customer_city, now.city),
-        (&mut row.customer_district, now.district),
-        (&mut row.customer_first_name, now.first_name),
-        (&mut row.customer_family_name, now.family_name),
-    ] {
-        if blank(kept.as_deref()) {
-            *kept = found.filter(|text| !text.trim().is_empty());
+    let filled = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
+    let home = row.customer_country == "TR";
+    // A district is a Turkish address's own.
+    let whole =
+        |city: Option<&str>, district: Option<&str>| !blank(city) && (!home || !blank(district));
+    let kept = whole(
+        row.customer_city.as_deref(),
+        row.customer_district.as_deref(),
+    );
+    let none = [
+        &row.customer_address,
+        &row.customer_city,
+        &row.customer_district,
+    ]
+    .into_iter()
+    .all(|part| blank(part.as_deref()));
+    if !kept && (none || whole(now.city.as_deref(), now.district.as_deref())) {
+        row.customer_address = filled(now.address);
+        row.customer_city = filled(now.city);
+        row.customer_district = filled(now.district);
+    }
+    let same = |kept: &str, now: Option<&str>| now.is_some_and(|now| now.trim() == kept.trim());
+    let named = match row.customer_tax_number.as_deref() {
+        Some(kept) if !kept.trim().is_empty() => {
+            same(kept, now.tax_number.as_deref())
+                && (blank(row.customer_first_name.as_deref())
+                    || blank(row.customer_family_name.as_deref()))
         }
+        _ => {
+            row.customer_tax_number = filled(now.tax_number);
+            row.customer_tax_number.is_some()
+        }
+    };
+    if named {
+        row.customer_first_name = filled(now.first_name);
+        row.customer_family_name = filled(now.family_name);
     }
     Ok(())
 }

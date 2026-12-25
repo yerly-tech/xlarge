@@ -625,11 +625,15 @@ fn seller_of<'a>(seller: &'a Identity, gln: Option<&'a str>) -> PartyOf<'a> {
 
 /// The buyer's number on a file that is not an export's. A customer abroad has
 /// no Turkish one, unless it is an e-invoice user: a company in a free zone.
-fn buyer_number<'a>(row: &'a crate::model::InvoiceRow, profile: &str) -> Option<&'a str> {
+fn buyer_number<'a>(
+    row: &crate::model::InvoiceRow,
+    number: Option<&'a str>,
+    profile: &str,
+) -> Option<&'a str> {
     if row.customer_country != "TR" && !row.customer_e_invoice && profile != "IHRACAT" {
         Some(crate::abroad::NO_TURKISH_NUMBER)
     } else {
-        row.customer_tax_number.as_deref()
+        number
     }
 }
 
@@ -731,7 +735,7 @@ pub fn document_with_gln(
             .flatten(),
         seller: seller_of(seller, supplier_gln),
         buyer: PartyOf {
-            tax_number: buyer_number(row, profile),
+            tax_number: buyer_number(row, row.customer_tax_number.as_deref(), profile),
             gln: customer_gln,
             name: &row.customer_name,
             first_name: row.customer_first_name.as_deref(),
@@ -777,6 +781,7 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
     if note.file_rules.is_none() {
         return before::note_document(note, invoice, seller);
     }
+    let seller = note.seller.as_ref().unwrap_or(seller);
     let row = &invoice.row;
     let credit = note.direction != "debit";
     let original = row.number.as_deref().unwrap_or("");
@@ -855,14 +860,14 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         }),
         seller: seller_of(seller, None),
         buyer: PartyOf {
-            tax_number: buyer_number(row, profile),
+            tax_number: buyer_number(row, note.customer_tax_number.as_deref(), profile),
             gln: None,
             name: &row.customer_name,
             first_name: note.customer_first_name.as_deref(),
             family_name: note.customer_family_name.as_deref(),
-            address: row.customer_address.as_deref(),
+            address: note.customer_address.as_deref(),
             district: note.customer_district.as_deref(),
-            city: row.customer_city.as_deref(),
+            city: note.customer_city.as_deref(),
             zip: None,
             country: &row.customer_country,
             tax_office: row.customer_tax_office.as_deref(),
@@ -881,36 +886,19 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
     })
 }
 
-/// The file the action and the mailing hand out. A GLN is read from the
-/// partner when the file is written: the customer's own, and, when the seller
-/// has a tax number, a partner who carries that number. It is not copied onto
-/// the invoice, so a later change of the partner is what the next file says.
-///
-/// What the customer's record lacked at the issue, and has since, is read the
-/// same way: the copy on the invoice is never replaced, only its gaps filled.
+/// The file the action and the mailing hand out, the same bytes each time:
+/// the customer, the seller and either's GLN are the ones kept when the
+/// invoice was issued. An invoice issued before they were kept reads the GLNs
+/// from the partners and takes the seller it is given, as it always did.
 pub async fn file(handle: &Handle, invoice: &Invoice, seller: &Identity) -> Result<String> {
-    let mut whole;
-    let invoice = if invoice.row.file_rules.is_some() {
-        whole = invoice.clone();
-        crate::needs::fill(handle, &mut whole.row).await?;
-        &whole
-    } else {
-        invoice
-    };
-    let customer = xlarge_module_partners::published::gln_of(handle, &invoice.row.partner).await?;
-    let supplier = match seller
-        .tax_number
-        .as_deref()
-        .map(str::trim)
-        .filter(|number| !number.is_empty())
-    {
-        Some(tax) => xlarge_module_partners::published::gln_for_tax_number(handle, tax).await?,
-        None => None,
+    let parties = match crate::identity::kept_on(handle, &invoice.row.id).await? {
+        Some(kept) => kept,
+        None => crate::identity::now_of(handle, &invoice.row.partner, seller).await?,
     };
     Ok(document_with_gln(
         invoice,
-        seller,
-        supplier.as_deref(),
-        customer.as_deref(),
+        &parties.seller,
+        parties.seller_gln.as_deref(),
+        parties.customer_gln.as_deref(),
     ))
 }

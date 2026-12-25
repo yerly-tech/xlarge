@@ -72,9 +72,16 @@ name it (spec 020).
   database's, so a write straight to the database meets it too.
 - **The UBL-TR 1.2 file** of an issued invoice — the seller and the customer,
   the lines, VAT by rate and the totals, its UUID the invoice's own id — and
-  the printed PDF. A partner's GLN is written then, as the party's
+  the printed PDF. A partner's GLN is the party's
   `cbc:EndpointID` with `schemeID` GLN: the customer's own, and a partner who
-  carries the seller's tax number. It is not stored on the invoice. The file
+  carries the seller's tax number. Both, the seller's identity, and the
+  customer's number, names and address are kept on the invoice when it is
+  issued (schema version 42), and a price note keeps its own, so the file is
+  the same bytes whatever changes on a card later. The customer is copied when
+  the draft is written; at issue an address that lacks a part its file names is
+  replaced by the partner's whole address, never filled in part by part, and a
+  person's two names come together with the number they belong to. An invoice
+  issued before that version reads the GLNs and the seller as they are. The file
   keeps GİB's rules of the package dated 2026-12-23. What it cannot go without
   is asked for at issue, before a number is taken, and only of an e-Fatura and
   of an export of goods. An export is asked for the seller's tax office, the

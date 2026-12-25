@@ -1651,3 +1651,128 @@ async fn the_checker_asks_for_the_permit_line_of_702() -> Result<()> {
     )?);
     Ok(())
 }
+
+/// The draft copied a city and no district, as every one did before the field
+/// was there. The customer has moved since: the address on the file is one
+/// address, the one on the card at issue, and never the district of one with
+/// the city of the other.
+#[tokio::test]
+async fn an_address_is_taken_whole_or_not_at_all() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let buyer = company(&world, "Deniz Su", "1111111114").await?;
+    receives(&world, &buyer, Some("temel"), None, None).await?;
+    let before = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+    let copied = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+    assert_eq!(copied.row.customer_district.as_deref(), Some("Konak"));
+    raw(
+        &world,
+        "UPDATE type::record('invoice', $id) SET customer_district = NONE, version += 1",
+        &before.row.id,
+    )
+    .await?;
+    let moved = "UPDATE type::record('partner', $id) SET address = 'Ataturk Bulvari 5',
+                 city = 'Ankara', district = 'Cankaya', version += 1";
+    raw(&world, moved, &buyer).await?;
+
+    let taken = issue(&world, &before, None).await?;
+    let place = |invoice: &Invoice| {
+        [
+            &invoice.row.customer_address,
+            &invoice.row.customer_district,
+            &invoice.row.customer_city,
+        ]
+        .map(|part| part.clone().unwrap_or_default())
+    };
+    assert_eq!(place(&taken), ["Ataturk Bulvari 5", "Cankaya", "Ankara"]);
+    // A copy that was whole is what the invoice was written for, and stays.
+    let kept = issue(&world, &copied, None).await?;
+    assert_eq!(place(&kept), ["Kordon 1", "Konak", "Izmir"]);
+
+    // A card that cannot give a whole address gives nothing of it.
+    let partial = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+    raw(
+        &world,
+        "UPDATE type::record('invoice', $id) SET customer_district = NONE, version += 1",
+        &partial.row.id,
+    )
+    .await?;
+    raw(
+        &world,
+        "UPDATE type::record('partner', $id) SET city = NONE, district = 'Cesme', version += 1",
+        &buyer,
+    )
+    .await?;
+    let refused = issue(&world, &partial, None)
+        .await
+        .expect_err("no whole address anywhere");
+    assert_eq!(refused.code, "invoice.file_needs_district");
+    Ok(())
+}
+
+async fn raw(world: &World, sql: &str, id: &str) -> Result<()> {
+    world
+        .handle
+        .conn()
+        .query(sql.to_string())
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map(|_| ())
+        .map_err(AppError::from)
+}
+
+/// The file is the one that was issued: neither party's card changes it.
+#[tokio::test]
+async fn an_issued_file_is_the_same_bytes_for_ever() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let person = partner(
+        &world,
+        json!({
+            "name": "Ayse Yilmaz", "kind": "customer", "taxNumber": "10000000146",
+            "firstName": "Ayse", "familyName": "Yilmaz", "gln": "1234567890128",
+            "address": "Kordon 1", "city": "Izmir", "district": "Konak",
+        }),
+    )
+    .await?;
+    receives(&world, &person, Some("temel"), None, None).await?;
+    let sale = draft(&world, &person, None, &[(None, "KDV20", None)]).await?;
+    let sale = issue(&world, &sale, None).await?;
+    let first = file(&world, &sale).await?;
+    assert!(first.contains("1234567890128"), "{first}");
+    let note = notes::credit_note(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "invoice": sale.row.id, "lines": [{ "position": 1, "net": "10" }],
+        }))
+        .expect("a note"),
+    )
+    .await?;
+    let identity = identity::get(&world.handle).await?;
+    let credit = ubl::note_document(&note, &sale, &identity);
+
+    raw(
+        &world,
+        "UPDATE type::record('partner', $id) SET name = 'Ayse Demir', family_name = 'Demir',
+             tax_number = '10000000078', address = 'Yeni Yol 9', city = 'Ankara',
+             district = 'Cankaya', gln = '4000000000006', version += 1",
+        &person,
+    )
+    .await?;
+    seller(
+        &world,
+        json!({
+            "legalName": "Another Lab", "taxNumber": "1111111114", "taxOffice": "Ulus",
+            "address": "Elsewhere 1", "city": "Ankara", "district": "Altindag",
+        }),
+    )
+    .await?;
+    let now = invoices::get(&world.handle, &sale.row.id).await?;
+    assert_eq!(file(&world, &now).await?, first);
+    let note = notes::get(&world.handle, &note.id).await?;
+    let identity = identity::get(&world.handle).await?;
+    assert_eq!(ubl::note_document(&note, &now, &identity), credit);
+    Ok(())
+}

@@ -1,3 +1,9 @@
+-- invoice, schema version 42: the seller and either party's GLN are kept on the
+-- invoice, and the customer's whole address and the seller on a price note, so
+-- that an issued file is the same bytes for ever. Only fields are added; an
+-- invoice from before has none of them and reads them where they are.
+-- Versions 1 to 41 stay.
+--
 -- invoice, schema version 41: why the daily job left a draft (`post_refused`).
 -- Only fields are added.
 -- Versions 1 to 40 stay.
@@ -606,6 +612,12 @@ DEFINE FIELD OVERWRITE customer_city ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_district ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_first_name ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_family_name ON invoice TYPE option<string>;
+-- Schema 42. Everything else its file names, copied when it is issued: the
+-- seller as the workspace's identity was that day, and the GLN of either. NONE
+-- on an invoice issued before, whose file still reads them where they are.
+DEFINE FIELD OVERWRITE seller_party ON invoice TYPE option<object> FLEXIBLE;
+DEFINE FIELD OVERWRITE seller_gln ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE customer_gln ON invoice TYPE option<string>;
 -- How an export travels (UNECE Recommendation 19), for the customs file.
 DEFINE FIELD OVERWRITE transport_mode ON invoice TYPE option<string>
     ASSERT $value = NONE OR $value IN ['1', '2', '3', '4', '5', '6', '7', '8'];
@@ -670,6 +682,9 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR $after.customer_district != $before.customer_district
               OR $after.customer_first_name != $before.customer_first_name
               OR $after.customer_family_name != $before.customer_family_name
+              OR $after.seller_party != $before.seller_party
+              OR $after.seller_gln != $before.seller_gln
+              OR $after.customer_gln != $before.customer_gln
               OR $after.transport_mode != $before.transport_mode
               OR $after.sold_abroad != $before.sold_abroad
               OR $after.file_rules != $before.file_rules
@@ -1280,6 +1295,13 @@ DEFINE FIELD OVERWRITE customer_district ON invoice_note TYPE option<string> REA
 DEFINE FIELD OVERWRITE customer_first_name ON invoice_note TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE customer_family_name ON invoice_note TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE file_rules ON invoice_note TYPE option<string> READONLY;
+-- Schema 42: the rest of the customer's address and number, so that the note
+-- names one whole address, and the seller as it was. NONE on a note from
+-- before, which reads them from its invoice and from the identity.
+DEFINE FIELD OVERWRITE customer_address ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_city ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_tax_number ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE seller_party ON invoice_note TYPE option<object> FLEXIBLE READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;

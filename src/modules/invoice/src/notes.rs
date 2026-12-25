@@ -89,7 +89,14 @@ pub struct Note {
     pub base_currency: String,
     pub rate: Option<Decimal>,
     pub customer_name: String,
-    /// The customer's district and a person's two names when it was issued.
+    /// The customer's number and whole address, and a person's two names, when
+    /// it was issued. On a note from before they are its invoice's.
+    #[serde(default)]
+    pub customer_tax_number: Option<String>,
+    #[serde(default)]
+    pub customer_address: Option<String>,
+    #[serde(default)]
+    pub customer_city: Option<String>,
     #[serde(default)]
     pub customer_district: Option<String>,
     #[serde(default)]
@@ -102,6 +109,9 @@ pub struct Note {
     /// before: that one keeps its old file.
     #[serde(default)]
     pub file_rules: Option<String>,
+    /// The seller as it was when the note was issued. None on one from before.
+    #[serde(default, skip_serializing)]
+    pub seller: Option<crate::model::Identity>,
     pub lines: Vec<NoteLine>,
     pub net: Decimal,
     pub vat: Decimal,
@@ -123,11 +133,15 @@ struct NoteRow {
     base_currency: String,
     rate: Option<Decimal>,
     customer_name: String,
+    customer_tax_number: Option<String>,
+    customer_address: Option<String>,
+    customer_city: Option<String>,
     customer_district: Option<String>,
     customer_first_name: Option<String>,
     customer_family_name: Option<String>,
     customer_country: String,
     file_rules: Option<String>,
+    seller_party: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
@@ -148,8 +162,15 @@ const FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, dire
      IF origin_note = NONE THEN NONE ELSE record::id(origin_note) END AS origin_note, \
      record::id(partner) AS partner, \
      invoice.currency AS currency, invoice.base_currency AS base_currency, invoice.rate AS rate, \
-     invoice.customer_name AS customer_name, customer_district, customer_first_name, \
-     customer_family_name, invoice.customer_country AS customer_country, file_rules";
+     invoice.customer_name AS customer_name, \
+     IF seller_party = NONE THEN invoice.customer_tax_number ELSE customer_tax_number END \
+         AS customer_tax_number, \
+     IF seller_party = NONE THEN invoice.customer_address ELSE customer_address END \
+         AS customer_address, \
+     IF seller_party = NONE THEN invoice.customer_city ELSE customer_city END AS customer_city, \
+     customer_district, customer_first_name, \
+     customer_family_name, invoice.customer_country AS customer_country, file_rules, \
+     seller_party";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, net, line.position AS position, \
      line.description AS description, \
@@ -432,11 +453,19 @@ fn assemble(
         base_currency: row.base_currency,
         rate: row.rate,
         customer_name: row.customer_name,
+        customer_tax_number: row.customer_tax_number,
+        customer_address: row.customer_address,
+        customer_city: row.customer_city,
         customer_district: row.customer_district,
         customer_first_name: row.customer_first_name,
         customer_family_name: row.customer_family_name,
         customer_country: row.customer_country,
         file_rules: row.file_rules,
+        seller: row
+            .seller_party
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| AppError::internal("invoice.bad_identity"))?,
         lines: out,
         net,
         vat,
@@ -463,6 +492,8 @@ const CREDIT_HEAD: &str = "
         base_settled = $base_settled ?? NONE, base_vat = $base_vat ?? NONE,
         customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
         customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
+        customer_tax_number = $tax_number ?? NONE, customer_address = $address ?? NONE,
+        customer_city = $city ?? NONE, seller_party = $seller_party,
         created_by = type::record('app_user', $by);";
 const DEBIT_HEAD: &str = "
     LET $number = $letters + $year + $sequence;
@@ -475,6 +506,8 @@ const DEBIT_HEAD: &str = "
         base_gross = $base_gross ?? NONE, base_vat = $base_vat ?? NONE,
         customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
         customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
+        customer_tax_number = $tax_number ?? NONE, customer_address = $address ?? NONE,
+        customer_city = $city ?? NONE, seller_party = $seller_party,
         created_by = type::record('app_user', $by);";
 const DEBIT_WITH_ORIGIN: &str = "
     LET $number = $letters + $year + $sequence;
@@ -488,6 +521,8 @@ const DEBIT_WITH_ORIGIN: &str = "
         base_gross = $base_gross ?? NONE, base_vat = $base_vat ?? NONE,
         customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
         customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
+        customer_tax_number = $tax_number ?? NONE, customer_address = $address ?? NONE,
+        customer_city = $city ?? NONE, seller_party = $seller_party,
         created_by = type::record('app_user', $by);";
 const NOTE_LINES: &str = "
     FOR $line IN $lines {
@@ -675,6 +710,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let mut buyer = invoice.row.clone();
     crate::needs::fill(handle, &mut buyer).await?;
     crate::needs::for_note(&buyer, &identity, &profile)?;
+    let seller_party =
+        serde_json::to_value(&identity).map_err(|_| AppError::internal("invoice.bad_identity"))?;
     let company = crate::invoices::company_of(handle, &invoice.row.id).await?;
     // A debit note counts on its own series (`invoice.debit`, prefix DBT),
     // in the year of the day the person chose. A credit note still takes the
@@ -752,6 +789,10 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         .bind("on", on)
         .bind("origin", origin)
         .bind("note", crate::invoices::tidy(input.note))
+        .bind("seller_party", seller_party)
+        .bind("tax_number", buyer.customer_tax_number)
+        .bind("address", buyer.customer_address)
+        .bind("city", buyer.customer_city)
         .bind("district", buyer.customer_district)
         .bind("first_name", buyer.customer_first_name)
         .bind("family_name", buyer.customer_family_name)

@@ -58,6 +58,12 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
                                     ELSE $customer.address ?? NONE END,
                  customer_city = IF ($customer ?? NONE) = NONE THEN customer_city
                                  ELSE $customer.city ?? NONE END,
+                 customer_district = IF ($customer ?? NONE) = NONE THEN customer_district
+                                     ELSE $customer.district ?? NONE END,
+                 customer_first_name = IF ($customer ?? NONE) = NONE THEN customer_first_name
+                                       ELSE $customer.first_name ?? NONE END,
+                 customer_family_name = IF ($customer ?? NONE) = NONE THEN customer_family_name
+                                        ELSE $customer.family_name ?? NONE END,
                  customer_country = $customer.country ?? customer_country,
                  customer_e_invoice = $customer.e_invoice ?? customer_e_invoice,
                  currency = $currency ?? currency, places = $places ?? places,
@@ -81,7 +87,9 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
                 serde_json::json!({
                     "id": customer.id, "name": customer.name, "tax_number": customer.tax_number,
                     "tax_office": customer.tax_office, "address": customer.address,
-                    "city": customer.city, "country": customer.country,
+                    "city": customer.city, "district": customer.district,
+                    "first_name": customer.first_name, "family_name": customer.family_name,
+                    "country": customer.country,
                     "e_invoice": customer.e_invoice,
                 })
             }),

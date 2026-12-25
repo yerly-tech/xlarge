@@ -21,7 +21,7 @@ async fn xml_file(
     let Some(number) = invoice.row.number.clone() else {
         return Err(AppError::new("invoice.not_issued").on_field("state"));
     };
-    let seller = identity::get(handle).await?;
+    let seller = identity::of_invoice(handle, &invoice.row.id).await?;
     Ok(serde_json::json!({
         "rows": invoice.lines,
         "printed": {
@@ -42,7 +42,7 @@ async fn facturx_pdf(
     let Some(number) = invoice.row.number.clone() else {
         return Err(AppError::new("invoice.not_issued").on_field("state"));
     };
-    let seller = identity::get(handle).await?;
+    let seller = identity::of_invoice(handle, &invoice.row.id).await?;
     let pdf = files::facturx_pdf(handle, &invoice, &seller).await?;
     Ok(serde_json::json!({
         "pdf": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, pdf),
@@ -265,7 +265,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
                     let Some(number) = invoice.row.number.clone() else {
                         return Err(AppError::new("invoice.not_issued").on_field("state"));
                     };
-                    let seller = identity::get(ctx.handle()).await?;
+                    let seller = identity::of_invoice(ctx.handle(), &invoice.row.id).await?;
                     Ok(serde_json::json!({
                         "rows": invoice.lines,
                         "printed": {
