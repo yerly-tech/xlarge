@@ -33,16 +33,16 @@ import {
 } from "./protocol";
 import { language, loadScreenWords, t } from "./i18n";
 import { headers, setToken, token } from "./session";
-import { describe } from "./workspace";
+import { describe, workspace } from "./workspace";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
 import { PosOffline } from "./pos-offline";
 import {
   answerKept,
   attemptOf,
-  intentHolder,
   intentSlot,
   isRepeated,
+  ownIntents,
   payloadOf,
   withRetryKey,
   type Attempt,
@@ -427,8 +427,9 @@ export function createSurface(
    *  consent (spec 036) is about one request, and lands on it after sign-in. */
   let pending: { screen: string; about?: unknown } | null = null;
 
-  /** Keys for writes this surface has not seen answered yet (spec 032). */
-  const intents = intentHolder();
+  /** Keys for writes this surface has not seen answered yet (spec 032). They
+   *  outlive a session that ended, for the same person and nobody else. */
+  const own = ownIntents();
 
   /** Writes that went through and whose page has not been read again yet,
    *  with the newest screen asked for when each was answered. Until a later
@@ -452,14 +453,18 @@ export function createSurface(
     from: string | undefined,
     context: unknown,
     lang?: string,
-  ): { headers: Record<string, string>; finish: (attempt: Attempt) => void } {
+  ): { headers: Record<string, string>; atTheDoor: boolean; finish: (attempt: Attempt) => void } {
     const base = headers(lang);
-    if (isRead(action)) return { headers: base, finish: () => {} };
+    const person = workspace()?.person.email ?? null;
+    const atTheDoor = person === null && action.startsWith("auth.");
+    if (isRead(action)) return { headers: base, atTheDoor, finish: () => {} };
     const slot = intentSlot(action, from);
     const payload = payloadOf(context ?? {});
+    const intents = own.of(atTheDoor ? null : token(), person);
     const key = intents.key(slot, payload);
     return {
       headers: withRetryKey(base, key),
+      atTheDoor,
       finish: (attempt) => intents.settle(slot, payload, attempt),
     };
   }
@@ -567,7 +572,9 @@ export function createSurface(
       // The page is read again after this, and the write is over once it is.
       unshown.push({ turn: screenTurn, settle: () => retry.finish("landed") });
     } else {
-      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
+      retry.finish(
+        response.ok ? "landed" : attemptOf(response.status, errorOf(body).code, retry.atTheDoor),
+      );
     }
 
     // No session, or one the server no longer honours. Whatever was being

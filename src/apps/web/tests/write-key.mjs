@@ -3,8 +3,16 @@
  *  answered, draws a new one. The till does not grow a second key. */
 import { readFileSync } from "node:fs";
 
-const { attemptOf, intentHolder, intentSlot, isRepeated, payloadOf, answerKept, noteSessionGrants } =
-  await import("../src/write-key.ts");
+const {
+  attemptOf,
+  intentHolder,
+  intentSlot,
+  isRepeated,
+  ownIntents,
+  payloadOf,
+  answerKept,
+  noteSessionGrants,
+} = await import("../src/write-key.ts");
 
 const intents = intentHolder();
 const slot = intentSlot("departments.create", "form");
@@ -47,6 +55,36 @@ if (attemptOf(503) !== "uncertain") throw new Error("a busy answer is not uncert
 if (attemptOf(429) !== "uncertain") throw new Error("a limited answer is not uncertain");
 if (attemptOf(500) !== "uncertain") throw new Error("a 500 is not uncertain");
 
+// A lost answer, then a session that is over: the 401 was said before the door
+// looked at the key, so the first attempt may still have landed.
+if (attemptOf(401, "identity.no_session") !== "uncertain") {
+  throw new Error("a session that is over was taken for an answer about the write");
+}
+if (attemptOf(401, "identity.bad_credentials", true) !== "refused") {
+  throw new Error("a wrong password at the door is not refused");
+}
+const own = ownIntents();
+const lost = own.of("session 1", "ayla@example.com");
+const kept = lost.key(slot, same);
+lost.settle(slot, same, "uncertain");
+lost.settle(slot, same, attemptOf(401, "identity.no_session"));
+// Signing in is a write of nobody's, and changes nothing of whose the keys are.
+const door = own.of(null, null);
+if (door.key(slot, same) === kept) throw new Error("a write at the door got a person's key");
+if (own.of("session 2", "ayla@example.com").key(slot, same) !== kept) {
+  throw new Error("the same person signed in again and the same write drew a new key");
+}
+own.of(null, null);
+const theirs = own.of("session 3", "kerem@example.com").key(slot, same);
+if (theirs === kept) throw new Error("another person got the key of the one before");
+if (own.of("session 4", null).key(slot, same) === theirs) {
+  throw new Error("somebody the server did not name got the key of the one before");
+}
+const unknown = own.of("session 4", null).key(slot, same);
+if (own.of("session 5", null).key(slot, same) === unknown) {
+  throw new Error("two people the server did not name shared a key");
+}
+
 if (!isRepeated({ id: "departments:1", repeated: true })) throw new Error("a repeat was not seen");
 if (isRepeated({ id: "departments:1" })) throw new Error("a first answer was taken for a repeat");
 if (answerKept("auth.sign_in")) throw new Error("a sign-in can be finished from a repeat");
@@ -61,13 +99,13 @@ const keySource = readFileSync(new URL("../src/write-key.ts", import.meta.url), 
 if (keySource.includes("customer_portal") || keySource.includes("subcontracting")) {
   throw new Error("the key helper names a module; that belongs with the caller");
 }
-const door = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-if (!door.includes("noteSessionGrants")) {
+const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+if (!main.includes("noteSessionGrants")) {
   throw new Error("the door does not name the grants whose answer is the secret");
 }
 
 const surface = readFileSync(new URL("../src/surface.tsx", import.meta.url), "utf8");
-if (!surface.includes('withRetryKey') || !surface.includes("intentHolder")) {
+if (!surface.includes('withRetryKey') || !surface.includes("ownIntents")) {
   throw new Error("a write through the surface does not carry an idempotency key");
 }
 const offline = readFileSync(new URL("../src/pos-offline.tsx", import.meta.url), "utf8");

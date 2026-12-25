@@ -311,6 +311,53 @@ describe("a session that ended while something was typed", () => {
     await app.waitFor("text:Customer 1 of one");
   });
 
+  /** The same, after the server did it and its answer was lost. */
+  async function endedAfterALostAnswer(): Promise<{ app: App; server: FakeServer; keys: () => unknown[] }> {
+    const { app, server } = await onRecord();
+    await app.type(box, "Call back on Monday");
+    server.loses = "to a proxy";
+    await app.press("id:partners.partner:talk:send");
+    await app.waitFor("id:notice");
+    expect(said(app)).toContain(en["fault.maybe_sent"]);
+    server.loses = "nothing";
+    server.sessions.clear();
+    await app.press("id:partners.partner:talk:send");
+    await app.waitFor("id:auth.sign-in:root:submit");
+    const keys = (): unknown[] =>
+      app
+        .requests()
+        .filter((request) => request.body?.includes('"name":"talk.write"'))
+        .map((request) => request.headers["idempotency-key"]);
+    expect(server.did.length).toBe(1);
+    return { app, server, keys };
+  }
+
+  test("after a lost answer sends the same again once the same person signed in, and it is done once", async () => {
+    const { app, server, keys } = await endedAfterALostAnswer();
+    await signIn(app, PASSWORD, EMAIL);
+    await app.waitFor(box);
+    await app.press("id:partners.partner:talk:send");
+    await app.waitFor(`text:${en["write.repeated"]}`);
+    expect(server.did.length).toBe(1);
+    expect(keys().length).toBe(3);
+    expect(new Set(keys()).size).toBe(1);
+  });
+
+  test("after a lost answer gives nobody else its key, with the same words on the same record", async () => {
+    const { app, server, keys } = await endedAfterALostAnswer();
+    server.email = OTHER;
+    await signIn(app, PASSWORD, OTHER);
+    await app.waitFor("text:Customer 1 of one");
+    await app.press("label:Customer 2 of one");
+    await app.waitFor(box);
+    await app.type(box, "Call back on Monday");
+    await app.press("id:partners.partner:talk:send");
+    await app.waitUntil(() => server.did.length === 2);
+    const [first, , theirs] = keys();
+    expect(typeof theirs).toBe("string");
+    expect(theirs === first).toBe(false);
+  });
+
   test("shows somebody else who signs in nothing of it", async () => {
     const { app, server } = await ended();
     server.email = OTHER;

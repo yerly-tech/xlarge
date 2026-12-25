@@ -437,6 +437,9 @@ export function createShell(door: Door): Shell {
       turn += 1;
       nav.setRoutes([...before.pages]);
     } else {
+      // A key of a write that may have been done is its own person's alone.
+      intents = intentHolder();
+      unshown.length = 0;
       if (before !== null) {
         // Somebody else: nothing of the person before is there for them.
         going = null;
@@ -669,8 +672,7 @@ export function createShell(door: Door): Shell {
     if (answer === undefined) return false;
     if (answer.kind === "refused") {
       const { code, params } = answer.refusal;
-      const attempt = attemptOf(answer.status, code);
-      mine.settle(slot, payload, attempt);
+      mine.settle(slot, payload, attemptOf(answer.status, code, page.atTheDoor));
       if (code === "once.in_flight" && isOpen(seat)) {
         notice.set({ text: say("fault.in_flight"), offline: false });
         return false;

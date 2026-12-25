@@ -14,9 +14,13 @@
 export type Attempt = "landed" | "refused" | "uncertain";
 
 /** A 2xx landed. A busy answer, a limit, or a 5xx may have landed on the
- *  way. An in-flight conflict also leaves the original write unresolved. */
-export function attemptOf(status: number, code?: string): Attempt {
+ *  way. An in-flight conflict also leaves the original write unresolved. So
+ *  does a session that is over: the door says so before it looks at the key,
+ *  and an attempt before this one may have landed. `atTheDoor` is a write of
+ *  somebody not signed in yet, where a 401 is the answer: a wrong password. */
+export function attemptOf(status: number, code?: string, atTheDoor = false): Attempt {
   if (status >= 200 && status < 300) return "landed";
+  if (status === 401 && !atTheDoor) return "uncertain";
   if (status === 409 && code === "once.in_flight") return "uncertain";
   if (status === 408 || status === 429 || status === 503 || status >= 500) return "uncertain";
   return "refused";
@@ -71,6 +75,30 @@ export function intentHolder(): Intents {
     settle(slot, payload, attempt) {
       if (attempt === "uncertain") return;
       held.delete(id(slot, payload));
+    },
+  };
+}
+
+export type OwnIntents = {
+  of(session: string | null, person: string | null): Intents;
+};
+
+/** The keys of whoever is signed in. They outlive a session that ended, so
+ *  that the same person can send again what may have landed; another person,
+ *  or one the server has not named, starts with none. With no session it is a
+ *  write at the door, whose keys are apart and say nothing of a person. */
+export function ownIntents(): OwnIntents {
+  const door = intentHolder();
+  let held = intentHolder();
+  let drawnIn: string | null = null;
+  let whose: string | null = null;
+  return {
+    of(session, person) {
+      if (session === null) return door;
+      if (session !== drawnIn && (person === null || person !== whose)) held = intentHolder();
+      drawnIn = session;
+      whose = person;
+      return held;
     },
   };
 }

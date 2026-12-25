@@ -282,7 +282,10 @@ elsewhere on it is lost.
 
 **A write.** Every write of somebody signed in carries the server's retry key,
 by the web client's own rule (`src/apps/web/src/write-key.ts`): the same input
-sent again is the same key, and the server does it once. "It was not sent" is
+sent again is the same key, and the server does it once. A session that is over
+is said before the server looks at the key, so it settles nothing: the same
+person sends the same key after signing in again, and nobody else ever gets it.
+The web client keeps to that too. "It was not sent" is
 said only when no connection was made. Otherwise the app says that it may have
 been done. The server takes no such key at the door, before a sign-in, nor with
 what is sent without a name, and the words there do not promise that it is done
