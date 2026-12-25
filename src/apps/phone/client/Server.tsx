@@ -83,12 +83,16 @@ export function Server(props: {
       }
     >
       <NavStack testID="screens" class="flex-1" state={shell.nav} onChange={() => shell.swept()}>
-        {(page) => (
+        {(page, index) => (
           <NavPage
             title={place.key === "" ? "" : place.key}
             headerBackTitle={say("action.back")}
             headerClass="bg-card text-foreground tint-primary"
             headerRight={side()}
+            // The pages under a sign-in are whoever's session has ended.
+            headerBackVisible={!page.atTheDoor || index() === 0}
+            popOnBack={!page.atTheDoor || index() === 0}
+            popOnSwipe={!page.atTheDoor || index() === 0}
             class="flex-1 bg-background"
           >
             {frame()}

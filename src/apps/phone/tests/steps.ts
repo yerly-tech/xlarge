@@ -24,9 +24,13 @@ export async function toOwnServer(app: App, address: string, key: string): Promi
   await app.press("id:go");
 }
 
-export async function signIn(app: App, password: string = PASSWORD): Promise<void> {
+export async function signIn(
+  app: App,
+  password: string = PASSWORD,
+  email: string = EMAIL,
+): Promise<void> {
   await app.waitFor("id:auth.sign-in:root:submit");
-  await app.type("id:auth.sign-in:email", EMAIL);
+  await app.type("id:auth.sign-in:email", email);
   await app.type("id:auth.sign-in:password", password);
   await app.press("id:auth.sign-in:root:submit");
 }

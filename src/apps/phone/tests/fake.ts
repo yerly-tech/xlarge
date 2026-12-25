@@ -63,6 +63,8 @@ export class FakeServer {
   readonly #keys = new Map<string, unknown>();
   /** The sessions this server gave and still honours. */
   readonly sessions = new Set<string>();
+  /** Whose sessions they are. */
+  email = EMAIL;
   readonly #waiting = new Set<string>();
   readonly #page: number;
   #given = 0;
@@ -171,7 +173,7 @@ export class FakeServer {
       case "screen:auth.sign-in":
         return { body: signInScreen };
       case "auth.sign_in": {
-        if (context["email"] !== EMAIL || context["password"] !== PASSWORD) {
+        if (context["email"] !== this.email || context["password"] !== PASSWORD) {
           return this.#refused(401, "identity.bad_credentials");
         }
         const next = `${this.options.key}-token-${++this.#given}`;
@@ -180,7 +182,7 @@ export class FakeServer {
           return { body: { token: next, next: "auth.second-step" } };
         }
         this.sessions.add(next);
-        return { body: { token: next } };
+        return { body: { token: next, user: { email: this.email } } };
       }
       case "screen:auth.second-step":
         return this.#waiting.has(token)
@@ -191,7 +193,7 @@ export class FakeServer {
         if (context["code"] !== CODE) return this.#refused(401, "identity.wrong_second_step_code");
         const session = `${this.options.key}-token-${++this.#given}`;
         this.sessions.add(session);
-        return { body: { token: session } };
+        return { body: { token: session, user: { email: this.email } } };
       }
     }
     if (!this.sessions.has(token)) return this.#refused(401, "identity.no_session");
@@ -203,7 +205,12 @@ export class FakeServer {
     switch (action.name) {
       case "shell.describe":
         return {
-          body: context["reads"] === true ? { reads: [...this.reads, ...this.answers.keys()] } : {},
+          body: {
+            person: { email: this.email, role: "owner" },
+            ...(context["reads"] === true
+              ? { reads: [...this.reads, ...this.answers.keys()] }
+              : {}),
+          },
         };
       case "auth.sign_out":
         this.sessions.delete(token);

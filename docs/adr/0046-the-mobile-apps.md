@@ -263,6 +263,12 @@ server that was not told ends the session when it runs out. What was asked for
 in a session that is over changes nothing in the next one, a refusal of the old
 token included.
 
+**A session the server ended.** The sign-in is put over the pages, and nobody
+goes back past it. They are there again when the same person signs in, by the
+e-mail the server says the session is of (`shell.describe`, and the sign-in's own
+answer), with what was typed on them. For anybody else, and when the server had
+not said yet whose the session was, they are dropped.
+
 **What was typed.** It stays in its box until the server has said that the write
 was done, in every kind of part. The renderer takes an action for sent as soon as
 the app has it, so the app answers it itself, when the server has

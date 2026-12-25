@@ -2,8 +2,8 @@
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
-import { FakeServer, screen } from "./fake";
-import { asked, place, xl } from "./steps";
+import { EMAIL, FakeServer, PASSWORD, screen } from "./fake";
+import { asked, place, signIn, xl } from "./steps";
 
 const ONE = "https://one.example.com";
 const FORM = "screen:partners.form";
@@ -275,5 +275,50 @@ describe("an answer that comes late", () => {
     await app.wait(800);
     expect(app.shows("text:Customer 1 of one")).toBe(true);
     expect(asked(app, "screen:shell.boards")).toBe(0);
+  });
+});
+
+describe("a session that ended while something was typed", () => {
+  const box = "id:partners.partner:talk:text";
+  const OTHER = "kerem@example.com";
+
+  /** A message whose sending the server refuses, as the session is over. */
+  async function ended(): Promise<{ app: App; server: FakeServer }> {
+    const at = await onRecord();
+    const { app, server } = at;
+    await app.type(box, "Call back on Monday");
+    server.sessions.clear();
+    await app.press("id:partners.partner:talk:send");
+    await app.waitFor("id:auth.sign-in:root:submit");
+    expect(said(app)).toContain(en["screen.signed_out_typed"]);
+    // Nobody gets back to it past the sign-in.
+    await app.back().catch(() => undefined);
+    expect(app.shows("id:auth.sign-in:root:submit")).toBe(true);
+    expect(app.shows(box)).toBe(false);
+    return at;
+  }
+
+  test("has it still there once the same person signed in, and it can be sent", async () => {
+    const { app, server } = await ended();
+    await signIn(app, PASSWORD, EMAIL);
+    await app.waitFor(box);
+    expect(app.value(box)).toBe("Call back on Monday");
+    await app.press("id:partners.partner:talk:send");
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input["text"]).toBe("Call back on Monday");
+    await app.waitUntil(() => (app.value(box) ?? "") === "");
+    await app.back();
+    await app.waitFor("text:Customer 1 of one");
+  });
+
+  test("shows somebody else who signs in nothing of it", async () => {
+    const { app, server } = await ended();
+    server.email = OTHER;
+    await signIn(app, PASSWORD, OTHER);
+    await app.waitFor("text:Customer 1 of one");
+    await app.wait(100);
+    expect(app.shows(box)).toBe(false);
+    expect(said(app)).not.toContain("Call back on Monday");
+    expect(server.did).toEqual([]);
   });
 });

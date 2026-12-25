@@ -100,6 +100,12 @@ interface Seat {
 
 type Place = "push" | "root" | Seat;
 
+/** What was open when a session ended, for the person whose session it was. */
+interface Left {
+  readonly whose: string;
+  readonly pages: readonly Page[];
+}
+
 /** The rows key of a list on the surface that has another page. */
 function listWithMore(surface: SurfaceSignalStore, more: unknown): string | undefined {
   if (!isObject(more)) return undefined;
@@ -134,6 +140,9 @@ export function createShell(door: Door): Shell {
   /** Which session this is, counted. What was asked in one that is over changes
    *  nothing after it, a refusal of its token included. */
   let era = 0;
+  /** The e-mail of whoever is signed in, once the server has said it. */
+  let who: string | null = null;
+  let left: Left | null = null;
   /** The part whose write was just done, until the renderer has drawn that, and
    *  what to say of it when the renderer is to open what comes after. */
   let done: {
@@ -275,7 +284,8 @@ export function createShell(door: Door): Shell {
     const before = untracked(nav.routes);
     let after: Page[];
     if (place === "push") after = [...before, page];
-    else if (place === "root") after = [page];
+    // The door stands over what is kept for the person who was signed in.
+    else if (place === "root") after = page.atTheDoor && left !== null ? [...left.pages, page] : [page];
     else {
       after = before.map((each) => (each === place.page ? page : each));
       place.page = page;
@@ -373,17 +383,36 @@ export function createShell(door: Door): Shell {
     put(page, seat);
   }
 
-  async function sessionEnded(asked: { name: string; context: Json }): Promise<void> {
+  /** The server does not know the session any more. `asked` is what it was
+   *  asked for, to open after the next sign-in, or the page it was asked on:
+   *  the pages stay as they are, under the sign-in, for the person whose session
+   *  it was. `typed` says that something was, and could not be sent. */
+  async function sessionEnded(
+    asked: { name: string; context: Json } | Seat,
+    typed = false,
+  ): Promise<void> {
     const had = signedIn();
+    const onPage = "page" in asked;
     newEra();
-    await door.forget();
-    signedIn.set(false);
-    pending = asked.name === HOME ? null : asked;
-    await open(SIGN_IN, {}, "root");
-    if (had) notice.set({ text: say("screen.signed_out"), offline: false });
+    if (had) {
+      left = who === null ? null : { whose: who, pages: [...nav.routes()] };
+      const { name, context } = onPage ? asked.page : asked;
+      pending = name === HOME || (onPage && left !== null) ? null : { name, context };
+      signedIn.set(false);
+      who = null;
+      await door.forget();
+    }
+    const shown = await open(SIGN_IN, {}, "root");
+    if (had && shown) {
+      const word = typed && left !== null ? "screen.signed_out_typed" : "screen.signed_out";
+      notice.set({ text: say(word), offline: false });
+    }
   }
 
-  async function granted(token: string, next: unknown): Promise<void> {
+  const emailOf = (person: unknown): string | null =>
+    isObject(person) && typeof person["email"] === "string" ? person["email"] : null;
+
+  async function granted(token: string, next: unknown, user: unknown): Promise<void> {
     notice.set(null);
     if (typeof next === "string") {
       door.hold(token);
@@ -394,11 +423,24 @@ export function createShell(door: Door): Shell {
     const kept = await door.keep(token);
     if (gone) return;
     signedIn.set(true);
-    const going = pending;
-    pending = null;
-    await open(HOME, {}, "root");
+    who = emailOf(user);
+    const before = left;
+    let going = pending;
+    left = pending = null;
+    if (before !== null && before.whose === who) {
+      turn += 1;
+      nav.setRoutes([...before.pages]);
+    } else {
+      if (before !== null) {
+        // Somebody else: nothing of the person before is there for them.
+        going = null;
+        nav.setRoutes(nav.routes().slice(-1));
+      }
+      await open(HOME, {}, "root");
+    }
     if (going !== null && signedIn()) await open(going.name, going.context, "push");
     if (!kept && signedIn() && notice() === null) notKept();
+    if (signedIn() && who === null) await meet();
   }
 
   /** The session lasts as long as the app is open, and the person is told. */
@@ -425,6 +467,28 @@ export function createShell(door: Door): Shell {
     }
     signedIn.set(session === "in");
     await open(signedIn() ? HOME : SIGN_IN, {}, "root");
+    if (signedIn() && who === null) await meet();
+  }
+
+  /** What the shell says of the person and of the actions that only read. */
+  function met(described: Json): void {
+    who = emailOf(described["person"]) ?? who;
+    const names = described["reads"];
+    reads = new Set(Array.isArray(names) ? names : []);
+  }
+
+  const DESCRIBE = { name: "shell.describe", context: { reads: true } };
+
+  /** Asks whose the session is that the phone had kept: should it end, what was
+   *  typed is kept for that person alone. Nobody waits for the answer. */
+  async function meet(): Promise<void> {
+    const mine = era;
+    try {
+      const answer = await door.send(DESCRIBE);
+      if (mine === era && answer.kind === "record") met(answer.record);
+    } catch (error) {
+      if (!(error instanceof NetFault)) throw error;
+    }
   }
 
   /** Rows a list was asked for, and where they stop, put where it reads them. */
@@ -449,7 +513,7 @@ export function createShell(door: Door): Shell {
   async function read(page: Page, answer: Answer | undefined): Promise<Json | null> {
     if (answer === undefined || gone) return null;
     if (answer.kind === "refused") {
-      if (answer.status === 401) await sessionEnded({ name: page.name, context: page.context });
+      if (answer.status === 401) await sessionEnded(seatOf(page));
       else refuse(answer.refusal);
       return null;
     }
@@ -462,12 +526,11 @@ export function createShell(door: Door): Shell {
   async function onlyReads(page: Page, name: string): Promise<boolean> {
     if (!page.atTheDoor && reads === null) {
       const mine = era;
-      const answer = await door.send({ name: "shell.describe", context: { reads: true } });
+      const answer = await door.send(DESCRIBE);
       if (mine !== era) return false;
       const described = await read(page, answer);
       if (described === null) return false;
-      const names = described["reads"];
-      reads = new Set(Array.isArray(names) ? names : []);
+      met(described);
     }
     if (!page.atTheDoor && reads?.has(name) === true) return true;
     notice.set({ text: say("screen.unasked"), offline: false });
@@ -606,7 +669,7 @@ export function createShell(door: Door): Shell {
         await open(SIGN_IN, {}, "root");
         refuse(answer.refusal);
       } else if (answer.status === 401 && !page.atTheDoor) {
-        await sessionEnded({ name: page.name, context: page.context });
+        await sessionEnded(seat, true);
       } else refuse(answer.refusal);
       return false;
     }
@@ -618,7 +681,7 @@ export function createShell(door: Door): Shell {
     const record = answer.record;
     if (typeof record["token"] === "string") {
       settle();
-      await granted(record["token"], record["next"]);
+      await granted(record["token"], record["next"], record["user"]);
       return true;
     }
     page.answer(record);
@@ -688,6 +751,11 @@ export function createShell(door: Door): Shell {
     const { name, context, sourceComponentId } = action;
     const before = done?.page === page && done.source === sourceComponentId ? done : null;
     if (before !== null && before.told === undefined) return true;
+    if (!signedIn() && !page.atTheDoor) {
+      // It lies under the sign-in, or the sign-in could not be drawn yet.
+      if (began === "pressed") await sessionEnded(seatOf(page));
+      return false;
+    }
     if (NOT_HERE.has(name) || name.startsWith("export:")) {
       notice.set({ text: say("screen.not_here"), offline: false });
       return false;
@@ -767,7 +835,8 @@ export function createShell(door: Door): Shell {
       notice.set(null);
       signedIn.set(false);
       locked.set(false);
-      pending = null;
+      left = pending = null;
+      who = null;
       reads = null;
       intents = intentHolder();
       unshown.length = 0;
