@@ -458,6 +458,22 @@ impl Order<'_> {
         Ok(voided)
     }
 
+    /// How far a line of this invoice can come back from its own figures.
+    /// Rounding on the total can leave a line no document can carry (a VAT below
+    /// nought, a withholding above its VAT), and its smallest amounts then come
+    /// back with the invoice's other lines. Nought for every other invoice.
+    fn traded(&self) -> Decimal {
+        let lines = &self.sale.lines;
+        if lines
+            .iter()
+            .any(|line| line.withheld < Decimal::ZERO || line.withheld > line.vat)
+        {
+            Decimal::new(lines.len() as i64, lines[0].net.scale())
+        } else {
+            Decimal::ZERO
+        }
+    }
+
     /// A document's taxes are its own net's, and its line's running total is
     /// what the rate gives for all the net taken back, rounded once. Rounding
     /// on the total can put a line further from its rate than half the smallest
@@ -478,18 +494,8 @@ impl Order<'_> {
             return;
         }
         let unit = Decimal::new(1, line.net.scale());
-        // A line no document can carry (a VAT below nought, a withholding above
-        // its VAT) trades its smallest amounts with the invoice's other lines,
-        // so each can be that much further off.
-        let odd = |line: &xlarge_module_invoice::model::Line| {
-            line.withheld < Decimal::ZERO || line.withheld > line.vat
-        };
-        let traded = self.sale.lines.iter().any(odd);
-        let room = if traded {
-            unit * Decimal::from(self.sale.lines.len() as i64)
-        } else {
-            Decimal::ZERO
-        };
+        let room = self.traded();
+        let traded = !room.is_zero();
         let vat_taken = line.vat - left.vat;
         for (rate, base, tax, capped) in [
             (
@@ -545,11 +551,12 @@ impl Order<'_> {
     /// Nothing is past nought: not a line, the invoice or an account.
     async fn check(&self) -> Result<()> {
         let whole = sum_of(&self.left);
+        let room = self.traded();
         for (line, left) in self.sale.lines.iter().zip(&self.left) {
             assert!(
                 left.net >= Decimal::ZERO
-                    && left.vat >= line.vat.min(Decimal::ZERO)
-                    && left.held >= line.withheld.min(Decimal::ZERO),
+                    && left.vat >= line.vat.min(Decimal::ZERO) - room
+                    && left.held >= line.withheld.min(Decimal::ZERO) - room,
                 "line {left:?} after {}",
                 self.told
             );
