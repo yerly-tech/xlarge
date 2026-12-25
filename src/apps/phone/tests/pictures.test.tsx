@@ -1,6 +1,8 @@
 /** Pictures: from the server the person joined, through the app's own door. */
 
 import { describe, expect, test, type App } from "nsh/test";
+import { XLARGE_DRAWN_COMPONENTS } from "a2ui-nsh";
+import catalog from "../../../catalog/catalog.json";
 import en from "../client/i18n/en.json";
 import { FakeServer, screen } from "./fake";
 import { place, xl } from "./steps";
@@ -22,17 +24,37 @@ function drawn(app: App): number {
   return count;
 }
 
-async function withPictures(src: unknown, label?: string): Promise<{ app: App; server: FakeServer }> {
+/** What stands at an address that is not this server's. */
+const ELSEWHERE = [
+  "https://tracker.example.net/seen.png",
+  "//tracker.example.net/seen.png",
+  "http://one.example.com/logo.png",
+  "https://one.example.com:8443/logo.png",
+  "https://one.example.com@tracker.example.net/logo.png",
+  "https://me:secret@one.example.com/logo.png",
+  "file:///etc/hosts",
+  "asset:/icon.png",
+  "data:text/html,hello",
+];
+
+/** A code as src/platform/src/report/print.rs draws one. */
+const CODE =
+  '<?xml version="1.0" standalone="yes"?><svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="232" height="232" viewBox="0 0 232 232" shape-rendering="crispEdges"><rect x="0" y="0" width="232" height="232" fill="#fff"/><path fill="#000" d="M32 32h8v8h-8z"/></svg>';
+
+const withPictures = (src: unknown, label?: string): Promise<{ app: App; server: FakeServer }> =>
+  withParts([{ component: "Image", src: { "@path": "/src" }, ...(label && { label }) }], { src });
+
+async function withParts(
+  parts: readonly Record<string, unknown>[],
+  model: Record<string, unknown>,
+): Promise<{ app: App; server: FakeServer }> {
   const server = new FakeServer(ONE, { key: "one" });
   server.sessions.add("kept");
   server.files.set(`${FILES}logo`, { headers: { "content-type": "image/png" }, body: "a picture" });
   server.files.set("/brand/sign.jpg", { headers: { "content-type": "image/jpeg" }, body: "a sign" });
   server.files.set(`${FILES}page`, { headers: { "content-type": "text/html" }, body: "<html></html>" });
   server.files.set(`${FILES}drawing`, { headers: { "content-type": "image/svg+xml" }, body: "<svg/>" });
-  server.screens.set(
-    PAGE,
-    screen(PAGE, [{ component: "Image", src: { "@path": "/src" }, ...(label && { label }) }], { src }),
-  );
+  server.screens.set(PAGE, screen(PAGE, parts, model));
   const app = await xl([server], {
     storage: { place: place(ONE, "one"), [`session ${ONE} one`]: "kept" },
   });
@@ -65,17 +87,7 @@ describe("a picture", () => {
   });
 
   test("of another host is not asked for: its words are shown", async () => {
-    for (const src of [
-      "https://tracker.example.net/seen.png",
-      "//tracker.example.net/seen.png",
-      "http://one.example.com/logo.png",
-      "https://one.example.com:8443/logo.png",
-      "https://one.example.com@tracker.example.net/logo.png",
-      "https://me:secret@one.example.com/logo.png",
-      "file:///etc/hosts",
-      "asset:/icon.png",
-      "data:text/html,hello",
-    ]) {
+    for (const src of ELSEWHERE) {
       const { app } = await withPictures(src, "partners.title.list");
       await app.waitFor("id:partners.form:root");
       expect([src, drawn(app), askedFor(app)]).toEqual([src, 0, []]);
@@ -97,4 +109,132 @@ describe("a picture", () => {
     await app.waitUntil(() => drawn(app) === 1);
     expect(askedFor(app)).toEqual([]);
   });
+});
+
+describe("a code to scan", () => {
+  const PART = "id:partners.form:root";
+  const code = (src: unknown, link?: string): Promise<{ app: App; server: FakeServer }> =>
+    withParts([{ component: "QrCode", src: { "@path": "/src" }, link: { "@path": "/link" }, label: "partners.title.list" }], { src, link });
+
+  test("the server drew is drawn, and nobody is asked", async () => {
+    const { app } = await code(CODE);
+    await app.waitUntil(() => drawn(app) === 1);
+    expect(askedFor(app)).toEqual([]);
+    // It is the drawing itself, and no address.
+    await app.failImages("data:image/svg+xml*");
+    await app.waitUntil(() => drawn(app) === 0);
+  });
+
+  test("of another host is not asked for, and one of this server comes by the door", async () => {
+    for (const src of ELSEWHERE) {
+      const { app } = await code(src);
+      await app.waitFor(PART);
+      expect([src, drawn(app), askedFor(app)]).toEqual([src, 0, []]);
+    }
+    const { app } = await code("logo");
+    await app.waitUntil(() => drawn(app) === 1);
+    expect(askedFor(app)).toEqual([{ url: `${ONE}${FILES}logo`, as: "Bearer kept" }]);
+    await app.failImages("data:image/png*");
+    await app.waitUntil(() => drawn(app) === 0);
+  });
+
+  test("whose drawing names something else is not drawn as it came", async () => {
+    for (const inside of [
+      '<image href="https://tracker.example.net/seen.png" width="9" height="9"/>',
+      '<image xlink:href="https://tracker.example.net/seen.png" width="9" height="9"/>',
+      '<rect width="9" height="9" fill="url(https://tracker.example.net/a.svg#b)"/>',
+      '<rect width="9" height="9" style="fill:red"/>',
+      "<style>@import 'https://tracker.example.net/a.css';</style>",
+      "<foreignObject/>",
+      "<script>1</script>",
+    ]) {
+      const { app } = await code(CODE.replace("</svg>", `${inside}</svg>`), "https://one.example.com/pay");
+      await app.waitFor(PART);
+      expect([inside, drawn(app), askedFor(app)]).toEqual([inside, 0, []]);
+    }
+    const outside = CODE.replace("<svg", '<!DOCTYPE svg [<!ENTITY a SYSTEM "https://tracker.example.net/a">]><svg');
+    const { app } = await code(outside);
+    expect([drawn(app), askedFor(app)]).toEqual([0, []]);
+  });
+});
+
+/** Every part the renderer draws, and what it does with an address or a
+ *  picture. One that is not here has not been looked at: see what it hands to
+ *  the phone, take it through the app's door if it is an address, and add it. */
+const LOOKED_AT: Readonly<Record<string, string>> = {
+  Arrange: "none",
+  Button: "none: its icon is a drawing of the renderer's own",
+  Calendar: "none",
+  Card: "none",
+  Chart: "none: it draws itself",
+  ChequeLeaf: "none",
+  Columns: "none",
+  Confirm: "none",
+  Conversation: "none",
+  Detail: "none: a file's id is shown as text",
+  Field: "a flag's links, drawn as text, for the app gives the renderer nothing to open one with; no file picker and no camera either",
+  Form: "an answer's address, shown as text",
+  Image: "a picture, drawn by the app (Picture.tsx) through its door",
+  Metric: "none: its icon is a drawing of the renderer's own",
+  Preview: "a page the app would bring; the app gives it none, so it lists what was typed",
+  QrCode: "a picture, given to the renderer by the app (Code.tsx) through its door; its link is drawn as a code, never opened",
+  Refusal: "none",
+  Steps: "none",
+  Table: "none",
+  Text: "none",
+  Toast: "none",
+  Wizard: "none",
+};
+
+describe("no part of a screen", () => {
+  test("is one nobody has looked at for addresses", () => {
+    const seen = Object.keys(LOOKED_AT).sort();
+    expect([...XLARGE_DRAWN_COMPONENTS].sort()).toEqual(seen);
+    expect(Object.keys(catalog.components).sort()).toEqual(seen);
+  });
+
+  test("asks another host for anything, whichever of its properties names one", async () => {
+    const at = "https://tracker.example.net/seen.png";
+    const bound = { "@path": "/at" };
+    /** An address in every shape the catalog lets a property have. */
+    const shapes = (property: Record<string, unknown>): readonly unknown[] => {
+      if (property["enum"] !== undefined || property["const"] !== undefined) return [];
+      const ref = String(property["$ref"] ?? "");
+      if (ref.endsWith("/DataBinding")) return [bound];
+      if (ref !== "") return [at, bound];
+      if (property["type"] === "string") return [at];
+      if (property["type"] === "array") return [[at], [{ field: "name", src: at, href: at }]];
+      return property["type"] === "object" ? [{ src: at, href: at, url: at }] : [];
+    };
+    const parts: Record<string, unknown>[] = [];
+    for (const [component, { properties }] of Object.entries(catalog.components)) {
+      const known = properties as Record<string, Record<string, unknown>>;
+      const about = {
+        ...("record" in known && { record: { "@path": "/record" } }),
+        ...("rows" in known && { rows: { "@path": "/rows" } }),
+      };
+      for (const [name, property] of Object.entries(known)) {
+        if (["children", "when", "unless"].includes(name)) continue;
+        for (const value of shapes(property)) {
+          parts.push({ component, ...about, [name]: value, id: `p${parts.length}` });
+        }
+      }
+    }
+    expect(parts.length).toBeGreaterThan(150);
+    const broken: string[] = [];
+    // Each kind on a page of its own: a part that cannot be drawn so spoils no other's.
+    for (const kind of Object.keys(catalog.components)) {
+      const mine = parts.filter((part) => part["component"] === kind);
+      const drawnAll = await withParts(
+        [{ component: "Card", children: mine.map((part) => part["id"]) }, ...mine],
+        { at, record: { id: "1", name: at }, rows: [{ id: "1", name: at, src: at }] },
+      ).catch((error: unknown) => void broken.push(`${kind}: ${String(error).slice(0, 200)}`));
+      if (drawnAll === undefined) continue;
+      const { app } = drawnAll;
+      expect([kind, drawn(app)]).toEqual([kind, 0]);
+      expect([kind, app.requests().filter((request) => !request.url.startsWith(`${ONE}/`))]).toEqual([kind, []]);
+      expect([kind, app.openedUrls()]).toEqual([kind, []]);
+    }
+    expect(broken).toEqual([]);
+  }, 120_000);
 });

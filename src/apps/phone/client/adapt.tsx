@@ -11,6 +11,7 @@ import {
   type A2uiComponentRenderer,
   type ComponentRegistry,
 } from "a2ui-nsh";
+import { Code } from "./Code";
 import { Picture, type PictureParts } from "./Picture";
 import { RowList, onlyRows } from "./RowList";
 import { CATALOG_ID, isObject, type Json } from "./protocol";
@@ -191,6 +192,10 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
     if (draw !== undefined) registry.register(CATALOG_ID, type, sideways(draw, need));
   }
   registry.register(CATALOG_ID, "Image", (props) => <Picture part={props} parts={words} />);
+  const code = registry.resolve(CATALOG_ID, "QrCode");
+  if (code !== undefined) {
+    registry.register(CATALOG_ID, "QrCode", (props) => <Code part={props} parts={words} draw={code} />);
+  }
   const table = registry.resolve(CATALOG_ID, "Table");
   if (table !== undefined) {
     registry.register(CATALOG_ID, "Table", (props) => (

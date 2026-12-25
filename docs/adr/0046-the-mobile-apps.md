@@ -275,7 +275,11 @@ when the server describes it as a read, or when it is on the list in
 everything it sends a press, so the app goes by the part an action came from
 and the property that names it: a form sends its write from its own button.
 
-**Pictures.** The app draws the catalog's `Image` itself. A picture is asked
+**Pictures.** The app draws the catalog's `Image` itself, and gives the renderer's
+`QrCode` what it draws: the server's own drawing when it is shapes alone, and any
+address through the app's door. No other part of the renderer takes an address to
+the phone; `tests/pictures.test.tsx` lists them all and fails when one comes that
+nobody has looked at. A picture is asked
 for only at the server the person joined, with no redirect and no cookies, and
 the session goes only to `/api/v1/files/`. PNG, JPEG, GIF and WebP are drawn;
 anything else, and any other host, shows the picture's words. The catalog
