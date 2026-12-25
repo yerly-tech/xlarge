@@ -23,8 +23,8 @@ pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
 pub use orders::{Opened, opened, release_failed, take_order, take_order_keyed};
 pub use paytr::{
-    AskedAbout, Buyer, LookAt, PayPage, Said, Standing, Told, look_at, pay_page, pay_start,
-    paytr_ask, paytr_notice, paytr_told,
+    AskedAbout, Buyer, LookAt, PayPage, Said, Standing, Told, look_at, noted, pay_page, pay_start,
+    paytr_ask, paytr_notice, paytr_told, unnoted,
 };
 pub use provider::{Demo, Hosted, Iyzico, Provider, Reply, Taken, Transfer};
 pub use script::{

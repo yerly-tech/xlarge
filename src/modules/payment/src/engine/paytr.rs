@@ -461,9 +461,9 @@ pub async fn paytr_notice(ctx: &Ctx, body: &[u8]) -> Result<Attempt> {
 /// PayTR's notice, checked and stored. A wrong signature, an order this
 /// workspace did not open, another amount or currency than the payment's, and
 /// a test mark that is not the order's own are refused and write nothing. A
-/// refusal is kept on its order and leaves the payment pending, as another try may still
-/// pay it. PayTR repeats a notice until it is answered: one stored before
-/// moves nothing.
+/// refusal is kept on its order and leaves the payment pending, as another try
+/// may still pay it. PayTR repeats a notice until it is answered: one stored
+/// before moves nothing.
 pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
     let paytr = providers::paytr(ctx.handle(), xlarge_platform::egress::current()).await?;
     let told = paytr.told(body)?;
@@ -493,7 +493,7 @@ pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
     if told.event.state != "done" {
         return refused(ctx, attempt, order, &told).await;
     }
-    take(ctx, &attempt, order, &told).await
+    take(ctx, &attempt, order, &told, true).await
 }
 
 /// PayTR does not sign its test mark, so it has to be the one the order was
@@ -507,15 +507,21 @@ fn same_money(told: &PayTrTold, test: bool) -> Result<()> {
 }
 
 /// PayTR says this order was paid: believed only for the payment's own amount
-/// and currency.
-async fn take(ctx: &Ctx, attempt: &Attempt, order: String, told: &PayTrTold) -> Result<Told> {
+/// and currency. `noticed` when its notice says so, which the chain then says.
+async fn take(
+    ctx: &Ctx,
+    attempt: &Attempt,
+    order: String,
+    told: &PayTrTold,
+    noticed: bool,
+) -> Result<Told> {
     let places = xlarge_module_sales::published::places_of(ctx.handle(), &attempt.currency).await?;
     if told.event.currency != attempt.currency
         || told.event.minor_at(places)? != attempt.amount_kurus
     {
         return Err(AppError::new("payment.not_settled").on_field("amountKurus"));
     }
-    settle(ctx, attempt, order, told.test).await
+    settle(ctx, attempt, order, told.test, noticed).await
 }
 
 /// PayTR took no money for this order. Kept on the order, whose payment stays
@@ -530,7 +536,7 @@ async fn refused(ctx: &Ctx, attempt: Attempt, order: String, told: &PayTrTold) -
              UPSERT type::record('payment_try', $order) SET
                  payment = type::record('payment_transaction', $id),
                  state = 'refused', holds = NONE, page = NONE, next_ask_at = NONE,
-                 trouble = NONE,
+                 trouble = NONE, unnoted = 'refused',
                  test = $test, reason = $reason ?? NONE;
              RETURN 'refused'",
         )
@@ -555,7 +561,13 @@ async fn refused(ctx: &Ctx, attempt: Attempt, order: String, told: &PayTrTold) -
 /// goes done in one transaction, once. A payment another order paid first, or
 /// one that is closed, does not move: the money is kept on this order, by
 /// name, for a person to give back.
-async fn settle(ctx: &Ctx, attempt: &Attempt, order: String, test: bool) -> Result<Told> {
+async fn settle(
+    ctx: &Ctx,
+    attempt: &Attempt,
+    order: String,
+    test: bool,
+    noticed: bool,
+) -> Result<Told> {
     // A second delivery may have read this same row. The pause is only on in
     // a test.
     overlap().await;
@@ -572,16 +584,19 @@ async fn settle(ctx: &Ctx, attempt: &Attempt, order: String, test: bool) -> Resu
              LET $unplaced = IF $now.provider_ref = $order { NONE }
                  ELSE IF $now.state = 'failed' { 'payment.paytr_closed' }
                  ELSE { 'payment.paytr_paid_twice' };
+             LET $said = IF $unplaced = NONE { 'paid' } ELSE { 'unplaced' };
              UPSERT type::record('payment_try', $order) SET
                  payment = type::record('payment_transaction', $id),
                  state = 'paid', holds = NONE, page = NONE, next_ask_at = NONE,
                  trouble = NONE, reason = NONE,
+                 unnoted = IF $noticed { $said } ELSE { unnoted },
                  test = $test, unplaced = $unplaced;
-             RETURN IF $unplaced = NONE { 'paid' } ELSE { 'unplaced' }",
+             RETURN $said",
         )
         .bind("order", order.clone())
         .bind("id", attempt.id.clone())
         .bind("test", test)
+        .bind("noticed", noticed)
         .bind("day", ctx.today().to_string())
         .run_block()
         .await?;
@@ -601,6 +616,33 @@ async fn settle(ctx: &Ctx, attempt: &Attempt, order: String, test: bool) -> Resu
         order,
         said,
     })
+}
+
+/// What a notice did to this order that the chain does not say yet. Written
+/// with what it did, so a line lost after that is still owed.
+pub async fn unnoted(ctx: &Ctx, order: &str) -> Result<Option<String>> {
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE unnoted FROM ONLY type::record('payment_try', $order)")
+        .bind(("order", order.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
+/// The chain says it now. What another notice did meanwhile stays owed.
+pub async fn noted(ctx: &Ctx, order: &str, said: &str) -> Result<()> {
+    ctx.handle()
+        .guarded(
+            "UPDATE type::record('payment_try', $order) SET unnoted = NONE
+             WHERE unnoted = $said",
+        )
+        .bind("order", order.to_string())
+        .bind("said", said.to_string())
+        .run()
+        .await
+        .map(|_| ())
 }
 
 /// What asking PayTR about its open orders came to.
@@ -645,7 +687,7 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
             Ok(Some(told)) => match same_money(&told, one.test) {
                 Ok(()) => {
                     let attempt = load(ctx.handle(), &one.payment).await?;
-                    take(ctx, &attempt, one.order.clone(), &told)
+                    take(ctx, &attempt, one.order.clone(), &told, false)
                         .await
                         .map(Some)
                 }
@@ -744,11 +786,33 @@ struct LookRow {
     test: bool,
     unplaced: Option<String>,
     trouble: Option<String>,
+    unrecorded: Option<String>,
     created_at: DateTime<Utc>,
 }
 
+impl LookRow {
+    /// The code of why it is listed. An invoice's own words for a refusal are
+    /// said to whoever types a payment in, and name what this list has not.
+    fn why(self) -> String {
+        let unrecorded = self.unrecorded.map(|code| {
+            match code.as_str() {
+                "invoice.no_rate_for_the_day" => "payment.unrecorded.no_rate",
+                "invoice.pays_more_than_open" => "payment.unrecorded.more_than_open",
+                "invoice.not_issued" => "payment.unrecorded.not_issued",
+                _ => "payment.note.unrecorded",
+            }
+            .to_string()
+        });
+        unrecorded
+            .or(self.unplaced)
+            .or(self.trouble)
+            .unwrap_or_else(|| "payment.paytr_not_said".to_string())
+    }
+}
+
 /// The payments PayTR has not settled by itself: money it collected that is on
-/// no payment, and orders whose page is closed with nothing said.
+/// no payment, or whose invoice did not take the payment, and orders whose
+/// page is closed with nothing said.
 pub async fn look_at(ctx: &Ctx) -> Result<Vec<LookAt>> {
     let mut response = ctx
         .handle()
@@ -759,25 +823,30 @@ pub async fn look_at(ctx: &Ctx) -> Result<Vec<LookAt>> {
              FROM payment_try
              WHERE payment.amount_kurus != NONE
                    AND (unplaced != NONE OR (state = 'open' AND closes_at < $now))
-             ORDER BY id DESC LIMIT 50",
+             ORDER BY id DESC LIMIT 50;
+             SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
+                    test ?? false AS test, unrecorded, created_at
+             FROM payment_transaction
+             WHERE provider = 'paytr' AND unrecorded != NONE
+             ORDER BY created_at DESC LIMIT 50",
         )
         .bind(("now", ctx.now()))
         .await
         .map_err(AppError::from)?;
-    let rows: Vec<LookRow> = response.take(0).map_err(AppError::from)?;
+    let mut rows: Vec<LookRow> = response.take(0).map_err(AppError::from)?;
+    let unrecorded: Vec<LookRow> = response.take(1).map_err(AppError::from)?;
+    rows.extend(unrecorded);
+    rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
     let mut listed = Vec::with_capacity(rows.len());
     for row in rows {
         let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
         listed.push(LookAt {
-            order: row.order,
+            order: row.order.clone(),
             amount: decimal_of(row.amount_kurus, i64::from(places))?,
-            currency: row.currency,
+            currency: row.currency.clone(),
             test: row.test,
-            why: row
-                .unplaced
-                .or(row.trouble)
-                .unwrap_or_else(|| "payment.paytr_not_said".to_string()),
             opened_at: row.created_at,
+            why: row.why(),
         });
     }
     Ok(listed)
