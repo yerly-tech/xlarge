@@ -253,6 +253,32 @@ pub(crate) async fn map_rates(
     Ok(rates)
 }
 
+/// Why an advance without VAT has none, from the position its customer has. Its
+/// rate is the one the money was paid at, so nothing else of the position is
+/// taken: the price was agreed on the order.
+pub(crate) async fn exempt_advance(handle: &Handle, invoice: &mut Invoice) -> Result<()> {
+    let without =
+        |line: &crate::model::Line| line.vat.is_zero() && line.row.exemption_code.is_none();
+    if !invoice.lines.iter().any(without) {
+        return Ok(());
+    }
+    let position =
+        for_document(handle, &invoice.row.partner, &invoice.row.customer_country).await?;
+    let Some(position) = position else {
+        return Ok(());
+    };
+    for line in invoice.lines.iter_mut().filter(|line| without(line)) {
+        line.row.exemption_code = position
+            .taxes
+            .iter()
+            .filter(|map| map.to_code == line.row.vat_code)
+            .find_map(|map| map.exemption_code.clone())
+            .filter(|code| code != "555")
+            .or_else(|| reason_of(&position));
+    }
+    Ok(())
+}
+
 /// Rewrite a sale draft's lines to the position. A return is left as it was
 /// written. A line that withholds cannot also take an exemption.
 pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {

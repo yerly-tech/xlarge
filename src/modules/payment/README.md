@@ -25,5 +25,6 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - One link, and one transaction, per document.
 - A transfer confirmed for an invoice that cannot record the payment by name (no rate for the day of its currency, an amount past what the books hold) is refused with that error and stays pending.
 - Money taken for an invoice whose payment cannot be recorded leaves the transaction done and names why in `unrecorded`, so it shows as waiting to be reconciled; the delivery that records it clears that.
+- An order's prepayment asks for what its down-payment invoice will need before anybody is charged: when it is opened, when it is collected or the card page is asked for, and when a transfer is confirmed. A refusal names what is missing, and no money is taken. When that invoice is still refused after the money was taken, the transaction stays done with the reason in `unrecorded` and the order stays a draft. Confirming the order again says what is missing, and finishes both once it is there.
 - A transaction keeps the day it went done (`done_on`), and the invoice payment it records is paid on that day, at that day's rate, even when a later delivery records it. A transaction from before schema version 12 has no such day and is recorded on the day it is delivered.
 - The version moves by one on every update.

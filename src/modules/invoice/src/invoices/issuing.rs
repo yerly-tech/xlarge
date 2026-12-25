@@ -49,25 +49,6 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         crate::fiscal::apply_draft(handle, &found).await?;
     }
     let mut found = get(handle, &input.id).await?;
-    crate::needs::fill(handle, &mut found.row).await?;
-    let fiscal = crate::identity::partner_fiscal(handle, &found.row.partner).await?;
-    let abroad = found.row.customer_country != "TR";
-    let sold = crate::abroad::sold(handle, &found).await?;
-    let profile = profile_for(&found.row, &fiscal.e_profile, sold);
-    if abroad && found.lines.iter().any(|line| !line.row.vat_rate.is_zero()) {
-        return Err(AppError::new("invoice.export_has_no_vat").on_field("lines"));
-    }
-    // A line sold abroad keeps its exemption. It does not also carry withholding
-    // (spec 163). The database refuses the pair as well, when the exemption
-    // is written onto a line that already names a code.
-    if abroad
-        && found
-            .lines
-            .iter()
-            .any(|line| line.row.withholding_code.is_some())
-    {
-        return Err(AppError::new("invoice.withholding_and_exemption").on_field("withholdingCode"));
-    }
     let today = match on {
         Some(day) => {
             chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
@@ -76,94 +57,20 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         }
         None => ctx.today().to_string(),
     };
-    let due_on = day_after(&today, found.row.payment_days)?;
-    let (rate, rate_kind, rate_day) = if found.row.currency == found.row.base_currency {
-        (None, None, None)
-    } else if let Some(typed) = input.rate {
-        if typed <= Decimal::ZERO {
-            return Err(AppError::new("invoice.needs_a_rate").on_field("rate"));
-        }
-        // Six places at most (403). It is the person's rate, not the bank's.
-        (
-            Some(xlarge_platform::money::Rounding::HalfUp.apply(typed, 6)),
-            Some("typed"),
-            Some(today.clone()),
-        )
-    } else {
-        // None typed: the Central Bank's buying rate the daily job read for
-        // the issue day, or for the last working day before it (spec 023).
-        let rate_on = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d")
-            .map_err(|_| AppError::new("invoice.bad_post_on").on_field("postOn"))?;
-        let bank = bank_rate(handle, &found.row.currency, rate_on).await?;
-        let bank = bank.ok_or_else(|| {
-            AppError::new("invoice.needs_a_rate")
-                .with("currency", &found.row.currency)
-                .on_field("rate")
-        })?;
-        (Some(bank.rate), Some("tcmb_forex_buying"), Some(bank.day))
-    };
-    let identity = crate::identity::get(handle).await?;
-    // A line sold abroad says why it carries no VAT, and an export's what it
-    // is at the border (the product's customs code).
-    if let Some(sold) = sold {
-        for line in &mut found.lines {
-            line.row.exemption_code = Some(sold.exemption(line.row.exemption_code.take()));
-        }
-    } else if abroad {
-        for line in &mut found.lines {
-            line.row
-                .exemption_code
-                .get_or_insert_with(|| crate::abroad::GOODS.into());
-        }
-    }
-    let mut unnumbered = None;
-    if profile == "export" {
-        for line in &mut found.lines {
-            let code = match &line.row.product {
-                Some(sku) => match xlarge_module_products::published::by_sku(handle, sku).await? {
-                    Some(product) => {
-                        xlarge_module_products::published::customs_code_of(handle, &product.id)
-                            .await?
-                    }
-                    None => None,
-                },
-                None => None,
-            };
-            if code.is_none() && unnumbered.is_none() {
-                unnumbered = Some(line.row.description.clone());
-            }
-            line.row.customs_code = code;
-        }
-    }
-    // Each exemption with the list's own words for it, kept with the line.
-    let exempted: Vec<serde_json::Value> = found
-        .lines
-        .iter()
-        .filter_map(|line| {
-            let code = line.row.exemption_code.as_deref()?;
-            Some(serde_json::json!({
-                "id": line.row.id, "code": code, "reason": crate::exemption::reason(code),
-                "customs": line.row.customs_code,
-            }))
-        })
-        .collect();
-    // The seller account its e-invoice files name: the company's own account
-    // in this currency, copied now and never moved.
     let company = company_of(handle, &found.row.id).await?;
-    let seller_iban = crate::payee::ask(ctx, &company, &found.row.currency).await?;
-    let places = u32::try_from(found.row.places).unwrap_or(2);
-    let (plug, plug_account) =
-        crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
-    crate::needs::before_issue(
-        &found,
-        &identity,
+    let Ready {
         profile,
-        &crate::needs::Beside {
-            iban: seller_iban.as_deref(),
-            unnumbered: unnumbered.as_deref(),
-            rounded: !plug.is_zero(),
-        },
-    )?;
+        sold,
+        due_on,
+        rate,
+        rate_kind,
+        rate_day,
+        identity,
+        exempted,
+        seller_iban,
+        plug,
+        plug_account,
+    } = ready(ctx, &mut found, input.rate, &today, &company).await?;
     let letters = match profile {
         "efatura" | "ticari" | "kamu" => identity.efatura_letters,
         "export" => identity.export_letters,
@@ -290,6 +197,170 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     // No letter, or a customer with no e-mail, leaves the issue as it is.
     crate::letters::on_issued(ctx, &issued).await?;
     Ok(issued)
+}
+
+/// What an invoice is issued with, worked out before its number is taken.
+struct Ready {
+    profile: &'static str,
+    sold: Option<crate::abroad::Sold>,
+    due_on: String,
+    rate: Option<Decimal>,
+    rate_kind: Option<&'static str>,
+    rate_day: Option<String>,
+    identity: crate::model::Identity,
+    exempted: Vec<serde_json::Value>,
+    seller_iban: Option<String>,
+    plug: Decimal,
+    plug_account: Option<String>,
+}
+
+/// Everything an invoice is refused for, asked before anything is written. A
+/// prepayment asks the same of the invoice it will need, before the money is
+/// taken ([`check_down_payment`]).
+async fn ready(
+    ctx: &Ctx,
+    found: &mut Invoice,
+    typed: Option<Decimal>,
+    today: &str,
+    company: &str,
+) -> Result<Ready> {
+    let handle = ctx.handle();
+    crate::needs::fill(handle, &mut found.row).await?;
+    // An advance keeps the rate it was paid at, and says why it has none.
+    if found.row.kind == "down_payment" {
+        crate::fiscal::exempt_advance(handle, found).await?;
+    }
+    let fiscal = crate::identity::partner_fiscal(handle, &found.row.partner).await?;
+    let abroad = found.row.customer_country != "TR";
+    let sold = crate::abroad::sold(handle, found).await?;
+    let profile = profile_for(&found.row, &fiscal.e_profile, sold);
+    if abroad && found.lines.iter().any(|line| !line.row.vat_rate.is_zero()) {
+        return Err(AppError::new("invoice.export_has_no_vat").on_field("lines"));
+    }
+    // A line sold abroad keeps its exemption. It does not also carry withholding
+    // (spec 163). The database refuses the pair as well, when the exemption
+    // is written onto a line that already names a code.
+    if abroad
+        && found
+            .lines
+            .iter()
+            .any(|line| line.row.withholding_code.is_some())
+    {
+        return Err(AppError::new("invoice.withholding_and_exemption").on_field("withholdingCode"));
+    }
+    let due_on = day_after(today, found.row.payment_days)?;
+    let (rate, rate_kind, rate_day) = if found.row.currency == found.row.base_currency {
+        (None, None, None)
+    } else if let Some(typed) = typed {
+        if typed <= Decimal::ZERO {
+            return Err(AppError::new("invoice.needs_a_rate").on_field("rate"));
+        }
+        // Six places at most (403). It is the person's rate, not the bank's.
+        (
+            Some(xlarge_platform::money::Rounding::HalfUp.apply(typed, 6)),
+            Some("typed"),
+            Some(today.to_string()),
+        )
+    } else {
+        // None typed: the Central Bank's buying rate the daily job read for
+        // the issue day, or for the last working day before it (spec 023).
+        let rate_on = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")
+            .map_err(|_| AppError::new("invoice.bad_post_on").on_field("postOn"))?;
+        let bank = bank_rate(handle, &found.row.currency, rate_on).await?;
+        let bank = bank.ok_or_else(|| {
+            AppError::new("invoice.needs_a_rate")
+                .with("currency", &found.row.currency)
+                .on_field("rate")
+        })?;
+        (Some(bank.rate), Some("tcmb_forex_buying"), Some(bank.day))
+    };
+    let identity = crate::identity::get(handle).await?;
+    // A line sold abroad says why it carries no VAT, and an export's what it
+    // is at the border (the product's customs code).
+    if let Some(sold) = sold {
+        for line in &mut found.lines {
+            line.row.exemption_code = Some(sold.exemption(line.row.exemption_code.take()));
+        }
+    } else if abroad {
+        for line in &mut found.lines {
+            line.row
+                .exemption_code
+                .get_or_insert_with(|| crate::abroad::GOODS.into());
+        }
+    }
+    let mut unnumbered = None;
+    if profile == "export" {
+        for line in &mut found.lines {
+            let code = match &line.row.product {
+                Some(sku) => match xlarge_module_products::published::by_sku(handle, sku).await? {
+                    Some(product) => {
+                        xlarge_module_products::published::customs_code_of(handle, &product.id)
+                            .await?
+                    }
+                    None => None,
+                },
+                None => None,
+            };
+            if code.is_none() && unnumbered.is_none() {
+                unnumbered = Some(line.row.description.clone());
+            }
+            line.row.customs_code = code;
+        }
+    }
+    // Each exemption with the list's own words for it, kept with the line.
+    let exempted: Vec<serde_json::Value> = found
+        .lines
+        .iter()
+        .filter_map(|line| {
+            let code = line.row.exemption_code.as_deref()?;
+            Some(serde_json::json!({
+                "id": line.row.id, "code": code, "reason": crate::exemption::reason(code),
+                "customs": line.row.customs_code,
+            }))
+        })
+        .collect();
+    // The seller account its e-invoice files name: the company's own account
+    // in this currency, copied now and never moved.
+    let seller_iban = crate::payee::ask(ctx, company, &found.row.currency).await?;
+    let places = u32::try_from(found.row.places).unwrap_or(2);
+    let (plug, plug_account) =
+        crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
+    crate::needs::before_issue(
+        found,
+        &identity,
+        profile,
+        &crate::needs::Beside {
+            iban: seller_iban.as_deref(),
+            unnumbered: unnumbered.as_deref(),
+            rounded: !plug.is_zero(),
+        },
+    )?;
+    Ok(Ready {
+        profile,
+        sold,
+        due_on,
+        rate,
+        rate_kind,
+        rate_day,
+        identity,
+        exempted,
+        seller_iban,
+        plug,
+        plug_account,
+    })
+}
+
+/// Whether the invoice of this advance could be issued today. Writes nothing.
+pub(crate) async fn check_down_payment(
+    ctx: &Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    gross_minor: i64,
+) -> Result<()> {
+    let mut unwritten = drafts::unwritten_down_payment(ctx, order, gross_minor).await?;
+    let today = ctx.today().to_string();
+    ready(ctx, &mut unwritten, None, &today, &order.company)
+        .await
+        .map(|_| ())
 }
 
 /// Opt a draft in to posting on a chosen day, or turn that off. Issued

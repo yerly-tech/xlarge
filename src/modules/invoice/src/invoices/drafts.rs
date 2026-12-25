@@ -105,6 +105,74 @@ pub(crate) async fn draft_down_payment(
     .await
 }
 
+/// The down-payment invoice as it would be drafted, in memory only: what the
+/// money is asked for is checked on it before anybody is charged.
+pub(super) async fn unwritten_down_payment(
+    ctx: &Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    gross_minor: i64,
+) -> Result<Invoice> {
+    let customer = customer_named(ctx.handle(), &order.partner).await?;
+    let base = base_of(ctx).await?;
+    let from = Drafted::DownPayment(&order.id, &order.salesperson, &order.company);
+    let (id, values) = draft_values(ctx, &customer, &order.currency, &base, 0, None, from).await?;
+    let gross = xlarge_module_sales::published::money_of(gross_minor, order.places);
+    let (net, vat) = crate::down::split_signed(gross, order.vat_rate, order.places)?;
+    let row: InvoiceRow = serde_json::from_value(serde_json::json!({
+        "id": id, "state": "draft", "kind": "down_payment", "version": 1,
+        "partner": customer.id, "salesOrder": order.id,
+        "currency": order.currency, "baseCurrency": base, "places": values["places"],
+        "writtenOn": values["today"], "dueOn": values["due"], "paymentDays": 0,
+        "customerName": customer.name, "customerTaxNumber": customer.tax_number,
+        "customerTaxOffice": customer.tax_office, "customerAddress": customer.address,
+        "customerCity": customer.city, "customerCountry": customer.country,
+        "customerEInvoice": customer.e_invoice,
+    }))
+    .map_err(|_| AppError::internal("invoice.bad_draft"))?;
+    let line: LineRow = serde_json::from_value(serde_json::json!({
+        "id": id, "position": 1, "lineKind": "down_payment",
+        "description": crate::down::words(ctx), "qty": "1", "unitPrice": net,
+        "discount": "0", "vatCode": order.vat_code, "vatRate": order.vat_rate,
+        "signedGross": gross,
+    }))
+    .map_err(|_| AppError::internal("invoice.bad_draft"))?;
+    let withheld = Decimal::ZERO;
+    Ok(Invoice {
+        lines: vec![Line {
+            row: line,
+            currency: row.currency.clone(),
+            net,
+            vat,
+            withheld,
+            gross,
+        }],
+        net,
+        vat,
+        withheld,
+        gross,
+        vat_by_rate: vec![VatShare {
+            code: order.vat_code.clone(),
+            rate: order.vat_rate,
+            base: net,
+            vat,
+        }],
+        draft: true,
+        editable: false,
+        issued: false,
+        paid: Decimal::ZERO,
+        returned: Decimal::ZERO,
+        open: gross,
+        credit: Decimal::ZERO,
+        payment_state: "open".into(),
+        payable: false,
+        payments: Vec::new(),
+        returns: Vec::new(),
+        terms: None,
+        intercompany_warning: None,
+        row,
+    })
+}
+
 /// The statement that writes a draft, its values read from the one bound
 /// `$invoice_draft` that [`draft_values`] makes.
 pub(super) const DRAFT_WRITTEN: &str =

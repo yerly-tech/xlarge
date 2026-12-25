@@ -34,6 +34,14 @@ pub(crate) fn split_signed(
     Ok((net, vat))
 }
 
+/// Ask for what the invoice of this prepayment will need, before the money is
+/// taken: afterwards the customer has paid and there is nothing to give them.
+/// Writes nothing.
+pub async fn check_down_payment(ctx: &Ctx, order_id: &str, gross_minor: i64) -> Result<()> {
+    let order = xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
+    crate::invoices::check_down_payment(ctx, &order, gross_minor).await
+}
+
 /// Issue the down-payment invoice for one paid prepayment. A second call for
 /// the same payment returns the invoice already written.
 pub async fn issue_down_payment(
@@ -134,6 +142,16 @@ async fn orphan(handle: &Handle, order_id: &str) -> Result<Option<String>> {
     Ok(found.into_iter().next())
 }
 
+/// What the one line of a down-payment invoice says.
+pub(crate) fn words(ctx: &Ctx) -> String {
+    xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "invoice.line.down_payment",
+        &[],
+    )
+}
+
 async fn ensure_line(
     ctx: &Ctx,
     invoice_id: &str,
@@ -149,12 +167,7 @@ async fn ensure_line(
     let (net_minor, _) = xlarge_module_sales::published::split_gross(gross_minor, vat_rate);
     let net = xlarge_module_sales::published::money_of(net_minor, places);
     let gross = xlarge_module_sales::published::money_of(gross_minor, places);
-    let description = xlarge_platform::i18n::say_from(
-        crate::dictionary,
-        ctx.language(),
-        "invoice.line.down_payment",
-        &[],
-    );
+    let description = words(ctx);
     ctx.handle()
         .guarded(
             "CREATE invoice_line SET

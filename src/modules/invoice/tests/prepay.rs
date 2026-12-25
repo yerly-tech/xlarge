@@ -167,3 +167,99 @@ async fn stored_total(handle: &xlarge_platform::db::Handle, id: &str) -> Result<
     let total: Option<Decimal> = response.take(0)?;
     Ok(total.unwrap_or(Decimal::ZERO))
 }
+
+/// An advance on an order without VAT says why, from the customer's position.
+/// Its rate is the order's: only the reason comes from there. What is missing
+/// is asked for while nobody has paid yet.
+#[tokio::test]
+async fn an_advance_without_vat_takes_the_customers_reason() -> Result<()> {
+    use serde_json::json;
+    use xlarge_module_invoice::{fiscal, identity};
+
+    let world = rules::ready().await?;
+    identity::set(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "legalName": "Acme Lab", "taxNumber": "1234567890",
+            "city": "Istanbul", "district": "Kadikoy",
+        }))
+        .expect("an identity"),
+    )
+    .await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE type::record('partner', $id) SET city = 'Izmir', district = 'Konak',
+                 version += 1",
+        )
+        .bind(("id", world.customer.clone()))
+        .await?
+        .check()?;
+    let customer = async |change: serde_json::Value| {
+        let mut change = change;
+        let now = identity::partner_fiscal(&world.handle, &world.customer).await?;
+        change["id"] = json!(world.customer);
+        change["version"] = json!(now.version);
+        identity::set_partner_fiscal(
+            &world.ctx,
+            serde_json::from_value(change).expect("a change"),
+        )
+        .await
+        .map(|_| ())
+    };
+    customer(json!({ "eInvoice": true })).await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("A visit".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV0".into()),
+        },
+    )
+    .await?;
+
+    let refused = down::check_down_payment(&world.ctx, &order.row.id, 3000)
+        .await
+        .expect_err("no reason for the missing VAT");
+    assert_eq!(refused.code, "invoice.file_needs_exemption");
+    let mut written = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice")
+        .await?;
+    let written: Vec<String> = written.take(0)?;
+    assert!(written.is_empty(), "asking writes nothing: {written:?}");
+
+    let position = fiscal::save(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Exempt", "exemptionCode": "350" })).expect("one"),
+    )
+    .await?;
+    customer(json!({ "fiscalPosition": position.id })).await?;
+    down::check_down_payment(&world.ctx, &order.row.id, 3000).await?;
+    let id = down::issue_down_payment(&world.ctx, &order.row.id, "dp3000", 3000).await?;
+    let issued = invoices::get(&world.handle, &id).await?;
+    assert_eq!(issued.row.state, "issued");
+    assert_eq!(issued.gross, d("30.00"));
+    assert_eq!(issued.lines[0].row.vat_code, "KDV0");
+    assert_eq!(issued.lines[0].row.exemption_code.as_deref(), Some("350"));
+    Ok(())
+}
