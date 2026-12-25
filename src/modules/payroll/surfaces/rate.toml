@@ -15,6 +15,25 @@ type = "Card"
 title = "payroll.title.rate"
 heading = "/rate/key"
 
+# The product's file says another value than this row: both are shown, and
+# taking the file's is a person's to decide.
+[[components]]
+id = "differs"
+type = "Text"
+parent = "root"
+code = "payroll.text.file_differs"
+when = "/rate/fileDiffers"
+
+[[components]]
+id = "take"
+type = "Button"
+parent = "root"
+label = "payroll.action.take_rate"
+action = "payroll.take_rate"
+when = "/rate/mayTake"
+confirm = true
+icon = "check"
+
 [[components]]
 id = "delete"
 type = "Button"
@@ -32,6 +51,9 @@ record = "/rate"
 rows = [
   { field = "key", label = "payroll.field.key", enum_prefix = "payroll.key." },
   { field = "value", label = "payroll.field.value", format = "decimal" },
+  { field = "fileValue", label = "payroll.field.file_value", format = "decimal" },
+  { field = "fileSource", label = "payroll.field.file_source" },
+  { field = "fileNote", label = "payroll.field.file_note" },
   { field = "firstDay", label = "payroll.field.first_day", format = "date" },
   { field = "lastDay", label = "payroll.field.last_day", format = "date" },
   { field = "kind", label = "payroll.field.kind", enum_prefix = "payroll.kind." },

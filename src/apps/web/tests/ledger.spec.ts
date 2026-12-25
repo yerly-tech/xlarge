@@ -122,7 +122,7 @@ test("a journal amount shows the currency's places, not the decimal's text form"
   }
 });
 
-test("the trial balance says e-Defter is enterprise filing", async ({ page }) => {
+test("the trial balance says who makes the e-Defter file", async ({ page }) => {
   test.setTimeout(90_000);
   await signIn(page);
   const text = await labels(page);

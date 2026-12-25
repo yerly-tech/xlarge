@@ -16,7 +16,12 @@ use crate::modules;
 const NOT_PAY: [&str; 5] = ["days", "mealDays", "overtimeHours", "people", "version"];
 
 /// The reads that answer the law's own rates and the workspace's choices.
-const NOBODYS: [&str; 3] = ["payroll.rates", "payroll.rate", "payroll.settings"];
+const NOBODYS: [&str; 4] = [
+    "payroll.rates",
+    "payroll.awaited",
+    "payroll.rate",
+    "payroll.settings",
+];
 
 /// The path of every figure in clear that [`NOT_PAY`] does not name, and of
 /// every note: a masked answer has none.
@@ -102,7 +107,8 @@ async fn no_payroll_read_gives_a_masked_connector_a_figure_of_anybodys_pay() {
         .filter(|def| def.kind == ActionKind::Read && def.name.starts_with("payroll."))
     {
         let input = match def.name {
-            "payroll.cards" | "payroll.runs" | "payroll.payslips" | "payroll.settings" => json!({}),
+            "payroll.cards" | "payroll.runs" | "payroll.payslips" | "payroll.settings"
+            | "payroll.awaited" => json!({}),
             "payroll.rates" => json!({ "year": "2026" }),
             "payroll.rate" => json!({ "id": rates["rows"][0]["id"] }),
             "payroll.card" => json!({ "id": cards["rows"][0]["id"] }),

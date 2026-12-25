@@ -22,7 +22,7 @@ use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::{ids, series};
 
-use crate::actions::{location_by_code, lot_by_code, product_named};
+use crate::actions::{location_by_code, lot_by_code, place_warehouse, product_named};
 
 /// The transfer series: TRF-2026-0001, counted again each year.
 pub const SERIES: &str = "stock.transfer";
@@ -129,11 +129,41 @@ async fn the_series(handle: &Handle) -> Result<()> {
 
 /// The place in transit, made for a workspace that does not have it yet: a
 /// workspace sown before spec 017 is given it on its next start.
+///
+/// It is on the default warehouse from its first write. The schema's own pass
+/// over places without a warehouse has run by now, and would otherwise move
+/// the row only when the file is next applied. A place an earlier build made
+/// without one is put on it here, once.
 pub async fn ensure_transit_place(handle: &Handle) -> Result<()> {
-    if location_by_code(handle, TRANSIT, "code").await.is_ok() {
+    let found = match location_by_code(handle, TRANSIT, "code").await {
+        Ok(place) => Some(place),
+        Err(refusal) if refusal.code == "stock.no_such_location" => None,
+        Err(refusal) => return Err(refusal),
+    };
+    if let Some(place) = &found
+        && place_warehouse(handle, place).await?.is_some()
+    {
         return Ok(());
     }
-    match crate::actions::add_location(
+    let warehouse = crate::warehouses::default_warehouse(handle).await?;
+    if let Some(place) = found {
+        // Two starts at once: the second finds the warehouse there and
+        // writes nothing.
+        handle
+            .guarded(
+                "UPDATE type::record('stock_location', $place) SET
+                     warehouse = type::record('stock_warehouse', $warehouse),
+                     usage = usage ?? 'transit',
+                     version = version + 1
+                 WHERE warehouse = NONE AND kind = 'transit';",
+            )
+            .bind("place", place)
+            .bind("warehouse", warehouse)
+            .run()
+            .await?;
+        return Ok(());
+    }
+    match crate::actions::add_location_in(
         handle,
         crate::model::NewLocation {
             code: TRANSIT.into(),
@@ -142,6 +172,7 @@ pub async fn ensure_transit_place(handle: &Handle) -> Result<()> {
             issues_to_work: false,
             parent: None,
         },
+        &warehouse,
     )
     .await
     {

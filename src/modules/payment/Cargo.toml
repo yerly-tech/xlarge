@@ -37,6 +37,8 @@ xlarge-module-accounting = { path = "../accounting" }
 xlarge-module-partners = { path = "../partners" }
 
 [dev-dependencies]
+# The log a test reads (`test_support::log`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 xlarge-module-currency = { path = "../currency" }
 xlarge-module-partners = { path = "../partners" }
@@ -44,7 +46,6 @@ xlarge-module-products = { path = "../products" }
 xlarge-module-tax = { path = "../tax" }
 xlarge-module-uom = { path = "../uom" }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 xlarge-catalog = { workspace = true }
 
 [lints]

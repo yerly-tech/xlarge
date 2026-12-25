@@ -531,3 +531,202 @@ async fn an_invoice_issued_before_the_copy_keeps_the_account_it_printed() -> Res
     );
     Ok(())
 }
+
+/// Every amount written in `tag`, in the order of the file.
+fn amounts(xml: &str, tag: &str) -> Vec<Decimal> {
+    xml.split(&format!("<{tag}"))
+        .skip(1)
+        .filter(|rest| rest.starts_with([' ', '>']))
+        .map(|rest| {
+            let (_, rest) = rest.split_once('>').expect("the tag ends");
+            d(rest.split_once('<').expect("the amount ends").0)
+        })
+        .collect()
+}
+
+fn one(xml: &str, tag: &str) -> Decimal {
+    let found = amounts(xml, tag);
+    assert_eq!(found.len(), 1, "{tag}: {xml}");
+    found[0]
+}
+
+/// The sums EN 16931 asks of a file, over what the file itself says.
+/// `header` is the document, `lines` its lines' net amounts.
+struct Said {
+    lines: Vec<Decimal>,
+    net: Decimal,
+    base: Decimal,
+    bases: Vec<Decimal>,
+    rates: Vec<Decimal>,
+    vats: Vec<Decimal>,
+    vat: Decimal,
+    gross: Decimal,
+    rounding: Decimal,
+    payable: Decimal,
+}
+
+impl Said {
+    fn ubl(xml: &str) -> Self {
+        let (header, lines) = xml.split_once("<cac:InvoiceLine>").expect("a line");
+        let mut vats = amounts(header, "cbc:TaxAmount");
+        let vat = vats.remove(0);
+        Self {
+            lines: amounts(lines, "cbc:LineExtensionAmount"),
+            net: one(header, "cbc:LineExtensionAmount"),
+            base: one(header, "cbc:TaxExclusiveAmount"),
+            bases: amounts(header, "cbc:TaxableAmount"),
+            rates: amounts(header, "cbc:Percent"),
+            vats,
+            vat,
+            gross: one(header, "cbc:TaxInclusiveAmount"),
+            rounding: amounts(header, "cbc:PayableRoundingAmount")
+                .into_iter()
+                .sum(),
+            payable: one(header, "cbc:PayableAmount"),
+        }
+    }
+
+    fn cii(xml: &str) -> Self {
+        let (lines, header) = xml
+            .split_once("<ram:ApplicableHeaderTradeSettlement>")
+            .expect("the settlement");
+        Self {
+            lines: amounts(lines, "ram:LineTotalAmount"),
+            net: one(header, "ram:LineTotalAmount"),
+            base: one(header, "ram:TaxBasisTotalAmount"),
+            bases: amounts(header, "ram:BasisAmount"),
+            rates: amounts(header, "ram:RateApplicablePercent"),
+            vats: amounts(header, "ram:CalculatedAmount"),
+            vat: one(header, "ram:TaxTotalAmount"),
+            gross: one(header, "ram:GrandTotalAmount"),
+            rounding: amounts(header, "ram:RoundingAmount").into_iter().sum(),
+            payable: one(header, "ram:DuePayableAmount"),
+        }
+    }
+
+    fn agrees(&self, xml: &str) {
+        let sum = |all: &[Decimal]| all.iter().copied().sum::<Decimal>();
+        assert_eq!(sum(&self.lines), self.net, "BR-CO-10: {xml}");
+        assert_eq!(self.net, self.base, "BR-CO-13: {xml}");
+        assert_eq!(sum(&self.bases), self.base, "the bases: {xml}");
+        assert_eq!(sum(&self.vats), self.vat, "BR-CO-14: {xml}");
+        assert_eq!(self.base + self.vat, self.gross, "BR-CO-15: {xml}");
+        assert_eq!(self.gross + self.rounding, self.payable, "BR-CO-16: {xml}");
+        for ((base, rate), vat) in self.bases.iter().zip(&self.rates).zip(&self.vats) {
+            let worked = (base * rate / d("100"))
+                .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
+            assert_eq!(*vat, worked, "BR-CO-17: {xml}");
+        }
+    }
+}
+
+/// A dinar has three places and the format two. Three lines of 1.004 and one
+/// of 2.345 come to 5.357, and each rounded apart comes to 5.35: the file
+/// adds up at two places, and its rounding amount leaves what is owed right.
+/// Lira, and yen, carry none. VAT withheld on a dinar invoice has no term in
+/// the format, so that file is refused.
+#[tokio::test]
+async fn a_dinar_invoice_s_file_adds_up_at_two_places() -> Result<()> {
+    let world = ready().await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    for (price, code) in [
+        ("1", "KDV20"),
+        ("1", "KDV20"),
+        ("1", "KDV20"),
+        ("2", "KDV10"),
+    ] {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d(price),
+                discount: None,
+                vat_code: code.into(),
+                withholding_code: None,
+            },
+        )
+        .await?;
+    }
+    let lira = invoices::get(&world.handle, &draft.row.id).await?;
+    let seller = fiscal::get(&world.handle).await?;
+    // The same invoice as the module works it out in a currency of
+    // `places`: each line rounded there, the totals the sums of the lines.
+    let priced = |currency: &str, places: u32, prices: [&str; 4]| {
+        let mut told = lira.clone();
+        told.row.currency = currency.into();
+        told.row.places = i64::from(places);
+        for (line, price) in told.lines.iter_mut().zip(prices) {
+            line.row.unit_price = d(price);
+            line.net = d(price);
+            line.vat = (line.net * line.row.vat_rate / d("100")).round_dp_with_strategy(
+                places,
+                rust_decimal::RoundingStrategy::MidpointAwayFromZero,
+            );
+            line.gross = line.net + line.vat;
+        }
+        for share in &mut told.vat_by_rate {
+            let of = |figure: fn(&xlarge_module_invoice::model::Line) -> Decimal| {
+                told.lines
+                    .iter()
+                    .filter(|line| line.row.vat_code == share.code)
+                    .map(figure)
+                    .sum::<Decimal>()
+            };
+            (share.base, share.vat) = (of(|line| line.net), of(|line| line.vat));
+        }
+        told.net = told.lines.iter().map(|line| line.net).sum();
+        told.vat = told.lines.iter().map(|line| line.vat).sum();
+        told.gross = told.net + told.vat;
+        told
+    };
+    let dinars = priced("KWD", 3, ["1.004", "1.004", "1.004", "2.345"]);
+    assert_eq!(dinars.gross, d("6.195"));
+    for (kind, said) in [
+        (Kind::Peppol, Said::ubl as fn(&str) -> Said),
+        (Kind::XrechnungUbl, Said::ubl),
+        (Kind::Cii, Said::cii),
+        (Kind::XrechnungCii, Said::cii),
+        (Kind::FacturX, Said::cii),
+    ] {
+        let xml = files::written(&world.handle, &dinars, &seller, kind).await?;
+        let found = said(&xml);
+        found.agrees(&xml);
+        assert_eq!(found.payable, d("6.20"), "what is owed: {xml}");
+        assert_eq!(found.rounding, d("0.01"), "{xml}");
+        assert!(xml.contains(">1.004<"), "the price keeps its place: {xml}");
+        for (currency, places, prices) in [
+            ("TRY", 2, ["1.01", "1.01", "1.01", "2.35"]),
+            ("JPY", 0, ["10", "10", "10", "20"]),
+        ] {
+            let xml = files::written(
+                &world.handle,
+                &priced(currency, places, prices),
+                &seller,
+                kind,
+            )
+            .await?;
+            assert!(!xml.contains("RoundingAmount"), "{currency}: {xml}");
+        }
+
+        let mut withheld = dinars.clone();
+        withheld.withheld = d("0.300");
+        let why = files::written(&world.handle, &withheld, &seller, kind)
+            .await
+            .expect_err("no term holds it");
+        assert_eq!(why.code, "invoice.file_cannot_agree");
+    }
+    Ok(())
+}

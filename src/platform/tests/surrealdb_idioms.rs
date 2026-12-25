@@ -578,3 +578,215 @@ async fn a_decimal_filter_judges_the_value_not_how_it_was_written() -> Result<()
     );
     Ok(())
 }
+
+/// The modules' schema and extension files and the workspace's own, each with
+/// its whole-line comments taken out.
+fn workspace_schemas() -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files: Vec<_> = std::fs::read_dir(root.join("../modules"))
+        .expect("the modules")
+        .flatten()
+        .flat_map(|one| ["schema.surql", "extends.surql"].map(|name| one.path().join(name)))
+        .filter(|one| one.exists())
+        .chain([root.join("schema/tenant.surql")])
+        .map(|file| {
+            let text = std::fs::read_to_string(&file)
+                .expect("a schema file")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("--") || *line == "-- recompute")
+                .map(|line| format!("{line}\n"))
+                .collect();
+            (file.display().to_string(), text)
+        })
+        .collect();
+    assert!(files.len() > 50, "only {} schema files read", files.len());
+    files
+}
+
+/// A definition without its closures: `LET $sum = |$row| …;` goes, up to its
+/// semicolon.
+fn without_closures(text: &str) -> String {
+    let mut pieces = text.split("= |$");
+    let mut out = pieces.next().unwrap_or_default().to_string();
+    for piece in pieces {
+        out.push_str(piece.split_once(';').map_or("", |(_, rest)| rest));
+    }
+    out
+}
+
+/// The tables with a company rule that a computed field's own text queries.
+fn ruled_reads<'a>(
+    definition: &str,
+    ruled: &'a std::collections::BTreeSet<String>,
+) -> Vec<&'a str> {
+    let Some((_, body)) = definition.split_once(" COMPUTED ") else {
+        return Vec::new();
+    };
+    let body = without_closures(body);
+    let words: Vec<&str> = body
+        .split_whitespace()
+        .filter(|one| *one != "ONLY")
+        .collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0].trim_start_matches(['(', '{']) == "FROM")
+        .filter_map(|pair| {
+            let table = pair[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            ruled.get(table).map(String::as_str)
+        })
+        .collect()
+}
+
+/// SurrealDB answers a person's company session with an internal error when it
+/// reads or writes a row whose computed field queries a table with a row rule
+/// (measured on 4.1.5). The same query inside a closure of the field runs, and
+/// keeps the rule: `purchase_invoice.owed`, `project_task.waiting_on`.
+#[test]
+fn no_computed_field_queries_a_table_with_a_row_rule_outside_a_closure() {
+    let files = workspace_schemas();
+    let ruled: std::collections::BTreeSet<String> = files
+        .iter()
+        .flat_map(|(_, text)| text.split("DEFINE TABLE ").skip(1))
+        .filter_map(|one| {
+            let head = one.split(';').next()?;
+            let name = head
+                .trim_start_matches("OVERWRITE ")
+                .trim_start_matches("IF NOT EXISTS ")
+                .split_whitespace()
+                .next()?;
+            head.contains(" WHERE ").then(|| name.to_string())
+        })
+        .collect();
+    assert!(ruled.len() > 50, "only {} ruled tables read", ruled.len());
+
+    // The reader sees the shape it is for, and lets the closure through.
+    let edge = std::collections::BTreeSet::from(["edge".to_string()]);
+    let plain = "FIELD x ON t COMPUTED { RETURN (SELECT VALUE n FROM edge WHERE t = $this.id); }";
+    let closed = "FIELD x ON t COMPUTED { LET $f = |$t: record| (SELECT VALUE n \
+                  FROM edge WHERE t = $t); RETURN $f($this.id); }";
+    assert_eq!(ruled_reads(plain, &edge), ["edge"]);
+    assert!(ruled_reads(closed, &edge).is_empty());
+
+    let mut found = Vec::new();
+    for (file, text) in &files {
+        for one in text
+            .split("DEFINE ")
+            .filter(|one| one.starts_with("FIELD "))
+        {
+            for table in ruled_reads(one, &ruled) {
+                let head = one.lines().next().unwrap_or_default();
+                found.push(format!("{file}: {head} reads {table}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The names a field or an event reads without setting them itself, apart from
+/// what the database gives every definition.
+fn borrowed_names(definition: &str) -> Vec<String> {
+    const GIVEN: [&str; 14] = [
+        "event",
+        "before",
+        "after",
+        "value",
+        "this",
+        "input",
+        "parent",
+        "self",
+        "auth",
+        "session",
+        "token",
+        "access",
+        "request",
+        "reference",
+    ];
+    fn name_at(text: &str) -> &str {
+        let end = text
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(text.len());
+        &text[..end]
+    }
+    // What stands between quotes is words, not a variable.
+    let code: String = definition.split('\'').step_by(2).collect();
+    let mut set: Vec<&str> = ["LET $", "FOR $"]
+        .iter()
+        .flat_map(|word| code.split(word).skip(1))
+        .map(name_at)
+        .collect();
+    for (at, _) in code.match_indices("|$") {
+        let params = code[at + 1..].split('|').next().unwrap_or_default();
+        set.extend(params.split('$').skip(1).map(name_at));
+    }
+    code.split('$')
+        .skip(1)
+        .map(name_at)
+        .filter(|read| !read.is_empty() && !GIVEN.contains(read) && !set.contains(read))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A field or an event does not see a variable of the query that set it off,
+/// set by `LET` or bound: it reads none (measured on 4.1.5; 3 did see it). A
+/// guard that asked one would stay shut, or stand open, without a word.
+#[tokio::test]
+async fn no_definition_reads_a_variable_of_the_query_that_set_it_off() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = tenant(&db, "acme").await?;
+    handle
+        .conn()
+        .query(
+            "DEFINE TABLE told SCHEMALESS;
+             DEFINE TABLE said SCHEMALESS;
+             DEFINE FIELD heard ON said VALUE $mine ?? 'nothing';
+             DEFINE EVENT tell ON TABLE said WHEN true
+                 THEN { CREATE told SET heard = $mine ?? 'nothing' };",
+        )
+        .await?
+        .check()?;
+    handle
+        .conn()
+        .query("BEGIN; LET $mine = 'a word'; CREATE said; COMMIT;")
+        .await?
+        .check()?;
+    handle
+        .conn()
+        .query("CREATE said")
+        .bind(("mine", "a word"))
+        .await?
+        .check()?;
+    let mut answer = handle
+        .conn()
+        .query("SELECT VALUE heard FROM said; SELECT VALUE heard FROM told;")
+        .await?;
+    assert_eq!(answer.take::<Vec<String>>(0)?, ["nothing", "nothing"]);
+    assert_eq!(answer.take::<Vec<String>>(1)?, ["nothing", "nothing"]);
+
+    // The reader sees the shape it is for, and what a definition sets itself.
+    assert_eq!(
+        borrowed_names("EVENT x ON t WHEN $rebuild != true THEN { THROW '$no' }"),
+        ["rebuild"]
+    );
+    assert!(
+        borrowed_names(
+            "FIELD x ON t VALUE { LET $f = |$a: int, $b| $a + $b; RETURN $f($value, 1) }"
+        )
+        .is_empty()
+    );
+
+    let mut found = Vec::new();
+    for (file, text) in workspace_schemas() {
+        let definitions = text.split("\n-- recompute").next().unwrap_or_default();
+        for one in definitions
+            .split("DEFINE ")
+            .filter(|one| one.starts_with("FIELD ") || one.starts_with("EVENT "))
+        {
+            for name in borrowed_names(one) {
+                let head = one.lines().next().unwrap_or_default();
+                found.push(format!("{file}: ${name} in {head}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    Ok(())
+}

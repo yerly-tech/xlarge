@@ -63,7 +63,7 @@ port on another interface.
 
 Four pieces, installed the usual way for the machine.
 
-1. **SurrealDB.** Install 4.1.4 and run it against a file store, listening on
+1. **SurrealDB.** Install 4.1.5 and run it against a file store, listening on
    localhost only. The pinned SurrealDB reads its root login from the
    environment, so the password is not in the command line or its process list:
 
@@ -310,10 +310,10 @@ writes it (`docs/self-host.md`, "What this install cannot verify yet").
 
 ## Upgrading from SurrealDB 3.3.5
 
-SurrealDB 4.1.4 refuses a store a 3.x release last wrote. Its only way to open
+SurrealDB 4.1.5 refuses a store a 3.x release last wrote. Its only way to open
 one is an in-place upgrade that is off unless `SURREAL_EXPERIMENTAL_UPGRADE_FROM_3X`
 is set, that the engine itself calls experimental, and that rewrites the store
-so no 3.x release opens it again (surrealdb-core 4.1.4,
+so no 3.x release opens it again (surrealdb-core 4.1.5,
 `Datastore::refuse_upgrade_from_3x`, and its error `UpgradeFrom3xNotEnabled`).
 This deployment never sets it. A 3.3.5 store moves the one way this product
 already tests on every commit instead: the old server exports each workspace on
@@ -348,6 +348,30 @@ $c exec server xlarge-server admin tenant import --tenant acme --name "Acme" \
 $c restart server
 $c exec server xlarge-server admin user list --tenant acme
 $c exec server xlarge-server admin audit --tenant acme
+# Still in maintenance on 4.1.5. Keep the original takeout for rollback.
+$c exec server xlarge-server admin tenant export --tenant acme \
+  --out /srv/xlarge/files/after-surrealdb-4.xlarge
+$c cp server:/srv/xlarge/files/after-surrealdb-4.xlarge ./after-surrealdb-4.xlarge
+scripts/rehearse/compare-datastores before-surrealdb-4.xlarge after-surrealdb-4.xlarge
+```
+
+Run the comparison on the host with Python 3 and its SQLite module, once per
+workspace. Protect both exports and allow private temporary disk space for a
+copy of the records. The tool reads the exported rows and definitions without
+executing them. It checks the attachment count only. Keep the restore check.
+
+A is the 3.3.5 export and B the 4.1.5 export. Review every missing, extra or
+changed id and field path. The report omits field values and definition bodies.
+It includes events even though import replaces them with this build's events.
+Exit 0 means equal records and definitions, including cases where only spelling
+or layout changed. Those differences are named and counted as representations.
+Exit 1 means data or definitions differ. Check the changes against the expected
+schema and audit entries. Exit 2 means the comparison was incomplete. Resolve
+the error and repeat it before allowing writes.
+
+Only after reviewing the results for every workspace, resume service.
+
+```sh
 $c exec server rm -f /srv/xlarge/files/maintenance
 ```
 
@@ -364,7 +388,7 @@ the starts after it.
 
 Without Docker, the same order: the export with the 3.3.5 programs running,
 then stop both, `mv /var/lib/xlarge/db /var/lib/xlarge/db-3.3.5`, start
-SurrealDB 4.1.4 on the empty `/var/lib/xlarge/db`, define the namespace user
+SurrealDB 4.1.5 on the empty `/var/lib/xlarge/db`, define the namespace user
 again (step 1 of "Without Docker"), start the new server and import.
 
 **Rolling back.** Before the maintenance flag is off, nothing was written on

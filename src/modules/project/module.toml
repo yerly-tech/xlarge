@@ -2,7 +2,7 @@ key = "project"
 name = "Projects"
 group = "commercial"
 edition = "community"
-schema_version = 9
+schema_version = 10
 # A project is for a customer and bills its hours as one of products'
 # services.
 depends_on = ["partners", "products"]

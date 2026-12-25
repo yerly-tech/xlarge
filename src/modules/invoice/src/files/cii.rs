@@ -21,6 +21,7 @@ pub(super) fn cii(
     invoice: &Invoice,
     seller: &Identity,
     extras: &FileExtras<'_>,
+    rounding: Decimal,
     kind: CiiKind,
 ) -> String {
     let row = &invoice.row;
@@ -103,7 +104,7 @@ pub(super) fn cii(
         r#"<ram:SpecifiedTradePaymentTerms><ram:DueDateDateTime><udt:DateTimeString format="102">{due}</udt:DateTimeString></ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>"#
     ));
     let extension = invoice.net + row.rounding;
-    let payable = invoice.gross - invoice.withheld;
+    let payable = invoice.gross - invoice.withheld + rounding;
     x.push_str("<ram:SpecifiedTradeSettlementHeaderMonetarySummation>");
     x.push_str(&format!(
         "<ram:LineTotalAmount>{}</ram:LineTotalAmount>",
@@ -118,6 +119,12 @@ pub(super) fn cii(
         esc(currency),
         money(invoice.vat)
     ));
+    if !rounding.is_zero() {
+        x.push_str(&format!(
+            "<ram:RoundingAmount>{}</ram:RoundingAmount>",
+            money(rounding)
+        ));
+    }
     x.push_str(&format!(
         "<ram:GrandTotalAmount>{}</ram:GrandTotalAmount>",
         money(invoice.gross)

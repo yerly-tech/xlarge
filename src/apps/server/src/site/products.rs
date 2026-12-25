@@ -12,7 +12,7 @@ pub(super) async fn shop_item(
 ) -> Response {
     let query = address_query(&uri);
     let chosen = chosen_attributes(query);
-    let Some(page) = shop_html(
+    let page = match shop_page(
         &api,
         tenant.as_ref(),
         &headers,
@@ -24,8 +24,9 @@ pub(super) async fn shop_item(
         presented_cookie(&headers),
     )
     .await
-    else {
-        return missing_page(&headers);
+    {
+        Ok(page) => page,
+        Err(refused) => return refused,
     };
     let button = chat_button(&api, tenant.as_ref(), uri.path(), &headers).await;
     document_recent(page.html, page.recent, &button)
@@ -72,7 +73,9 @@ pub(super) async fn shop_category(
     let Ok(Some(page)) = xlarge_module_website::shop::browse_category(&handle, &slug).await else {
         return missing_page(&headers);
     };
-    let tender = tender_of(&api, &tenant.0).await;
+    let Some(tender) = tender_of(&api, &tenant.0).await else {
+        return unread_page(&headers);
+    };
     let Ok(prices) = xlarge_module_website::shop::shown_prices(&handle, &page.items, &tender).await
     else {
         return missing_page(&headers);
@@ -160,7 +163,9 @@ async fn shop_feed(
         .await
         .map(|ctx| ctx.workspace_has("stock"))
         .unwrap_or(false);
-    let tender = tender_of(api, &tenant.0).await;
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(headers);
+    };
     let body = if xml {
         xlarge_module_website::feed::xml(&handle, &origin, counted, &tender).await
     } else {

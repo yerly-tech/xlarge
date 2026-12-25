@@ -77,7 +77,7 @@ fn configured() {
     for target in agents::NEVER_LOGGED {
         targets = targets.with_target(target, tracing_subscriber::filter::LevelFilter::OFF);
     }
-    let _ = tracing::subscriber::set_global_default(
+    let _ = xlarge_platform::test_support::log::listen_everywhere(
         tracing_subscriber::registry()
             .with(
                 tracing_subscriber::fmt::layer()

@@ -41,7 +41,7 @@
 "sales.field.vat" = "KDV"
 "sales.field.position" = "Sıra"
 "sales.field.net" = "Tutar"
-"sales.field.margin" = "Marj (kuruş)"
+"sales.field.margin" = "Marj (en küçük birim)"
 "sales.field.dropship" = "Tedarikçi müşteriye sevk eder"
 "sales.margin.unknown" = "Bilinmiyor"
 "sales.field.vat_amount" = "KDV tutarı"

@@ -1,0 +1,1 @@
+- A PayTR refund is signed as PayTR's page asks, over the store's number, the order, the amount and the store's salt, goes to the address the page names, and is refused when PayTR answers that it made none. The adapter takes the store's number and salt with `with_paytr_store`.

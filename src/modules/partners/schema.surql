@@ -1,4 +1,4 @@
--- partners, schema version 12.
+-- partners, schema version 13.
 --
 -- Written to be applied twice with no effect the second time: the server brings
 -- a tenant up to date on its own, nobody runs a migration by hand.
@@ -82,6 +82,14 @@ DEFINE INDEX OVERWRITE partner_name_search ON partner FIELDS name
     FULLTEXT ANALYZER xlarge_search BM25;
 DEFINE INDEX OVERWRITE partner_code_search ON partner FIELDS code
     FULLTEXT ANALYZER xlarge_search BM25;
+
+-- partners, schema version 13: what a partner is found by when somebody says
+-- its whole name (issue 342). Computed on every write; the platform gives the
+-- rows that were here before theirs, once, through the default.
+DEFINE FIELD OVERWRITE name_key ON partner TYPE string
+    DEFAULT ''
+    VALUE fn::name_key(name);
+DEFINE INDEX OVERWRITE partner_name_key ON partner FIELDS name_key;
 
 -- Partner codes come from the workspace's number series (`partners.code`), not
 -- from counting rows: two requests at the same moment must not receive the same

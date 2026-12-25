@@ -10,26 +10,7 @@ use crate::walk_helpers::*;
 /// chain, in a takeout or in a log line.
 #[tokio::test]
 async fn my_sessions_name_their_device_and_end_everywhere_else() {
-    use std::sync::{Arc, Mutex};
-    #[derive(Clone)]
-    struct Lines(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Lines {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("logs").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let logged = Lines(Arc::new(Mutex::new(Vec::new())));
-    let writer = logged.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .with_env_filter("trace")
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     const MARK: &str = "Agent-Marker-7c41";
     let phone = format!(
@@ -165,11 +146,7 @@ async fn my_sessions_name_their_device_and_end_everywhere_else() {
         !takeout.contains(MARK) && !takeout.contains("Mozilla"),
         "the takeout"
     );
-    let logs = String::from_utf8(logged.0.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(logs.contains("signed in"), "the log was captured: {logs}");
-    // The scoped subscriber's interest is global; rebuild it now, or a later
-    // walk that logs from SurrealDB carries every trace call site enabled.
-    drop(_logging);
-    tracing::callsite::rebuild_interest_cache();
     assert!(!logs.contains(MARK) && !logs.contains("Mozilla"), "{logs}");
 }

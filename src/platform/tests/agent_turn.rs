@@ -138,9 +138,8 @@ fn configured() {
         panic!("a test called {}: no test calls the network", outgoing.url)
     });
     egress::stand_in_for_this_process(Egress::stand_in(resolve, send));
-    // Every line this process logs, from every test in it: a scoped
-    // subscriber misses the lines of a callsite another thread reached first.
-    let _ = tracing::subscriber::set_global_default(
+    // Every line this process logs, from every test in it.
+    let _ = xlarge_platform::test_support::log::listen_everywhere(
         tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
             .with_ansi(false)

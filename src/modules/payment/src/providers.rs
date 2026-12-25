@@ -15,6 +15,7 @@ use std::pin::Pin;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use xlarge_platform::db::Handle;
 use xlarge_platform::egress::{self, Answer, Egress};
 use xlarge_platform::error::{AppError, Result};
 
@@ -33,6 +34,11 @@ pub struct Order {
     pub merchant: String,
     pub email: String,
     pub ip: String,
+    /// The buyer's name, address and telephone. PayTR's form asks for all
+    /// three; no other provider here is sent them.
+    pub name: String,
+    pub address: String,
+    pub phone: String,
 }
 
 /// What the provider opened. `reference` is the provider's own id.
@@ -111,7 +117,17 @@ pub struct Adapter {
     base: String,
     key: Option<String>,
     secret: Option<String>,
+    paytr: Option<PayTrStore>,
+    live: bool,
     egress: Egress,
+}
+
+/// The two values PayTR signs with beside its key, from the store's own
+/// panel: the store's number and its salt.
+#[derive(Clone)]
+struct PayTrStore {
+    merchant_id: String,
+    merchant_salt: String,
 }
 
 impl Adapter {
@@ -124,8 +140,28 @@ impl Adapter {
             base: base.into().trim_end_matches('/').to_string(),
             secret: key.clone(),
             key,
+            paytr: None,
+            live: false,
             egress,
         }
+    }
+
+    /// Real money. PayTR has one address for both, and is told in the call:
+    /// a payment started without this is a test.
+    pub fn live(mut self, live: bool) -> Self {
+        self.live = live;
+        self
+    }
+
+    /// The PayTR store's number and salt. Every call is refused without them:
+    /// its signature holds both, and a notice's holds the salt.
+    pub fn with_paytr_store(mut self, merchant_id: &str, merchant_salt: &str) -> Self {
+        let (merchant_id, merchant_salt) = (merchant_id.trim(), merchant_salt.trim());
+        self.paytr = (!merchant_id.is_empty() && !merchant_salt.is_empty()).then(|| PayTrStore {
+            merchant_id: merchant_id.to_string(),
+            merchant_salt: merchant_salt.to_string(),
+        });
+        self
     }
 
     fn key(&self) -> Result<&str> {
@@ -138,6 +174,23 @@ impl Adapter {
         self.secret
             .as_deref()
             .ok_or_else(|| AppError::new("payment.provider_no_key").on_field("key"))
+    }
+
+    fn paytr_store(&self) -> Result<&PayTrStore> {
+        self.key()?;
+        self.paytr
+            .as_ref()
+            .ok_or_else(|| AppError::new("payment.provider_no_key").on_field("key"))
+    }
+
+    /// PayTR's signature: the base64 of an HMAC-SHA256 by the store's key.
+    fn paytr_token(&self, message: &str) -> Result<String> {
+        Ok(
+            base64::engine::general_purpose::STANDARD.encode(egress::hmac_sha256(
+                self.secret()?.as_bytes(),
+                message.as_bytes(),
+            )),
+        )
     }
 
     fn provider(&self) -> &'static str {
@@ -303,30 +356,46 @@ impl Adapter {
                 })
             }
             Shape::PayTr => {
-                let fields = [
-                    ("merchant_id", order.merchant.as_str()),
-                    ("user_ip", order.ip.as_str()),
+                // https://dev.paytr.com/en/iframe-api/iframe-api-1-adim, read
+                // 2026-12-25. `hash_str` is merchant_id + user_ip +
+                // merchant_oid + email + payment_amount + user_basket +
+                // no_installment + max_installment + currency + test_mode; the
+                // salt goes after it, is signed and is never sent.
+                let store = self.paytr_store()?;
+                paytr_takes(order)?;
+                let amount = sum.units.to_string();
+                let basket = base64::engine::general_purpose::STANDARD
+                    .encode(json!([[order.description, sum.words(), 1]]).to_string());
+                let currency = match order.currency.trim().to_ascii_uppercase() {
+                    lira if lira == "TRY" => "TL".to_string(),
+                    other => other,
+                };
+                // One payment, no instalments, as the order asks for.
+                let (no_installment, max_installment) = ("1", "0");
+                let test_mode = if self.live { "0" } else { "1" };
+                let (ip, email) = (order.ip.trim(), order.email.trim());
+                let token = self.paytr_token(&format!(
+                    "{}{ip}{}{email}{amount}{basket}{no_installment}{max_installment}{currency}{test_mode}{}",
+                    store.merchant_id, order.reference, store.merchant_salt
+                ))?;
+                let body = form(&[
+                    ("merchant_id", store.merchant_id.as_str()),
+                    ("user_ip", ip),
                     ("merchant_oid", order.reference.as_str()),
-                    ("email", order.email.as_str()),
-                    ("payment_amount", &sum.units.to_string()),
-                    ("payment_type", "card"),
-                    ("installment_count", "0"),
-                    ("currency", order.currency.as_str()),
-                    ("test_mode", "1"),
-                    ("nonce", order.reference.as_str()),
-                ];
-                let joined: String = fields
-                    .iter()
-                    .map(|(_, value)| *value)
-                    .collect::<Vec<_>>()
-                    .join("");
-                let hash = base64::engine::general_purpose::STANDARD.encode(egress::hmac_sha256(
-                    self.secret()?.as_bytes(),
-                    joined.as_bytes(),
-                ));
-                let mut all = fields.to_vec();
-                let hash_owned = hash;
-                all.push(("hash", hash_owned.as_str()));
+                    ("email", email),
+                    ("payment_amount", &amount),
+                    ("paytr_token", &token),
+                    ("user_basket", &basket),
+                    ("no_installment", no_installment),
+                    ("max_installment", max_installment),
+                    ("user_name", order.name.trim()),
+                    ("user_address", order.address.trim()),
+                    ("user_phone", order.phone.trim()),
+                    ("merchant_ok_url", order.return_url.trim()),
+                    ("merchant_fail_url", order.return_url.trim()),
+                    ("currency", &currency),
+                    ("test_mode", test_mode),
+                ]);
                 let answer = self
                     .call(
                         "POST",
@@ -335,7 +404,7 @@ impl Adapter {
                             "content-type".into(),
                             "application/x-www-form-urlencoded".into(),
                         )],
-                        form(&all).into_bytes(),
+                        body.into_bytes(),
                     )
                     .await?;
                 let row: PayTrRow = read(&answer, "payment.provider_bad_answer")?;
@@ -346,7 +415,9 @@ impl Adapter {
                     .token
                     .ok_or_else(|| AppError::new("payment.provider_bad_answer"))?;
                 Ok(Started {
-                    reference: token.clone(),
+                    // The order's number, which is what a refund names
+                    // (`merchant_oid`). The token only opens the page.
+                    reference: order.reference.clone(),
                     state: "created".into(),
                     url: format!("{}/odeme/guvenli/{}", self.base, token),
                 })
@@ -474,38 +545,52 @@ impl Adapter {
                 })
             }
             Shape::PayTr => {
-                // The payment is counted times a hundred, the refund is not:
-                // dev.paytr.com/en/iade-api says "Only a period (.) should be
-                // sent as delimiter. E.g.: 10.25", and its samples send and
-                // sign `return_amount = "11.97"`.
+                // https://dev.paytr.com/en/iade-api, read 2026-12-25. The
+                // amount is a decimal, where a payment is counted times a
+                // hundred: "Only a period (.) should be sent as delimiter.
+                // E.g.: 10.25". The token is the base64 of an HMAC-SHA256 by
+                // the store's key over `hash_str = merchant_id + merchant_oid
+                // + return_amount + merchant_salt`; the salt is signed and
+                // never sent.
+                let store = self.paytr_store()?;
                 let amount = sum.words();
-                let joined = format!("{}{amount}", refund.reference);
-                let hash = base64::engine::general_purpose::STANDARD.encode(egress::hmac_sha256(
-                    self.secret()?.as_bytes(),
-                    joined.as_bytes(),
-                ));
+                let token = self.paytr_token(&format!(
+                    "{}{}{amount}{}",
+                    store.merchant_id, refund.reference, store.merchant_salt
+                ))?;
                 let answer = self
                     .call(
                         "POST",
-                        "/odeme/api/refund",
+                        "/odeme/iade",
                         vec![(
                             "content-type".into(),
                             "application/x-www-form-urlencoded".into(),
                         )],
                         form(&[
+                            ("merchant_id", store.merchant_id.as_str()),
                             ("merchant_oid", refund.reference.as_str()),
                             ("return_amount", amount.as_str()),
-                            ("hash", hash.as_str()),
+                            ("paytr_token", token.as_str()),
                         ])
                         .into_bytes(),
                     )
                     .await?;
-                let row: IdRow = read(&answer, "payment.provider_bad_answer")?;
-                Ok(Refunded {
-                    reference: row.id,
-                    amount_kurus: refund.amount_kurus,
-                    state: row.status.unwrap_or_else(|| "refunded".into()),
-                })
+                // The same page: `status` is "success", "failed" or "error",
+                // and the answer has no id of its own, only the order's.
+                let row: PayTrRow = read(&answer, "payment.provider_bad_answer")?;
+                match row.status.as_deref() {
+                    Some("success") => Ok(Refunded {
+                        reference: refund.reference.clone(),
+                        amount_kurus: refund.amount_kurus,
+                        state: "refunded".into(),
+                    }),
+                    // "If there is no transaction for the order number": an
+                    // older build gave the page's token as the reference, and
+                    // PayTR knows no order by it.
+                    Some("failed") => Err(AppError::new("payment.paytr_no_such_order")),
+                    Some(_) => Err(AppError::new("payment.provider_refused")),
+                    None => Err(AppError::new("payment.provider_bad_answer")),
+                }
             }
             Shape::Param => {
                 let body = json!({
@@ -563,14 +648,8 @@ impl Adapter {
                 );
                 hex::encode(signed) == signature
             }
-            Shape::PayTr => {
-                let Some(raw) = header("x-paytr-hash") else {
-                    return Err(AppError::new("payment.bad_signature"));
-                };
-                let signed = base64::engine::general_purpose::STANDARD
-                    .encode(egress::hmac_sha256(secret.as_bytes(), body));
-                signed == raw
-            }
+            // Its signature is in the form it posts, not in a header.
+            Shape::PayTr => return self.paytr_notice(body),
             Shape::PayPal | Shape::Adyen | Shape::Mollie | Shape::Param => {
                 let name = match self.shape {
                     Shape::PayPal => "paypal-transmission-sig",
@@ -605,6 +684,89 @@ impl Adapter {
             state: state.into(),
         })
     }
+
+    /// PayTR's notice, a form posted once the payment ends:
+    /// https://dev.paytr.com/en/iframe-api/iframe-api-2-adim, read
+    /// 2026-12-25. Its `hash` is over merchant_oid + merchant_salt + status +
+    /// total_amount. `total_amount` is what was collected, and "may be more
+    /// than" what was asked; `payment_amount` is what was asked, and it and
+    /// `currency` come only with a success and are not signed. So what was
+    /// asked is believed only up to the signed total.
+    fn paytr_notice(&self, body: &[u8]) -> Result<Event> {
+        let store = self.paytr_store()?;
+        let fields = form_fields(body);
+        let field = |name: &str| {
+            fields
+                .iter()
+                .find(|(key, _)| key == name)
+                .map_or("", |(_, value)| value.as_str())
+        };
+        let (order, status, total) = (
+            field("merchant_oid"),
+            field("status"),
+            field("total_amount"),
+        );
+        let signed = self.paytr_token(&format!("{order}{}{status}{total}", store.merchant_salt))?;
+        if !egress::same(signed.as_bytes(), field("hash").as_bytes()) {
+            return Err(AppError::new("payment.bad_signature"));
+        }
+        let bad = || AppError::new("payment.provider_bad_answer");
+        let whole = |text: &str| text.parse::<i64>().ok().filter(|units| *units >= 0);
+        if order.is_empty() {
+            return Err(bad());
+        }
+        let total = whole(total).ok_or_else(bad)?;
+        let (units, state) = match status {
+            "success" => {
+                let asked = whole(field("payment_amount")).ok_or_else(bad)?;
+                // A test's money is not real, and a live store starts none.
+                if asked > total || (self.live && field("test_mode") == "1") {
+                    return Err(AppError::new("payment.not_settled").on_field("status"));
+                }
+                (asked, "done")
+            }
+            "failed" => (total, "failed"),
+            _ => return Err(bad()),
+        };
+        Ok(Event {
+            provider: self.provider(),
+            reference: order.to_string(),
+            units,
+            currency: match field("currency") {
+                "TL" => "TRY".to_string(),
+                other => other.to_string(),
+            },
+            state: state.into(),
+        })
+    }
+}
+
+/// What PayTR's form asks of an order, refused before anything is sent: an
+/// order number of letters and digits, and each of the buyer's fields filled
+/// and no longer than its page allows.
+fn paytr_takes(order: &Order) -> Result<()> {
+    let number = order.reference.as_str();
+    if number.len() > 64 || !number.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(AppError::new("payment.paytr_order_number").on_field("reference"));
+    }
+    for (field, value, most) in [
+        ("description", &order.description, usize::MAX),
+        ("returnUrl", &order.return_url, 400),
+        ("ip", &order.ip, 39),
+        ("email", &order.email, 100),
+        ("name", &order.name, 60),
+        ("address", &order.address, 400),
+        ("phone", &order.phone, 20),
+    ] {
+        let value = value.trim();
+        if value.is_empty()
+            || value.chars().count() > most
+            || (field == "email" && !value.is_ascii())
+        {
+            return Err(AppError::new("payment.paytr_buyer").on_field(field));
+        }
+    }
+    Ok(())
 }
 
 impl Hosted for Adapter {
@@ -792,6 +954,33 @@ fn encode(text: &str) -> String {
     out
 }
 
+/// The fields of a posted form. One that is not text is left out.
+fn form_fields(body: &[u8]) -> Vec<(String, String)> {
+    body.split(|byte| *byte == b'&')
+        .filter_map(|field| {
+            let at = field.iter().position(|byte| *byte == b'=')?;
+            Some((decode(&field[..at])?, decode(&field[at + 1..])?))
+        })
+        .collect()
+}
+
+fn decode(text: &[u8]) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        match text[at] {
+            b'+' => out.push(b' '),
+            b'%' => {
+                out.extend(hex::decode(text.get(at + 1..at + 3)?).ok()?);
+                at += 2;
+            }
+            byte => out.push(byte),
+        }
+        at += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
 fn read<T: for<'de> Deserialize<'de>>(answer: &Answer, code: &str) -> Result<T> {
     if !(200..300).contains(&answer.status) {
         return Err(
@@ -876,9 +1065,40 @@ struct Notice {
     status: String,
 }
 
-/// The six adapters this build carries.
-pub fn all(egress: Egress, base: impl Into<String>, key: Option<String>) -> Vec<Box<dyn Hosted>> {
+/// PayTR's own address, as its pages give it: one for a test and for real money.
+const PAYTR: &str = "https://www.paytr.com";
+
+/// The workspace's own PayTR: its key, its store's number and its salt, as the
+/// settings keep them. Refused by name when one of the three is not kept.
+pub async fn paytr(handle: &Handle, egress: Egress) -> Result<PayTr> {
+    let Some(keys) = crate::settings::open_keys_for(handle, "paytr").await? else {
+        return Err(AppError::new("payment.paytr_no_key").on_field("apiKey"));
+    };
+    let row = crate::settings::provider(handle, "paytr").await?;
+    let live = row.as_ref().is_some_and(|row| row.live);
+    let number = row
+        .and_then(|row| row.store_number)
+        .ok_or_else(|| AppError::new("payment.paytr_no_store_number").on_field("storeNumber"))?;
+    let salt = keys
+        .merchant_salt
+        .ok_or_else(|| AppError::new("payment.paytr_no_salt").on_field("merchantSalt"))?;
+    Ok(PayTr(
+        Adapter::at(Shape::PayTr, egress, PAYTR, Some(keys.api_key))
+            .with_paytr_store(&number, &salt)
+            .live(live),
+    ))
+}
+
+/// The six adapters this build carries. `paytr_store` is the PayTR store's
+/// number and salt; with none, PayTR refuses before anything is sent.
+pub fn all(
+    egress: Egress,
+    base: impl Into<String>,
+    key: Option<String>,
+    paytr_store: Option<(&str, &str)>,
+) -> Vec<Box<dyn Hosted>> {
     let base = base.into();
+    let (number, salt) = paytr_store.unwrap_or_default();
     vec![
         Box::new(PayPal(Adapter::at(
             Shape::PayPal,
@@ -904,12 +1124,10 @@ pub fn all(egress: Egress, base: impl Into<String>, key: Option<String>) -> Vec<
             base.clone(),
             key.clone(),
         ))),
-        Box::new(PayTr(Adapter::at(
-            Shape::PayTr,
-            egress.clone(),
-            base.clone(),
-            key.clone(),
-        ))),
+        Box::new(PayTr(
+            Adapter::at(Shape::PayTr, egress.clone(), base.clone(), key.clone())
+                .with_paytr_store(number, salt),
+        )),
         Box::new(Param(Adapter::at(Shape::Param, egress, base, key))),
     ]
 }
@@ -936,6 +1154,13 @@ mod tests {
                 "payments" => br#"{"pspReference":"ad-1","resultCode":"Received"}"#.to_vec(),
                 "sessions" => br#"{"id":"cs-1","url":"https://checkout.example/cs-1"}"#.to_vec(),
                 "get-token" => br#"{"status":"success","token":"pt-1"}"#.to_vec(),
+                "iade" if String::from_utf8_lossy(&outgoing.body).contains("no-such-order") => {
+                    br#"{"status":"error","err_no":"004","err_msg":"no such order"}"#.to_vec()
+                }
+                "iade" if String::from_utf8_lossy(&outgoing.body).contains("tokenofapage") => {
+                    br#"{"status":"failed"}"#.to_vec()
+                }
+                "iade" => br#"{"status":"success","is_test":"1","merchant_oid":"order-1","return_amount":"11.97"}"#.to_vec(),
                 _ if outgoing.url.ends_with("/refund") || outgoing.url.ends_with("/refunds") => {
                     br#"{"id":"rf-1","status":"refunded"}"#.to_vec()
                 }
@@ -968,12 +1193,15 @@ mod tests {
                 "https://pay.example",
                 Some("k-1".into()),
             ))),
-            Shape::PayTr => Box::new(PayTr(Adapter::at(
-                shape,
-                Egress::stand_in(resolve, send),
-                "https://pay.example",
-                Some("k-1".into()),
-            ))),
+            Shape::PayTr => Box::new(PayTr(
+                Adapter::at(
+                    shape,
+                    Egress::stand_in(resolve, send),
+                    "https://pay.example",
+                    Some("k-1".into()),
+                )
+                .with_paytr_store("100001", "salt-1"),
+            )),
             Shape::Param => Box::new(Param(Adapter::at(
                 shape,
                 Egress::stand_in(resolve, send),
@@ -990,24 +1218,48 @@ mod tests {
             // The one currency of this file's tests that all six take.
             currency: "EUR".into(),
             places: 2,
-            reference: "order-1".into(),
+            // PayTR takes letters and digits alone.
+            reference: "order1".into(),
             description: "Credits".into(),
             return_url: "https://acme.example/back".into(),
             merchant: "acme".into(),
             email: "buyer@acme.example".into(),
             ip: "93.184.216.34".into(),
+            name: "Ada Buyer".into(),
+            address: "1 Example Street".into(),
+            phone: "5550000000".into(),
         }
     }
 
     #[tokio::test]
     async fn every_adapter_starts_and_refunds_through_the_fake() -> Result<()> {
-        for (shape, path, header) in [
-            (Shape::PayPal, "/v2/checkout/orders", "authorization"),
-            (Shape::Adyen, "/v1/payments", "x-api-key"),
-            (Shape::Mollie, "/v2/payments", "authorization"),
-            (Shape::Stripe, "/v1/checkout/sessions", "authorization"),
-            (Shape::PayTr, "/odeme/api/get-token", "content-type"),
-            (Shape::Param, "/api/v1/payment", "authorization"),
+        for (shape, path, header, back) in [
+            (
+                Shape::PayPal,
+                "/v2/checkout/orders",
+                "authorization",
+                "/refund",
+            ),
+            (Shape::Adyen, "/v1/payments", "x-api-key", "/refunds"),
+            (Shape::Mollie, "/v2/payments", "authorization", "/refunds"),
+            (
+                Shape::Stripe,
+                "/v1/checkout/sessions",
+                "authorization",
+                "/v1/refunds",
+            ),
+            (
+                Shape::PayTr,
+                "/odeme/api/get-token",
+                "content-type",
+                "/odeme/iade",
+            ),
+            (
+                Shape::Param,
+                "/api/v1/payment",
+                "authorization",
+                "/api/v1/refund",
+            ),
         ] {
             let (adapter, seen) = named(shape);
             let started = adapter.start(&order()).await?;
@@ -1034,7 +1286,7 @@ mod tests {
             {
                 let calls = seen.lock().expect("seen");
                 assert!(
-                    calls[1].url.contains("refund"),
+                    calls[1].url.ends_with(back),
                     "{}: {}",
                     adapter.name(),
                     calls[1].url
@@ -1128,14 +1380,28 @@ mod tests {
         Ok(())
     }
 
-    /// PayTR's refund page: "Only a period (.) should be sent as delimiter.
-    /// E.g.: 10.25", and `return_amount = "11.97"` in its samples, the same
-    /// words inside the hash.
+    /// PayTR's refund page, https://dev.paytr.com/en/iade-api: the token is
+    /// over `merchant_id + merchant_oid + return_amount + merchant_salt`, the
+    /// amount "Only a period (.) should be sent as delimiter. E.g.: 10.25",
+    /// and the salt stays here. The token below was worked out apart from
+    /// this code, with openssl.
     #[tokio::test]
-    async fn a_paytr_refund_and_its_hash_carry_the_decimal_its_page_names() -> Result<()> {
-        for (minor, words) in [(1197, "11.97"), (1000, "10.00"), (5, "0.05")] {
+    async fn a_paytr_refund_is_signed_as_its_page_says() -> Result<()> {
+        for (minor, words, token) in [
+            (
+                1197,
+                "11.97",
+                "9u2VSJTmO+D4185pUM9fQ6XrGHb14Q6Ov+eE8eB3jYA=",
+            ),
+            (
+                1000,
+                "10.00",
+                "TIGEwhn1jQyloLNQ4VEGT0ZEUhc2c122Yhe5lzw2Q4w=",
+            ),
+            (5, "0.05", "ptRaPxt5ajTX03/3wha8AmZX4Zytv4bU6+ddF62gxOA="),
+        ] {
             let (adapter, seen) = named(Shape::PayTr);
-            adapter
+            let refunded = adapter
                 .refund(&Refund {
                     reference: "order-1".into(),
                     amount_kurus: minor,
@@ -1143,21 +1409,299 @@ mod tests {
                     places: 2,
                 })
                 .await?;
+            assert_eq!(refunded.reference, "order-1");
             let calls = seen.lock().expect("seen");
-            let hash = base64::engine::general_purpose::STANDARD.encode(egress::hmac_sha256(
-                b"k-1",
-                format!("order-1{words}").as_bytes(),
-            ));
+            assert_eq!(calls[0].url, "https://pay.example/odeme/iade");
             assert_eq!(
                 String::from_utf8_lossy(&calls[0].body),
                 form(&[
+                    ("merchant_id", "100001"),
                     ("merchant_oid", "order-1"),
                     ("return_amount", words),
-                    ("hash", &hash),
+                    ("paytr_token", token),
                 ])
             );
         }
         Ok(())
+    }
+
+    /// The list of adapters hands PayTR's its store's number and salt: a
+    /// refund from it is signed and sent, and one with neither is not.
+    #[tokio::test]
+    async fn the_list_of_adapters_gives_paytr_its_store() -> Result<()> {
+        for store in [Some(("100001", "salt-1")), None] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let captured = seen.clone();
+            let resolve: Resolve =
+                Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
+            let send: Deliver = Arc::new(move |outgoing| {
+                captured.lock().expect("seen").push(outgoing);
+                Box::pin(async {
+                    Ok(Reply {
+                        status: 200,
+                        body: br#"{"status":"success"}"#.to_vec(),
+                    })
+                })
+            });
+            let list = all(
+                Egress::stand_in(resolve, send),
+                "https://pay.example",
+                Some("k-1".into()),
+                store,
+            );
+            let paytr = list
+                .iter()
+                .find(|adapter| adapter.name() == "paytr")
+                .expect("PayTR");
+            let refunded = paytr
+                .refund(&Refund {
+                    reference: "ORDER1".into(),
+                    amount_kurus: 1197,
+                    currency: "TRY".into(),
+                    places: 2,
+                })
+                .await;
+            let calls = seen.lock().expect("seen");
+            if store.is_some() {
+                refunded?;
+                let body = String::from_utf8_lossy(&calls[0].body).to_string();
+                // Worked out with openssl.
+                let token = encode("j8yQTK/o5RgJvs1fX6uRdYa0Yoa1rDvgU6fIMuvYfuQ=");
+                assert!(body.contains(&token), "{body}");
+            } else {
+                let why = refunded.expect_err("no store");
+                assert_eq!(why.code, "payment.provider_no_key");
+                assert!(calls.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    /// A refund PayTR did not make is refused, though it answers 200; and one
+    /// that cannot be signed is not sent.
+    #[tokio::test]
+    async fn a_paytr_refund_that_was_not_made_is_not_said_to_be() {
+        let refund = |reference: &str| Refund {
+            reference: reference.into(),
+            amount_kurus: 1197,
+            currency: "TRY".into(),
+            places: 2,
+        };
+        let (adapter, _) = named(Shape::PayTr);
+        let why = adapter
+            .refund(&refund("no-such-order"))
+            .await
+            .expect_err("PayTR says error");
+        assert_eq!(why.code, "payment.provider_refused");
+
+        let bare = Adapter::at(
+            Shape::PayTr,
+            egress::current(),
+            "https://pay.example",
+            Some("k-1".into()),
+        );
+        let why = bare
+            .refund(&refund("order-1"))
+            .await
+            .expect_err("no store number and no salt");
+        assert_eq!(why.code, "payment.provider_no_key");
+    }
+
+    /// PayTR's page for starting a payment,
+    /// https://dev.paytr.com/en/iframe-api/iframe-api-1-adim, read 2026-12-25:
+    /// every field it requires, the order it signs them in, and neither the
+    /// key nor the salt sent. The tokens and the basket were worked out apart
+    /// from this code, with openssl.
+    #[tokio::test]
+    async fn a_paytr_payment_is_started_as_its_page_says() -> Result<()> {
+        for (currency, live, sent, test_mode, token) in [
+            (
+                "EUR",
+                false,
+                "EUR",
+                "1",
+                "6woKpsD4bc+j1JMJzMq39M1INuR24OGlYjKEU/0VMTQ=",
+            ),
+            (
+                "TRY",
+                true,
+                "TL",
+                "0",
+                "+k+8OcNL9h02A3MLy0xS8xzRtuO7r6ECnQ9IS4c4NIg=",
+            ),
+        ] {
+            let (_, seen) = named(Shape::PayTr);
+            let captured = seen.clone();
+            let resolve: Resolve =
+                Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
+            let send: Deliver = Arc::new(move |outgoing| {
+                captured.lock().expect("seen").push(outgoing);
+                Box::pin(async {
+                    Ok(Reply {
+                        status: 200,
+                        body: br#"{"status":"success","token":"pt-1"}"#.to_vec(),
+                    })
+                })
+            });
+            let adapter = Adapter::at(
+                Shape::PayTr,
+                Egress::stand_in(resolve, send),
+                "https://pay.example",
+                Some("k-1".into()),
+            )
+            .with_paytr_store("100001", "salt-1")
+            .live(live);
+            let started = adapter
+                .start(&Order {
+                    currency: currency.into(),
+                    ..order()
+                })
+                .await?;
+            assert_eq!(started.reference, "order1");
+            assert_eq!(started.url, "https://pay.example/odeme/guvenli/pt-1");
+            let calls = seen.lock().expect("seen");
+            assert_eq!(calls[0].url, "https://pay.example/odeme/api/get-token");
+            assert_eq!(
+                String::from_utf8_lossy(&calls[0].body),
+                form(&[
+                    ("merchant_id", "100001"),
+                    ("user_ip", "93.184.216.34"),
+                    ("merchant_oid", "order1"),
+                    ("email", "buyer@acme.example"),
+                    ("payment_amount", "1234"),
+                    ("paytr_token", token),
+                    ("user_basket", "W1siQ3JlZGl0cyIsIjEyLjM0IiwxXV0="),
+                    ("no_installment", "1"),
+                    ("max_installment", "0"),
+                    ("user_name", "Ada Buyer"),
+                    ("user_address", "1 Example Street"),
+                    ("user_phone", "5550000000"),
+                    ("merchant_ok_url", "https://acme.example/back"),
+                    ("merchant_fail_url", "https://acme.example/back"),
+                    ("currency", sent),
+                    ("test_mode", test_mode),
+                ])
+            );
+        }
+        Ok(())
+    }
+
+    /// What PayTR's form does not take is refused by name, and nothing is sent.
+    #[tokio::test]
+    async fn an_order_paytr_does_not_take_is_not_sent() {
+        for (wrong, code, field) in [
+            (
+                Order {
+                    reference: "order-1".into(),
+                    ..order()
+                },
+                "payment.paytr_order_number",
+                "reference",
+            ),
+            (
+                Order {
+                    phone: " ".into(),
+                    ..order()
+                },
+                "payment.paytr_buyer",
+                "phone",
+            ),
+            (
+                Order {
+                    name: "a".repeat(61),
+                    ..order()
+                },
+                "payment.paytr_buyer",
+                "name",
+            ),
+        ] {
+            let (adapter, seen) = named(Shape::PayTr);
+            let why = adapter.start(&wrong).await.expect_err("not taken");
+            assert_eq!(why.code, code);
+            assert_eq!(why.field.as_deref(), Some(field));
+            assert!(seen.lock().expect("seen").is_empty());
+        }
+    }
+
+    /// What PayTR posts, as its page lists it.
+    fn paytr_notice(order: &str, status: &str, total: &str, rest: &str, hash: &str) -> Vec<u8> {
+        format!(
+            "merchant_oid={order}&status={status}&total_amount={total}{rest}\
+             &payment_type=card&hash={}",
+            encode(hash)
+        )
+        .into_bytes()
+    }
+
+    /// PayTR's notice page, https://dev.paytr.com/en/iframe-api/iframe-api-2-adim,
+    /// read 2026-12-25: a form, whose `hash` is over `merchant_oid +
+    /// merchant_salt + status + total_amount`. The hashes were worked out
+    /// apart from this code, with openssl.
+    #[test]
+    fn a_paytr_notice_is_checked_as_its_page_says() {
+        const PAID: &str = "otv+NtJZYMWuxXxLHy56QQG6Re1djWLoVV25wtKU8Tk=";
+        const MORE: &str = "RaPcQHEEZzvtWVVHF3/qwPLs3xbWt4/+Ama5fSf5Dks=";
+        const LESS: &str = "ZUrwOYKT+cuF4WqH+5qUnNGk1agXGnd03T3V/CG9UW4=";
+        const FAILED: &str = "jCBPClczxthhJhvYTsm79stRLhpvEoKEF77FJO2hRFA=";
+        let (adapter, _) = named(Shape::PayTr);
+        let asked = "&payment_amount=1234&currency=TL";
+        // An instalment's total is more than was asked, and settles what was.
+        for (total, hash) in [("1234", PAID), ("1500", MORE)] {
+            let event = adapter
+                .webhook(&[], &paytr_notice("order1", "success", total, asked, hash))
+                .expect("a signed notice");
+            assert_eq!(event.reference, "order1");
+            assert_eq!(event.units, 1234);
+            assert_eq!(event.currency, "TRY");
+            assert_eq!(event.state, "done");
+        }
+        let event = adapter
+            .webhook(
+                &[],
+                &paytr_notice("order1", "failed", "1234", "&failed_reason_code=6", FAILED),
+            )
+            .expect("a signed notice");
+        assert_eq!(event.state, "failed");
+
+        for (order, status, total, hash) in [
+            ("order1", "success", "1234", "bm90IHRoZSBoYXNo"),
+            ("order1", "success", "1234", ""),
+            ("order1", "success", "1234", FAILED),
+            ("order1", "success", "9999", PAID),
+            ("order2", "success", "1234", PAID),
+        ] {
+            let why = adapter
+                .webhook(&[], &paytr_notice(order, status, total, asked, hash))
+                .expect_err("not PayTR's");
+            assert_eq!(
+                why.code, "payment.bad_signature",
+                "{order} {status} {total}"
+            );
+        }
+        // Signed, and less was collected than was asked.
+        let why = adapter
+            .webhook(&[], &paytr_notice("order1", "success", "1233", asked, LESS))
+            .expect_err("too little");
+        assert_eq!(why.code, "payment.not_settled");
+    }
+
+    /// PayTR's refund page: "If there is no transaction for the order number
+    /// you have requested, the status value returns failed." That is what a
+    /// payment kept by an older build gets, whose reference is the page's
+    /// token: it is told apart from any other refusal.
+    #[tokio::test]
+    async fn a_paytr_refund_of_an_order_it_does_not_know_says_so() {
+        let (adapter, _) = named(Shape::PayTr);
+        let why = adapter
+            .refund(&Refund {
+                reference: "tokenofapage".into(),
+                amount_kurus: 1197,
+                currency: "TRY".into(),
+                places: 2,
+            })
+            .await
+            .expect_err("no such order");
+        assert_eq!(why.code, "payment.paytr_no_such_order");
     }
 
     /// A króna is sent to Adyen times a hundred, and its notice comes back as
@@ -1233,7 +1777,7 @@ mod tests {
     }
 
     #[test]
-    fn every_adapter_checks_its_own_signature() {
+    fn every_adapter_with_a_signed_header_checks_it() {
         let body = br#"{"reference":"p-1","amount_kurus":1234,"currency":"TRY","status":"paid"}"#;
         let secret = "secret";
         for (shape, header, signature) in [
@@ -1262,12 +1806,6 @@ mod tests {
                         format!("1.{}", String::from_utf8_lossy(body)).as_bytes()
                     ))
                 ),
-            ),
-            (
-                Shape::PayTr,
-                "x-paytr-hash",
-                base64::engine::general_purpose::STANDARD
-                    .encode(egress::hmac_sha256(secret.as_bytes(), body)),
             ),
             (
                 Shape::Param,

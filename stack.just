@@ -178,6 +178,7 @@ eval-148 model:
 [group('rust')]
 [doc("The whole suite, doctests included")]
 test:
+    python3 scripts/rehearse/compare_datastores_test.py Values Reading Takeouts
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --workspace
     # Spec 166: the fixture product is outside the workspace, so the line
     # above does not build it. Same checkout, no fetch.
@@ -235,6 +236,7 @@ test-fast:
     # The doctests still run in `just test` and in CI. What is bought here is
     # that work the product's own rules reject does not reach a commit, so it
     # does not reach a push either.
+    python3 scripts/rehearse/compare_datastores_test.py Values Reading Takeouts
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --workspace --lib --bins --tests
     # Spec 166: the fixture product is outside the workspace, so the line
     # above does not build it. Same checkout, no fetch.
@@ -435,7 +437,7 @@ rehearse name="all":
     set -euo pipefail
     names="{{name}}"
     # docker, self-host, how-heavy, how-many, a-busy-laboratory,
-    # many-workspaces, fifty-workspaces and many-tenants-memory are not in `all`: two build images from source and need
+    # many-workspaces, fifty-workspaces, many-tenants-memory and slow-tries are not in `all`: two build images from source and need
     # Docker (self-host builds two, the earlier build and this one; on GitHub
     # they run from .github/workflows/self-host-drill.yml, by hand), one seeds a
     # full workspace — a hundred thousand partners, twenty thousand products,
@@ -446,7 +448,9 @@ rehearse name="all":
     # lists as the tables they look in grow tenfold, and a boot over a hundred
     # thousand entries (spec 138); index-boot boots that workspace seven ways
     # to show a boot rebuilds only the indexes that need it (spec 139);
-    # many-tenants-memory samples RSS as workspaces grow (spec 151); rollback
+    # many-tenants-memory samples RSS as workspaces grow (spec 151);
+    # slow-tries counts the tries a slow contended write needs and refuses
+    # nothing; rollback
     # builds the product twice and starts the older build on the newer's
     # database (blue-green, phase 1). All
     # take minutes. Ask for them by name, and
@@ -535,6 +539,18 @@ start-memory binary="":
 [group('rust')]
 surreal-get version="":
     @scripts/surreal-pinned.sh {{version}}
+
+# Compare before.xlarge and after.xlarge or two read-only server URLs. Run just compare-datastores --help for details.
+[group('rust')]
+[positional-arguments]
+compare-datastores *options:
+    @scripts/rehearse/compare-datastores "$@"
+
+# Compare takeouts and two in-memory servers. Optionally supply two SurrealDB binary paths.
+[group('rust')]
+[positional-arguments]
+test-compare-datastores surreal="" surreal_b="":
+    @env SURREAL="$1" SURREAL_B="$2" python3 scripts/rehearse/compare_datastores_test.py
 
 # What a request pays, over a socket against a real database (spec 003)
 #

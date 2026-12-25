@@ -435,7 +435,6 @@ mod tests {
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, HeaderName, Request, StatusCode};
     use axum::routing::get;
-    use std::sync::{Arc, Mutex};
     use tower::ServiceExt;
 
     use crate::http::TrustedProxy;
@@ -621,66 +620,9 @@ mod tests {
         );
     }
 
-    struct Written(Arc<Mutex<Vec<u8>>>);
-
-    impl Written {
-        fn text(&self) -> String {
-            String::from_utf8_lossy(&self.0.lock().expect("the log")).into_owned()
-        }
-    }
-
-    impl std::io::Write for Written {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("the log").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Written {
-        type Writer = Written;
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
-
-    impl Clone for Written {
-        fn clone(&self) -> Self {
-            Self(Arc::clone(&self.0))
-        }
-    }
-
-    impl Default for Written {
-        fn default() -> Self {
-            Self(Arc::new(Mutex::new(Vec::new())))
-        }
-    }
-
-    /// Everything this test process logs from the first call on, down to the
-    /// trace, every test's. Set for the whole process, as a per-thread
-    /// subscriber misses what the tests on other threads registered first.
-    fn the_log() -> &'static Written {
-        static LOG: std::sync::OnceLock<Written> = std::sync::OnceLock::new();
-        LOG.get_or_init(|| {
-            let written = Written::default();
-            tracing::subscriber::set_global_default(
-                tracing_subscriber::fmt()
-                    .with_writer(written.clone())
-                    .with_ansi(false)
-                    .with_env_filter(tracing_subscriber::EnvFilter::new("trace"))
-                    .finish(),
-            )
-            .expect("no other subscriber in the tests");
-            written
-        })
-    }
-
     #[tokio::test]
     async fn a_refusals_log_line_has_the_address_hashed_and_no_account() {
-        let written = the_log();
-        let before = written.text().len();
+        let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
         let app = guarded_for_tests(&limits());
         let address = "192.0.2.44";
         let token = "the-account-token";
@@ -690,8 +632,7 @@ mod tests {
         }
         let (status, _, _) = ask(&app, "/api/v1/export/businesses", address, Some(token)).await;
         assert_eq!(status, 429);
-        let text = written.text();
-        let refused = &text[before..];
+        let refused = log.text();
         assert!(
             refused.contains("a caller was refused for asking too often"),
             "{refused}"

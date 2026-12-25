@@ -267,6 +267,120 @@ fields={id="record:crm.leads"}
     assert_eq!(absent["kind"], "missing");
 }
 
+/// Ten thousand customers in one statement, the oldest first: the list is
+/// newest first, so a low number is on its last page.
+async fn ten_thousand_customers(owner: &Ctx, named: &[(usize, &str)]) {
+    let names: Vec<String> = (0..10_000)
+        .map(|n| {
+            named
+                .iter()
+                .find(|(at, _)| *at == n)
+                .map_or_else(|| format!("Customer {n}"), |(_, name)| (*name).to_string())
+        })
+        .collect();
+    owner
+        .handle()
+        .conn()
+        .query(
+            "FOR $n IN 0..array::len($names) {
+                 CREATE type::record('partner', string::concat('n', <string>(10000 + $n)))
+                 SET code = string::concat('N-', <string>$n), name = $names[$n]
+                 RETURN NONE;
+             };",
+        )
+        .bind(("names", names))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_only_customer_of_a_name_opens_among_ten_thousand() {
+    let f = ready().await;
+    crate::crm_walks::granted(&f).await;
+    let token = f.owner().await;
+    let owner = Ctx::open(&f.db, &f.files, "acme", &token).await.unwrap();
+    let registry = crate::modules::registry().unwrap();
+    // turkish-on-purpose: the two Turkish I's make four names of one key.
+    ten_thousand_customers(
+        &owner,
+        &[
+            (0, "Işıl İnşaat"),
+            (1, "İşil Inşaat"),
+            (2, "Twin"),
+            (3, "Twin"),
+            (4, "Twin"),
+            (5, "Gone"),
+            // The accent as a letter and a mark, the way some files spell it.
+            (6, "Mu\u{308}nchen  Depot"),
+            (7, "O'Neil"),
+            (9_999, "Twin"),
+        ],
+    )
+    .await;
+    // Rows the list does not show: put away, or an address of a company.
+    owner
+        .handle()
+        .conn()
+        .query(
+            "UPDATE partner:n10003, partner:n10005 SET archived = true, version += 1;
+             UPDATE partner:n10004 SET relation = 'contact', parent = partner:n10000, version += 1;",
+        )
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+
+    // turkish-on-purpose: case and suffixes as a person types them.
+    for (lang, words, id) in [
+        ("tr", "IŞIL İNŞAAT müşterisini aç", "n10000"),
+        ("tr", "ışıl inşaat'ı müşterisini aç", "n10000"),
+        ("tr", "işil ınşaat müşterisini aç", "n10001"),
+        ("tr", "O'Neil’i müşterisini aç", "n10007"),
+        ("en", "open customer customer 4321", "n14321"),
+        ("en", "open customer MÜNCHEN depot", "n10006"),
+        ("de", "Kunden München Depot öffnen", "n10006"),
+        ("de", "Kunden Customer 8 öffnen", "n10008"),
+    ] {
+        let ctx = owner.clone().with_language(lang);
+        let began = std::time::Instant::now();
+        let answer = ask(&registry, &ctx, words).await;
+        eprintln!("{words}: {:?}", began.elapsed());
+        assert_eq!(answer["kind"], "open", "{words}: {answer}");
+        assert_eq!(answer["about"]["id"], id, "{words}: {answer}");
+    }
+
+    // The two the list shows, and no word of the two it does not.
+    let twins = ask(&registry, &owner, "open customer twin").await;
+    assert_eq!(twins["kind"], "choose", "{twins}");
+    assert_eq!(twins["more"], 0, "{twins}");
+    let ids: Vec<_> = twins["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["about"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["n19999", "n10002"]);
+    let unknown = ask(&registry, &owner, "open customer Nope").await;
+    assert_eq!(unknown["kind"], "missing", "{unknown}");
+    assert_eq!(ask(&registry, &owner, "open customer Gone").await, unknown);
+
+    // A new name is found at once, and the old one is nobody's.
+    registry
+        .call(
+            &owner,
+            "partners.update",
+            json!({"id":"n10008","version":1,"name":"Renamed"}),
+        )
+        .await
+        .unwrap();
+    let renamed = ask(&registry, &owner, "open customer renamed").await;
+    assert_eq!(renamed["about"]["id"], "n10008", "{renamed}");
+    let before = ask(&registry, &owner, "open customer Customer 8").await;
+    assert_eq!(before["kind"], "missing", "{before}");
+}
+
 #[test]
 fn generated_sentences_never_name_two_actions() {
     use xlarge_platform::registry::spoken::{Reading, read};

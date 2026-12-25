@@ -227,6 +227,18 @@ pub(crate) fn not_carried_but_used() -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    static REGISTRIES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many registries this thread has built, for a test that a path asked
+/// often does not build one each time.
+#[cfg(test)]
+pub(crate) fn registries_built() -> usize {
+    REGISTRIES_BUILT.with(std::cell::Cell::get)
+}
+
 /// Say which product this process serves, once; every fixture may say it.
 pub fn install() {
     xlarge_door::install(XlargeProduct);

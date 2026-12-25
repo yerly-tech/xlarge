@@ -220,6 +220,29 @@ async fn a_derived_column_whose_expression_moves_is_recomputed() -> Result<()> {
     Ok(())
 }
 
+/// A recompute that fails says why. In a transaction that failed, every other
+/// statement answers "was not executed" too, and the boot was told the first of
+/// those instead of the refusal that stopped it.
+#[tokio::test]
+async fn a_recompute_that_fails_reports_its_own_error() -> Result<()> {
+    let handle = a_database_in_use().await?;
+    let file = "DEFINE TABLE OVERWRITE label SCHEMALESS;";
+    assert!(schema::apply(&handle, "labels", 1, file).await?);
+    let refusing = format!(
+        "{file}\n{}\nBEGIN;
+         UPDATE label SET seen = true;
+         THROW '{{\"code\":\"label.two_rows_collide\",\"field\":\"code\"}}';
+         COMMIT;",
+        schema::RECOMPUTE_MARKER
+    );
+    let refused = schema::apply(&handle, "labels", 2, &refusing)
+        .await
+        .expect_err("the recompute refuses");
+    assert_eq!(refused.code, "label.two_rows_collide", "{refused:?}");
+    assert_eq!(refused.field.as_deref(), Some("code"), "{refused:?}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_database_already_at_the_new_version_is_left_alone() -> Result<()> {
     let handle = a_database_in_use().await?;

@@ -1,0 +1,1 @@
+- A payment, or any other record, that was saved while the page after it could not be read is no longer stored twice when it is entered again from the old page. The page now says that it was saved and asks to be reloaded.
