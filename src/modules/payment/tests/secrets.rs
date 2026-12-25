@@ -1,7 +1,7 @@
 //! A sealed iyzico key (spec 185): absent from a read, a log, a row a person
 //! can select, and a takeout. A second workspace opens its own key.
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::LazyLock;
 
 use xlarge_module_payment::model::Save;
 use xlarge_module_payment::settings;
@@ -119,33 +119,12 @@ fn saving(
     })
 }
 
-pub(crate) struct Lines(pub(crate) Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Lines {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("logs").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn a_secret_is_sealed_and_nowhere_else() -> Result<()> {
     let ready = ready().await?;
     let api_key = format!("iyzi-key-{}", xlarge_platform::ids::new_id());
     let secret = format!("iyzi-secret-{}", xlarge_platform::ids::new_id());
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     let shown = ready
         .call("payment.save", saving("iyzico", true, 0, &api_key, &secret))
@@ -181,7 +160,7 @@ async fn a_secret_is_sealed_and_nowhere_else() -> Result<()> {
     assert!(!takeout.contains("payment_secret:"));
     assert!(takeout.contains("payment_provider:"));
 
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(!logs.is_empty(), "the test read the log");
     assert!(!logs.contains(&api_key), "{logs}");
     assert!(!logs.contains(&secret), "{logs}");
