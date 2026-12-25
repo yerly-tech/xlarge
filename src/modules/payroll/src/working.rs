@@ -87,6 +87,21 @@ pub fn exempt_base(rates: &Rates, day: NaiveDate) -> Result<Decimal, Missing> {
     Ok(wage - sgk - unemployment)
 }
 
+/// The minimum wage's own tax in a month, exempt, never more than the tax
+/// worked out: the tariff on its base of the months counted before
+/// (`min_wage_before`) and this one.
+pub fn exemption(
+    min_wage_before: Decimal,
+    income_tax_worked: Decimal,
+    rates: &Rates,
+    day: NaiveDate,
+) -> Result<Decimal, Missing> {
+    let exempt = exempt_base(rates, day)?;
+    let min_wage_tax =
+        cents(tariff(min_wage_before + exempt, rates, day)? - tariff(min_wage_before, rates, day)?);
+    Ok(min_wage_tax.min(income_tax_worked))
+}
+
 /// One piece of a month in which no rate changes: its days, and the rates of
 /// those days.
 #[derive(Debug, Clone)]
@@ -190,7 +205,8 @@ impl Worked {
 /// stamp tax and the minimum wage's exemption are the last piece's (the
 /// month's last day). `cumulative_before` is the income tax base of the
 /// year's closed months before this one; `min_wage_before` the minimum
-/// wage's own exempt base for those months, each by its own rates.
+/// wage's own exempt base for the months the person was in this job before it
+/// this year (`exemption.rs`), each by its own rates.
 pub fn work(
     pay: &Pay,
     pieces: &[Piece],
@@ -277,12 +293,7 @@ pub fn work(
         tariff(cumulative_before + tax_base, rates, last.until)?
             - tariff(cumulative_before, rates, last.until)?,
     );
-    let exempt = exempt_base(rates, last.until)?;
-    let min_wage_tax = cents(
-        tariff(min_wage_before + exempt, rates, last.until)?
-            - tariff(min_wage_before, rates, last.until)?,
-    );
-    let min_wage_tax_exemption = min_wage_tax.min(income_tax_worked);
+    let min_wage_tax_exemption = exemption(min_wage_before, income_tax_worked, rates, last.until)?;
     let income_tax = income_tax_worked - min_wage_tax_exemption;
 
     // The stamp tax on the gross, the minimum wage's exempt.

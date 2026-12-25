@@ -240,8 +240,8 @@ extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb823
 
 [[module]]
 key = "payroll"
-schema_version = 7
-schema_sha256 = "4dc165f093b65bb98dc40024b2afe6b2dc2b255c376ff3e0af55bc0c8e501e28"
+schema_version = 8
+schema_sha256 = "020c4c06c16b2000fe79ef1fb5dfc30c683b8d47f513d3c01aa03c1f2e876080"
 extends_sha256 = "e1a1136b43134ff1e5abc01818df46d40a7d882876a8855132b1cfee429ba81f"
 
 [[module]]

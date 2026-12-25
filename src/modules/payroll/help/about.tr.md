@@ -17,7 +17,8 @@ Bir **dönem**, bir ayın bordrosudur: **ücret kartı** olan herkes için bir s
 
 ## Bilmekte yarar var
 - Bir parametre ilk ve son günü olan bir satırdır. Ay içinde değişirse her gün kendi satırıyla sayılır.
-- Gelir vergisi yılın o güne kadarki matrahıyla hesaplanır; asgari ücretin kendi gelir ve damga vergisi istisnadır.
+- Gelir vergisi yılın o güne kadarki matrahıyla hesaplanır; asgari ücretin kendi gelir ve damga vergisi istisnadır. İstisna, kişinin bu işe başladığı aydan sayılır (personel kartındaki işe giriş günü, yoksa ilk ücret kartı); ara verilen aylar sayılmaz.
+- Kapanmış bir ay, istisnayı Ocak'tan saydığı için eksik vergi kestiyse **Hesapla** bunu söyler: kimin, hangi ayı, ne kadar. Kapanmış ay olduğu gibi kalır; mali müşavirinizle düzeltin.
 - Bir şirket bir ayı bir kez çalıştırır. Kapanmadan **Dönemi iptal et** o şirketin ayını geri verir.
 - Herkes, ay kapanınca kendi bordro pusulalarını **Bordrolarım**'da görür.
 - Ücret kartları ve bordro pusulaları, kişi silinmeyi istese de 10 yıl saklanır.

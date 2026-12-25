@@ -112,6 +112,37 @@ label = "payroll.field.employer_cost"
 value = "/run/employerCost"
 format = "money"
 
+# Closed months that withheld too little, said while this month is worked
+# out: whose, which month and by how much. Nothing is put right by itself.
+[[components]]
+id = "tax_short"
+type = "Text"
+parent = "root"
+code = "payroll.text.tax_short"
+when = "/run/hasTaxShort"
+
+[[components]]
+id = "short"
+type = "Table"
+parent = "root"
+rows = "/run/short"
+when = "/run/hasTaxShort"
+row_action = "screen:payroll.payslip"
+
+[[components.columns]]
+field = "employeeName"
+label = "payroll.field.employee"
+grow = true
+
+[[components.columns]]
+field = "month"
+label = "payroll.field.short_month"
+
+[[components.columns]]
+field = "amount"
+label = "payroll.field.short_amount"
+format = "money"
+
 [[components]]
 id = "table"
 type = "Table"

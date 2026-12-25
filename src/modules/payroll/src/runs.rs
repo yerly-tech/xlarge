@@ -9,8 +9,7 @@ use std::collections::HashMap;
 
 use chrono::{Datelike, NaiveDate};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
-use surrealdb::types::SurrealValue;
+use serde::Serialize;
 use xlarge_platform::books;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
@@ -18,7 +17,8 @@ use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
-use crate::model::{At, LineChange, LineRow, NewRun, Run, RunRow};
+use crate::exemption::{self, ExemptBases, Started};
+use crate::model::{At, LineChange, LineRow, NewRun, Run, RunRow, ShortLine, ShortMonth};
 use crate::rates::{self, day_text};
 use crate::working::{self, Pay};
 
@@ -30,6 +30,8 @@ const LINE_FIELDS: &str = "record::id(id) AS id, record::id(run) AS run, run.mon
      run.state AS run_state, (run.state = 'draft') AS may_change, record::id(employee) AS employee, employee_name, paid_on, days, meal_days, \
      extra, overtime_hours, overtime_pay, gross, meal_cash, travel_cash, total_pay, sgk_base, employee_sgk, employee_unemployment, \
      employer_sgk, employer_unemployment, treasury_discount, tax_exempt_allowances, \
+     (tax_short ?? 0dec) AS tax_short, (tax_short_months ?? []) AS tax_short_months, \
+     ((tax_short ?? 0dec) > 0dec) AS has_tax_short, \
      disability_deduction, tax_base, cumulative_before, income_tax_worked, min_wage_tax_exemption, \
      income_tax, stamp_tax_worked, stamp_tax_exemption, stamp_tax, net, employer_cost";
 
@@ -82,7 +84,7 @@ fn run_of_line(id: &str) -> Option<&str> {
     }
 }
 
-fn month_days(month: &str) -> Result<(NaiveDate, NaiveDate)> {
+pub(crate) fn month_days(month: &str) -> Result<(NaiveDate, NaiveDate)> {
     let first = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
         .map_err(|_| AppError::new("payroll.bad_month").on_field("month"))?;
     let next = if first.month() == 12 {
@@ -127,7 +129,21 @@ async fn lines_of(handle: &Handle, run: &str) -> Result<Vec<LineRow>> {
 fn shown(ctx: &Ctx, row: RunRow, lines: Vec<LineRow>) -> Run {
     let sum = |pick: fn(&LineRow) -> Decimal| lines.iter().map(pick).sum::<Decimal>();
     let admin = is_admin(ctx);
+    let short: Vec<ShortLine> = lines
+        .iter()
+        .flat_map(|line| {
+            line.tax_short_months.iter().map(|one| ShortLine {
+                id: line.id.clone(),
+                employee_name: line.employee_name.clone(),
+                month: one.month.clone(),
+                amount: one.amount,
+            })
+        })
+        .collect();
     Run {
+        tax_short: sum(|line| line.tax_short),
+        has_tax_short: !short.is_empty(),
+        short,
         people: lines.len() as i64,
         total_pay: sum(|line| line.total_pay),
         net: sum(|line| line.net),
@@ -269,63 +285,26 @@ struct Written {
     overtime_hours: String,
     overtime_pay: String,
     figures: serde_json::Map<String, serde_json::Value>,
+    tax_short: String,
+    tax_short_months: Vec<ShortMonth>,
 }
 
-/// One person's income tax base from the year's closed months before this one.
-#[derive(Debug, Deserialize, SurrealValue)]
-struct PriorBase {
-    employee: String,
-    tax_base: Decimal,
-}
-
-/// The income tax base of each person's closed months of the year before this
-/// one, in one read. A person with none is absent, and that is nought.
-async fn cumulative_before(
-    handle: &Handle,
-    employees: &[String],
-    first: NaiveDate,
-) -> Result<HashMap<String, Decimal>> {
-    if employees.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let mut found = handle
-        .conn()
-        .query(
-            "SELECT record::id(employee) AS employee, <decimal> math::sum(tax_base) AS tax_base
-                 FROM payroll_line
-                 WHERE record::id(employee) IN $employees AND run.state = 'closed'
-                   AND paid_on >= $year_start AND paid_on < $first
-                 GROUP BY employee",
-        )
-        .bind(("employees", employees.to_vec()))
-        .bind(("year_start", format!("{}-01-01", first.year())))
-        .bind(("first", day_text(first)))
-        .await
-        .map_err(AppError::from)?;
-    let rows: Vec<PriorBase> = found.take(0).map_err(AppError::from)?;
-    Ok(rows
-        .into_iter()
-        .map(|row| (row.employee, row.tax_base))
-        .collect())
-}
-
-/// The minimum wage's own exempt base for the year's months before this one,
-/// each by the rates of its last day.
-fn min_wage_before(rows: &[crate::model::ParameterRow], first: NaiveDate) -> Result<Decimal> {
-    let mut sum = Decimal::ZERO;
-    for month in 1..first.month() {
-        let (_, last) = month_days(&format!("{:04}-{month:02}", first.year()))?;
-        let rates = rates::rates_on(rows, last)?;
-        sum += working::exempt_base(&rates, last).map_err(missing)?;
-    }
-    Ok(sum)
-}
-
-fn missing(missing: working::Missing) -> AppError {
+pub(crate) fn missing(missing: working::Missing) -> AppError {
     AppError::new("payroll.rates_missing")
         .on_field("month")
         .with("key", missing.key)
         .with("day", rates::day_text(missing.day))
+}
+
+/// The closed months of `month`'s own year: what its working counted, kept
+/// with the run so it does not close once another has joined them.
+fn of_the_year(closed: &[String], month: &str) -> Vec<String> {
+    let year = month.get(..4).unwrap_or(month);
+    closed
+        .iter()
+        .filter(|one| one.starts_with(year))
+        .cloned()
+        .collect()
 }
 
 /// A line change held until the working that uses it is written. The extra
@@ -419,12 +398,13 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         return Err(AppError::new("payroll.not_draft").on_field("state"));
     }
     let (first, last) = month_days(&was.month)?;
-    let year_start = NaiveDate::from_ymd_opt(first.year(), 1, 1)
+    // From the January of the year before: a month closed too low in December
+    // is said on January's working.
+    let rows_from = NaiveDate::from_ymd_opt(first.year() - 1, 1, 1)
         .ok_or_else(|| AppError::internal("payroll.bad_month"))?;
-    let rows = rates::rows_between(handle, year_start, last).await?;
+    let rows = rates::rows_between(handle, rows_from, last).await?;
     // Every day of the month, by an accepted row of each rate it needs.
     rates::pieces(&rows, first, last)?;
-    let before_mw = min_wage_before(&rows, first)?;
     let settings = rates::settings(handle).await?;
     let typed: Vec<LineRow> = lines_of(handle, &was.id).await?;
     // One read of each kind for the whole run: the cards in force, the people,
@@ -479,15 +459,6 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
     } else {
         (Vec::new(), Vec::new())
     };
-    let prior = cumulative_before(
-        handle,
-        &live
-            .iter()
-            .map(|(card, _)| card.employee.clone())
-            .collect::<Vec<_>>(),
-        first,
-    )
-    .await?;
     let last_day = day_text(last);
     let contracts = if ctx.workspace_has("employees") && !live.is_empty() {
         let ids: Vec<String> = live.iter().map(|(card, _)| card.employee.clone()).collect();
@@ -499,6 +470,18 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
     // whole run (spec 178, C41): a month's queries do not grow with the
     // roster.
     let ids: Vec<String> = live.iter().map(|(card, _)| card.employee.clone()).collect();
+    // The closed months before this one, each person's and the company's, and
+    // when each person started: which months the year's base and the minimum
+    // wage's exemption count (`exemption.rs`).
+    let closed_lines = exemption::closed_lines(handle, &ids, first).await?;
+    let closed_months = exemption::closed_months(handle, &was.company, &was.month).await?;
+    let mut first_cards = crate::cards::first_days(handle, &ids).await?;
+    let mut hired = if ctx.workspace_has("employees") && !ids.is_empty() {
+        xlarge_module_employees::published::hiring_days_of(handle, &ids).await?
+    } else {
+        HashMap::new()
+    };
+    let mut exempt_bases = ExemptBases::new(&rows);
     let users = if ctx.workspace_has("employees") && !ids.is_empty() {
         xlarge_module_employees::published::users_of(handle, &ids).await?
     } else {
@@ -606,8 +589,20 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                 day: last,
             }));
         }
-        let before = prior.get(&card.employee).copied().unwrap_or_default();
-        let worked = working::work(&pay, &pieces, before, before_mw).map_err(missing)?;
+        let before = exemption::before(
+            &was.month,
+            &was.company,
+            &Started {
+                hired_at: hired.remove(&card.employee),
+                first_card: first_cards.remove(&card.employee),
+            },
+            closed_lines
+                .get(&card.employee)
+                .map_or(&[][..], Vec::as_slice),
+            &closed_months,
+            &mut exempt_bases,
+        )?;
+        let worked = working::work(&pay, &pieces, before.base, before.exempt).map_err(missing)?;
         let figures = worked
             .figures()
             .into_iter()
@@ -627,13 +622,20 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             overtime_hours: overtime_hours.to_string(),
             overtime_pay: overtime_pay.to_string(),
             figures,
+            tax_short: before
+                .short
+                .iter()
+                .map(|short| short.amount)
+                .sum::<Decimal>()
+                .to_string(),
+            tax_short_months: before.short,
         });
     }
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('payroll_run', $id) SET worked_at = time::now(),
-                 version = version + 1 WHERE version = $version AND state = 'draft' AND {READ_IN} RETURN VALUE id);
+                 closed_before = $closed_before, version = version + 1 WHERE version = $version AND state = 'draft' AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
              DELETE payroll_line WHERE run = type::record('payroll_run', $id)
                  AND record::id(employee) NOTINSIDE $people;
@@ -661,7 +663,10 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                      income_tax = <decimal> $f.income_tax, stamp_tax_worked = <decimal> $f.stamp_tax_worked,
                      stamp_tax_exemption = <decimal> $f.stamp_tax_exemption,
                      stamp_tax = <decimal> $f.stamp_tax, net = <decimal> $f.net,
-                     employer_cost = <decimal> $f.employer_cost;
+                     employer_cost = <decimal> $f.employer_cost,
+                     tax_short = <decimal> $line.tax_short,
+                     tax_short_months = $line.tax_short_months.map(|$short| {{
+                         month: $short.month, amount: <decimal> $short.amount }});
              }};"
         ))
         .bind("xl_open", open)
@@ -669,6 +674,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         .bind("id", &was.id)
         .bind("version", at.version)
         .bind("paid_on", day_text(last))
+        .bind("closed_before", of_the_year(&closed_months, &was.month))
         .bind(
             "people",
             written.iter().map(|line| line.employee.clone()).collect::<Vec<_>>(),
@@ -799,7 +805,8 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Run> {
 
 /// Closed, once: the books told in the same statement. In the transaction
 /// that closes it: no earlier month of its company and year is open, and
-/// every line was worked out on the year base the closed months give now. A
+/// every line was worked out on the year base the closed months give now, and
+/// on those same closed months, which the minimum wage's exemption counts. A
 /// line worked out before an earlier month closed would close for good
 /// without that month's base: the run is refused, to be
 /// taken back to a draft and worked out again.
@@ -836,7 +843,12 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
              LET $base_of = object::from_entries($prior.map(|$p| [<string> $p.employee, $p.base]));
              LET $moved_base = $lines.filter(|$l|
                  <decimal> $l.cumulative_before != <decimal> ($base_of[<string> $l.employee] ?? 0));
-             IF array::len($moved_base) > 0 {{
+             LET $closed_now = (SELECT VALUE month FROM payroll_run
+                 WHERE record::id(company ?? type::record('company', 'the')) = $company
+                   AND month >= $year_first AND month < $month AND state = 'closed'{READ_AND}
+                 ORDER BY month ASC);
+             IF array::len($moved_base) > 0
+                 OR ($run.closed_before != NONE AND $run.closed_before != $closed_now) {{
                  THROW '{{\"code\":\"payroll.prior_changed\",\"field\":\"state\"}}'
              }};
              IF array::len($lines) > 0 {{

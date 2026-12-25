@@ -17,7 +17,8 @@ A **run** is a month's payroll: a line for every person with a **pay card**, wor
 
 ## Good to know
 - A rate is a row with a first and a last day. Where one changes inside a month, each day counts by its own.
-- The income tax is counted on the year's base so far; the minimum wage's own tax and stamp tax are exempt.
+- The income tax is counted on the year's base so far; the minimum wage's own tax and stamp tax are exempt. The exemption counts from the month the person started in this job (the staff card's hiring day, or the first pay card), and not over a break.
+- When an earlier closed month withheld too little because it counted from January, **Work out** says so: whose, which month and by how much. The closed month stays; correct it with your accountant.
 - A company runs a month once. **Cancel the run** before it closes gives that company's month back.
 - Everybody sees their own payslips in **My payslips**, once the month is closed.
 - Pay cards and payslips are kept 10 years, even if the person asks to be erased.

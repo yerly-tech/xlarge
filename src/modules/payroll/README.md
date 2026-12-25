@@ -9,7 +9,7 @@ worked out to the cent; payslips; and the books told on close.
 | Edition | community |
 | Group | organisation |
 | Depends on | employees; uses attendance for the working days meal and travel are paid for |
-| Schema version | 7 |
+| Schema version | 8 |
 
 ## No rate in the code
 
@@ -34,7 +34,12 @@ period (`payroll.accept`).
 - The income tax is the year's tariff (the month's last day's) on the
   cumulative base of the year's closed months and this one; the minimum
   wage's own tax, on the minimum wage's own cumulative base, is exempt, never
-  more than the tax. The stamp tax on the minimum wage is exempt the same
+  more than the tax. That base counts the months the person was in this job
+  this year (`exemption.rs`; Income Tax General Communique 319, article 6,
+  examples 7 and 8): the months with a line of theirs in a closed run, and
+  before the company's first closed month of the year, the months from the
+  staff card's hiring day, or the first pay card where the card names none.
+  A break counts in neither base. The stamp tax on the minimum wage is exempt the same
   way. Meal and travel in cash are exempt up to their rates a working day.
 - A card begun inside a month splits it: a later card
   pays its own days on the calendar, the earlier card the rest of the
@@ -72,6 +77,13 @@ period (`payroll.accept`).
 - Each of these is checked in the transaction that moves the run, and every
   create, review and close of a company's year writes `payroll_year` first,
   so two of them at once cannot both pass on what the other has not yet done.
+
+- A closed month stays as it was closed. Where its exemption was counted from
+  before the person started, its income tax was too low: working a later month
+  out says so on the line and the run (`tax_short`, each month and its amount,
+  this year's and last year's), and puts nothing right by itself.
+- A run keeps the closed months it was worked out on (`closed_before`) and does
+  not close once another has joined them (`payroll.prior_changed`).
 
 ## The books
 

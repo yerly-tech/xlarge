@@ -208,6 +208,30 @@ pub struct LineRow {
     pub stamp_tax: Decimal,
     pub net: Decimal,
     pub employer_cost: Decimal,
+    /// What the year's closed months withheld too little, because the minimum
+    /// wage's exemption was counted from before the person started; each of
+    /// those months and its amount. Said, never put right by itself.
+    pub tax_short: Decimal,
+    pub has_tax_short: bool,
+    pub tax_short_months: Vec<ShortMonth>,
+}
+
+/// A closed month whose income tax was too low, and by how much.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortMonth {
+    pub month: String,
+    pub amount: Decimal,
+}
+
+/// The same on a run: whose month it was. `id` is the person's line.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortLine {
+    pub id: String,
+    pub employee_name: String,
+    pub month: String,
+    pub amount: Decimal,
 }
 
 /// A run, its lines and its totals.
@@ -226,6 +250,11 @@ pub struct Run {
     pub stamp_tax: Decimal,
     pub social_security: Decimal,
     pub employer_cost: Decimal,
+    /// The closed months that withheld too little income tax, of everybody
+    /// in the run, and what they come to.
+    pub tax_short: Decimal,
+    pub has_tax_short: bool,
+    pub short: Vec<ShortLine>,
     pub may_work_out: bool,
     pub may_review: bool,
     pub may_reopen: bool,
