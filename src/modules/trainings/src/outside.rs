@@ -3,7 +3,8 @@
 //! An outside learner signs up with an e-mail. They are not a staff card and
 //! they are not enrolled. A free course opens at once. A priced course opens
 //! when its pay-link payment is done, or when a bank transfer is chosen. The
-//! price is whole kurus. Progress is one row per lesson, kept.
+//! price is whole minor units of the workspace's currency. Progress is one row
+//! per lesson, kept.
 
 use serde::Serialize;
 use surrealdb::types::SurrealValue;
@@ -29,7 +30,8 @@ pub use render::{html, verify_html};
 pub use seats::{join, mark, noted, pay, settle};
 
 /// What an administrator sends to open a published course on the site.
-/// An omitted price is free. A price is whole kurus.
+/// An omitted price is free. A price is whole minor units of the workspace's
+/// currency, as `payment` counts it.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OutsideOffer {
@@ -165,6 +167,8 @@ pub struct CourseShown {
     pub summary: String,
     pub price_kurus: Option<i64>,
     pub currency: String,
+    /// How many places the currency has.
+    pub places: u32,
     pub admitted: bool,
     pub signed_in: bool,
     pub lessons: Vec<LessonShown>,
@@ -185,6 +189,8 @@ pub struct Shown {
     pub courses: Vec<PublicCourse>,
     pub course: Option<CourseShown>,
     pub currency: String,
+    /// How many places the currency has.
+    pub places: u32,
     pub asked: Option<Asked>,
 }
 
@@ -311,10 +317,9 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn money(kurus: i64, currency: &str) -> String {
-    let whole = kurus.div_euclid(100);
-    let frac = kurus.rem_euclid(100);
-    format!("{whole}.{frac:02} {currency}")
+/// Whole minor units of a currency that has `places`, as a visitor reads them.
+fn money(minor: i64, currency: &str, places: u32) -> String {
+    format!("{} {currency}", rust_decimal::Decimal::new(minor, places))
 }
 
 fn priced(price: Option<i64>) -> Result<(bool, i64)> {

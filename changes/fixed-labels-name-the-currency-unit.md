@@ -1,0 +1,1 @@
+- Labels and messages of amounts counted in the workspace's own currency say "smallest currency unit" instead of kuruş, in English, Turkish and German: deals, analytic portions, booths, card charges, margins, landed costs, shop and course prices. A tip, which is a decimal amount, is labelled as a tip.

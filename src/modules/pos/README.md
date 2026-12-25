@@ -73,6 +73,8 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   claim. A till that is offline prints from the queued sale's own number.
   The browser keeps that queue and shows how many sales are waiting; sending
   it twice writes each sale once (`pos.flush_offline`).
+- A tip is at the places the till's currency has, added to what is paid and
+  not to the VAT.
 - A restaurant split bill is one guarded transaction: if the original cannot
   be rewritten, the second bill is not left behind.
 - The customer display is a second screen of the till's current sale, read-only,

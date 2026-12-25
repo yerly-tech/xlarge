@@ -48,6 +48,10 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
@@ -57,7 +61,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -402,7 +406,7 @@ async fn a_recurring_plan_turns_its_period_into_monthly_revenue() -> Result<()> 
         },
     )
     .await?;
-    assert_eq!(depth::mrr(&world.handle).await?.monthly_kurus, 10000);
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, 10000);
 
     // A monthly figure from before the plans stays exactly as it was, and a
     // deal with no plan is not given one by the carry.
@@ -441,7 +445,7 @@ async fn a_recurring_plan_turns_its_period_into_monthly_revenue() -> Result<()> 
     .await?;
     assert_eq!(cleared.recurring_plan, None);
     assert_eq!(cleared.monthly_kurus, None);
-    assert_eq!(depth::mrr(&world.handle).await?.monthly_kurus, 0);
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, 0);
     Ok(())
 }
 
@@ -550,5 +554,128 @@ async fn a_lead_is_offered_the_leads_and_partners_that_share_its_details() -> Re
         .expect("the customer");
     assert!(partner.same_email && partner.same_phone && partner.same_company);
     assert!(found.iter().all(|row| row.name != "Nothing shared"));
+    Ok(())
+}
+
+/// A lead worth 1234.5645, half likely, and a deal of 1234.5645 a year: the
+/// forecast, the pipeline, the won report and the monthly revenue are whole
+/// minor units at the places the workspace's currency has.
+async fn amounts_places(
+    currency: &str,
+    [worth, weighted, yearly, monthly]: [i64; 4],
+    [shown_worth, amount]: [&str; 2],
+) -> Result<()> {
+    let world = ready_in(currency).await?;
+    let one = lead(&world.seller, "One", "1234.5645", 50, "2026-11-10", None).await?;
+    let forecast = forecast::forecast(&world.seller).await?;
+    assert_eq!(forecast.worth_kurus, worth, "{currency}");
+    assert_eq!(forecast.weighted_kurus, weighted, "{currency}");
+    let pipeline = pipeline::pipeline(&world.seller).await?;
+    assert_eq!(pipeline.worth, money(shown_worth), "{currency}");
+    let stage = pipeline
+        .stages
+        .iter()
+        .find(|stage| stage.id == one.stage)
+        .expect("the lead's stage");
+    assert_eq!(stage.worth, money(shown_worth), "{currency}");
+
+    let plan = plans::recurring_plans(&world.handle)
+        .await?
+        .into_iter()
+        .find(|plan| plan.name == "crm.plan.yearly")
+        .expect("the yearly plan")
+        .id;
+    let customer =
+        xlarge_module_partners::published::new_customer(&world.handle, "Delta Labs", None, None)
+            .await?;
+    let deal = deals::open_deal(&world.seller, opening("A yearly", &customer, "1234.5645")).await?;
+    let set = plans::set_recurring_plan(
+        &world.seller,
+        RecurringDraft {
+            id: deal.id.clone(),
+            version: deal.version,
+            plan: Some(plan),
+            amount: Some(money("1234.5645")),
+        },
+    )
+    .await?;
+    assert_eq!(set.recurring_kurus, Some(yearly), "{currency}");
+    assert_eq!(set.monthly_kurus, Some(monthly), "{currency}");
+    assert_eq!(set.amount.as_deref(), Some(amount), "{currency}");
+    let won = deals::win_deal(
+        &world.seller,
+        At {
+            id: set.id,
+            version: set.version,
+        },
+    )
+    .await?;
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, monthly);
+    let day = won.decided_on.expect("the day it was won");
+    let outcomes = depth::outcomes(&world.seller, &day, &day).await?;
+    assert_eq!(outcomes[0].won_kurus, worth, "{currency}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn amounts_places_jpy() -> Result<()> {
+    amounts_places("JPY", [1235, 618, 1235, 103], ["1235", "1235"]).await
+}
+
+#[tokio::test]
+async fn amounts_places_kwd() -> Result<()> {
+    amounts_places(
+        "KWD",
+        [1_234_565, 617_283, 1_234_565, 102_880],
+        ["1234.565", "1234.565"],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn amounts_places_try() -> Result<()> {
+    amounts_places(
+        "TRY",
+        [123_456, 61_728, 123_456, 10_288],
+        ["1234.56", "1234.56"],
+    )
+    .await
+}
+
+/// A monthly figure kept in hundredths of a yen before the places were
+/// recorded is read as so many yen, and is not rewritten.
+#[tokio::test]
+async fn a_monthly_figure_kept_at_two_places_is_read_at_the_currency_s() -> Result<()> {
+    let world = ready_in("JPY").await?;
+    let customer =
+        xlarge_module_partners::published::new_customer(&world.handle, "Delta Labs", None, None)
+            .await?;
+    let old = deals::open_deal(&world.seller, opening("Old", &customer, "10")).await?;
+    world
+        .handle
+        .guarded(
+            "UPDATE type::record('crm_deal', $id) SET monthly_kurus = 300000,
+                 version = version + 1;",
+        )
+        .bind("id", &old.id)
+        .run()
+        .await?;
+    let read = deals::deal(&world.seller, &old.id).await?;
+    assert_eq!(read.row.monthly_kurus, Some(3000));
+    let new = deals::open_deal(&world.seller, opening("New", &customer, "10")).await?;
+    let new = depth::set_recurring(
+        &world.seller,
+        depth::RecurringDraft {
+            id: new.id,
+            version: new.version,
+            monthly: Some(money("30")),
+        },
+    )
+    .await?;
+    for (id, version) in [(read.row.id, read.row.version), (new.id, new.version)] {
+        let won = deals::win_deal(&world.seller, At { id, version }).await?;
+        assert!(won.monthly_kurus.is_some());
+    }
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, 3030);
     Ok(())
 }

@@ -1,0 +1,1 @@
+- A PayTR refund whose order number PayTR does not know is refused as such, and says where to give the money back. That is what a payment started by an earlier version, with PayTR's page token as its reference, is answered.

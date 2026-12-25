@@ -18,6 +18,8 @@ use xlarge_platform::{entitlement, i18n, permission};
 
 use crate::product;
 
+mod ask;
+
 /// Where a group comes in the menu: its place in the product's list, or after
 /// every named one, so a new module still appears with no edit anywhere.
 pub fn group_rank(group: &str) -> usize {
@@ -177,6 +179,16 @@ pub fn definitions() -> Vec<ActionDef> {
                     opened(&ctx, &asked.screen).await
                 })
             },
+        },
+        ActionDef {
+            name: "shell.ask",
+            permission: permission::SHELL,
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Find a screen from a sentence typed by a signed-in person",
+            personal: &["text"],
+            handler: |ctx, input| Box::pin(async move { ask::answer(&ctx, input).await }),
         },
         ActionDef {
             name: "shell.search",
@@ -807,6 +819,13 @@ async fn describe(ctx: &Ctx, with_reads: bool) -> Result<serde_json::Value> {
         }
     }
 
+    // How many places each currency's amounts are written to, from the module
+    // that owns the list, so the browser keeps none of its own. A code that is
+    // not in it has two. A build without that module says nothing.
+    let places: Option<std::collections::BTreeMap<String, u32>> =
+        xlarge_platform::lookup::ask(ctx.handle(), "currency.places", serde_json::Value::Null)
+            .await?;
+
     let mut described = serde_json::json!({
         "person": {
             "email": ctx.principal().email,
@@ -843,6 +862,9 @@ async fn describe(ctx: &Ctx, with_reads: bool) -> Result<serde_json::Value> {
     if switching {
         described["companies"] = serde_json::Value::Array(companies);
         described["currentCompany"] = serde_json::json!(ctx.current_company());
+    }
+    if let Some(places) = places {
+        described["currencyPlaces"] = serde_json::json!(places);
     }
     if with_reads {
         described["reads"] = serde_json::json!(reads);

@@ -15,7 +15,7 @@ asks = ["dizüstü bilgisayarı demirbaş olarak eklemek", "projeksiyon kimin zi
 4. **Amortisman planı** ay ay gösterir: her ayın düştüğü tutar, o güne kadar birikmiş olan, o ayki net defter değeri ve hangi ayların deftere geçtiği.
 
 ## Bilmekte yarar var
-- Plan doğrusaldır: maliyetten hurda değeri düşülür, ömre bölünür, kuruşa yuvarlanır; edinmeden sonraki aydan başlar; son ay kalanı alır, böylece aylar tam toplanır.
+- Plan doğrusaldır: maliyetten hurda değeri düşülür, ömre bölünür, çalışma alanının para biriminin en küçük birimine yuvarlanır; edinmeden sonraki aydan başlar; son ay kalanı alır, böylece aylar tam toplanır.
 - Her gece biten ay, demirbaş ve ay başına bir kez deftere bildirilir: türün gider hesabı (sahip başka demedikçe 770) birikmiş amortismana (257) karşı. Bir yönetici **Demirbaş türleri**'ndeki **Bir ayın amortismanını kaydet** ile bir ayı adıyla kaydedebilir.
 - Elden çıkarılan demirbaş, çıkarıldığı aydan itibaren amortismana girmez. Bir ayı deftere geçtikten sonra maliyeti, hurda değeri, ömrü, günü ve türü değişmez; adı ve notu değişebilir.
 - Kod nasıl yazılırsa yazılsın tektir: DB-001 ile db-001 aynı demirbaştır.

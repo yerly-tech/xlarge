@@ -16,7 +16,7 @@ Form bloğu iletişim formudur. Bu sunucunun denetlediği küçük bir toplam so
 
 Mağaza, yayımlı bir ürünü görselleri ve web kategorisiyle listeler. Taslak listede ve kendi sayfasında yoktur. Ürün sayfası, ürünün web sitesi açıklamasını, görsel galerisini ve alternatif ile aksesuar ürünlerini de gösterir. Boş bir galeri bir şey göstermez. Liste bir özellik değerine göre süzülür: `/shop?a=<değer>` adresi, canlı bir varyantın adı geçen her değeri taşıdığı ürünü tutar. Yalnızca varsayılan varyantı olan ürün, bir değer seçilene kadar listede kalır.
 
-Yayımlı bir teslimat yöntemi ürün sayfasındadır. Ücreti ağırlığa, tutara veya sabit bir ücrete göredir ve kuruşun tam sayısıdır. O sayfadan sipariş verilmez.
+Yayımlı bir teslimat yöntemi ürün sayfasındadır. Ücreti ağırlığa, tutara veya sabit bir ücrete göredir ve para biriminin en küçük biriminin (kuruş, yen, fils) tam sayısıdır. O sayfadan sipariş verilmez.
 
 Sepet /shop/cart adresindedir. Ziyaretçinin sepeti bir çerezdedir ve hesap gerekmez. Oturum açmış müşterinin kendi sepeti vardır; oturum açınca ziyaretçinin sepeti ona katılır. Müşteri teslimat adresini ve teslimat yöntemini yazar. Ücret tek bir kuraldır: tutar bandı mallar ona ulaşınca, yoksa ağırlık bandı, o da yoksa sabit ücret. Ödemeden önce müşteri iki kutuyu işaretler. Biri mesafeli satış sözleşmesine, biri ön bilgilendirme formuna bağlanır; ikisi de bu sitenin yayımlı sayfalarıdır. Sipariş bir kez yazılır: ödeme bitince ya da havale seçilince. E-posta bırakıp teklif isteyen birinin sepeti, çalışma alanının bekleyişi kadar (değiştirilmezse dört saat) durursa bir kez hatırlatılır.
 
@@ -24,7 +24,7 @@ Bir teslimat yöntemi teslim noktaları adlandırabilir: bir yer, bir şehir ve 
 
 Giriş yapmış bir portal müşterisi yayımlı bir ürünü istek listesine kaydedebilir. Liste yalnız onundur. Bir yabancı ve bir personel oturumu onu görmez. Müşteri, kaydettiği ürün stoğa girince haber verilmesini isteyebilir ve ürün gelince bir posta alır.
 
-Kuruş cinsinden fiyatı olan yayımlı bir liste ürün beslemesindedir, XML ve CSV olarak. Ürün sayfası bu fiyatı göstermez.
+Fiyatı olan yayımlı bir liste ürün beslemesindedir, XML ve CSV olarak. Ürün sayfası bu fiyatı göstermez.
 
 Yayımlı bir forum soruları listeler. Bir portal müşterisi sorar, yanıtlar, bir kez oy verir ve bir yanıtı kabul eder. Gizlenen bir soru ya da yanıt sayfada yoktur. Bir soru en çok beş etiket taşır ve pano bir etiketle süzülür. Karma, kabul edilen yanıtları ve oyları sayar; müşteri kendi puanını okur.
 

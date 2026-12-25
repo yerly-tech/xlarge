@@ -2520,3 +2520,40 @@ async fn the_customer_display_shows_the_current_sale_live() -> Result<()> {
     assert!(after.items.is_empty());
     Ok(())
 }
+
+/// A tip of 4.5645 is kept at the places the till's currency has, and is what
+/// the bill grows by.
+async fn tip_places(currency: &str, kept: &str) -> Result<()> {
+    use xlarge_module_pos::model::Tipping;
+    use xlarge_module_pos::restaurant;
+
+    let world = ready_in(currency).await?;
+    let order = a_sale_of(&world, "1").await?;
+    let tipped = restaurant::tip(
+        &world.owner,
+        Tipping {
+            id: order.row.id.clone(),
+            version: order.row.version,
+            tip: d("4.5645"),
+        },
+    )
+    .await?;
+    assert_eq!(tipped.row.tip, d(kept), "{currency}");
+    assert_eq!(tipped.due, order.due + d(kept), "{currency}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn tip_places_jpy() -> Result<()> {
+    tip_places("JPY", "5").await
+}
+
+#[tokio::test]
+async fn tip_places_kwd() -> Result<()> {
+    tip_places("KWD", "4.565").await
+}
+
+#[tokio::test]
+async fn tip_places_try() -> Result<()> {
+    tip_places("TRY", "4.56").await
+}

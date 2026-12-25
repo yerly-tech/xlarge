@@ -80,6 +80,9 @@ A mounted screen may rely on a query action supplied by its host. If the
 product lacks that action, the mount logs the module and screen once and
 omits the screen from those a turn may open. A `[[spoken]]` declaration
 that names the missing action or unavailable screen still stops startup.
+When a mounted screen has its query but a form names an absent host
+action, the screen remains available without that submit control. A
+form-only screen without its host action is omitted.
 The main server requires every screen's query except for disabled scripts.
 
 `Product::mount` answers that set on the company edition (`books_mounted`) and
@@ -235,7 +238,17 @@ minimum price margins, carrier fees and monetary band thresholds store hundredth
 of a major unit in every currency. Loyalty discounts and payment intents store
 the document currency's minor units. Landed costs and shares use the posting
 currency's minor units at the recorded scale. Older postings without a scale
-keep two places.
+keep two places. A deal's recurring and monthly amounts are the workspace
+currency's minor units, with the places recorded beside them; one without was
+kept at two. An entry's analytic portions are the workspace currency's
+minor units, and a budget line keeps the places it reads them at. A shop
+listing's price, the shop's delivery fees and the amounts its bands start at,
+an event's ticket and booth and a public course are the
+workspace currency's minor units too, the number `payment` is handed; only a
+variant's surcharge is converted. A list's sums and pivots, a dashboard's money
+tiles and an account figure are the workspace currency's minor units; a goal's
+target and progress are hundredths. A card provider's unit is that provider's own and stays inside
+`payment` (`src/units.rs`).
 
 **Work money out with `fn::money_line_gross`, as the screens do.** A rule in a
 schema, or an alert's query, that asks what a document comes to — never more
@@ -537,7 +550,7 @@ list is one function, `from_database_text` in `src/platform/src/error.rs`:
 | `db.invalid_value` | a field's `ASSERT`, including `record::exists` | the field |
 | `db.readonly` | a field marked `READONLY` | the field |
 | `db.duplicate` | a `UNIQUE` index | `params.index`, and **no field** |
-| `db.conflict` | two writers meeting; `Handle::guarded` already retried seven times | — |
+| `db.busy` | two writers meeting (`db.conflict` inside the platform); `Handle::guarded` already tried again for three seconds, and six times at least when each try is slow. A body that sets `attempts` stops at that number | — |
 | `db.not_permitted`, `db.unexpected` | ours to answer for, not the caller's | — |
 
 They all have words in the platform's dictionary, and every module's dictionary
@@ -1039,6 +1052,26 @@ query without a subject, owned by this module or one in `depends_on`.
 It must require no fresh sign-in. The person's permissions still apply.
 Both the server and mounted products check the declarations at startup
 and list them through `Registry::spoken()`.
+
+The reader matches the whole sentence in the person's language. It accepts
+up to 1,024 UTF-8 bytes, composes Unicode (NFC), lowercases using the
+language's rules and collapses whitespace. Write each placeholder as a
+separate word. It captures one or more words with their original spelling
+and byte range. Distinct splits require clarification. A captured value
+is never read as another instruction. Number and date fields remain
+unsupported and fail declaration checks.
+
+`shell.ask` accepts `text` from a signed-in person. A read opens the
+declared screen. For a record, the door pages the declared list as that
+person and compares whole names (or titles), including Turkish apostrophe
+suffixes. Return an `id` and a `name` or `title` per row, and a `code` to
+distinguish namesakes. Only visible rows count. Record lookups share a
+750 ms budget per sentence. If a list cannot be read in time, the palette
+asks for clarification and discards partial results. It offers up to
+five choices and counts the rest. Missing names are identified by their
+range in the current input. No typed text goes into a screen address.
+A write offers only its empty screen and creates no proposal. A person
+without permission gets the same answer as for an unknown sentence.
 
 **What an outside agent is never shown: `special`** (spec 211 §6, KVKK
 art. 6). A `[[personal]]` entry may mark its fields a special category of

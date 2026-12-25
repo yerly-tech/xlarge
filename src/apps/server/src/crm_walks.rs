@@ -38,7 +38,7 @@ async fn call(fixture: &Fixture, token: &str, action: &str, context: Value) -> V
     answer
 }
 
-async fn granted(fixture: &Fixture) {
+pub(crate) async fn granted(fixture: &Fixture) {
     for module in ["crm", "sales"] {
         entitlement::grant(&fixture.db, fixture.tenant.as_str(), module, None, None)
             .await

@@ -56,6 +56,13 @@ impl cards::Cards for Fake {
                 .lock()
                 .expect("charges")
                 .push(charge.description.clone());
+            // What a charge that names no currency is sent in.
+            if charge.description.starts_with("in-") {
+                assert_eq!(
+                    charge.description,
+                    format!("in-{}-{}", charge.currency, charge.places)
+                );
+            }
             // Sent, and no answer in time: the money may have been taken.
             if charge.description.starts_with("timeout-") {
                 assert!(
@@ -96,6 +103,10 @@ impl cards::Cards for Fake {
 static WIRED: LazyLock<()> = LazyLock::new(|| cards::wire(&FAKE));
 
 async fn ready() -> Result<(Handle, Ctx)> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<(Handle, Ctx)> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-16T09:00:00Z").expect("an instant"));
@@ -105,7 +116,7 @@ async fn ready() -> Result<(Handle, Ctx)> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("UTC".into()),
-            base_currency: Some("TRY".into()),
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -412,5 +423,51 @@ async fn storing_a_card_does_not_write_the_number_or_the_cvc_on_the_chain() -> R
     assert!(!chain.contains(cvc), "{chain}");
     assert!(!chain.contains("token-1"), "{chain}");
     assert!(chain.contains("[redacted]"), "{chain}");
+    Ok(())
+}
+
+/// A charge that names no currency is in the workspace's own, at the places
+/// that currency has: 12345 is so many yen, never so many kuruş.
+#[tokio::test]
+async fn a_charge_without_a_currency_is_in_the_workspace_s_own() -> Result<()> {
+    LazyLock::force(&WIRED);
+    for (currency, places) in [("JPY", 0), ("KWD", 3), ("TRY", 2)] {
+        let (_handle, ctx) = ready_in(currency).await?;
+        let stored = cards::store(&ctx, card()).await?;
+        let charged = cards::charge(
+            &ctx,
+            cards::Charging {
+                card: stored.id,
+                amount_kurus: 12345,
+                currency: None,
+                description: Some(format!("in-{currency}-{places}")),
+                idempotency_key: None,
+            },
+        )
+        .await?;
+        assert_eq!(charged.amount_kurus, 12345, "{currency}");
+    }
+    Ok(())
+}
+
+/// The terminal's adapter asks for lira. A till in another currency is
+/// refused by name; one in lira goes on to the missing key.
+#[tokio::test]
+async fn the_terminal_is_asked_for_lira_alone() -> Result<()> {
+    for (currency, code) in [
+        ("JPY", "payment.provider_currency"),
+        ("KWD", "payment.provider_currency"),
+        ("TRY", "payment.terminal_no_key"),
+    ] {
+        let (_handle, ctx) = ready_in(currency).await?;
+        let asked = xlarge_module_payment::terminal::Starting {
+            amount_kurus: 1234,
+            reference: "POS-1".into(),
+        };
+        let why = xlarge_module_payment::terminal::start(&ctx, asked)
+            .await
+            .expect_err("no payment is started");
+        assert_eq!(why.code, code, "{currency}");
+    }
     Ok(())
 }

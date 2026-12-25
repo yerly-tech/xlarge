@@ -7,6 +7,7 @@ use xlarge_module_website::draw;
 use xlarge_module_website::feed;
 use xlarge_module_website::model::{ListingChange, NewListing};
 use xlarge_module_website::shop;
+use xlarge_module_website::tender::Tender;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::Result;
 
@@ -89,8 +90,8 @@ async fn a_priced_published_listing_is_in_both_feeds_and_off_the_page() -> Resul
     assert_eq!(shop::catalogue(&handle).await?.len(), 2);
 
     let origin = "https://acme.test";
-    let xml = feed::xml(&handle, origin, false).await?;
-    let csv = feed::csv(&handle, origin, false).await?;
+    let xml = feed::xml(&handle, origin, false, &Tender::lira()).await?;
+    let csv = feed::csv(&handle, origin, false, &Tender::lira()).await?;
     assert!(xml.contains("<g:id>FLASK</g:id>"), "{xml}");
     assert!(xml.contains("Glass &amp; flask"), "{xml}");
     assert!(xml.contains("<g:price>15.00 TRY</g:price>"), "{xml}");
@@ -164,7 +165,7 @@ async fn the_feed_writes_stock_when_the_workspace_counts_it() -> Result<()> {
     )
     .await?;
     let origin = "https://acme.test";
-    let empty = feed::xml(&handle, origin, true).await?;
+    let empty = feed::xml(&handle, origin, true, &Tender::lira()).await?;
     assert!(empty.contains("out_of_stock"), "{empty}");
     assert!(!empty.contains("in_stock"), "{empty}");
     handle
@@ -179,7 +180,7 @@ async fn the_feed_writes_stock_when_the_workspace_counts_it() -> Result<()> {
         .bind(("qty", 3_i64))
         .await?
         .check()?;
-    let filled = feed::xml(&handle, origin, true).await?;
+    let filled = feed::xml(&handle, origin, true, &Tender::lira()).await?;
     assert!(filled.contains("in_stock"), "{filled}");
     assert!(!filled.contains("out_of_stock"), "{filled}");
     Ok(())

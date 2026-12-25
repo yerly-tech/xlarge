@@ -7,6 +7,7 @@
 // existing.
 
 import { createSignal } from "solid-js";
+import { fromKurus, learnPlaces, placesAt, placesOf } from "./figures";
 import { applyStars } from "./menu";
 import { headers, token } from "./session";
 // Formatting and words read the same language, or a screen says one thing and
@@ -52,6 +53,9 @@ export type Workspace = {
     logo?: string | null;
   };
   languages: string[];
+  /** How many decimal places an amount in a currency is written to, by code. A
+   *  code that is not here has two. */
+  currencyPlaces?: Record<string, number>;
   /** Every action this build only reads (spec 141): one of these may be sent
    *  again by itself when a busy server asks the client to wait. */
   reads?: string[];
@@ -102,6 +106,7 @@ export async function describe(): Promise<boolean> {
   }
   const body = (await response.json()) as Workspace;
   learnReads(body.reads ?? []);
+  learnPlaces(body.currencyPlaces);
   applyStars(body);
   setWorkspace(body);
   return true;
@@ -218,9 +223,10 @@ function formatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
  * about the person, while the currency is the workspace's, because that is
  * about the business.
  *
- * This one does **not** name `FRACTION_CEILING`, and that is deliberate:
- * `style: "currency"` takes its fraction digits from the currency, so an
- * amount in lira shows two and an amount in dinars shows three. A figure that
+ * This one does **not** name `FRACTION_CEILING`, and that is deliberate: the
+ * fraction digits are the currency's, so an amount in lira shows two and an
+ * amount in dinars shows three. The server says how many, because a browser's
+ * own list is not always the one the amount was rounded by. A figure that
  * needs more precision than its currency has — a unit price at four decimals —
  * is a `decimal`, not a `money`, and the catalog has both for this reason.
  */
@@ -229,6 +235,7 @@ export function money(value: unknown, currency?: string): string {
   if (exact === null) return "";
   const here = workspace();
   const code = currency ?? here?.workspace.baseCurrency ?? "TRY";
+  const places = placesOf(code);
   // The same throw as `formatter` above, for the same reason: the currency is
   // the workspace's or a column's, never this client's choice, and
   // `Intl.NumberFormat` throws on a code it does not know. The figure and its
@@ -238,6 +245,8 @@ export function money(value: unknown, currency?: string): string {
     return new Intl.NumberFormat(language(), {
       style: "currency",
       currency: code,
+      minimumFractionDigits: places,
+      maximumFractionDigits: places,
     }).format(exact as unknown as number);
   } catch {
     // The figure and the code beside it. `maximumFractionDigits` is named
@@ -248,6 +257,18 @@ export function money(value: unknown, currency?: string): string {
       maximumFractionDigits: FRACTION_CEILING,
     }).format(exact as unknown as number)} ${code}`;
   }
+}
+
+/** An amount kept in whole minor units, in its currency or the workspace's own:
+ *  1250 is 12.50 lira, 1,250 yen and 1.250 dinars. */
+export function minorUnits(value: unknown, currency?: string): string {
+  const code = currency ?? workspace()?.workspace.baseCurrency ?? "TRY";
+  return money(fromKurus(value, placesAt(code)), code);
+}
+
+/** How many places the workspace's own currency has. */
+export function basePlaces(): number {
+  return placesAt(workspace()?.workspace.baseCurrency ?? "TRY");
 }
 
 /**

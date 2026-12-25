@@ -36,13 +36,19 @@ fn the_readme_names_the_manifest_schema_version() {
 }
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    workspace_in(db, key, "TRY").await
+}
+
+/// A workspace without the currency module, as one may be: its amounts are in
+/// a currency all the same.
+async fn workspace_in(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
             key: key.into(),
             name: key.into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -101,11 +107,15 @@ async fn a_card(handle: &Handle, name: &str) -> Result<String> {
 }
 
 async fn ready() -> Result<Ready> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ready> {
     // The middle of October 2026: the month just ended is September.
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("an instant"));
-    let handle = workspace(&db, "acme").await?;
+    let handle = workspace_in(&db, "acme", currency).await?;
     let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
     let ada = a_card(&handle, "Ada Lovelace").await?;
     let ben = a_card(&handle, "Ben Okri").await?;
@@ -568,5 +578,86 @@ async fn one_workspaces_assets_and_their_depreciation_are_another_workspaces_nev
         .await,
         "assets.no_such_asset",
     );
+    Ok(())
+}
+
+/// Cost 1000 over three months, acquired in August: September is the month
+/// just ended.
+async fn a_desk(ready: &Ready) -> Result<Asset> {
+    register::create(
+        &ready.manager,
+        NewAsset {
+            code: "DESK-1".into(),
+            name: "Desk".into(),
+            category: "computers".into(),
+            acquired_on: "2026-08-20".into(),
+            cost: d("1000"),
+            salvage: None,
+            life_months: 3,
+            note: None,
+        },
+    )
+    .await
+}
+
+/// The plan, the worth on the list and what the books are told, all at the
+/// places the workspace's currency has.
+async fn depreciation_places(currency: &str, month: &str, last: &str, worth: &str) -> Result<()> {
+    let ready = ready_in(currency).await?;
+    let desk = a_desk(&ready).await?;
+    let amounts: Vec<Decimal> = desk.plan.iter().map(|one| one.amount).collect();
+    assert_eq!(amounts, [d(month), d(month), d(last)], "{currency}");
+    assert_eq!(amounts.iter().sum::<Decimal>(), d("1000"), "{currency}");
+    assert_eq!(desk.listed.book_value, d(worth), "{currency}");
+    let listed = register::list(&ready.manager, AssetFilter::default()).await?;
+    assert_eq!(listed.rows[0].book_value, d(worth), "{currency}");
+    let posted = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    assert_eq!(posted.amount, d(month), "{currency}");
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(due.len(), 1, "{currency}: {due:?}");
+    assert_eq!(due[0].amount, d(month), "{currency}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn depreciation_places_jpy() -> Result<()> {
+    depreciation_places("JPY", "333", "334", "667").await
+}
+
+#[tokio::test]
+async fn depreciation_places_kwd() -> Result<()> {
+    depreciation_places("KWD", "333.333", "333.334", "666.667").await
+}
+
+#[tokio::test]
+async fn depreciation_places_try() -> Result<()> {
+    depreciation_places("TRY", "333.33", "333.34", "666.67").await
+}
+
+/// A month told to the books in hundredths of a yen stays as it was told.
+/// The months after it are whole, and the last takes what is left.
+#[tokio::test]
+async fn a_month_already_in_the_books_keeps_its_amount_and_the_plan_adds_up() -> Result<()> {
+    let ready = ready_in("JPY").await?;
+    let id = a_desk(&ready).await?.listed.row.id;
+    ready
+        .handle
+        .guarded(
+            "CREATE type::record('asset_depreciation', string::concat($asset, '_2026-09')) SET
+                 asset = type::record('fixed_asset', $asset), month = '2026-09',
+                 amount = 333.33dec;",
+        )
+        .bind("asset", &id)
+        .run()
+        .await?;
+    let desk = register::asset(&ready.manager, &id).await?;
+    let amounts: Vec<Decimal> = desk.plan.iter().map(|one| one.amount).collect();
+    assert_eq!(amounts, [d("333.33"), d("333"), d("333.67")]);
+    assert_eq!(desk.plan[2].accumulated, d("1000"));
+    assert_eq!(desk.plan[2].book_value, d("0"));
+    assert_eq!(desk.listed.book_value, d("666.67"));
+    // Asked again, the month is found there and nothing more is told.
+    let again = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    assert_eq!((again.posted, again.already), (0, 1));
     Ok(())
 }

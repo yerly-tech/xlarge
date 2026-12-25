@@ -38,7 +38,7 @@ name = "surrealdb"
 # no GitHub tag, release or notes, so a GitHub row said 3.3.0 was current
 # (2026-10-14). The server is released with the crate.
 source = "crates:surrealdb"
-pin = "4.1.4"
+pin = "4.1.5"
 pinned_in = "deploy/docker-compose.yml"
 why = "one database per workspace; the isolation, the live queries and the audit chain all sit on it"
 check = """
@@ -112,6 +112,11 @@ INTO destinations. We compare the requested and live field definitions
 with the exact matching surrealdb-expr parser. Its API is internal. Update
 the exact version in src/platform/Cargo.toml with the driver and rerun
 the upgrade and old-workspace tests. Changed fields still go through DDL.
+Moved the server and driver to 4.1.5 (2026-12-23). Live queries stop when
+a new token changes roles or claims. Expired HTTP and gRPC sessions require
+sign-in or refresh. The release updates rquickjs to 0.15.0 and wasmtime to
+48.0.12.
+
 Moved both from 4.1.2 to 4.1.4 on 2026-12-22. Compared the published src
 trees of all 26 packages on that version in our locks and seven more in
 their own locks. Only surrealdb-core changed in 4.1.3. All 33 match between
@@ -140,7 +145,7 @@ turns surrealdb::Error into the contract from the error's text
 [[watch]]
 name = "surrealdb-rs"
 source = "crates:surrealdb"
-pin = "4.1.4"
+pin = "4.1.5"
 pinned_in = "Cargo.lock"
 why = "the driver; a session is per connection and that is where two defects have already come from"
 check = """
@@ -156,7 +161,7 @@ or missing user or access method should send the pool into user repair.
 Tokio 1.55.0 drops parking_lot from full. No workspace code uses it directly,
 and cargo tree -e features -i tokio shows no request for that feature. Leave
 it off. Other dependencies still use parking_lot independently.
-The 4.1.4 driver shares object_store 0.14 with this workspace. It uses
+The 4.1.5 driver shares object_store 0.14 with this workspace. It uses
 jsonwebtoken 11.1.0 alongside the platform’s 12.0.0. Track the WebAssembly-only JWT dependencies in
 docs/advisories.toml.
 """

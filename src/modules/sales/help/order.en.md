@@ -23,4 +23,4 @@ A sales order holds what the customer asked to be delivered. It is written from 
 - A quote becomes an order only once.
 - The **Salesperson** is whoever wrote the order and can be changed on a draft. **Sales performance** counts confirmed orders by salesperson.
 - A sales team named on the quote is copied onto the order written from it. The order's screen shows the team's name.
-- A line's margin is its net minus its cost, in whole kuruş. No cost, or an order in another currency, is Unknown, never 0. Zero means the line was sold at cost.
+- A line's margin is its net minus its cost, a whole number of the currency's smallest unit. No cost, or an order in another currency, is Unknown, never 0. Zero means the line was sold at cost.

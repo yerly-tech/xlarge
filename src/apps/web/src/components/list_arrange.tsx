@@ -5,8 +5,7 @@
 import { createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { Icon } from "../icons";
-import { money, workspace } from "../workspace";
-import { fromKurus } from "../figures";
+import { minorUnits, workspace } from "../workspace";
 import { type RenderContext } from "../renderer";
 import { type Column } from "./table";
 
@@ -568,7 +567,7 @@ function ListArrange(props: {
                       </td>
                       <For each={moneyFields()}>
                         {(field) => (
-                          <td class="xl-list-figure text-xl-navy">{money(fromKurus(group.sums?.[field]))}</td>
+                          <td class="xl-list-figure text-xl-navy">{minorUnits(group.sums?.[field])}</td>
                         )}
                       </For>
                     </tr>
@@ -606,7 +605,7 @@ function ListArrange(props: {
                       <For each={pivotCells()[index()] ?? []}>
                         {(cell) => (
                           <td class="xl-list-figure text-xl-navy">
-                            {pivotMeasure().startsWith("sum:") ? money(fromKurus(cell)) : cell}
+                            {pivotMeasure().startsWith("sum:") ? minorUnits(cell) : cell}
                           </td>
                         )}
                       </For>

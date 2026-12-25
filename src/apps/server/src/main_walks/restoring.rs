@@ -866,3 +866,107 @@ async fn a_restored_rule_runs_and_identity_is_recorded_without_a_restart() -> Re
     .await
     .expect("identity recorded")
 }
+
+/// Every row of every table stock owns, in order.
+async fn stock_rows(
+    handle: &xlarge_platform::db::Handle,
+) -> Result<std::collections::BTreeMap<String, Vec<serde_json::Value>>> {
+    let info: Option<serde_json::Value> = handle.conn().query("INFO FOR DB").await?.take(0)?;
+    let info = info.unwrap_or_default();
+    let tables = info["tables"].as_object().cloned().unwrap_or_default();
+    let mut found = std::collections::BTreeMap::new();
+    for (table, _) in tables {
+        if table.starts_with("stock_") {
+            let rows: Vec<serde_json::Value> = handle
+                .conn()
+                .query("SELECT * FROM type::table($table) ORDER BY id")
+                .bind(("table", table.clone()))
+                .await?
+                .take(0)?;
+            found.insert(table, rows);
+        }
+    }
+    Ok(found)
+}
+
+/// The place in transit: its warehouse, its usage and its version.
+async fn transit_place(handle: &xlarge_platform::db::Handle) -> Result<Vec<serde_json::Value>> {
+    Ok(handle
+        .conn()
+        .query(
+            "SELECT IF warehouse != NONE THEN record::id(warehouse) END AS warehouse,
+                 usage, version
+             FROM stock_location WHERE code = 'TRANSIT'",
+        )
+        .await?
+        .take(0)?)
+}
+
+/// A takeout from before the place in transit existed: the restored workspace
+/// is given the place on the default warehouse from its first write, so
+/// applying the schema again, as a copy of the workspace does, moves no row.
+#[tokio::test]
+async fn a_restored_workspace_and_its_copy_hold_the_same_place_in_transit() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision(&db, acme()).await?;
+    let old = db.tenant(&TenantId::parse("acme")?).await?;
+    old.conn()
+        .query("DELETE stock_location WHERE code = 'TRANSIT'")
+        .await?
+        .check()?;
+    assert!(transit_place(&old).await?.is_empty());
+    let takeout = tenant::export(&db, &store, "acme").await?;
+
+    let (back, _) = restore(&db, &store, "back", "Back", &takeout, "acme.xlarge").await?;
+    let back = db.tenant_as_server(&back.id()?).await?;
+    bring_up_to_date(&back).await?;
+    assert_eq!(
+        transit_place(&back).await?,
+        [serde_json::json!({ "warehouse": "ana", "usage": "transit", "version": 1 })]
+    );
+
+    let takeout = tenant::export(&db, &store, "back").await?;
+    let (copy, _) = restore(&db, &store, "copy", "Copy", &takeout, "back.xlarge").await?;
+    let copy = db.tenant_as_server(&copy.id()?).await?;
+    let rows = stock_rows(&back).await?;
+    assert_eq!(rows["stock_location"].len(), 7, "{rows:?}");
+    assert_eq!(stock_rows(&copy).await?, rows);
+    Ok(())
+}
+
+/// A workspace an earlier build gave the place without a warehouse is put
+/// right at its next start, once: the start after it writes nothing.
+#[tokio::test]
+async fn a_place_in_transit_without_a_warehouse_is_put_right_once() -> Result<()> {
+    let db = Db::in_memory().await?;
+    provision(&db, acme()).await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    // As the earlier build wrote it.
+    handle
+        .conn()
+        .query(
+            "DELETE stock_location WHERE code = 'TRANSIT';
+             CREATE stock_location SET code = 'TRANSIT', name = 'In transit',
+                 kind = 'transit', usage = 'transit';",
+        )
+        .await?
+        .check()?;
+    let before = transit_place(&handle).await?;
+    assert_eq!(
+        before[0]["warehouse"],
+        serde_json::Value::Null,
+        "{before:?}"
+    );
+    assert_eq!(before[0]["version"], 1, "{before:?}");
+
+    bring_up_to_date(&handle).await?;
+    assert_eq!(
+        transit_place(&handle).await?,
+        [serde_json::json!({ "warehouse": "ana", "usage": "transit", "version": 2 })]
+    );
+    let rows = stock_rows(&handle).await?;
+    bring_up_to_date(&handle).await?;
+    assert_eq!(stock_rows(&handle).await?, rows, "a second start wrote");
+    Ok(())
+}

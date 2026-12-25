@@ -128,7 +128,9 @@ Granting the module seeds, once ever:
   (decided 2026-09-19; until then a batch past its day could be sold).
 - **The place in transit** (`TRANSIT`, spec 017), given on every start to a
   workspace that lacks it: a transfer's goods lie there between two shelves,
-  on no shelf and free for nothing.
+  on no shelf and free for nothing. It is on the default warehouse from its
+  first write; one an earlier build made without a warehouse is put on it at
+  the next start, once.
 - **Who decides a stocktake difference**: a manager, until the workspace says
   otherwise. Without a policy the subject is blocked, not free.
 - **The bell for an expired batch** still on an internal shelf, rung once per
