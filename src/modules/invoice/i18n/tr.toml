@@ -125,6 +125,7 @@
 "invoice.order_already_invoiced" = "Bu siparişin faturası kesilmiş; satırları, KDV'siyle birlikte, faturalandığı gibi kalır."
 "invoice.not_a_draft" = "Yalnız taslak kesilir."
 "invoice.not_issued" = "Yalnız kesilmiş bir fatura yazdırılır ya da dosya olarak alınır."
+"invoice.file_cannot_agree" = "Bu dosya iki ondalık basamak taşır; {currency} cinsinden, KDV tevkifatlı bir faturanın toplamları iki basamakta tutmaz. Bunun yerine basılı faturayı gönderin."
 "invoice.facturx_failed" = "Factur-X dosyası yazılamadı."
 "invoice.empty" = "Satırı olmayan fatura kesilmez. Önce faturalananı ekleyin."
 "invoice.lines_do_not_add_up" = "Satırlar fatura toplamını vermiyor."
