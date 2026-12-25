@@ -48,7 +48,8 @@ name it (spec 020).
   (the tax authority's questions and answers on communique 509, question 6;
   code lists 1.44). So is an advance. The invoice keeps which it was
   (`sold_abroad`, schema version 40). The line's product says it; a line
-  without one is asked about. An invoice to a customer abroad carries no VAT. The export fiscal
+  without one is asked about. A position's exemption
+  code also goes on a line that is already at the zero rate, at home too. An invoice to a customer abroad carries no VAT. The export fiscal
   position (spec 178) writes the zero rate and exemption 301 onto the lines
   as they are added. A position the partner names wins; otherwise one for
   the partner's country; otherwise the export position when the country is

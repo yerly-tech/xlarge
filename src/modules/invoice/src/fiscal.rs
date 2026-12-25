@@ -558,7 +558,19 @@ async fn apply_position(
         }
         return Ok((sale_rate(handle, "KDV0").await?, exemption));
     }
-    Ok((vat, None))
+    // A line already at zero is moved nowhere, and still has to say why.
+    let exemption = if vat.rate.is_zero() {
+        reason_of(position)
+    } else {
+        None
+    };
+    Ok((vat, exemption))
+}
+
+/// The position's own reason for a line without VAT. 555 is none: it goes on a
+/// line that has VAT.
+fn reason_of(position: &Position) -> Option<String> {
+    position.exemption_code.clone().filter(|code| code != "555")
 }
 
 async fn load(handle: &Handle, id: &str) -> Result<Option<Position>> {

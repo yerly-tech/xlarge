@@ -1392,3 +1392,43 @@ async fn a_service_sold_abroad_is_not_an_export_of_goods() -> Result<()> {
     assert_eq!(err.params["line"], "Sampling & analysis");
     Ok(())
 }
+
+/// The whole way out of the refusal of a line without VAT: it says to give the
+/// partner a fiscal position with an exemption code, and a position with
+/// nothing but that code is enough. The draft that was refused is issued.
+#[tokio::test]
+async fn a_position_with_an_exemption_code_answers_for_a_line_without_vat() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let buyer = company(&world, "Deniz Su", "1111111114").await?;
+    receives(&world, &buyer, Some("temel"), None, None).await?;
+    let zero = draft(
+        &world,
+        &buyer,
+        None,
+        &[(None, "KDV0", None), (None, "KDV20", None)],
+    )
+    .await?;
+    let err = issue(&world, &zero, None).await.expect_err("no reason");
+    assert_eq!(err.code, "invoice.file_needs_exemption");
+    assert_eq!(err.params["partner"], "Deniz Su");
+
+    let exempt = fiscal::save(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Free zone", "exemptionCode": "211" }))
+            .expect("one"),
+    )
+    .await?;
+    receives(&world, &buyer, Some("temel"), Some(&exempt.id), None).await?;
+    let issued = issue(&world, &zero, None).await?;
+    assert_eq!(issued.lines[0].row.exemption_code.as_deref(), Some("211"));
+    assert_eq!(issued.lines[1].row.exemption_code, None, "it has VAT");
+    assert_eq!(issued.lines[1].row.vat_rate, d("20"));
+    let xml = file(&world, &issued).await?;
+    assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+
+    // A new line at zero has it from the start.
+    let next = draft(&world, &buyer, None, &[(None, "KDV0", None)]).await?;
+    assert_eq!(next.lines[0].row.exemption_code.as_deref(), Some("211"));
+    Ok(())
+}

@@ -440,7 +440,7 @@
 "invoice.file_needs_district" = "{partner} için yazılacak e-Belgede ilçe gerekli. İş ortağının kartında ilçeyi doldurun."
 "invoice.file_needs_first_name" = "{partner} bir kişi: e-Belgede adı gerekli. İş ortağının kartında Adı alanını doldurun."
 "invoice.file_needs_family_name" = "{partner} bir kişi: e-Belgede soyadı gerekli. İş ortağının kartında Soyadı alanını doldurun."
-"invoice.file_needs_exemption" = "“{line}” satırında KDV yok; {partner} için kesilecek e-Faturada sebebi yazmalı. İş ortağına istisna kodu olan bir mali konum verin."
+"invoice.file_needs_exemption" = "“{line}” satırında KDV yok; {partner} için kesilen e-Fatura bunun nedenini yazmak zorunda. Cariyi açın, Faturalama'ya tıklayın ve İstisna kodu olan bir Mali konum seçin; yoksa Mali konumlar altında bir tane açın. Kod, KDV'siz her satıra yazılır."
 "invoice.file_refuses_exemption" = "“{line}” satırındaki {code} istisna kodu bu tür e-Faturada kullanılamaz."
 "invoice.file_needs_original" = "e-Fatura iadesi asıl faturayı 16 haneli numarasıyla gösterir; “{number}” öyle bir numara değil."
 "invoice.file_needs_iban" = "{partner} için kesilecek kamu faturasında Türkiye IBAN'ınız gerekli. Şirketiniz için bu para biriminde bir banka hesabı tanımlayın."

@@ -440,7 +440,7 @@
 "invoice.file_needs_district" = "The e-document to {partner} needs a district. Fill in the district on the partner's card."
 "invoice.file_needs_first_name" = "{partner} is a person: the e-document needs a first name. Fill in the first name on the partner's card."
 "invoice.file_needs_family_name" = "{partner} is a person: the e-document needs a family name. Fill in the family name on the partner's card."
-"invoice.file_needs_exemption" = "“{line}” has no VAT, and the e-invoice to {partner} must say why. Give the partner a fiscal position with an exemption code."
+"invoice.file_needs_exemption" = "“{line}” has no VAT, and the e-invoice to {partner} must say why. Open the partner, click Invoicing and choose a Fiscal position that has an Exemption code; make one under Fiscal positions if there is none. The code then goes on every line without VAT."
 "invoice.file_refuses_exemption" = "Exemption {code} on “{line}” does not go on this kind of e-invoice."
 "invoice.file_needs_original" = "An e-invoice return names the original invoice by its sixteen-character number; “{number}” is not one."
 "invoice.file_needs_iban" = "The public-sector invoice to {partner} needs your Turkish IBAN. Keep one bank account in this currency for your company."

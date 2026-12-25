@@ -440,7 +440,7 @@
 "invoice.file_needs_district" = "Das E-Dokument an {partner} braucht einen Bezirk. Tragen Sie ihn auf der Karte des Partners ein."
 "invoice.file_needs_first_name" = "{partner} ist eine Person: Das E-Dokument braucht den Vornamen. Tragen Sie ihn auf der Karte des Partners ein."
 "invoice.file_needs_family_name" = "{partner} ist eine Person: Das E-Dokument braucht den Nachnamen. Tragen Sie ihn auf der Karte des Partners ein."
-"invoice.file_needs_exemption" = "„{line}“ hat keine USt., und die E-Rechnung an {partner} muss den Grund nennen. Geben Sie dem Partner eine Steuerposition mit Befreiungscode."
+"invoice.file_needs_exemption" = "„{line}“ hat keine MwSt., und die E-Rechnung an {partner} muss sagen, warum. Öffnen Sie den Partner, klicken Sie auf Rechnungsstellung und wählen Sie eine Steuerzuordnung mit einem Befreiungscode; fehlt eine, legen Sie sie unter Steuerzuordnungen an. Der Code steht dann auf jeder Position ohne MwSt."
 "invoice.file_refuses_exemption" = "Die Befreiung {code} bei „{line}“ passt nicht zu dieser Art E-Rechnung."
 "invoice.file_needs_original" = "Eine Rückgabe als E-Rechnung nennt die ursprüngliche Rechnung mit 16-stelliger Nummer; „{number}“ ist keine."
 "invoice.file_needs_iban" = "Die Behördenrechnung an {partner} braucht Ihre türkische IBAN. Hinterlegen Sie ein Firmenkonto in dieser Währung."
