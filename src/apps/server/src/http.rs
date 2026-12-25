@@ -72,7 +72,8 @@ impl Api {
 
 /// The door's guard as the operator set it at boot (`XLARGE_GUARD`, spec 169).
 /// `on`, the default, holds the owner's numbers; `testing` leaves the counts
-/// effectively off for the browser walks, which all come from one address.
+/// effectively off for the browser walks, which all come from one address, and
+/// asks an open stream as often as the product does.
 static GUARD: std::sync::OnceLock<xlarge_door::Limits> = std::sync::OnceLock::new();
 
 /// Read `XLARGE_GUARD`, once, before anything serves. `testing` is a debug
@@ -92,7 +93,16 @@ fn guard_limits_of(
 ) -> Result<xlarge_door::Limits, xlarge_platform::error::AppError> {
     match setting.trim() {
         "" | "on" => Ok(xlarge_door::Limits::default()),
-        "testing" if !release => Ok(xlarge_door::Limits::testing()),
+        // A stream's pulse stays the product's. The Rust suite's is twenty
+        // milliseconds, so that a test about a dismissal need not wait half a
+        // minute. In the walks' server every open page then asked for its
+        // session, and an open invoice for its conversation too, fifty times a
+        // second, and a payment saved meanwhile waited past the walk's twenty
+        // seconds (issue 349).
+        "testing" if !release => Ok(xlarge_door::Limits {
+            pulse: xlarge_door::Limits::default().pulse,
+            ..xlarge_door::Limits::testing()
+        }),
         "testing" => Err(xlarge_platform::error::AppError::new(
             "server.guard_testing_refused",
         )),
@@ -489,6 +499,10 @@ mod tests {
         let testing = super::guard_limits_of("testing", false).expect("testing in a debug build");
         assert!(testing.ordinary_per_minute > 300);
         assert!(testing.costly_per_minute > 30);
+        assert_eq!(
+            testing.pulse, on.pulse,
+            "a walk's open page is asked as often as anybody's"
+        );
 
         let refused =
             super::guard_limits_of("testing", true).expect_err("testing in a release build");
