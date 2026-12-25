@@ -1,10 +1,13 @@
 //! The rate files the product offers, against what is published: Turkey's 2026
-//! as the institution's circular and the ministry's list say it, and what a
-//! workspace that accepted an older version of a file sees and may take.
+//! as the institution's circular and the ministry's list say it, Turkey's 2027
+//! with the figures published so far and no other, and what a workspace that
+//! accepted an older version of a file sees and may take.
 
 use rust_decimal::Decimal;
-use xlarge_module_payroll::model::{Loaded, Loading, Parameter, ParameterFilter};
-use xlarge_module_payroll::rates;
+use xlarge_module_payroll::model::{
+    Accepting, Loaded, Loading, NewCard, Parameter, ParameterFilter,
+};
+use xlarge_module_payroll::{cards, rates};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
 
@@ -179,5 +182,136 @@ async fn a_closed_month_keeps_the_rate_it_was_worked_out_on() -> Result<()> {
         "payroll.rate_used",
     );
     assert_eq!(the_meal(&world.owner).await?[0], january);
+    Ok(())
+}
+
+/// Decision 12145 (Official Gazette 24.12.2026) keeps the manufacturers' five
+/// points until the end of 2027; the Minimum Wage Commission's decision
+/// (25.12.2026) sets 1432.20 a day.
+#[tokio::test]
+async fn turkey_s_2027_file_holds_what_is_published() -> Result<()> {
+    let world = world().await?;
+    load(&world.owner, "tr-2027").await?;
+    let points = rows_of(&world.owner, "2027", "treasury_discount_manufacturing_rate").await?;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].row.value, d("0.05"));
+    assert_eq!(points[0].row.last_day.as_deref(), Some("2027-12-31"));
+    let wage = rows_of(&world.owner, "2027", "min_wage_monthly").await?;
+    assert_eq!(wage[0].row.value, d("42966"));
+    Ok(())
+}
+
+async fn accept_2027(ctx: &Ctx) -> Result<()> {
+    rates::accept(
+        ctx,
+        Accepting {
+            from: "2027-01-01".into(),
+            until: "2027-12-31".into(),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// What is not published is named and has no value: January 2027 does not
+/// work out, and the refusal says which figure it waits for.
+#[tokio::test]
+async fn a_month_of_2027_waits_for_the_figures_nobody_published() -> Result<()> {
+    let world = world().await?;
+    load(&world.owner, "tr-2027").await?;
+    accept_2027(&world.owner).await?;
+    let awaited = rates::awaited(&world.owner).await?;
+    for key in [
+        "tax_bracket_1_upto",
+        "disability_1_monthly",
+        "severance_ceiling",
+    ] {
+        assert!(awaited.iter().any(|one| one.key == key), "{key}");
+        assert!(
+            rows_of(&world.owner, "2027", key).await?.is_empty(),
+            "{key} has no value anywhere"
+        );
+    }
+    a_card(&world.owner, &world.ayse, "2025-06-01", "60000").await?;
+    let run = a_run(&world.owner, "2027-01").await?;
+    let refused = worked(&world.owner, &run).await.expect_err("it waits");
+    assert_eq!(refused.code, "payroll.rate_awaited", "{refused:?}");
+    assert_eq!(
+        refused.params.get("figure").map(String::as_str),
+        Some("payroll.key.tax_bracket_1_upto")
+    );
+    assert_eq!(
+        refused.params.get("day").map(String::as_str),
+        Some("2027-01-01")
+    );
+
+    // The tariff typed once it is published (a test's own round figures):
+    // somebody with no meal in cash works out, somebody with one waits for
+    // the meal's exemption rather than being taxed as if there were none.
+    for (key, value) in [
+        ("tax_bracket_1_upto", "100000"),
+        ("tax_bracket_1_rate", "0.10"),
+        ("tax_bracket_2_upto", "200000"),
+        ("tax_bracket_2_rate", "0.20"),
+        ("tax_bracket_3_upto", "500000"),
+        ("tax_bracket_3_rate", "0.30"),
+        ("tax_bracket_4_upto", "1000000"),
+        ("tax_bracket_4_rate", "0.35"),
+        ("tax_bracket_5_rate", "0.40"),
+    ] {
+        a_rate(&world.owner, key, value, "2027-01-01", Some("2027-12-31")).await?;
+    }
+    accept_2027(&world.owner).await?;
+    let january = worked(&world.owner, &run).await?;
+    assert_eq!(january.people, 1);
+    assert!(
+        rates::awaited(&world.owner)
+            .await?
+            .iter()
+            .all(|one| one.key != "tax_bracket_1_upto"),
+        "a figure that is there is not awaited"
+    );
+    cards::create(
+        &world.owner,
+        NewCard {
+            employee: world.ben.clone(),
+            from_on: "2025-06-01".into(),
+            gross: d("60000"),
+            meal_daily: Some(d("100")),
+            travel_daily: None,
+            disability: None,
+            note: None,
+        },
+    )
+    .await?;
+    let refused = worked(&world.owner, &january).await.expect_err("it waits");
+    assert_eq!(refused.code, "payroll.rate_awaited", "{refused:?}");
+    assert_eq!(
+        refused.params.get("figure").map(String::as_str),
+        Some("payroll.key.meal_tax_exempt_daily")
+    );
+    Ok(())
+}
+
+/// The two years load in either order: a rate with no end that 2027 brought
+/// first leaves 2026 its own days.
+#[tokio::test]
+async fn the_files_of_two_years_load_in_either_order() -> Result<()> {
+    let world = world().await?;
+    let first = load(&world.owner, "tr-2027").await?;
+    assert_eq!((first.written, first.left.len()), (9, 0));
+    let second = load(&world.owner, "tr-2026").await?;
+    assert_eq!((second.written, second.left.len()), (27, 0));
+    assert!(second.differs.is_empty(), "{:?}", second.differs);
+    accept_the_year(&world.owner).await?;
+    a_card(&world.owner, &world.ayse, "2025-06-01", "40000").await?;
+    let december = a_run(&world.owner, "2026-12").await?;
+    assert_eq!(worked(&world.owner, &december).await?.people, 1);
+    // 2026 first: the rates with no end are there already, the same.
+    let other = crate::rules::world().await?;
+    load(&other.owner, "tr-2026").await?;
+    let later = load(&other.owner, "tr-2027").await?;
+    assert_eq!((later.written, later.left.len()), (2, 7));
+    assert!(later.differs.is_empty(), "{:?}", later.differs);
     Ok(())
 }

@@ -68,7 +68,7 @@ first_day = "2026-01-01"
 last_day = "2026-12-31"
 kind = "by_law"
 source = "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5510.pdf"
-note = "Law 5510 provisional art. 108 (law 7566 art. 27): manufacturing, until 31 December 2026 unless the President extends it."
+note = "Law 5510 provisional art. 108 (law 7566 art. 27): manufacturing, until 31 December 2026; decision 12145 extends it, and 2027 is in tr-2027."
 
 [[rows]]
 rate = "base_ceiling_multiple"

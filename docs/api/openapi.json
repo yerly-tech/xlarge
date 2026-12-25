@@ -9763,6 +9763,14 @@
       "confirm": false
     },
     {
+      "name": "payroll.awaited",
+      "module": "payroll",
+      "summary": "The payroll figures nobody has published yet for a year whose rates file the product offers, and who publishes each",
+      "permission": "payroll.admin",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "payroll.cancel",
       "module": "payroll",
       "summary": "Cancel a run that is not closed; it is kept and its month is free again",

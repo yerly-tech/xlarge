@@ -9,7 +9,7 @@ asks = ["run this month's payroll", "load this year's payroll rates", "give some
 A **run** is a month's payroll: a line for every person with a **pay card**, worked out on the **rates** the owner accepted, to the cent. **Have your accountant check it before a real payroll.**
 
 ## How to do it
-1. Open **Payroll rates** in the **System** group. **Load a rates file** writes a year's rates (Turkey, 2026), each with the address it was read at; a secondary source is marked. Or type one with **New rate**. Nothing works out yet.
+1. Open **Payroll rates** in the **System** group. **Load a rates file** writes a year's rates (Turkey, 2026, and 2027 as far as it is published), each with the address it was read at; a secondary source is marked. A figure nobody has published yet is listed by name, with no estimate, and a month that needs it does not work out. Or type one with **New rate**. Nothing works out yet.
 2. The owner reads them and presses **Accept a period**: from now on runs of those days work out on them.
 3. **Pay cards**: **New pay card** gives a person a gross monthly wage from a day, with meal and travel in cash and a disability's degree. A raise is a new card from a later day. A card begun inside a month splits it: the days before it are paid at the earlier card's wage, and the month still counts thirty days of social security. Only a person with no card on the month's first day is paid just their own days, as someone hired that month. Meal, travel and disability are those of the card in force on the month's last day. A later card never changes a closed month.
 4. **Payroll**: **New run** for a month, then **Work out**. Open a line to see every figure, and **Change** what is paid beside the wage while it is a draft.

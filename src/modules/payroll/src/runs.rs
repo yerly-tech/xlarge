@@ -290,6 +290,9 @@ struct Written {
 }
 
 pub(crate) fn missing(missing: working::Missing) -> AppError {
+    if let Some(awaited) = rates::awaited_on(&missing.key, missing.day) {
+        return awaited;
+    }
     AppError::new("payroll.rates_missing")
         .on_field("month")
         .with("key", missing.key)
@@ -588,6 +591,21 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                 key: "min_wage_monthly".into(),
                 day: last,
             }));
+        }
+        // A meal's and a travel's exemption may be missing from a workspace's
+        // rates, and is then nought; one the year's file still awaits is not
+        // nought, it is not known.
+        for (key, daily) in [
+            ("meal_tax_exempt_daily", pay.meal_daily),
+            ("meal_sgk_exempt_daily", pay.meal_daily),
+            ("travel_tax_exempt_daily", pay.travel_daily),
+        ] {
+            if daily > Decimal::ZERO
+                && let Some(piece) = pieces.iter().find(|piece| !piece.rates.contains_key(key))
+                && let Some(awaited) = rates::awaited_on(key, piece.from)
+            {
+                return Err(awaited);
+            }
         }
         let before = exemption::before(
             &was.month,

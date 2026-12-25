@@ -12,7 +12,7 @@ uses = ["attendance"]
 [extends]
 schema = []
 actions = [
-  "payroll.rates", "payroll.rate", "payroll.add_rate", "payroll.delete_rate", "payroll.accept",
+  "payroll.rates", "payroll.awaited", "payroll.rate", "payroll.add_rate", "payroll.delete_rate", "payroll.accept",
   "payroll.take_rate", "payroll.load_file", "payroll.settings", "payroll.set_settings",
   "payroll.cards", "payroll.card", "payroll.add_card",
   "payroll.runs", "payroll.run", "payroll.create_run", "payroll.work_out", "payroll.change_line",

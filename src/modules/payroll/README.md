@@ -17,8 +17,8 @@ Every value a payroll uses is a `payroll_parameter` row: a rate's key, its
 value, its first and last day, how often it changes (yearly, every six
 months, by law), where it was read and whether only a secondary source said
 so. The keys are names (`rates::KEYS`); none has a value here. The product
-offers a file of a year's rates (`rates/tr-2026.toml`, from Yerly Tech's
-research, every row with its source's address, two marked secondary);
+offers a file of a year's rates (`rates/tr-2026.toml`,
+`rates/tr-2027.toml`, from Yerly Tech's research, every row with its source's address, two marked secondary);
 loading it writes rows nobody has accepted. Where a row already there has
 another value than the file, the list and the row show both
 (`fileValue`), and `payroll.take_rate` puts the file's in its place for the
@@ -26,6 +26,13 @@ days after the last closed month: the closed months' days stay a row of the
 old value, accepted by whom it was, and the new row waits for the owner. **A month whose rates are not
 all accepted, or not all there, does not work out**: the owner accepts a
 period (`payroll.accept`).
+
+A file may hold a year that is not all published. What is missing is under
+`awaited`, by name and with who publishes it, never with an estimate:
+`payroll.awaited` lists it on the rates screen, and a month that needs one is
+refused by the figure's name (`payroll.rate_awaited`), a meal's or a travel's
+exemption too when somebody is paid one. A later version of the file moves the
+figure to a row; loading it again writes the new rows alone.
 
 ## The working
 

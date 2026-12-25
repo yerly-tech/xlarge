@@ -17,8 +17,8 @@ use xlarge_platform::identity::Role;
 use xlarge_platform::wire::tidy;
 
 use crate::model::{
-    Accepting, Differs, Loaded, Loading, NewParameter, Parameter, ParameterFilter, ParameterRow,
-    Settings, SettingsChange,
+    Accepting, Awaited, Differs, Loaded, Loading, NewParameter, Parameter, ParameterFilter,
+    ParameterRow, Settings, SettingsChange,
 };
 use crate::working::{Piece, Rates};
 
@@ -72,7 +72,10 @@ pub const NEEDED: &[&str] = &[
 ];
 
 /// The files the product offers, by name.
-pub const FILES: &[(&str, &str)] = &[("tr-2026", include_str!("../rates/tr-2026.toml"))];
+pub const FILES: &[(&str, &str)] = &[
+    ("tr-2026", include_str!("../rates/tr-2026.toml")),
+    ("tr-2027", include_str!("../rates/tr-2027.toml")),
+];
 
 const FIELDS: &str = "record::id(id) AS id, key, value, first_day, last_day, kind, source, secondary, \
      file, note, accepted_by.email AS accepted_by_email, accepted_at";
@@ -541,6 +544,18 @@ struct File {
     file: String,
     version: i64,
     rows: Vec<FileRow>,
+    /// The figures of the file's days that are not published yet.
+    #[serde(default)]
+    awaited: Vec<FileAwaited>,
+}
+
+/// Rates nobody has published yet for these days, and who will: never a value.
+#[derive(Debug, Deserialize)]
+struct FileAwaited {
+    rates: Vec<String>,
+    first_day: String,
+    last_day: String,
+    note: String,
 }
 
 impl File {
@@ -588,6 +603,28 @@ fn file_of(name: &str) -> Result<File> {
     toml::from_str(text).map_err(|_| AppError::internal("payroll.file_unreadable"))
 }
 
+/// The last day before the first row of a rate that is there already, when
+/// that row begins after `first`: the days a file's row with no end may still
+/// take.
+async fn days_before_another(
+    handle: &Handle,
+    key: &str,
+    first: NaiveDate,
+) -> Result<Option<NaiveDate>> {
+    let begins = rows_between(handle, first, a_day("9999-12-31", "file")?)
+        .await?
+        .into_iter()
+        .filter(|row| row.key == key)
+        .map(|row| row.first_day)
+        .min();
+    let Some(begins) = begins else {
+        return Ok(None);
+    };
+    Ok(a_day(&begins, "file")?
+        .pred_opt()
+        .filter(|before| *before >= first))
+}
+
 /// A file's rows written, none accepted: a row whose rate already has a row
 /// on one of its days is left, and named; one left whose value is another is
 /// named with both, to be taken or not (`take`).
@@ -621,7 +658,32 @@ pub async fn load(ctx: &Ctx, input: Loading) -> Result<Loaded> {
         {
             Ok(_) => written += 1,
             Err(err) if err.code == "payroll.overlaps" => {
-                left.push(format!("{} {}", row.key, row.first_day))
+                // A later year's file loaded first holds a rate that has no
+                // end from its own first day on: the days before it are still
+                // this file's to give.
+                let before = match last {
+                    Some(_) => None,
+                    None => days_before_another(ctx.handle(), &row.key, first).await?,
+                };
+                match before {
+                    Some(until) => {
+                        write(
+                            ctx.handle(),
+                            &row.key,
+                            value,
+                            first,
+                            Some(until),
+                            &row.kind,
+                            Some(row.source.clone()),
+                            row.secondary,
+                            Some(tag.clone()),
+                            row.note.clone(),
+                        )
+                        .await?;
+                        written += 1;
+                    }
+                    None => left.push(format!("{} {}", row.key, row.first_day)),
+                }
             }
             Err(err) => return Err(err),
         }
@@ -651,6 +713,54 @@ pub async fn load(ctx: &Ctx, input: Loading) -> Result<Loaded> {
     })
 }
 
+/// The refusal of a day whose rate a file still awaits, naming the figure in
+/// words: its publication is what is missing, not a row somebody forgot. None
+/// when no file awaits it.
+pub fn awaited_on(key: &str, day: NaiveDate) -> Option<AppError> {
+    let text = day_text(day);
+    let awaited = every_file().ok()?.iter().any(|file| {
+        file.awaited.iter().any(|one| {
+            one.rates.iter().any(|rate| rate == key)
+                && one.first_day <= text
+                && text <= one.last_day
+        })
+    });
+    awaited.then(|| {
+        AppError::new("payroll.rate_awaited")
+            .on_field("month")
+            .with("figure", format!("payroll.key.{key}"))
+            .with("day", &text)
+    })
+}
+
+/// The figures the product's files await and this workspace has no row of,
+/// each with its days and who publishes it.
+pub async fn awaited(ctx: &Ctx) -> Result<Vec<Awaited>> {
+    let mut out = Vec::new();
+    for file in every_file()? {
+        for one in &file.awaited {
+            let there = rows_between(
+                ctx.handle(),
+                a_day(&one.first_day, "file")?,
+                a_day(&one.last_day, "file")?,
+            )
+            .await?;
+            for key in &one.rates {
+                if there.iter().all(|row| row.key != *key) {
+                    out.push(Awaited {
+                        key: key.clone(),
+                        first_day: one.first_day.clone(),
+                        last_day: one.last_day.clone(),
+                        note: one.note.clone(),
+                        file: file.tag(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The row of a rate in force on a day, if there is one.
 fn in_force<'a>(rows: &'a [ParameterRow], key: &str, day: &str) -> Option<&'a ParameterRow> {
     rows.iter().find(|row| {
@@ -677,6 +787,9 @@ pub fn rates_on(rows: &[ParameterRow], day: NaiveDate) -> Result<Rates> {
     }
     for key in NEEDED {
         if !rates.contains_key(*key) {
+            if let Some(awaited) = awaited_on(key, day) {
+                return Err(awaited);
+            }
             return Err(AppError::new("payroll.rates_missing")
                 .on_field("month")
                 .with("key", *key)
@@ -757,6 +870,12 @@ pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings>
 mod tests {
     use super::*;
 
+    /// A finished year awaits nothing.
+    #[test]
+    fn the_2026_file_is_whole() {
+        assert!(file_of("tr-2026").expect("a file").awaited.is_empty());
+    }
+
     #[test]
     fn every_file_s_row_is_a_rate_this_module_reads_and_names_its_source() {
         for (name, _) in FILES {
@@ -779,11 +898,21 @@ mod tests {
                     row.key
                 );
             }
+            // A rate every month needs is a row or is awaited by name, never
+            // both and never neither: a file with a hole says which.
             for key in NEEDED {
-                assert!(
-                    file.rows.iter().any(|row| row.key == *key),
-                    "{name} has no {key}"
-                );
+                let row = file.rows.iter().any(|row| row.key == *key);
+                let awaited = file
+                    .awaited
+                    .iter()
+                    .any(|one| one.rates.iter().any(|rate| rate == key));
+                assert!(row != awaited, "{name}: {key} row {row}, awaited {awaited}");
+            }
+            for one in &file.awaited {
+                assert!(!one.note.is_empty() && one.first_day <= one.last_day);
+                for key in &one.rates {
+                    assert!(KEYS.iter().any(|(known, _)| known == key), "{name}: {key}");
+                }
             }
         }
     }

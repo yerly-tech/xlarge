@@ -9,6 +9,10 @@ profile = "full"
 action = "payroll.rates"
 key = "rates"
 
+[[reads]]
+action = "payroll.awaited"
+key = "awaited"
+
 [[components]]
 id = "root"
 type = "Card"
@@ -38,7 +42,7 @@ parent = "load"
 field = "file"
 label = "payroll.field.file"
 input = "choice"
-options = ["tr-2026"]
+options = ["tr-2026", "tr-2027"]
 option_prefix = "payroll.file."
 default = "tr-2026"
 
@@ -219,3 +223,38 @@ format = "flag"
 field = "accepted"
 label = "payroll.field.accepted"
 format = "flag"
+
+# What nobody has published yet, by name: a month that needs one waits.
+[[components]]
+id = "awaited_says"
+type = "Text"
+parent = "root"
+code = "payroll.text.awaited"
+when = "/awaited/0/key"
+
+[[components]]
+id = "awaited"
+type = "Table"
+parent = "root"
+rows = "/awaited"
+when = "/awaited/0/key"
+
+[[components.columns]]
+field = "key"
+label = "payroll.field.key"
+enum_prefix = "payroll.key."
+grow = true
+
+[[components.columns]]
+field = "firstDay"
+label = "payroll.field.first_day"
+format = "date"
+
+[[components.columns]]
+field = "lastDay"
+label = "payroll.field.last_day"
+format = "date"
+
+[[components.columns]]
+field = "note"
+label = "payroll.field.awaited_from"

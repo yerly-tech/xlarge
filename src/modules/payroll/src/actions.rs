@@ -94,6 +94,16 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "payroll.awaited",
+            permission: "payroll.admin",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "The payroll figures nobody has published yet for a year whose rates file the product offers, and who publishes each",
+            personal: &[],
+            handler: |ctx, _input| Box::pin(async move { rows(&rates::awaited(&ctx).await?) }),
+        },
+        ActionDef {
             name: "payroll.rate",
             permission: "payroll.admin",
             kind: ActionKind::Read,

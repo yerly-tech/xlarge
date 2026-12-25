@@ -9,7 +9,7 @@ asks = ["bu ayın bordrosunu hazırlamak", "bu yılın bordro parametrelerini y�
 Bir **dönem**, bir ayın bordrosudur: **ücret kartı** olan herkes için bir satır, sahibin kabul ettiği **parametrelerle** kuruşuna kadar hesaplanır. **Gerçek bordrodan önce mali müşavirinize kontrol ettirin.**
 
 ## Nasıl yapılır
-1. **Sistem** grubunda **Bordro parametreleri**'ni açın. **Parametre dosyası yükle** bir yılın parametrelerini (Türkiye, 2026) okunduğu adresle yazar; ikincil kaynak işaretlidir. Ya da **Yeni parametre** ile kendiniz yazın. Henüz hiçbir şey hesaplanmaz.
+1. **Sistem** grubunda **Bordro parametreleri**'ni açın. **Parametre dosyası yükle** bir yılın parametrelerini (Türkiye, 2026 ve yayımlandığı kadarıyla 2027) okunduğu adresle yazar; ikincil kaynak işaretlidir. Henüz yayımlanmamış bir tutar tahmin verilmeden adıyla listelenir ve ona ihtiyaç duyan ay hesaplanmaz. Ya da **Yeni parametre** ile kendiniz yazın. Henüz hiçbir şey hesaplanmaz.
 2. Sahip bunları okur ve **Dönemi kabul et**'e basar: o günlerin dönemleri artık bunlarla hesaplanır.
 3. **Ücret kartları**: **Yeni ücret kartı** bir kişiye bir günden itibaren aylık brüt ücret verir; nakdî yemek, yol ve engellilik derecesiyle. Zam, daha sonraki bir günden yeni karttır. Ayın içinde başlayan bir kart ayı böler: ondan önceki günler önceki kartın ücretiyle ödenir ve ay yine 30 SGK günü sayılır. Yalnız ayın ilk gününde kartı olmayan kişi, o ay işe girmiş gibi kendi günleri kadar ödenir. Yemek, yol ve engellilik, ayın son gününde geçerli kartınkidir. Sonraki bir kart kapanmış bir ayı asla değiştirmez.
 4. **Bordro**: bir ay için **Yeni dönem**, sonra **Hesapla**. Her rakamı görmek için bir satırı açın; taslakken ücret dışında ödeneni **Değiştir** ile yazın.

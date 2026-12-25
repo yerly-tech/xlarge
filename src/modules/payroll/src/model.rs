@@ -95,7 +95,7 @@ pub struct Accepting {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Loading {
-    /// One of the files the product offers: `tr-2026`.
+    /// One of the files the product offers: `tr-2026`, `tr-2027`.
     pub file: String,
 }
 
@@ -109,6 +109,18 @@ pub struct Loaded {
     pub left: Vec<String>,
     /// The rows there already whose value is not the file's.
     pub differs: Vec<Differs>,
+}
+
+/// A figure a file of the product still awaits: the rate, its days, and who
+/// publishes it when.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Awaited {
+    pub key: String,
+    pub first_day: String,
+    pub last_day: String,
+    pub note: String,
+    pub file: String,
 }
 
 /// A row that is there and what the file says instead.
