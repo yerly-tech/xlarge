@@ -52,11 +52,8 @@ struct SealedPair {
     #[serde(rename = "apiKey")]
     api_key: String,
     secret: String,
-    #[serde(
-        rename = "merchantSalt",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(rename = "merchantSalt", default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     merchant_salt: Option<String>,
 }
 
