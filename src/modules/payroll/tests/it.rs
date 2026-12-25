@@ -4,5 +4,6 @@
 //! here, or the platform's `tests/source.rs` says it never runs.
 
 mod exemption;
+mod files;
 mod overtime;
 mod rules;

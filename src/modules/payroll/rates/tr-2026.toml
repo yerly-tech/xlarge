@@ -2,7 +2,8 @@
 # (spec 130, decision 8). Offered to a workspace's owner, who accepts them for
 # a period before a run of that period works out; nothing here is used until
 # then. Read from primary sources on 2026-10-14, every
-# row with the address it was read at. A row marked `secondary` rests on a
+# row with the address it was read at; the meal exempt from social security
+# and the severance ceilings again on 2026-12-25 (version 2). A row marked `secondary` rests on a
 # secondary source only: check it first. Check every row with your
 # accountant before a real payroll.
 #
@@ -10,7 +11,7 @@
 # wage's income and stamp tax exemptions, and the employer's cost.
 
 file = "tr-2026"
-version = 1
+version = 2
 read_on = "2026-10-14"
 
 [[rows]]
@@ -179,13 +180,13 @@ note = "Income Tax General Communique 332 art. 3/2-c-c: travel, a working day."
 
 [[rows]]
 rate = "meal_sgk_exempt_daily"
-value = "253.23"
+value = "158"
 first_day = "2026-01-01"
 last_day = "2026-04-16"
 kind = "yearly"
 secondary = true
-source = "https://www.resmigazete.gov.tr/eskiler/2025/12/20251226-6.pdf"
-note = "The regulation's 23% of the daily gross minimum wage (1101.00); its own text was not read at a primary source."
+source = "https://www.alomaliye.com/2026/01/08/sgk-genelgesi-2026-2/"
+note = "The institution's circular 2026/2, section 1.4: 158.00 a day, read in a copy of its text; its own page was not found. It named the whole of 2026, until law 7577 changed the figure on 17 April. Version 1 of this file said 253.23."
 
 [[rows]]
 rate = "meal_sgk_exempt_daily"
@@ -230,7 +231,7 @@ value = "64948.77"
 first_day = "2026-01-01"
 last_day = "2026-06-30"
 kind = "half_yearly"
-source = "https://csgb.gov.tr/yayinlar/calisma-hayati-istatistikleri-e-bulteni/eylul-2026/ucret-ve-sendikal-istatistikler.html"
+source = "https://csgb.gov.tr/Media/ydelgoxf/kidem-tazminati-yillar-1980-2026.pdf"
 
 [[rows]]
 rate = "severance_ceiling"
@@ -238,6 +239,5 @@ value = "73729.87"
 first_day = "2026-07-01"
 last_day = "2026-12-31"
 kind = "half_yearly"
-secondary = true
-source = "https://csgb.gov.tr/yayinlar/calisma-hayati-istatistikleri-e-bulteni/eylul-2026/ucret-ve-sendikal-istatistikler.html"
-note = "Some secondary sources write 73729.84; the Treasury's circular was not read."
+source = "https://csgb.gov.tr/Media/ydelgoxf/kidem-tazminati-yillar-1980-2026.pdf"
+note = "The ministry's own list of ceilings, 1980 to 2026."

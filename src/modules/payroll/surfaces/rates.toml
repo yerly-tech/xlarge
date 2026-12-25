@@ -173,7 +173,7 @@ parent = "filter"
 field = "show"
 label = "payroll.field.show"
 input = "choice"
-options = ["all", "waiting", "accepted"]
+options = ["all", "waiting", "accepted", "differs"]
 option_prefix = "payroll.show."
 default = "all"
 
@@ -193,6 +193,11 @@ grow = true
 [[components.columns]]
 field = "value"
 label = "payroll.field.value"
+format = "decimal"
+
+[[components.columns]]
+field = "fileValue"
+label = "payroll.field.file_value"
 format = "decimal"
 
 [[components.columns]]

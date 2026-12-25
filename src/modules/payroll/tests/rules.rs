@@ -151,7 +151,7 @@ pub(crate) async fn world() -> Result<World> {
 }
 
 impl World {
-    async fn as_(&self, email: &str) -> Result<Ctx> {
+    pub(crate) async fn as_(&self, email: &str) -> Result<Ctx> {
         at(
             &self.db,
             &self.handle,
@@ -892,7 +892,7 @@ async fn turkey_s_file_works_the_minimum_wage_out_to_its_sources_figures() -> Re
             .iter()
             .all(|one| !one.accepted && one.row.source.is_some())
     );
-    assert_eq!(listed.iter().filter(|one| one.row.secondary).count(), 3);
+    assert_eq!(listed.iter().filter(|one| one.row.secondary).count(), 2);
     a_card(&world.owner, &world.ben, "2025-06-01", "33030").await?;
     let run = a_run(&world.owner, "2026-01").await?;
     refused_with(worked(&world.owner, &run).await, "payroll.not_accepted");

@@ -43,6 +43,15 @@ pub struct Parameter {
     #[serde(flatten)]
     pub row: ParameterRow,
     pub accepted: bool,
+    /// What the product's file says for some of its days, where that is
+    /// another value: a row accepted before the file was corrected.
+    pub file_differs: bool,
+    pub file_value: Option<Decimal>,
+    pub file_source: Option<String>,
+    pub file_note: Option<String>,
+    /// Whether this person may take the file's value for the days no closed
+    /// run used, if any is left.
+    pub may_take: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -53,7 +62,8 @@ pub struct ParameterFilter {
     pub year: Option<String>,
     #[serde(default)]
     pub key: Option<String>,
-    /// `all` (the default), `waiting` (not accepted) or `accepted`.
+    /// `all` (the default), `waiting` (not accepted), `accepted`, or
+    /// `differs` (the product's file says another value).
     #[serde(default)]
     pub show: Option<String>,
 }
@@ -97,6 +107,19 @@ pub struct Loaded {
     pub file: String,
     pub written: usize,
     pub left: Vec<String>,
+    /// The rows there already whose value is not the file's.
+    pub differs: Vec<Differs>,
+}
+
+/// A row that is there and what the file says instead.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Differs {
+    pub id: String,
+    pub key: String,
+    pub first_day: String,
+    pub value: Decimal,
+    pub file_value: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]

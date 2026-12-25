@@ -13,7 +13,7 @@ uses = ["attendance"]
 schema = []
 actions = [
   "payroll.rates", "payroll.rate", "payroll.add_rate", "payroll.delete_rate", "payroll.accept",
-  "payroll.load_file", "payroll.settings", "payroll.set_settings",
+  "payroll.take_rate", "payroll.load_file", "payroll.settings", "payroll.set_settings",
   "payroll.cards", "payroll.card", "payroll.add_card",
   "payroll.runs", "payroll.run", "payroll.create_run", "payroll.work_out", "payroll.change_line",
   "payroll.review", "payroll.reopen", "payroll.close", "payroll.cancel",
@@ -155,6 +155,7 @@ quantities = [
 money = [
   "payroll.add_rate",
   "payroll.delete_rate",
+  "payroll.take_rate",
   "payroll.accept",
   "payroll.load_file",
   "payroll.set_settings",

@@ -18,8 +18,12 @@ value, its first and last day, how often it changes (yearly, every six
 months, by law), where it was read and whether only a secondary source said
 so. The keys are names (`rates::KEYS`); none has a value here. The product
 offers a file of a year's rates (`rates/tr-2026.toml`, from Yerly Tech's
-research, every row with its source's address, three marked secondary);
-loading it writes rows nobody has accepted. **A month whose rates are not
+research, every row with its source's address, two marked secondary);
+loading it writes rows nobody has accepted. Where a row already there has
+another value than the file, the list and the row show both
+(`fileValue`), and `payroll.take_rate` puts the file's in its place for the
+days after the last closed month: the closed months' days stay a row of the
+old value, accepted by whom it was, and the new row waits for the owner. **A month whose rates are not
 all accepted, or not all there, does not work out**: the owner accepts a
 period (`payroll.accept`).
 

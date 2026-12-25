@@ -9853,7 +9853,7 @@
     {
       "name": "payroll.rates",
       "module": "payroll",
-      "summary": "The payroll rates of a year, each with its days, its source and whether the owner accepted it",
+      "summary": "The payroll rates of a year, each with its days, its source, whether the owner accepted it and what the product's file says where it differs",
       "permission": "payroll.admin",
       "kind": "read",
       "confirm": false
@@ -9905,6 +9905,14 @@
       "permission": "payroll.admin",
       "kind": "read",
       "confirm": false
+    },
+    {
+      "name": "payroll.take_rate",
+      "module": "payroll",
+      "summary": "Take the value the product's rates file gives in place of a payroll rate, for the days no closed run used; it waits for the owner to accept it",
+      "permission": "payroll.admin",
+      "kind": "write",
+      "confirm": true
     },
     {
       "name": "payroll.work_out",

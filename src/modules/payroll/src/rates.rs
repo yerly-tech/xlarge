@@ -17,8 +17,8 @@ use xlarge_platform::identity::Role;
 use xlarge_platform::wire::tidy;
 
 use crate::model::{
-    Accepting, Loaded, Loading, NewParameter, Parameter, ParameterFilter, ParameterRow, Settings,
-    SettingsChange,
+    Accepting, Differs, Loaded, Loading, NewParameter, Parameter, ParameterFilter, ParameterRow,
+    Settings, SettingsChange,
 };
 use crate::working::{Piece, Rates};
 
@@ -88,11 +88,111 @@ pub fn day_text(day: NaiveDate) -> String {
     day.format("%Y-%m-%d").to_string()
 }
 
-fn shown(row: ParameterRow) -> Parameter {
+/// A row as it is shown: whether it is accepted, and what the product's file
+/// says instead where it says another value for some of its days.
+fn shown(row: ParameterRow, files: &[File], closed: Option<&str>, owner: bool) -> Parameter {
+    let accepted = row.accepted_by_email.is_some();
+    let (other, days) = match other_in_a_file(&row, files, closed) {
+        Some((other, days)) => (Some(other), days),
+        None => (None, None),
+    };
     Parameter {
-        accepted: row.accepted_by_email.is_some(),
+        may_take: days.is_some() && (owner || !accepted),
+        file_differs: other.is_some(),
+        file_value: other.as_ref().map(|file| file.value),
+        file_source: other.as_ref().map(|file| file.source.clone()),
+        file_note: other.and_then(|file| file.note),
+        accepted,
         row,
     }
+}
+
+/// Whether two stretches of days share one; no last day is no end.
+fn meet(first: &str, last: Option<&str>, other_first: &str, other_last: Option<&str>) -> bool {
+    last.is_none_or(|last| other_first <= last) && other_last.is_none_or(|last| first <= last)
+}
+
+/// The first and last day a file's value may take of a row.
+type Days = (NaiveDate, Option<NaiveDate>);
+
+/// What the product's files say instead of a row, where they give its rate
+/// another value on some of its days, and the days that value may take: the
+/// first with a day left to take, or the first of all when none has one.
+fn other_in_a_file(
+    row: &ParameterRow,
+    files: &[File],
+    closed: Option<&str>,
+) -> Option<(FileValue, Option<Days>)> {
+    let mut others = files.iter().flat_map(|file| {
+        file.rows
+            .iter()
+            .filter(|one| {
+                one.key == row.key
+                    && meet(
+                        &one.first_day,
+                        one.last_day.as_deref(),
+                        &row.first_day,
+                        row.last_day.as_deref(),
+                    )
+            })
+            .filter_map(move |one| {
+                let value = Decimal::from_str_exact(one.value.trim()).ok()?;
+                let other = (value != row.value).then(|| FileValue {
+                    tag: file.tag(),
+                    value,
+                    first_day: one.first_day.clone(),
+                    last_day: one.last_day.clone(),
+                    kind: one.kind.clone(),
+                    source: one.source.clone(),
+                    secondary: one.secondary,
+                    note: one.note.clone(),
+                })?;
+                let days = days_to_take(row, &other, closed);
+                Some((other, days))
+            })
+    });
+    let first = others.next()?;
+    if first.1.is_some() {
+        return Some(first);
+    }
+    Some(others.find(|(_, days)| days.is_some()).unwrap_or(first))
+}
+
+/// The days of a row its file's value may take: those both have, after the
+/// last closed month. None when every one of them is in a closed month.
+fn days_to_take(row: &ParameterRow, file: &FileValue, closed: Option<&str>) -> Option<Days> {
+    let day = |text: &str| a_day(text, "firstDay").ok();
+    let mut first = day(&row.first_day)?.max(day(&file.first_day)?);
+    if let Some(month) = closed {
+        let (_, end) = crate::runs::month_days(month).ok()?;
+        first = first.max(end.succ_opt()?);
+    }
+    let last = match (row.last_day.as_deref(), file.last_day.as_deref()) {
+        (Some(one), Some(other)) => Some(day(one)?.min(day(other)?)),
+        (Some(one), None) | (None, Some(one)) => Some(day(one)?),
+        (None, None) => None,
+    };
+    last.is_none_or(|last| first <= last)
+        .then_some((first, last))
+}
+
+/// The last month any company closed, if one is: a rate is a shared list, and
+/// a closed month's rates stay.
+async fn last_closed_month(handle: &Handle) -> Result<Option<String>> {
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT VALUE month FROM payroll_run WHERE state = 'closed'
+                 ORDER BY month DESC LIMIT 1",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let months: Vec<String> = found.take(0).map_err(AppError::from)?;
+    Ok(months.into_iter().next())
+}
+
+fn every_file() -> Result<Vec<File>> {
+    FILES.iter().map(|(name, _)| file_of(name)).collect()
 }
 
 /// Every row in force on some day between two days, both counted.
@@ -129,14 +229,18 @@ pub async fn list(ctx: &Ctx, filter: ParameterFilter) -> Result<Vec<Parameter>> 
         .ok_or_else(|| AppError::new("payroll.bad_year").on_field("year"))?;
     let key = tidy(filter.key);
     let show = tidy(filter.show).unwrap_or_else(|| "all".into());
+    let files = every_file()?;
+    let closed = last_closed_month(ctx.handle()).await?;
+    let owner = ctx.role() == Role::Owner;
     Ok(rows_between(ctx.handle(), from, until)
         .await?
         .into_iter()
         .filter(|row| key.as_ref().is_none_or(|key| row.key == *key))
-        .map(shown)
+        .map(|row| shown(row, &files, closed.as_deref(), owner))
         .filter(|row| match show.as_str() {
             "waiting" => !row.accepted,
             "accepted" => row.accepted,
+            "differs" => row.file_differs,
             _ => true,
         })
         .collect())
@@ -179,7 +283,7 @@ pub async fn create(ctx: &Ctx, input: NewParameter) -> Result<Parameter> {
         tidy(input.note),
     )
     .await?;
-    get(ctx.handle(), &id).await
+    get(ctx, &id).await
 }
 
 const DISCOUNT_KEYS: &[&str] = &[
@@ -284,8 +388,9 @@ async fn write(
     Ok(id)
 }
 
-pub async fn get(handle: &Handle, id: &str) -> Result<Parameter> {
-    let mut found = handle
+pub async fn get(ctx: &Ctx, id: &str) -> Result<Parameter> {
+    let mut found = ctx
+        .handle()
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM type::record('payroll_parameter', $id)"
@@ -294,13 +399,19 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Parameter> {
         .await
         .map_err(AppError::from)?;
     let one: Option<ParameterRow> = found.take(0).map_err(AppError::from)?;
-    one.map(shown)
-        .ok_or_else(|| AppError::not_found("payroll.no_such_parameter").with("id", id))
+    let row = one.ok_or_else(|| AppError::not_found("payroll.no_such_parameter").with("id", id))?;
+    let closed = last_closed_month(ctx.handle()).await?;
+    Ok(shown(
+        row,
+        &every_file()?,
+        closed.as_deref(),
+        ctx.role() == Role::Owner,
+    ))
 }
 
 /// A row taken back: one not accepted, or one no closed run's month used.
 pub async fn delete(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
-    let was = get(ctx.handle(), id).await?;
+    let was = get(ctx, id).await?;
     if was.accepted && ctx.role() != Role::Owner {
         return Err(AppError::forbidden("payroll.owner_accepts"));
     }
@@ -319,6 +430,81 @@ pub async fn delete(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
         .run()
         .await?;
     Ok(serde_json::json!({ "deleted": was.row.id, "next": { "screen": "screen:payroll.rates" } }))
+}
+
+/// The value the product's file gives, taken in place of a row's, for the days
+/// no closed run used: a closed month keeps the rates it was worked out on.
+///
+/// The row is written again for the days it keeps, as it was, accepted by whom
+/// it was; the file's value is a row of its own for the rest, and waits for
+/// the owner to accept it like every other. Taking an accepted row's place is
+/// the owner's.
+pub async fn take(ctx: &Ctx, id: &str) -> Result<Parameter> {
+    let was = get(ctx, id).await?;
+    if was.accepted && ctx.role() != Role::Owner {
+        return Err(AppError::forbidden("payroll.owner_accepts"));
+    }
+    let row = was.row;
+    let closed = last_closed_month(ctx.handle()).await?;
+    let (file, days) = other_in_a_file(&row, &every_file()?, closed.as_deref())
+        .ok_or_else(|| AppError::new("payroll.nothing_to_take").on_field("id"))?;
+    let (first, last) = days.ok_or_else(|| AppError::new("payroll.rate_used").on_field("id"))?;
+    let mut kept: Vec<serde_json::Value> = Vec::new();
+    if let Some(day) = first.pred_opt().map(day_text)
+        && row.first_day <= day
+    {
+        kept.push(serde_json::json!({
+            "id": xlarge_platform::ids::new_id(), "first": row.first_day, "last": day,
+        }));
+    }
+    if let Some(day) = last.and_then(|last| last.succ_opt()).map(day_text)
+        && row.last_day.as_ref().is_none_or(|last| *last >= day)
+    {
+        kept.push(serde_json::json!({
+            "id": xlarge_platform::ids::new_id(), "first": day, "last": row.last_day,
+        }));
+    }
+    discount_fits(ctx.handle(), &row.key, file.value, first, last).await?;
+    let made = xlarge_platform::ids::new_id();
+    ctx.handle()
+        .guarded(
+            "UPSERT type::record('payroll_key', $key) SET writes = (writes ?? 0) + 1;
+             LET $was = (SELECT * FROM type::record('payroll_parameter', $id))[0];
+             IF $was = NONE { THROW '{\"code\":\"payroll.no_such_parameter\",\"field\":\"id\"}' };
+             LET $used = (SELECT VALUE id FROM payroll_run WHERE state = 'closed'
+                 AND string::concat(month, '-31') >= $first
+                 AND string::concat(month, '-01') <= ($last ?? '9999-12-31'));
+             IF array::len($used) > 0 {
+                 THROW '{\"code\":\"payroll.rate_used\",\"field\":\"id\"}'
+             };
+             DELETE type::record('payroll_parameter', $id);
+             FOR $part IN $kept {
+                 CREATE type::record('payroll_parameter', $part.id) SET key = $was.key,
+                     value = $was.value, first_day = $part.first, last_day = $part.last ?? NONE,
+                     kind = $was.kind, source = $was.source, secondary = $was.secondary,
+                     file = $was.file, note = $was.note,
+                     accepted_by = $was.accepted_by, accepted_at = $was.accepted_at;
+             };
+             CREATE type::record('payroll_parameter', $made) SET key = $key,
+                 value = <decimal> $value, first_day = $first, last_day = $last ?? NONE,
+                 kind = $kind, source = $source, secondary = $secondary, file = $file,
+                 note = $note ?? NONE;",
+        )
+        .bind("key", &row.key)
+        .bind("id", &row.id)
+        .bind("made", &made)
+        .bind("kept", serde_json::Value::Array(kept))
+        .bind("value", file.value.to_string())
+        .bind("first", day_text(first))
+        .bind("last", last.map(day_text))
+        .bind("kind", file.kind)
+        .bind("source", file.source)
+        .bind("secondary", file.secondary)
+        .bind("file", file.tag)
+        .bind("note", file.note)
+        .run()
+        .await?;
+    get(ctx, &made).await
 }
 
 /// The owner accepts every row in force on some day between two days:
@@ -357,6 +543,25 @@ struct File {
     rows: Vec<FileRow>,
 }
 
+impl File {
+    /// What a row it wrote says it came from: `tr-2026@2`.
+    fn tag(&self) -> String {
+        format!("{}@{}", self.file, self.version)
+    }
+}
+
+/// The value a file gives a rate, with where it was read.
+struct FileValue {
+    tag: String,
+    value: Decimal,
+    first_day: String,
+    last_day: Option<String>,
+    kind: String,
+    source: String,
+    secondary: bool,
+    note: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct FileRow {
     /// The rate's key; `rate` in the file.
@@ -384,13 +589,14 @@ fn file_of(name: &str) -> Result<File> {
 }
 
 /// A file's rows written, none accepted: a row whose rate already has a row
-/// on one of its days is left, and named.
+/// on one of its days is left, and named; one left whose value is another is
+/// named with both, to be taken or not (`take`).
 pub async fn load(ctx: &Ctx, input: Loading) -> Result<Loaded> {
     let file = file_of(input.file.trim())?;
-    let tag = format!("{}@{}", file.file, file.version);
+    let tag = file.tag();
     let mut written = 0;
     let mut left = Vec::new();
-    for row in file.rows {
+    for row in &file.rows {
         let value = Decimal::from_str_exact(row.value.trim())
             .map_err(|_| AppError::internal("payroll.file_unreadable"))?;
         let first = a_day(&row.first_day, "file")?;
@@ -406,10 +612,10 @@ pub async fn load(ctx: &Ctx, input: Loading) -> Result<Loaded> {
             first,
             last,
             &row.kind,
-            Some(row.source),
+            Some(row.source.clone()),
             row.secondary,
             Some(tag.clone()),
-            row.note,
+            row.note.clone(),
         )
         .await
         {
@@ -420,10 +626,28 @@ pub async fn load(ctx: &Ctx, input: Loading) -> Result<Loaded> {
             Err(err) => return Err(err),
         }
     }
+    let days: Vec<&str> = file.rows.iter().map(|row| row.first_day.as_str()).collect();
+    let from = a_day(days.iter().min().copied().unwrap_or_default(), "file")?;
+    let until = a_day("9999-12-31", "file")?;
+    let differs = rows_between(ctx.handle(), from, until)
+        .await?
+        .into_iter()
+        .filter_map(|row| {
+            let other = other_in_a_file(&row, std::slice::from_ref(&file), None)?.0;
+            Some(Differs {
+                id: row.id,
+                key: row.key,
+                first_day: row.first_day,
+                value: row.value,
+                file_value: other.value,
+            })
+        })
+        .collect();
     Ok(Loaded {
         file: tag,
         written,
         left,
+        differs,
     })
 }
 

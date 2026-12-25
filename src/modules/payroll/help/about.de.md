@@ -16,6 +16,7 @@ Ein **Abrechnungsmonat** ist die Lohnabrechnung eines Monats: eine Zeile für je
 5. **Geprüft**, dann **Monat abschließen**: die Lohnzettel sind endgültig, und die Buchhaltung erfährt es einmal.
 
 ## Gut zu wissen
+- Berichtigt eine neuere Parameterdatei einen Wert, den Sie angenommen haben, zeigt **Lohnparameter** beide. Öffnen Sie den Parameter und wählen Sie **Wert der Datei übernehmen**: Abgeschlossene Monate behalten den alten, die Tage danach warten auf die Annahme durch den Inhaber.
 - Ein Parameter ist eine Zeile mit einem ersten und letzten Tag. Ändert er sich im Monat, zählt jeder Tag mit seiner eigenen.
 - Die Einkommensteuer wird auf die bisherige Grundlage des Jahres berechnet; die eigene Einkommen- und Stempelsteuer des Mindestlohns ist befreit. Die Befreiung zählt ab dem Monat, in dem die Person diese Arbeit begann (Eintrittstag der Personalkarte, sonst die erste Lohnkarte), und nicht über eine Unterbrechung.
 - Hat ein abgeschlossener Monat zu wenig einbehalten, weil er ab Januar zählte, sagt es **Berechnen**: bei wem, welcher Monat und um wie viel. Der abgeschlossene Monat bleibt; berichtigen Sie ihn mit Ihrer Steuerberatung.

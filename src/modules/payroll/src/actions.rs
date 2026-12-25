@@ -34,6 +34,11 @@ pub const SUBJECTS: &[SubjectDef] = &[
         id: "id",
     },
     SubjectDef {
+        action: "payroll.take_rate",
+        kind: "payroll_parameter",
+        id: "id",
+    },
+    SubjectDef {
         action: "payroll.add_card",
         kind: "payroll_card",
         id: "id",
@@ -79,7 +84,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: false,
-            summary: "The payroll rates of a year, each with its days, its source and whether the owner accepted it",
+            summary: "The payroll rates of a year, each with its days, its source, whether the owner accepted it and what the product's file says where it differs",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
@@ -99,7 +104,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let input: ById = read(input)?;
-                    out(&rates::get(ctx.handle(), &input.id).await?)
+                    out(&rates::get(&ctx, &input.id).await?)
                 })
             },
         },
@@ -132,6 +137,23 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let input: ById = read(input)?;
                     rates::delete(&ctx, &input.id).await
+                })
+            },
+        },
+        ActionDef {
+            name: "payroll.take_rate",
+            permission: "payroll.admin",
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Take the value the product's rates file gives in place of a payroll rate, for the days no closed run used; it waits for the owner to accept it",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let input: ById = read(input)?;
+                    let made = rates::take(&ctx, &input.id).await?;
+                    let id = made.row.id.clone();
+                    leading_to(&made, "screen:payroll.rate", &id)
                 })
             },
         },
