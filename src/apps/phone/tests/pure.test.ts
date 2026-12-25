@@ -4,6 +4,7 @@ import de from "../client/i18n/de.json";
 import en from "../client/i18n/en.json";
 import tr from "../client/i18n/tr.json";
 import { adapted } from "../client/adapt";
+import { Door } from "../client/door";
 import { faultOf } from "../client/net";
 import { pulling } from "../client/paging";
 import { createVault, type Files } from "../client/vault";
@@ -198,6 +199,53 @@ describe("a list that is pulled", () => {
     expect([at(301, 2_559), at(310, 2_559)]).toEqual([false, false]);
     expect([at(320, 4_900), at(2_600, 4_900)]).toEqual([false, false]);
     expect([at(2_700, 4_900), at(2_710, 4_900)]).toEqual([true, false]);
+  });
+});
+
+describe("pictures by the door", () => {
+  const MB = 1024 * 1024;
+  const png = { headers: { "content-type": "image/png" } };
+  const door = (ask: () => Promise<Response>): Door =>
+    new Door(
+      { origin: "https://erp.example.com", key: "acme" },
+      ask,
+      createVault({ getItem: () => Promise.resolve(null) } as unknown as Files, new FakeSafe() as never),
+      () => "en",
+    );
+
+  test("one with no end is let go of at the limit, and not kept in memory", async () => {
+    let sent = 0;
+    let stopped = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        // A reader that has no limit would never come back.
+        if (sent > 60) controller.close();
+        else controller.enqueue(new Uint8Array(MB));
+      },
+      cancel() {
+        stopped = true;
+      },
+    });
+    const picture = await door(() => Promise.resolve(new Response(endless, png))).picture("logo");
+    expect(picture).toBe(null);
+    expect(stopped).toBe(true);
+    expect(sent).toBeLessThan(25);
+  });
+
+  test("a page of many asks for a few at a time, and gets them all", async () => {
+    let now = 0;
+    let most = 0;
+    const one = door(async () => {
+      now += 1;
+      most = Math.max(most, now);
+      await new Promise<void>((done) => void setTimeout(done, 5));
+      now -= 1;
+      return new Response(new Uint8Array([1, 2, 3]), png);
+    });
+    const drawn = await Promise.all(Array.from({ length: 30 }, (_, n) => one.picture(`p${n}`)));
+    expect(new Set(drawn)).toEqual(new Set(["data:image/png;base64,AQID"]));
+    expect(most).toBeLessThan(5);
   });
 });
 

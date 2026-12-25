@@ -16,6 +16,35 @@ const PICTURE_INSIDE = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]*$/i;
 /** More than a photograph of a phone's own camera takes. */
 const PICTURE_BYTES = 20 * 1024 * 1024;
 
+/** How many pictures are asked for at once, so a page of them does not fill the
+ *  phone's memory with what is on its way. */
+const PICTURES_AT_ONCE = 4;
+
+/** A body of at most `most` bytes; one that goes on is let go of there. */
+async function upTo(most: number, response: Response): Promise<Uint8Array | null> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) return new Uint8Array();
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > most) {
+      void reader.cancel().catch(() => undefined);
+      return null;
+    }
+    parts.push(value);
+  }
+  const whole = new Uint8Array(length);
+  let at = 0;
+  for (const part of parts) {
+    whole.set(part, at);
+    at += part.length;
+  }
+  return whole;
+}
+
 function base64(bytes: Uint8Array): string {
   let text = "";
   // A multiple of three, so that no part but the last one is padded.
@@ -50,6 +79,8 @@ export class Door {
   readonly #vault: SessionVault;
   readonly #language: () => string;
   #token: string | null = null;
+  #pictures = 0;
+  readonly #next: (() => void)[] = [];
 
   constructor(place: Place, ask: Ask, vault: SessionVault, language: () => string) {
     this.place = place;
@@ -147,18 +178,25 @@ export class Door {
     if (url === null || url.origin !== this.place.origin || url.username + url.password !== "") {
       return null;
     }
-    const kept = this.#token !== null && url.pathname.startsWith(FILES);
+    const file = url.pathname.startsWith(FILES) && FILE_ID.test(url.pathname.slice(FILES.length));
+    if (this.#pictures < PICTURES_AT_ONCE) this.#pictures += 1;
+    else await new Promise<void>((go) => void this.#next.push(go));
     try {
+      const token = file ? this.#token : null;
       const response = await this.#ask(url.href, {
-        headers: kept ? { authorization: `Bearer ${this.#token}` } : {},
+        headers: token === null ? {} : { authorization: `Bearer ${token}` },
       });
       const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
       if (!response.ok || !PICTURE.test(type)) return null;
       if (Number(response.headers.get("content-length") ?? 0) > PICTURE_BYTES) return null;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      return bytes.length > PICTURE_BYTES ? null : `data:${type};base64,${base64(bytes)}`;
+      const bytes = await upTo(PICTURE_BYTES, response);
+      return bytes === null ? null : `data:${type};base64,${base64(bytes)}`;
     } catch {
       return null;
+    } finally {
+      const next = this.#next.shift();
+      if (next === undefined) this.#pictures -= 1;
+      else next();
     }
   }
 

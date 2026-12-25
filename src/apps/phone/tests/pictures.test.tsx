@@ -96,6 +96,12 @@ describe("a picture", () => {
     }
   });
 
+  test("takes the session to a file of the server's by its id, and nowhere else", async () => {
+    const { app } = await withPictures(`${ONE}${FILES}..%2faction`);
+    await app.waitFor(`text:${en["picture.none"]}`);
+    expect(askedFor(app).map((each) => each.as)).toEqual([undefined]);
+  });
+
   test("that is no picture, or is not there, shows its words, or that there is one", async () => {
     for (const src of ["page", "drawing", "gone"]) {
       const { app } = await withPictures(src);

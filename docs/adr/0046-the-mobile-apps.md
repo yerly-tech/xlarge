@@ -279,7 +279,8 @@ and the property that names it: a form sends its write from its own button.
 `QrCode` what it draws: the server's own drawing when it is shapes alone, and any
 address through the app's door. No other part of the renderer takes an address to
 the phone; `tests/pictures.test.tsx` lists them all and fails when one comes that
-nobody has looked at. A picture is asked
+nobody has looked at. A picture is let go of at 20 MB while it is read, and four
+are asked for at once. A picture is asked
 for only at the server the person joined, with no redirect and no cookies, and
 the session goes only to `/api/v1/files/`. PNG, JPEG, GIF and WebP are drawn;
 anything else, and any other host, shows the picture's words. The catalog
