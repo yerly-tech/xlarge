@@ -266,12 +266,13 @@ pub(super) fn definitions() -> Vec<ActionDef> {
                         return Err(AppError::new("invoice.not_issued").on_field("state"));
                     };
                     let seller = identity::of_invoice(ctx.handle(), &invoice.row.id).await?;
+                    let xml = ubl::file(ctx.handle(), &invoice, &seller).await?;
+                    let missing = crate::needs::lacks(&invoice, &seller, &xml);
                     Ok(serde_json::json!({
                         "rows": invoice.lines,
-                        "printed": {
-                            "xml": ubl::file(ctx.handle(), &invoice, &seller).await?,
-                            "filename": format!("{number}.xml"),
-                        },
+                        "state": crate::needs::state_of(&missing),
+                        "missing": missing,
+                        "printed": { "xml": xml, "filename": format!("{number}.xml") },
                     }))
                 })
             },

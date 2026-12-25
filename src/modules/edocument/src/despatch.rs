@@ -8,7 +8,9 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_module_invoice::published::{PartyOf, party_address, party_parts};
+use xlarge_module_invoice::published::{
+    Missing, PartyOf, each_once, parties_lack, party_address, party_parts, state_of,
+};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -66,6 +68,11 @@ pub struct DespatchFile {
     pub number: String,
     pub xml: String,
     pub filename: String,
+    /// `kept`: whole, and the same bytes at every download. `incomplete`: from
+    /// before the rules, given as it can be written, and not kept.
+    pub state: String,
+    /// What an incomplete one lacks, in the words a new one is refused with.
+    pub missing: Vec<Missing>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -301,7 +308,7 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
         ..
     }) = before
     {
-        return Ok(handed(source.id, number, xml));
+        return Ok(handed(source.id, number, xml, Vec::new()));
     }
     if source.lines.is_empty() {
         return Err(AppError::new("edocument.despatch_needs_lines").on_field("lines"));
@@ -380,7 +387,7 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
             keep_file(handle, &source.id, xml).await?
         }
     };
-    Ok(handed(source.id, taken.number, xml))
+    Ok(handed(source.id, taken.number, xml, Vec::new()))
 }
 
 /// The file of an advice that has its number and no file kept: one issued
@@ -388,7 +395,7 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
 /// The goods have left, so nothing is asked and nothing refused: it is written
 /// with what the row, the customer and the seller have. It is kept once it
 /// lacks nothing. Until then what is filled in later still reaches it, as it
-/// did when every download was written anew.
+/// did when every download was written anew, and the answer says what it lacks.
 async fn given(
     ctx: &Ctx,
     source: &xlarge_module_stock::published::DespatchSource,
@@ -416,7 +423,7 @@ async fn given(
     };
     let taken = keep(handle, &source.id, None, whole).await?;
     if let Some(xml) = taken.xml {
-        return Ok(handed(source.id.clone(), taken.number, xml));
+        return Ok(handed(source.id.clone(), taken.number, xml, Vec::new()));
     }
     let parties = Parties {
         customer: &customer,
@@ -424,20 +431,58 @@ async fn given(
         seller: &seller,
     };
     let xml = written(source, &parties, &taken, &taken.number)?;
-    let xml = if check(&xml).is_ok() {
-        keep_file(handle, &source.id, xml).await?
-    } else {
-        xml
+    let (xml, missing) = match check(&xml) {
+        Ok(_) => (keep_file(handle, &source.id, xml).await?, Vec::new()),
+        Err(refusal) => {
+            let missing = lacking(&xml, &parties, &taken, refusal);
+            (xml, missing)
+        }
     };
-    Ok(handed(source.id.clone(), taken.number, xml))
+    Ok(handed(source.id.clone(), taken.number, xml, missing))
 }
 
-fn handed(id: String, number: String, xml: String) -> DespatchFile {
+/// Everything this file lacks: what a new one is asked for, in the same words,
+/// then any other rule it breaks. `refusal` is what the check stopped at.
+fn lacking(xml: &str, parties: &Parties<'_>, kept: &Kept, refusal: AppError) -> Vec<Missing> {
+    use crate::rules::said;
+    let mut found = parties_lack(parties.seller, parties.customer);
+    found.extend(kept.lacks(parties.customer));
+    // Said above already, by the card or the form each is filled in on.
+    let asked = [
+        &said::TAX_NUMBER,
+        &said::PARTY_NAME,
+        &said::PERSON,
+        &said::DESPATCH_DISTRICT,
+        &said::DESPATCH_CITY,
+        &said::DESPATCH_ZIP,
+        &said::CARRIER_OR_DRIVER,
+        &said::PLATE,
+    ];
+    for broken in crate::rules::broken(xml).unwrap_or_default() {
+        if asked.contains(&broken.rule) {
+            continue;
+        }
+        found.push(if *broken.rule == said::FOREIGN_PLATE_SHAPE {
+            // Stored with the number, and a stored plate stays.
+            AppError::new("edocument.despatch_plate_stays").with("about", &broken.about)
+        } else {
+            broken.refusal()
+        });
+    }
+    if found.is_empty() {
+        found.push(refusal);
+    }
+    each_once(found)
+}
+
+fn handed(id: String, number: String, xml: String, missing: Vec<Missing>) -> DespatchFile {
     DespatchFile {
         id,
         filename: format!("{number}.xml"),
         number,
         xml,
+        state: state_of(&missing).into(),
+        missing,
     }
 }
 
@@ -611,13 +656,19 @@ impl Kept {
 
     /// Refuse, naming what is missing, before a number is taken.
     fn asked_for(&self, customer: &xlarge_module_partners::published::Fiscal) -> Result<()> {
+        self.lacks(customer).into_iter().next().map_or(Ok(()), Err)
+    }
+
+    /// Everything a new advice is refused for, in the order asked.
+    fn lacks(&self, customer: &xlarge_module_partners::published::Fiscal) -> Vec<AppError> {
         let missing = |code: &str, field: &str| {
-            Err(AppError::new(code)
+            AppError::new(code)
                 .with("partner", &customer.name)
-                .on_field(field))
+                .on_field(field)
         };
+        let mut lacks = Vec::new();
         if !customer.zip.as_deref().is_some_and(crate::rules::zip_ok) {
-            return missing("edocument.despatch_needs_zip", "zip");
+            lacks.push(missing("edocument.despatch_needs_zip", "zip"));
         }
         let driver = [
             &self.driver_first_name,
@@ -626,22 +677,25 @@ impl Kept {
         ];
         let named = driver.iter().filter(|part| part.is_some()).count();
         if named == 0 && self.carrier_name.is_none() {
-            return missing("edocument.despatch_needs_carrier", "driverFirstName");
+            lacks.push(missing(
+                "edocument.despatch_needs_carrier",
+                "driverFirstName",
+            ));
         }
         if named > 0 && named < driver.len() {
-            return missing("edocument.despatch_needs_driver", "driverNumber");
+            lacks.push(missing("edocument.despatch_needs_driver", "driverNumber"));
         }
         if named > 0 && self.plate.is_none() {
-            return missing("edocument.despatch_needs_plate", "plate");
+            lacks.push(missing("edocument.despatch_needs_plate", "plate"));
         }
-        self.plate_as_said()?;
+        lacks.extend(self.plate_as_said().err());
         if self.carrier_name.is_some() && self.carrier_tax_number.is_none() {
-            return missing(
+            lacks.push(missing(
                 "edocument.despatch_needs_carrier_number",
                 "carrierTaxNumber",
-            );
+            ));
         }
-        Ok(())
+        lacks
     }
 }
 

@@ -16,6 +16,9 @@
 //! file with the authority. Its invoices take the e-Archive profile because
 //! every invoice has one, and are not held to the list.
 
+use std::collections::BTreeMap;
+
+use serde::Serialize;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -23,6 +26,45 @@ use crate::identity::Kept;
 use crate::model::{Identity, Invoice, InvoiceRow};
 use crate::notes::Note;
 use crate::rules::{self, Broken, Side, said};
+
+/// One thing the file of an old document lacks: the words a new one is refused
+/// with, which say where it is put right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Missing {
+    pub code: String,
+    pub params: BTreeMap<String, String>,
+}
+
+impl From<AppError> for Missing {
+    fn from(refusal: AppError) -> Self {
+        Self {
+            code: refusal.code,
+            params: refusal.params,
+        }
+    }
+}
+
+/// Where a file stands: whole and the same at every download, or `incomplete`,
+/// which is given as it can be written and not kept.
+pub fn state_of(missing: &[Missing]) -> &'static str {
+    if missing.is_empty() {
+        "kept"
+    } else {
+        "incomplete"
+    }
+}
+
+/// Each thing once, in the order found.
+pub fn each_once(found: impl IntoIterator<Item = AppError>) -> Vec<Missing> {
+    let mut out: Vec<Missing> = Vec::new();
+    for one in found.into_iter().map(Missing::from) {
+        if !out.contains(&one) {
+            out.push(one);
+        }
+    }
+    out
+}
 
 fn blank(text: Option<&str>) -> bool {
     text.is_none_or(|text| text.trim().is_empty())
@@ -96,8 +138,18 @@ pub(crate) async fn fill(handle: &Handle, row: &mut InvoiceRow) -> Result<()> {
     Ok(())
 }
 
+/// The first of these, as a refusal.
+fn first(lacks: Vec<AppError>) -> Result<()> {
+    lacks.into_iter().next().map_or(Ok(()), Err)
+}
+
 fn own(identity: &Identity) -> Result<()> {
-    for (value, code, field) in [
+    first(own_lacks(identity))
+}
+
+/// Everything the seller lacks.
+fn own_lacks(identity: &Identity) -> Vec<AppError> {
+    let mut lacks: Vec<AppError> = [
         (
             &identity.legal_name,
             "invoice.file_needs_own_name",
@@ -114,17 +166,17 @@ fn own(identity: &Identity) -> Result<()> {
             "invoice.file_needs_own_district",
             "district",
         ),
-    ] {
-        if blank(value.as_deref()) {
-            return Err(AppError::new(code).on_field(field));
-        }
-    }
+    ]
+    .into_iter()
+    .filter(|(value, _, _)| blank(value.as_deref()))
+    .map(|(_, code, field)| AppError::new(code).on_field(field))
+    .collect();
     if a_person(identity.tax_number.as_deref())
         && (blank(identity.first_name.as_deref()) || blank(identity.family_name.as_deref()))
     {
-        return Err(AppError::new("invoice.file_needs_own_person").on_field("firstName"));
+        lacks.push(AppError::new("invoice.file_needs_own_person").on_field("firstName"));
     }
-    Ok(())
+    lacks
 }
 
 /// What a customer's part of the file is read from.
@@ -135,6 +187,19 @@ struct Buyer<'a> {
     district: Option<&'a str>,
     first_name: Option<&'a str>,
     family_name: Option<&'a str>,
+}
+
+impl<'a> From<&'a xlarge_module_partners::published::Fiscal> for Buyer<'a> {
+    fn from(found: &'a xlarge_module_partners::published::Fiscal) -> Self {
+        Self {
+            name: &found.name,
+            tax_number: found.tax_number.as_deref(),
+            city: found.city.as_deref(),
+            district: found.district.as_deref(),
+            first_name: found.first_name.as_deref(),
+            family_name: found.family_name.as_deref(),
+        }
+    }
 }
 
 impl<'a> From<&'a InvoiceRow> for Buyer<'a> {
@@ -151,6 +216,11 @@ impl<'a> From<&'a InvoiceRow> for Buyer<'a> {
 }
 
 fn customer(buyer: &Buyer<'_>) -> Result<()> {
+    first(customer_lacks(buyer))
+}
+
+/// Everything the customer lacks.
+fn customer_lacks(buyer: &Buyer<'_>) -> Vec<AppError> {
     let mut asked = vec![
         (
             buyer.tax_number,
@@ -172,14 +242,26 @@ fn customer(buyer: &Buyer<'_>) -> Result<()> {
             "familyName",
         ));
     }
-    for (value, code, field) in asked {
-        if blank(value) {
-            return Err(AppError::new(code)
+    asked
+        .into_iter()
+        .filter(|(value, _, _)| blank(*value))
+        .map(|(_, code, field)| {
+            AppError::new(code)
                 .with("partner", buyer.name)
-                .on_field(field));
-        }
-    }
-    Ok(())
+                .on_field(field)
+        })
+        .collect()
+}
+
+/// Everything the two parties of an old despatch advice lack, as a new one is
+/// asked for it.
+pub fn parties_lack(
+    seller: &Identity,
+    buyer: &xlarge_module_partners::published::Fiscal,
+) -> Vec<AppError> {
+    let mut lacks = own_lacks(seller);
+    lacks.extend(customer_lacks(&Buyer::from(buyer)));
+    lacks
 }
 
 /// The seller and this customer, asked for a despatch advice.
@@ -191,14 +273,7 @@ pub(crate) async fn parties(
     let (found, country) = known(handle, partner)
         .await?
         .ok_or_else(|| AppError::not_found("invoice.no_such_partner").on_field("partner"))?;
-    customer(&Buyer {
-        name: &found.name,
-        tax_number: found.tax_number.as_deref(),
-        city: found.city.as_deref(),
-        district: found.district.as_deref(),
-        first_name: found.first_name.as_deref(),
-        family_name: found.family_name.as_deref(),
-    })?;
+    customer(&Buyer::from(&found))?;
     Ok((found, country))
 }
 
@@ -225,14 +300,7 @@ pub async fn card(handle: &Handle, partner: &str) -> Result<()> {
     let Some(found) = found.filter(|_| fiscal.e_invoice) else {
         return Ok(());
     };
-    customer(&Buyer {
-        name: &found.name,
-        tax_number: found.tax_number.as_deref(),
-        city: found.city.as_deref(),
-        district: found.district.as_deref(),
-        first_name: found.first_name.as_deref(),
-        family_name: found.family_name.as_deref(),
-    })
+    customer(&Buyer::from(&found))
 }
 
 /// Answers partners' question when somebody switches a partner's automatic
@@ -299,7 +367,25 @@ struct About<'a> {
     unexplained: Option<&'a str>,
 }
 
-impl About<'_> {
+impl<'a> About<'a> {
+    fn of(issued: &'a Invoice, profile: &'a str) -> Self {
+        Self {
+            row: &issued.row,
+            profile,
+            lines: issued
+                .lines
+                .iter()
+                .map(|line| Said {
+                    description: &line.row.description,
+                    exemption: line.row.exemption_code.as_deref(),
+                    withholding: line.row.withholding_code.as_deref(),
+                    free: line.row.vat_rate.is_zero() || line.vat.is_zero(),
+                })
+                .collect(),
+            unexplained: crate::ubl::unexplained(issued),
+        }
+    }
+
     /// The first line that is so, by its description.
     fn line(&self, is: impl Fn(&Said<'_>) -> bool) -> &str {
         self.lines
@@ -462,21 +548,7 @@ pub(crate) fn before_issue(
         parties.customer_gln.as_deref(),
     );
     let first = broken(&file, today)?;
-    let about = About {
-        row,
-        profile,
-        lines: issued
-            .lines
-            .iter()
-            .map(|line| Said {
-                description: &line.row.description,
-                exemption: line.row.exemption_code.as_deref(),
-                withholding: line.row.withholding_code.as_deref(),
-                free: line.row.vat_rate.is_zero() || line.vat.is_zero(),
-            })
-            .collect(),
-        unexplained: crate::ubl::unexplained(issued),
-    };
+    let about = About::of(issued, profile);
     // The place the goods go to is asked for before what each of them is.
     if leaves
         && blank(row.customer_city.as_deref())
@@ -490,6 +562,46 @@ pub(crate) fn before_issue(
         Some(broken) => Err(about.refusal(&broken)),
         None => Ok(()),
     }
+}
+
+/// What the file of an invoice from before the rules lacks: that file is given
+/// as it was, whatever the authority says of it now. Nothing for one issued
+/// under them, which was held to them first, and for one that is not held to
+/// them.
+pub(crate) fn lacks(issued: &Invoice, seller: &Identity, file: &str) -> Vec<Missing> {
+    let row = &issued.row;
+    let Some(profile) = row.profile.as_deref() else {
+        return Vec::new();
+    };
+    if row.file_rules.is_some() || (profile == "earsiv" && row.base_currency != "TRY") {
+        return Vec::new();
+    }
+    let about = About::of(issued, profile);
+    let Ok(all) = rules::broken(file) else {
+        return each_once([breaks("XML", "?")]);
+    };
+    each_once(all.iter().flat_map(|broken| {
+        let refusal = about.refusal(broken);
+        // The rules ask a seller without a number for nothing else.
+        let unnamed = *broken.rule == said::TAX_NUMBER
+            && broken.side == Some(Side::Seller)
+            && blank(seller.legal_name.as_deref());
+        let name =
+            unnamed.then(|| AppError::new("invoice.file_needs_own_name").on_field("legalName"));
+        // A rule with no words of its own is a refusal to issue there.
+        let refusal = if refusal.code == "invoice.file_refused" {
+            breaks(broken.rule.name, &broken.about)
+        } else {
+            refusal
+        };
+        name.into_iter().chain([refusal])
+    }))
+}
+
+fn breaks(rule: &str, about: &str) -> AppError {
+    AppError::new("invoice.file_breaks")
+        .with("rule", rule)
+        .with("about", about)
 }
 
 /// The same for a price note, with both parties as they are now. `sold` is

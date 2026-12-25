@@ -409,3 +409,64 @@ async fn an_invoice_issued_before_the_new_rules_keeps_its_file() -> Result<()> {
     assert_eq!(ubl::document(&again, &seller), now);
     Ok(())
 }
+
+/// The file of an invoice from before the rules is given as it was. When the
+/// authority would refuse it, the file's answer and the invoice's own screen
+/// say so, with what it lacks.
+#[tokio::test]
+async fn an_old_invoice_whose_file_is_not_whole_is_said_to_be() -> Result<()> {
+    let world = ready().await?;
+    let sold = issue(&world, &draft(&world, &[(None, "2", "10", "KDV20")]).await?).await?;
+    let id = sold.row.id.clone();
+    let ubl = async |id: &str| {
+        let action = xlarge_module_invoice::actions::definitions()
+            .into_iter()
+            .find(|action| action.name == "invoice.ubl")
+            .expect("the action");
+        (action.handler)(world.ctx.clone(), serde_json::json!({ "id": id })).await
+    };
+    let as_older = async |more: &str| {
+        world
+            .handle
+            .conn()
+            .query(format!(
+                "REMOVE EVENT IF EXISTS invoice_is_frozen_once_issued ON TABLE invoice;
+                 UPDATE type::record('invoice', $id) SET file_rules = NONE{more},
+                     version = version + 1;"
+            ))
+            .bind(("id", id.clone()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    // One issued under them was held to them, and nothing is said.
+    let screen = invoices::presented(&world.handle, &id).await?;
+    assert!(screen.get("fileState").is_none(), "{screen}");
+    assert_eq!(ubl(&id).await?["state"], "kept");
+    // An old one that lacks nothing is as good.
+    as_older("").await?;
+    let screen = invoices::presented(&world.handle, &id).await?;
+    assert!(screen.get("fileState").is_none(), "{screen}");
+    assert_eq!(ubl(&id).await?["state"], "kept");
+
+    as_older(", customer_tax_number = NONE").await?;
+    let answer = ubl(&id).await?;
+    assert_eq!(answer["state"], "incomplete");
+    assert_eq!(
+        answer["missing"][0]["code"],
+        "invoice.file_needs_number_or_names"
+    );
+    let screen = invoices::presented(&world.handle, &id).await?;
+    assert_eq!(screen["fileState"], "incomplete");
+    assert_eq!(screen["fileMissing"], answer["missing"]);
+    let (_, surface) = xlarge_module_invoice::SURFACES
+        .iter()
+        .find(|(name, _)| *name == "invoice.invoice")
+        .expect("the screen");
+    for part in [r#"rows = "/invoice/fileMissing""#, r#"field = "file_state""#] {
+        assert!(surface.contains(part), "the screen has no {part}");
+    }
+    Ok(())
+}

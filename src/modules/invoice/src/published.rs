@@ -73,6 +73,10 @@ pub async fn file_parties_as_they_are(
     crate::needs::known(handle, partner).await
 }
 
+/// What an old document's file lacks, in the words a new one is refused with:
+/// one shape for the invoice's file and the despatch advice's.
+pub use crate::needs::{Missing, each_once, parties_lack, state_of};
+
 /// The three letters a delivery note's file number starts with. `EIR` until
 /// the workspace changes them (spec 163).
 pub async fn despatch_letters(handle: &Handle) -> Result<String> {

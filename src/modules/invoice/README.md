@@ -98,7 +98,9 @@ name it (spec 020).
   a return names, and the seller's Turkish account for a public body. A draft
   is never refused for it. The invoice keeps the rules it was issued under
   (`file_rules`, schema version 39): one issued before them keeps its file as
-  it was (`ubl/before.rs`). Sending the file to the tax authority is the
+  it was (`ubl/before.rs`), and when that file is not whole the invoice's
+  screen and the file's answer (`state`, `missing`) say so, in words, with what
+  it lacks and the screen to put it right on. Sending the file to the tax authority is the
   enterprise sending module's (P5).
 - **A euro invoice's EPC QR** (spec 178, A45). When the invoice is in euro,
   something is still open, the workspace has a legal name, and the invoice's

@@ -256,6 +256,26 @@ async fn one_issued_before_the_rules_is_given_whatever_it_lacks() -> Result<()> 
     assert!(given.xml.contains("<cbc:Name>Deniz Su</cbc:Name>"));
     assert!(given.xml.contains(">34ABC34</cbc:LicensePlateID>"));
     assert!(!broken(&given.xml)?.is_empty(), "it is not whole");
+    // And it says so, with everything a new one would be refused for.
+    let said = |given: &despatch::DespatchFile| -> Vec<String> {
+        given.missing.iter().map(|one| one.code.clone()).collect()
+    };
+    assert_eq!(given.state, "incomplete");
+    assert_eq!(
+        said(&given),
+        [
+            "invoice.file_needs_own_name",
+            "invoice.file_needs_own_tax_number",
+            "invoice.file_needs_own_city",
+            "invoice.file_needs_own_district",
+            "invoice.file_needs_tax_number",
+            "invoice.file_needs_city",
+            "invoice.file_needs_district",
+            "edocument.despatch_needs_zip",
+            "edocument.despatch_needs_carrier",
+        ]
+    );
+    assert_eq!(given.missing[4].params["partner"], "Deniz Su");
 
     // One thing after another is filled in, and each time it is given.
     whole_seller(&world).await?;
@@ -278,14 +298,72 @@ async fn one_issued_before_the_rules_is_given_whatever_it_lacks() -> Result<()> 
         .map(|one| one.rule.name)
         .collect();
     assert_eq!(left, ["DespatchCarrierDriverCheck"], "{}", given.xml);
+    assert_eq!(said(&given), ["edocument.despatch_needs_carrier"]);
 
     // Who drove is typed now. The file is whole, and from here on it stays.
     let whole = despatch::file(&world.ctx, driven(&id)).await?;
     assert_eq!(whole.number, "EIR2026000000007");
     assert!(broken(&whole.xml)?.is_empty(), "{}", whole.xml);
+    assert_eq!((whole.state.as_str(), said(&whole).len()), ("kept", 0));
     write("UPDATE type::record('partner', $customer) SET name = 'Third Name', version += 1;")
         .await?;
     let again = despatch::file(&world.ctx, asked()).await?;
     assert_eq!(again.xml, whole.xml);
+    Ok(())
+}
+
+/// The answer of the action and the screen it opens say the same: this file is
+/// not kept, and what it lacks. A plate that was stored with a letter GIB does
+/// not take stays, and is said to.
+#[tokio::test]
+async fn an_old_advice_that_is_not_whole_is_said_to_be() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let customer = company(&world, "Deniz Su", "1111111114").await?;
+    let id = shipped(&world, &customer).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE type::record('edocument_despatch', $id) SET
+                 number = 'EIR2025000000003', plate = '34.ABC.34';",
+        )
+        .bind(("id", id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let action = xlarge_module_edocument::actions::definitions()
+        .into_iter()
+        .find(|action| action.name == "edocument.download_despatch")
+        .expect("the action");
+    let answer = (action.handler)(world.ctx.clone(), serde_json::json!({ "id": id })).await?;
+    assert_eq!(answer["state"], "incomplete");
+    let codes: Vec<_> = answer["missing"]
+        .as_array()
+        .expect("what it lacks")
+        .iter()
+        .map(|one| one["code"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "edocument.despatch_needs_carrier",
+            "edocument.despatch_plate_stays"
+        ]
+    );
+    assert_eq!(answer["missing"][1]["params"]["about"], "34.ABC.34");
+
+    let (_, screen) = xlarge_module_edocument::SURFACES
+        .iter()
+        .find(|(name, _)| *name == "edocument.despatch_file")
+        .expect("the screen");
+    for part in [
+        r#"rows = "/file/missing""#,
+        r#"params_field = "params""#,
+        r#"field = "state""#,
+    ] {
+        assert!(screen.contains(part), "the screen has no {part}");
+    }
     Ok(())
 }
