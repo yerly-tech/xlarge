@@ -14,12 +14,13 @@ import words from "./fixtures/i18n/words.json";
 export const EMAIL = "ayla@example.com";
 export const PASSWORD = "a password for a test";
 export const CODE = "123456";
-const PAGE = 200;
 
 export interface FakeOptions {
   /** The workspace at this address. */
   readonly key: string;
   readonly customers?: number;
+  /** How many of them it sends at a time. */
+  readonly page?: number;
   readonly secondStep?: boolean;
   /** The host this server names its workspaces under. */
   readonly domain?: string;
@@ -40,14 +41,34 @@ export class FakeServer {
   readonly rows: Row[];
   /** Set to make every request fail as the platform says it. */
   down: string | null = null;
+  /** Screens beside the captured ones, by `screen:` name. */
+  readonly screens = new Map<string, readonly unknown[]>();
+  /** Its files, by path. */
+  readonly files = new Map<string, StubResponse>();
+  /** Reads beside the captured ones: what each answers its input with. */
+  readonly answers = new Map<string, (input: Row) => Row>();
+  /** Writes beside the captured ones: what each does with its input. */
+  readonly writes = new Map<string, (input: Row) => Row>();
+  /** What an action is refused with, by its name. */
+  readonly fails = new Map<string, StubResponse>();
+  /** What was done, each time it was: a write and its input. */
+  readonly did: { readonly name: string; readonly input: Row }[] = [];
+  /** The actions that only read, as `shell.describe` names them. */
+  readonly reads = ["partners.list", "shell.describe"];
+  /** Set to make a write be done and its answer be lost: a proxy answers for
+   *  the server, or nobody does. */
+  loses: "nothing" | "to a proxy" | "for good" = "nothing";
+  readonly #keys = new Map<string, unknown>();
   /** The sessions this server gave and still honours. */
   readonly sessions = new Set<string>();
   readonly #waiting = new Set<string>();
+  readonly #page: number;
   #given = 0;
 
   constructor(origin: string, options: FakeOptions) {
     this.origin = origin;
     this.options = options;
+    this.#page = options.page ?? 200;
     const shape = this.#modelOf(listScreen)["partners"] as Row[];
     this.rows = Array.from({ length: options.customers ?? 3 }, (_, n) => ({
       ...shape[0],
@@ -78,12 +99,28 @@ export class FakeServer {
     const query = String(input["query"] ?? "").toLowerCase();
     const found = this.rows.filter((row) => String(row["name"]).toLowerCase().includes(query));
     const from = Number(input["cursor"] ?? 0);
-    const to = from + PAGE;
+    const to = from + this.#page;
     return { rows: found.slice(from, to), nextCursor: to < found.length ? String(to) : null };
   }
 
   #refused(status: number, code: string): StubResponse {
     return { status, body: { code } };
+  }
+
+  /** A write, once for each retry key, as src/platform/src/once.rs does it. */
+  #write(name: string, input: Row, key: string | undefined, work: () => Row): StubResponse {
+    let body: Row;
+    if (key !== undefined && this.#keys.has(key)) {
+      body = { id: this.#keys.get(key), repeated: true };
+    } else {
+      body = work();
+      this.did.push({ name, input });
+      if (key !== undefined) this.#keys.set(key, body["id"] ?? null);
+    }
+    if (this.loses === "to a proxy") {
+      return { status: 502, headers: { "content-type": "text/html" }, body: "<html>Bad Gateway</html>" };
+    }
+    return this.loses === "for good" ? { delay: 3_600_000 } : { body };
   }
 
   answer(request: StubRequest): StubResponse {
@@ -105,6 +142,8 @@ export class FakeServer {
       const language = url.pathname.split("/").at(-1) as keyof typeof words;
       return { headers: { "x-xl-screens": "*" }, body: words[language] };
     }
+    const kept = this.files.get(url.pathname);
+    if (kept !== undefined) return kept;
     if (url.pathname !== "/api/v1/action") return this.#refused(404, "http.not_found");
     if (!named) return this.#refused(404, "workspace.unknown");
 
@@ -113,6 +152,10 @@ export class FakeServer {
     };
     const token = (request.headers["authorization"] ?? "").replace("Bearer ", "");
     const context = action.context;
+    const drawn = this.screens.get(action.name);
+    if (drawn !== undefined) return { body: drawn };
+    const fails = this.fails.get(action.name);
+    if (fails !== undefined) return fails;
     switch (action.name) {
       case "screen:auth.sign-in":
         return { body: signInScreen };
@@ -141,7 +184,16 @@ export class FakeServer {
       }
     }
     if (!this.sessions.has(token)) return this.#refused(401, "identity.no_session");
+    const key = request.headers["idempotency-key"];
+    const answers = this.answers.get(action.name);
+    if (answers !== undefined) return { body: answers(context) };
+    const write = this.writes.get(action.name);
+    if (write !== undefined) return this.#write(action.name, context, key, () => write(context));
     switch (action.name) {
+      case "shell.describe":
+        return {
+          body: context["reads"] === true ? { reads: [...this.reads, ...this.answers.keys()] } : {},
+        };
       case "auth.sign_out":
         this.sessions.delete(token);
         return { body: null };
@@ -150,7 +202,7 @@ export class FakeServer {
         const more =
           nextCursor === null
             ? {}
-            : { _more: { partners: { action: "partners.list", input: { limit: PAGE }, cursor: nextCursor } } };
+            : { _more: { partners: { action: "partners.list", input: { limit: this.#page }, cursor: nextCursor } } };
         return { body: this.#with(listScreen, () => ({ partners: rows, ...more })) };
       }
       case "partners.list":
@@ -163,12 +215,30 @@ export class FakeServer {
       case "partners.archive": {
         const row = this.rows.find((each) => each["id"] === context["id"]);
         if (row === undefined) return this.#refused(400, "action.bad_input");
-        row["archived"] = true;
-        return { body: row };
+        return this.#write(action.name, context, key, () => {
+          row["archived"] = true;
+          return row;
+        });
       }
     }
     return this.#refused(404, "action.unknown");
   }
+}
+
+/** A screen with these parts, the first of them its root, over this data. */
+export function screen(name: string, parts: readonly Row[], model: Row = {}): readonly unknown[] {
+  const surfaceId = name.slice("screen:".length);
+  return [
+    { version: "1.0", createSurface: { surfaceId, catalogId: "tech.yerly.xlarge/v1" } },
+    {
+      version: "1.0",
+      updateComponents: {
+        surfaceId,
+        components: parts.map((part, n) => (n === 0 ? { ...part, id: "root" } : part)),
+      },
+    },
+    { version: "1.0", updateDataModel: { surfaceId, path: "/", value: model } },
+  ];
 }
 
 /** The phone's safe, standing in for the Keychain and the Keystore. It outlives
@@ -177,12 +247,14 @@ export class FakeSafe {
   readonly items = new Map<string, string>();
   /** How often something was put in. */
   kept = 0;
+  /** How often the app's window was asked to be left out of the open apps. */
+  secured = 0;
   /** What it answers instead of doing what it is asked. It quotes what it was
    *  given, which is the worst a safe could do. */
-  refuses: "nothing" | "to remove" | "everything" = "nothing";
+  refuses: "nothing" | "to read" | "to keep" | "to remove" | "everything" = "nothing";
 
-  readonly #does = <T>(asked: readonly unknown[], removes: boolean, work: () => T): T => {
-    if (this.refuses === "everything" || (removes && this.refuses === "to remove")) {
+  readonly #does = <T>(asked: readonly unknown[], how: string, work: () => T): T => {
+    if (this.refuses === "everything" || this.refuses === how) {
       throw new Error(`the safe refused ${asked.join(" ")}`);
     }
     return work();
@@ -191,15 +263,19 @@ export class FakeSafe {
   /** `open`'s `modules`: this safe in the place of the native one. */
   readonly modules = {
     "phone-safe": {
-      "Safe.read": (name: string) => this.#does([name], false, () => this.items.get(name) ?? null),
+      "Safe.read": (name: string) => this.#does([name], "to read", () => this.items.get(name) ?? null),
       "Safe.keep": (name: string, value: string) =>
-        this.#does([name, value], false, () => {
+        this.#does([name, value], "to keep", () => {
           this.kept += 1;
           this.items.set(name, value);
         }),
-      "Safe.remove": (name: string) => this.#does([name], true, () => void this.items.delete(name)),
-      "Safe.clear": () => this.#does([], true, () => this.items.clear()),
+      "Safe.remove": (name: string) =>
+        this.#does([name], "to remove", () => void this.items.delete(name)),
+      "Safe.clear": () => this.#does([], "to remove", () => this.items.clear()),
       "Safe.leaveOutOfBackup": () => undefined,
+      "Safe.leaveOutOfRecents": () => {
+        this.secured += 1;
+      },
     },
   };
 }

@@ -11,6 +11,7 @@ import {
   type A2uiComponentRenderer,
   type ComponentRegistry,
 } from "a2ui-nsh";
+import { Picture, type PictureParts } from "./Picture";
 import { RowList, onlyRows } from "./RowList";
 import { CATALOG_ID, isObject, type Json } from "./protocol";
 
@@ -170,9 +171,8 @@ const detailNeeds =
     return 200 + longest;
   };
 
-/** The words a drawn part needs that no screen carries. */
-export interface PartWords {
-  readonly translate: (code: string) => string;
+/** What a drawn part needs that no screen carries. */
+export interface PartWords extends PictureParts {
   readonly searchLabel: string;
   readonly emptyLabel: string;
 }
@@ -190,6 +190,7 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
     const draw = registry.resolve(CATALOG_ID, type);
     if (draw !== undefined) registry.register(CATALOG_ID, type, sideways(draw, need));
   }
+  registry.register(CATALOG_ID, "Image", (props) => <Picture part={props} parts={words} />);
   const table = registry.resolve(CATALOG_ID, "Table");
   if (table !== undefined) {
     registry.register(CATALOG_ID, "Table", (props) => (

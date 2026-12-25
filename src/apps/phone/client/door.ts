@@ -2,6 +2,28 @@ import type { Place } from "./address";
 import { NetFault, type Ask } from "./net";
 import { MEDIA_TYPE, PROTOCOL_VERSION, isObject, refusalOf, type Json, type Refusal } from "./protocol";
 import type { SessionVault } from "./vault";
+import { withRetryKey } from "../../web/src/write-key";
+
+/** A file of the server's by its id, which is what a record holds. */
+const FILE_ID = /^[\w-]+$/;
+const FILES = "/api/v1/files/";
+
+/** What is drawn as a picture. A drawing in SVG is a document, which may name
+ *  other addresses, so it is none. */
+const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
+const PICTURE_INSIDE = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]*$/i;
+
+/** More than a photograph of a phone's own camera takes. */
+const PICTURE_BYTES = 20 * 1024 * 1024;
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  // A multiple of three, so that no part but the last one is padded.
+  for (let at = 0; at < bytes.length; at += 24_576) {
+    text += btoa(String.fromCharCode(...bytes.subarray(at, at + 24_576)));
+  }
+  return text;
+}
 
 export type Answer =
   | { readonly kind: "screen"; readonly messages: readonly unknown[] }
@@ -13,6 +35,8 @@ export interface Sent {
   readonly context: Json;
   readonly surfaceId?: string;
   readonly source?: string;
+  /** A write's retry key: the server does what one key names once. */
+  readonly key?: string;
 }
 
 /**
@@ -38,20 +62,33 @@ export class Door {
     return this.#token !== null;
   }
 
-  async resume(): Promise<boolean> {
-    this.#token = await this.#vault.read(this.place);
-    return this.signedIn;
+  /** The session of before: whether there is one, or that the safe refused. */
+  async resume(): Promise<"in" | "out" | "refused"> {
+    const kept = await this.#vault.read(this.place);
+    if (kept === "refused") return "refused";
+    this.#token = kept?.token ?? null;
+    return this.signedIn ? "in" : "out";
   }
 
-  /** A session: kept for the next time the app opens. */
-  async keep(token: string): Promise<void> {
+  /** A session: whether it is kept for the next time the app opens. */
+  async keep(token: string): Promise<boolean> {
     this.#token = token;
-    await this.#vault.keep(this.place, token);
+    return this.#vault.keep(this.place, token);
+  }
+
+  /** The session this door has, offered to the safe again. */
+  async keepAgain(): Promise<boolean> {
+    return this.#token === null || this.#vault.keep(this.place, this.#token);
   }
 
   /** A sign-in that waits for its second step: held, never written down. */
   hold(token: string): void {
     this.#token = token;
+  }
+
+  /** Lets go of what `hold` was given. What the safe has stays there. */
+  letGo(): void {
+    this.#token = null;
   }
 
   async forget(): Promise<void> {
@@ -70,7 +107,7 @@ export class Door {
   async send(sent: Sent): Promise<Answer> {
     const response = await this.#ask(`${this.place.origin}/api/v1/action`, {
       method: "POST",
-      headers: this.#headers(),
+      headers: sent.key === undefined ? this.#headers() : withRetryKey(this.#headers(), sent.key),
       body: JSON.stringify({
         version: PROTOCOL_VERSION,
         action: {
@@ -96,6 +133,33 @@ export class Door {
     }
     if (Array.isArray(body)) return { kind: "screen", messages: body };
     return { kind: "record", record: isObject(body) ? body : {} };
+  }
+
+  /**
+   * A picture a screen names, as a `data:` URL, or `null` where there is none
+   * to draw. Only this server is asked, with every rule of the door, and the
+   * session goes only to where the server keeps its files: a picture of another
+   * host would tell that host who reads which screen, and when.
+   */
+  async picture(source: string): Promise<string | null> {
+    if (PICTURE_INSIDE.test(source)) return source;
+    const url = URL.parse(FILE_ID.test(source) ? FILES + source : source, `${this.place.origin}/`);
+    if (url === null || url.origin !== this.place.origin || url.username + url.password !== "") {
+      return null;
+    }
+    const kept = this.#token !== null && url.pathname.startsWith(FILES);
+    try {
+      const response = await this.#ask(url.href, {
+        headers: kept ? { authorization: `Bearer ${this.#token}` } : {},
+      });
+      const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!response.ok || !PICTURE.test(type)) return null;
+      if (Number(response.headers.get("content-length") ?? 0) > PICTURE_BYTES) return null;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return bytes.length > PICTURE_BYTES ? null : `data:${type};base64,${base64(bytes)}`;
+    } catch {
+      return null;
+    }
   }
 
   /** The words a screen is written in, by code, and the screens they cover. */

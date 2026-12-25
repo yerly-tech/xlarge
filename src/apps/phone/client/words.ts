@@ -28,8 +28,10 @@ export function tell(
   code: string,
   params: Readonly<Record<string, string>> = {},
 ): string {
-  return (dictionary[code] ?? code).replace(/\{(\w+)\}/g, (_whole, name: string) => {
-    const given = params[name];
-    return given === undefined ? "…" : (dictionary[given] ?? given);
-  });
+  // Its own words only: a code may be called as something every object has.
+  const word = (each: string): string =>
+    Object.hasOwn(dictionary, each) ? (dictionary[each] ?? each) : each;
+  return word(code).replace(/\{(\w+)\}/g, (_whole, name: string) =>
+    Object.hasOwn(params, name) ? word(params[name] ?? "…") : "…",
+  );
 }

@@ -5,8 +5,11 @@ import en from "../client/i18n/en.json";
 import tr from "../client/i18n/tr.json";
 import { adapted } from "../client/adapt";
 import { faultOf } from "../client/net";
+import { createVault, type Files } from "../client/vault";
+import { tell } from "../client/words";
 import plus from "../plus/settings.json";
 import xl from "../xl/settings.json";
+import { FakeSafe } from "./fake";
 import listScreen from "./fixtures/list.json";
 
 describe("an address", () => {
@@ -36,6 +39,65 @@ describe("an address", () => {
   });
 });
 
+describe("an address that is not a plain one", () => {
+  test("is refused, whatever it would be read as", () => {
+    for (const typed of [
+      "@erp.example.com", ":@erp.example.com", "user@erp.example.com", "https://@erp.example.com",
+      "https://:@erp.example.com", "//erp.example.com", "https:erp.example.com", "https:/erp.example.com",
+      "https:///erp.example.com", "http:80", "https:443", ":443", "443", "erp.example.com:", "erp.example.com:port",
+      "erp.example.com?", "erp.example.com/?", "erp.example.com#", "erp.example.com/#", "erp.example.com?a=1",
+      "erp.example.com.", "erp.example.com.:8443", "https://erp.example.com./", ".erp.example.com",
+      "erp..example.com", "erp.example.com\\x", "erp.example.com//", "erp%2eexample.com", "[::1", "::1",
+      "-erp.example.com", "erp.example.com:0", "erp.example.com:99999", "javascript:alert(1)",
+    ]) {
+      expect([typed, readAddress(typed)]).toEqual([typed, { refused: "address" }]);
+    }
+    // The browser's other ways to write a number as an address.
+    for (const typed of ["0x7f.1", "2130706433", "127.1", "0177.0.0.1"]) {
+      expect([typed, readAddress(typed)]).toEqual([typed, { refused: "address" }]);
+    }
+  });
+
+  test("a plain one is read, an address by number too", () => {
+    for (const [typed, origin] of [
+      ["erp.example.com:443", "https://erp.example.com"],
+      ["erp", "https://erp"],
+      ["erp-2.example.com/", "https://erp-2.example.com"],
+      ["192.168.1.20:8443", "https://192.168.1.20:8443"],
+      ["[2001:db8::1]:8443", "https://[2001:db8::1]:8443"],
+      // Letters of another script are shown as what they are.
+      ["yеrly.app", "https://xn--yrly-v4d.app"],
+    ] as const) {
+      expect([typed, readAddress(typed)]).toEqual([typed, { origin }]);
+    }
+  });
+
+  test("a key is a name under a host's own name, and under nothing else", () => {
+    const at = (origin: string): string | null => hostOf({ origin, key: "acme" });
+    expect(at("https://lab.example")).toBe("https://acme.lab.example");
+    for (const origin of [
+      "https://127.0.0.1", "https://192.168.1.20:8443", "https://[::1]", "https://[2001:db8::1]:8443",
+      "https://erp", "https://localhost:8443", `https://${"a-long-name.".repeat(21)}com`,
+    ]) {
+      expect([origin, at(origin)]).toEqual([origin, null]);
+    }
+    // A name of a host is 63 characters at most.
+    expect(hostOf({ origin: "https://lab.example", key: "a".repeat(63) })?.length).toBe(83);
+    expect(hostOf({ origin: "https://lab.example", key: "a_" })).toBe(null);
+  });
+});
+
+describe("words", () => {
+  test("a code no dictionary has shows as it is, whatever it is called", () => {
+    for (const code of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(tell({}, code)).toBe(code);
+      expect(tell({ "a.b": "x {n}" }, "a.b", { n: code })).toBe(`x ${code}`);
+      expect(tell({ "a.b": `x {${code}}` }, "a.b")).toBe("x …");
+    }
+    expect(tell({ "a.b": "{n} left", "c.d": "Two" }, "a.b", { n: "c.d" })).toBe("Two left");
+  });
+});
+
 describe("a request that failed", () => {
   test("is named by what the platform says of it", () => {
     const said = (message: string): string =>
@@ -55,6 +117,59 @@ describe("a request that failed", () => {
 
   test("is no connection whenever the phone has none", () => {
     expect(faultOf(new TypeError("io: Connection refused"), false)).toBe("offline");
+  });
+});
+
+describe("the vault", () => {
+  const at = { origin: "https://erp.example.com", key: "acme" };
+  const name = `session ${at.origin} ${at.key}`;
+
+  /** A plain storage and a safe that both take a moment. */
+  function slow() {
+    const items = new Map<string, string>();
+    const safe = new FakeSafe();
+    const module = safe.modules["phone-safe"];
+    const later = async <T,>(work: () => T | Promise<T>): Promise<T> => {
+      await new Promise<void>((done) => setTimeout(done, 1));
+      return work();
+    };
+    const files: Files = {
+      getItem: (key) => later(() => items.get(key) ?? null),
+      setItem: (key, value) => later(() => void items.set(key, value)),
+      removeItem: (key) => later(() => void items.delete(key)),
+      keys: () => later(() => [...items.keys()]),
+    };
+    const vault = createVault(files, {
+      read: (key) => later(() => module["Safe.read"](key)),
+      keep: (key, secret) => later(() => module["Safe.keep"](key, secret)),
+      remove: (key) => later(() => module["Safe.remove"](key)),
+      clear: () => later(() => module["Safe.clear"]()),
+    });
+    return { items, safe, vault };
+  }
+
+  test("does what it is asked in the order it was asked", async () => {
+    const { items, safe, vault } = slow();
+    await Promise.all([vault.keep(at, "first"), vault.forget(at)]);
+    expect([items.size, safe.items.size]).toEqual([0, 0]);
+    await Promise.all([vault.forget(at), vault.keep(at, "second"), vault.keep(at, "third")]);
+    expect(safe.items.get(name)).toBe("third");
+    expect(await vault.read(at)).toEqual({ token: "third" });
+  });
+
+  test("tells a safe that refuses from one that has nothing", async () => {
+    const { items, safe, vault } = slow();
+    expect(await vault.read(at)).toBe(null);
+    await vault.keep(at, "token");
+    safe.refuses = "to read";
+    expect(await vault.read(at)).toBe("refused");
+    expect([items.size, safe.items.size]).toEqual([1, 1]);
+    safe.refuses = "nothing";
+    expect(await vault.read(at)).toEqual({ token: "token" });
+    // A mark with nothing behind it is no session, and goes.
+    safe.items.clear();
+    expect(await vault.read(at)).toBe(null);
+    expect(items.size).toBe(0);
   });
 });
 

@@ -1,5 +1,3 @@
-import { Storage } from "nsh";
-import { Safe } from "phone-safe";
 import type { Place } from "./address";
 
 /**
@@ -12,17 +10,47 @@ import type { Place } from "./address";
  * and is dropped: iOS keeps an app's Keychain items when the app is removed,
  * and a safe may refuse to remove one.
  *
- * None of these fails. A token the safe does not take lasts as long as the app
- * is open and is written nowhere; the person signs in again next time.
+ * A safe that refuses is not a safe without a token: a locked phone refuses
+ * too. So a refusal to read drops nothing and is said to the caller, and the
+ * token is there when the phone is unlocked. A token the safe does not take
+ * lasts as long as the app is open and is written nowhere.
+ *
+ * What is asked of a vault is done one after the other, in the order it was
+ * asked: a token that is forgotten while it is being kept is gone at the end.
  */
 export interface SessionVault {
-  read(place: Place): Promise<string | null>;
-  keep(place: Place, token: string): Promise<void>;
+  /** The token, `null` when there is none, "refused" when the safe did not say. */
+  read(place: Place): Promise<{ readonly token: string } | null | "refused">;
+  /** Whether the token will be there the next time the app opens. */
+  keep(place: Place, token: string): Promise<boolean>;
   forget(place: Place): Promise<void>;
+}
+
+export interface Vault extends SessionVault {
+  /** As the app opens: tokens an earlier version wrote in the clear move into
+   *  the safe, and what an earlier installation left there goes. */
+  settle(): Promise<void>;
+}
+
+/** The app's plain storage, as nsh's `Storage` is. */
+export interface Files {
+  getItem(name: string): Promise<string | null>;
+  setItem(name: string, value: string): Promise<void>;
+  removeItem(name: string): Promise<void>;
+  keys(): Promise<string[]>;
+}
+
+/** The phone's safe, as `phone-safe` hands it on. Each call may refuse. */
+export interface PhoneSafe {
+  read(name: string): Promise<string | null>;
+  keep(name: string, secret: string): Promise<void>;
+  remove(name: string): Promise<void>;
+  clear(): Promise<void>;
 }
 
 const SESSION = "session ";
 const IN_SAFE = "in the safe";
+const REWRITE = "rewrite";
 const slot = (place: Place): string => `${SESSION}${place.origin} ${place.key}`;
 
 /** Whether the safe did it. Why it did not is not said anywhere, since what a
@@ -36,93 +64,96 @@ async function done(work: () => Promise<void>): Promise<boolean> {
   }
 }
 
-async function put(name: string, token: string): Promise<void> {
-  const kept = await done(async () => {
-    await Safe.keep(name, token);
-    await Storage.setItem(name, IN_SAFE);
-  });
-  if (!kept) await drop(name);
-}
+export function createVault(files: Files, safe: PhoneSafe): Vault {
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const mine = last.then(work, work);
+    last = mine;
+    return mine;
+  };
 
-async function drop(name: string): Promise<void> {
-  // First, so that what the safe would not remove is not read again.
-  await Storage.removeItem(name);
-  await done(() => Safe.remove(name));
-}
-
-const REWRITE = "rewrite";
-
-/**
- * Makes nsh write its storage file anew. nsh 0.10.1 appends each change to
- * `storage.log` and starts that file over only when it would pass 64 KiB and
- * the size of `storage.json`; until then a value that was removed can still be
- * read in it. Twice, since `storage.json` may hold the first one.
- */
-async function rewriteFile(): Promise<void> {
-  for (let n = 0; n < 2; n += 1) await Storage.setItem(REWRITE, " ".repeat(64 * 1024));
-  await Storage.removeItem(REWRITE);
-}
-
-async function settling(): Promise<void> {
-  await done(async () => Safe.leaveOutOfBackup());
-  const names = (await Storage.keys()).filter((name) => name.startsWith(SESSION));
-  if (names.length === 0) await done(() => Safe.clear());
-  // An app closed in the middle of a rewrite starts it again.
-  let plain = (await Storage.getItem(REWRITE)) !== null;
-  for (const name of names) {
-    const value = await Storage.getItem(name);
-    if (value === null || value === IN_SAFE) continue;
-    plain = true;
-    await Storage.setItem(REWRITE, "");
-    await put(name, value);
+  /**
+   * Makes nsh write its storage file anew. nsh 0.10.1 appends each change to
+   * `storage.log` and starts that file over only when it would pass 64 KiB and
+   * the size of `storage.json`; until then a value that was removed can still
+   * be read in it. Twice, since `storage.json` may hold the first one.
+   */
+  async function rewriteFile(): Promise<void> {
+    for (let n = 0; n < 2; n += 1) await files.setItem(REWRITE, " ".repeat(64 * 1024));
+    await files.removeItem(REWRITE);
   }
-  if (plain) await rewriteFile();
-}
 
-let settled: Promise<void> | null = null;
+  async function drop(name: string): Promise<void> {
+    const value = await files.getItem(name);
+    const plain = value !== null && value !== IN_SAFE;
+    if (plain) await files.setItem(REWRITE, "");
+    // First, so that what the safe would not remove is not read again.
+    await files.removeItem(name);
+    if (plain) await rewriteFile();
+    await done(() => safe.remove(name));
+  }
 
-/** Once, as the app opens: tokens an earlier version wrote in the clear move
- *  into the safe, and what an earlier installation left there goes. */
-export const settle = (): Promise<void> => (settled ??= settling());
+  let settled = false;
 
-export const vault: SessionVault = {
-  async read(place) {
-    await settle();
-    const name = slot(place);
-    let token: string | null = null;
-    if ((await Storage.getItem(name)) === IN_SAFE) {
-      await done(async () => {
-        token = await Safe.read(name);
-      });
+  async function settle(): Promise<void> {
+    if (settled) return;
+    const names = (await files.keys()).filter((name) => name.startsWith(SESSION));
+    if (names.length === 0) await done(() => safe.clear());
+    // An app closed in the middle of a rewrite starts it again.
+    let plain = (await files.getItem(REWRITE)) !== null;
+    let waiting = false;
+    for (const name of names) {
+      const value = await files.getItem(name);
+      if (value === null || value === IN_SAFE) continue;
+      if (!(await done(() => safe.keep(name, value)))) {
+        // It stays where it is: the next one who asks tries again.
+        waiting = true;
+        continue;
+      }
+      plain = true;
+      await files.setItem(REWRITE, "");
+      await files.setItem(name, IN_SAFE);
     }
-    if (token === null) await drop(name);
-    return token;
-  },
-  async keep(place, token) {
-    await settle();
-    await put(slot(place), token);
-  },
-  async forget(place) {
-    await settle();
-    await drop(slot(place));
-  },
-};
-
-const PLACE = "place";
-
-/** The server this phone was last connected to. Not a secret. */
-export async function lastPlace(): Promise<Place | null> {
-  const text = await Storage.getItem(PLACE);
-  if (text === null) return null;
-  try {
-    const { origin, key } = JSON.parse(text) as Partial<Place>;
-    return typeof origin === "string" && typeof key === "string" ? { origin, key } : null;
-  } catch {
-    return null;
+    if (plain) await rewriteFile();
+    settled = !waiting;
   }
+
+  return {
+    settle: () => inTurn(settle),
+    read: (place) =>
+      inTurn(async () => {
+        await settle();
+        const name = slot(place);
+        const mark = await files.getItem(name);
+        // One in the clear that the safe has not taken.
+        if (mark !== null && mark !== IN_SAFE) return "refused";
+        let token: string | null = null;
+        if (mark === IN_SAFE) {
+          const answered = await done(async () => {
+            token = await safe.read(name);
+          });
+          if (!answered) return "refused";
+        }
+        if (token !== null) return { token };
+        await drop(name);
+        return null;
+      }),
+    keep: (place, token) =>
+      inTurn(async () => {
+        await settle();
+        const name = slot(place);
+        if (await done(() => safe.keep(name, token))) {
+          await files.setItem(name, IN_SAFE);
+          return true;
+        }
+        // What is there under this name is a session from before this one.
+        await drop(name);
+        return false;
+      }),
+    forget: (place) =>
+      inTurn(async () => {
+        await settle();
+        await drop(slot(place));
+      }),
+  };
 }
-
-export const keepPlace = (place: Place): Promise<void> =>
-  Storage.setItem(PLACE, JSON.stringify({ origin: place.origin, key: place.key }));
-
-export const forgetPlace = (): Promise<void> => Storage.removeItem(PLACE);

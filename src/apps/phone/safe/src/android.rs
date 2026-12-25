@@ -1,9 +1,16 @@
-//! The Keystore: an AES key that is made there and cannot be taken out, and one
-//! file for each name with what it encrypted, in the folder Android leaves out
-//! of cloud backups and of a transfer to another phone (`noBackupFilesDir`).
+//! The Keystore: for each name an AES key that is made there and cannot be
+//! taken out, and one file with what it encrypted, in the folder Android leaves
+//! out of cloud backups and of a transfer to another phone (`noBackupFilesDir`).
 //! Removing the app removes both.
+//!
+//! A key of its own for each name, so a key that has to go takes no other
+//! name's secret with it. Before that there was one key for all of them
+//! (`SHARED`): what it encrypted is still read with it, until the name is
+//! kept again or removed; the key itself goes with `clear`.
 
 use std::{fs, io::ErrorKind, path::PathBuf};
+
+use crate::files;
 
 use nsh::{
     jni::{
@@ -11,16 +18,18 @@ use nsh::{
         errors::Result as Jni,
         objects::{JByteArray, JObject, JString, JValue},
     },
-    with_env,
+    presenting_activity, with_env,
 };
 
 const KEYSTORE: &str = "AndroidKeyStore";
-const KEY: &str = "session";
+const SHARED: &str = "session";
 const CIPHER: &str = "AES/GCM/NoPadding";
 /// `Cipher.ENCRYPT_MODE` and `KeyProperties.PURPOSE_ENCRYPT`; the next is both
 /// `DECRYPT`s.
 const ENCRYPT: i32 = 1;
 const DECRYPT: i32 = 2;
+/// `WindowManager.LayoutParams.FLAG_SECURE`.
+const FLAG_SECURE: i32 = 0x2000;
 /// The bytes of the nonce the Keystore picks for GCM, which start the file.
 const NONCE: usize = 12;
 
@@ -51,8 +60,9 @@ fn folder() -> Result<PathBuf, String> {
     Ok(PathBuf::from(path).join("safe"))
 }
 
-/// The file of `name`: a digest, since a name holds a server's address.
-fn file(name: &str) -> Result<PathBuf, String> {
+/// What the file and the key of a name are called by: a digest, since a name
+/// holds a server's address.
+fn digest(name: &str) -> Result<String, String> {
     let digest = java("name a file", |env| {
         let sha = env.new_string("SHA-256")?;
         let digest = env
@@ -70,8 +80,13 @@ fn file(name: &str) -> Result<PathBuf, String> {
             .into();
         env.convert_byte_array(&bytes)
     })?;
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(folder()?.join(hex))
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The file of a name, and its own key's.
+fn places(name: &str) -> Result<(PathBuf, String), String> {
+    let digest = digest(name)?;
+    Ok((folder()?.join(&digest), format!("{SHARED}.{digest}")))
 }
 
 fn keystore<'a>(env: &mut JNIEnv<'a>) -> Jni<JObject<'a>> {
@@ -93,10 +108,10 @@ fn keystore<'a>(env: &mut JNIEnv<'a>) -> Jni<JObject<'a>> {
     Ok(store)
 }
 
-/// The app's key, a null object when there is none.
-fn key<'a>(env: &mut JNIEnv<'a>) -> Jni<JObject<'a>> {
+/// The key called `alias`, a null object when there is none.
+fn key<'a>(env: &mut JNIEnv<'a>, alias: &str) -> Jni<JObject<'a>> {
     let store = keystore(env)?;
-    let alias = env.new_string(KEY)?;
+    let alias = env.new_string(alias)?;
     env.call_method(
         &store,
         "getKey",
@@ -106,9 +121,27 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> Jni<JObject<'a>> {
     .l()
 }
 
-fn drop_key(env: &mut JNIEnv<'_>) -> Jni<()> {
+/// What this app's keys are called.
+fn aliases(env: &mut JNIEnv<'_>) -> Jni<Vec<String>> {
     let store = keystore(env)?;
-    let alias = env.new_string(KEY)?;
+    let all = env
+        .call_method(&store, "aliases", "()Ljava/util/Enumeration;", &[])?
+        .l()?;
+    let mut found = Vec::new();
+    while env.call_method(&all, "hasMoreElements", "()Z", &[])?.z()? {
+        let alias: JString<'_> = env
+            .call_method(&all, "nextElement", "()Ljava/lang/Object;", &[])?
+            .l()?
+            .into();
+        found.push(String::from(env.get_string(&alias)?));
+        env.delete_local_ref(alias)?;
+    }
+    Ok(found)
+}
+
+fn drop_key(env: &mut JNIEnv<'_>, alias: &str) -> Jni<()> {
+    let store = keystore(env)?;
+    let alias = env.new_string(alias)?;
     env.call_method(
         &store,
         "deleteEntry",
@@ -118,8 +151,8 @@ fn drop_key(env: &mut JNIEnv<'_>) -> Jni<()> {
     Ok(())
 }
 
-fn make_key<'a>(env: &mut JNIEnv<'a>) -> Jni<JObject<'a>> {
-    let alias = env.new_string(KEY)?;
+fn make_key<'a>(env: &mut JNIEnv<'a>, alias: &str) -> Jni<JObject<'a>> {
+    let alias = env.new_string(alias)?;
     let builder = env.new_object(
         "android/security/keystore/KeyGenParameterSpec$Builder",
         "(Ljava/lang/String;I)V",
@@ -231,32 +264,47 @@ fn cipher(
     Ok(out)
 }
 
-fn seal(name: &str, secret: &str) -> Result<Vec<u8>, String> {
+fn seal(name: &str, alias: &str, secret: &str) -> Result<Vec<u8>, String> {
     java("encrypt", |env| {
-        let mut with = key(env)?;
+        let mut with = key(env, alias)?;
         if with.is_null() {
-            with = make_key(env)?;
+            with = make_key(env, alias)?;
         }
         cipher(env, &with, None, name, secret.as_bytes())
     })
 }
 
-pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
-    let sealed = match fs::read(file(name)?) {
-        Ok(sealed) => sealed,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("the safe's file: {}", error.kind())),
-    };
+/// What `sealed` holds, `None` when the key called `alias` is gone.
+fn open(name: &str, alias: &str, sealed: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let (nonce, rest) = sealed
         .split_at_checked(NONCE)
         .ok_or("the safe's file is cut short")?;
-    let opened = java("decrypt", |env| {
-        let with = key(env)?;
+    java("decrypt", |env| {
+        let with = key(env, alias)?;
         if with.is_null() {
             return Ok(None);
         }
         cipher(env, &with, Some(nonce), name, rest).map(Some)
-    })?;
+    })
+}
+
+pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
+    let (path, own) = places(name)?;
+    let sealed = match fs::read(path) {
+        Ok(sealed) => sealed,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("the safe's file: {}", error.kind())),
+    };
+    let opened = match open(name, &own, &sealed) {
+        Ok(Some(opened)) => Some(opened),
+        // From before each name had its own key. The refusal of the name's own
+        // key stands unless the shared one opens it.
+        Ok(None) => open(name, SHARED, &sealed)?,
+        Err(refusal) => match open(name, SHARED, &sealed) {
+            Ok(Some(opened)) => Some(opened),
+            _ => return Err(refusal),
+        },
+    };
     opened
         .map(String::from_utf8)
         .transpose()
@@ -264,30 +312,20 @@ pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn keep(name: &str, secret: &str) -> Result<(), String> {
-    let path = file(name)?;
-    let sealed = seal(name, secret).or_else(|_| {
-        // A key the system no longer honours is replaced; what it encrypted
-        // could not be read any more.
-        java("drop a key", drop_key)?;
-        seal(name, secret)
+    let (path, own) = places(name)?;
+    let sealed = seal(name, &own, secret).or_else(|_| {
+        // A key the system no longer honours is replaced. It encrypted only
+        // what is being replaced here.
+        java("drop a key", |env| drop_key(env, &own))?;
+        seal(name, &own, secret)
     })?;
-    let written = folder().and_then(|folder| {
-        let next = path.with_extension("next");
-        fs::create_dir_all(folder)
-            .and_then(|()| fs::write(&next, sealed))
-            .and_then(|()| fs::rename(&next, &path))
-            .map_err(|error| format!("the safe's file: {}", error.kind()))
-    });
-    written
+    files::put(&path, &sealed).map_err(|error| format!("the safe's file: {}", error.kind()))
 }
 
 pub(crate) fn remove(name: &str) -> Result<(), String> {
-    match fs::remove_file(file(name)?) {
-        Err(error) if error.kind() != ErrorKind::NotFound => {
-            Err(format!("the safe's file: {}", error.kind()))
-        }
-        _ => Ok(()),
-    }
+    let (path, own) = places(name)?;
+    files::remove(&path).map_err(|error| format!("the safe's file: {}", error.kind()))?;
+    java("drop a key", |env| drop_key(env, &own))
 }
 
 pub(crate) fn clear() -> Result<(), String> {
@@ -297,9 +335,40 @@ pub(crate) fn clear() -> Result<(), String> {
         }
         _ => {}
     }
-    java("drop a key", drop_key)
+    java("drop its keys", |env| {
+        for alias in aliases(env)? {
+            if alias == SHARED || alias.starts_with("session.") {
+                drop_key(env, &alias)?;
+            }
+        }
+        Ok(())
+    })
 }
 
 pub(crate) fn leave_out_of_backup() -> Result<(), String> {
     Ok(())
+}
+
+/// On the UI thread: a window that is secure is drawn empty where the system
+/// shows it elsewhere.
+pub(crate) fn leave_out_of_recents() -> Result<(), String> {
+    let done = with_env(|env| {
+        let Some(activity) = presenting_activity(env)? else {
+            return Ok(false);
+        };
+        let window = env
+            .call_method(
+                activity.as_obj(),
+                "getWindow",
+                "()Landroid/view/Window;",
+                &[],
+            )?
+            .l()?;
+        env.call_method(&window, "addFlags", "(I)V", &[JValue::Int(FLAG_SECURE)])?;
+        Ok(true)
+    });
+    match done {
+        Ok(true) => Ok(()),
+        _ => Err("the app's window could not be made secure".into()),
+    }
 }

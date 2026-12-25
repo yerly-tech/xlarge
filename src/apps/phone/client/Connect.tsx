@@ -28,7 +28,9 @@ export function Connect(props: { service: string; onPlace: (place: Place) => voi
     const workspace = readKey(key());
     if (way() === "own") {
       const at = readAddress(address());
-      if ("refused" in at) return refuse(`fault.${at.refused}`);
+      if ("refused" in at) {
+        return refuse(at.refused === "address" ? "fault.address_shape" : "fault.https");
+      }
       if (workspace === null) return refuse("fault.key_shape");
       return look({ origin: at.origin, key: workspace });
     }

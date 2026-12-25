@@ -1,6 +1,6 @@
 /** The first screen: which server, and what is said when it is not one. */
 
-import { describe, expect, open, test } from "nsh/test";
+import { describe, expect, open, test, type StubRequest } from "nsh/test";
 import en from "../client/i18n/en.json";
 import plus from "../plus/settings.json";
 import xlSettings from "../xl/settings.json";
@@ -48,6 +48,42 @@ describe("our own server", () => {
       origin: "https://acme-back.lab.example",
       key: "acme_back",
     });
+  });
+
+  test("a server that is not ours is never told the workspace's key", async () => {
+    const seen: string[] = [];
+    const page = (request: StubRequest) => {
+      seen.push(request.url + (request.body ?? ""));
+      return { headers: { "content-type": "text/html" }, body: "<html>Hello</html>" };
+    };
+    const app = await open("../xl/App.tsx", { locale: "en-US", network: { "GET *": page, "POST *": page } });
+    await toOwnServer(app, "erp.example.com", "secret_merger");
+    await app.waitFor("id:refused");
+    expect(app.texts()).toContain(en["fault.address"]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.join("\n")).not.toContain("secret");
+  });
+
+  test("a server at a number names no workspace by host, and none is guessed", async () => {
+    const asked: string[] = [];
+    const lab = new FakeServer("https://127.0.0.1", { key: "acme", domain: "lab.example" });
+    const answer = (request: StubRequest) => {
+      asked.push(new URL(request.url).host);
+      return lab.answer(request);
+    };
+    const app = await open("../xl/App.tsx", { locale: "en-US", network: { "GET *": answer, "POST *": answer } });
+    await toOwnServer(app, "127.0.0.1", "acme");
+    await app.waitFor("id:refused");
+    expect(app.texts()).toContain(en["fault.by_name"]);
+    expect(new Set(asked)).toEqual(new Set(["127.0.0.1"]));
+  });
+
+  test("what is no plain address is refused with words, and nothing is asked", async () => {
+    const app = await xl([new FakeServer(ERP, { key: "acme" })]);
+    await toOwnServer(app, "me@erp.example.com", "acme");
+    await app.waitFor("id:refused");
+    expect(app.texts()).toContain(en["fault.address_shape"]);
+    expect(app.requests()).toEqual([]);
   });
 
   test("five refusals are told apart, and nothing is kept", async () => {

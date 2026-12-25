@@ -100,12 +100,13 @@ jobs:
           done <<< "$changed"
           echo "suite=$suite" >> "$GITHUB_OUTPUT"
           # The phone app, the colours its builds are written from, its
-          # recipes, the surface protocol it speaks and what its job runs on.
+          # recipes, the surface protocol it speaks, the web client's rule of
+          # a write's key, which it shares, and what its job runs on.
           phone=false
           while IFS= read -r path; do
             case "$path" in
               *.[mM][dD]|*.markdown) continue ;;
-              src/apps/phone/*|src/catalog/*|design/safir/tokens.json|stack.just|.github/workflows/ci.yml|.github/actions/rust/*|.github/actions/node/*)
+              src/apps/phone/*|src/apps/web/src/write-key.ts|src/catalog/*|design/safir/tokens.json|stack.just|.github/workflows/ci.yml|.github/actions/rust/*|.github/actions/node/*)
                 phone=true
                 break ;;
             esac
@@ -153,6 +154,8 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
       - run: cargo deny check licenses
+      # The phone app's crate, by its own lock; `just licences` runs the same.
+      - run: cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config deny.toml check licenses -A license-exception-not-encountered -A license-not-encountered
 
   advisories:
     # deny.toml (`just advisories`): every crate in the build against the
@@ -196,6 +199,9 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
       - run: cargo deny check advisories
+      # The phone app's crate, by its own lock and its own list of what does not
+      # reach it; `just advisories` runs the same.
+      - run: cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config src/apps/phone/safe/deny.toml check advisories
 
   changed:
     needs: paths
@@ -442,6 +448,9 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/nsh/bin/nsh" --version | grep -F "nsh $NSH_VERSION "
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      # On this runner the tests' face of its crate; `just lint` on a Mac looks
+      # at the iOS and the Android one.
+      - run: just phone-lint
       - run: just phone-check
       - run: just phone-test
 

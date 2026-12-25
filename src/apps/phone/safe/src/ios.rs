@@ -10,10 +10,10 @@ use objc2_core_foundation::{
     kCFURLIsExcludedFromBackupKey,
 };
 use objc2_security::{
-    SecItemAdd, SecItemCopyMatching, SecItemDelete, errSecItemNotFound, errSecSuccess,
-    kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrAccount,
-    kSecAttrService, kSecAttrSynchronizable, kSecClass, kSecClassGenericPassword, kSecReturnData,
-    kSecValueData,
+    SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate, errSecDuplicateItem,
+    errSecItemNotFound, errSecSuccess, kSecAttrAccessible,
+    kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrAccount, kSecAttrService,
+    kSecAttrSynchronizable, kSecClass, kSecClassGenericPassword, kSecReturnData, kSecValueData,
 };
 
 const SERVICE: &str = "session";
@@ -38,7 +38,11 @@ fn query(name: Option<&str>, more: &[Pair<'_>]) -> CFRetained<CFDictionary<CFStr
         pairs.push((of_account, account));
     }
     pairs.extend_from_slice(more);
-    let (keys, values): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+    dictionary(&pairs)
+}
+
+fn dictionary(pairs: &[Pair<'_>]) -> CFRetained<CFDictionary<CFString, CFType>> {
+    let (keys, values): (Vec<_>, Vec<_>) = pairs.iter().copied().unzip();
     CFDictionary::from_slices(&keys, &values)
 }
 
@@ -59,6 +63,7 @@ fn delete(name: Option<&str>) -> Result<(), String> {
 }
 
 pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
+    // SAFETY: a constant of Core Foundation, which is linked and never released.
     let yes: &CFBoolean = unsafe { kCFBooleanTrue }.ok_or("no true")?;
     let mut found: *const CFType = std::ptr::null();
     // SAFETY: as in `delete`; `found` is written only with a retained object.
@@ -83,22 +88,35 @@ pub(crate) fn read(name: &str) -> Result<Option<String>, String> {
 }
 
 pub(crate) fn keep(name: &str, secret: &str) -> Result<(), String> {
-    // Made anew, so that how it may be read is what is said here.
-    delete(Some(name))?;
     let secret = CFData::from_bytes(secret.as_bytes());
-    // SAFETY: as in `delete`; no result is asked for.
-    let status = unsafe {
-        let how: [Pair<'_>; 3] = [
-            (kSecValueData, &secret),
-            (
-                kSecAttrAccessible,
-                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            ),
-            (kSecAttrSynchronizable, CFBoolean::new(false)),
-        ];
-        SecItemAdd(query(Some(name), &how).as_opaque(), std::ptr::null_mut())
+    // SAFETY: constants of the Security framework, which is linked.
+    let (value, readable, unlocked, synchronised) = unsafe {
+        (
+            kSecValueData,
+            kSecAttrAccessible,
+            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable,
+        )
     };
-    did("keep", status)
+    // How it may be read is said again each time, with what it holds.
+    let new: [Pair<'_>; 2] = [(value, &secret), (readable, unlocked)];
+    let mut item = new.to_vec();
+    item.push((synchronised, CFBoolean::new(false)));
+    // SAFETY: as in `delete`; no result is asked for.
+    let added = unsafe { SecItemAdd(query(Some(name), &item).as_opaque(), std::ptr::null_mut()) };
+    if added != errSecDuplicateItem {
+        return did("keep", added);
+    }
+    // There is one already. It is changed where it is, never removed first:
+    // whatever refuses here leaves the one that was there.
+    // SAFETY: as in `delete`, for both dictionaries.
+    let changed = unsafe {
+        SecItemUpdate(
+            query(Some(name), &[]).as_opaque(),
+            dictionary(&new).as_opaque(),
+        )
+    };
+    did("keep", changed)
 }
 
 pub(crate) fn remove(name: &str) -> Result<(), String> {
@@ -107,6 +125,10 @@ pub(crate) fn remove(name: &str) -> Result<(), String> {
 
 pub(crate) fn clear() -> Result<(), String> {
     delete(None)
+}
+
+pub(crate) fn leave_out_of_recents() -> Result<(), String> {
+    Ok(())
 }
 
 /// What iOS itself keeps for the app, under its `Library`: what it learnt of the
@@ -126,6 +148,7 @@ fn leave_out(folder: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(folder)
         .map_err(|error| format!("the app's folder: {}", error.kind()))?;
     let url = CFURL::from_directory_path(folder).ok_or("the app's folder has no address")?;
+    // SAFETY: as in `read`.
     let yes = unsafe { kCFBooleanTrue }.ok_or("no true")?;
     // SAFETY: the key takes a boolean; no error object is asked for.
     let done = unsafe {
