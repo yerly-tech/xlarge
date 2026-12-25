@@ -5,6 +5,7 @@
 //! one ends, so an unbroken line of stamps leads from today back to the
 //! moment of the signature.
 
+use crate::algorithm::Hash;
 use crate::check::Refusal;
 use crate::evidence::{Answers, Found, is_not_after, random};
 use crate::loaded::{Case, Checked, Loaded, bad_stamp, ends, policies};
@@ -109,15 +110,19 @@ fn add_stamp(
 ) -> Result<Vec<u8>, Refusal> {
     let loaded = &case.loaded;
     let prepared = append_field(&case.file, &case.missing(found), Kind::Stamp, ROOM)?;
-    let covered = prepared.covered();
+    let covered = |hash| prepared.digest(hash);
     let nonce = random()?;
     let policies = policies(loaded.trust.stamp_policies)?;
-    let request = stamp::request(&covered, policies.first().map(Vec::as_slice), &nonce);
+    let request = stamp::request_for(
+        &covered(Hash::Sha256),
+        policies.first().map(Vec::as_slice),
+        &nonce,
+    );
     let reply = stamper
         .stamp(&request)
         .ok_or_else(|| Refusal::new(messages::NO_TIMESTAMP))?;
     let token = stamp::granted(&reply).ok_or_else(|| Refusal::new(messages::NO_TIMESTAMP))?;
-    let stamp = stamp::read(token, &covered).map_err(bad_stamp)?;
+    let stamp = stamp::read_over(token, &covered).map_err(bad_stamp)?;
     if !stamp.answers(&nonce) || (stamp.at - loaded.now).abs() > FRESH {
         return Err(Refusal::new(messages::BAD_STAMP));
     }

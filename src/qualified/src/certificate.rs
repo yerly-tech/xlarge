@@ -1,12 +1,16 @@
 //! One certificate, and the chain from it to a listed root.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use x509_parser::prelude::{FromDer, X509Certificate};
 
-use crate::algorithm::{self, Fault};
+use crate::algorithm::{self, Fault, Hash};
 use crate::check::national_id;
 use crate::der::{self, Item, Malformed, Reader};
 use crate::evidence::Role;
 use crate::messages;
+use crate::work::{SIGNATURE, Work};
 
 /// A certificate is a few kilobytes. This is far more.
 const MAX_CERTIFICATE: usize = 64 * 1024;
@@ -23,6 +27,9 @@ const ID_CE: &[u8] = &[0x55, 0x1d];
 const ID_PKIX: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07];
 /// 0.4.0.1862.1, the ETSI statements about qualified certificates.
 const ID_QCS: &[u8] = &[0x04, 0x00, 0x8e, 0x46, 0x01];
+
+/// The SHA-256 of a certificate.
+pub(crate) type Print = [u8; 32];
 
 /// What a key may be used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +89,7 @@ impl Purpose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Certificate {
     pub(crate) der: Vec<u8>,
+    pub(crate) print: Print,
     pub(crate) serial: Vec<u8>,
     pub(crate) issuer: Vec<u8>,
     pub(crate) subject: Vec<u8>,
@@ -121,6 +129,7 @@ impl Certificate {
         }
         let mut found = Self {
             der: der.to_vec(),
+            print: Hash::Sha256.of(der).try_into().ok()?,
             serial: parsed.raw_serial().to_vec(),
             issuer: parsed.issuer().as_raw().to_vec(),
             subject: parsed.subject().as_raw().to_vec(),
@@ -343,10 +352,65 @@ pub(crate) fn full_names(mut name: Reader<'_>) -> Result<Vec<String>, Malformed>
     Ok(found)
 }
 
-/// The certificates from `leaf` to a listed root, both included.
-///
-/// Every link is checked at `moment`: the signature, the dates, the right to
-/// issue and the length of the path. The refusal is the nearest miss.
+/// The signatures between certificates, each checked once.
+pub(crate) struct Links<'w> {
+    work: &'w Work,
+    known: RefCell<BTreeMap<(Print, Print), Result<(), Fault>>>,
+}
+
+impl<'w> Links<'w> {
+    pub(crate) fn new(work: &'w Work) -> Self {
+        Self {
+            work,
+            known: RefCell::default(),
+        }
+    }
+
+    /// Whether `issuer` signed `certificate`. Nothing when there is no work
+    /// left to find out.
+    fn hold(&self, certificate: &Certificate, issuer: &Certificate) -> Option<Result<(), Fault>> {
+        let pair = (certificate.print, issuer.print);
+        if let Some(known) = self.known.borrow().get(&pair) {
+            return Some(*known);
+        }
+        self.work.spend(SIGNATURE).ok()?;
+        let found = certificate.is_signed_by(issuer);
+        self.known.borrow_mut().insert(pair, found);
+        Some(found)
+    }
+
+    /// The certificates from `leaf` to a listed root, both included.
+    ///
+    /// Every link is checked at `moment`: the signature, the dates, the right
+    /// to issue and the length of the path. The refusal is the nearest miss.
+    pub(crate) fn chain(
+        &self,
+        leaf: &Certificate,
+        pool: &[Certificate],
+        roots: &[Certificate],
+        moment: i64,
+        role: Role,
+    ) -> Result<Vec<Certificate>, &'static str> {
+        let mut search = Search {
+            links: self,
+            pool,
+            roots,
+            moment,
+            role,
+            tries: 0,
+            miss: messages::NOT_ON_THE_LIST,
+        };
+        let mut path = vec![leaf.clone()];
+        if search.climb(&mut path) {
+            Ok(path)
+        } else {
+            Err(search.miss)
+        }
+    }
+}
+
+/// One chain, looked for on its own.
+#[cfg(test)]
 pub(crate) fn chain(
     leaf: &Certificate,
     pool: &[Certificate],
@@ -354,23 +418,11 @@ pub(crate) fn chain(
     moment: i64,
     role: Role,
 ) -> Result<Vec<Certificate>, &'static str> {
-    let mut search = Search {
-        pool,
-        roots,
-        moment,
-        role,
-        tries: 0,
-        miss: messages::NOT_ON_THE_LIST,
-    };
-    let mut path = vec![leaf.clone()];
-    if search.climb(&mut path) {
-        Ok(path)
-    } else {
-        Err(search.miss)
-    }
+    Links::new(&Work::new()).chain(leaf, pool, roots, moment, role)
 }
 
 struct Search<'a> {
+    links: &'a Links<'a>,
     pool: &'a [Certificate],
     roots: &'a [Certificate],
     moment: i64,
@@ -399,7 +451,11 @@ impl Search<'_> {
             if self.tries > MAX_TRIES {
                 return false;
             }
-            match last.is_signed_by(issuer) {
+            let Some(signed) = self.links.hold(&last, issuer) else {
+                self.miss = messages::TOO_LARGE;
+                return false;
+            };
+            match signed {
                 Ok(()) => {}
                 Err(Fault::Weak) => {
                     self.miss = messages::WEAK;

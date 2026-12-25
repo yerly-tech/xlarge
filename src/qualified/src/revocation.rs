@@ -5,6 +5,8 @@
 //! date for the moment asked about. Anything else is no answer, and no answer
 //! is never "good".
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::algorithm::{self, Hash, SHA1};
 use crate::certificate::{Certificate, full_names};
 use crate::der::{self, Item, Malformed, Reader};
@@ -13,8 +15,11 @@ use crate::der::{self, Item, Malformed, Reader};
 pub(crate) const SKEW: i64 = 5 * 60;
 /// How long an answer that names no next one is in date.
 const DEFAULT_LIFE: i64 = 24 * 3600;
-/// The longest answer that is read. National CRLs run to several megabytes.
-pub(crate) const MAX_ANSWER: usize = 24 * 1024 * 1024;
+/// The longest list that is read. National CRLs run to several megabytes.
+const MAX_LIST: usize = 24 * 1024 * 1024;
+/// The longest OCSP answer. Real ones are a few kilobytes, with the
+/// responder's certificates.
+const MAX_OCSP: usize = 128 * 1024;
 /// Certificates beside an OCSP answer.
 const MAX_RESPONDERS: usize = 8;
 
@@ -101,10 +106,81 @@ pub(crate) fn ocsp(
     issuer: &Certificate,
     nonce: Option<&[u8]>,
 ) -> Option<Answer> {
-    if bytes.len() > MAX_ANSWER {
-        return None;
-    }
     read_ocsp(bytes, certificate, issuer, nonce).ok()
+}
+
+/// Whether an answer names this certificate's number at all. This is asked
+/// before anybody's signature is checked.
+pub(crate) fn mentions(bytes: &[u8], certificate: &Certificate) -> bool {
+    Basic::read(bytes).is_ok_and(|basic| {
+        basic.answers.iter().any(|answer| {
+            let id = answer.inside().take(der::SEQUENCE);
+            id.is_ok_and(|id| is_number(id, certificate))
+        })
+    })
+}
+
+fn is_number(id: Item<'_>, certificate: &Certificate) -> bool {
+    let mut fields = id.inside();
+    let mut last = None;
+    while let Ok(field) = fields.any() {
+        last = Some(field);
+    }
+    last.is_some_and(|number| number.tag == der::INTEGER && number.body == certificate.serial)
+}
+
+/// The parts of a basic OCSP answer.
+struct Basic<'a> {
+    signed: Item<'a>,
+    algorithm: Item<'a>,
+    signature: &'a [u8],
+    /// Certificates beside the answer.
+    beside: Vec<Item<'a>>,
+    responder: Item<'a>,
+    produced_at: i64,
+    answers: Vec<Item<'a>>,
+    extensions: Option<Item<'a>>,
+}
+
+impl<'a> Basic<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Self, Malformed> {
+        if bytes.len() > MAX_OCSP {
+            return Err(Malformed);
+        }
+        let mut fields = der::whole(bytes, der::SEQUENCE)?.inside();
+        if fields.take(der::ENUMERATED)?.body != [0] {
+            return Err(Malformed);
+        }
+        let mut fields = der::whole(fields.take(0xa0)?.body, der::SEQUENCE)?.inside();
+        if fields.take(der::OID)?.body != BASIC {
+            return Err(Malformed);
+        }
+        let mut basic = der::whole(fields.take(der::OCTETS)?.body, der::SEQUENCE)?.inside();
+        let signed = basic.take(der::SEQUENCE)?;
+        let algorithm = basic.take(der::SEQUENCE)?;
+        let signature = basic.take(der::BITS)?.bits()?;
+        let beside = match basic.maybe(0xa0)? {
+            Some(list) => der::whole(list.body, der::SEQUENCE)?
+                .inside()
+                .all(der::SEQUENCE)?,
+            None => Vec::new(),
+        };
+        basic.end()?;
+        let mut fields = signed.inside();
+        fields.maybe(0xa0)?;
+        let found = Self {
+            signed,
+            algorithm,
+            signature,
+            beside,
+            responder: fields.any()?,
+            produced_at: fields.take(der::TIME)?.time()?,
+            answers: fields.take(der::SEQUENCE)?.inside().all(der::SEQUENCE)?,
+            extensions: fields.maybe(0xa1)?,
+        };
+        fields.end()?;
+        Ok(found)
+    }
 }
 
 fn read_ocsp(
@@ -113,32 +189,17 @@ fn read_ocsp(
     issuer: &Certificate,
     nonce: Option<&[u8]>,
 ) -> Result<Answer, Malformed> {
-    let mut fields = der::whole(bytes, der::SEQUENCE)?.inside();
-    if fields.take(der::ENUMERATED)?.body != [0] {
-        return Err(Malformed);
-    }
-    let mut fields = der::whole(fields.take(0xa0)?.body, der::SEQUENCE)?.inside();
-    if fields.take(der::OID)?.body != BASIC {
-        return Err(Malformed);
-    }
-    let mut basic = der::whole(fields.take(der::OCTETS)?.body, der::SEQUENCE)?.inside();
-    let signed = basic.take(der::SEQUENCE)?;
-    let algorithm = basic.take(der::SEQUENCE)?;
-    let signature = basic.take(der::BITS)?.bits()?;
-    let beside = match basic.maybe(0xa0)? {
-        Some(list) => der::whole(list.body, der::SEQUENCE)?
-            .inside()
-            .all(der::SEQUENCE)?,
-        None => Vec::new(),
-    };
-    basic.end()?;
-
-    let mut fields = signed.inside();
-    fields.maybe(0xa0)?;
-    let responder = fields.any()?;
-    let produced_at = fields.take(der::TIME)?.time()?;
-    let answers = fields.take(der::SEQUENCE)?.inside().all(der::SEQUENCE)?;
-    if let Some(extensions) = fields.maybe(0xa1)? {
+    let Basic {
+        signed,
+        algorithm,
+        signature,
+        beside,
+        responder,
+        produced_at,
+        answers,
+        extensions,
+    } = Basic::read(bytes)?;
+    if let Some(extensions) = extensions {
         for (name, critical, value) in read_extensions(extensions.body)? {
             if name == NONCE {
                 let answered = der::whole(value, der::OCTETS).map_or(value, |inner| inner.body);
@@ -150,14 +211,14 @@ fn read_ocsp(
             }
         }
     }
-    fields.end()?;
 
     let delegated = beside
         .iter()
         .take(MAX_RESPONDERS)
         .filter_map(|item| Certificate::read(item.whole))
         .filter(|found| {
-            found.purpose.answers_ocsp
+            is_responder(&responder, found)
+                && found.purpose.answers_ocsp
                 && found.is_valid_at(produced_at)
                 && !found.is_authority()
                 && !found.is_unfollowed()
@@ -338,89 +399,166 @@ fn read_extension(extension: Item<'_>) -> Result<Extension<'_>, Malformed> {
 
 /// Read a CRL. Only a full list of the issuer's own certificates counts.
 pub(crate) fn crl(bytes: &[u8], certificate: &Certificate, issuer: &Certificate) -> Option<Answer> {
-    if bytes.len() > MAX_ANSWER {
-        return None;
-    }
-    read_crl(bytes, certificate, issuer).ok().flatten()
+    let number = BTreeSet::from([certificate.serial.clone()]);
+    List::read(bytes, issuer, &number)?.about(certificate)
 }
 
-fn read_crl(
-    bytes: &[u8],
-    certificate: &Certificate,
-    issuer: &Certificate,
-) -> Result<Option<Answer>, Malformed> {
-    let mut fields = der::whole(bytes, der::SEQUENCE)?.inside();
-    let signed = fields.take(der::SEQUENCE)?;
-    let algorithm = fields.take(der::SEQUENCE)?;
-    let signature = fields.take(der::BITS)?.bits()?;
-    fields.end()?;
-    let mut fields = signed.inside();
-    fields.maybe(der::INTEGER)?;
-    if fields.take(der::SEQUENCE)?.whole != algorithm.whole
-        || fields.take(der::SEQUENCE)?.whole != issuer.subject
-        || issuer.usage.is_some_and(|usage| !usage.sign_crls)
-    {
-        return Err(Malformed);
+/// Whether a list says it is this issuer's. Whether it is, the signature says.
+pub(crate) fn is_list_of(bytes: &[u8], issuer: &Certificate) -> bool {
+    ListParts::read(bytes).is_ok_and(|parts| parts.issuer.whole == issuer.subject)
+}
+
+struct ListParts<'a> {
+    signed: Item<'a>,
+    algorithm: Item<'a>,
+    signature: &'a [u8],
+    issuer: Item<'a>,
+    /// What follows the issuer's name.
+    rest: Reader<'a>,
+}
+
+impl<'a> ListParts<'a> {
+    fn read(bytes: &'a [u8]) -> Result<Self, Malformed> {
+        if bytes.len() > MAX_LIST {
+            return Err(Malformed);
+        }
+        let mut fields = der::whole(bytes, der::SEQUENCE)?.inside();
+        let signed = fields.take(der::SEQUENCE)?;
+        let algorithm = fields.take(der::SEQUENCE)?;
+        let signature = fields.take(der::BITS)?.bits()?;
+        fields.end()?;
+        let mut rest = signed.inside();
+        rest.maybe(der::INTEGER)?;
+        if rest.take(der::SEQUENCE)?.whole != algorithm.whole {
+            return Err(Malformed);
+        }
+        Ok(Self {
+            signed,
+            algorithm,
+            signature,
+            issuer: rest.take(der::SEQUENCE)?,
+            rest,
+        })
     }
-    let this_update = fields.any()?.time()?;
-    let until = match fields.peek() {
-        Some(der::UTC_TIME | der::TIME) => fields.any()?.time()?,
-        _ => this_update.saturating_add(DEFAULT_LIFE),
-    };
-    let entries = fields.maybe(der::SEQUENCE)?;
-    if let Some(extensions) = fields.maybe(0xa0)? {
-        for (name, critical, value) in read_extensions(extensions.body)? {
-            let is_followed = match name {
-                PART_OF => covers(value, certificate)?,
-                // It says what changed since a whole list, and a number that
-                // is not on it says nothing, critical or not.
-                ONLY_CHANGES => false,
-                _ => !critical,
-            };
-            if !is_followed {
-                return Err(Malformed);
+}
+
+/// A list whose signature holds, and what it says about the numbers that may
+/// be asked. A list is long, so it is read once for all of them.
+pub(crate) struct List {
+    this_update: i64,
+    until: i64,
+    /// The part of the issuer's certificates it is about.
+    part: Option<Vec<u8>>,
+    revoked: BTreeMap<Vec<u8>, Status>,
+    is_followed: bool,
+}
+
+impl List {
+    pub(crate) fn read(
+        bytes: &[u8],
+        issuer: &Certificate,
+        numbers: &BTreeSet<Vec<u8>>,
+    ) -> Option<Self> {
+        Self::read_all(bytes, issuer, numbers).ok()
+    }
+
+    fn read_all(
+        bytes: &[u8],
+        issuer: &Certificate,
+        numbers: &BTreeSet<Vec<u8>>,
+    ) -> Result<Self, Malformed> {
+        let parts = ListParts::read(bytes)?;
+        if parts.issuer.whole != issuer.subject
+            || issuer.usage.is_some_and(|usage| !usage.sign_crls)
+        {
+            return Err(Malformed);
+        }
+        let mut fields = parts.rest;
+        let this_update = fields.any()?.time()?;
+        let until = match fields.peek() {
+            Some(der::UTC_TIME | der::TIME) => fields.any()?.time()?,
+            _ => this_update.saturating_add(DEFAULT_LIFE),
+        };
+        let entries = fields.maybe(der::SEQUENCE)?;
+        let mut part = None;
+        if let Some(extensions) = fields.maybe(0xa0)? {
+            for (name, critical, value) in read_extensions(extensions.body)? {
+                match name {
+                    PART_OF => part = Some(value.to_vec()),
+                    // It says what changed since a whole list, and a number
+                    // that is not on it says nothing, critical or not.
+                    ONLY_CHANGES => return Err(Malformed),
+                    _ if critical => return Err(Malformed),
+                    _ => {}
+                }
             }
         }
-    }
-    fields.end()?;
-    algorithm::verify(&issuer.key, &algorithm, None, signed.whole, signature)
+        fields.end()?;
+        algorithm::verify(
+            &issuer.key,
+            &parts.algorithm,
+            None,
+            parts.signed.whole,
+            parts.signature,
+        )
         .map_err(|_| Malformed)?;
-    let status = match entries {
-        Some(entries) => find(entries.inside(), &certificate.serial)?,
-        None => None,
-    };
-    let status = status.unwrap_or(Status::Good);
-    Ok(usable(status, this_update, until, certificate))
-}
-
-/// What a list says about one number. A list with a part anywhere that has to
-/// be understood and is not says nothing about anybody (RFC 5280, 5.3).
-fn find(mut entries: Reader<'_>, serial: &[u8]) -> Result<Option<Status>, Malformed> {
-    let mut found: Option<Status> = None;
-    let mut is_followed = true;
-    while !entries.done() {
-        let mut entry = entries.take(der::SEQUENCE)?.inside();
-        let is_ours = entry.take(der::INTEGER)?.body == serial;
-        let since = entry.any()?;
-        let beside = entry.maybe(der::SEQUENCE)?.map(|list| list.whole);
-        entry.end()?;
-        if is_ours {
-            let status = Status::Revoked {
-                at: since.time()?,
-                reason: None,
-            };
-            let status = with_beside(status, beside);
-            if found.is_none_or(|known| known.is_better_than(status)) {
-                found = Some(status);
-            }
-        } else if let Some(beside) = beside {
-            is_followed &= is_known(beside)?;
+        let mut list = Self {
+            this_update,
+            until,
+            part,
+            revoked: BTreeMap::new(),
+            is_followed: true,
+        };
+        if let Some(entries) = entries {
+            list.enter(entries.inside(), numbers)?;
         }
+        Ok(list)
     }
-    match (is_followed, found) {
-        (true, found) => Ok(found),
-        (false, Some(_)) => Ok(Some(Status::Unclear)),
-        (false, None) => Err(Malformed),
+
+    fn enter(
+        &mut self,
+        mut entries: Reader<'_>,
+        numbers: &BTreeSet<Vec<u8>>,
+    ) -> Result<(), Malformed> {
+        while !entries.done() {
+            let mut entry = entries.take(der::SEQUENCE)?.inside();
+            let number = entry.take(der::INTEGER)?.body;
+            let since = entry.any()?;
+            let beside = entry.maybe(der::SEQUENCE)?.map(|list| list.whole);
+            entry.end()?;
+            if let Some(beside) = beside {
+                self.is_followed &= is_known(beside)?;
+            }
+            if numbers.contains(number) {
+                let status = Status::Revoked {
+                    at: since.time()?,
+                    reason: None,
+                };
+                let status = with_beside(status, beside);
+                let known = self.revoked.get(number);
+                if known.is_none_or(|known| known.is_better_than(status)) {
+                    self.revoked.insert(number.to_vec(), status);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What the list says about one certificate. A list with a part anywhere
+    /// that has to be understood and is not says "good" about nobody (RFC
+    /// 5280, 5.3).
+    pub(crate) fn about(&self, certificate: &Certificate) -> Option<Answer> {
+        if let Some(part) = &self.part
+            && !covers(part, certificate).unwrap_or(false)
+        {
+            return None;
+        }
+        let status = match (self.is_followed, self.revoked.get(&certificate.serial)) {
+            (true, status) => status.copied().unwrap_or(Status::Good),
+            (false, Some(_)) => Status::Unclear,
+            (false, None) => return None,
+        };
+        usable(status, self.this_update, self.until, certificate)
     }
 }
 

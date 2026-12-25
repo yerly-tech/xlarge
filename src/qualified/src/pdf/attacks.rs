@@ -540,7 +540,9 @@ fn an_entry_that_opens_a_stream_is_never_ignored() {
     let long = [&packed[..], b"3 0 (more)"].concat();
     let short = &packed[..packed.len() - 6];
     let two = format!("3 0 {HONEST} (nobody named this)");
-    let cases: Vec<(&str, String, &[u8], Vec<(u32, &str)>)> = vec![
+    // What it shows, its dictionary, its data and the objects beside it.
+    type Case<'a> = (&'a str, String, &'a [u8], Vec<(u32, &'a str)>);
+    let cases: Vec<Case> = vec![
         (
             "the kind",
             right.replace("/ObjStm", "30 0 R"),
@@ -802,4 +804,58 @@ fn a_reference_leads_to_the_object_with_both_its_numbers() {
         messages::UNREADABLE,
         "a new object begins at nothing"
     );
+}
+
+/// Every object of a signed file, written again in many shapes behind every
+/// reference a further revision may bring. Only the program's own notes, the
+/// information and the metadata, are taken, and only in their own shape.
+#[test]
+fn no_object_of_a_signed_file_is_written_again_for_any_reason() {
+    let original = paper();
+    let signed = by_hand(&original, &[]);
+    let base = "/Pages 2 0 R /Type/Catalog /AcroForm 20 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >>";
+    let bodies = [
+        "null",
+        "[]",
+        "(x)",
+        "<< >>",
+        "<< /Title (Report 7) /Producer (x) >>",
+        "<< /Fields [21 0 R] /SigFlags 3 >>",
+        "<< /Certs [] >>",
+        "[21 0 R]",
+        "[6 0 R 21 0 R]",
+        "<< /Length 0 >>\nstream\n\nendstream",
+        "<< /Type /StructElem /S /Form /P 1 0 R >>",
+        "<< /Type /ObjStm /N 0 /First 0 /Length 0 >>\nstream\n\nendstream",
+        PACKET,
+    ];
+    let mut tried = 0;
+    for number in (2..=8).chain(20..=24) {
+        let pointers = [
+            "/Metadata 8 0 R".to_string(),
+            format!("/Metadata {number} 0 R"),
+            format!("/Metadata 8 0 R /DSS {number} 0 R"),
+            format!("/Metadata 8 0 R /DSS << /Certs [{number} 0 R] >>"),
+            format!("/Metadata 8 0 R /DSS << /CRLs {number} 0 R >>"),
+            format!("/Metadata 8 0 R /DSS << /VRI << /A << /Cert [{number} 0 R] >> >> >>"),
+            format!("/Metadata 8 0 R /StructTreeRoot {number} 0 R"),
+        ];
+        for pointer in &pointers {
+            let catalog = format!("<< {base} {pointer} >>");
+            for body in bodies {
+                let forged = update(&signed, &[(1, &catalog), (number, body)], "");
+                for forged in [other_information(forged.clone(), number % 10), forged] {
+                    let own_place =
+                        number == 5 && body.contains("/Title") || number == 8 && body == PACKET;
+                    let got = refusal(&original, &forged);
+                    assert!(
+                        got != "accepted" || own_place,
+                        "{number}: {body} by {pointer}"
+                    );
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(tried, 12 * 7 * 13 * 2);
 }

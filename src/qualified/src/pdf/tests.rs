@@ -165,7 +165,7 @@ pub(super) fn sign(original: &[u8], before: &[u8], kind: Kind) -> Vec<u8> {
         .expect("fits")
 }
 
-pub(super) fn read(original: &[u8], signed: &[u8]) -> Result<Judged, Refusal> {
+pub(super) fn read<'a>(original: &[u8], signed: &'a [u8]) -> Result<Judged<'a>, Refusal> {
     judge(&File::read(original, signed)?)
 }
 
@@ -274,7 +274,7 @@ fn a_signature_is_read_from_every_form_of_file() {
         let found: Vec<_> = judged
             .evidence
             .iter()
-            .map(|item| (item.kind, item.revision, item.bytes.as_slice()))
+            .map(|item| (item.kind, item.revision, &*item.bytes))
             .collect();
         assert_eq!(
             found,

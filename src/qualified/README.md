@@ -80,6 +80,14 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    never something to go on without: what says how a stream opens is written
    in the stream's own dictionary, a reference names its object by both
    numbers, and a classic table does not follow a stream.
+10. **Work.** The file is hashed once for each algorithm and each answer, list
+   and link between certificates is checked once, however many stamps lean on
+   it. The sum is counted, and a file that needs more than about a second and
+   a half of one core is refused, on every machine or on none. Its limits:
+   96 MiB, 64 revisions, 512 pieces of evidence, 24 MiB for one list, 128 KiB
+   for one OCSP answer (real ones are a few kilobytes), 8 MiB for one string
+   and so for one signature, 250,000 added values, and 256 KiB for the
+   metadata.
 
 Each refusal has its own key and a sentence in Turkish, English and German.
 

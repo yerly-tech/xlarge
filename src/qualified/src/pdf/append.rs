@@ -9,6 +9,7 @@ use std::ops::Range;
 use super::changes::{Evidence, Kind, pages};
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
+use crate::algorithm::Hash;
 use crate::check::Refusal;
 use crate::messages;
 
@@ -19,7 +20,16 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// What the bytes the signature covers hash to.
+    pub(crate) fn digest(&self, hash: Hash) -> Vec<u8> {
+        let mut running = hash.running();
+        running.update(&self.pdf[..self.gap.start]);
+        running.update(&self.pdf[self.gap.end..]);
+        running.finish().as_ref().to_vec()
+    }
+
     /// The bytes the signature covers.
+    #[cfg(test)]
     pub(crate) fn covered(&self) -> Vec<u8> {
         [&self.pdf[..self.gap.start], &self.pdf[self.gap.end..]].concat()
     }

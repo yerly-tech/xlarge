@@ -20,10 +20,10 @@ const PKCS9: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09];
 const STAMP_CONTENT: &[u8] = &[16, 1, 4];
 
 /// What a signature is over.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) enum Content<'a> {
-    /// Bytes outside the signature, as in a PDF.
-    Outside(&'a [u8]),
+    /// Bytes outside the signature, as in a PDF, by what they hash to.
+    Outside(&'a dyn Fn(Hash) -> Vec<u8>),
     /// The statement of a timestamp, inside the signature.
     Stamp,
 }
@@ -91,9 +91,10 @@ pub(crate) fn check(bytes: &[u8], content: Content<'_>) -> Result<Signed, Flaw> 
         Some(held) => Some(der::whole(held.body, der::OCTETS)?.body),
         None => None,
     };
-    let (expected, message) = match (content, held) {
-        (Content::Outside(message), None) => ([PKCS7, &[1]].concat(), message),
-        (Content::Stamp, Some(held)) => ([PKCS9, STAMP_CONTENT].concat(), held),
+    let inside = |hash: Hash| hash.of(held.unwrap_or_default());
+    let (expected, digest): (_, &dyn Fn(Hash) -> Vec<u8>) = match (content, held) {
+        (Content::Outside(digest), None) => ([PKCS7, &[1]].concat(), digest),
+        (Content::Stamp, Some(_)) => ([PKCS9, STAMP_CONTENT].concat(), &inside),
         _ => return Err(Flaw::Unreadable),
     };
     if kind.body != expected {
@@ -110,7 +111,7 @@ pub(crate) fn check(bytes: &[u8], content: Content<'_>) -> Result<Signed, Flaw> 
         return Err(Flaw::Unreadable);
     };
     let signature = SignerInfo::read(signer)?;
-    let signer = signature.check(&expected, message, &certificates)?;
+    let signer = signature.check(&expected, digest, &certificates)?;
     Ok(Signed {
         signer,
         value: signature.value.to_vec(),
@@ -192,7 +193,7 @@ impl<'a> SignerInfo<'a> {
     fn check(
         &self,
         kind: &[u8],
-        message: &[u8],
+        content_digest: &dyn Fn(Hash) -> Vec<u8>,
         certificates: &[Certificate],
     ) -> Result<Certificate, Flaw> {
         let hash = Hash::named(&self.digest)?;
@@ -201,7 +202,7 @@ impl<'a> SignerInfo<'a> {
             return Err(Flaw::Unreadable);
         }
         let digest = self.attribute(&[4]).ok_or(Flaw::Unreadable)?;
-        if digest.tag != der::OCTETS || digest.body != hash.of(message) {
+        if digest.tag != der::OCTETS || digest.body != content_digest(hash) {
             return Err(Flaw::Wrong);
         }
         let Some(name) = self.attribute(&[16, 2, 47]) else {

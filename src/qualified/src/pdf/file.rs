@@ -6,6 +6,7 @@
 //! cross-reference names exactly the objects that are there. Two programs
 //! that read such a file differently have nothing left to differ about.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -14,6 +15,7 @@ use std::rc::Rc;
 use super::value::{Broken, Dict, Places, Reader, Value, get, is_space};
 use crate::check::Refusal;
 use crate::messages;
+use crate::work::Work;
 
 /// The whole file.
 pub(crate) const MAX_FILE: usize = 96 * 1024 * 1024;
@@ -23,6 +25,9 @@ const MAX_OBJECTS: usize = 2_000_000;
 const MAX_REVISIONS: usize = 64;
 /// Every cross-reference and object stream of the added revisions, opened.
 const MAX_OPENED: u64 = 64 * 1024 * 1024;
+/// Every value and every row of a cross-reference in the added revisions. A
+/// signature adds a few hundred, and a long tagged report some thousands.
+const MAX_ADDED: usize = 250_000;
 /// How far one reference may lead to another before a value.
 const MAX_HOPS: usize = 8;
 
@@ -58,6 +63,36 @@ enum Place {
 
 type Section = BTreeMap<u32, Place>;
 
+/// What may still be opened and read.
+struct Budget {
+    opened: Cell<u64>,
+    values: Cell<usize>,
+}
+
+impl Budget {
+    /// Ours may be as long as it likes.
+    fn for_ours() -> Self {
+        Self {
+            opened: Cell::new(u64::MAX / 2),
+            values: Cell::new(usize::MAX / 2),
+        }
+    }
+
+    fn for_added() -> Self {
+        Self {
+            opened: Cell::new(MAX_OPENED),
+            values: Cell::new(MAX_ADDED),
+        }
+    }
+
+    fn row(&self) -> Result<(), Refusal> {
+        let left = self.values.get().checked_sub(1);
+        self.values
+            .set(left.ok_or_else(|| Refusal::new(messages::TOO_LARGE))?);
+        Ok(())
+    }
+}
+
 /// The bytes we handed out.
 pub(crate) struct Original<'a> {
     bytes: &'a [u8],
@@ -66,8 +101,7 @@ pub(crate) struct Original<'a> {
     pub(crate) xref_at: usize,
     pub(crate) xref_is_stream: bool,
     read: RefCell<BTreeMap<u32, Option<Rc<Object>>>>,
-    /// Ours, so it may be as long as it likes.
-    budget: Cell<u64>,
+    budget: Budget,
 }
 
 /// One update somebody appended.
@@ -99,7 +133,11 @@ pub(crate) struct File<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) original: Original<'a>,
     pub(crate) revisions: Vec<Revision>,
-    budget: Cell<u64>,
+    /// The revisions that have an object under a number, in their order.
+    touched: BTreeMap<u32, Vec<usize>>,
+    budget: Budget,
+    /// What the whole check of this file may still cost.
+    pub(crate) work: Work,
 }
 
 /// The file as it stood after some of its revisions.
@@ -122,7 +160,9 @@ impl<'a> File<'a> {
             bytes,
             original: Original::read(&bytes[..original.len()])?,
             revisions: Vec::new(),
-            budget: Cell::new(MAX_OPENED),
+            budget: Budget::for_added(),
+            work: Work::new(),
+            touched: BTreeMap::new(),
         };
         let mut at = original.len();
         while at < bytes.len() {
@@ -138,6 +178,10 @@ impl<'a> File<'a> {
             }
             let revision = file.revision(at)?;
             at = revision.end;
+            for number in revision.objects.keys().chain(&revision.scaffolding) {
+                let touched = file.touched.entry(*number).or_default();
+                touched.push(file.revisions.len());
+            }
             file.revisions.push(revision);
             file.last().references_fit()?;
         }
@@ -152,8 +196,22 @@ impl<'a> File<'a> {
     }
 
     /// A stream's bytes, opened.
-    pub(crate) fn stream(&self, object: &Object) -> Result<Vec<u8>, Refusal> {
+    pub(crate) fn stream(&self, object: &Object) -> Result<Cow<'a, [u8]>, Refusal> {
         open(self.bytes, object, &self.budget)
+    }
+
+    /// The last of the first `revisions` that has an object under a number.
+    pub(crate) fn last_touch(&self, number: u32, revisions: usize) -> Option<usize> {
+        let touched = self.touched.get(&number)?;
+        let before = touched.partition_point(|index| *index < revisions);
+        before.checked_sub(1).map(|place| touched[place])
+    }
+
+    /// A copy of a value. Copies are work too: a large one is taken again in
+    /// every revision.
+    pub(crate) fn copied(&self, value: &Value) -> Result<Value, Refusal> {
+        self.work.values(value.size())?;
+        Ok(value.clone())
     }
 
     pub(crate) fn last(&self) -> View<'_, 'a> {
@@ -163,7 +221,7 @@ impl<'a> File<'a> {
     fn revision(&self, start: usize) -> Result<Revision, Refusal> {
         let before = self.last();
         let mut scan = Scan::default();
-        let mut reader = Reader::new(self.bytes, start);
+        let mut reader = Reader::limited(self.bytes, start, &self.budget.values);
         let (section, trailer, xref_at, xref_is_stream) = loop {
             outside_gap(&mut reader)?;
             if reader.starts_with(b"xref") {
@@ -174,7 +232,7 @@ impl<'a> File<'a> {
                 if before.xref_is_stream() {
                     return Err(unreadable());
                 }
-                let section = table(&mut reader)?;
+                let section = table(&mut reader, &self.budget)?;
                 reader.gap();
                 reader.word(b"trailer")?;
                 let trailer = dict(reader.value()?)?;
@@ -188,6 +246,7 @@ impl<'a> File<'a> {
                 break (section, trailer, xref_at, true);
             }
         };
+        reader.settle(&self.budget.values);
         outside_gap(&mut reader)?;
         reader.word(b"startxref")?;
         reader.spaces();
@@ -244,7 +303,7 @@ fn outside_gap(reader: &mut Reader<'_>) -> Result<(), Refusal> {
 /// The objects of one revision, in the order they were written.
 #[derive(Default)]
 struct Scan {
-    found: BTreeMap<u32, (usize, u16, Object)>,
+    found: BTreeMap<u32, (usize, u16, Rc<Object>)>,
     /// Streams whose length is itself an object: the number, and the length
     /// that was measured, with and without the line end before the keyword.
     lengths: Vec<(u32, (u32, u16), Range<usize>)>,
@@ -256,7 +315,7 @@ impl Scan {
     fn object(
         &mut self,
         reader: &mut Reader<'_>,
-        budget: &Cell<u64>,
+        budget: &Budget,
     ) -> Result<Option<(Section, Dict)>, Refusal> {
         if self.found.len() >= MAX_OBJECTS {
             return Err(Refusal::new(messages::TOO_LARGE));
@@ -340,7 +399,7 @@ impl Scan {
         }
         if self
             .found
-            .insert(number, (at, generation, object))
+            .insert(number, (at, generation, Rc::new(object)))
             .is_some()
         {
             return Err(unreadable());
@@ -364,7 +423,7 @@ impl Scan {
                 return Err(unreadable());
             }
             if let Some((_, _, object)) = self.found.get_mut(&number) {
-                object.data = Some(measured.start..end);
+                Rc::make_mut(object).data = Some(measured.start..end);
             }
         }
         Ok(())
@@ -391,7 +450,7 @@ impl Scan {
                         if before.generation_now(*number)? != generation {
                             return Err(unreadable());
                         }
-                        objects.insert(*number, Rc::new(object.clone()));
+                        objects.insert(*number, object.clone());
                     }
                     Some(_) => return Err(unreadable()),
                     // Some programs list an untouched object again.
@@ -501,7 +560,7 @@ fn dict(value: Value) -> Result<Dict, Refusal> {
 }
 
 /// A classic cross-reference table. The reader stops before `trailer`.
-fn table(reader: &mut Reader<'_>) -> Result<Section, Refusal> {
+fn table(reader: &mut Reader<'_>, budget: &Budget) -> Result<Section, Refusal> {
     reader.word(b"xref")?;
     let mut section = Section::new();
     loop {
@@ -533,6 +592,7 @@ fn table(reader: &mut Reader<'_>) -> Result<Section, Refusal> {
             };
             reader.at += 18;
             reader.spaces();
+            budget.row()?;
             add(&mut section, first.checked_add(step), place)?;
         }
     }
@@ -562,7 +622,7 @@ fn add(section: &mut Section, number: Option<usize>, place: Place) -> Result<(),
 }
 
 /// The cross-reference a stream holds.
-fn stream_section(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Section, Refusal> {
+fn stream_section(bytes: &[u8], object: &Object, budget: &Budget) -> Result<Section, Refusal> {
     let entries = object.value.as_dict().ok_or_else(unreadable)?;
     let widths: Vec<usize> = get(entries, "W")
         .and_then(Value::as_list)
@@ -617,6 +677,7 @@ fn stream_section(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<S
                 },
                 _ => return Err(unreadable()),
             };
+            budget.row()?;
             add(&mut section, first.checked_add(step), place)?;
         }
     }
@@ -630,7 +691,7 @@ fn stream_section(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<S
 fn open_container(
     bytes: &[u8],
     object: &Object,
-    budget: &Cell<u64>,
+    budget: &Budget,
 ) -> Result<Vec<(u32, Value)>, Refusal> {
     let entries = object.value.as_dict().ok_or_else(unreadable)?;
     if !get(entries, "Type").is_some_and(|kind| kind.is_name("ObjStm")) {
@@ -647,6 +708,7 @@ fn open_container(
         return Err(unreadable());
     }
     let mut header = Reader::new(&data[..first], 0);
+    let left = &budget.values;
     let mut held = Vec::new();
     let mut after = first;
     for _ in 0..count {
@@ -659,8 +721,9 @@ fn open_container(
             .filter(|at| *at >= after && *at < data.len())
             .ok_or_else(unreadable)?;
         only_a_gap(&data, after, at)?;
-        let mut reader = Reader::new(&data, at);
+        let mut reader = Reader::limited(&data, at, left);
         held.push((number, reader.value()?));
+        reader.settle(left);
         after = reader.at;
     }
     only_a_gap(&data, header.at, first)?;
@@ -684,7 +747,7 @@ fn only_a_gap(data: &[u8], from: usize, to: usize) -> Result<(), Refusal> {
 /// Whatever says how to open it is written in the stream's own dictionary. A
 /// reference there, or anything else we would have to skip, is a refusal: a
 /// reader that follows it sees another stream than one that does not.
-fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Refusal> {
+fn open<'a>(bytes: &'a [u8], object: &Object, budget: &Budget) -> Result<Cow<'a, [u8]>, Refusal> {
     let raw = object
         .data
         .clone()
@@ -714,7 +777,7 @@ fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Re
     };
     match single("Filter")? {
         Some(filter) if filter.is_name("FlateDecode") => {}
-        None if parameters.is_empty() => return Ok(raw.to_vec()),
+        None if parameters.is_empty() => return Ok(Cow::Borrowed(raw)),
         _ => return Err(unreadable()),
     }
     let mut settings = [1, 1, 8, 1];
@@ -728,11 +791,13 @@ fn open(bytes: &[u8], object: &Object, budget: &Cell<u64>) -> Result<Vec<u8>, Re
         };
         settings[place] = value.as_usize().ok_or_else(unreadable)?;
     }
-    let opened = inflate(raw, budget.get())?;
-    budget.set(budget.get().saturating_sub(opened.len() as u64));
+    let opened = inflate(raw, budget.opened.get())?;
+    budget
+        .opened
+        .set(budget.opened.get().saturating_sub(opened.len() as u64));
     match settings {
-        [1, ..] => Ok(opened),
-        [10..=15, 1, 8, columns] => unpredict(&opened, columns),
+        [1, ..] => Ok(opened.into()),
+        [10..=15, 1, 8, columns] => unpredict(&opened, columns).map(Cow::Owned),
         _ => Err(unreadable()),
     }
 }
@@ -836,7 +901,7 @@ impl<'a> Original<'a> {
             xref_at,
             xref_is_stream: false,
             read: RefCell::default(),
-            budget: Cell::new(u64::MAX / 2),
+            budget: Budget::for_ours(),
         };
         let mut next = Some(xref_at);
         let mut from_a_table = false;
@@ -849,7 +914,7 @@ impl<'a> Original<'a> {
             let mut reader = Reader::new(bytes, at);
             let (section, trailer) = if reader.starts_with(b"xref") {
                 from_a_table = true;
-                let section = table(&mut reader)?;
+                let section = table(&mut reader, &original.budget)?;
                 reader.gap();
                 reader.word(b"trailer")?;
                 (section, dict(reader.value()?)?)
@@ -936,7 +1001,8 @@ impl<'a> Original<'a> {
         if scan.object(&mut reader, &self.budget)?.is_some() {
             return Err(unreadable());
         }
-        let (_, found, mut object) = scan.found.remove(&number).ok_or_else(unreadable)?;
+        let (_, found, object) = scan.found.remove(&number).ok_or_else(unreadable)?;
+        let mut object = Rc::unwrap_or_clone(object);
         if found != generation {
             return Err(unreadable());
         }
@@ -966,23 +1032,20 @@ impl<'f> View<'f, '_> {
 
     /// The object under this number, or nothing when the number is not used.
     pub(crate) fn object(&self, number: u32) -> Result<Option<Rc<Object>>, Refusal> {
-        for revision in self.added().iter().rev() {
-            if let Some(object) = revision.objects.get(&number) {
-                return Ok(Some(object.clone()));
-            }
-            if revision.scaffolding.contains(&number) {
-                return Ok(Some(Rc::new(Object::packed(Value::Null))));
-            }
-        }
-        self.file.original.object(number)
+        let Some(index) = self.file.last_touch(number, self.revisions) else {
+            return self.file.original.object(number);
+        };
+        let object = self.file.revisions[index].objects.get(&number);
+        // Without one the number is what holds the file together.
+        Ok(Some(
+            object
+                .cloned()
+                .unwrap_or_else(|| Rc::new(Object::packed(Value::Null))),
+        ))
     }
 
     fn place(&self, number: u32) -> Option<Place> {
-        if self
-            .added()
-            .iter()
-            .any(|revision| revision.objects.contains_key(&number))
-        {
+        if self.file.last_touch(number, self.revisions).is_some() {
             return None;
         }
         self.file.original.places.get(&number).copied()
@@ -1031,7 +1094,7 @@ impl<'f> View<'f, '_> {
     /// The dictionary under this number.
     pub(crate) fn numbered(&self, number: u32) -> Result<Dict, Refusal> {
         let object = self.object(number)?.ok_or_else(unreadable)?;
-        object.value.as_dict().cloned().ok_or_else(unreadable)
+        dict(self.file.copied(&object.value)?)
     }
 
     /// The reference that leads to this object.
@@ -1067,16 +1130,20 @@ impl<'f> View<'f, '_> {
 
     /// The value itself, or what its reference leads to.
     pub(crate) fn resolve(&self, value: &Value) -> Result<Value, Refusal> {
-        let mut value = value.clone();
+        let Value::Ref(mut number, mut generation) = *value else {
+            return self.file.copied(value);
+        };
         for _ in 0..MAX_HOPS {
-            let Value::Ref(number, generation) = value else {
-                return Ok(value);
+            let Some(object) = self.object(number)? else {
+                return Ok(Value::Null);
             };
-            value = match self.object(number)? {
-                Some(object) if object.generation != generation => return Err(unreadable()),
-                Some(object) => object.value.clone(),
-                None => Value::Null,
-            };
+            if object.generation != generation {
+                return Err(unreadable());
+            }
+            match object.value {
+                Value::Ref(next, its) => (number, generation) = (next, its),
+                ref found => return self.file.copied(found),
+            }
         }
         Err(unreadable())
     }

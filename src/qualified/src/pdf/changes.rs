@@ -6,6 +6,7 @@
 //! only in the way a signature touches it. An object without a reason is a
 //! refusal, so a new trick has to look like a signature to get past here.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -19,6 +20,11 @@ use crate::messages;
 
 /// Pages and page-tree nodes, and nodes of the parent tree.
 const MAX_NODES: usize = 200_000;
+/// Certificates, answers and lists in one file. A signature with its stamps
+/// needs some dozens after many years.
+const MAX_EVIDENCE: usize = 512;
+/// The metadata of a report is a few kilobytes, padding and all.
+const MAX_PACKET: usize = 256 * 1024;
 
 /// The two kinds of signature a loaded file may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,19 +59,19 @@ pub(crate) enum Evidence {
 
 /// One piece of evidence and the revision that brought it.
 #[derive(Debug, Clone)]
-pub(crate) struct Carried {
+pub(crate) struct Carried<'a> {
     pub(crate) kind: Evidence,
     pub(crate) revision: usize,
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Cow<'a, [u8]>,
 }
 
 /// What a loaded file turned out to be.
 #[derive(Debug)]
-pub(crate) struct Judged {
+pub(crate) struct Judged<'a> {
     pub(crate) approval: Signature,
     /// Document timestamps, oldest first.
     pub(crate) stamps: Vec<Signature>,
-    pub(crate) evidence: Vec<Carried>,
+    pub(crate) evidence: Vec<Carried<'a>>,
 }
 
 fn refuse<T>(key: &'static str) -> Result<T, Refusal> {
@@ -73,7 +79,7 @@ fn refuse<T>(key: &'static str) -> Result<T, Refusal> {
 }
 
 /// Every revision is a signature, a stamp or evidence, and nothing else.
-pub(crate) fn judge(file: &File<'_>) -> Result<Judged, Refusal> {
+pub(crate) fn judge<'a>(file: &File<'a>) -> Result<Judged<'a>, Refusal> {
     if already_signed(file)? {
         return refuse(messages::MORE_THAN_ONE);
     }
@@ -88,6 +94,10 @@ pub(crate) fn judge(file: &File<'_>) -> Result<Judged, Refusal> {
             open.remove(number);
         }
         open.extend(&step.left_open);
+        // Each covers its whole revision, so there is no room for two.
+        if step.signatures.len() > 1 {
+            return refuse(messages::MORE_THAN_ONE);
+        }
         for signature in step.signatures {
             match signature.kind {
                 Kind::Approval if approval.is_some() => return refuse(messages::MORE_THAN_ONE),
@@ -356,6 +366,7 @@ impl<'f, 'a> Step<'f, 'a> {
         if let Some(value) = value {
             value.refs(&mut waiting);
         }
+        self.file.work.values(waiting.len())?;
         while let Some(number) = waiting.pop() {
             if self.new.contains(&number)
                 && self.explained.insert(number)
@@ -712,7 +723,8 @@ impl<'f, 'a> Step<'f, 'a> {
                         && let (Some(old), Some(new)) =
                             (self.before.object(old)?, self.after.object(new)?)
                     {
-                        waiting.push((old.value.clone(), new.value.clone()));
+                        waiting
+                            .push((self.file.copied(&old.value)?, self.file.copied(&new.value)?));
                     }
                 }
                 (Value::Dict(old), Value::Dict(mut new)) => {
@@ -751,13 +763,12 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         let mut seen = BTreeSet::new();
         while let Some(number) = waiting.pop() {
-            let added = self.file.revisions[..self.index]
-                .iter()
-                .any(|revision| revision.objects.contains_key(&number));
+            let added = self.file.last_touch(number, self.index).is_some();
             if added
                 && seen.insert(number)
                 && let Some(object) = self.before.object(number)?
             {
+                self.file.work.values(object.value.size())?;
                 object.value.refs(&mut waiting);
             }
         }
@@ -827,7 +838,14 @@ impl<'f, 'a> Step<'f, 'a> {
                 {
                     return refuse(messages::CONTENT_CHANGED);
                 }
-                self.file.stream(&object).map(Some)
+                let packed = object.data.as_ref().map_or(0, Range::len);
+                let packet = self.file.stream(&object)?;
+                if packed.max(packet.len()) > MAX_PACKET {
+                    return refuse(messages::TOO_LARGE);
+                }
+                // Reading one is a few looks at each byte.
+                self.file.work.bytes(packet.len().saturating_mul(16))?;
+                Ok(Some(packet.into_owned()))
             };
         let old_text = match old {
             Some(_) => read(self.before, old)?,
@@ -1080,7 +1098,7 @@ fn number_nodes(view: View<'_, '_>, tree: Option<&Value>) -> Result<BTreeSet<u32
 }
 
 /// Every certificate, OCSP answer and CRL the file carries.
-fn evidence(file: &File<'_>) -> Result<Vec<Carried>, Refusal> {
+fn evidence<'a>(file: &File<'a>) -> Result<Vec<Carried<'a>>, Refusal> {
     let mut seen = BTreeSet::new();
     let mut carried = Vec::new();
     for revision in 0..file.revisions.len() {
@@ -1102,11 +1120,11 @@ fn evidence(file: &File<'_>) -> Result<Vec<Carried>, Refusal> {
                     return refuse(messages::UNREADABLE);
                 };
                 // An object rewritten later counts from that revision.
-                let since = (0..=revision)
-                    .rev()
-                    .find(|index| file.revisions[*index].objects.contains_key(&number))
-                    .unwrap_or(revision);
+                let since = file.last_touch(number, revision + 1).unwrap_or(revision);
                 if seen.insert((number, since, kind)) {
+                    if carried.len() >= MAX_EVIDENCE {
+                        return refuse(messages::TOO_LARGE);
+                    }
                     carried.push(Carried {
                         kind,
                         revision: since,

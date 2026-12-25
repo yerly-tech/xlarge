@@ -1,16 +1,20 @@
 //! A PDF of ours, signed with another program and loaded back.
 
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use crate::algorithm::Hash;
 use crate::certificate::Certificate;
 use crate::check::Refusal;
 use crate::der;
 use crate::evidence::{Answers, Court, Found, Piece, Role, is_not_after};
 use crate::messages;
-use crate::pdf::{Evidence, File, Judged, Signature, judge};
+use crate::pdf::{Carried, Evidence, File, Judged, judge};
 use crate::signed_data::{self, Content, Flaw, Signed};
 use crate::stamp::{self, Stamp};
+use crate::work::SIGNATURE;
 
-/// Certificates, answers and lists in one file.
-const MAX_EVIDENCE: usize = 512;
 /// Timestamps over one signature value.
 const MAX_SIGNATURE_STAMPS: usize = 4;
 
@@ -82,7 +86,7 @@ pub(crate) struct Case<'a> {
     signature_stamps: Vec<Stamp>,
     /// Stamps over the whole file, oldest first.
     pub(crate) stamps: Vec<Proof>,
-    pub(crate) carried: Vec<Piece>,
+    pub(crate) carried: Vec<Piece<'a>>,
     pub(crate) pool: Vec<Certificate>,
     signer_roots: Vec<Certificate>,
     pub(crate) stamp_roots: Vec<Certificate>,
@@ -96,12 +100,19 @@ impl<'a> Case<'a> {
             stamps,
             evidence,
         } = judge(&file)?;
-        if evidence.len() > MAX_EVIDENCE {
-            return Err(Refusal::new(messages::TOO_LARGE));
-        }
+        let covered = Covered::new(
+            loaded.file,
+            std::iter::once(&approval)
+                .chain(&stamps)
+                .map(|found| (found.gap.clone(), found.end)),
+        );
+        // Three algorithms may be named, and each takes one pass.
+        file.work.bytes(loaded.file.len().saturating_mul(3))?;
+        file.work
+            .spend(SIGNATURE * (1 + stamps.len() + MAX_SIGNATURE_STAMPS) as u64)?;
         let signed = signed_data::check(
             &approval.contents,
-            Content::Outside(&covered(loaded.file, &approval)),
+            Content::Outside(&|hash| covered.digest(0, hash)),
         )
         .map_err(|flaw| {
             Refusal::new(match flaw {
@@ -121,8 +132,9 @@ impl<'a> Case<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let stamps = stamps
             .iter()
-            .map(|found| {
-                stamp::read(&found.contents, &covered(loaded.file, found))
+            .enumerate()
+            .map(|(index, found)| {
+                stamp::read_over(&found.contents, &|hash| covered.digest(index + 1, hash))
                     .map(|stamp| Proof {
                         stamp,
                         revision: found.revision,
@@ -131,6 +143,7 @@ impl<'a> Case<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        let evidence = once_each(&file, evidence)?;
         let mut pool = signed.certificates.clone();
         let of_stamps = signature_stamps
             .iter()
@@ -139,7 +152,7 @@ impl<'a> Case<'a> {
         let stored = evidence
             .iter()
             .filter(|piece| piece.kind == Evidence::Certificate)
-            .map(|piece| piece.bytes.as_slice());
+            .map(|piece| &*piece.bytes);
         pool.extend(
             stored
                 .chain(loaded.trust.intermediates.iter().copied())
@@ -171,12 +184,13 @@ impl<'a> Case<'a> {
     }
 
     pub(crate) fn court<'c>(&'c self, network: Option<&'c dyn Answers>) -> Court<'c> {
-        Court {
-            carried: &self.carried,
+        Court::new(
+            &self.carried,
             network,
-            pool: &self.pool,
-            now: self.loaded.now,
-        }
+            &self.pool,
+            self.loaded.now,
+            &self.file.work,
+        )
     }
 
     /// Judge the file today. Returns the evidence that was fetched too.
@@ -192,8 +206,10 @@ impl<'a> Case<'a> {
             }
             // A stamp we cannot trust proves nothing. The signature is then
             // judged as if it were made now, which is never kinder.
-            let Ok((path, fetched)) = self.stamp_path(&court, stamp) else {
-                continue;
+            let (path, fetched) = match self.stamp_path(&court, stamp) {
+                Ok(found) => found,
+                Err(refusal) if refusal.key() == messages::TOO_LARGE => return Err(refusal),
+                Err(_) => continue,
             };
             if ends(&path) >= now {
                 found.extend(fetched);
@@ -218,7 +234,7 @@ impl<'a> Case<'a> {
         let (path, mut found) = court
             .try_chain(&stamp.signer, &self.stamp_roots, stamp.at, Role::Stamp)
             .map_err(|refusal| match refusal.key() {
-                messages::REVOCATION_UNKNOWN => refusal,
+                messages::REVOCATION_UNKNOWN | messages::TOO_LARGE => refusal,
                 _ => Refusal::new(messages::STAMP_NOT_TRUSTED),
             })?;
         found.extend(certificates(&path));
@@ -250,8 +266,7 @@ impl<'a> Case<'a> {
         let refuse = |key| Err(Refusal::new(key));
         // What the certificate is comes before what became of it, so nobody
         // is told "not revoked" about a certificate that could never sign.
-        crate::certificate::chain(signer, &self.pool, &self.signer_roots, at, Role::Signer)
-            .map_err(Refusal::new)?;
+        court.chain(signer, &self.signer_roots, at, Role::Signer)?;
         if signer.is_authority()
             || signer.is_unfollowed()
             || !signer.usage.is_some_and(|usage| usage.sign)
@@ -283,31 +298,97 @@ impl<'a> Case<'a> {
     }
 
     /// What was found and the file does not hold yet, once each.
-    pub(crate) fn missing(&self, found: Found) -> Found {
+    pub(crate) fn missing(&self, found: Found) -> Vec<(Evidence, Vec<u8>)> {
         let mut missing = Found::new();
         for (kind, bytes) in found {
             let held = match kind {
                 Evidence::Certificate => self
                     .carried
                     .iter()
-                    .any(|piece| piece.kind == kind && piece.bytes == bytes),
+                    .any(|piece| piece.kind == kind && *piece.bytes == *bytes),
                 _ => false,
             };
-            if !held && !missing.iter().any(|(_, known)| *known == bytes) {
+            let is_new = |(_, known): &(_, Rc<[u8]>)| !Rc::ptr_eq(known, &bytes) && *known != bytes;
+            if !held && missing.iter().all(is_new) {
                 missing.push((kind, bytes));
             }
         }
         missing
+            .into_iter()
+            .map(|(kind, bytes)| (kind, bytes.to_vec()))
+            .collect()
     }
 }
 
-/// The bytes a signature is over.
-fn covered(file: &[u8], signature: &Signature) -> Vec<u8> {
-    [
-        &file[..signature.gap.start],
-        &file[signature.gap.end..signature.end],
-    ]
-    .concat()
+/// The bytes each signature is over, by what they hash to.
+///
+/// Every signature covers the file from its first byte on, so one pass over
+/// the file serves them all, however many there are.
+struct Covered<'a> {
+    file: &'a [u8],
+    /// The bytes each one leaves out, and where it ends.
+    spans: Vec<(Range<usize>, usize)>,
+    known: RefCell<Vec<(Hash, Vec<Vec<u8>>)>>,
+}
+
+impl<'a> Covered<'a> {
+    fn new(file: &'a [u8], spans: impl Iterator<Item = (Range<usize>, usize)>) -> Self {
+        Self {
+            file,
+            spans: spans.collect(),
+            known: RefCell::default(),
+        }
+    }
+
+    fn digest(&self, index: usize, hash: Hash) -> Vec<u8> {
+        let mut known = self.known.borrow_mut();
+        let place = match known.iter().position(|(named, _)| *named == hash) {
+            Some(place) => place,
+            None => {
+                known.push((hash, self.pass(hash)));
+                known.len() - 1
+            }
+        };
+        known[place].1[index].clone()
+    }
+
+    fn pass(&self, hash: Hash) -> Vec<Vec<u8>> {
+        let mut order: Vec<usize> = (0..self.spans.len()).collect();
+        order.sort_by_key(|index| self.spans[*index].0.start);
+        let mut digests = vec![Vec::new(); self.spans.len()];
+        let mut running = hash.running();
+        let mut at = 0;
+        for index in order {
+            let (gap, end) = &self.spans[index];
+            running.update(&self.file[at..gap.start]);
+            at = gap.start;
+            let mut own = running.clone();
+            own.update(&self.file[gap.end..*end]);
+            digests[index] = own.finish().as_ref().to_vec();
+        }
+        digests
+    }
+}
+
+/// The same bytes stored twice are one piece, as old as the older one.
+fn once_each<'a>(file: &File<'a>, evidence: Vec<Carried<'a>>) -> Result<Vec<Carried<'a>>, Refusal> {
+    let mut places = std::collections::BTreeMap::new();
+    let mut once: Vec<Carried<'a>> = Vec::new();
+    for piece in evidence {
+        file.work.bytes(piece.bytes.len())?;
+        let print = (piece.kind, Hash::Sha256.of(&piece.bytes));
+        match places
+            .get(&print)
+            .and_then(|place: &usize| once.get_mut(*place))
+        {
+            Some(known) => known.revision = known.revision.min(piece.revision),
+            None => {
+                places.insert(print, once.len());
+                once.push(piece);
+            }
+        }
+    }
+    Ok(once)
 }
 
 pub(crate) fn bad_stamp(flaw: Flaw) -> Refusal {
@@ -327,15 +408,15 @@ pub(crate) fn ends(path: &[Certificate]) -> i64 {
         .unwrap_or(i64::MIN)
 }
 
-fn certificates(path: &[Certificate]) -> impl Iterator<Item = (Evidence, Vec<u8>)> {
+fn certificates(path: &[Certificate]) -> impl Iterator<Item = (Evidence, Rc<[u8]>)> {
     path.iter()
-        .map(|link| (Evidence::Certificate, link.der.clone()))
+        .map(|link| (Evidence::Certificate, link.der.as_slice().into()))
 }
 
 fn distinct(pool: Vec<Certificate>) -> Vec<Certificate> {
     let mut seen = std::collections::BTreeSet::new();
     pool.into_iter()
-        .filter(|found| seen.insert(found.der.clone()))
+        .filter(|found| seen.insert(found.print))
         .collect()
 }
 

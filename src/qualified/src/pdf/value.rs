@@ -4,6 +4,7 @@
 //! values are bounded, a key that appears twice is refused, and a value has
 //! one form after it is read, so two spellings of one value compare equal.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -11,6 +12,9 @@ use std::ops::Range;
 const MAX_DEPTH: usize = 48;
 /// Values in one object.
 const MAX_VALUES: usize = 1_000_000;
+/// The longest string. A signature with the lists it was checked against runs
+/// to a few megabytes.
+const MAX_TEXT: usize = 8 * 1024 * 1024;
 
 /// The value could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +22,8 @@ pub(crate) struct Broken;
 
 pub(crate) type Dict = BTreeMap<Vec<u8>, Value>;
 
-/// Where the values of a dictionary sit in the file.
+/// Where the value that has to be known by its place, the contents of a
+/// signature, sits in the file.
 pub(crate) type Places = BTreeMap<Vec<u8>, Range<usize>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +78,16 @@ impl Value {
 
     pub(crate) fn is_name(&self, text: &str) -> bool {
         matches!(self, Self::Name(name) if name == text.as_bytes())
+    }
+
+    /// How much there is to copy, in values.
+    pub(crate) fn size(&self) -> usize {
+        match self {
+            Self::List(list) => 1 + list.iter().map(Self::size).sum::<usize>(),
+            Self::Dict(dict) => 1 + dict.values().map(Self::size).sum::<usize>(),
+            Self::Text(bytes) | Self::Name(bytes) => 1 + bytes.len() / 512,
+            _ => 1,
+        }
     }
 
     /// The number of every object this value refers to, however deep.
@@ -161,7 +176,9 @@ fn is_delimiter(byte: u8) -> bool {
 pub(crate) struct Reader<'a> {
     pub(crate) bytes: &'a [u8],
     pub(crate) at: usize,
-    values: usize,
+    /// Values that may be read, and how many of them are left.
+    given: usize,
+    left: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -170,8 +187,24 @@ impl<'a> Reader<'a> {
             bytes,
             // An offset past the end reads as the end.
             at: at.min(bytes.len()),
-            values: 0,
+            given: MAX_VALUES,
+            left: MAX_VALUES,
         }
+    }
+
+    /// A reader of at most so many values, which are counted in `left`.
+    pub(crate) fn limited(bytes: &'a [u8], at: usize, left: &Cell<usize>) -> Self {
+        let given = left.get().min(MAX_VALUES);
+        Self {
+            given,
+            left: given,
+            ..Self::new(bytes, at)
+        }
+    }
+
+    /// Count what `limited` read.
+    pub(crate) fn settle(&self, left: &Cell<usize>) {
+        left.set(left.get().saturating_sub(self.given - self.left));
     }
 
     pub(crate) fn peek(&self) -> Option<u8> {
@@ -248,7 +281,7 @@ impl<'a> Reader<'a> {
         self.nested(0, &mut None)
     }
 
-    /// A dictionary, and where each of its own values sits in the file.
+    /// A dictionary, and where the contents of a signature sit in the file.
     pub(crate) fn placed_dict(&mut self) -> Result<(Value, Places), Broken> {
         let mut places = Some(BTreeMap::new());
         let value = self.nested(0, &mut places)?;
@@ -256,8 +289,8 @@ impl<'a> Reader<'a> {
     }
 
     fn nested(&mut self, depth: usize, places: &mut Option<Places>) -> Result<Value, Broken> {
-        self.values += 1;
-        if depth > MAX_DEPTH || self.values > MAX_VALUES {
+        self.left = self.left.checked_sub(1).ok_or(Broken)?;
+        if depth > MAX_DEPTH {
             return Err(Broken);
         }
         self.gap();
@@ -277,7 +310,9 @@ impl<'a> Reader<'a> {
                     self.gap();
                     let start = self.at;
                     let value = self.nested(depth + 1, &mut None)?;
-                    if let Some(places) = places {
+                    if let Some(places) = places
+                        && name == b"Contents"
+                    {
                         places.insert(name.clone(), start..self.at);
                     }
                     if dict.insert(name, value).is_some() {
@@ -342,6 +377,9 @@ impl<'a> Reader<'a> {
         loop {
             let byte = self.peek().ok_or(Broken)?;
             self.at += 1;
+            if out.len() > MAX_TEXT {
+                return Err(Broken);
+            }
             if byte == b'>' {
                 if let Some(high) = half {
                     out.push(high << 4);
@@ -366,6 +404,9 @@ impl<'a> Reader<'a> {
         loop {
             let byte = self.peek().ok_or(Broken)?;
             self.at += 1;
+            if out.len() > MAX_TEXT {
+                return Err(Broken);
+            }
             match byte {
                 b'(' => {
                     depth += 1;

@@ -11,7 +11,9 @@ mod value;
 mod xmp;
 
 pub(crate) use append::{append_evidence, append_field};
-pub(crate) use changes::{Evidence, Judged, Kind, Signature, judge};
+#[cfg(test)]
+pub(crate) use changes::Signature;
+pub(crate) use changes::{Carried, Evidence, Judged, Kind, judge};
 pub(crate) use file::File;
 
 #[cfg(test)]

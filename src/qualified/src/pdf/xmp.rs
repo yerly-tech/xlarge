@@ -7,6 +7,14 @@
 
 /// The elements a reader shows.
 const SHOWN: &[&str] = &["title", "creator", "description", "subject", "Keywords"];
+/// The same, written as attributes, with or without a space before the sign.
+const BESIDE: &[&str] = &[
+    ":title",
+    ":creator",
+    ":description",
+    ":subject",
+    ":Keywords",
+];
 
 /// The shown elements and their words, sorted. `None` means the packet uses
 /// something this does not follow.
@@ -36,10 +44,9 @@ fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
         let name = &rest[..end];
         let tag_end = rest.find('>')?;
         // A shown value may also be written as an attribute.
-        for shown in SHOWN {
-            if rest[end..tag_end].contains(&format!(":{shown}=")) {
-                return None;
-            }
+        let inside = rest.get(end..tag_end)?;
+        if BESIDE.iter().any(|shown| inside.contains(shown)) {
+            return None;
         }
         let local = name.rsplit(':').next().unwrap_or(name);
         let empty = rest[..tag_end].ends_with('/');

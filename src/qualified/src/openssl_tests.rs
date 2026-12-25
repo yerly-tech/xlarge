@@ -115,7 +115,7 @@ fn openssl_agrees_on_every_good_file() {
 
         let signed = crate::signed_data::check(
             &judged.approval.contents,
-            crate::signed_data::Content::Outside(&covered(&judged.approval)),
+            crate::signed_data::Content::Outside(&|hash| hash.of(&covered(&judged.approval))),
         )
         .expect("a signature");
         let stamp = &judged.stamps[0];

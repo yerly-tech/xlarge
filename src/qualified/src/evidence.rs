@@ -3,13 +3,19 @@
 //! The answers come from the network while a file is being taken in, and from
 //! the file itself ever after. The judgement is the same.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 
-use crate::certificate::{Certificate, chain};
+use crate::certificate::{Certificate, Links, Print};
 use crate::check::Refusal;
 use crate::messages;
 use crate::pdf::Evidence;
-use crate::revocation::{self, Answer, SKEW, Status};
+use crate::revocation::{self, Answer, List, SKEW, Status};
+use crate::work::{SIGNATURE, Work};
 
 /// Where revocation answers come from. This crate opens no socket.
 ///
@@ -25,15 +31,15 @@ pub trait Answers {
 
 /// One answer the file carries.
 #[derive(Debug, Clone)]
-pub(crate) struct Piece {
+pub(crate) struct Piece<'a> {
     pub(crate) kind: Evidence,
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Cow<'a, [u8]>,
     /// The time of the first stamp over it.
     pub(crate) stamped: Option<i64>,
 }
 
 /// Something to write into the file.
-pub(crate) type Found = Vec<(Evidence, Vec<u8>)>;
+pub(crate) type Found = Vec<(Evidence, Rc<[u8]>)>;
 
 /// The certificate whose standing is asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,14 +50,77 @@ pub(crate) enum Role {
     Stamp,
 }
 
-pub(crate) struct Court<'a> {
-    pub(crate) carried: &'a [Piece],
-    pub(crate) network: Option<&'a dyn Answers>,
-    pub(crate) pool: &'a [Certificate],
-    pub(crate) now: i64,
+/// A certificate and its issuer.
+type Pair = (Print, Print);
+
+/// An answer in the file and the time of the first stamp over it.
+type Carried = Rc<[(Answer, Option<i64>)]>;
+
+/// A list in the file as one issuer's, or that it is not that issuer's.
+type Listed = Option<Rc<List>>;
+
+/// An answer of the network, and what to write into the file for it.
+type Given = (Answer, Evidence, Rc<[u8]>);
+
+/// What the network said about one certificate.
+#[derive(Default)]
+struct Asked {
+    answers: Vec<Given>,
+    /// Nobody had a usable answer, so nobody is asked again.
+    is_over: bool,
 }
 
-impl Court<'_> {
+/// One question about one file. Each signature, each answer and each list is
+/// read and checked once, however many stamps lean on it.
+pub(crate) struct Court<'a> {
+    carried: &'a [Piece<'a>],
+    network: Option<&'a dyn Answers>,
+    pool: &'a [Certificate],
+    now: i64,
+    work: &'a Work,
+    links: Links<'a>,
+    /// The numbers a list may be asked about.
+    numbers: BTreeSet<Vec<u8>>,
+    about: RefCell<BTreeMap<Pair, Carried>>,
+    lists: RefCell<BTreeMap<(usize, Print), Listed>>,
+    asked: RefCell<BTreeMap<Pair, Asked>>,
+}
+
+impl<'a> Court<'a> {
+    pub(crate) fn new(
+        carried: &'a [Piece<'a>],
+        network: Option<&'a dyn Answers>,
+        pool: &'a [Certificate],
+        now: i64,
+        work: &'a Work,
+    ) -> Self {
+        Self {
+            carried,
+            network,
+            pool,
+            now,
+            work,
+            links: Links::new(work),
+            numbers: pool.iter().map(|found| found.serial.clone()).collect(),
+            about: RefCell::default(),
+            lists: RefCell::default(),
+            asked: RefCell::default(),
+        }
+    }
+
+    /// The chain from `leaf` to a listed root, by its signatures and dates.
+    pub(crate) fn chain(
+        &self,
+        leaf: &Certificate,
+        roots: &[Certificate],
+        moment: i64,
+        role: Role,
+    ) -> Result<Vec<Certificate>, Refusal> {
+        self.links
+            .chain(leaf, self.pool, roots, moment, role)
+            .map_err(Refusal::new)
+    }
+
     /// The chain from `leaf` to a listed root, good at `moment`, and what
     /// was fetched to know it.
     pub(crate) fn try_chain(
@@ -61,7 +130,7 @@ impl Court<'_> {
         moment: i64,
         role: Role,
     ) -> Result<(Vec<Certificate>, Found), Refusal> {
-        let path = chain(leaf, self.pool, roots, moment, role).map_err(Refusal::new)?;
+        let path = self.chain(leaf, roots, moment, role)?;
         let mut found = Found::new();
         for link in path.windows(2) {
             found.extend(self.standing(&link[0], &link[1], moment, role)?);
@@ -79,30 +148,23 @@ impl Court<'_> {
     ) -> Result<Found, Refusal> {
         let mut heard: Vec<Answer> = Vec::new();
         let mut found = Found::new();
-        if let Some(network) = self.network {
-            if let Some((answer, bytes)) = self.ask_ocsp(network, certificate, issuer, moment)? {
-                heard.push(answer);
-                found.push((Evidence::Ocsp, bytes));
-            } else if let Some((answer, bytes)) = self.ask_crl(network, certificate, issuer, moment)
-            {
-                heard.push(answer);
-                found.push((Evidence::Crl, bytes));
-            }
+        if let Some(network) = self.network
+            && let Some((answer, kind, bytes)) = self.ask(network, certificate, issuer, moment)?
+        {
+            heard.push(answer);
+            found.push((kind, bytes));
         }
-        for piece in self.carried {
-            let known = match (piece.stamped, role) {
-                (Some(at), _) => at,
+        for (answer, stamped) in self.carried_about(certificate, issuer)?.iter() {
+            let known = match (stamped, role) {
+                (Some(at), _) => *at,
                 // Evidence no stamp covers proves nothing about the signer
                 // once the network is gone.
                 (None, Role::Signer) if self.network.is_none() => continue,
                 (None, _) => self.now,
             };
-            let answer = match piece.kind {
-                Evidence::Ocsp => revocation::ocsp(&piece.bytes, certificate, issuer, None),
-                Evidence::Crl => revocation::crl(&piece.bytes, certificate, issuer),
-                Evidence::Certificate => None,
-            };
-            heard.extend(answer.filter(|answer| answer.is_about(moment, known)));
+            if answer.is_about(moment, known) {
+                heard.push(*answer);
+            }
         }
         if heard.is_empty() {
             return Err(Refusal::new(messages::REVOCATION_UNKNOWN));
@@ -116,38 +178,130 @@ impl Court<'_> {
         Ok(found)
     }
 
-    fn ask_ocsp(
+    /// What the file carries about this certificate from this issuer.
+    fn carried_about(
+        &self,
+        certificate: &Certificate,
+        issuer: &Certificate,
+    ) -> Result<Carried, Refusal> {
+        let pair = (certificate.print, issuer.print);
+        if let Some(known) = self.about.borrow().get(&pair) {
+            return Ok(known.clone());
+        }
+        let mut about = Vec::new();
+        for (index, piece) in self.carried.iter().enumerate() {
+            let answer = match piece.kind {
+                Evidence::Ocsp => {
+                    self.work.bytes(piece.bytes.len())?;
+                    if revocation::mentions(&piece.bytes, certificate) {
+                        self.work.spend(6 * SIGNATURE)?;
+                        revocation::ocsp(&piece.bytes, certificate, issuer, None)
+                    } else {
+                        None
+                    }
+                }
+                Evidence::Crl => self
+                    .list(index, certificate, issuer)?
+                    .and_then(|list| list.about(certificate)),
+                Evidence::Certificate => None,
+            };
+            about.extend(answer.map(|answer| (answer, piece.stamped)));
+        }
+        let about: Carried = about.into();
+        self.about.borrow_mut().insert(pair, about.clone());
+        Ok(about)
+    }
+
+    /// A list in the file, when this issuer signed it.
+    fn list(
+        &self,
+        index: usize,
+        certificate: &Certificate,
+        issuer: &Certificate,
+    ) -> Result<Option<Rc<List>>, Refusal> {
+        let place = (index, issuer.print);
+        // A number nobody expected is looked up by itself.
+        let is_expected = self.numbers.contains(&certificate.serial);
+        if is_expected && let Some(known) = self.lists.borrow().get(&place) {
+            return Ok(known.clone());
+        }
+        let bytes = &self.carried[index].bytes;
+        let mut list = None;
+        if revocation::is_list_of(bytes, issuer) {
+            self.work.spend(SIGNATURE + 2 * bytes.len() as u64)?;
+            let one = BTreeSet::from([certificate.serial.clone()]);
+            let numbers = if is_expected { &self.numbers } else { &one };
+            list = List::read(bytes, issuer, numbers).map(Rc::new);
+        }
+        if is_expected {
+            self.lists.borrow_mut().insert(place, list.clone());
+        }
+        Ok(list)
+    }
+
+    /// The network's answer for this moment. One that was given for another
+    /// moment is used again when it fits this one too.
+    fn ask(
         &self,
         network: &dyn Answers,
         certificate: &Certificate,
         issuer: &Certificate,
         moment: i64,
-    ) -> Result<Option<(Answer, Vec<u8>)>, Refusal> {
+    ) -> Result<Option<Given>, Refusal> {
+        let pair = (certificate.print, issuer.print);
+        let mut asked = self.asked.borrow_mut().remove(&pair).unwrap_or_default();
+        let fitting = |asked: &Asked| {
+            let mut answers = asked.answers.iter();
+            answers
+                .find(|(answer, ..)| answer.is_about(moment, self.now))
+                .cloned()
+        };
+        let mut found = fitting(&asked);
+        if found.is_none() && !asked.is_over {
+            self.round(network, certificate, issuer, moment, &mut asked)?;
+            found = fitting(&asked);
+            asked.is_over = found.is_none();
+        }
+        self.asked.borrow_mut().insert(pair, asked);
+        Ok(found)
+    }
+
+    /// The responders first, then the lists, until one answers.
+    fn round(
+        &self,
+        network: &dyn Answers,
+        certificate: &Certificate,
+        issuer: &Certificate,
+        moment: i64,
+        asked: &mut Asked,
+    ) -> Result<(), Refusal> {
         for address in &certificate.ocsp_addresses {
             let nonce = random()?;
             let question = revocation::question(certificate, issuer, &nonce);
-            if let Some(bytes) = network.ocsp(address, &question)
-                && let Some(answer) = revocation::ocsp(&bytes, certificate, issuer, Some(&nonce))
-                && answer.is_about(moment, self.now)
-            {
-                return Ok(Some((answer, bytes)));
+            let Some(bytes) = network.ocsp(address, &question) else {
+                continue;
+            };
+            self.work.spend(6 * SIGNATURE)?;
+            if let Some(answer) = revocation::ocsp(&bytes, certificate, issuer, Some(&nonce)) {
+                asked.answers.push((answer, Evidence::Ocsp, bytes.into()));
+                if answer.is_about(moment, self.now) {
+                    return Ok(());
+                }
             }
         }
-        Ok(None)
-    }
-
-    fn ask_crl(
-        &self,
-        network: &dyn Answers,
-        certificate: &Certificate,
-        issuer: &Certificate,
-        moment: i64,
-    ) -> Option<(Answer, Vec<u8>)> {
-        certificate.crl_addresses.iter().find_map(|address| {
-            let bytes = network.crl(address)?;
-            let answer = revocation::crl(&bytes, certificate, issuer)?;
-            answer.is_about(moment, self.now).then_some((answer, bytes))
-        })
+        for address in &certificate.crl_addresses {
+            let Some(bytes) = network.crl(address) else {
+                continue;
+            };
+            self.work.spend(SIGNATURE + 2 * bytes.len() as u64)?;
+            if let Some(answer) = revocation::crl(&bytes, certificate, issuer) {
+                asked.answers.push((answer, Evidence::Crl, bytes.into()));
+                if answer.is_about(moment, self.now) {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
     }
 }
 

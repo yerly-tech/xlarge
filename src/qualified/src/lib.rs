@@ -19,6 +19,8 @@ mod check;
 mod cms;
 mod der;
 mod evidence;
+#[cfg(test)]
+mod heavy;
 mod issue;
 mod lasting;
 mod loaded;
@@ -34,6 +36,7 @@ mod signed_data;
 mod signers;
 mod stamp;
 mod timestamp;
+mod work;
 #[cfg(test)]
 mod world;
 

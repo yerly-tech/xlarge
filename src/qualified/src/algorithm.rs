@@ -61,12 +61,20 @@ impl Hash {
     }
 
     pub(crate) fn of(self, bytes: &[u8]) -> Vec<u8> {
-        let algorithm = match self {
+        digest::digest(self.function(), bytes).as_ref().to_vec()
+    }
+
+    /// The hash of many bytes, taken in as they come.
+    pub(crate) fn running(self) -> digest::Context {
+        digest::Context::new(self.function())
+    }
+
+    fn function(self) -> &'static digest::Algorithm {
+        match self {
             Self::Sha256 => &digest::SHA256,
             Self::Sha384 => &digest::SHA384,
             Self::Sha512 => &digest::SHA512,
-        };
-        digest::digest(algorithm, bytes).as_ref().to_vec()
+        }
     }
 
     /// The AlgorithmIdentifier.

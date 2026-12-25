@@ -16,7 +16,7 @@ fn sign(holder: &Holder, style: &Style) -> Vec<u8> {
 }
 
 fn read(bytes: &[u8]) -> Result<Signed, Flaw> {
-    check(bytes, Content::Outside(MESSAGE))
+    check(bytes, Content::Outside(&|hash| hash.of(MESSAGE)))
 }
 
 #[test]
@@ -28,7 +28,7 @@ fn every_algorithm_of_the_list_is_checked() {
         assert_eq!(signed.signer.der, holder.der, "{scheme:?}");
         assert_eq!(signed.signer.national_id.as_deref(), Some(NAMED));
         assert_eq!(
-            check(&bytes, Content::Outside(b"other bytes")).err(),
+            check(&bytes, Content::Outside(&|hash| hash.of(b"other bytes"))).err(),
             Some(Flaw::Wrong)
         );
         // The last bytes are the signature value.

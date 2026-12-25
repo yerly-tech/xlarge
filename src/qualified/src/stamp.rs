@@ -20,16 +20,19 @@ pub(crate) struct Stamp {
     pub(crate) certificates: Vec<Certificate>,
 }
 
-/// A request to stamp `message`, asking for the certificate back.
+/// A request to stamp `message`.
+#[cfg(test)]
 pub(crate) fn request(message: &[u8], policy: Option<&[u8]>, nonce: &[u8]) -> Vec<u8> {
+    request_for(&Hash::Sha256.of(message), policy, nonce)
+}
+
+/// A request to stamp what has this SHA-256, asking for the certificate back.
+pub(crate) fn request_for(digest: &[u8], policy: Option<&[u8]>, nonce: &[u8]) -> Vec<u8> {
     let hash = Hash::Sha256;
     let policy = policy.map(|policy| der::tlv(der::OID, policy));
     der::sequence(&[
         &der::tlv(der::INTEGER, &[1]),
-        &der::sequence(&[
-            &hash.identifier(),
-            &der::tlv(der::OCTETS, &hash.of(message)),
-        ]),
+        &der::sequence(&[&hash.identifier(), &der::tlv(der::OCTETS, digest)]),
         policy.as_deref().unwrap_or_default(),
         &der::tlv(der::INTEGER, nonce),
         &der::tlv(der::BOOLEAN, &[0xff]),
@@ -57,6 +60,11 @@ pub(crate) fn granted(reply: &[u8]) -> Option<&[u8]> {
 
 /// Check a token over `message`. Zeros may follow it, as in a PDF.
 pub(crate) fn read(token: &[u8], message: &[u8]) -> Result<Stamp, Flaw> {
+    read_over(token, &|hash| hash.of(message))
+}
+
+/// Check a token over a message that is known by what it hashes to.
+pub(crate) fn read_over(token: &[u8], message: &dyn Fn(Hash) -> Vec<u8>) -> Result<Stamp, Flaw> {
     let signed = signed_data::check(token, Content::Stamp)?;
     let mut fields = der::whole(&signed.content, der::SEQUENCE)?.inside();
     if fields.take(der::INTEGER)?.number()? != 1 {
@@ -67,7 +75,7 @@ pub(crate) fn read(token: &[u8], message: &[u8]) -> Result<Stamp, Flaw> {
     let hash = Hash::named(&imprint.take(der::SEQUENCE)?)?;
     let digest = imprint.take(der::OCTETS)?.body;
     imprint.end()?;
-    if digest != hash.of(message) {
+    if digest != message(hash) {
         return Err(Flaw::Wrong);
     }
     fields.take(der::INTEGER)?;
