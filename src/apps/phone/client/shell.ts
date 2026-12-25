@@ -17,6 +17,7 @@ import catalog from "../../../catalog/catalog.json";
 import type { Answer, Door } from "./door";
 import { adapted, reachable } from "./adapt";
 import { NetFault } from "./net";
+import { BY_ITSELF, pressed } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { say, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
@@ -301,6 +302,7 @@ export function createShell(door: Door): Shell {
       await open(`screen:${next}`, {}, "root");
       return;
     }
+    reads = null;
     const kept = await door.keep(token);
     if (gone) return;
     signedIn.set(true);
@@ -366,13 +368,65 @@ export function createShell(door: Door): Shell {
     return answer.kind === "record" ? answer.record : null;
   }
 
+  /** The actions that only read, as the server names them; asked for once. */
+  let reads: ReadonlySet<string> | null = null;
+
+  async function onlyReads(page: Page, name: string): Promise<boolean> {
+    if (AT_THE_DOOR.has(page.name)) return false;
+    if (reads === null) {
+      const described = await read(
+        page,
+        await door.send({ name: "shell.describe", context: { reads: true } }),
+      );
+      if (described === null) return false;
+      const names = described["reads"];
+      reads = new Set(Array.isArray(names) ? names : []);
+    }
+    return reads.has(name);
+  }
+
+  /** A read that nobody pressed for, or whose name is the server's to choose:
+   *  `undefined` when it failed, was not sent, or is no read. */
+  const reading = (
+    page: Page,
+    name: string,
+    context: Json,
+    retry: () => void,
+  ): Promise<Answer | undefined> =>
+    asking(
+      async () =>
+        (await onlyReads(page, name))
+          ? door.send({ name, context, surfaceId: page.surface.surfaceId })
+          : undefined,
+      { retry },
+    );
+
+  /** What a part of a screen started without a press. */
+  async function byItself(page: Page, name: string, context: Json, source: string): Promise<void> {
+    if (!Object.hasOwn(BY_ITSELF, name)) {
+      const again = (): void => void byItself(page, name, context, source);
+      const record = await read(page, await reading(page, name, context, again));
+      if (record !== null) page.answer(record);
+      return;
+    }
+    const slot = intentSlot(name, source);
+    const payload = payloadOf(context);
+    const mine = intents;
+    try {
+      const key = mine.key(slot, payload);
+      await door.send({ name, context, surfaceId: page.surface.surfaceId, source, key });
+      mine.settle(slot, payload, "landed");
+    } catch (error) {
+      // Nobody asked for it, so nobody is told.
+      if (!(error instanceof NetFault)) throw error;
+    }
+  }
+
   let searches = 0;
   async function search(page: Page, key: string, name: string, input: Json): Promise<void> {
     const mine = ++searches;
-    const answer = await asking(
-      () => door.send({ name, context: input, surfaceId: page.surface.surfaceId }),
-      { retry: () => void search(page, key, name, input) },
-    );
+    const again = (): void => void search(page, key, name, input);
+    const answer = await reading(page, name, input, again);
     if (mine !== searches) return;
     const record = await read(page, answer);
     if (record === null) return;
@@ -393,14 +447,11 @@ export function createShell(door: Door): Shell {
     const input = isObject(next["input"]) ? next["input"] : {};
     paging = true;
     try {
-      const answer = await asking(
-        () =>
-          door.send({
-            name,
-            context: { ...input, cursor: next["cursor"] },
-            surfaceId: page.surface.surfaceId,
-          }),
-        { retry: () => void more() },
+      const answer = await reading(
+        page,
+        name,
+        { ...input, cursor: next["cursor"] },
+        () => void more(),
       );
       const record = await read(page, answer);
       // A search that replaced the rows meanwhile has its own next page.
@@ -510,7 +561,7 @@ export function createShell(door: Door): Shell {
     return { text: words(said["code"], params), offline: false };
   }
 
-  /** What the person pressed. Answers whether the renderer must keep the form. */
+  /** What a part of a screen sent. Answers whether the renderer must keep the form. */
   function act(
     page: Page,
     action: { readonly name: string; readonly sourceComponentId: string; readonly context: Json },
@@ -545,6 +596,10 @@ export function createShell(door: Door): Shell {
         void search(page, path.replace(/^\//, ""), name, context);
         return true;
       }
+    }
+    if (!pressed(from, name)) {
+      void byItself(page, name, context, sourceComponentId);
+      return false;
     }
     if (writing) return true;
     void write(page, name, about, sourceComponentId, from);
@@ -588,6 +643,7 @@ export function createShell(door: Door): Shell {
       locked.set(false);
       pending = null;
       intents = intentHolder();
+      reads = null;
     },
     dispose() {
       gone = true;

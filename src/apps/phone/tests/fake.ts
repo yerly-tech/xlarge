@@ -42,6 +42,8 @@ export class FakeServer {
   down: string | null = null;
   /** Screens beside the captured ones, by `screen:` name. */
   readonly screens = new Map<string, readonly unknown[]>();
+  /** Reads beside the captured ones: what each answers its input with. */
+  readonly answers = new Map<string, (input: Row) => Row>();
   /** Writes beside the captured ones: what each does with its input. */
   readonly writes = new Map<string, (input: Row) => Row>();
   /** What an action is refused with, by its name. */
@@ -176,11 +178,15 @@ export class FakeServer {
     }
     if (!this.sessions.has(token)) return this.#refused(401, "identity.no_session");
     const key = request.headers["idempotency-key"];
+    const answers = this.answers.get(action.name);
+    if (answers !== undefined) return { body: answers(context) };
     const write = this.writes.get(action.name);
     if (write !== undefined) return this.#write(action.name, context, key, () => write(context));
     switch (action.name) {
       case "shell.describe":
-        return { body: context["reads"] === true ? { reads: this.reads } : {} };
+        return {
+          body: context["reads"] === true ? { reads: [...this.reads, ...this.answers.keys()] } : {},
+        };
       case "auth.sign_out":
         this.sessions.delete(token);
         return { body: null };
