@@ -94,7 +94,10 @@ pub(super) async fn ready() -> Result<World> {
 }
 
 /// A draft of lines of (product, qty, price, VAT code).
-pub(super) async fn draft(world: &World, lines: &[(Option<&str>, &str, &str, &str)]) -> Result<Invoice> {
+pub(super) async fn draft(
+    world: &World,
+    lines: &[(Option<&str>, &str, &str, &str)],
+) -> Result<Invoice> {
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
@@ -465,7 +468,10 @@ async fn an_old_invoice_whose_file_is_not_whole_is_said_to_be() -> Result<()> {
         .iter()
         .find(|(name, _)| *name == "invoice.invoice")
         .expect("the screen");
-    for part in [r#"rows = "/invoice/fileMissing""#, r#"field = "file_state""#] {
+    for part in [
+        r#"rows = "/invoice/fileMissing""#,
+        r#"field = "file_state""#,
+    ] {
         assert!(surface.contains(part), "the screen has no {part}");
     }
     Ok(())

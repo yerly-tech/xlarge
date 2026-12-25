@@ -1897,7 +1897,12 @@ async fn a_555_rounded_to_cash_says_so_in_its_totals() -> Result<()> {
         assert_eq!(of("PayableRoundingAmount").unwrap_or(""), rounded, "{what}");
         assert_eq!(of("PayableAmount"), Some(payable), "{what}\n{xml}");
         assert_eq!(
-            d(gross) + if rounded.is_empty() { d("0") } else { d(rounded) },
+            d(gross)
+                + if rounded.is_empty() {
+                    d("0")
+                } else {
+                    d(rounded)
+                },
             d(payable)
         );
     }
@@ -1915,7 +1920,9 @@ async fn a_special_tax_base_is_refused_as_not_written_yet() -> Result<()> {
         let base = position(&world, &format!("Base {code}"), "KDV20", code).await?;
         receives(&world, &buyer, Some("temel"), Some(&base), None).await?;
         let sale = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
-        let err = issue(&world, &sale, None).await.expect_err("a special base");
+        let err = issue(&world, &sale, None)
+            .await
+            .expect_err("a special base");
         assert_eq!(err.code, "invoice.file_refuses_special_base");
         assert_eq!(err.params["code"], code);
         assert_eq!(err.params["line"], "Sampling & analysis");
