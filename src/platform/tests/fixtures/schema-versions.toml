@@ -275,8 +275,8 @@ extends_sha256 = "a9947541784363c25fe41da03f229773d51612ff5882af67913f2e2f8a2335
 
 [[module]]
 key = "project"
-schema_version = 9
-schema_sha256 = "8cf7fb0a0b644efb540d3519822f178602d269c2b136500080e7a10a75656dca"
+schema_version = 10
+schema_sha256 = "70b21d30fa7dc6e164f06d1a3ae394deda6a6883464da1c91e2a6d296257605e"
 extends_sha256 = "2f9e84fa8f2c3932a300196bc437678cd10b1de8915458e61832bb059a0a5ab2"
 
 [[module]]
