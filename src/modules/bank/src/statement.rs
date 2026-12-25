@@ -2,7 +2,7 @@
 //!
 //! The lines are the same rows a person would type. An amount is a decimal
 //! read from the text, then half-up at the account currency's places — the
-//! platform's rounding, so a kuruş is whole. A file loaded again adds
+//! platform's rounding, so a minor unit is whole. A file loaded again adds
 //! nothing that was already recorded.
 //!
 //! Many banks write the same words in every line's reference (`NONREF`,
@@ -364,6 +364,7 @@ fn csv_column(header: &str) -> Option<&'static str> {
     match fold(header).as_str() {
         "day" | "date" | "bookingdate" | "tarih" | "datum" => Some("day"),
         "amount" | "amt" | "tutar" | "betrag" => Some("amount"),
+        // turkish-on-purpose: the column names a Turkish bank writes in its file
         // fold turns `ı` into `i` and leaves `ç`, so `açıklama` arrives as `açiklama`.
         "description" | "desc" | "narrative" | "aciklama" | "açıklama" | "açiklama"
         | "beschreibung" | "text" => Some("description"),
@@ -704,6 +705,7 @@ fn signed_line(
     bank_id: Option<String>,
 ) -> Result<ParsedLine> {
     let direction = match direction.map(fold).as_deref() {
+        // turkish-on-purpose: the words a Turkish bank writes for in and out
         Some("in" | "credit" | "c" | "crdt" | "giris" | "giriş" | "alacak") => "in",
         Some("out" | "debit" | "d" | "dbit" | "cikis" | "çıkış" | "borc" | "borç") => "out",
         Some(_) => return Err(AppError::new("bank.no_such_direction").on_field("direction")),
@@ -953,6 +955,7 @@ mod tests {
     fn a_csv_with_comma_decimals_and_a_signed_amount() {
         let parsed = parse(
             "csv",
+            // turkish-on-purpose: a Turkish bank's own file
             "tarih;tutar;açıklama;bakiye;ref\n01.11.2026;1.500,50;KİRA;10.000,00;R1\n02.11.2026;-200,00;MASRAF;;\n",
         )
         .expect("csv");
@@ -961,6 +964,7 @@ mod tests {
         assert_eq!(parsed.lines[0].day, "2026-11-01");
         assert_eq!(parsed.lines[0].direction, "in");
         assert_eq!(parsed.lines[0].amount, d("1500.50"));
+        // turkish-on-purpose: a Turkish bank's own file
         assert_eq!(parsed.lines[0].description, "KİRA");
         assert_eq!(parsed.lines[0].balance, Some(d("10000.00")));
         assert_eq!(parsed.lines[0].bank_id.as_deref(), Some("R1"));

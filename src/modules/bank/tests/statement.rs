@@ -56,6 +56,7 @@ async fn ready() -> Result<World> {
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     let partner = xlarge_module_partners::actions::create(
         &handle,
+        // turkish-on-purpose: a partner with a Turkish name
         serde_json::from_value(json!({ "name": "Kiracı A.Ş.", "kind": "supplier" }))
             .expect("a partner"),
     )
@@ -79,6 +80,7 @@ async fn ready() -> Result<World> {
     })
 }
 
+// turkish-on-purpose: a statement in Turkish, whose capital dotted I has to fold
 const CSV: &str = "\
 day,amount,description,balance,id
 2026-11-01,10.005,KİRA ÖDEMESİ,100.00,R1
@@ -93,6 +95,7 @@ async fn a_file_loads_lines_rounds_half_up_and_a_second_load_adds_nothing() -> R
     assert_eq!(first.skipped, 0);
     assert_eq!(first.lines[0].amount, d("10.01"));
     assert_eq!(first.lines[0].direction, "in");
+    // turkish-on-purpose: a statement in Turkish, whose capital dotted I has to fold
     assert_eq!(first.lines[0].description, "KİRA ÖDEMESİ");
     assert_eq!(first.lines[1].direction, "out");
     assert_eq!(first.lines[1].amount, d("12.00"));
@@ -130,6 +133,7 @@ async fn a_typed_line_and_the_same_file_line_share_one_identity() -> Result<()> 
             day: "2026-11-01".into(),
             amount: d("10.005"),
             direction: None,
+            // turkish-on-purpose: a statement in Turkish, whose capital dotted I has to fold
             description: Some("KİRA ÖDEMESİ".into()),
             counterparty: None,
             balance: Some(d("100")),
@@ -240,6 +244,7 @@ async fn a_rule_proposes_the_account_and_the_partner_and_a_person_confirms() -> 
         &world.ctx,
         "Main",
         "csv",
+        // turkish-on-purpose: a statement in Turkish, whose capital dotted I has to fold
         "day,amount,description,balance,id\n2026-11-04,10.005,KİRA,40.00,R2\n",
     )
     .await?;
