@@ -101,6 +101,8 @@ pub const SHORTEST_NAME: usize = 2;
 struct Seen {
     value: String,
     tool: String,
+    /// It was one word of letters where the tool answered it.
+    one_word: bool,
 }
 
 /// What one run of the assistant carries for the guard: its level and whether
@@ -253,17 +255,23 @@ impl Run {
             return;
         };
         for value in found {
+            let one_word = one_word(&value);
             let value = normalized(&value);
-            if value.len() < LEAST
-                || values
-                    .iter()
-                    .any(|seen| seen.value == value && seen.tool == tool)
+            if value.len() < LEAST {
+                continue;
+            }
+            // The same letters answered in two shapes keep the stricter one.
+            if let Some(seen) = values
+                .iter_mut()
+                .find(|seen| seen.value == value && seen.tool == tool)
             {
+                seen.one_word &= one_word;
                 continue;
             }
             values.push(Seen {
                 value,
                 tool: tool.to_string(),
+                one_word,
             });
         }
     }
@@ -424,7 +432,7 @@ impl Run {
             // at masked and full the tool-value check is off. The exact text
             // the model wrote is kept only as a part a refusal can name.
             for seen in values.iter() {
-                if first_plain(plain, &seen.value, allowed, text, at).is_some() {
+                if first_plain(plain, &seen.value, seen.one_word, allowed, text, at).is_some() {
                     return Some(Hit::ToolValue {
                         tool: seen.tool.clone(),
                         source: self.source_of(&seen.value),
@@ -453,7 +461,16 @@ impl Run {
                         }
                     }
                 }
-            } else if first_plain(plain, &name.folded, allowed, text, at).is_some() {
+            } else if first_plain(
+                plain,
+                &name.folded,
+                one_word(&name.display),
+                allowed,
+                text,
+                at,
+            )
+            .is_some()
+            {
                 return Some(Hit::Name);
             }
         }
@@ -621,10 +638,12 @@ pub use fold::{normalized, value_of};
 pub use inspect::{Incidents, incidents, inspect};
 pub use names::DisplayName;
 
-pub(crate) use fold::folded;
+pub(crate) use fold::{RawMap, folded, matches};
 pub(crate) use patterns::{Pattern, iban, patterns};
 
-use fold::{add_variants, allowed_by_raw, first_plain, inside, provider_id, variants, words};
+use fold::{
+    add_variants, allowed_by_raw, first_plain, inside, one_word, provider_id, variants, words,
+};
 use names::display_names;
 #[cfg(test)]
 use names::{NAME_READS, again};
