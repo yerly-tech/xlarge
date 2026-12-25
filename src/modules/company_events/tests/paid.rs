@@ -160,6 +160,8 @@ async fn a_done_iyzico_payment_confirms_the_ticket_and_the_booth() -> Result<()>
             live: false,
             api_key: Some("acme-key".into()),
             secret: Some("acme-secret".into()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,

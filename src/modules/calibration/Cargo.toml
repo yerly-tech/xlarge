@@ -28,6 +28,8 @@ chrono = { workspace = true }
 xlarge-module-equipment = { path = "../equipment" }
 
 [dev-dependencies]
+# The log a test reads (`test_support::log`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 toml = { workspace = true }
 xlarge-module-departments = { path = "../departments" }
 xlarge-module-employees = { path = "../employees" }

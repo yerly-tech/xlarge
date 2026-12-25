@@ -286,6 +286,8 @@ async fn pay_ready(key: &str) -> Result<(Db, Handle, Ctx, String, String)> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: Some(TRY_IBAN.into()),
             currency: Some("TRY".into()),

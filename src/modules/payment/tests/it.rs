@@ -12,6 +12,7 @@ mod iban_wall;
 mod iyzico;
 mod overlap;
 mod pay;
+mod paytr;
 mod prepay;
 mod refund;
 mod refunds;

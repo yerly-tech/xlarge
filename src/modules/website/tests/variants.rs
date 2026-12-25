@@ -264,6 +264,8 @@ async fn transfer(db: &Db, handle: &Handle) -> Result<Ctx> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: Some(TRY_IBAN.into()),
             currency: Some("TRY".into()),

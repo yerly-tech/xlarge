@@ -183,6 +183,33 @@ pub async fn users_of(
     Ok(rows.into_iter().map(|row| (row.id, row.user)).collect())
 }
 
+/// The hiring day of each card named, in one read: payroll counts the minimum
+/// wage's exemption from its month. A card with no hiring day is absent.
+pub async fn hiring_days_of(
+    handle: &Handle,
+    employees: &[String],
+) -> Result<std::collections::HashMap<String, String>> {
+    if employees.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, hired_at FROM employees
+             WHERE id IN $ids.map(|$id| type::record('employees', $id)) AND hired_at != NONE",
+        )
+        .bind(("ids", employees.to_vec()))
+        .await
+        .map_err(AppError::from)?;
+    #[derive(Deserialize, SurrealValue)]
+    struct Row {
+        id: String,
+        hired_at: String,
+    }
+    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    Ok(rows.into_iter().map(|row| (row.id, row.hired_at)).collect())
+}
+
 /// What one hour of each card's time costs on `on`, in whole kurus, in one
 /// read: the latest rate whose `valid_from` is on or before that day. A card
 /// with no rate in force is absent (spec 178, C41 and C53).
