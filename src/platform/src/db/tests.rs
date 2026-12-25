@@ -580,6 +580,40 @@ async fn a_definition_that_fails_reports_its_own_error() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_expired_http_session_is_replaced_once_on_the_same_database() -> Result<()> {
+    use surrealdb::types::AuthError;
+
+    // Supply the HTTP probe's error and use the authenticated memory engine
+    // for the replacement sign-in and database selection.
+    let db = Db::connect_as(
+        "mem://",
+        "yerly",
+        Some(Credentials {
+            username: "root".into(),
+            password: "test password".into(),
+            level: Level::Root,
+        }),
+    )
+    .await?;
+    let old = db.platform().await?;
+    let expired = || {
+        surrealdb::Error::not_allowed("The session has expired".into(), AuthError::SessionExpired)
+    };
+    let fresh = db
+        .recover_http_session(old.clone(), As::Server, expired())
+        .await?;
+    assert!(!Arc::ptr_eq(&old.conn, &fresh.conn));
+    assert!(Arc::ptr_eq(&old.turn, &fresh.turn));
+    let selected: Option<String> = fresh.conn.query("RETURN session::db()").await?.take(0)?;
+    assert_eq!(selected.as_deref(), Some(PLATFORM_DB));
+    fresh.conn.query("INFO FOR ROOT").await?.check()?;
+    let concurrent = db.recover_http_session(old, As::Server, expired()).await?;
+    assert!(Arc::ptr_eq(&fresh.conn, &concurrent.conn));
+    assert!(Arc::ptr_eq(&fresh.conn, &db.platform().await?.conn));
+    Ok(())
+}
+
 /// A slow first attempt that collides once still lands.
 ///
 /// The first attempt reads the row and is held past `RETRY_FOR`, as a loaded
