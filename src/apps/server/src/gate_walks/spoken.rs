@@ -249,3 +249,21 @@ fn no_known_inputs_means_no_spoken_fields() {
     manifest.spoken[0].action = "partners.by_email".into();
     refused(&build, manifest, "inputs_unknown");
 }
+
+#[test]
+fn only_a_modules_own_list_answers_by_name() {
+    let build = crate::modules::registry().unwrap();
+    assert!(build.answers_by_name("partners.list"));
+    assert!(!build.answers_by_name("crm.leads"));
+    for action in ["partners.lsit", "partners.get", "crm.leads"] {
+        let mut manifest = example();
+        manifest.answers_by_name = vec![action.into()];
+        let error = build
+            .clone()
+            .declare_spoken(&manifest)
+            .expect_err("boot must fail");
+        assert_eq!(error.code, "registry.named_not_list", "{action}");
+        assert_eq!(error.params["module"], "partners");
+        assert_eq!(error.params["action"], action);
+    }
+}

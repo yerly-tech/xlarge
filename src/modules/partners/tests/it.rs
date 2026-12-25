@@ -10,6 +10,7 @@ mod credits;
 mod depth;
 mod endpoint;
 mod merge_178;
+mod named;
 mod places;
 mod rules;
 mod tax;

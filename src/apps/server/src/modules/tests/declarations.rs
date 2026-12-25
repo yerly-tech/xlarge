@@ -12,7 +12,13 @@ use super::*;
 /// Fields an action keeps out of the chain that are stored under another
 /// name, or not at all, each with where: what erasure clears for them is
 /// what that name's declaration says.
-const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 27] = [
+const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 28] = [
+    (
+        "partners.list",
+        "named",
+        "a whole name asked for, compared with `partner.name`, which \
+             partners' [[personal]] names, and never kept",
+    ),
     (
         "identity.link_ldap_account",
         "account",
