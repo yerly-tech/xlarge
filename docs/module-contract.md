@@ -240,8 +240,10 @@ the document currency's minor units. Landed costs and shares use the posting
 currency's minor units at the recorded scale. Older postings without a scale
 keep two places. A deal's recurring and monthly amounts are the workspace
 currency's minor units, with the places recorded beside them; one without was
-kept at two. A shop listing's price, the shop's delivery fees and the amounts
-its bands start at, an event's ticket and booth and a public course are the
+kept at two. An entry's analytic portions are the workspace currency's
+minor units, and a budget line keeps the places it reads them at. A shop
+listing's price, the shop's delivery fees and the amounts its bands start at,
+an event's ticket and booth and a public course are the
 workspace currency's minor units too, the number `payment` is handed; only a
 variant's surcharge is converted. A list's sums and pivots, a dashboard's money
 tiles and an account figure are the workspace currency's minor units; a goal's
