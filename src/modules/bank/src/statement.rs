@@ -8,6 +8,9 @@
 //! Many banks write the same words in every line's reference (`NONREF`,
 //! noughts, nines). Such a filler is no reference: the line is told by its
 //! day, its amount, its text and its place among the equal lines of the file.
+//!
+//! An MT940 file gives the balance before and after its lines. They have to
+//! add up, or nothing of the file is taken.
 
 use std::collections::HashMap;
 
@@ -502,7 +505,112 @@ fn parse_mt940(text: &str) -> Result<ParsedStatement> {
         }
         lines.push(line);
     }
+    adds_up(&fields, &lines)?;
     Ok(ParsedStatement { iban, lines })
+}
+
+/// What a `:60x:` or `:62x:` says: below nought when the account owes.
+struct Balance {
+    amount: Decimal,
+    currency: String,
+}
+
+/// `C261101TRY100,00`: the side, the day, the currency and the amount.
+fn mt_balance(value: &str) -> Option<Balance> {
+    let value = value.split_whitespace().next()?;
+    let (side, rest) = value.split_at_checked(1)?;
+    let (day, rest) = rest.split_at_checked(6)?;
+    let (currency, amount) = rest.split_at_checked(3)?;
+    mt_day(day).ok()?;
+    if !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let amount = money_text(amount).ok()?;
+    let amount = match side {
+        "C" => amount,
+        "D" => -amount,
+        _ => return None,
+    };
+    Some(Balance {
+        amount,
+        currency: currency.to_string(),
+    })
+}
+
+/// Each statement of the file, and each page of one in pages, opens with a
+/// balance its lines carry to the closing one. Where they do not, a line is
+/// missing or was read wrongly, and the whole file is refused. A file that
+/// gives no opening balance is taken as it is: there is nothing to add up.
+fn adds_up(fields: &[(String, String)], lines: &[ParsedLine]) -> Result<()> {
+    let refused = |code: &str, statement: &str| {
+        AppError::new(code)
+            .with("statement", statement)
+            .on_field("text")
+    };
+    let mut lines = lines.iter().enumerate();
+    let (mut account, mut statement) = ("", "");
+    // The opening balance, and what the lines have brought it to.
+    let mut open: Option<(Balance, Decimal)> = None;
+    // The account and closing balance of a page that goes on in the next one.
+    let mut page: Option<(&str, Decimal)> = None;
+    for (tag, value) in fields {
+        match tag.as_str() {
+            "20" | "60F" | "60M" if open.is_some() => {
+                return Err(refused("bank.statement_cut_short", statement));
+            }
+            "20" | "28" | "28C" => statement = value.trim(),
+            "25" => account = value.trim(),
+            "61" => {
+                let Some((at, line)) = lines.next() else {
+                    continue;
+                };
+                if let Some((_, reached)) = &mut open {
+                    let moved = if line.direction == "in" {
+                        line.amount
+                    } else {
+                        -line.amount
+                    };
+                    *reached = reached.checked_add(moved).ok_or_else(|| line_error(at))?;
+                }
+            }
+            "60F" | "60M" | "62F" | "62M" => {
+                let balance = mt_balance(value).ok_or_else(|| {
+                    refused("bank.statement_balance", statement).with("balance", value.trim())
+                })?;
+                let shown = |amount: Decimal| format!("{amount} {}", balance.currency);
+                if tag.starts_with("60") {
+                    if tag == "60M"
+                        && let Some((of, closing)) = page.take()
+                        && of == account
+                        && closing != balance.amount
+                    {
+                        return Err(refused("bank.statement_page_missing", statement)
+                            .with("opening", shown(balance.amount))
+                            .with("closing", shown(closing))
+                            .with("difference", shown((balance.amount - closing).abs())));
+                    }
+                    let reached = balance.amount;
+                    open = Some((balance, reached));
+                    continue;
+                }
+                if let Some((opening, reached)) = open.take()
+                    && reached != balance.amount
+                {
+                    return Err(refused("bank.statement_does_not_add_up", statement)
+                        .with("opening", shown(opening.amount))
+                        .with("reached", shown(reached))
+                        .with("closing", shown(balance.amount))
+                        .with("difference", shown((balance.amount - reached).abs())));
+                }
+                page = (tag == "62M").then_some((account, balance.amount));
+            }
+            _ => {}
+        }
+    }
+    if open.is_some() {
+        return Err(refused("bank.statement_cut_short", statement));
+    }
+    Ok(())
 }
 
 fn mt_tag(line: &str) -> Option<(&str, &str)> {

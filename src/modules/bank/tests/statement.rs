@@ -513,3 +513,120 @@ async fn a_spreadsheet_s_constant_id_is_told_by_the_balance() -> Result<()> {
     }
     Ok(())
 }
+
+/// A page: its number, its opening tag and balance, its lines, its closing.
+fn page(number: &str, opening: &str, entries: &[String], closing: &str) -> String {
+    format!(
+        ":20:START\n:25:{IBAN}\n:28C:{number}\n:{opening}\n{}:{closing}\n",
+        entries.concat()
+    )
+}
+
+async fn refused(world: &World, text: &str) -> Result<xlarge_platform::error::AppError> {
+    let refused = mt940(world, text).await.expect_err("refused");
+    assert_eq!(banking::summary(&world.handle).await?.open, 0, "{text}");
+    Ok(refused)
+}
+
+/// The guide prints a closing balance its own lines do not come to.
+#[tokio::test]
+async fn a_statement_that_does_not_add_up_loads_nothing_and_says_by_how_much() -> Result<()> {
+    let world = ready().await?;
+    let printed = GUIDE.replace("TRY785765,27", "TRY5227,47");
+    let err = refused(&world, &printed).await?;
+    assert_eq!(err.code, "bank.statement_does_not_add_up");
+    let said = |name: &str| err.params.get(name).map(String::as_str);
+    assert_eq!(said("statement"), Some("00001/001"));
+    assert_eq!(said("opening"), Some("26741.88 TRY"));
+    assert_eq!(said("reached"), Some("785765.27 TRY"));
+    assert_eq!(said("closing"), Some("5227.47 TRY"));
+    assert_eq!(said("difference"), Some("780537.80 TRY"));
+
+    // The second of two statements is the one named, and the first is not
+    // taken either.
+    let good = page(
+        "7/1",
+        "60F:C261101TRY100,",
+        &[entry("261102", "C50,NTRFNONREF", "A")],
+        "62F:C261102TRY150,",
+    );
+    let lost = page(
+        "8/1",
+        "60F:C261102TRY150,00",
+        &[entry("261103", "C50,00NTRFNONREF", "B")],
+        "62F:C261103TRY230,00",
+    );
+    let err = refused(&world, &format!("{good}{lost}")).await?;
+    assert_eq!(err.code, "bank.statement_does_not_add_up");
+    assert_eq!(err.params.get("statement").map(String::as_str), Some("8/1"));
+    assert_eq!(mt940(&world, &good).await?.added, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_in_pages_adds_up_page_by_page_through_nought() -> Result<()> {
+    let world = ready().await?;
+    // From above nought to below it and back, a reversal on each side.
+    let one = page(
+        "9/1",
+        "60F:C261101TRY100,00",
+        &[
+            entry("261102", "D250,00NTRFNONREF", "A"),
+            entry("261102", "RD10,00NTRFNONREF", "B"),
+        ],
+        "62M:D261102TRY140,00",
+    );
+    let two = page(
+        "9/2",
+        "60M:D261102TRY140,00",
+        &[
+            entry("261102", "C200,00NTRFNONREF", "C"),
+            entry("261102", "RC20,00NTRFNONREF", "D"),
+        ],
+        "62M:C261102TRY40,00",
+    );
+    let three = page(
+        "9/3",
+        "60M:C261102TRY40,00",
+        &[entry("261102", "D40,00NTRFNONREF", "E")],
+        "62F:C261102TRY0,",
+    );
+    let err = refused(&world, &format!("{one}{three}")).await?;
+    assert_eq!(err.code, "bank.statement_page_missing");
+    let said = |name: &str| err.params.get(name).map(String::as_str);
+    assert_eq!(said("statement"), Some("9/3"));
+    assert_eq!(said("difference"), Some("180.00 TRY"));
+
+    let err = refused(
+        &world,
+        &format!("{one}{}", two.replace("C200,00", "C190,00")),
+    )
+    .await?;
+    assert_eq!(err.code, "bank.statement_does_not_add_up");
+    assert_eq!(err.params.get("statement").map(String::as_str), Some("9/2"));
+
+    let whole = mt940(&world, &format!("{one}{two}{three}")).await?;
+    assert_eq!((whole.added, whole.skipped), (5, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_cut_short_or_with_an_unreadable_balance_loads_nothing() -> Result<()> {
+    let world = ready().await?;
+    let whole = page(
+        "7/1",
+        "60F:C261101TRY100,00",
+        &[entry("261102", "C50,00NTRFNONREF", "A")],
+        "62F:C261102TRY150,00",
+    );
+    let cut = whole.replace(":62F:C261102TRY150,00\n", "");
+    let err = refused(&world, &cut).await?;
+    assert_eq!(err.code, "bank.statement_cut_short");
+    let err = refused(&world, &format!("{cut}{whole}")).await?;
+    assert_eq!(err.code, "bank.statement_cut_short");
+    let err = refused(&world, &whole.replace("TRY150,00", "150,00")).await?;
+    assert_eq!(err.code, "bank.statement_balance");
+    // The end mark some banks write after the balance is not part of it.
+    assert_eq!(mt940(&world, &format!("{whole}-}}\n")).await?.added, 1);
+    Ok(())
+}
