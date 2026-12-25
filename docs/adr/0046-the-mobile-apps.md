@@ -241,3 +241,56 @@ parts keep a text on one line: a list whose rows open a record is drawn in two
 wrapping lines on a window under 640 points, and a card's heading goes on a
 line under its state. Both are about width alone: the values, the words and the
 actions stay the server's. They go when the renderer wraps.
+
+## Amended 2026-12-25: what holds after the security review
+
+**The session.** A token is in the phone's own safe and nowhere else. A safe
+that refuses, on a locked phone for one, is not an empty safe: nothing is
+dropped, the person is told to unlock the phone and try again, and may sign in
+anew instead. Keeping and forgetting take turns, in the app and in the native
+part, so a token that was forgotten does not come back. On iOS an item is added,
+and changed where it is when there is one. On Android each workspace has a key
+of its own in the Keystore, and its file is written under another name and put
+in place in one step. A key the system no longer honours is replaced, with the
+one token it encrypted. A token from before, when one key encrypted them all, is
+read with that key until it is kept again or removed. Signing out ends the
+session on the server too when the server can be reached.
+
+**A write.** Every write of somebody signed in carries the server's retry key,
+by the web client's own rule (`src/apps/web/src/write-key.ts`): the same input
+sent again is the same key, and the server does it once. "It was not sent" is
+said only when no connection was made. Otherwise the app says that it may have
+been done. The server takes no such key at the door, before a sign-in, and the
+words there say so.
+
+**Whose page it is.** The server's host is in the app's own bar on every page,
+above what the server draws, on a surface nothing of the server's can cover or
+copy. The key of a workspace is sent only to a server that has said it is ours.
+An address is a host and a port; anything more is refused with words, and
+`<key>.<host>` is tried only under a host's name.
+
+**What a screen starts by itself.** An action that came without a press is sent
+when the server describes it as a read, or when it is on the list in
+`client/pressed.ts` with its reason. One is: `talk.seen`. The renderer calls
+everything it sends a press, so the app goes by the part an action came from
+and the property that names it: a form sends its write from its own button.
+
+**Pictures.** The app draws the catalog's `Image` itself. A picture is asked
+for only at the server the person joined, with no redirect and no cookies, and
+the session goes only to `/api/v1/files/`. PNG, JPEG, GIF and WebP are drawn;
+anything else, and any other host, shows the picture's words. The catalog
+promises no picture of another host.
+
+**The list of open apps.** On iOS the app covers itself with its name while it
+is not in use. On Android its window is `FLAG_SECURE`, which also refuses
+screenshots, a person's own among them. nsh 0.10.1 has no setting for either;
+both are the app's (`client/PhoneApp.tsx`, `safe/src/android.rs`) and go when it
+has one.
+
+**What it is built from.** `src/apps/phone/safe` has its own `Cargo.lock`.
+`just licences`, `just advisories` and `just lint` ask about it as they do
+about the workspace, and so does CI, where only the half the tests run on is
+compiled: the Keychain's needs a Mac and the Keystore's an NDK. The lock holds
+what nsh builds into the Android app. The runtime nsh brings for iOS is not in
+it. The advisories that do not reach the app are in `docs/advisories.toml` under
+`phone.triaged`, each with a day to look again and what would make it wrong.
