@@ -243,6 +243,8 @@ export class FakeSafe {
   readonly items = new Map<string, string>();
   /** How often something was put in. */
   kept = 0;
+  /** How often the app's window was asked to be left out of the open apps. */
+  secured = 0;
   /** What it answers instead of doing what it is asked. It quotes what it was
    *  given, which is the worst a safe could do. */
   refuses: "nothing" | "to read" | "to keep" | "to remove" | "everything" = "nothing";
@@ -267,6 +269,9 @@ export class FakeSafe {
         this.#does([name], "to remove", () => void this.items.delete(name)),
       "Safe.clear": () => this.#does([], "to remove", () => this.items.clear()),
       "Safe.leaveOutOfBackup": () => undefined,
+      "Safe.leaveOutOfRecents": () => {
+        this.secured += 1;
+      },
     },
   };
 }

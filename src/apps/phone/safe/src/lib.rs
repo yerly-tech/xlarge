@@ -44,6 +44,9 @@ mod platform {
     pub(crate) fn leave_out_of_backup() -> Result<(), String> {
         Ok(())
     }
+    pub(crate) fn leave_out_of_recents() -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// What the app imports from `phone-safe`.
@@ -90,5 +93,14 @@ impl Safe {
     /// the app's manifest.
     pub fn leave_out_of_backup() -> Result<(), String> {
         platform::leave_out_of_backup()
+    }
+
+    /// On Android: keeps what the app's window shows out of the list of open
+    /// apps, and out of screenshots with it. Again after each return to the
+    /// app does no harm. On iOS the app draws a cover over itself instead.
+    pub async fn leave_out_of_recents() -> Result<(), String> {
+        run_on_main_thread(platform::leave_out_of_recents)
+            .await
+            .unwrap_or_else(|_| Err("the app has no window".into()))
     }
 }

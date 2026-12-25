@@ -1,9 +1,9 @@
-/** The app's own frame: which server a page is of. A server can say anything on
- *  its page and nothing outside it. */
+/** The app's own frame: which server a page is of, and what the list of open
+ *  apps shows. A server can say anything on its page and nothing outside it. */
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
-import { FakeServer, screen } from "./fake";
+import { FakeSafe, FakeServer, screen } from "./fake";
 import { place, signIn, xl } from "./steps";
 
 const EVIL = "https://xl.yerly.app.sign-in.example.com:8443";
@@ -120,5 +120,34 @@ describe("the server's name", () => {
     const app = await xl([server], { storage: HERE });
     await app.waitFor("id:retry");
     expect(app.texts()).toContain(HOST);
+  });
+});
+
+describe("the list of open apps", () => {
+  test("shows the app's name on iOS, and nothing of what was on the screen", async () => {
+    const server = new FakeServer(EVIL, { key: "acme" });
+    const app = await xl([server], { storage: HERE });
+    await signIn(app);
+    await app.waitFor("text:Customer 1 of acme");
+    expect(app.shows("id:cover")).toBe(false);
+    for (const state of ["inactive", "background"] as const) {
+      await app.setLifecycle(state);
+      const { x, y, width, height } = app.layout("id:cover") ?? { x: -1, y: -1, width: 0, height: 0 };
+      expect([x, y, width, height]).toEqual([0, 0, 390, 844]);
+      expect(app.viewStyle("id:cover")?.backgroundColor?.endsWith("ff")).toBe(true);
+    }
+    await app.setLifecycle("active");
+    expect(app.shows("id:cover")).toBe(false);
+    expect(app.shows("text:Customer 1 of acme")).toBe(true);
+  });
+
+  test("is asked to leave the window out on Android", async () => {
+    const server = new FakeServer(EVIL, { key: "acme" });
+    const safe = new FakeSafe();
+    const app = await xl([server], { storage: HERE, platform: "android", modules: safe.modules });
+    await app.waitFor("id:auth.sign-in:root:submit");
+    expect(safe.secured).toBeGreaterThan(0);
+    await app.setLifecycle("background");
+    expect(app.shows("id:cover")).toBe(false);
   });
 });

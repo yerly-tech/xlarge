@@ -18,7 +18,7 @@ use nsh::{
         errors::Result as Jni,
         objects::{JByteArray, JObject, JString, JValue},
     },
-    with_env,
+    presenting_activity, with_env,
 };
 
 const KEYSTORE: &str = "AndroidKeyStore";
@@ -28,6 +28,8 @@ const CIPHER: &str = "AES/GCM/NoPadding";
 /// `DECRYPT`s.
 const ENCRYPT: i32 = 1;
 const DECRYPT: i32 = 2;
+/// `WindowManager.LayoutParams.FLAG_SECURE`.
+const FLAG_SECURE: i32 = 0x2000;
 /// The bytes of the nonce the Keystore picks for GCM, which start the file.
 const NONCE: usize = 12;
 
@@ -345,4 +347,28 @@ pub(crate) fn clear() -> Result<(), String> {
 
 pub(crate) fn leave_out_of_backup() -> Result<(), String> {
     Ok(())
+}
+
+/// On the UI thread: a window that is secure is drawn empty where the system
+/// shows it elsewhere.
+pub(crate) fn leave_out_of_recents() -> Result<(), String> {
+    let done = with_env(|env| {
+        let Some(activity) = presenting_activity(env)? else {
+            return Ok(false);
+        };
+        let window = env
+            .call_method(
+                activity.as_obj(),
+                "getWindow",
+                "()Landroid/view/Window;",
+                &[],
+            )?
+            .l()?;
+        env.call_method(&window, "addFlags", "(I)V", &[JValue::Int(FLAG_SECURE)])?;
+        Ok(true)
+    });
+    match done {
+        Ok(true) => Ok(()),
+        _ => Err("the app's window could not be made secure".into()),
+    }
 }

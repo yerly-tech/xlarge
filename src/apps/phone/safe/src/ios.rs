@@ -127,6 +127,10 @@ pub(crate) fn clear() -> Result<(), String> {
     delete(None)
 }
 
+pub(crate) fn leave_out_of_recents() -> Result<(), String> {
+    Ok(())
+}
+
 /// What iOS itself keeps for the app, under its `Library`: what it learnt of the
 /// servers that were asked, and pictures of the last screen.
 const KEPT_BY_IOS: [&str; 2] = ["HTTPStorages", "SplashBoard"];
