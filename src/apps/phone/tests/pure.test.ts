@@ -5,8 +5,10 @@ import en from "../client/i18n/en.json";
 import tr from "../client/i18n/tr.json";
 import { adapted } from "../client/adapt";
 import { faultOf } from "../client/net";
+import { createVault, type Files } from "../client/vault";
 import plus from "../plus/settings.json";
 import xl from "../xl/settings.json";
+import { FakeSafe } from "./fake";
 import listScreen from "./fixtures/list.json";
 
 describe("an address", () => {
@@ -55,6 +57,59 @@ describe("a request that failed", () => {
 
   test("is no connection whenever the phone has none", () => {
     expect(faultOf(new TypeError("io: Connection refused"), false)).toBe("offline");
+  });
+});
+
+describe("the vault", () => {
+  const at = { origin: "https://erp.example.com", key: "acme" };
+  const name = `session ${at.origin} ${at.key}`;
+
+  /** A plain storage and a safe that both take a moment. */
+  function slow() {
+    const items = new Map<string, string>();
+    const safe = new FakeSafe();
+    const module = safe.modules["phone-safe"];
+    const later = async <T,>(work: () => T | Promise<T>): Promise<T> => {
+      await new Promise<void>((done) => setTimeout(done, 1));
+      return work();
+    };
+    const files: Files = {
+      getItem: (key) => later(() => items.get(key) ?? null),
+      setItem: (key, value) => later(() => void items.set(key, value)),
+      removeItem: (key) => later(() => void items.delete(key)),
+      keys: () => later(() => [...items.keys()]),
+    };
+    const vault = createVault(files, {
+      read: (key) => later(() => module["Safe.read"](key)),
+      keep: (key, secret) => later(() => module["Safe.keep"](key, secret)),
+      remove: (key) => later(() => module["Safe.remove"](key)),
+      clear: () => later(() => module["Safe.clear"]()),
+    });
+    return { items, safe, vault };
+  }
+
+  test("does what it is asked in the order it was asked", async () => {
+    const { items, safe, vault } = slow();
+    await Promise.all([vault.keep(at, "first"), vault.forget(at)]);
+    expect([items.size, safe.items.size]).toEqual([0, 0]);
+    await Promise.all([vault.forget(at), vault.keep(at, "second"), vault.keep(at, "third")]);
+    expect(safe.items.get(name)).toBe("third");
+    expect(await vault.read(at)).toEqual({ token: "third" });
+  });
+
+  test("tells a safe that refuses from one that has nothing", async () => {
+    const { items, safe, vault } = slow();
+    expect(await vault.read(at)).toBe(null);
+    await vault.keep(at, "token");
+    safe.refuses = "to read";
+    expect(await vault.read(at)).toBe("refused");
+    expect([items.size, safe.items.size]).toEqual([1, 1]);
+    safe.refuses = "nothing";
+    expect(await vault.read(at)).toEqual({ token: "token" });
+    // A mark with nothing behind it is no session, and goes.
+    safe.items.clear();
+    expect(await vault.read(at)).toBe(null);
+    expect(items.size).toBe(0);
   });
 });
 

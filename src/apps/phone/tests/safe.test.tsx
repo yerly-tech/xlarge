@@ -48,7 +48,7 @@ describe("a token", () => {
     expect(safe.kept).toBe(2);
   });
 
-  test("the safe refuses is dropped from the plain file, and the person signs in again", async () => {
+  test("in the plain file waits there while the safe refuses, and moves when it opens", async () => {
     const server = new FakeServer(ONE, { key: "one" });
     server.sessions.add("token-of-one");
     const safe = new FakeSafe();
@@ -57,15 +57,72 @@ describe("a token", () => {
       storage: { ...HERE, [SLOT]: "token-of-one" },
       modules: safe.modules,
     });
-    await app.waitFor("id:auth.sign-in:root:submit");
-    expect(app.storage()).toEqual(HERE);
+    await app.waitFor(`text:${en["safe.locked"]}`);
+    expect(askedToSignIn(app)).toBe(false);
+    expect(app.storage()).toEqual({ ...HERE, [SLOT]: "token-of-one" });
+    safe.refuses = "nothing";
+    await app.press("id:retry");
+    await app.waitFor("text:Customer 1 of one");
+    expect(Object.fromEntries(safe.items)).toEqual({ [SLOT]: "token-of-one" });
+    expect(written(app)).not.toContain("token-of");
+  });
 
-    // The session works while the app is open, and is written nowhere.
+  test("a locked phone does not give is still there when it is unlocked", async () => {
+    const server = new FakeServer(ONE, { key: "one" });
+    server.sessions.add("token-of-one");
+    const safe = new FakeSafe();
+    safe.items.set(SLOT, "token-of-one");
+    const storage = { ...HERE, [SLOT]: "in the safe" };
+    safe.refuses = "to read";
+    const app = await xl([server], { storage, modules: safe.modules });
+    await app.waitFor(`text:${en["safe.locked"]}`);
+    expect(app.requests()).toEqual([]);
+    expect(app.storage()).toEqual(storage);
+    expect(safe.items.size).toBe(1);
+    // Asked again while it is still locked: nothing is lost by that either.
+    await app.press("id:retry");
+    await app.waitFor(`text:${en["safe.locked"]}`);
+    expect(safe.items.size).toBe(1);
+    safe.refuses = "nothing";
+    await app.press("id:retry");
+    await app.waitFor("text:Customer 1 of one");
+    expect(askedToSignIn(app)).toBe(false);
+  });
+
+  test("a locked phone does not give stays there when the person only looks at the sign-in", async () => {
+    const server = new FakeServer(ONE, { key: "one" });
+    server.sessions.add("token-of-one");
+    const safe = new FakeSafe();
+    safe.items.set(SLOT, "token-of-one");
+    safe.refuses = "to read";
+    const storage = { ...HERE, [SLOT]: "in the safe" };
+    const app = await xl([server], { storage, modules: safe.modules });
+    await app.waitFor("id:anew");
+    await app.press("id:anew");
+    await app.waitFor("id:auth.sign-in:root:submit");
+    safe.refuses = "nothing";
+    const again = await xl([server], { storage: app.storage(), modules: safe.modules });
+    await again.waitFor("text:Customer 1 of one");
+    expect(askedToSignIn(again)).toBe(false);
+  });
+
+  test("the safe does not take lasts while the app is open, is written nowhere, and says so", async () => {
+    const server = new FakeServer(ONE, { key: "one" });
+    const safe = new FakeSafe();
+    safe.refuses = "to keep";
+    const app = await xl([server], { storage: HERE, modules: safe.modules });
     await signIn(app);
     await app.waitFor("id:partners.list:table");
+    await app.waitFor(`text:${en["safe.not_kept"]}`);
     expect(app.storage()).toEqual(HERE);
     const again = await xl([server], { storage: app.storage(), modules: safe.modules });
     await again.waitFor("id:auth.sign-in:root:submit");
+    // Tried again once the phone is unlocked, it is kept after all.
+    safe.refuses = "nothing";
+    await app.press("id:retry");
+    await app.waitFor("id:notice", { state: "gone" });
+    expect(safe.items.get(SLOT)).toBe([...server.sessions][0]);
+    expect(app.storage()).toEqual({ ...HERE, [SLOT]: "in the safe" });
   });
 
   test("is removed by signing out, by a session that ended and by another server", async () => {
@@ -143,6 +200,8 @@ describe("a token", () => {
         storage: { ...HERE, [SLOT]: "one-token-of-before" },
         modules: safe.modules,
       });
+      await app.waitFor("id:anew");
+      await app.press("id:anew");
       await signIn(app);
       await app.waitFor("id:partners.list:table");
       expect(said.join("\n")).not.toContain("one-token-");

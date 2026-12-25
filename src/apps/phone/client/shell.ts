@@ -60,7 +60,11 @@ export interface Shell {
   readonly notice: Accessor<Notice | null>;
   readonly busy: Accessor<boolean>;
   readonly signedIn: Accessor<boolean>;
+  /** Whether a session may be there that the phone's safe did not give. */
+  readonly locked: Accessor<boolean>;
   start(): Promise<void>;
+  /** The person signs in rather than wait for the safe. */
+  anew(): Promise<void>;
   dismiss(): void;
   /** Called when the stack has changed, a swipe back included. */
   swept(): void;
@@ -94,6 +98,7 @@ export function createShell(door: Door): Shell {
   const notice = signal<Notice | null>(null);
   const running = signal(0);
   const signedIn = signal(false);
+  const locked = signal(false);
   let dictionary: Dictionary = {};
   /** The screens whose words are here already; `*` is all of them. */
   const spoken = new Set<string>();
@@ -226,7 +231,7 @@ export function createShell(door: Door): Shell {
     const mine = ++turn;
     const atTheDoor = AT_THE_DOOR.has(name);
     // Starting again lets go of a sign-in that waits for its second step.
-    if (name === SIGN_IN && !signedIn()) await door.forget();
+    if (name === SIGN_IN && !signedIn()) door.letGo();
     const got = await asking(
       () =>
         Promise.all([
@@ -273,12 +278,40 @@ export function createShell(door: Door): Shell {
       await open(`screen:${next}`, {}, "root");
       return;
     }
-    await door.keep(token);
+    const kept = await door.keep(token);
+    if (gone) return;
     signedIn.set(true);
     const going = pending;
     pending = null;
     await open(HOME, {}, "root");
     if (going !== null && signedIn()) await open(going.name, going.context, "push");
+    if (!kept && signedIn() && notice() === null) notKept();
+  }
+
+  /** The session lasts as long as the app is open, and the person is told. */
+  const notKept = (): void =>
+    notice.set({
+      text: say("safe.not_kept"),
+      offline: false,
+      retry: () => {
+        notice.set(null);
+        void door.keepAgain().then((kept) => {
+          if (!kept && !gone && signedIn()) notKept();
+        });
+      },
+    });
+
+  async function start(): Promise<void> {
+    const session = await door.resume();
+    if (gone) return;
+    notice.set(null);
+    locked.set(session === "refused");
+    if (session === "refused") {
+      notice.set({ text: say("safe.locked"), offline: false, retry: () => void start() });
+      return;
+    }
+    signedIn.set(session === "in");
+    await open(signedIn() ? HOME : SIGN_IN, {}, "root");
   }
 
   /** Rows a list was asked for, and where they stop, put where it reads them. */
@@ -472,22 +505,29 @@ export function createShell(door: Door): Shell {
     notice,
     busy: computed(() => running() > 0),
     signedIn,
+    locked,
     more,
     swept,
-    async start() {
-      signedIn.set(await door.resume());
-      await open(signedIn() ? HOME : SIGN_IN, {}, "root");
+    start,
+    async anew() {
+      notice.set(null);
+      locked.set(false);
+      await open(SIGN_IN, {}, "root");
     },
     dismiss: () => notice.set(null),
     async signOut() {
       // The server is told when it can be; this phone forgets either way.
-      try {
-        await door.send({ name: "auth.sign_out", context: {} });
-      } catch {
-        // Nobody answered: the session ends here and runs out there.
+      if (!door.signedIn) await door.resume();
+      if (door.signedIn) {
+        try {
+          await door.send({ name: "auth.sign_out", context: {} });
+        } catch {
+          // Nobody answered: the session ends here and runs out there.
+        }
       }
       await door.forget();
       signedIn.set(false);
+      locked.set(false);
       pending = null;
     },
     dispose() {

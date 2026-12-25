@@ -3,7 +3,7 @@ import { Connect } from "./Connect";
 import { Server } from "./Server";
 import type { Place } from "./address";
 import type { Settings } from "./settings";
-import { forgetPlace, keepPlace, lastPlace, settle } from "./vault";
+import { forgetPlace, keepPlace, lastPlace, settle } from "./kept";
 
 export function PhoneApp(props: { settings: Settings }): JSX.Element {
   const { own, ask } = props.settings.door;

@@ -38,20 +38,33 @@ export class Door {
     return this.#token !== null;
   }
 
-  async resume(): Promise<boolean> {
-    this.#token = await this.#vault.read(this.place);
-    return this.signedIn;
+  /** The session of before: whether there is one, or that the safe refused. */
+  async resume(): Promise<"in" | "out" | "refused"> {
+    const kept = await this.#vault.read(this.place);
+    if (kept === "refused") return "refused";
+    this.#token = kept?.token ?? null;
+    return this.signedIn ? "in" : "out";
   }
 
-  /** A session: kept for the next time the app opens. */
-  async keep(token: string): Promise<void> {
+  /** A session: whether it is kept for the next time the app opens. */
+  async keep(token: string): Promise<boolean> {
     this.#token = token;
-    await this.#vault.keep(this.place, token);
+    return this.#vault.keep(this.place, token);
+  }
+
+  /** The session this door has, offered to the safe again. */
+  async keepAgain(): Promise<boolean> {
+    return this.#token === null || this.#vault.keep(this.place, this.#token);
   }
 
   /** A sign-in that waits for its second step: held, never written down. */
   hold(token: string): void {
     this.#token = token;
+  }
+
+  /** Lets go of what `hold` was given. What the safe has stays there. */
+  letGo(): void {
+    this.#token = null;
   }
 
   async forget(): Promise<void> {

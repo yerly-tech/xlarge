@@ -179,10 +179,10 @@ export class FakeSafe {
   kept = 0;
   /** What it answers instead of doing what it is asked. It quotes what it was
    *  given, which is the worst a safe could do. */
-  refuses: "nothing" | "to remove" | "everything" = "nothing";
+  refuses: "nothing" | "to read" | "to keep" | "to remove" | "everything" = "nothing";
 
-  readonly #does = <T>(asked: readonly unknown[], removes: boolean, work: () => T): T => {
-    if (this.refuses === "everything" || (removes && this.refuses === "to remove")) {
+  readonly #does = <T>(asked: readonly unknown[], how: string, work: () => T): T => {
+    if (this.refuses === "everything" || this.refuses === how) {
       throw new Error(`the safe refused ${asked.join(" ")}`);
     }
     return work();
@@ -191,14 +191,15 @@ export class FakeSafe {
   /** `open`'s `modules`: this safe in the place of the native one. */
   readonly modules = {
     "phone-safe": {
-      "Safe.read": (name: string) => this.#does([name], false, () => this.items.get(name) ?? null),
+      "Safe.read": (name: string) => this.#does([name], "to read", () => this.items.get(name) ?? null),
       "Safe.keep": (name: string, value: string) =>
-        this.#does([name, value], false, () => {
+        this.#does([name, value], "to keep", () => {
           this.kept += 1;
           this.items.set(name, value);
         }),
-      "Safe.remove": (name: string) => this.#does([name], true, () => void this.items.delete(name)),
-      "Safe.clear": () => this.#does([], true, () => this.items.clear()),
+      "Safe.remove": (name: string) =>
+        this.#does([name], "to remove", () => void this.items.delete(name)),
+      "Safe.clear": () => this.#does([], "to remove", () => this.items.clear()),
       "Safe.leaveOutOfBackup": () => undefined,
     },
   };

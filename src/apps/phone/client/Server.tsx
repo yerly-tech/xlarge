@@ -5,10 +5,10 @@ import { NavPage, NavStack } from "nsh/base";
 import { A2uiSurface } from "a2ui-nsh";
 import type { Place } from "./address";
 import { Door } from "./door";
+import { vault } from "./kept";
 import { asker } from "./net";
 import { Action, NoticeBar } from "./parts";
 import { createShell } from "./shell";
-import { vault } from "./vault";
 import { language, say } from "./words";
 
 export function Server(props: {
@@ -61,6 +61,9 @@ export function Server(props: {
               <Text testID="loading" class="text-base text-muted-foreground">
                 {say("screen.loading")}
               </Text>
+            </If>
+            <If when={shell.locked()}>
+              <Action testID="anew" quiet label={say("safe.anew")} onPress={() => void shell.anew()} />
             </If>
             <If when={!shell.busy() && props.onLeave !== undefined}>
               <Action testID="change" quiet label={say("bar.change")} onPress={() => void leave()} />
