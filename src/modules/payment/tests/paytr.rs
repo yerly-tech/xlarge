@@ -2,10 +2,13 @@
 //! the key and the salt, which are sealed and shown nowhere. Every value here
 //! is made up, and nothing here opens a socket.
 
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use xlarge_module_payment::providers::{self, Hosted, Refund};
 use xlarge_module_payment::settings;
+use xlarge_platform::egress::{Answer, Deliver, Egress, Outgoing, Resolve};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::tenant;
@@ -225,5 +228,81 @@ async fn the_schema_runs_twice_over_a_kept_provider_and_changes_nothing() -> Res
             .map_err(AppError::from)?;
         assert_eq!(rows(&ready, "SELECT * FROM payment_provider").await?, before);
     }
+    Ok(())
+}
+
+/// An egress that answers every call with `body` and keeps what was sent.
+fn stand_in(body: &'static str) -> (Egress, Arc<Mutex<Vec<Outgoing>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    let resolve: Resolve =
+        Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
+    let send: Deliver = Arc::new(move |outgoing| {
+        kept.lock().expect("seen").push(outgoing);
+        Box::pin(async move {
+            Ok(Answer {
+                status: 200,
+                body: body.as_bytes().to_vec(),
+            })
+        })
+    });
+    (Egress::stand_in(resolve, send), seen)
+}
+
+async fn paytr_on(ready: &Ready) -> Result<()> {
+    ready
+        .call(
+            "payment.save",
+            json!({ "kind": "paytr", "enabled": true, "version": 0,
+                    "storeNumber": "100001", "apiKey": "k-1", "merchantSalt": "salt-1" }),
+        )
+        .await?;
+    Ok(())
+}
+
+/// The number and the salt the settings keep reach the adapter: its refund is
+/// signed with them. The token was worked out with openssl.
+#[tokio::test]
+async fn the_kept_store_signs_a_refund() -> Result<()> {
+    let ready = ready().await?;
+    let refund = Refund {
+        reference: "ORDER1".into(),
+        amount_kurus: 1197,
+        currency: "TRY".into(),
+        places: 2,
+    };
+    let (egress, seen) = stand_in(r#"{"status":"success"}"#);
+    let why = providers::paytr(&ready.handle, egress.clone())
+        .await
+        .err()
+        .expect("nothing is kept yet");
+    assert_eq!(why.code, "payment.paytr_no_key");
+
+    paytr_on(&ready).await?;
+    let paytr = providers::paytr(&ready.handle, egress).await?;
+    paytr.refund(&refund).await?;
+    let calls = seen.lock().expect("seen");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].url, "https://www.paytr.com/odeme/iade");
+    assert_eq!(
+        String::from_utf8_lossy(&calls[0].body),
+        "merchant_id=100001&merchant_oid=ORDER1&return_amount=11.97\
+         &paytr_token=j8yQTK%2Fo5RgJvs1fX6uRdYa0Yoa1rDvgU6fIMuvYfuQ%3D"
+    );
+    Ok(())
+}
+
+/// A key kept from before the two were asked for builds no adapter, and says
+/// what to add.
+#[tokio::test]
+async fn a_store_set_up_before_is_told_what_its_adapter_lacks() -> Result<()> {
+    let ready = ready().await?;
+    set_up_before(&ready, "k-before").await?;
+    let (egress, _) = stand_in("{}");
+    let why = providers::paytr(&ready.handle, egress)
+        .await
+        .err()
+        .expect("no store number");
+    assert_eq!(why.code, "payment.paytr_no_store_number");
     Ok(())
 }

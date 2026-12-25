@@ -15,6 +15,7 @@ use std::pin::Pin;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use xlarge_platform::db::Handle;
 use xlarge_platform::egress::{self, Answer, Egress};
 use xlarge_platform::error::{AppError, Result};
 
@@ -916,9 +917,38 @@ struct Notice {
     status: String,
 }
 
-/// The six adapters this build carries.
-pub fn all(egress: Egress, base: impl Into<String>, key: Option<String>) -> Vec<Box<dyn Hosted>> {
+/// PayTR's own address, as its pages give it: one for a test and for real money.
+const PAYTR: &str = "https://www.paytr.com";
+
+/// The workspace's own PayTR: its key, its store's number and its salt, as the
+/// settings keep them. Refused by name when one of the three is not kept.
+pub async fn paytr(handle: &Handle, egress: Egress) -> Result<PayTr> {
+    let Some(keys) = crate::settings::open_keys_for(handle, "paytr").await? else {
+        return Err(AppError::new("payment.paytr_no_key").on_field("apiKey"));
+    };
+    let number = crate::settings::provider(handle, "paytr")
+        .await?
+        .and_then(|row| row.store_number)
+        .ok_or_else(|| AppError::new("payment.paytr_no_store_number").on_field("storeNumber"))?;
+    let salt = keys
+        .merchant_salt
+        .ok_or_else(|| AppError::new("payment.paytr_no_salt").on_field("merchantSalt"))?;
+    Ok(PayTr(
+        Adapter::at(Shape::PayTr, egress, PAYTR, Some(keys.api_key))
+            .with_paytr_store(&number, &salt),
+    ))
+}
+
+/// The six adapters this build carries. `paytr_store` is the PayTR store's
+/// number and salt; with none, PayTR refuses before anything is sent.
+pub fn all(
+    egress: Egress,
+    base: impl Into<String>,
+    key: Option<String>,
+    paytr_store: Option<(&str, &str)>,
+) -> Vec<Box<dyn Hosted>> {
     let base = base.into();
+    let (number, salt) = paytr_store.unwrap_or_default();
     vec![
         Box::new(PayPal(Adapter::at(
             Shape::PayPal,
@@ -944,12 +974,10 @@ pub fn all(egress: Egress, base: impl Into<String>, key: Option<String>) -> Vec<
             base.clone(),
             key.clone(),
         ))),
-        Box::new(PayTr(Adapter::at(
-            Shape::PayTr,
-            egress.clone(),
-            base.clone(),
-            key.clone(),
-        ))),
+        Box::new(PayTr(
+            Adapter::at(Shape::PayTr, egress.clone(), base.clone(), key.clone())
+                .with_paytr_store(number, salt),
+        )),
         Box::new(Param(Adapter::at(Shape::Param, egress, base, key))),
     ]
 }
@@ -1236,6 +1264,58 @@ mod tests {
                     ("paytr_token", token),
                 ])
             );
+        }
+        Ok(())
+    }
+
+    /// The list of adapters hands PayTR's its store's number and salt: a
+    /// refund from it is signed and sent, and one with neither is not.
+    #[tokio::test]
+    async fn the_list_of_adapters_gives_paytr_its_store() -> Result<()> {
+        for store in [Some(("100001", "salt-1")), None] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let captured = seen.clone();
+            let resolve: Resolve =
+                Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
+            let send: Deliver = Arc::new(move |outgoing| {
+                captured.lock().expect("seen").push(outgoing);
+                Box::pin(async {
+                    Ok(Reply {
+                        status: 200,
+                        body: br#"{"status":"success"}"#.to_vec(),
+                    })
+                })
+            });
+            let list = all(
+                Egress::stand_in(resolve, send),
+                "https://pay.example",
+                Some("k-1".into()),
+                store,
+            );
+            let paytr = list
+                .iter()
+                .find(|adapter| adapter.name() == "paytr")
+                .expect("PayTR");
+            let refunded = paytr
+                .refund(&Refund {
+                    reference: "ORDER1".into(),
+                    amount_kurus: 1197,
+                    currency: "TRY".into(),
+                    places: 2,
+                })
+                .await;
+            let calls = seen.lock().expect("seen");
+            if store.is_some() {
+                refunded?;
+                let body = String::from_utf8_lossy(&calls[0].body).to_string();
+                // Worked out with openssl.
+                let token = encode("j8yQTK/o5RgJvs1fX6uRdYa0Yoa1rDvgU6fIMuvYfuQ=");
+                assert!(body.contains(&token), "{body}");
+            } else {
+                let why = refunded.expect_err("no store");
+                assert_eq!(why.code, "payment.provider_no_key");
+                assert!(calls.is_empty());
+            }
         }
         Ok(())
     }
