@@ -15,6 +15,7 @@
   "action.retry": "Try again",
   "action.more": "Show more",
   "action.dismiss": "Close",
+  "bar.server": "Connected to",
   "bar.sign_out": "Sign out",
   "bar.change": "Change server",
   "fault.address": "There is no Yerly XL server at this address. Check the address.",

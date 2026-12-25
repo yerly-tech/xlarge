@@ -15,6 +15,7 @@
   "action.retry": "Tekrar dene",
   "action.more": "Daha fazla göster",
   "action.dismiss": "Kapat",
+  "bar.server": "Bağlı olduğunuz sunucu:",
   "bar.sign_out": "Çıkış yap",
   "bar.change": "Sunucuyu değiştir",
   "fault.address": "Bu adreste bir Yerly XL sunucusu yok. Adresi denetleyin.",

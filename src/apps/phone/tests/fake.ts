@@ -143,6 +143,10 @@ export class FakeServer {
     };
     const token = (request.headers["authorization"] ?? "").replace("Bearer ", "");
     const context = action.context;
+    const drawn = this.screens.get(action.name);
+    if (drawn !== undefined) return { body: drawn };
+    const fails = this.fails.get(action.name);
+    if (fails !== undefined) return fails;
     switch (action.name) {
       case "screen:auth.sign-in":
         return { body: signInScreen };
@@ -170,12 +174,8 @@ export class FakeServer {
         return { body: { token: session } };
       }
     }
-    const drawn = this.screens.get(action.name);
-    if (drawn !== undefined) return { body: drawn };
     if (!this.sessions.has(token)) return this.#refused(401, "identity.no_session");
     const key = request.headers["idempotency-key"];
-    const fails = this.fails.get(action.name);
-    if (fails !== undefined) return fails;
     const write = this.writes.get(action.name);
     if (write !== undefined) return this.#write(action.name, context, key, () => write(context));
     switch (action.name) {

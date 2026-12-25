@@ -80,6 +80,29 @@ export function Box(props: {
   );
 }
 
+/**
+ * Which server a page is of: the app's own frame, over everything the server
+ * draws. Its colour runs from edge to edge, and what a server draws lies in the
+ * page's margins under it, so no screen can show another server's name in it.
+ * The name is never cut short: its end is what says whose it is.
+ */
+export function ServerBar(props: { host: string }): JSX.Element {
+  return (
+    <View
+      testID="server"
+      role="text"
+      accessible
+      accessibilityLabel={`${say("bar.server")} ${props.host}`}
+      class="w-full flex-row flex-wrap gap-x-2 bg-primary px-4 py-2"
+    >
+      <Text class="text-sm text-primary-foreground">{say("bar.server")}</Text>
+      <Text testID="server-host" class="shrink text-sm font-semibold text-primary-foreground">
+        {props.host}
+      </Text>
+    </View>
+  );
+}
+
 /** What went wrong or was done, over what stays drawn. Read out as it comes. */
 export function NoticeBar(props: { notice: Notice | null; onDismiss: () => void }): JSX.Element {
   return (

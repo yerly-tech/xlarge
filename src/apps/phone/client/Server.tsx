@@ -7,7 +7,7 @@ import type { Place } from "./address";
 import { Door } from "./door";
 import { vault } from "./kept";
 import { asker } from "./net";
-import { Action, NoticeBar } from "./parts";
+import { Action, NoticeBar, ServerBar } from "./parts";
 import { createShell } from "./shell";
 import { language, say } from "./words";
 
@@ -43,8 +43,13 @@ export function Server(props: {
     </View>
   );
 
-  const notice = (): JSX.Element => (
-    <NoticeBar notice={shell.notice()} onDismiss={() => shell.dismiss()} />
+  // On every page and not only where a password is asked for: which page asks
+  // for one is the server's to say.
+  const frame = (): JSX.Element => (
+    <View>
+      <ServerBar host={new URL(place.origin).host} />
+      <NoticeBar notice={shell.notice()} onDismiss={() => shell.dismiss()} />
+    </View>
   );
 
   return (
@@ -55,7 +60,7 @@ export function Server(props: {
           class="flex-1 bg-background"
           style={{ paddingTop: safeArea().top, paddingBottom: safeArea().bottom }}
         >
-          {notice()}
+          {frame()}
           <View class="flex-1 items-center justify-center gap-4 p-4">
             <If when={shell.busy()}>
               <Text testID="loading" class="text-base text-muted-foreground">
@@ -81,7 +86,7 @@ export function Server(props: {
             headerRight={side()}
             class="flex-1 bg-background"
           >
-            {notice()}
+            {frame()}
             <Scroll
               testID={`scroll:${page.name}`}
               class="flex-1"
