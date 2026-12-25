@@ -95,16 +95,8 @@ export function Server(props: {
               style={{ paddingBottom: Math.max(safeArea().bottom, keyboardFrame().height) }}
               scrollEventThrottle={100}
               onScroll={(event) => {
-                const { offset, size, contentSize } = event;
-                // Two screens from the end, so the next page is there in time.
                 // A failed page waits for its own button.
-                if (
-                  shell.notice() === null &&
-                  offset.y > 0 &&
-                  offset.y + size.height * 3 >= contentSize.height
-                ) {
-                  void shell.more();
-                }
+                if (shell.notice() === null && page.near(event)) void shell.more();
               }}
             >
               <A2uiSurface store={page.surface} registry={page.registry} />

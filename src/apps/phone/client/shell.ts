@@ -17,6 +17,7 @@ import catalog from "../../../catalog/catalog.json";
 import type { Answer, Door } from "./door";
 import { adapted, reachable } from "./adapt";
 import { NetFault } from "./net";
+import { pulling, type Pulled } from "./paging";
 import { BY_ITSELF, pressed } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { say, tell, type Dictionary, type Word } from "./words";
@@ -53,6 +54,8 @@ export interface Page {
   readonly answer: (record: Json) => void;
   /** Whether a list on it says it has more rows. */
   readonly hasMore: Accessor<boolean>;
+  /** Whether a pull has come near enough to its end to ask for them. */
+  readonly near: (event: Pulled) => boolean;
   dispose(): void;
 }
 
@@ -212,6 +215,7 @@ export function createShell(door: Door): Shell {
       registry,
       answer: (record) => answer.set(record),
       hasMore: () => listWithMore(surface, left()) !== undefined,
+      near: pulling(),
       dispose: () => store.dispose(),
     };
     return page;

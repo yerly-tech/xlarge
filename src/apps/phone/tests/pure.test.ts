@@ -5,6 +5,7 @@ import en from "../client/i18n/en.json";
 import tr from "../client/i18n/tr.json";
 import { adapted } from "../client/adapt";
 import { faultOf } from "../client/net";
+import { pulling } from "../client/paging";
 import { createVault, type Files } from "../client/vault";
 import { tell } from "../client/words";
 import plus from "../plus/settings.json";
@@ -183,6 +184,20 @@ describe("the two builds", () => {
   test("the app's own words are in three languages", () => {
     expect(Object.keys(tr)).toEqual(Object.keys(en));
     expect(Object.keys(de)).toEqual(Object.keys(en));
+  });
+});
+
+describe("a list that is pulled", () => {
+  test("asks once for each length it has, whatever comes before its new rows are drawn", () => {
+    const near = pulling();
+    const at = (y: number, height: number): boolean =>
+      near({ offset: { y }, size: { height: 764 }, contentSize: { height } });
+    expect([at(0, 764), at(200, 2_559)]).toEqual([false, false]);
+    expect(at(280, 2_559)).toBe(true);
+    // The rows have come, and these were measured before they were drawn.
+    expect([at(301, 2_559), at(310, 2_559)]).toEqual([false, false]);
+    expect([at(320, 4_900), at(2_600, 4_900)]).toEqual([false, false]);
+    expect([at(2_700, 4_900), at(2_710, 4_900)]).toEqual([true, false]);
   });
 });
 
