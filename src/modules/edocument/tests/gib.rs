@@ -269,6 +269,18 @@ async fn file(world: &World, invoice: &Invoice) -> Result<String> {
     ubl::file(&world.handle, invoice, &seller).await
 }
 
+/// The draft marked as a sale recorded for a later export.
+async fn for_export(world: &World, draft: &Invoice) -> Result<Invoice> {
+    invoices::update(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": draft.row.id, "version": draft.row.version, "registeredExport": true,
+        }))
+        .expect("a change"),
+    )
+    .await
+}
+
 /// A fiscal position that sends 20% to `to` and keeps `code` with it.
 async fn position(world: &World, name: &str, to: &str, code: &str) -> Result<String> {
     let made = fiscal::save(
@@ -433,6 +445,14 @@ async fn files(world: &World) -> Result<Vec<(&'static str, String)>> {
     let fixed = draft(world, &asset, None, &[(None, "KDV20", None)]).await?;
     let fixed = issue(world, &fixed, None).await?;
     out.push(("code_555", file(world, &fixed).await?));
+
+    let exporter = company(world, "Exporter", "6666666667").await?;
+    let registered = position(world, "Registered", "KDV0", "701").await?;
+    receives(world, &exporter, Some("temel"), Some(&registered), None).await?;
+    let later = draft(world, &exporter, None, &[(Some("BUFFER"), "KDV20", None)]).await?;
+    let later = for_export(world, &later).await?;
+    let later = issue(world, &later, None).await?;
+    out.push(("registered_export", file(world, &later).await?));
 
     let public = company(world, "Public Body", "5555555553").await?;
     receives(world, &public, Some("kamu"), None, None).await?;
@@ -601,6 +621,7 @@ async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named()
         ("credit_note", "TEMELFATURA", "IADE"),
         ("zero_rated", "TEMELFATURA", "ISTISNA"),
         ("code_555", "TEMELFATURA", "SATIS"),
+        ("registered_export", "TEMELFATURA", "IHRACKAYITLI"),
         ("public_body", "KAMU", "SATIS"),
         ("foreign_currency", "TICARIFATURA", "SATIS"),
         ("export", "IHRACAT", "ISTISNA"),
@@ -1492,5 +1513,141 @@ async fn a_free_line_at_a_rate_above_zero_says_why_too() -> Result<()> {
         assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
         assert_eq!(check::check(&xml)?.type_code, "SATIS");
     }
+    Ok(())
+}
+
+/// Combinations the authority refuses are refused before a number is taken:
+/// 555 to a public body, beside a line without VAT or beside the cash-rounding
+/// line; a withheld line on a registered export; 702 without the buyer's permit
+/// line.
+#[tokio::test]
+async fn what_the_authority_refuses_together_takes_no_number() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE invoice_withholding SET code = '601', name = 'works', fraction = 0.4dec;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let buyer = company(&world, "Deniz Su", "1111111114").await?;
+    let asset = position(&world, "Fixed assets", "KDV20", "555").await?;
+    receives(&world, &buyer, Some("kamu"), Some(&asset), None).await?;
+    let fixed = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+    let err = issue(&world, &fixed, None)
+        .await
+        .expect_err("a public body");
+    assert_eq!(err.code, "invoice.file_refuses_555");
+
+    receives(&world, &buyer, Some("temel"), Some(&asset), None).await?;
+    let beside = draft(
+        &world,
+        &buyer,
+        None,
+        &[(None, "KDV20", None), (None, "KDV0", None)],
+    )
+    .await?;
+    // The line without VAT is asked for its own reason first, and any reason
+    // still leaves 555 beside a zero.
+    let err = issue(&world, &beside, None).await.expect_err("a zero");
+    assert_eq!(err.code, "invoice.file_needs_exemption");
+    world
+        .handle
+        .conn()
+        .query("UPDATE invoice_line SET exemption_code = '351' WHERE vat_code = 'KDV0'")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    fiscal::map_tax(
+        &world.handle,
+        serde_json::from_value(json!({
+            "position": asset, "fromCode": "KDV0", "toCode": "KDV0", "exemptionCode": "351",
+        }))
+        .expect("a map"),
+    )
+    .await?;
+    let err = issue(&world, &beside, None)
+        .await
+        .expect_err("beside a zero");
+    assert_eq!(err.code, "invoice.file_refuses_555");
+
+    rounding::set(
+        &world.ctx,
+        serde_json::from_value(json!({ "enabled": true, "step": "1.00", "account": "679" }))
+            .expect("a setting"),
+    )
+    .await?;
+    let err = issue(&world, &fixed, None).await.expect_err("rounded");
+    assert_eq!(err.code, "invoice.file_refuses_555");
+    rounding::set(
+        &world.ctx,
+        serde_json::from_value(json!({ "enabled": false, "step": "0.01" })).expect("a setting"),
+    )
+    .await?;
+    issue(&world, &fixed, None).await?;
+
+    let holder = company(&world, "Holding", "5555555553").await?;
+    receives(&world, &holder, Some("temel"), None, None).await?;
+    let held = draft(&world, &holder, None, &[(None, "KDV20", Some("601"))]).await?;
+    let held = for_export(&world, &held).await?;
+    let err = issue(&world, &held, None).await.expect_err("withheld");
+    assert_eq!(err.code, "invoice.file_refuses_withheld_export");
+
+    let exporter = company(&world, "Exporter", "6666666667").await?;
+    let permit = position(&world, "Under permit", "KDV0", "702").await?;
+    receives(&world, &exporter, Some("temel"), Some(&permit), None).await?;
+    let permitted = draft(&world, &exporter, None, &[(Some("BUFFER"), "KDV20", None)]).await?;
+    let permitted = for_export(&world, &permitted).await?;
+    let err = issue(&world, &permitted, None).await.expect_err("702");
+    assert_eq!(err.code, "invoice.file_refuses_702");
+    let numbered = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+    let numbered = issue(&world, &numbered, None).await?;
+    assert_eq!(
+        numbered.row.number.as_deref(),
+        Some("EFT2026000000002"),
+        "the refusals took no number"
+    );
+    Ok(())
+}
+
+/// The checker knows what 702 asks of every line of a registered export.
+#[tokio::test]
+async fn the_checker_asks_for_the_permit_line_of_702() -> Result<()> {
+    let world = ready().await?;
+    let files = files(&world).await?;
+    let registered = find(&files, "registered_export");
+    let bare = registered.replace(">701<", ">702<");
+    let breaks = |xml: &str, rule: &Rule| -> Result<bool> {
+        Ok(broken(xml)?.iter().any(|one| one.rule == rule))
+    };
+    assert!(breaks(&bare, &said::PERMIT_LINE)?);
+    let shipment = |customs: &str, scheme: &str, line: &str| {
+        bare.replace(
+            "</cbc:LineExtensionAmount><cac:TaxTotal>",
+            &format!(
+                r#"</cbc:LineExtensionAmount><cac:Delivery><cac:Shipment><cbc:ID>1</cbc:ID><cac:GoodsItem><cbc:RequiredCustomsID>{customs}</cbc:RequiredCustomsID></cac:GoodsItem><cac:TransportHandlingUnit><cac:CustomsDeclaration><cbc:ID>1</cbc:ID><cac:IssuerParty><cac:PartyIdentification><cbc:ID schemeID="{scheme}">{line}</cbc:ID></cac:PartyIdentification></cac:IssuerParty></cac:CustomsDeclaration></cac:TransportHandlingUnit></cac:Shipment></cac:Delivery><cac:TaxTotal>"#
+            ),
+        )
+    };
+    let whole = shipment("382200000000", "ALICIDIBSATIRKOD", "12345678901");
+    assert_ne!(whole, bare);
+    assert!(broken(&whole)?.is_empty(), "{:?}", broken(&whole)?);
+    for (customs, scheme, line) in [
+        ("3822", "ALICIDIBSATIRKOD", "12345678901"),
+        ("382200000000", "ALICIDIBSATIRKOD", "123"),
+        ("382200000000", "SATICIDIBSATIRKOD", "12345678901"),
+    ] {
+        assert!(breaks(
+            &shipment(customs, scheme, line),
+            &said::PERMIT_LINE
+        )?);
+    }
+    assert!(breaks(
+        &shipment("382200000000", "VKN", "12345678901"),
+        &said::PERMIT_SCHEME
+    )?);
     Ok(())
 }

@@ -103,6 +103,7 @@
 "edocument.gib.exemption_code" = "“{about}”, bu faturada kullanılabilecek bir istisna kodu değil."
 "edocument.gib.exemption_type" = "{about} istisna kodu bu fatura tipiyle kullanılamaz."
 "edocument.gib.exemption_555" = "{about} kodu, KDV'si sıfır olan satırla birlikte kullanılamaz."
+"edocument.gib.permit_line" = "“{about}” 702 koduyla satılıyor: on iki haneli GTİP numarası ve alıcının on bir haneli DİİB satır kodu gerekli."
 "edocument.gib.original" = "İade, asıl faturayı 16 haneli numarasıyla göstermeli; “{about}” yazıyor."
 "edocument.gib.iban" = "Kamu faturasında satıcının Türkiye IBAN'ı olmalı; “{about}” yazıyor."
 "edocument.gib.unit" = "{about} miktarının birimi eksik."

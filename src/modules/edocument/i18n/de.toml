@@ -103,6 +103,7 @@
 "edocument.gib.exemption_code" = "„{about}“ ist kein Befreiungscode, den diese Rechnung verwenden darf."
 "edocument.gib.exemption_type" = "Die Befreiung {about} passt nicht zu diesem Rechnungstyp."
 "edocument.gib.exemption_555" = "Der Code {about} darf nicht auf einer Rechnung mit einer Zeile zu 0 % USt. stehen."
+"edocument.gib.permit_line" = "„{about}“ wird mit Code 702 verkauft: Es fehlen die zwölfstellige Zolltarifnummer und der elfstellige Bewilligungszeilencode des Käufers."
 "edocument.gib.original" = "Eine Rückgabe muss die ursprüngliche Rechnung mit ihrer 16-stelligen Nummer nennen; dort steht „{about}“."
 "edocument.gib.iban" = "Eine Behördenrechnung braucht die türkische IBAN des Verkäufers; dort steht „{about}“."
 "edocument.gib.unit" = "Die Menge von {about} hat keine Einheit."

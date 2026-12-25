@@ -166,6 +166,16 @@ pub mod said {
         text: "Uyumsuz fatura tipi: '…'. Vergi istisna muhafiyet kodu : '…' için fatura tipi IHRACKAYITLI,IADE veya SGK olabilir.",
         code: "edocument.gib.exemption_type",
     };
+    pub const PERMIT_LINE: Rule = Rule {
+        name: "TaxExemptionReasonCodeCheck",
+        text: "IHRACKAYITLI fatura tipinde 702 Muafiyet sebebi için GTİP ve Alıcı Satır Kodu bilgisi girilmelidir",
+        code: "edocument.gib.permit_line",
+    };
+    pub const PERMIT_SCHEME: Rule = Rule {
+        name: "IhracKayitliPartyIdentificationIDTypeCheck",
+        text: "Geçersiz Ihraç Kayıtlı schemeID niteliği. Geçerli değerler için kod listesine bakınız.\"",
+        code: "edocument.gib.party_scheme",
+    };
     pub const NOT_555_HERE: Rule = Rule {
         name: "DemirbasKDVTaxExemptionCheck",
         text: "… senaryolu … fatura tipinde '555' vergi muafiyet kodu kullanılamaz.",
@@ -630,6 +640,46 @@ fn taxes(found: &mut Found, root: Node<'_, '_>, scenario: &str, kind: &str) {
     }
 }
 
+/// Goods sold under the buyer's inward processing permit (702): every line has
+/// its customs code and the buyer's line on that permit, twelve characters and
+/// eleven.
+fn permit(found: &mut Found, root: Node<'_, '_>, kind: &str) {
+    const ISSUER: &str =
+        "TransportHandlingUnit/CustomsDeclaration/IssuerParty/PartyIdentification/ID";
+    let used = at(
+        root,
+        "TaxTotal/TaxSubtotal/TaxCategory/TaxExemptionReasonCode",
+    )
+    .iter()
+    .any(|code| code.text().map(str::trim) == Some("702"));
+    if kind != "IHRACKAYITLI" || !used {
+        return;
+    }
+    let long = |id: &Node<'_, '_>, count: usize| {
+        id.text()
+            .is_some_and(|text| text.trim().chars().count() == count)
+    };
+    for line in at(root, "InvoiceLine") {
+        let named = at(line, "Delivery/Shipment").into_iter().any(|shipment| {
+            at(shipment, "GoodsItem/RequiredCustomsID")
+                .iter()
+                .any(|id| long(id, 12))
+                && at(shipment, ISSUER)
+                    .iter()
+                    .any(|id| id.attribute("schemeID") == Some("ALICIDIBSATIRKOD") && long(id, 11))
+        });
+        found.ask(named, &said::PERMIT_LINE, &text(line, "Item/Name"));
+        for id in at(line, &format!("Delivery/Shipment/{ISSUER}")) {
+            let scheme = id.attribute("schemeID").unwrap_or("");
+            found.ask(
+                matches!(scheme, "" | "SATICIDIBSATIRKOD" | "ALICIDIBSATIRKOD"),
+                &said::PERMIT_SCHEME,
+                scheme,
+            );
+        }
+    }
+}
+
 fn export(found: &mut Found, root: Node<'_, '_>) {
     let buyer = at(root, "BuyerCustomerParty/Party");
     let marked = buyer.iter().any(|party| {
@@ -758,6 +808,7 @@ fn invoice(root: Node<'_, '_>) -> Found {
         found.ask(iban_ok(&iban), &said::IBAN, &iban);
     }
     taxes(&mut found, root, &scenario, &kind);
+    permit(&mut found, root, &kind);
     let withheld = has(root, "WithholdingTaxTotal");
     found.ask(
         !withheld || matches!(kind.as_str(), "TEVKIFAT" | "IADE" | "SGK"),

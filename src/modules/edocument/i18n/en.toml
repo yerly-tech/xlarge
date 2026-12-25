@@ -103,6 +103,7 @@
 "edocument.gib.exemption_code" = "“{about}” is not an exemption code this invoice may use."
 "edocument.gib.exemption_type" = "Exemption {about} does not go with this type of invoice."
 "edocument.gib.exemption_555" = "Code {about} cannot stand on an invoice with a line at 0% VAT."
+"edocument.gib.permit_line" = "“{about}” is sold with exemption 702: it needs its twelve-digit customs code and the buyer's eleven-character permit line code."
 "edocument.gib.original" = "A return must name the original invoice by its sixteen-character number; it says “{about}”."
 "edocument.gib.iban" = "A public-sector invoice needs the seller's Turkish IBAN; it says “{about}”."
 "edocument.gib.unit" = "The quantity of {about} has no unit."

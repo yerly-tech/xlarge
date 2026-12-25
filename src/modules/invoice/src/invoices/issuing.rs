@@ -151,12 +151,18 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     // in this currency, copied now and never moved.
     let company = company_of(handle, &found.row.id).await?;
     let seller_iban = crate::payee::ask(ctx, &company, &found.row.currency).await?;
+    let places = u32::try_from(found.row.places).unwrap_or(2);
+    let (plug, plug_account) =
+        crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
     crate::needs::before_issue(
         &found,
         &identity,
         profile,
-        seller_iban.as_deref(),
-        unnumbered.as_deref(),
+        &crate::needs::Beside {
+            iban: seller_iban.as_deref(),
+            unnumbered: unnumbered.as_deref(),
+            rounded: !plug.is_zero(),
+        },
     )?;
     let letters = match profile {
         "efatura" | "ticari" | "kamu" => identity.efatura_letters,
@@ -179,9 +185,6 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     let take = series::taking(&key, &period, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
     let outbox = xlarge_platform::event::statement();
-    let places = u32::try_from(found.row.places).unwrap_or(2);
-    let (plug, plug_account) =
-        crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
     // What the sale puts on the books in the workspace's currency, stored now
     // in its whole minor units so a later run reads the same: the gross at
     // the rate, the VAT converted on its own, the net the rest, and what is

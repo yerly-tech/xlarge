@@ -183,8 +183,21 @@ fn e_invoice_number(number: Option<&str>) -> bool {
     })
 }
 
-fn lines(invoice: &Invoice) -> Result<()> {
+/// Whether 555 may stand on this invoice: not on a public body's, and only
+/// where every line has VAT. The cash-rounding line has none.
+fn takes_555(invoice: &Invoice, profile: &str, rounded: bool) -> bool {
+    profile != "kamu"
+        && !rounded
+        && !invoice.row.registered_export
+        && invoice
+            .lines
+            .iter()
+            .all(|line| !line.row.vat_rate.is_zero() && !line.vat.is_zero())
+}
+
+fn lines(invoice: &Invoice, profile: &str, rounded: bool) -> Result<()> {
     let back = invoice.row.kind == "return";
+    let registered = invoice.row.registered_export && !back;
     let withheld = invoice
         .lines
         .iter()
@@ -200,15 +213,31 @@ fn lines(invoice: &Invoice) -> Result<()> {
             .on_field("lines"));
     }
     for line in &invoice.lines {
-        let free = line.row.vat_rate.is_zero();
+        let free = line.row.vat_rate.is_zero() || line.vat.is_zero();
+        let refused = |code: &str| {
+            Err(AppError::new(code)
+                .with("line", &line.row.description)
+                .on_field("lines"))
+        };
+        if registered && line.row.withholding_code.is_some() {
+            return refused("invoice.file_refuses_withheld_export");
+        }
         let Some(code) = line.row.exemption_code.as_deref() else {
             continue;
         };
+        // The buyer's line on its permit goes with 702, and an invoice line
+        // has no place for it.
+        if registered && code == "702" {
+            return refused("invoice.file_refuses_702");
+        }
+        if code == "555" && !free && !takes_555(invoice, profile, rounded) {
+            return refused("invoice.file_refuses_555");
+        }
         // 555 goes on a line that has VAT; an exemption on one that has none,
         // on an invoice that withholds nothing; 7xx on a registered export.
         // 8xx asks for a type this product does not write.
         let fits = match code {
-            "555" => !free && !invoice.row.registered_export,
+            "555" => !free,
             _ if code.starts_with('8') => back,
             _ if code.starts_with('7') => back || invoice.row.registered_export,
             _ if crate::exemption::exempts(code) => back || !withheld,
@@ -257,24 +286,31 @@ fn export(invoice: &Invoice, identity: &Identity, unnumbered: Option<&str>) -> R
     Ok(())
 }
 
-/// Ask for what this invoice's file cannot go without. `unnumbered` is an
-/// export line whose product has no customs code.
+/// What the invoice's own rows do not say of its file.
+pub(crate) struct Beside<'a> {
+    pub iban: Option<&'a str>,
+    /// An export line whose product has no customs code.
+    pub unnumbered: Option<&'a str>,
+    /// The total is rounded to cash, which writes a line without VAT.
+    pub rounded: bool,
+}
+
+/// Ask for what this invoice's file cannot go without.
 pub(crate) fn before_issue(
     invoice: &Invoice,
     identity: &Identity,
     profile: &str,
-    iban: Option<&str>,
-    unnumbered: Option<&str>,
+    beside: &Beside<'_>,
 ) -> Result<()> {
     if profile == "export" {
-        return export(invoice, identity, unnumbered);
+        return export(invoice, identity, beside.unnumbered);
     }
     if !goes_out(profile) {
         return Ok(());
     }
     own(identity)?;
     customer(&Buyer::from(&invoice.row))?;
-    lines(invoice)?;
+    lines(invoice, profile, beside.rounded)?;
     if invoice.row.kind == "return" && !e_invoice_number(invoice.row.refers_to_number.as_deref()) {
         return Err(AppError::new("invoice.file_needs_original")
             .with(
@@ -283,7 +319,7 @@ pub(crate) fn before_issue(
             )
             .on_field("refersToNumber"));
     }
-    if profile == "kamu" && !turkish_iban(iban) {
+    if profile == "kamu" && !turkish_iban(beside.iban) {
         return Err(AppError::new("invoice.file_needs_iban")
             .with("partner", &invoice.row.customer_name)
             .on_field("sellerAccount"));
