@@ -40,6 +40,20 @@ export class FakeServer {
   readonly rows: Row[];
   /** Set to make every request fail as the platform says it. */
   down: string | null = null;
+  /** Screens beside the captured ones, by `screen:` name. */
+  readonly screens = new Map<string, readonly unknown[]>();
+  /** Writes beside the captured ones: what each does with its input. */
+  readonly writes = new Map<string, (input: Row) => Row>();
+  /** What an action is refused with, by its name. */
+  readonly fails = new Map<string, StubResponse>();
+  /** What was done, each time it was: a write and its input. */
+  readonly did: { readonly name: string; readonly input: Row }[] = [];
+  /** The actions that only read, as `shell.describe` names them. */
+  readonly reads = ["partners.list", "shell.describe"];
+  /** Set to make a write be done and its answer be lost: a proxy answers for
+   *  the server, or nobody does. */
+  loses: "nothing" | "to a proxy" | "for good" = "nothing";
+  readonly #keys = new Map<string, unknown>();
   /** The sessions this server gave and still honours. */
   readonly sessions = new Set<string>();
   readonly #waiting = new Set<string>();
@@ -84,6 +98,22 @@ export class FakeServer {
 
   #refused(status: number, code: string): StubResponse {
     return { status, body: { code } };
+  }
+
+  /** A write, once for each retry key, as src/platform/src/once.rs does it. */
+  #write(name: string, input: Row, key: string | undefined, work: () => Row): StubResponse {
+    let body: Row;
+    if (key !== undefined && this.#keys.has(key)) {
+      body = { id: this.#keys.get(key), repeated: true };
+    } else {
+      body = work();
+      this.did.push({ name, input });
+      if (key !== undefined) this.#keys.set(key, body["id"] ?? null);
+    }
+    if (this.loses === "to a proxy") {
+      return { status: 502, headers: { "content-type": "text/html" }, body: "<html>Bad Gateway</html>" };
+    }
+    return this.loses === "for good" ? { delay: 3_600_000 } : { body };
   }
 
   answer(request: StubRequest): StubResponse {
@@ -140,8 +170,17 @@ export class FakeServer {
         return { body: { token: session } };
       }
     }
+    const drawn = this.screens.get(action.name);
+    if (drawn !== undefined) return { body: drawn };
     if (!this.sessions.has(token)) return this.#refused(401, "identity.no_session");
+    const key = request.headers["idempotency-key"];
+    const fails = this.fails.get(action.name);
+    if (fails !== undefined) return fails;
+    const write = this.writes.get(action.name);
+    if (write !== undefined) return this.#write(action.name, context, key, () => write(context));
     switch (action.name) {
+      case "shell.describe":
+        return { body: context["reads"] === true ? { reads: this.reads } : {} };
       case "auth.sign_out":
         this.sessions.delete(token);
         return { body: null };
@@ -163,12 +202,30 @@ export class FakeServer {
       case "partners.archive": {
         const row = this.rows.find((each) => each["id"] === context["id"]);
         if (row === undefined) return this.#refused(400, "action.bad_input");
-        row["archived"] = true;
-        return { body: row };
+        return this.#write(action.name, context, key, () => {
+          row["archived"] = true;
+          return row;
+        });
       }
     }
     return this.#refused(404, "action.unknown");
   }
+}
+
+/** A screen with these parts, the first of them its root, over this data. */
+export function screen(name: string, parts: readonly Row[], model: Row = {}): readonly unknown[] {
+  const surfaceId = name.slice("screen:".length);
+  return [
+    { version: "1.0", createSurface: { surfaceId, catalogId: "tech.yerly.xlarge/v1" } },
+    {
+      version: "1.0",
+      updateComponents: {
+        surfaceId,
+        components: parts.map((part, n) => (n === 0 ? { ...part, id: "root" } : part)),
+      },
+    },
+    { version: "1.0", updateDataModel: { surfaceId, path: "/", value: model } },
+  ];
 }
 
 /** The phone's safe, standing in for the Keychain and the Keystore. It outlives

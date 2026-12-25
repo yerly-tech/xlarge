@@ -13,10 +13,13 @@ export type Fault =
 
 export class NetFault extends Error {
   readonly fault: Fault;
-  constructor(fault: Fault) {
+  /** Whether nothing of the request can have reached the server. */
+  readonly unsent: boolean;
+  constructor(fault: Fault, unsent = false) {
     super(fault);
     this.name = "NetFault";
     this.fault = fault;
+    this.unsent = unsent;
   }
 }
 
@@ -43,6 +46,19 @@ export function faultOf(error: unknown, online: boolean): Fault {
   return "off";
 }
 
+/** No connection was made, so nothing was sent on one. */
+const NO_CONNECTION =
+  /lookup address|nodename nor servname|hostname could not be found|UnknownHost|resolve host|-1003\b|connection refused|ECONNREFUSED|ConnectException|-1004\b|InvalidContentType/i;
+
+/** Whether a request that failed can be said not to have been sent. When the
+ *  phone's line went away meanwhile, or nobody answered in time, it cannot. */
+export function neverLeft(error: unknown, onlineBefore: boolean): boolean {
+  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
+  return (
+    CERTIFICATE.test(text) || NO_CONNECTION.test(text) || (!onlineBefore && NO_LINE.test(text))
+  );
+}
+
 export interface Ask {
   (url: string, init: RequestInit): Promise<Response>;
 }
@@ -53,6 +69,7 @@ export interface Ask {
  */
 export function asker(online: () => boolean, waitMs: number = WAIT_MS): Ask {
   return async (url, init) => {
+    const onlineBefore = online();
     let response: Response;
     try {
       response = await fetch(url, {
@@ -63,7 +80,7 @@ export function asker(online: () => boolean, waitMs: number = WAIT_MS): Ask {
         signal: AbortSignal.timeout(waitMs),
       });
     } catch (error) {
-      throw new NetFault(faultOf(error, online()));
+      throw new NetFault(faultOf(error, online()), neverLeft(error, onlineBefore));
     }
     // A proxy in front of a server that is down answers these for it. The
     // server's own refusals carry a code and are read by the caller.

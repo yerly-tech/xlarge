@@ -2,6 +2,7 @@ import type { Place } from "./address";
 import { NetFault, type Ask } from "./net";
 import { MEDIA_TYPE, PROTOCOL_VERSION, isObject, refusalOf, type Json, type Refusal } from "./protocol";
 import type { SessionVault } from "./vault";
+import { withRetryKey } from "../../web/src/write-key";
 
 export type Answer =
   | { readonly kind: "screen"; readonly messages: readonly unknown[] }
@@ -13,6 +14,8 @@ export interface Sent {
   readonly context: Json;
   readonly surfaceId?: string;
   readonly source?: string;
+  /** A write's retry key: the server does what one key names once. */
+  readonly key?: string;
 }
 
 /**
@@ -83,7 +86,7 @@ export class Door {
   async send(sent: Sent): Promise<Answer> {
     const response = await this.#ask(`${this.place.origin}/api/v1/action`, {
       method: "POST",
-      headers: this.#headers(),
+      headers: sent.key === undefined ? this.#headers() : withRetryKey(this.#headers(), sent.key),
       body: JSON.stringify({
         version: PROTOCOL_VERSION,
         action: {

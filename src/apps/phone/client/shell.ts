@@ -16,9 +16,17 @@ import {
 import catalog from "../../../catalog/catalog.json";
 import type { Answer, Door } from "./door";
 import { adapted, reachable } from "./adapt";
-import { NetFault, type Fault } from "./net";
+import { NetFault } from "./net";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
-import { say, tell, type Dictionary } from "./words";
+import { say, tell, type Dictionary, type Word } from "./words";
+// The web client's own rule of when a write is the same one sent again.
+import {
+  attemptOf,
+  intentHolder,
+  intentSlot,
+  isRepeated,
+  payloadOf,
+} from "../../web/src/write-key";
 
 const HOME = "screen:partners.list";
 const SIGN_IN = "screen:auth.sign-in";
@@ -114,25 +122,33 @@ export function createShell(door: Door): Shell {
   const words = (code: string, params?: Readonly<Record<string, string>>): string =>
     tell(dictionary, code, params);
 
-  const faultText = (fault: Fault, wrote: boolean): string => {
-    const why = say(`fault.${fault}`);
-    if (wrote) return `${why} ${say("fault.not_sent")}`;
-    return nav.routes().length > 0 ? `${why} ${say("fault.kept")}` : why;
+  /** What is known of a write that nobody answered. */
+  const unanswered = (name: string, unsent: boolean): string => {
+    if (unsent) return say("fault.not_sent");
+    // The door takes no retry key from who is not signed in yet.
+    return say(name.startsWith("auth.") ? "fault.maybe_sent_door" : "fault.maybe_sent");
   };
 
-  /** Runs one question; a failure becomes a notice and nothing drawn is lost. */
-  async function asking<T>(work: () => Promise<T>, retry?: () => void): Promise<T | undefined> {
+  /** Runs one question; a failure becomes a notice and nothing drawn is lost.
+   *  `wrote` names a write, which is not offered to be asked again. */
+  async function asking<T>(
+    work: () => Promise<T>,
+    how: { readonly retry: () => void } | { readonly wrote: string },
+  ): Promise<T | undefined> {
     running.set(running() + 1);
     try {
       return await work();
     } catch (error) {
       if (gone) return undefined;
       if (!(error instanceof NetFault)) throw error;
-      notice.set({
-        text: faultText(error.fault, retry === undefined),
-        offline: error.fault === "offline",
-        ...(retry === undefined ? {} : { retry }),
-      });
+      const why = say(`fault.${error.fault}`);
+      const offline = error.fault === "offline";
+      if ("wrote" in how) {
+        notice.set({ text: `${why} ${unanswered(how.wrote, error.unsent)}`, offline });
+      } else {
+        const kept = nav.routes().length > 0 ? ` ${say("fault.kept")}` : "";
+        notice.set({ text: why + kept, offline, retry: how.retry });
+      }
       return undefined;
     } finally {
       running.set(running() - 1);
@@ -198,7 +214,14 @@ export function createShell(door: Door): Shell {
     return page;
   }
 
+  /** The keys of writes that may still be sent again. */
+  let intents = intentHolder();
+  /** Writes that were done, on a page that does not show it yet: until one is
+   *  drawn after them, the same press is the same write. */
+  const unshown: (() => void)[] = [];
+
   function put(page: Page, place: Place): void {
+    for (const settle of unshown.splice(0)) settle();
     const before = untracked(nav.routes);
     const after =
       place === "root"
@@ -238,7 +261,7 @@ export function createShell(door: Door): Shell {
           door.send({ name, context, surfaceId: nav.routes().at(-1)?.surface.surfaceId ?? "" }),
           learn(name.slice("screen:".length)),
         ]),
-      () => void open(name, context, place),
+      { retry: () => void open(name, context, place) },
     );
     if (got === undefined || gone || mine !== turn) return;
     const [answer] = got;
@@ -348,7 +371,7 @@ export function createShell(door: Door): Shell {
     const mine = ++searches;
     const answer = await asking(
       () => door.send({ name, context: input, surfaceId: page.surface.surfaceId }),
-      () => void search(page, key, name, input),
+      { retry: () => void search(page, key, name, input) },
     );
     if (mine !== searches) return;
     const record = await read(page, answer);
@@ -377,7 +400,7 @@ export function createShell(door: Door): Shell {
             context: { ...input, cursor: next["cursor"] },
             surfaceId: page.surface.surfaceId,
           }),
-        () => void more(),
+        { retry: () => void more() },
       );
       const record = await read(page, answer);
       // A search that replaced the rows meanwhile has its own next page.
@@ -395,7 +418,9 @@ export function createShell(door: Door): Shell {
     }
   }
 
-  /** A write, sent once. It is never repeated without the person. */
+  /** A write, sent once. It is never repeated without the person, and when they
+   *  send the same again before a page showed it done, it carries the same
+   *  retry key, so the server does it once. */
   async function write(
     page: Page,
     name: string,
@@ -403,17 +428,34 @@ export function createShell(door: Door): Shell {
     source: string,
     from: { readonly type: string; readonly properties: Json } | undefined,
   ): Promise<void> {
+    const slot = intentSlot(name, source);
+    const payload = payloadOf(context);
+    const mine = intents;
+    const key = mine.key(slot, payload);
     writing = true;
     let answer: Answer | undefined;
     try {
-      answer = await asking(() =>
-        door.send({ name, context, surfaceId: page.surface.surfaceId, source }),
+      answer = await asking(
+        () => door.send({ name, context, surfaceId: page.surface.surfaceId, source, key }),
+        { wrote: name },
       );
     } finally {
       writing = false;
     }
     if (answer === undefined || gone) return;
     if (answer.kind === "refused") {
+      const { code, params } = answer.refusal;
+      const attempt = attemptOf(answer.status, code);
+      mine.settle(slot, payload, attempt);
+      if (code === "once.in_flight") {
+        notice.set({ text: say("fault.in_flight"), offline: false });
+        return;
+      }
+      // 503 is the door's own "not now", said before anything is done.
+      if (answer.status >= 500 && answer.status !== 503) {
+        notice.set({ text: `${words(code, params)} ${unanswered(name, false)}`, offline: false });
+        return;
+      }
       if (answer.refusal.code === "identity.second_step_too_many_wrong") {
         await open(SIGN_IN, {}, "root");
         refuse(answer.refusal);
@@ -422,18 +464,30 @@ export function createShell(door: Door): Shell {
       } else refuse(answer.refusal);
       return;
     }
-    if (answer.kind !== "record") return;
+    const settle = (): void => mine.settle(slot, payload, "landed");
+    if (answer.kind !== "record") return settle();
     const record = answer.record;
     if (typeof record["token"] === "string") {
+      settle();
       await granted(record["token"], record["next"]);
       return;
     }
     page.answer(record);
+    const told = saidOf(record);
     notice.set(null);
     // A form that shows part of its answer stays, and a field's or a table's
     // own question changed nothing.
-    if (from === undefined || from.properties["answer"] !== undefined) return;
-    if (from.type === "Field" || from.type === "Table") return;
+    if (
+      from === undefined ||
+      from.properties["answer"] !== undefined ||
+      from.type === "Field" ||
+      from.type === "Table"
+    ) {
+      settle();
+      if (isRepeated(record)) notice.set(told);
+      return;
+    }
+    unshown.push(settle);
     const after = from.properties["after"];
     if (after === "back") {
       nav.pop();
@@ -443,13 +497,17 @@ export function createShell(door: Door): Shell {
     } else {
       await again();
     }
+    // What the page now drawn could not be read for matters more.
+    if (told !== null && notice() === null) notice.set(told);
+  }
+
+  /** What a write that was done says of it, if anything. */
+  function saidOf(record: Json): Notice | null {
+    if (isRepeated(record)) return { text: say("write.repeated"), offline: false };
     const said = record["said"];
-    if (isObject(said) && typeof said["code"] === "string") {
-      notice.set({
-        text: words(said["code"], said["params"] as Readonly<Record<string, string>> | undefined),
-        offline: false,
-      });
-    }
+    if (!isObject(said) || typeof said["code"] !== "string") return null;
+    const params = said["params"] as Readonly<Record<string, string>> | undefined;
+    return { text: words(said["code"], params), offline: false };
   }
 
   /** What the person pressed. Answers whether the renderer must keep the form. */
@@ -529,6 +587,7 @@ export function createShell(door: Door): Shell {
       signedIn.set(false);
       locked.set(false);
       pending = null;
+      intents = intentHolder();
     },
     dispose() {
       gone = true;
