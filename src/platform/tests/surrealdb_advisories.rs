@@ -139,20 +139,7 @@ async fn an_old_stored_number_is_found_and_logged_on_an_upgrade() -> Result<()> 
         .await?
         .check()?;
 
-    let logged = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Log(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
-    // Another parallel test may have cached these callsites as "never"
-    // before this subscriber existed; rebuild them before writing.
-    tracing::callsite::rebuild_interest_cache();
+    let log = xlarge_platform::test_support::log::read(tracing::Level::WARN);
     schema::apply(&handle, "sums", 2, definitions).await?;
 
     let stored: Option<Decimal> = handle
@@ -161,7 +148,7 @@ async fn an_old_stored_number_is_found_and_logged_on_an_upgrade() -> Result<()> 
         .await?
         .take(0)?;
     assert_eq!(stored, "40000000000000000000000000000".parse().ok());
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     for expected in [
         "a stored decimal is outside the sum-safe bound",
         "sums:legacy",
@@ -171,17 +158,4 @@ async fn an_old_stored_number_is_found_and_logged_on_an_upgrade() -> Result<()> 
         assert!(logs.contains(expected), "missing {expected:?}:\n{logs}");
     }
     Ok(())
-}
-
-struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("logs").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }

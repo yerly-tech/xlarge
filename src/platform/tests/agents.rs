@@ -3,7 +3,7 @@
 //! person reads, no chain entry, no log line and no takeout, and *full* on a
 //! cloud model only with the owner's consent.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use xlarge_platform::agents::{self, LocalModel, Settings, Shape};
 use xlarge_platform::context::Ctx;
@@ -200,19 +200,7 @@ async fn a_cloud_model_is_registered_only_at_an_address_this_server_may_call() -
 #[tokio::test]
 async fn the_provider_key_is_sealed_and_nowhere_else() -> Result<()> {
     let ready = ready().await?;
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
-    // Another parallel test may have cached these callsites as "never"
-    // before this subscriber existed; rebuild them before the call.
-    tracing::callsite::rebuild_interest_cache();
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     let shown = ready
         .registry
@@ -266,7 +254,7 @@ async fn the_provider_key_is_sealed_and_nowhere_else() -> Result<()> {
         "the model's settings travel"
     );
 
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(!logs.is_empty(), "the test read the log");
     assert!(!logs.contains(the_key()), "{logs}");
 
@@ -399,17 +387,4 @@ async fn lendings_are_a_page() -> Result<()> {
         "{rest}"
     );
     Ok(())
-}
-
-/// Every byte a test's log line writes, kept.
-struct Lines(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Lines {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("logs").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }

@@ -142,4 +142,43 @@ mod tests {
         a_line();
         assert!(log.text().contains("a line another test reaches first"));
     }
+
+    /// A test that listens its own way can miss a line, and one that says a
+    /// secret is in no line then passes without having read it.
+    #[test]
+    fn every_test_reads_the_log_this_way() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut found = Vec::new();
+        let mut folders = vec![source];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).expect("a folder") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    if !path.ends_with("node_modules") {
+                        folders.push(path);
+                    }
+                } else if path.extension().is_some_and(|end| end == "rs")
+                    && !path.ends_with("test_support/log.rs")
+                {
+                    let text = std::fs::read_to_string(&path).expect("a source file");
+                    for own in [
+                        "subscriber::set_default(",
+                        "subscriber::with_default(",
+                        "dispatcher::set_default(",
+                        "dispatcher::with_default(",
+                        "set_global_default(",
+                        "rebuild_interest_cache(",
+                    ] {
+                        if text.contains(own) {
+                            found.push(format!("{}: {own}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "read the log with `test_support::log`: {found:#?}"
+        );
+    }
 }

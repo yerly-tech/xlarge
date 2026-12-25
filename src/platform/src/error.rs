@@ -636,34 +636,9 @@ mod tests {
 
     /// Run `body` with a subscriber of its own and return what it wrote.
     fn logs_while(body: impl FnOnce()) -> String {
-        struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Log {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().expect("logs").extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let writer = {
-            let written = written.clone();
-            move || Log(written.clone())
-        };
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(writer)
-            .finish();
-        {
-            let _logging = tracing::subscriber::set_default(subscriber);
-            // Another parallel test may have cached this callsite as "never"
-            // before this subscriber existed; rebuild it before the body.
-            tracing::callsite::rebuild_interest_cache();
-            body();
-        }
-        String::from_utf8(written.lock().expect("logs").clone()).expect("text")
+        let log = crate::test_support::log::read(tracing::Level::TRACE);
+        body();
+        log.text()
     }
 
     #[test]
