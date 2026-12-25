@@ -217,7 +217,7 @@
 "accounting.nav.profitability" = "Kârlılık"
 "accounting.nav.kpis" = "Göstergelerimiz"
 "accounting.title.trial_balance" = "Mizan"
-"accounting.edefter_is_enterprise" = "e-Defter, KDV-1 ve Ba-Bs Kurumsal beyan modülündedir. Bu sürüm berat yazmaz ve göndermez. Bu ekrandaki indirme mizandır."
+"accounting.edefter_is_enterprise" = "XL e-Defter dosyasını, KDV beyannamesini (KDV-1) ve Ba-Bs formlarını hazırlamaz ve göndermez. e-Defter dosyasını ve beratını onaylı bir sağlayıcı üretir. XL yevmiyeyi tutar; bu ekrandaki indirme mizandır."
 "accounting.title.balance_sheet" = "Bilanço"
 "accounting.title.income_statement" = "Gelir tablosu"
 "accounting.title.partner_statement" = "Cari ekstre"
