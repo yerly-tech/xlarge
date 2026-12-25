@@ -116,13 +116,16 @@ pub async fn cards(handle: &Handle, ids: &[String]) -> Result<Vec<EmployeeRef>> 
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, name, archived FROM employees
-             WHERE id IN $ids.map(|$id| type::record('employees', $id))",
+            "LET $cards = $ids.map(|$id| type::record('employees', $id));
+             SELECT record::id(id) AS id, name, archived FROM employees
+             WHERE id IN $cards",
         )
         .bind(("ids", ids.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    response.take(1).map_err(AppError::from)
 }
 
 /// What one hour of this person's time costs on `on`, in whole kurus.
@@ -168,18 +171,21 @@ pub async fn users_of(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, record::id(user) AS user FROM employees
-             WHERE id IN $ids.map(|$id| type::record('employees', $id)) AND user != NONE",
+            "LET $cards = $ids.map(|$id| type::record('employees', $id));
+             SELECT record::id(id) AS id, record::id(user) AS user FROM employees
+             WHERE id IN $cards AND user != NONE",
         )
         .bind(("ids", employees.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         id: String,
         user: String,
     }
-    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     Ok(rows.into_iter().map(|row| (row.id, row.user)).collect())
 }
 
@@ -195,18 +201,21 @@ pub async fn hiring_days_of(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, hired_at FROM employees
-             WHERE id IN $ids.map(|$id| type::record('employees', $id)) AND hired_at != NONE",
+            "LET $cards = $ids.map(|$id| type::record('employees', $id));
+             SELECT record::id(id) AS id, hired_at FROM employees
+             WHERE id IN $cards AND hired_at != NONE",
         )
         .bind(("ids", employees.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         id: String,
         hired_at: String,
     }
-    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     Ok(rows.into_iter().map(|row| (row.id, row.hired_at)).collect())
 }
 
@@ -227,21 +236,24 @@ pub async fn hour_costs_on(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(employee) AS employee, kurus FROM employee_hour_cost
-             WHERE employee IN $ids.map(|$id| type::record('employees', $id))
+            "LET $cards = $ids.map(|$id| type::record('employees', $id));
+             SELECT record::id(employee) AS employee, kurus FROM employee_hour_cost
+             WHERE employee IN $cards
                AND valid_from <= $on
              ORDER BY valid_from DESC",
         )
         .bind(("ids", employees.to_vec()))
         .bind(("on", on))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         employee: String,
         kurus: i64,
     }
-    let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     let mut out = std::collections::HashMap::new();
     for row in rows {
         out.entry(row.employee).or_insert(row.kurus);
@@ -401,14 +413,18 @@ pub async fn contracts_of(handle: &Handle, employees: &[String]) -> Result<Vec<C
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(employee) AS employee, starts_on, ends_on, wage_kurus
+            "LET $cards = $ids.map(|$id| type::record('employees', $id));
+             SELECT record::id(employee) AS employee, starts_on, ends_on, wage_kurus
              FROM employment_contract
-             WHERE employee IN $ids.map(|$id| type::record('employees', $id))",
+             WHERE employee IN $cards
+             ORDER BY id",
         )
         .bind(("ids", employees.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    response.take(1).map_err(AppError::from)
 }
 
 /// The wage in lira of the contract that covers `day`, when one does.

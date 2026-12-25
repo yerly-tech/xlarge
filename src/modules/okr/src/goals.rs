@@ -94,8 +94,9 @@ async fn results_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<KeyResult>>
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {RESULT_FIELDS} FROM key_result
-                 WHERE objective IN $ids.map(|$id| type::record('objective', $id)) {}
+            "LET $objectives = $ids.map(|$id| type::record('objective', $id));
+             SELECT {RESULT_FIELDS} FROM key_result
+                 WHERE objective IN $objectives {}
                  ORDER BY created_at, id",
             company::READ_AND
         ))
@@ -103,8 +104,10 @@ async fn results_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<KeyResult>>
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<KeyResultRow> = found.take(0).map_err(AppError::from)?;
+    let rows: Vec<KeyResultRow> = found.take(1).map_err(AppError::from)?;
     Ok(rows.into_iter().map(result).collect())
 }
 
