@@ -638,7 +638,7 @@ pub use fold::{normalized, value_of};
 pub use inspect::{Incidents, incidents, inspect};
 pub use names::DisplayName;
 
-pub(crate) use fold::folded;
+pub(crate) use fold::{RawMap, folded, matches};
 pub(crate) use patterns::{Pattern, iban, patterns};
 
 use fold::{

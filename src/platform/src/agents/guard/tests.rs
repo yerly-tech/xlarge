@@ -165,6 +165,20 @@ fn a_short_value_is_not_made_of_two_words() {
         "a1 b",
         "alver",
         "al-ver",
+        // Whole pieces cut no word, whatever stands between them.
+        "Ad a",
+        "a-da",
+        "Ad\na",
+        // The word before ends as the name begins.
+        r#"{"ad":"Ada","soyad":"X"}"#,
+        "load Ada",
+        "loadada",
+        // A reader sees one word: a lowercased capital I with its dot, letters
+        // with their marks apart, a soft hyphen, a zero-width space.
+        "bi\u{307}z is\u{327}i\u{307}k'a",
+        "Is\u{327}\u{131}kta",
+        "x A\u{ad}daya",
+        "Ad\u{200b}aya",
     ] {
         assert!(
             matches!(run.hit(text), Some(Hit::ToolValue { .. })),
@@ -180,7 +194,9 @@ fn a_short_value_is_not_made_of_two_words() {
     // A display name of one short word follows the same rule.
     run.names = vec![DisplayName::new("Kurt", "partner", "partner:one")];
     assert!(run.hit("a book, urtext").is_none());
-    assert!(matches!(run.hit("kurt'a"), Some(Hit::Name)));
+    for text in ["kurt'a", "ku rt", "Kuk-Kurt", "ku\u{200d}rtun"] {
+        assert!(matches!(run.hit(text), Some(Hit::Name)), "{text}");
+    }
 }
 
 #[test]
