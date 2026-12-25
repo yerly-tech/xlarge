@@ -426,42 +426,6 @@ mod tests {
     /// path says which box, the kind says what went wrong.
     #[test]
     fn a_value_that_was_not_a_number_is_not_repeated_in_the_log() {
-        use std::sync::{Arc, Mutex};
-        use tracing_subscriber::layer::SubscriberExt;
-
-        #[derive(Clone, Default)]
-        struct Written(Arc<Mutex<Vec<String>>>);
-
-        impl<S> tracing_subscriber::Layer<S> for Written
-        where
-            S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
-        {
-            fn on_event(
-                &self,
-                event: &tracing::Event<'_>,
-                _ctx: tracing_subscriber::layer::Context<'_, S>,
-            ) {
-                struct All(String);
-
-                impl tracing::field::Visit for All {
-                    fn record_debug(
-                        &mut self,
-                        field: &tracing::field::Field,
-                        value: &dyn std::fmt::Debug,
-                    ) {
-                        use std::fmt::Write;
-                        let _ = write!(self.0, "{}={value:?} ", field.name());
-                    }
-                }
-
-                let mut all = All(String::new());
-                event.record(&mut all);
-                if let Ok(mut written) = self.0.lock() {
-                    written.push(all.0);
-                }
-            }
-        }
-
         #[derive(Debug, serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Limits {
@@ -472,20 +436,11 @@ mod tests {
             min_value: Option<rust_decimal::Decimal>,
         }
 
-        let written = Written::default();
-        let subscriber = tracing_subscriber::registry()
-            .with(Written(written.0.clone()))
-            .with(tracing_subscriber::filter::LevelFilter::DEBUG);
-        tracing::subscriber::with_default(subscriber, || {
-            // A callsite another parallel test reached first with no subscriber
-            // leaves its interest cached as "never"; rebuild it now that this
-            // subscriber is the one the event must answer to.
-            tracing::callsite::rebuild_interest_cache();
-            let _ = crate::wire::read::<Limits>(
-                serde_json::json!({ "name": "pH", "minValue": "SECRET-VALUE" }),
-            );
-        });
-        let written = written.0.lock().expect("the lines").join("\n");
+        let log = crate::test_support::log::read(tracing::Level::DEBUG);
+        let _ = crate::wire::read::<Limits>(
+            serde_json::json!({ "name": "pH", "minValue": "SECRET-VALUE" }),
+        );
+        let written = log.text();
         assert!(
             written.contains("minValue"),
             "the path is not in the log: {written}"

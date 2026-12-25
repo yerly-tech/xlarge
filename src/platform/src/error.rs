@@ -292,7 +292,10 @@ pub(crate) fn from_database_text(text: &str) -> AppError {
     if text.contains("exceeded the timeout") {
         return AppError::took_too_long("db.took_too_long");
     }
-    if text.contains("Transaction conflict") || text.contains("can be retried") {
+    if text.contains("Transaction conflict")
+        || text.contains("can be retried")
+        || undone_by_a_changing_index(text)
+    {
         return AppError::conflict("db.conflict");
     }
     // The server itself is not allowed to do what it tried: it did not sign
@@ -304,6 +307,19 @@ pub(crate) fn from_database_text(text: &str) -> AppError {
     // An internal failure is ours to answer for, not the caller's. The text
     // stays here: a client is sent only the code.
     AppError::internal("db.unexpected")
+}
+
+/// A write SurrealDB undid because an index it had to keep was replaced, or
+/// that index's build started over or finished, while the write was under way
+/// (measured on surrealdb 4.1.4). The server replaces indexes behind people at
+/// work after an upgrade (`index_build`). Nothing of the write was stored, and
+/// sent again it meets the index as it now is, so it is a collision. SurrealDB
+/// gives it no kind of its own, only these words.
+fn undone_by_a_changing_index(text: &str) -> bool {
+    text.strip_prefix("Index building has been cancelled: Index ")
+        .is_some_and(|reason| {
+            reason.contains(" mid-transaction") || reason.ends_with(" build generation changed")
+        })
 }
 
 /// A field rule refusing a value is the most common refusal there is, and
@@ -599,36 +615,30 @@ mod tests {
         assert!(!mapped.to_string().contains(MARKER));
     }
 
+    /// SurrealDB 4.1.4's own words for a write it undid because an index was
+    /// replaced, or its build started over or finished, under it
+    /// (`kvs/index/admission.rs`). The same write is taken a moment later.
+    #[test]
+    fn a_write_undone_by_a_changing_index_is_a_collision() {
+        for reason in [
+            "Index by_n was replaced mid-transaction; queued mutations would be lost",
+            "Index by_n became online mid-transaction; queued mutations would be lost",
+            "Index by_n build generation changed mid-transaction",
+            "Index by_n build generation changed",
+        ] {
+            let said = format!("Index building has been cancelled: {reason}");
+            assert_eq!(from_database_text(&said).code, "db.conflict", "{said}");
+        }
+        // The build is gone and does not come back: trying again is no help.
+        let lost = "Index building has been cancelled: Index by_n build state no longer exists";
+        assert_eq!(from_database_text(lost).code, "db.unexpected");
+    }
+
     /// Run `body` with a subscriber of its own and return what it wrote.
     fn logs_while(body: impl FnOnce()) -> String {
-        struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Log {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().expect("logs").extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let writer = {
-            let written = written.clone();
-            move || Log(written.clone())
-        };
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(writer)
-            .finish();
-        {
-            let _logging = tracing::subscriber::set_default(subscriber);
-            // Another parallel test may have cached this callsite as "never"
-            // before this subscriber existed; rebuild it before the body.
-            tracing::callsite::rebuild_interest_cache();
-            body();
-        }
-        String::from_utf8(written.lock().expect("logs").clone()).expect("text")
+        let log = crate::test_support::log::read(tracing::Level::TRACE);
+        body();
+        log.text()
     }
 
     #[test]

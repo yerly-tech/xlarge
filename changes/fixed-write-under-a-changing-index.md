@@ -1,0 +1,1 @@
+- Something saved while the server replaces an index in the background, as it does after an upgrade, is now saved. The database undoes such a write and nothing of it was stored; the server took that for an unknown failure and answered with an error, and now it writes it again.

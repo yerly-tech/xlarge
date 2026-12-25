@@ -111,8 +111,7 @@ fn configured() {
         Box::pin(async move { Ok(answered(&outgoing)) })
     });
     egress::stand_in_for_this_process(Egress::stand_in(resolve, send));
-    // Every line this process logs, from every test in it: a scoped
-    // subscriber misses the lines of a callsite another thread reached first.
+    // Every line this process logs, from every test in it.
     // Everything, at TRACE, but what the server never logs
     // (`agents::NEVER_LOGGED`), as the server's own filter has it.
     use tracing_subscriber::layer::SubscriberExt;
@@ -121,7 +120,7 @@ fn configured() {
     for target in agents::NEVER_LOGGED {
         targets = targets.with_target(target, tracing_subscriber::filter::LevelFilter::OFF);
     }
-    let _ = tracing::subscriber::set_global_default(
+    let _ = xlarge_platform::test_support::log::listen_everywhere(
         tracing_subscriber::registry()
             .with(
                 tracing_subscriber::fmt::layer()
