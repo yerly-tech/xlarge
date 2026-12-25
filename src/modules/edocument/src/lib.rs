@@ -114,15 +114,15 @@ mod tests {
         assert_eq!(shipped.len(), manifest.extends.surfaces.len());
     }
 
-    /// The file kept as it was written is schema version 7. The header says the same
+    /// The file kept as it was written is schema version 8. The header says the same
     /// number the module declares.
     #[test]
-    fn the_schema_header_says_version_7() {
+    fn the_schema_header_says_version_8() {
         let manifest = manifest().expect("module.toml");
-        assert_eq!(manifest.schema_version, 7);
+        assert_eq!(manifest.schema_version, 8);
         let header = SCHEMA.lines().next().unwrap_or("");
         assert!(
-            header.contains("schema version 7"),
+            header.contains("schema version 8"),
             "schema header: {header}"
         );
     }

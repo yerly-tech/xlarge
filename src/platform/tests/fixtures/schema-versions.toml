@@ -109,8 +109,8 @@ extends_sha256 = "da2334353a81b5daccb7532fb5506265f97ac4f2f9b9a2443e96532a14ce03
 
 [[module]]
 key = "edocument"
-schema_version = 7
-schema_sha256 = "1ca2ec066b4adb9ec723e24e1ef5bc2e67df40b27c13760d761b5510c2848624"
+schema_version = 8
+schema_sha256 = "a6074c3fd45230cc8214415846fb44706ca97b23cbbed197d666e042501544c5"
 extends_sha256 = "bc5a7973b989adef4cf32acdfdf67a22ca42f98db9c0b1d914b1f1154b0f3767"
 
 [[module]]
