@@ -311,7 +311,7 @@ impl Handle {
             handle: self,
             body: body.into(),
             binds: Vec::new(),
-            // Bounded by time (`RETRY_FOR`); `attempts` lowers it for a body
+            // Bounded by `worth_another_try`; `attempts` lowers it for a body
             // that must not run as often.
             attempts: u32::MAX,
         }
