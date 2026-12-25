@@ -139,6 +139,7 @@ impl<'a> File<'a> {
             let revision = file.revision(at)?;
             at = revision.end;
             file.revisions.push(revision);
+            file.last().references_fit()?;
         }
         Ok(file)
     }
@@ -167,6 +168,12 @@ impl<'a> File<'a> {
             outside_gap(&mut reader)?;
             if reader.starts_with(b"xref") {
                 let xref_at = reader.at;
+                // ISO 32000-1, 7.5.8.4: a table leads to a stream only by
+                // its own entry for one. A reader that takes the stream for a
+                // table sees another file.
+                if before.xref_is_stream() {
+                    return Err(unreadable());
+                }
                 let section = table(&mut reader)?;
                 reader.gap();
                 reader.word(b"trailer")?;
@@ -381,10 +388,7 @@ impl Scan {
                 }
                 Place::At { offset, generation } => match self.found.get(number) {
                     Some((at, found, object)) if *at == offset && *found == generation => {
-                        if before
-                            .generation(*number)
-                            .is_some_and(|old| old != generation)
-                        {
+                        if before.generation_now(*number)? != generation {
                             return Err(unreadable());
                         }
                         objects.insert(*number, Rc::new(object.clone()));
@@ -395,9 +399,7 @@ impl Scan {
                     None => return Err(unreadable()),
                 },
                 Place::Packed { container, index } => {
-                    if self.found.contains_key(number)
-                        || before.generation(*number).is_some_and(|old| old != 0)
-                    {
+                    if self.found.contains_key(number) || before.generation_now(*number)? != 0 {
                         return Err(unreadable());
                     }
                     if let std::collections::btree_map::Entry::Vacant(slot) =
@@ -837,6 +839,7 @@ impl<'a> Original<'a> {
             budget: Cell::new(u64::MAX / 2),
         };
         let mut next = Some(xref_at);
+        let mut from_a_table = false;
         let mut seen = Vec::new();
         while let Some(at) = next {
             if seen.contains(&at) || seen.len() >= MAX_REVISIONS {
@@ -845,11 +848,15 @@ impl<'a> Original<'a> {
             seen.push(at);
             let mut reader = Reader::new(bytes, at);
             let (section, trailer) = if reader.starts_with(b"xref") {
+                from_a_table = true;
                 let section = table(&mut reader)?;
                 reader.gap();
                 reader.word(b"trailer")?;
                 (section, dict(reader.value()?)?)
             } else {
+                if from_a_table {
+                    return Err(unreadable());
+                }
                 let mut scan = Scan::default();
                 reader.gap();
                 let read = scan
@@ -990,6 +997,48 @@ impl<'f> View<'f, '_> {
         }
     }
 
+    /// The generation an object has, or a new one begins with.
+    fn generation_now(&self, number: u32) -> Result<u16, Refusal> {
+        Ok(self.object(number)?.map_or(0, |object| object.generation))
+    }
+
+    /// Every reference the last revision brought names an object by both its
+    /// numbers. One that does not leads nowhere for one reader and to the
+    /// object for another.
+    fn references_fit(&self) -> Result<(), Refusal> {
+        let Some(revision) = self.added().last() else {
+            return Ok(());
+        };
+        let mut links = Vec::new();
+        for object in revision.objects.values() {
+            object.value.links(&mut links);
+        }
+        revision
+            .trailer
+            .values()
+            .for_each(|value| value.links(&mut links));
+        for (number, generation) in links {
+            if self
+                .object(number)?
+                .is_some_and(|object| object.generation != generation)
+            {
+                return Err(unreadable());
+            }
+        }
+        Ok(())
+    }
+
+    /// The dictionary under this number.
+    pub(crate) fn numbered(&self, number: u32) -> Result<Dict, Refusal> {
+        let object = self.object(number)?.ok_or_else(unreadable)?;
+        object.value.as_dict().cloned().ok_or_else(unreadable)
+    }
+
+    /// The reference that leads to this object.
+    pub(crate) fn reference(&self, number: u32) -> Result<Value, Refusal> {
+        Ok(Value::Ref(number, self.generation_now(number)?))
+    }
+
     pub(crate) fn trailer(&self) -> &'f Dict {
         self.added()
             .last()
@@ -1020,12 +1069,14 @@ impl<'f> View<'f, '_> {
     pub(crate) fn resolve(&self, value: &Value) -> Result<Value, Refusal> {
         let mut value = value.clone();
         for _ in 0..MAX_HOPS {
-            let Value::Ref(number, _) = value else {
+            let Value::Ref(number, generation) = value else {
                 return Ok(value);
             };
-            value = self
-                .object(number)?
-                .map_or(Value::Null, |object| object.value.clone());
+            value = match self.object(number)? {
+                Some(object) if object.generation != generation => return Err(unreadable()),
+                Some(object) => object.value.clone(),
+                None => Value::Null,
+            };
         }
         Err(unreadable())
     }

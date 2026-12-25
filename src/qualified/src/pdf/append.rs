@@ -184,7 +184,7 @@ impl<'f, 'a> Update<'f, 'a> {
         entry(&mut widget, "FT", Value::name("Sig"));
         entry(&mut widget, "Rect", Value::List(vec![Value::number(0); 4]));
         entry(&mut widget, "F", Value::number(132));
-        entry(&mut widget, "P", reference(page));
+        entry(&mut widget, "P", self.view.reference(page)?);
         entry(&mut widget, "V", reference(signature));
         // The field's own number makes the name its own.
         entry(
@@ -197,7 +197,7 @@ impl<'f, 'a> Update<'f, 'a> {
         }
         self.bodies.insert(field, Body::Value(Value::Dict(widget)));
 
-        let place = reference(page);
+        let place = self.view.reference(page)?;
         let mut dict = self.view.dict(Some(&place))?;
         let at = get(&dict, "Annots").cloned();
         let mut notes = self.list(at.as_ref())?;
@@ -251,7 +251,7 @@ impl<'f, 'a> Update<'f, 'a> {
         let mut target = Dict::new();
         entry(&mut target, "Type", Value::name("OBJR"));
         entry(&mut target, "Obj", reference(field));
-        entry(&mut target, "Pg", reference(page));
+        entry(&mut target, "Pg", self.view.reference(page)?);
         let mut form = Dict::new();
         entry(&mut form, "Type", Value::name("StructElem"));
         entry(&mut form, "S", Value::name("Form"));

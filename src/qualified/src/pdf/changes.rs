@@ -631,8 +631,8 @@ impl<'f, 'a> Step<'f, 'a> {
             return Ok(());
         }
         for number in pages(self.before, catalog)? {
-            let old = self.before.dict(Some(&Value::Ref(number, 0)))?;
-            let new = self.after.dict(Some(&Value::Ref(number, 0)))?;
+            let old = self.before.numbered(number)?;
+            let new = self.after.numbered(number)?;
             let (old_notes, new_notes) = (get(&old, "Annots"), get(&new, "Annots"));
             let notes_changed = old_notes
                 .and_then(Value::as_ref)
@@ -862,11 +862,11 @@ impl<'f, 'a> Step<'f, 'a> {
         if left.is_empty() {
             return Ok(());
         }
-        let tree = self.before.dict(Some(&Value::Ref(root, 0)))?;
+        let tree = self.before.numbered(root)?;
         let nodes = number_nodes(self.before, get(&tree, "ParentTree"))?;
         for number in left {
-            let old = self.before.dict(Some(&Value::Ref(number, 0)))?;
-            let new = self.after.dict(Some(&Value::Ref(number, 0)))?;
+            let old = self.before.numbered(number)?;
+            let new = self.after.numbered(number)?;
             let names = differing(&old, &new);
             let is_element = get(&old, "Type").is_some_and(|kind| kind.is_name("StructElem"))
                 || get(&old, "S").is_some() && get(&old, "P").is_some();
@@ -1041,7 +1041,7 @@ pub(crate) fn pages(view: View<'_, '_>, catalog: &Dict) -> Result<Vec<u32>, Refu
         if !seen.insert(number) || seen.len() > MAX_NODES {
             return refuse(messages::UNREADABLE);
         }
-        let node = view.dict(Some(&Value::Ref(number, 0)))?;
+        let node = view.numbered(number)?;
         if get(&node, "Kids").is_some() {
             let kids = list(view, get(&node, "Kids"))?;
             for kid in kids.iter().rev() {

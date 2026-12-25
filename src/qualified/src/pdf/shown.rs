@@ -163,7 +163,7 @@ impl Shown<'_, '_> {
     fn lists(&self, view: View<'_, '_>) -> Result<BTreeSet<u32>, Refusal> {
         let mut lists = BTreeSet::new();
         for page in &self.pages {
-            let page = view.dict(Some(&Value::Ref(*page, 0)))?;
+            let page = view.numbered(*page)?;
             lists.extend(
                 get(&page, "Annots")
                     .and_then(Value::as_ref)
@@ -198,8 +198,7 @@ impl Shown<'_, '_> {
     /// places nobody sees.
     fn annotations(&mut self, before: View<'_, '_>, after: View<'_, '_>) -> Result<(), Refusal> {
         for number in self.pages.clone() {
-            let place = Value::Ref(number, 0);
-            let (old, new) = (before.dict(Some(&place))?, after.dict(Some(&place))?);
+            let (old, new) = (before.numbered(number)?, after.numbered(number)?);
             if differing(&old, &new).iter().any(|name| *name != b"Annots") {
                 return self.refuse();
             }

@@ -745,3 +745,49 @@ fn a_value_that_is_not_what_it_should_be_is_not_skipped() {
         );
     }
 }
+
+/// A table after a stream is a mixture the standard has no room for: one
+/// reader follows it and another does not.
+#[test]
+fn a_table_does_not_follow_a_stream() {
+    let original = super::tests::packed_paper();
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [21 0 R] >>";
+    let mut objects = signature_objects(&[]);
+    objects[0].1 = catalog("/AcroForm << /Fields [21 0 R] /SigFlags 3 >>");
+    objects.push((3, page.into()));
+    let objects: Vec<(u32, &str)> = objects
+        .iter()
+        .map(|(n, body)| (*n, body.as_str()))
+        .collect();
+    let mixed = cover(other_information(update(&original, &objects, ""), 0));
+    assert_eq!(refusal(&original, &mixed), messages::UNREADABLE);
+}
+
+/// `22 1 obj` is not what `22 0 R` leads to.
+#[test]
+fn a_reference_leads_to_the_object_with_both_its_numbers() {
+    let original = paper();
+    let signed = by_hand(&original, &[]);
+    let text = |pdf: &[u8]| pdf.iter().map(|byte| *byte as char).collect::<String>();
+    let bytes = |text: String| text.chars().map(|letter| letter as u8).collect::<Vec<u8>>();
+    let table = |text: &str| {
+        let at = text.find("\n22 0 obj").expect("the signature") + 1;
+        let line = format!("22 1\n{at:010} 00000 n");
+        assert!(text.contains(&line));
+        text.replace(&line, &line.replace("00000 n", "00001 n"))
+    };
+    let renamed = bytes(table(&text(&signed)).replace("\n22 0 obj", "\n22 1 obj"));
+    assert_eq!(refusal(&original, &renamed), messages::UNREADABLE);
+    let pointed = bytes(text(&signed).replace("/V 22 0 R", "/V 22 1 R"));
+    assert_eq!(refusal(&original, &pointed), messages::UNREADABLE);
+    let both = bytes(
+        table(&text(&signed))
+            .replace("\n22 0 obj", "\n22 1 obj")
+            .replace("/V 22 0 R", "/V 22 1 R"),
+    );
+    assert_eq!(
+        refusal(&original, &both),
+        messages::UNREADABLE,
+        "a new object begins at nothing"
+    );
+}

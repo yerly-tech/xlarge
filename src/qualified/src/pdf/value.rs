@@ -82,12 +82,19 @@ impl Value {
         matches!(self, Self::Name(name) if name == text.as_bytes())
     }
 
-    /// Every reference inside this value, however deep.
+    /// The number of every object this value refers to, however deep.
     pub(crate) fn refs(&self, out: &mut Vec<u32>) {
+        let mut links = Vec::new();
+        self.links(&mut links);
+        out.extend(links.into_iter().map(|(number, _)| number));
+    }
+
+    /// Every reference inside this value, with both its numbers.
+    pub(crate) fn links(&self, out: &mut Vec<(u32, u16)>) {
         match self {
-            Self::Ref(number, _) => out.push(*number),
-            Self::List(list) => list.iter().for_each(|item| item.refs(out)),
-            Self::Dict(dict) => dict.values().for_each(|item| item.refs(out)),
+            Self::Ref(number, generation) => out.push((*number, *generation)),
+            Self::List(list) => list.iter().for_each(|item| item.links(out)),
+            Self::Dict(dict) => dict.values().for_each(|item| item.links(out)),
             _ => {}
         }
     }
