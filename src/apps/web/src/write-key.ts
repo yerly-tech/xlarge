@@ -5,7 +5,9 @@
 // short request is a guess. The same key goes out only when the same intent
 // is sent again — the same control, the same payload — and the last attempt
 // may still have landed. A changed payload is a new intent. So is a press
-// after the server has answered, so a second create is a second record.
+// after the server has answered and the page has been read again, so a second
+// create is a second record. Until that page is drawn the person still sees
+// what was there before the write, and the same press is the same intent.
 // The till's sales carry their own keys and do not come through here.
 
 /** What the last attempt means for the key that was sent. */

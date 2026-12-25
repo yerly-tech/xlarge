@@ -303,6 +303,7 @@
 "shell.screen_failed" = "This screen could not be drawn. Try again, or choose another from the menu."
 "shell.try_again" = "Try again"
 "shell.failed" = "Something went wrong. Reload the page to go on."
+"shell.saved_not_shown" = "It was saved, but the page could not be read again and still shows what was there before. Reload the page to see it."
 "shell.server_busy" = "The server is busy. Waiting {seconds} seconds before trying again."
 "shell.reload" = "Reload"
 "shell.search" = "Search"
