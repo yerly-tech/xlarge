@@ -445,10 +445,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: false,
             summary: "Check an e-invoice file",
             personal: &[],
-            handler: |_ctx, input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
                     let file: FileIn = xlarge_platform::wire::read(input)?;
                     let checked = crate::check::check(&file.file)?;
+                    crate::rules::keeps_on(&file.file, ctx.today().date)?;
                     serde_json::to_value(checked)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })

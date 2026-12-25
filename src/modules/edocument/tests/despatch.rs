@@ -3,9 +3,10 @@
 //! included. Sending stays enterprise and is not exercised here.
 
 use xlarge_module_edocument::despatch::{self, Ask};
+use xlarge_module_edocument::rules::broken;
 use xlarge_platform::error::{AppError, Result};
 
-use crate::gib::{World, company, driven, ready, shipped, whole_seller};
+use crate::gib::{World, bare, company, driven, ready, shipped, whole_seller};
 
 /// A delivery note of the same order that nothing was put on.
 async fn empty_note(world: &World, like: &str) -> Result<String> {
@@ -213,5 +214,78 @@ async fn a_despatch_keeps_its_bytes_after_the_cards_change() -> Result<()> {
         .await?;
     let kept = despatch::file(&world.ctx, driven(&id)).await?;
     assert_eq!(kept.xml, older.xml);
+    Ok(())
+}
+
+/// A despatch advice from before the rules has its number and what was typed
+/// then, and no file kept. The goods left long ago: its file is given with
+/// what there is, whatever the seller, the customer or the row lacks, and it
+/// is kept from the day it lacks nothing.
+#[tokio::test]
+async fn one_issued_before_the_rules_is_given_whatever_it_lacks() -> Result<()> {
+    let world = ready().await?;
+    let customer = bare(&world, "Deniz Su").await?;
+    let id = shipped(&world, &customer).await?;
+    let write = async |sql: &str| {
+        world
+            .handle
+            .conn()
+            .query(sql.to_string())
+            .bind(("id", id.clone()))
+            .bind(("customer", customer.clone()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    // As the version before this one left it.
+    write(
+        "CREATE type::record('edocument_despatch', $id) SET
+             number = 'EIR2026000000007', plate = '34 ABC 34';",
+    )
+    .await?;
+    let asked = || Ask {
+        id: id.clone(),
+        ..Ask::default()
+    };
+
+    // Neither party is whole, and nobody was asked who carried the goods.
+    let given = despatch::file(&world.ctx, asked()).await?;
+    assert_eq!(given.number, "EIR2026000000007");
+    assert!(given.xml.contains("<cbc:Name>Deniz Su</cbc:Name>"));
+    assert!(given.xml.contains(">34ABC34</cbc:LicensePlateID>"));
+    assert!(!broken(&given.xml)?.is_empty(), "it is not whole");
+
+    // One thing after another is filled in, and each time it is given.
+    whole_seller(&world).await?;
+    for change in [
+        "tax_number = '1111111114'",
+        "city = 'Izmir'",
+        "district = 'Konak'",
+        "zip = '35250'",
+    ] {
+        write(&format!(
+            "UPDATE type::record('partner', $customer) SET {change}, version += 1;"
+        ))
+        .await?;
+        let given = despatch::file(&world.ctx, asked()).await?;
+        assert_eq!(given.number, "EIR2026000000007", "after {change}");
+    }
+    let given = despatch::file(&world.ctx, asked()).await?;
+    let left: Vec<_> = broken(&given.xml)?
+        .iter()
+        .map(|one| one.rule.name)
+        .collect();
+    assert_eq!(left, ["DespatchCarrierDriverCheck"], "{}", given.xml);
+
+    // Who drove is typed now. The file is whole, and from here on it stays.
+    let whole = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(whole.number, "EIR2026000000007");
+    assert!(broken(&whole.xml)?.is_empty(), "{}", whole.xml);
+    write("UPDATE type::record('partner', $customer) SET name = 'Third Name', version += 1;")
+        .await?;
+    let again = despatch::file(&world.ctx, asked()).await?;
+    assert_eq!(again.xml, whole.xml);
     Ok(())
 }

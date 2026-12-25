@@ -289,8 +289,8 @@ pub fn check(xml: &str) -> Result<Checked> {
 /// download is the same bytes whatever has changed on the customer's card, the
 /// seller's identity or the delivery since. What the file cannot go without is
 /// asked for before the number is taken. A missing delivery is stock's own
-/// refusal. One written before the file was kept is written from what it
-/// stored and from the cards of today, and kept from then on.
+/// refusal. One written before the file was kept is given as it can be
+/// ([`given`]), and never refused for what is asked of a new one.
 pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     let handle = ctx.handle();
     let source = xlarge_module_stock::published::despatch_source(handle, ask.id.trim()).await?;
@@ -333,6 +333,13 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     if whole.carrier_name.is_none() && whole.driver_number.is_none() {
         whole.carrier_name = tidy(source.carrier.clone());
     }
+    if let Some(before) = &before {
+        // A plate typed now is still asked about: it stays with the row.
+        if before.plate.is_none() {
+            whole.plate_as_said()?;
+        }
+        return given(ctx, &source, whole).await;
+    }
     // The seller is invoice's to keep: without it there is nobody to name.
     if !ctx.workspace_has("invoice") {
         return Err(AppError::new("edocument.despatch_needs_seller").on_field("id"));
@@ -358,25 +365,71 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
         country: &country,
         seller: &seller,
     };
-    if before.is_none() {
-        // Written once with a number nobody took, so that whatever the checks
-        // refuse is refused before one is.
-        written(
-            &source,
-            &parties,
-            &whole,
-            &format!("{letters}{year}{:09}", 0),
-        )?;
-    }
-    let taken = keep(handle, &source.id, letters, &year, whole, before.is_some()).await?;
+    // Written once with a number nobody took, so that whatever the checks
+    // refuse is refused before one is.
+    let number = format!("{letters}{year}{:09}", 0);
+    let xml = written(&source, &parties, &whole, &number)?;
+    check(&xml)?;
+    crate::rules::keeps_on(&xml, ctx.today().date)?;
+    let taken = keep(handle, &source.id, Some((letters, &year)), whole).await?;
     let xml = match taken.xml {
         Some(xml) => xml,
         None => {
             let xml = written(&source, &parties, &taken, &taken.number)?;
+            check(&xml)?;
             keep_file(handle, &source.id, xml).await?
         }
     };
     Ok(handed(source.id, taken.number, xml))
+}
+
+/// The file of an advice that has its number and no file kept: one issued
+/// before the file was kept, and before most of what is asked for today was.
+/// The goods have left, so nothing is asked and nothing refused: it is written
+/// with what the row, the customer and the seller have. It is kept once it
+/// lacks nothing. Until then what is filled in later still reaches it, as it
+/// did when every download was written anew.
+async fn given(
+    ctx: &Ctx,
+    source: &xlarge_module_stock::published::DespatchSource,
+    whole: Kept,
+) -> Result<DespatchFile> {
+    let handle = ctx.handle();
+    let invoices = ctx.workspace_has("invoice");
+    let known = match source.partner.as_deref() {
+        Some(partner) if invoices => {
+            xlarge_module_invoice::published::file_parties_as_they_are(handle, partner).await?
+        }
+        _ => None,
+    };
+    let (customer, country) = known.unwrap_or_else(|| {
+        let customer = xlarge_module_partners::published::Fiscal {
+            name: source.partner_name.clone(),
+            ..Default::default()
+        };
+        (customer, "TR".into())
+    });
+    let seller = if invoices {
+        xlarge_module_invoice::published::seller_identity(handle).await?
+    } else {
+        xlarge_module_invoice::published::Identity::default()
+    };
+    let taken = keep(handle, &source.id, None, whole).await?;
+    if let Some(xml) = taken.xml {
+        return Ok(handed(source.id.clone(), taken.number, xml));
+    }
+    let parties = Parties {
+        customer: &customer,
+        country: &country,
+        seller: &seller,
+    };
+    let xml = written(source, &parties, &taken, &taken.number)?;
+    let xml = if check(&xml).is_ok() {
+        keep_file(handle, &source.id, xml).await?
+    } else {
+        xml
+    };
+    Ok(handed(source.id.clone(), taken.number, xml))
 }
 
 fn handed(id: String, number: String, xml: String) -> DespatchFile {
@@ -395,7 +448,8 @@ struct Parties<'a> {
     seller: &'a xlarge_module_invoice::published::Identity,
 }
 
-/// The file's text under this number, checked.
+/// The file's text under this number. Whether it lacks something is `check`'s
+/// to say.
 fn written(
     source: &xlarge_module_stock::published::DespatchSource,
     parties: &Parties<'_>,
@@ -458,9 +512,7 @@ fn written(
             })
             .collect(),
     };
-    let xml = document(&note)?;
-    check(&xml)?;
-    Ok(xml)
+    document(&note)
 }
 
 fn tidy(text: Option<String>) -> Option<String> {
@@ -544,6 +596,19 @@ impl Kept {
         }
     }
 
+    /// A plate that is not shaped like a Turkish one is one the person says is
+    /// foreign.
+    fn plate_as_said(&self) -> Result<()> {
+        if let (Some(plate), Some(false)) = (self.plate.as_deref(), self.foreign_plate)
+            && !crate::rules::plate_ok(&plain_plate(plate))
+        {
+            return Err(AppError::new("edocument.plate_not_turkish")
+                .with("about", plate)
+                .on_field("plate"));
+        }
+        Ok(())
+    }
+
     /// Refuse, naming what is missing, before a number is taken.
     fn asked_for(&self, customer: &xlarge_module_partners::published::Fiscal) -> Result<()> {
         let missing = |code: &str, field: &str| {
@@ -569,13 +634,7 @@ impl Kept {
         if named > 0 && self.plate.is_none() {
             return missing("edocument.despatch_needs_plate", "plate");
         }
-        if let (Some(plate), Some(false)) = (self.plate.as_deref(), self.foreign_plate)
-            && !crate::rules::plate_ok(&plain_plate(plate))
-        {
-            return Err(AppError::new("edocument.plate_not_turkish")
-                .with("about", plate)
-                .on_field("plate"));
-        }
+        self.plate_as_said()?;
         if self.carrier_name.is_some() && self.carrier_tax_number.is_none() {
             return missing(
                 "edocument.despatch_needs_carrier_number",
@@ -600,15 +659,14 @@ async fn kept(handle: &Handle, id: &str) -> Result<Option<Kept>> {
     response.take(0).map_err(AppError::from)
 }
 
-/// Take the number once and store what was typed with it; a row already there
+/// Take the number once, from the series of these letters and this year, and
+/// store what was typed with it. Without a series the row is already there: it
 /// keeps its number and has its gaps filled.
 async fn keep(
     handle: &Handle,
     id: &str,
-    letters: &str,
-    year: &str,
+    series: Option<(&str, &str)>,
     whole: Kept,
-    there: bool,
 ) -> Result<Kept> {
     let values = serde_json::json!({
         "plate": whole.plate,
@@ -620,7 +678,7 @@ async fn keep(
         "carrier_name": whole.carrier_name,
         "carrier_tax_number": whole.carrier_tax_number,
     });
-    if !there {
+    if let Some((letters, year)) = series {
         series::ensure_fixed(
             handle,
             series::NewSeries {
