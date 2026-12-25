@@ -11052,6 +11052,7 @@ dependencies = [
  "serde_json",
  "surrealdb",
  "tracing",
+ "xlarge-module-currency",
  "xlarge-module-employees",
  "xlarge-platform",
 ]
@@ -11991,6 +11992,7 @@ dependencies = [
  "serde",
  "serde_json",
  "surrealdb",
+ "xlarge-module-currency",
  "xlarge-module-employees",
  "xlarge-module-partners",
  "xlarge-platform",

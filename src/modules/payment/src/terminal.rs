@@ -9,6 +9,7 @@ use std::pin::Pin;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
@@ -175,7 +176,7 @@ impl Terminal for CardTerminal {
             }
             let body = serde_json::json!({
                 "amount": asked.amount_kurus,
-                "currency": "TRY",
+                "currency": TAKES,
                 "reference": asked.reference,
             })
             .to_string();
@@ -247,7 +248,19 @@ pub struct At {
     pub id: String,
 }
 
-pub async fn start(asked: Starting) -> Result<Payment> {
+/// The currency the one adapter asks a terminal for, in whole kuruş.
+const TAKES: &str = "TRY";
+
+/// Start a payment on the terminal. The adapter names the lira, so a till in
+/// another currency is refused before the terminal is asked: its amount would
+/// be taken as so many kuruş.
+pub async fn start(ctx: &Ctx, asked: Starting) -> Result<Payment> {
+    let currency = xlarge_platform::tenant::get_by_handle(ctx)
+        .await?
+        .base_currency;
+    if !currency.eq_ignore_ascii_case(TAKES) {
+        return Err(crate::units::not_taken("terminal", &currency));
+    }
     terminal()
         .start(&Asked {
             amount_kurus: asked.amount_kurus,

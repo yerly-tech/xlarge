@@ -597,6 +597,11 @@ async fn a_priced_course_admits_when_demo_is_done_and_not_before() -> Result<()>
     let html = outside::html("en", &shown, None, None);
     assert!(html.contains("25.00 TRY"), "{html}");
     assert!(html.contains("name=\"provider\""), "{html}");
+    for (code, price) in [("JPY", "2500 JPY"), ("KWD", "2.500 KWD")] {
+        let shown = outside::page(&handle, Some("FIRE-1"), Some(&learner.id), code).await?;
+        let html = outside::html("en", &shown, None, None);
+        assert!(html.contains(price), "{html}");
+    }
 
     xlarge_platform::entitlement::grant(&db, "acme", "payment", None, None).await?;
     xlarge_module_payment::migrate(&handle).await?;

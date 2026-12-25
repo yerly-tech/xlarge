@@ -14,6 +14,7 @@ pub mod central_bank;
 pub mod events;
 pub mod hooks;
 pub mod iso;
+pub mod lookups;
 pub mod model;
 pub mod published;
 

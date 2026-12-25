@@ -300,6 +300,7 @@
 "shell.screen_failed" = "Bu ekran çizilemedi. Tekrar deneyin ya da menüden başka birini seçin."
 "shell.try_again" = "Tekrar dene"
 "shell.failed" = "Bir şeyler ters gitti. Devam etmek için sayfayı yenileyin."
+"shell.saved_not_shown" = "Kaydedildi, ama sayfa yeniden okunamadı ve hâlâ eski hâlini gösteriyor. Görmek için sayfayı yenileyin."
 "shell.server_busy" = "Sunucu şu anda meşgul. Tekrar denemeden önce {seconds} saniye bekleniyor."
 "shell.reload" = "Yenile"
 "shell.search" = "Ara"
@@ -983,6 +984,10 @@
 "notify.marked" = "{count} bildirim okundu sayıldı."
 "notify.marked_none" = "Okunmamış bildirim yoktu, hiçbir şey değişmedi."
 "shell.all_notifications" = "Tüm bildirimler"
+"shell.ask_write" = "Henüz yazarak yapılamaz. Boş formu aç"
+"shell.ask_missing" = "Eşleşme yok. Adı kontrol edin"
+"shell.ask_clarify" = "Lütfen daha açık yazın"
+"shell.ask_more" = "{count} tane daha"
 "shell.palette_records" = "Kayıtlar"
 # What the audit log says each write did (spec 008).
 "audit.action.notify.read" = "Bildirim okundu"

@@ -17,6 +17,7 @@ pub mod providers;
 pub mod published;
 pub mod settings;
 pub mod terminal;
+mod units;
 
 use xlarge_platform::error::Result;
 use xlarge_platform::manifest::ModuleManifest;

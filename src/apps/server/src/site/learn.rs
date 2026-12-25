@@ -131,6 +131,10 @@ async fn learn_at(
     let Ok(handle) = api.db.tenant(&tenant.0).await else {
         return missing_page(&headers);
     };
+    // Read before a form is acted on: what cannot be shown is not sold.
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(&headers);
+    };
     let cookie = headers
         .get(axum::http::header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -260,18 +264,11 @@ async fn learn_at(
             }
         }
     }
-    let currency = match &ctx {
-        Some(ctx) => xlarge_platform::tenant::get_by_handle(ctx)
-            .await
-            .map(|tenant| tenant.base_currency)
-            .unwrap_or_else(|_| "TRY".to_string()),
-        None => "TRY".to_string(),
-    };
     let Ok(mut shown) = xlarge_module_trainings::outside::page(
         &handle,
         code.as_deref(),
         learner.as_deref(),
-        &currency,
+        &tender.code,
     )
     .await
     else {

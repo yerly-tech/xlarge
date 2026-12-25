@@ -125,6 +125,7 @@
 "invoice.order_already_invoiced" = "This order already has an invoice, so its lines stay as invoiced, VAT included."
 "invoice.not_a_draft" = "Only a draft is issued."
 "invoice.not_issued" = "Only an issued invoice is printed or written as a file."
+"invoice.file_cannot_agree" = "This file holds two decimal places, and an invoice in {currency} with withheld VAT does not add up at two. Send the printed invoice instead."
 "invoice.facturx_failed" = "The Factur-X file could not be written."
 "invoice.empty" = "An invoice with no lines cannot be issued. Add what you are invoicing first."
 "invoice.lines_do_not_add_up" = "The lines do not add up to the invoice total."

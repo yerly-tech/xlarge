@@ -24,7 +24,7 @@ pub fn html(language: &str, shown: &Shown, notice: Option<&str>, page_url: Optio
         let href = escape(&format!("/learn/{}", course.code));
         let name = escape(&course.title);
         let price = match course.price_kurus {
-            Some(kurus) => escape(&money(kurus, &shown.currency)),
+            Some(kurus) => escape(&money(kurus, &shown.currency, shown.places)),
             None => escape(&word(language, "trainings.outside.free")),
         };
         body.push_str(&format!("<li><a href=\"{href}\">{name}</a> {price}</li>"));
@@ -182,7 +182,7 @@ pub fn verify_html(language: &str, view: Option<&CertificateShown>) -> String {
 fn pay_form(language: &str, course: &CourseShown) -> String {
     let price = course
         .price_kurus
-        .map(|kurus| money(kurus, &course.currency))
+        .map(|kurus| money(kurus, &course.currency, course.places))
         .unwrap_or_default();
     let mut body = format!(
         "<form method=\"post\"><p>{}</p><label>{} <select name=\"provider\"><option value=\"demo\">{}</option><option value=\"transfer\">{}</option><option value=\"iyzico\">{}</option></select></label>",

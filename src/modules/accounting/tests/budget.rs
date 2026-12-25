@@ -26,6 +26,10 @@ fn d(text: &str) -> Decimal {
 }
 
 async fn ready() -> Result<World> {
+    ready_in(None).await
+}
+
+async fn ready_in(currency: Option<&str>) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -33,7 +37,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: currency.map(str::to_string),
             state: None,
         },
     )
@@ -358,6 +362,105 @@ async fn an_analytic_line_watches_only_its_cost_centre() -> Result<()> {
     let rows = lines(&world).await?;
     assert_eq!(rows[0].actual, d("30"));
     Ok(())
+}
+
+/// A cost centre's budget reads the portions at the places of the workspace's
+/// currency, on the list and in the schema's own block: 60 yen is stored as
+/// 60, 60 lira as 6000 and 60 dinars as 60000.
+async fn a_portion_counts_at_its_places(currency: &str, one: i64) -> Result<()> {
+    let world = ready_in(Some(currency)).await?;
+    let office = an_account(&world, "770.01", "expense").await?;
+    let made = a_budget(&world, "Office 2026", "block").await?;
+    let centre: Option<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM analytic_account WHERE code = 'GEN' ORDER BY id LIMIT 1")
+        .await?
+        .take(0)?;
+    let centre = centre.expect("the seeded cost centre");
+    let line = budget::add_line(
+        &world.ctx,
+        NewLine {
+            budget: made.id.clone(),
+            account: office.clone(),
+            analytic: Some(centre.clone()),
+            amount: d("100"),
+        },
+    )
+    .await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+    let post = async |number: &str, amount: i64| -> Result<()> {
+        let sum = amount.to_string();
+        let body = format!(
+            "[{}, {}]",
+            raw_line("office", &sum, "0", Some(("centre", amount * one))),
+            raw_line("cash", "0", &sum, None)
+        );
+        world
+            .handle
+            .conn()
+            .query(format!(
+                "CREATE journal_entry SET number = '{number}', day = '2026-09-15',
+                     period = '2026-09', description = 'All on GEN', source = 'manual',
+                     journal = 'general', company = type::record('company', 'the'),
+                     lines = {body}, created_by = $by"
+            ))
+            .bind(("by", world.ctx.principal().user.clone()))
+            .bind(("office", office.clone()))
+            .bind(("cash", cash.clone()))
+            .bind(("centre", centre.clone()))
+            .await?
+            .check()
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    post("YEV-2026-000781", 60).await?;
+    let rows = lines(&world).await?;
+    assert_eq!(rows[0].actual, d("60"), "{currency}");
+    assert_eq!(rows[0].remaining, d("40"), "{currency}");
+
+    let err = post("YEV-2026-000782", 41)
+        .await
+        .expect_err("101 is past 100");
+    assert_eq!(err.code, "accounting.budget_exceeded", "{currency}");
+    assert_eq!(d(&err.params["usage"]), d("101"), "{currency}");
+    post("YEV-2026-000783", 40).await?;
+
+    // A line written before it kept its places reads as two, and the posting
+    // run, which alone writes portions, corrects it before it writes any.
+    world
+        .handle
+        .conn()
+        .query("UPDATE type::record('budget_line', $id) SET places = NONE, version = version + 1")
+        .bind(("id", line.id.clone()))
+        .await?
+        .check()?;
+    let before = lines(&world).await?[0].version;
+    budget::keep_places(&world.ctx).await?;
+    let after = lines(&world).await?[0].version;
+    assert_eq!(after - before, i64::from(one != 100), "{currency}");
+    let err = post("YEV-2026-000784", 1).await.expect_err("still full");
+    assert_eq!(err.code, "accounting.budget_exceeded", "{currency}");
+    assert_eq!(d(&err.params["usage"]), d("101"), "{currency}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_portion_in_yen_counts_whole() -> Result<()> {
+    a_portion_counts_at_its_places("JPY", 1).await
+}
+
+#[tokio::test]
+async fn a_portion_in_dinars_counts_in_thousandths() -> Result<()> {
+    a_portion_counts_at_its_places("KWD", 1000).await
+}
+
+#[tokio::test]
+async fn a_portion_in_lira_counts_as_it_did() -> Result<()> {
+    a_portion_counts_at_its_places("TRY", 100).await
 }
 
 #[tokio::test]

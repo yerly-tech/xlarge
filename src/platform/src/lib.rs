@@ -85,6 +85,7 @@ pub mod menu;
 pub mod message;
 pub mod module_rename;
 pub mod money;
+pub mod names;
 pub mod notes;
 pub mod notify;
 pub mod once;

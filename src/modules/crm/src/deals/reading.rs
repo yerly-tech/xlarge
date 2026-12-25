@@ -6,6 +6,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::wire::tidy;
 
+use crate::depth;
 use crate::model::{
     Activity, Deal, DealFigure, DealFigures, DealFilter, DealOutcome, DealRow, Stage,
 };
@@ -17,7 +18,7 @@ const DEAL_FIELDS: &str = "record::id(id) AS id, title, record::id(partner) AS p
      partner.name AS partner_name, amount, monthly_kurus, \
      IF recurring_plan = NONE THEN NONE ELSE record::id(recurring_plan) END AS recurring_plan, \
      IF recurring_plan = NONE THEN NONE ELSE recurring_plan.name END AS recurring_plan_name, \
-     recurring_kurus, \
+     recurring_kurus, monthly_places, recurring_places, \
      IF salesperson = NONE THEN NONE ELSE record::id(salesperson) END AS salesperson, \
      record::id(stage) AS stage, stage.name AS stage_name, \
      IF stage.pipeline = NONE THEN NONE ELSE record::id(stage.pipeline) END AS pipeline, \
@@ -48,6 +49,26 @@ pub async fn deal_row(handle: &Handle, id: &str) -> Result<DealRow> {
         row.salesperson = Some(pipeline::email_of(handle, &person).await?);
     }
     Ok(row)
+}
+
+/// A deal as a person is shown it: its recurring amounts in minor units of the
+/// workspace's currency, whatever places they were kept at.
+pub(crate) async fn shown_row(ctx: &Ctx, id: &str) -> Result<DealRow> {
+    let mut row = deal_row(ctx.handle(), id).await?;
+    at_places(&mut row, depth::places(ctx).await?)?;
+    Ok(row)
+}
+
+fn at_places(row: &mut DealRow, places: u32) -> Result<()> {
+    if let Some(minor) = row.monthly_kurus {
+        row.monthly_kurus = Some(depth::kept_at(minor, row.monthly_places, places)?);
+        row.monthly_places = Some(i64::from(places));
+    }
+    if let Some(minor) = row.recurring_kurus {
+        row.recurring_kurus = Some(depth::kept_at(minor, row.recurring_places, places)?);
+        row.recurring_places = Some(i64::from(places));
+    }
+    Ok(())
 }
 
 pub(crate) async fn deal_company(handle: &Handle, id: &str) -> Result<String> {
@@ -95,7 +116,7 @@ async fn activities(ctx: &Ctx, deal: &str) -> Result<Vec<Activity>> {
 }
 
 pub async fn deal(ctx: &Ctx, id: &str) -> Result<Deal> {
-    let mut row = deal_row(ctx.handle(), id).await?;
+    let mut row = shown_row(ctx, id).await?;
     // No meetings module mounted is no meetings, never a failure (spec 196,
     // ADR 0050).
     let meetings = crate::meetings::on_deal(ctx, &crate::meetings::reference(&row.id)).await?;
@@ -149,7 +170,9 @@ pub async fn deals(ctx: &Ctx, page: Page, filter: DealFilter) -> Result<Listing<
         |row: &DealRow| Cursor::by_id(row.id.clone()),
     )
     .await?;
+    let places = depth::places(ctx).await?;
     for row in &mut listing.rows {
+        at_places(row, places)?;
         if let Some(person) = row.salesperson.clone() {
             row.salesperson = Some(pipeline::email_of(ctx.handle(), &person).await?);
         }

@@ -239,6 +239,8 @@
 # Herkese açık site, bir sayfa yayımlanmamışken (spec 179).
 "site.missing.title" = "Sayfa bulunamadı"
 "site.missing.body" = "Bu sayfa yayımlanmamış."
+"site.unread.title" = "Şu anda kullanılamıyor"
+"site.unread.body" = "Bu sayfa şu anda gösterilemiyor. Lütfen birazdan yeniden deneyin."
 
 # Hesap planının sonundan ötesini okuyacak bir formül, ve bir çalışma alanının
 # gönderdiği toplanamayan bir grup rakamı.

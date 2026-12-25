@@ -11,7 +11,7 @@ use crate::pipeline;
 
 use super::pipeline_company;
 use super::pipelines::{first_of, require_pipeline, sales_id, today};
-use super::reading::{deal_company, deal_row, salesperson_id};
+use super::reading::{deal_company, deal_row, salesperson_id, shown_row};
 
 fn an_amount(given: Option<Decimal>) -> Result<Option<Decimal>> {
     match given {
@@ -168,7 +168,7 @@ pub async fn open_deal(ctx: &Ctx, input: NewDeal) -> Result<DealRow> {
         tidy(input.note),
     )
     .await?;
-    deal_row(handle, &id).await
+    shown_row(ctx, &id).await
 }
 
 async fn deal_for_lead(handle: &Handle, lead: &str) -> Result<Option<String>> {

@@ -243,6 +243,8 @@
 # The public site, when a page is not published (spec 179).
 "site.missing.title" = "Page not found"
 "site.missing.body" = "This page is not published."
+"site.unread.title" = "Not available right now"
+"site.unread.body" = "This page cannot be shown at the moment. Please try again shortly."
 
 # A formula that would have to read past the chart, and a group total that
 # cannot add what a workspace sent.

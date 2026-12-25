@@ -19,6 +19,7 @@ use xlarge_module_website::delivery;
 use xlarge_module_website::model::{
     DeliveryBand, DeliveryChange, ListingChange, NewDelivery, NewListing, NewPage, PageChange,
 };
+use xlarge_module_website::tender::Tender;
 use xlarge_module_website::{actions, draw, shop};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
@@ -733,12 +734,23 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         .await?
         .expect("the published flask");
 
-    let offer = shop::variant_offer(&handle, &item, &[], false)
+    let offer = shop::variant_offer(&handle, &item, &[], false, &Tender::lira())
         .await?
         .expect("the flask varies");
     assert_eq!(offer.price.as_deref(), Some("40.00 TRY"));
     assert_eq!(offer.variant.as_deref(), Some(made.medium.as_str()));
     assert!(offer.on_hand.is_none());
+    // The surcharge is hundredths in every currency: 15.00 is 15 yen.
+    for (code, places, price) in [("JPY", 0, "2515 JPY"), ("KWD", 3, "17.500 KWD")] {
+        let tender = Tender {
+            code: code.into(),
+            places,
+        };
+        let offer = shop::variant_offer(&handle, &item, &[], false, &tender)
+            .await?
+            .expect("the flask varies");
+        assert_eq!(offer.price.as_deref(), Some(price));
+    }
     let size = offer
         .axes
         .iter()
@@ -758,9 +770,15 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
     assert!(page.contains("aria-current=\"true\""));
     assert!(page.contains(&chosen.href));
 
-    let missing = shop::variant_offer(&handle, &item, std::slice::from_ref(&small.id), false)
-        .await?
-        .expect("the size axis stays");
+    let missing = shop::variant_offer(
+        &handle,
+        &item,
+        std::slice::from_ref(&small.id),
+        false,
+        &Tender::lira(),
+    )
+    .await?
+    .expect("the size axis stays");
     assert!(missing.price.is_none());
     assert!(missing.variant.is_none());
     let small_link = missing
@@ -804,7 +822,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         .await?
         .expect("the published beaker");
     assert!(
-        shop::variant_offer(&handle, &plain, &[], false)
+        shop::variant_offer(&handle, &plain, &[], false, &Tender::lira())
             .await?
             .is_none()
     );
@@ -824,7 +842,7 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
         .await?
         .check()?;
     shelve(&handle, &made.product, Some(&made.medium), 3).await?;
-    let stocked = shop::variant_offer(&handle, &item, &[], true)
+    let stocked = shop::variant_offer(&handle, &item, &[], true, &Tender::lira())
         .await?
         .expect("the flask varies");
     assert_eq!(stocked.on_hand.as_deref(), Some("3"));

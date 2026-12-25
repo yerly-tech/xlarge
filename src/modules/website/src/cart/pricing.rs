@@ -13,6 +13,7 @@ use xlarge_platform::error::{AppError, Result};
 use crate::coupon;
 use crate::delivery;
 use crate::draw::{self, CheckoutLine, CheckoutPage};
+use crate::tender::{Tender, surcharge};
 
 use super::carts::load;
 use super::settings::{legal_hrefs, published_terms};
@@ -22,6 +23,10 @@ use super::{Bill, CartView, PricedLine, QuotedLine, RawLine};
 /// Lines, the fee and the two links, for the page. An empty cart is zero.
 pub async fn preview(handle: &Handle, cart_id: &str, currency: &str) -> Result<CartView> {
     let cart = load(handle, cart_id).await?;
+    let Tender {
+        code: currency,
+        places,
+    } = Tender::named(handle, currency).await?;
     let quoted = if cart.quoted_total_kurus.is_some() {
         quoted_lines(handle, &cart.id).await?
     } else {
@@ -41,14 +46,14 @@ pub async fn preview(handle: &Handle, cart_id: &str, currency: &str) -> Result<C
                 total,
             )
         } else {
-            let lines = priced(handle, &cart.id).await?;
+            let lines = priced(handle, &cart.id, places).await?;
             let goods_kurus = goods_of(&lines)?;
             let delivery_kurus = match &cart.method {
                 Some(method) => Some(fee_of(handle, method, &lines, goods_kurus).await?),
                 None => None,
             };
             let (discount_kurus, coupon, coupon_notice) =
-                shown_coupon(handle, cart.coupon.as_deref(), goods_kurus).await;
+                shown_coupon(handle, cart.coupon.as_deref(), goods_kurus, places).await;
             let total_kurus = goods_kurus
                 .checked_sub(discount_kurus)
                 .and_then(|net| net.checked_add(delivery_kurus.unwrap_or(0)))
@@ -79,7 +84,8 @@ pub async fn preview(handle: &Handle, cart_id: &str, currency: &str) -> Result<C
         delivery_kurus,
         discount_kurus,
         total_kurus,
-        currency: currency.trim().to_ascii_uppercase(),
+        currency,
+        places,
         coupon,
         coupon_notice,
         distance_href,
@@ -117,7 +123,10 @@ pub fn html(
             delivery_kurus: view.delivery_kurus,
             discount_kurus: view.discount_kurus,
             total_kurus: view.total_kurus,
-            currency: view.currency.clone(),
+            tender: Tender {
+                code: view.currency.clone(),
+                places: view.places,
+            },
             coupon: view.coupon.clone(),
             coupon_notice: view.coupon_notice.clone(),
             distance_href: view.distance_href.clone(),
@@ -141,6 +150,7 @@ pub(super) async fn frozen_bill(
     goods: i64,
     discount: i64,
     total: i64,
+    places: u32,
 ) -> Result<Bill> {
     let Some(code) = coupon.map(str::trim).filter(|text| !text.is_empty()) else {
         return Ok(Bill {
@@ -149,7 +159,7 @@ pub(super) async fn frozen_bill(
             quote: None,
         });
     };
-    let mut bill = bill_of(handle, Some(code), goods, 0).await?;
+    let mut bill = bill_of(handle, Some(code), goods, 0, places).await?;
     if let Some(quoted) = bill.quote.as_mut() {
         quoted.amount_kurus = discount;
     }
@@ -160,12 +170,13 @@ pub(super) async fn frozen_bill(
 
 /// Goods, delivery and the code, as the amount to pay. A refused code is the
 /// error. A code that leaves nothing to pay is refused: an order's total is
-/// at least one kuruş.
+/// at least one minor unit.
 pub(super) async fn bill_of(
     handle: &Handle,
     coupon: Option<&str>,
     goods: i64,
     delivery: i64,
+    places: u32,
 ) -> Result<Bill> {
     let Some(code) = coupon.map(str::trim).filter(|text| !text.is_empty()) else {
         let total = goods
@@ -180,7 +191,7 @@ pub(super) async fn bill_of(
             quote: None,
         });
     };
-    let mut quoted = coupon::quote(handle, code, goods).await?;
+    let mut quoted = coupon::quote(handle, code, goods, places).await?;
     if quoted.amount_kurus > goods {
         quoted.amount_kurus = goods;
     }
@@ -209,11 +220,12 @@ async fn shown_coupon(
     handle: &Handle,
     coupon: Option<&str>,
     goods: i64,
+    places: u32,
 ) -> (i64, Option<String>, Option<String>) {
     let Some(code) = coupon.map(str::trim).filter(|text| !text.is_empty()) else {
         return (0, None, None);
     };
-    match coupon::quote(handle, code, goods).await {
+    match coupon::quote(handle, code, goods, places).await {
         Ok(quoted) => {
             let discount = quoted.amount_kurus.min(goods).max(0);
             (discount, Some(quoted.code), None)
@@ -345,7 +357,9 @@ pub(super) async fn quoted_lines(
     Ok(Some(lines))
 }
 
-pub(super) async fn priced(handle: &Handle, cart_id: &str) -> Result<Vec<PricedLine>> {
+/// The lines at the prices the listings have now, at the `places` of the
+/// workspace's currency.
+pub(super) async fn priced(handle: &Handle, cart_id: &str, places: u32) -> Result<Vec<PricedLine>> {
     let mut response = handle
         .conn()
         .query(
@@ -388,8 +402,8 @@ pub(super) async fn priced(handle: &Handle, cart_id: &str) -> Result<Vec<PricedL
         if !found.is_default && !label.is_empty() {
             name = format!("{name} · {label}");
         }
-        let unit = base
-            .checked_add(found.price_extra)
+        let unit = surcharge(found.price_extra, places)
+            .and_then(|extra| base.checked_add(extra))
             .ok_or_else(|| AppError::new("website.cart.too_much"))?;
         if unit <= 0 {
             return Err(AppError::new("website.cart.no_price").on_field("price"));

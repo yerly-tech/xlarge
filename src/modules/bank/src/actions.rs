@@ -238,10 +238,19 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let input: StatementFile = read(input)?;
-                    out(
-                        &statement::import(&ctx, &input.account, &input.format, &input.text)
-                            .await?,
-                    )
+                    let loaded =
+                        statement::import(&ctx, &input.account, &input.format, &input.text).await?;
+                    let mut answer = out(&loaded)?;
+                    // Shown to the person who loaded it: a line left out as
+                    // known is never left out without a word.
+                    answer["said"] = serde_json::json!({
+                        "code": "bank.statement_loaded",
+                        "params": {
+                            "added": loaded.added.to_string(),
+                            "skipped": loaded.skipped.to_string(),
+                        },
+                    });
+                    Ok(answer)
                 })
             },
         },

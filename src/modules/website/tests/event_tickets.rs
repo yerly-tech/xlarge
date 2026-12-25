@@ -149,6 +149,12 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     );
     assert!(html.contains("Guest"), "{html}");
     assert!(html.contains("15.00 TRY"), "{html}");
+    let mut abroad = page::load(&handle, &event).await?.expect("the page");
+    for (code, places, price) in [("JPY", 0, "1500 JPY"), ("KWD", 3, "1.500 KWD")] {
+        abroad.places = places;
+        let html = page::html("default", "en", &abroad, code, None, None);
+        assert!(html.contains(price), "{html}");
+    }
     assert!(html.contains("Free"), "{html}");
     assert!(!html.contains("Later"), "{html}");
     assert!(!html.contains("Late"), "{html}");

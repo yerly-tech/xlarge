@@ -225,6 +225,10 @@ async fn event_at(
     let Ok(handle) = api.db.tenant(&tenant.0).await else {
         return missing_page(&headers);
     };
+    // Read before a form is acted on: what cannot be shown is not sold.
+    let Some(tender) = tender_of(api, &tenant.0).await else {
+        return unread_page(&headers);
+    };
     let mut notice = None;
     let mut outcome = None;
     let posted = text_field(&fields, "name").is_some()
@@ -275,14 +279,9 @@ async fn event_at(
             },
         }
     }
-    let (currency, zone) =
-        match xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await {
-            Ok(ctx) => match xlarge_platform::tenant::get_by_handle(&ctx).await {
-                Ok(tenant) => (tenant.base_currency, tenant.timezone),
-                Err(_) => ("TRY".to_string(), "UTC".to_string()),
-            },
-            Err(_) => ("TRY".to_string(), "UTC".to_string()),
-        };
+    let zone = xlarge_platform::tenant::get(&api.db, tenant.0.as_str())
+        .await
+        .map_or_else(|_| "UTC".to_string(), |workspace| workspace.timezone);
     let Ok(page) = xlarge_module_website::tickets::load(&handle, &id).await else {
         return missing_page(&headers);
     };
@@ -290,6 +289,7 @@ async fn event_at(
         return missing_page(&headers);
     };
     page.zone = zone;
+    page.places = tender.places;
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());
@@ -297,7 +297,7 @@ async fn event_at(
         &theme,
         language_of(&headers),
         &page,
-        &currency,
+        &tender.code,
         outcome.as_ref(),
         notice.as_deref(),
     );

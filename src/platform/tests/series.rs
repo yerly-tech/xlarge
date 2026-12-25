@@ -446,58 +446,102 @@ async fn changes_and_numbers_taken_at_once_never_meet() -> Result<()> {
     Ok(())
 }
 
+/// One draw from a sequence. It is taken outside any transaction and never
+/// rolled back, so a statement that has not committed can be heard by one.
+async fn draw(handle: &Handle, sequence: &str) -> Result<i64> {
+    let drawn: Option<i64> = handle
+        .conn()
+        .query("RETURN sequence::nextval($sequence)")
+        .bind(("sequence", sequence.to_string()))
+        .await?
+        .take(0)?;
+    Ok(drawn.expect("a number"))
+}
+
 /// A declaration that collides with another writer is run again instead of
 /// answering `db.conflict`. The colliding transaction here writes and removes
 /// the row it made, so a fallback read after the refusal finds nothing; only
 /// the retried declaration can make the series.
+///
+/// The order is held, not timed. The declaration's own event draws from
+/// `reached` once its transaction has written the row, then stays inside that
+/// transaction until somebody else draws from `go`: it sees a gap between two
+/// draws of its own. The test hears `reached` the same way, commits the
+/// colliding transaction, and only then draws from `go`. So the other writer
+/// commits after the declaration read and before it commits, on any machine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_series_declaration_that_collides_is_made_again() -> Result<()> {
     let handle = ready().await?;
     handle
         .conn()
         .query(
-            "DEFINE EVENT slow_create ON TABLE number_series
-             WHEN $event = \"CREATE\" THEN { SLEEP 100ms; };",
+            "DEFINE SEQUENCE reached; DEFINE SEQUENCE go;
+             DEFINE EVENT held_create ON TABLE number_series
+             WHEN $event = \"CREATE\" AND $after.prefix = 'ORD-' THEN {
+                 sequence::nextval('reached');
+                 FOR $turn IN 0..60000 {
+                     LET $one = sequence::nextval('go');
+                     SLEEP 5ms;
+                     LET $next = sequence::nextval('go');
+                     IF $next != $one + 1 { BREAK };
+                 };
+             };",
         )
         .await?
         .check()?;
-    let other = handle.own_session().await?;
-    let colliding = tokio::spawn(async move {
-        let mut raw = other
+    let pause = std::time::Duration::from_millis(5);
+    let declaring = {
+        let handle = handle.clone();
+        tokio::spawn(async move {
+            series::ensure(
+                &handle,
+                NewSeries {
+                    key: "order".into(),
+                    prefix: "ORD-".into(),
+                    padding: 6,
+                    reset: Reset::Never,
+                    show_period: false,
+                },
+            )
+            .await
+        })
+    };
+    let held = async {
+        // Every draw this test makes from `reached`; one that is not the next
+        // number means that the declaration drew one.
+        let mut mine = 0;
+        while draw(&handle, "reached").await? == mine {
+            mine += 1;
+            tokio::time::sleep(pause).await;
+        }
+        mine += 1;
+        let other = handle.own_session().await?;
+        other
             .conn()
             .query(
                 "BEGIN;
                  CREATE type::record('number_series', 'order') SET
-                     key = 'order', prefix = 'ORD-', padding = 6,
+                     key = 'order', prefix = 'RAW-', padding = 6,
                      reset = 'never', show_period = false, period = '', next = 0;
                  DELETE type::record('number_series', 'order');
                  COMMIT;",
             )
-            .await
-            .map_err(|err| err.to_string())?;
-        let errors = raw.take_errors();
-        if !errors.is_empty() {
-            return Err(format!("{errors:?}"));
+            .await?
+            .check()?;
+        while !declaring.is_finished() {
+            draw(&handle, "go").await?;
+            tokio::time::sleep(pause).await;
         }
-        Ok::<(), String>(())
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    let made = series::ensure(
-        &handle,
-        NewSeries {
-            key: "order".into(),
-            prefix: "ORD-".into(),
-            padding: 6,
-            reset: Reset::Never,
-            show_period: false,
-        },
-    )
-    .await?;
-    colliding
+        // What the declaration drew: once for each time it ran.
+        Ok::<i64, xlarge_platform::error::AppError>(draw(&handle, "reached").await? - mine)
+    };
+    let runs = tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, held)
         .await
-        .expect("the other writer finished")
-        .expect("it committed");
+        .expect("the two writers met")?;
+    let made = declaring.await.expect("the declaration finished")?;
+    assert!(runs >= 2, "it collided and ran again: {runs}");
     assert_eq!(made.key, "order");
+    assert_eq!(made.prefix, "ORD-");
     assert_eq!(
         series::get(&handle, "order").await?.map(|row| row.key),
         Some("order".into())

@@ -17,7 +17,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - One transfer IBAN per company and currency, a live bank account of that company; a person reads and names only those of their companies.
 - The first IBAN a company names for a currency is taken at once. A change of one already named waits for somebody else's yes (`payment.iban`, a manager unless the workspace has said otherwise).
 - A transfer keeps the IBAN it was prepared with; an IBAN named later reaches only the transfers prepared after it.
-- A transaction's amount, fee and refund are whole kuruş. The fee is its own column.
+- A transaction's amount, fee and refund are whole minor units of its currency, at the places that currency has. The fee is its own column.
 - A refund cannot exceed the amount, and the state has to agree with what was given back.
 - A refund first checks invoice access and currency, even if settlement stopped before recording the payment. An interrupted settlement finishes first. If the invoice was cancelled or the full receipt exceeds its current balance, the refund is recorded on the transaction alone. An older partial refund without a link or a known invoice refusal needs reconciliation (`payment.refund_unrecorded`).
 - A refund of an invoice's payment writes a refund of its own in invoice, in the transaction that moves this one: today's date, today's rate, and the payment there is not touched. An invoice that moved meanwhile is worked out again, up to three times. Money taken in another currency than the invoice's cannot be given back here (`payment.refund_currency`): nothing is converted.
@@ -27,3 +27,10 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - Money taken for an invoice whose payment cannot be recorded leaves the transaction done and names why in `unrecorded`, so it shows as waiting to be reconciled; the delivery that records it clears that.
 - A transaction keeps the day it went done (`done_on`), and the invoice payment it records is paid on that day, at that day's rate, even when a later delivery records it. A transaction from before schema version 12 has no such day and is recorded on the day it is delivered.
 - The version moves by one on every update.
+
+## The rules the code keeps
+
+- A card provider is asked for an amount in the unit its own document names, which is not always the currency's own: Stripe and Adyen count an Icelandic króna times a hundred, PayPal counts whole forints. The table of each is in `src/units.rs`. An amount in an answer or a notice is read back at the same unit.
+- A PayTR refund names the order's own number and is signed over the store's number, that order, the amount and the store's salt, as PayTR's refund page says. The salt is never sent, and without the two store values no refund is sent.
+- A currency the provider's document does not name is refused as `payment.provider_currency`, and an amount finer than the provider counts as `payment.provider_amount`, both before anything is sent. No factor is assumed.
+- The card terminal is asked for lira alone.

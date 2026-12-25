@@ -445,12 +445,19 @@ pub struct DealRow {
     pub partner: String,
     pub partner_name: String,
     pub amount: Decimal,
-    /// Monthly recurring revenue, whole kuruş. None: not recurring.
+    /// Monthly recurring revenue, whole minor units at `monthly_places`. None:
+    /// not recurring.
     pub monthly_kurus: Option<i64>,
+    /// The places it is counted at. None was written at two.
+    #[serde(default)]
+    pub monthly_places: Option<i64>,
     pub recurring_plan: Option<String>,
     pub recurring_plan_name: Option<String>,
-    /// What one period of the plan comes to, whole kuruş.
+    /// What one period of the plan comes to, whole minor units at
+    /// `recurring_places`.
     pub recurring_kurus: Option<i64>,
+    #[serde(default)]
+    pub recurring_places: Option<i64>,
     pub salesperson: Option<String>,
     pub stage: String,
     pub stage_name: String,

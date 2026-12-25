@@ -18,6 +18,8 @@ mod admin;
 #[cfg(test)]
 mod agent_walks;
 #[cfg(test)]
+mod ask_walks;
+#[cfg(test)]
 mod assets_walks;
 mod auth;
 mod background;
@@ -123,6 +125,7 @@ mod pay_walks;
 #[cfg(test)]
 mod people_walks;
 mod personnel_walks;
+mod places_port;
 #[cfg(test)]
 mod plan_walks;
 mod pos_pay_port;

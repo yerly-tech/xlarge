@@ -25,6 +25,9 @@ chrono = { workspace = true }
 tracing = { workspace = true }
 # Whose custody an asset is in: a staff card, asked of employees' door.
 xlarge-module-employees = { path = "../employees" }
+# How many places the workspace's currency is written to: the list that crate
+# carries, which answers in a workspace without the module too.
+xlarge-module-currency = { path = "../currency" }
 
 [dev-dependencies]
 tokio = { workspace = true }

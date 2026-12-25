@@ -1,4 +1,7 @@
 //! Check the actions a module offers in words once gates and screens are in.
+mod reader;
+pub use reader::*;
+
 use std::collections::BTreeSet;
 
 use super::{ActionKind, Gate, Registry};
@@ -216,7 +219,7 @@ fn phrase_shape<'a>(
     Ok(shape)
 }
 
-fn normal_form(lang: &str, shape: &str) -> String {
+pub fn normal_form(lang: &str, shape: &str) -> String {
     let nfc = icu_normalizer::ComposingNormalizer::new_nfc();
     let lower = crate::help::lowered(lang, &nfc.normalize(shape));
     nfc.normalize(&lower)
@@ -339,3 +342,6 @@ mod tests {
         assert!(overlaps("show {} for {}", "show open orders for Ada"));
     }
 }
+
+#[cfg(test)]
+mod reader_tests;

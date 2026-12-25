@@ -4,8 +4,8 @@
 import { createMemo, createSignal } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type Component } from "../protocol";
-import { count, money } from "../workspace";
-import { fromKurus, moneyChartPoints } from "../figures";
+import { basePlaces, count, minorUnits } from "../workspace";
+import { moneyChartPoints } from "../figures";
 import { type RenderContext, value } from "../renderer";
 import { Chart } from "./chart";
 import { isNought } from "./metric";
@@ -14,7 +14,7 @@ import { isNought } from "./metric";
 function chartPoints(card: Record<string, unknown>): unknown {
   const raw = Array.isArray(card.points) ? card.points : [];
   if (card.format !== "money") return raw;
-  return moneyChartPoints(raw);
+  return moneyChartPoints(raw, basePlaces());
 }
 
 /** A card title or a dashboard name: a dictionary code is translated, a name
@@ -40,7 +40,7 @@ function DashboardCards(props: { component: Component; ctx: RenderContext }): JS
       : [];
   });
   const figure = (card: Record<string, unknown>) =>
-    card.format === "money" ? money(fromKurus(card.value)) : count(card.value ?? 0);
+    card.format === "money" ? minorUnits(card.value) : count(card.value ?? 0);
   const drop = () => {
     const found = board();
     if (found.ready === true || found.id == null || found.version == null) return;

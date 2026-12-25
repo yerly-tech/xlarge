@@ -1,0 +1,1 @@
+- An open record with a conversation, an invoice for example, costs the server less work. Each read of its conversation, when the record is opened and every 30 seconds while it stays open, worked out the whole list of actions again. It is now worked out once.

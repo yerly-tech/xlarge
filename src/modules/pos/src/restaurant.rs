@@ -535,10 +535,11 @@ pub async fn set_course(ctx: &Ctx, input: SettingCourse) -> Result<Sale> {
     counter::sale(ctx, &input.id).await
 }
 
-/// The tip line, in whole kuruş. It is added to what is paid and not to the
-/// VAT.
+/// The tip line, at the places the till's currency has. It is added to what
+/// is paid and not to the VAT.
 pub async fn tip(ctx: &Ctx, input: Tipping) -> Result<Sale> {
-    let tip = counter::at_places(input.tip, 2);
+    let (_, places) = counter::currency(ctx).await?;
+    let tip = counter::at_places(input.tip, places);
     if tip < Decimal::ZERO {
         return Err(AppError::new("pos.bad_tip").on_field("tip"));
     }

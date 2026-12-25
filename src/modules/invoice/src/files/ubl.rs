@@ -3,8 +3,8 @@ use rust_decimal::Decimal;
 use crate::model::{Identity, Invoice, Line};
 
 use super::shared::{
-    buyer_reference, category, country_code, esc, money, price_of, shares, type_code, unit_code,
-    vat_id,
+    buyer_reference, category, country_code, esc, money, price, price_of, shares, type_code,
+    unit_code, vat_id,
 };
 use super::{
     BILLING_PROFILE, FileExtras, PEPPOL_CUSTOMIZATION, PartyAddress, XRECHNUNG_CUSTOMIZATION,
@@ -14,6 +14,7 @@ pub(super) fn ubl(
     invoice: &Invoice,
     seller: &Identity,
     extras: &FileExtras<'_>,
+    rounding: Decimal,
     xrechnung: bool,
 ) -> String {
     let row = &invoice.row;
@@ -89,15 +90,18 @@ pub(super) fn ubl(
     ));
     x.push_str(&ubl_tax(invoice, currency));
     let extension = invoice.net + invoice.row.rounding;
-    let payable = invoice.gross - invoice.withheld;
+    let payable = invoice.gross - invoice.withheld + rounding;
     x.push_str("<cac:LegalMonetaryTotal>");
     x.push_str(&amount("LineExtensionAmount", extension, currency));
     x.push_str(&amount("TaxExclusiveAmount", extension, currency));
     x.push_str(&amount("TaxInclusiveAmount", invoice.gross, currency));
+    if !rounding.is_zero() {
+        x.push_str(&amount("PayableRoundingAmount", rounding, currency));
+    }
     x.push_str(&amount("PayableAmount", payable, currency));
     x.push_str("</cac:LegalMonetaryTotal>");
     for line in &invoice.lines {
-        x.push_str(&ubl_line(line, currency));
+        x.push_str(&ubl_line(line, currency, invoice.row.places));
     }
     if !invoice.row.rounding.is_zero() {
         x.push_str(&ubl_rounding(invoice.row.rounding, currency));
@@ -175,7 +179,7 @@ fn ubl_tax(invoice: &Invoice, currency: &str) -> String {
     x
 }
 
-fn ubl_line(line: &Line, currency: &str) -> String {
+fn ubl_line(line: &Line, currency: &str, places: i64) -> String {
     let row = &line.row;
     let mut x = String::from("<cac:InvoiceLine>");
     x.push_str(&format!("<cbc:ID>{}</cbc:ID>", row.position));
@@ -192,7 +196,11 @@ fn ubl_line(line: &Line, currency: &str) -> String {
         row.vat_rate.normalize()
     ));
     x.push_str("<cac:Price>");
-    x.push_str(&amount("PriceAmount", price_of(line), currency));
+    x.push_str(&format!(
+        r#"<cbc:PriceAmount currencyID="{}">{}</cbc:PriceAmount>"#,
+        esc(currency),
+        price(price_of(line), places)
+    ));
     x.push_str("</cac:Price></cac:InvoiceLine>");
     x
 }

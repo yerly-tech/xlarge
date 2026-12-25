@@ -3,7 +3,8 @@
 
 use maud::{Markup, html};
 
-use super::shared::{base_line, frame, image_src, lira, word};
+use super::shared::{base_line, frame, image_src, word};
+use crate::tender::Tender;
 
 /// The product list. A draft is not in `items`. `prices` lines up with
 /// `items`: the listing price, or a variant's lowest price. `filters` are
@@ -19,6 +20,7 @@ pub fn shop_list(
 ) -> String {
     let title = word(language, "website.shop.title");
     let empty = word(language, "website.shop.empty");
+    let tender = Tender::lira();
     let sku_label = word(language, "website.shop.sku");
     frame(
         theme,
@@ -54,7 +56,7 @@ pub fn shop_list(
                     @for (index, item) in items.iter().enumerate() {
                         li {
                             a href=(format!("/shop/{}", item.slug)) { (item.name) }
-                            (price_line(language, prices.get(index).and_then(|price| price.as_ref())))
+                            (price_line(language, prices.get(index).and_then(|price| price.as_ref()), &tender))
                             (ribbon_line(language, item.ribbon.as_deref()))
                             p { (sku_label) " " (item.sku) }
                             @if let Some(category) = &item.category_name {
@@ -84,6 +86,7 @@ pub fn category_page(
     prices: &[Option<crate::model::ShownPrice>],
 ) -> String {
     let empty = word(language, "website.shop.empty");
+    let tender = Tender::lira();
     frame(
         theme,
         language,
@@ -100,7 +103,7 @@ pub fn category_page(
                     @for (index, item) in items.iter().enumerate() {
                         li {
                             a href=(format!("/shop/{}", item.slug)) { (item.name) }
-                            (price_line(language, prices.get(index).and_then(|price| price.as_ref())))
+                            (price_line(language, prices.get(index).and_then(|price| price.as_ref()), &tender))
                             (ribbon_line(language, item.ribbon.as_deref()))
                         }
                     }
@@ -124,6 +127,8 @@ pub struct CataloguePage<'a> {
     pub sort: &'a str,
     pub path: &'a str,
     pub attributes: &'a [String],
+    /// The currency the prices are in.
+    pub tender: &'a Tender,
     /// The shop index shows the code, the description and a picture.
     pub detail: bool,
 }
@@ -175,8 +180,8 @@ pub fn catalogue_page(theme: &str, language: &str, page: &CataloguePage<'_>) -> 
                     @for (index, item) in page.items.iter().enumerate() {
                         li {
                             a href=(format!("/shop/{}", item.slug)) { (item.name) }
-                            (price_line(language, page.prices.get(index).and_then(|price| price.as_ref())))
-                            (base_line(language, page.bases.get(index).and_then(|unit| unit.as_ref())))
+                            (price_line(language, page.prices.get(index).and_then(|price| price.as_ref()), page.tender))
+                            (base_line(language, page.bases.get(index).and_then(|unit| unit.as_ref()), page.tender))
                             (ribbon_line(language, item.ribbon.as_deref()))
                             @if page.detail {
                                 p { (sku_label) " " (item.sku) }
@@ -269,7 +274,7 @@ pub(super) fn breadcrumbs(language: &str, crumbs: &[crate::model::Crumb]) -> Mar
     }
 }
 
-fn price_line(language: &str, price: Option<&crate::model::ShownPrice>) -> Markup {
+fn price_line(language: &str, price: Option<&crate::model::ShownPrice>, tender: &Tender) -> Markup {
     html! {
         @if let Some(price) = price {
             p {
@@ -277,10 +282,10 @@ fn price_line(language: &str, price: Option<&crate::model::ShownPrice>) -> Marku
                     (word(language, "website.shop.from_price")) " "
                 }
                 @if let Some(compare) = price.compare.filter(|compare| *compare > price.kurus) {
-                    s { (lira(compare)) }
+                    s { (tender.text(compare)) }
                     " "
                 }
-                (lira(price.kurus))
+                (tender.text(price.kurus))
             }
         }
     }
