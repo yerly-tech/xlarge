@@ -6,6 +6,9 @@
 //! record belongs to is known only to the registry this build was put together
 //! from.
 
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
 use xlarge_platform::audit::{self, Asked};
 use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
@@ -70,23 +73,47 @@ struct About {
 /// once: whose `read` a person needs to read one's history, or its
 /// conversation (spec 077). None for a kind no write is about.
 pub fn owners_of(kind: &str) -> Result<Vec<&'static str>> {
-    let registry = modules::registry()?;
-    let mut owners: Vec<&'static str> = registry
-        .iter()
-        .filter(|def| {
-            registry
-                .subject_of(def.name)
-                .is_some_and(|subject| subject.kind == kind)
-        })
-        .map(|def| entitlement::module_of(def.name))
-        .collect();
-    owners.sort_unstable();
-    owners.dedup();
-    if owners.is_empty() {
-        return Err(AppError::not_found("audit.no_such_kind").with("kind", kind));
-    }
-    Ok(owners)
+    owners()?
+        .get(kind)
+        .cloned()
+        .ok_or_else(|| AppError::not_found("audit.no_such_kind").with("kind", kind))
 }
+
+/// The modules behind every kind, worked out from the registry once and kept:
+/// which modules a build has does not change while it runs.
+///
+/// Building a registry reads every module's manifest, screens and words, on
+/// the thread that asked, without a pause. This is asked by every read of a
+/// conversation, so by a record's screen as it is drawn, by its follow stream
+/// as it opens and at each of its pulses. Built each time it was a tenth of a
+/// second of a debug build's thread, and in the browser walks' server, which
+/// pulsed every twenty milliseconds, one open invoice held a thread for as long
+/// as it was open (issue 349).
+fn owners() -> Result<&'static Owners> {
+    static OWNERS: OnceLock<Owners> = OnceLock::new();
+    if let Some(owners) = OWNERS.get() {
+        return Ok(owners);
+    }
+    let registry = modules::registry()?;
+    let mut owners = Owners::new();
+    for subject in registry
+        .iter()
+        .filter_map(|def| registry.subject_of(def.name))
+    {
+        owners
+            .entry(subject.kind)
+            .or_default()
+            .push(entitlement::module_of(subject.action));
+    }
+    for modules in owners.values_mut() {
+        modules.sort_unstable();
+        modules.dedup();
+    }
+    Ok(OWNERS.get_or_init(|| owners))
+}
+
+/// The modules of each kind of record, by the kind.
+type Owners = BTreeMap<&'static str, Vec<&'static str>>;
 
 /// Whether this person may read a record of this kind: allowed every owning
 /// module's `read`, in a workspace that has them all, and not narrowed away
@@ -195,6 +222,21 @@ fn snake_case(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A conversation's every read asks whose record it is on. The registry
+    /// takes long enough to build that a server held up by it stops answering
+    /// writes, so it is built for the first question and no other.
+    #[test]
+    fn whose_a_record_is_does_not_build_the_registry_each_time() {
+        let first = owners_of("invoice").expect("the invoice's owners");
+        assert!(first.contains(&"invoice"), "{first:?}");
+        let built = modules::registries_built();
+        assert_eq!(owners_of("invoice").expect("asked again"), first);
+        owners_of("partner").expect("another kind");
+        let unknown = owners_of("nothing_like_it").expect_err("no such kind");
+        assert_eq!(unknown.code, "audit.no_such_kind");
+        assert_eq!(modules::registries_built(), built, "built again");
+    }
 
     #[test]
     fn a_changed_field_is_shown_by_its_modules_word_and_the_version_is_left_out() {
