@@ -147,6 +147,8 @@
 "invoice.not_an_e_profile" = "e-Fatura senaryosu temel, ticari ya da kamu olur."
 "invoice.stale" = "Siz bakarken başkası bunu değiştirdi. Ne yaptığını görmek için yeniden açın."
 "invoice.bad_day" = "Bugünün tarihi okunamadı."
+"invoice.bad_draft" = "Taslak hazırlanamadı. Hiçbir şey kaydedilmedi."
+"invoice.bad_identity" = "Faturayla saklanan ad ve numara bilgileri okunamadı ya da yazılamadı. Hiçbir şey değişmedi."
 "invoice.line_not_written" = "Satır yazılamadı."
 "audit.kind.invoice" = "Fatura"
 "audit.action.invoice.create" = "Fatura başlattı"

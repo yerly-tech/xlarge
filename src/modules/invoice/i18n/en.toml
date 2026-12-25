@@ -147,6 +147,8 @@
 "invoice.not_an_e_profile" = "The e-Fatura profile is basic, commercial or public sector."
 "invoice.stale" = "Somebody changed this while you were looking. Open it again to see what they did."
 "invoice.bad_day" = "Today's date could not be read."
+"invoice.bad_draft" = "The draft could not be prepared. Nothing was saved."
+"invoice.bad_identity" = "The names and numbers kept with the invoice could not be read or written. Nothing was changed."
 "invoice.line_not_written" = "The line could not be written."
 "audit.kind.invoice" = "Invoice"
 "audit.action.invoice.create" = "Started an invoice"

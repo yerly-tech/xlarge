@@ -147,6 +147,8 @@
 "invoice.not_an_e_profile" = "Das e-Fatura-Profil ist Basis, Handel oder öffentlicher Sektor."
 "invoice.stale" = "Jemand hat das geändert, während Sie es ansahen. Öffnen Sie es erneut, um zu sehen, was."
 "invoice.bad_day" = "Das heutige Datum konnte nicht gelesen werden."
+"invoice.bad_draft" = "Der Entwurf konnte nicht vorbereitet werden. Es wurde nichts gespeichert."
+"invoice.bad_identity" = "Die mit der Rechnung aufbewahrten Namen und Nummern konnten nicht gelesen oder geschrieben werden. Es wurde nichts geändert."
 "invoice.line_not_written" = "Die Position konnte nicht geschrieben werden."
 "audit.kind.invoice" = "Rechnung"
 "audit.action.invoice.create" = "Hat eine Rechnung begonnen"
