@@ -8,12 +8,13 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 12 |
+| Schema version | 13 |
 
 ## The rules the database keeps
 
 - A provider is `demo`, `transfer`, `iyzico`, `paypal`, `adyen`, `mollie`, `stripe`, `paytr` or `param`.
 - The iyzico key and secret sit in `payment_secret`, sealed, and that table grants nothing (`PERMISSIONS NONE`).
+- PayTR's key and salt sit there the same way. Its store number is on `payment_provider` and is shown; a row from before schema version 13 has none.
 - One transfer IBAN per company and currency, a live bank account of that company; a person reads and names only those of their companies.
 - The first IBAN a company names for a currency is taken at once. A change of one already named waits for somebody else's yes (`payment.iban`, a manager unless the workspace has said otherwise).
 - A transfer keeps the IBAN it was prepared with; an IBAN named later reaches only the transfers prepared after it.
@@ -31,6 +32,9 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 ## The rules the code keeps
 
 - A card provider is asked for an amount in the unit its own document names, which is not always the currency's own: Stripe and Adyen count an Icelandic króna times a hundred, PayPal counts whole forints. The table of each is in `src/units.rs`. An amount in an answer or a notice is read back at the same unit.
-- A PayTR refund names the order's own number and is signed over the store's number, that order, the amount and the store's salt, as PayTR's refund page says. The salt is never sent, and without the two store values no refund is sent.
+- PayTR is turned on only with its store number, its key and its salt, and the refusal names the one missing. A key kept before the other two were asked for stays, and the settings screen says what to add.
+- A PayTR refund names the order's own number and is signed over the store's number, that order, the amount and the store's salt, as PayTR's refund page says. The salt is never sent, and without the two store values no refund is sent. A payment an older build started may hold the page's token instead of the order's number; PayTR knows no order by it, and the refund is refused as `payment.paytr_no_such_order`.
+- A PayTR payment is started and its notice checked as PayTR's two iFrame API pages say. The start signs the store number, the order and the salt, among the other fields, and an order PayTR's form does not take is refused before it is sent. The notice's signature is over the order, the salt, the status and the total collected; what was asked is not signed and is believed only up to that total.
+- A PayTR notice marks a payment paid only when it is signed, for the payment's own amount and currency, and not a test's on a live store. A repeated one changes nothing (`engine::paytr_notice`). No address of the server receives it yet.
 - A currency the provider's document does not name is refused as `payment.provider_currency`, and an amount finer than the provider counts as `payment.provider_amount`, both before anything is sent. No factor is assumed.
 - The card terminal is asked for lira alone.

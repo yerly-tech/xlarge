@@ -77,6 +77,8 @@ fn save(kind: &str, version: i64, currency: Option<&str>, iban: Option<&str>) ->
         live: false,
         api_key: None,
         secret: None,
+        store_number: None,
+        merchant_salt: None,
         fee_profile: None,
         iban: iban.map(str::to_string),
         currency: currency.map(str::to_string),

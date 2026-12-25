@@ -16,7 +16,7 @@ mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, webhook};
+pub use checkout::{Page, Payer, checkout, paytr_notice, webhook};
 pub use links::{LinkView, for_document, open_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};

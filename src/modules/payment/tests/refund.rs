@@ -89,6 +89,8 @@ async fn world(db: &Db) -> Result<World> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: Some(IBAN.into()),
             currency: Some("TRY".into()),

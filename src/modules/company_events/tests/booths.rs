@@ -114,6 +114,8 @@ async fn demo(db: &Db, key: &str) -> Result<Ctx> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
