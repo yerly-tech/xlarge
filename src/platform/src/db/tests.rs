@@ -589,12 +589,11 @@ async fn a_definition_that_fails_reports_its_own_error() -> Result<()> {
 async fn a_slow_first_attempt_that_collides_once_lands() -> Result<()> {
     let db = Db::in_memory().await?;
     let handle = db.tenant(&TenantId::parse("slow")?).await?;
-    every_statement_ran(
-        handle
-            .conn()
-            .query("DEFINE TABLE slow SCHEMALESS; CREATE slow:one SET n = 0;")
-            .await?,
-    )?;
+    handle
+        .conn()
+        .query("DEFINE TABLE slow SCHEMALESS; CREATE slow:one SET n = 0;")
+        .await?
+        .check()?;
     let slow = handle
         .guarded(
             "LET $n = (SELECT VALUE n FROM ONLY slow:one);
@@ -671,12 +670,11 @@ async fn tries_a_slow_contended_write_needs() -> Result<()> {
         Err(_) => Db::in_memory().await?,
     };
     let handle = db.tenant(&TenantId::parse("slow_tries")?).await?;
-    every_statement_ran(
-        handle
-            .conn()
-            .query("DEFINE TABLE slow SCHEMALESS; UPSERT slow:one SET n = 0;")
-            .await?,
-    )?;
+    handle
+        .conn()
+        .query("DEFINE TABLE slow SCHEMALESS; UPSERT slow:one SET n = 0;")
+        .await?
+        .check()?;
     for writers in [2usize, 3, 4, 6, 8, 16] {
         let mut needed = Vec::new();
         for _ in 0..ROUNDS {
