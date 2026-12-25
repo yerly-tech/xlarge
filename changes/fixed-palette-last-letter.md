@@ -1,0 +1,1 @@
+- The command palette searches for all the words in its box. A letter typed while the box had lost the focus was shown but left out of the search, so the answers belonged to other words.

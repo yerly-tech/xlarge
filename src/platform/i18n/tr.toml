@@ -300,6 +300,7 @@
 "shell.screen_failed" = "Bu ekran çizilemedi. Tekrar deneyin ya da menüden başka birini seçin."
 "shell.try_again" = "Tekrar dene"
 "shell.failed" = "Bir şeyler ters gitti. Devam etmek için sayfayı yenileyin."
+"shell.saved_not_shown" = "Kaydedildi, ama sayfa yeniden okunamadı ve hâlâ eski hâlini gösteriyor. Görmek için sayfayı yenileyin."
 "shell.server_busy" = "Sunucu şu anda meşgul. Tekrar denemeden önce {seconds} saniye bekleniyor."
 "shell.reload" = "Yenile"
 "shell.search" = "Ara"
