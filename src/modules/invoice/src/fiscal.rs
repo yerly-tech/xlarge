@@ -289,6 +289,14 @@ pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {
         if moved {
             exemption = line.row.exemption_code.clone();
         }
+        // A free sample or a full discount: a rate whose VAT comes to nought
+        // on the whole invoice says why, as a zero rate does.
+        if exemption.is_none()
+            && dest.code == line.row.vat_code
+            && comes_to_no_vat(invoice, &line.row.vat_code)
+        {
+            exemption = reason_of(&position);
+        }
         if line.row.withholding_code.is_some() && exemption.is_some() {
             return Err(
                 AppError::new("invoice.withholding_and_exemption").on_field("withholdingCode")
@@ -565,6 +573,17 @@ async fn apply_position(
         None
     };
     Ok((vat, exemption))
+}
+
+/// Whether what the lines of one rate are charged adds up to nought.
+fn comes_to_no_vat(invoice: &Invoice, code: &str) -> bool {
+    invoice
+        .lines
+        .iter()
+        .filter(|line| line.row.vat_code == code)
+        .map(|line| line.vat)
+        .sum::<rust_decimal::Decimal>()
+        .is_zero()
 }
 
 /// The position's own reason for a line without VAT. 555 is none: it goes on a

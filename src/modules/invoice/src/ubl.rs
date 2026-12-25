@@ -582,6 +582,22 @@ fn taxes_of(invoice: &Invoice, less: bool) -> Vec<Tax> {
     out
 }
 
+/// A line whose VAT comes to nought in the document's totals with no reason
+/// beside it, by its description. The file adds the lines of one rate up, so a
+/// free line beside a charged one at the same rate needs none.
+pub(crate) fn unexplained(invoice: &Invoice) -> Option<&str> {
+    let less = invoice.row.kind == "return" && withholds(invoice);
+    let rate = taxes_of(invoice, less)
+        .into_iter()
+        .find(|tax| tax.vat.is_zero() && tax.exempt.is_none())?
+        .rate;
+    invoice
+        .lines
+        .iter()
+        .find(|line| line.row.vat_rate == rate && line.row.exemption_code.is_none())
+        .map(|line| line.row.description.as_str())
+}
+
 fn withheld_of(line: &Line) -> Option<Withheld> {
     Some(Withheld {
         code: line.row.withholding_code.clone()?,

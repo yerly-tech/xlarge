@@ -1432,3 +1432,65 @@ async fn a_position_with_an_exemption_code_answers_for_a_line_without_vat() -> R
     assert_eq!(next.lines[0].row.exemption_code.as_deref(), Some("211"));
     Ok(())
 }
+
+/// A free sample and a line discounted in full are at a rate above zero and
+/// come to no VAT: the file asks for a reason there too. Beside a charged line
+/// at the same rate there is VAT to show, and nothing is asked.
+#[tokio::test]
+async fn a_free_line_at_a_rate_above_zero_says_why_too() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let buyer = company(&world, "Deniz Su", "1111111114").await?;
+    receives(&world, &buyer, Some("temel"), None, None).await?;
+    let free = |price: &'static str, discount: Option<&'static str>, paid: bool| {
+        let (world, buyer) = (&world, &buyer);
+        async move {
+            let kept: &[(Option<&str>, &str, Option<&str>)] =
+                if paid { &[(None, "KDV20", None)] } else { &[] };
+            let draft = draft(world, buyer, None, kept).await?;
+            invoices::add_line(
+                &world.ctx,
+                NewLine {
+                    id: draft.row.id.clone(),
+                    product: None,
+                    description: Some("Free sample".into()),
+                    qty: d("1"),
+                    unit: None,
+                    unit_price: d(price),
+                    discount: discount.map(d),
+                    vat_code: "KDV20".into(),
+                    withholding_code: None,
+                },
+            )
+            .await?;
+            invoices::get(&world.handle, &draft.row.id).await
+        }
+    };
+    let sample = free("0", None, false).await?;
+    let given = free("50", Some("100"), false).await?;
+    for waiting in [&sample, &given] {
+        let err = issue(&world, waiting, None).await.expect_err("no reason");
+        assert_eq!(err.code, "invoice.file_needs_exemption");
+        assert_eq!(err.params["line"], "Free sample");
+    }
+    let beside = free("0", None, true).await?;
+    let beside = issue(&world, &beside, None).await?;
+    let xml = file(&world, &beside).await?;
+    assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+
+    let reason = fiscal::save(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Samples", "exemptionCode": "351" })).expect("one"),
+    )
+    .await?;
+    receives(&world, &buyer, Some("temel"), Some(&reason.id), None).await?;
+    for waiting in [&sample, &given] {
+        let issued = issue(&world, waiting, None).await?;
+        assert_eq!(issued.lines[0].row.exemption_code.as_deref(), Some("351"));
+        assert_eq!(issued.lines[0].row.vat_rate, d("20"), "the rate stays");
+        let xml = file(&world, &issued).await?;
+        assert!(broken(&xml)?.is_empty(), "{:?}\n{xml}", broken(&xml)?);
+        assert_eq!(check::check(&xml)?.type_code, "SATIS");
+    }
+    Ok(())
+}

@@ -189,15 +189,19 @@ fn lines(invoice: &Invoice) -> Result<()> {
         .lines
         .iter()
         .any(|line| line.row.withholding_code.is_some());
+    // A return and a registered export need no reason; a withheld return does.
+    if (!back || withheld)
+        && !invoice.row.registered_export
+        && let Some(line) = crate::ubl::unexplained(invoice)
+    {
+        return Err(AppError::new("invoice.file_needs_exemption")
+            .with("partner", &invoice.row.customer_name)
+            .with("line", line)
+            .on_field("lines"));
+    }
     for line in &invoice.lines {
         let free = line.row.vat_rate.is_zero();
         let Some(code) = line.row.exemption_code.as_deref() else {
-            if free && !back && !invoice.row.registered_export {
-                return Err(AppError::new("invoice.file_needs_exemption")
-                    .with("partner", &invoice.row.customer_name)
-                    .with("line", &line.row.description)
-                    .on_field("lines"));
-            }
             continue;
         };
         // 555 goes on a line that has VAT; an exemption on one that has none,
