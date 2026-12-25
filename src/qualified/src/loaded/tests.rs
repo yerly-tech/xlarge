@@ -395,3 +395,76 @@ fn an_answer_with_an_unknown_critical_part_is_not_good() {
         );
     }
 }
+
+const WEB_SERVER: &str = "1.3.6.1.5.5.7.3.1";
+const WEB_CLIENT: &str = "1.3.6.1.5.5.7.3.2";
+const MAIL: &str = "1.3.6.1.5.5.7.3.4";
+const DOCUMENTS: &str = "1.3.6.1.5.5.7.3.36";
+const ANYTHING: &str = "2.5.29.37.0";
+
+#[test]
+fn a_certificate_for_another_purpose_does_not_sign() {
+    let with = |critical, purposes: &[&str]| {
+        let world = with_signer(|draft| draft.extensions.push(purpose(critical, purposes)));
+        check(&world, &signed(&world), NOW).map(|_| ())
+    };
+    for purposes in [&[WEB_SERVER][..], &[STAMPING], &[WEB_CLIENT, WEB_SERVER]] {
+        assert_eq!(
+            with(true, purposes),
+            Err(messages::NOT_FOR_SIGNING),
+            "{purposes:?}"
+        );
+    }
+    for purposes in [&[DOCUMENTS][..], &[MAIL, WEB_CLIENT], &[ANYTHING]] {
+        with(true, purposes).expect("a purpose that signs documents");
+    }
+    with(false, &[WEB_CLIENT]).expect("a hint, as national certificates write it");
+}
+
+fn with_middle(change: impl FnOnce(&mut Vec<Extension>)) -> World {
+    let mut world = World::new(Scheme::P256);
+    let mut extensions = vec![
+        authority(Some(0)),
+        usage(ISSUES),
+        asks_ocsp(),
+        asks_crl("root"),
+    ];
+    change(&mut extensions);
+    world.middle = Draft::new("Test issuer", 2, extensions).mint(Scheme::P256, Some(&world.root));
+    world.signer = person("Ada", NAMED, 3).mint(Scheme::P256, Some(&world.middle));
+    world.responder = Draft::new("R", 4, vec![usage(SIGNS), purpose(false, &[ANSWERING])])
+        .mint(Scheme::P256, Some(&world.middle));
+    world
+}
+
+#[test]
+fn an_issuer_is_held_to_what_its_own_certificate_allows() {
+    let good = with_middle(|_| ());
+    check(&good, &signed(&good), NOW).expect("the issuer as it should be");
+    let mail = with_middle(|extensions| extensions.push(purpose(false, &[MAIL, WEB_CLIENT])));
+    check(&mail, &signed(&mail), NOW).expect("an issuer for people");
+    for (what, world) in [
+        (
+            "no key usage",
+            with_middle(|extensions| drop(extensions.remove(1))),
+        ),
+        (
+            "a key usage without certificates",
+            with_middle(|extensions| extensions[1] = usage(0b0000_0010)),
+        ),
+        (
+            "for stamps only",
+            with_middle(|extensions| extensions.push(purpose(true, &[STAMPING]))),
+        ),
+        (
+            "for web servers",
+            with_middle(|extensions| extensions.push(purpose(false, &[WEB_SERVER]))),
+        ),
+        (
+            "not an authority",
+            with_middle(|extensions| drop(extensions.remove(0))),
+        ),
+    ] {
+        assert_eq!(refused(&world), messages::NOT_ON_THE_LIST, "{what}");
+    }
+}

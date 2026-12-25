@@ -56,7 +56,11 @@ policies. They are the caller's configuration. Nothing here fetches a root.
 5. **The certificate.** A chain through intermediates to a listed root, each
    link with its dates, its right to sign certificates and its path length. The
    signer's certificate is for signing, says it is qualified, is not a seal's,
-   and carries the national id of a named person.
+   and carries the national id of a named person. If it insists on extended
+   purposes (critical), one of them has to be signing documents, e-mail or
+   anything. An authority below the root has to say that its key signs
+   certificates, and the purposes it names hold for everybody under it. What
+   a listed root leaves out is the caller's decision.
 6. **Revocation.** An OCSP answer or a CRL counts when the issuer signed it, or
    a responder the issuer delegated, when it is about this certificate, and
    when it is in date for the moment it is asked about. No usable answer means
@@ -83,6 +87,8 @@ server and the program that signs.
 
 Limits to know:
 
+- No real qualified certificate has been tried, Turkish or European: the tests
+  hold none. The rules above follow RFC 5280 and ETSI EN 319 412.
 - A program that rewrites the PDF instead of appending to it is refused: its
   file is no longer the one we handed out. So is one that leaves unused objects
   behind. No real signing program or provider has been tried yet.

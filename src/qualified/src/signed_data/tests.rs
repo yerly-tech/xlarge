@@ -1,6 +1,7 @@
 use super::*;
 use crate::certificate::chain;
 use crate::der::sequence;
+use crate::evidence::Role;
 use crate::messages;
 use crate::mint::*;
 
@@ -212,6 +213,7 @@ fn climb(line: &Line, at: i64) -> Result<usize, &'static str> {
         &[read(&line.middle)],
         &[read(&line.root)],
         at,
+        Role::Signer,
     )
     .map(|path| path.len())
 }
@@ -224,12 +226,18 @@ fn the_chain_climbs_through_an_intermediate_to_a_listed_root() {
     let read = |holder: &Holder| Certificate::read(&holder.der).expect("reads");
     let leaf = read(&good.leaf);
     assert_eq!(
-        chain(&leaf, &[], &[read(&good.root)], NOW),
+        chain(&leaf, &[], &[read(&good.root)], NOW, Role::Signer),
         Err(messages::NOT_ON_THE_LIST),
         "the intermediate is missing"
     );
     assert_eq!(
-        chain(&leaf, &[read(&good.middle), read(&good.root)], &[], NOW),
+        chain(
+            &leaf,
+            &[read(&good.middle), read(&good.root)],
+            &[],
+            NOW,
+            Role::Signer
+        ),
         Err(messages::NOT_ON_THE_LIST),
         "a root in the file is not a listed root"
     );

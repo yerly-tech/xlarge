@@ -61,7 +61,7 @@ impl Court<'_> {
         moment: i64,
         role: Role,
     ) -> Result<(Vec<Certificate>, Found), Refusal> {
-        let path = chain(leaf, self.pool, roots, moment).map_err(Refusal::new)?;
+        let path = chain(leaf, self.pool, roots, moment, role).map_err(Refusal::new)?;
         let mut found = Found::new();
         for link in path.windows(2) {
             found.extend(self.standing(&link[0], &link[1], moment, role)?);

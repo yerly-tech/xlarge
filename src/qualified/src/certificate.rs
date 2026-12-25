@@ -5,6 +5,7 @@ use x509_parser::prelude::{FromDer, X509Certificate};
 use crate::algorithm::{self, Fault};
 use crate::check::national_id;
 use crate::der::{self, Item, Malformed, Reader};
+use crate::evidence::Role;
 use crate::messages;
 
 /// A certificate is a few kilobytes. This is far more.
@@ -32,12 +33,49 @@ pub(crate) struct Usage {
     pub(crate) sign_crls: bool,
 }
 
+/// The extended purposes under which people sign documents: any purpose,
+/// document signing (RFC 9336), e-mail, and the two Microsoft and Adobe gave
+/// their own programs before there was a common one.
+const DOCUMENTS: &[&[u8]] = &[
+    ANY_PURPOSE,
+    &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 3, 36],
+    &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 3, 4],
+    &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 10, 3, 12],
+    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x2f, 1, 1, 5],
+];
+/// 2.5.29.37.0
+const ANY_PURPOSE: &[u8] = &[0x55, 0x1d, 0x25, 0];
+
 /// The extended purposes we ask about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Purpose {
+    /// The certificate names purposes, and whether it insists on them.
+    is_named: bool,
+    is_critical: bool,
+    /// One of them is signing documents, or stamping.
+    documents: bool,
+    stamps: bool,
     /// Critical, and time stamping and nothing else (RFC 3161, 2.3).
     pub(crate) only_stamps: bool,
     pub(crate) answers_ocsp: bool,
+}
+
+impl Purpose {
+    /// Whether a person may sign a document with it. Purposes that are not
+    /// critical are a hint here: national certificates for signatures list
+    /// what else the card does, logging on for one.
+    pub(crate) fn lets_a_person_sign(&self) -> bool {
+        !self.is_critical || self.documents
+    }
+
+    /// Whether an authority with it may stand above such a certificate.
+    fn lets_issue_for(&self, role: Role) -> bool {
+        !self.is_named
+            || match role {
+                Role::Signer => self.documents,
+                Role::Stamp => self.stamps,
+            }
+    }
 }
 
 /// The parts of a certificate this crate looks at.
@@ -150,10 +188,20 @@ impl Certificate {
     }
 
     /// Whether this may sign a certificate with `below` authorities under it.
-    fn may_issue(&self, below: u64) -> bool {
+    ///
+    /// Below the roots an authority has to say that its key signs
+    /// certificates (RFC 5280, 4.2.1.3), and the purposes it names hold for
+    /// everybody under it. A root is on the list because the caller put it
+    /// there: old ones say nothing about their key, and what one says counts.
+    fn may_issue(&self, below: u64, is_root: bool, role: Role) -> bool {
+        let signs = match self.usage {
+            Some(usage) => usage.sign_certificates,
+            None => is_root,
+        };
         self.authority
             .is_some_and(|limit| limit.is_none_or(|limit| below <= limit))
-            && self.usage.is_none_or(|usage| usage.sign_certificates)
+            && signs
+            && (is_root || self.purpose.lets_issue_for(role))
             && !self.unfollowed
     }
 
@@ -211,7 +259,12 @@ fn authority(value: &[u8]) -> Result<Option<Option<u64>>, Malformed> {
 fn purpose(value: &[u8], critical: bool) -> Result<Purpose, Malformed> {
     let purposes = der::whole(value, der::SEQUENCE)?.inside().all(der::OID)?;
     let is = |item: &Item<'_>, last: u8| item.body.strip_prefix(ID_PKIX) == Some(&[3, last]);
+    let any = purposes.iter().any(|item| item.body == ANY_PURPOSE);
     Ok(Purpose {
+        is_named: true,
+        is_critical: critical,
+        documents: purposes.iter().any(|item| DOCUMENTS.contains(&item.body)),
+        stamps: any || purposes.iter().any(|item| is(item, 8)),
         only_stamps: critical && matches!(&purposes[..], [only] if is(only, 8)),
         answers_ocsp: purposes.iter().any(|item| is(item, 9)),
     })
@@ -299,11 +352,13 @@ pub(crate) fn chain(
     pool: &[Certificate],
     roots: &[Certificate],
     moment: i64,
+    role: Role,
 ) -> Result<Vec<Certificate>, &'static str> {
     let mut search = Search {
         pool,
         roots,
         moment,
+        role,
         tries: 0,
         miss: messages::NOT_ON_THE_LIST,
     };
@@ -319,6 +374,7 @@ struct Search<'a> {
     pool: &'a [Certificate],
     roots: &'a [Certificate],
     moment: i64,
+    role: Role,
     tries: usize,
     miss: &'static str,
 }
@@ -335,7 +391,7 @@ impl Search<'_> {
             if issuer.subject != last.issuer
                 || path.contains(issuer)
                 || !is_root && path.len() >= MAX_DEPTH
-                || !issuer.may_issue(below)
+                || !issuer.may_issue(below, is_root, self.role)
             {
                 continue;
             }

@@ -250,11 +250,12 @@ impl<'a> Case<'a> {
         let refuse = |key| Err(Refusal::new(key));
         // What the certificate is comes before what became of it, so nobody
         // is told "not revoked" about a certificate that could never sign.
-        crate::certificate::chain(signer, &self.pool, &self.signer_roots, at)
+        crate::certificate::chain(signer, &self.pool, &self.signer_roots, at, Role::Signer)
             .map_err(Refusal::new)?;
         if signer.is_authority()
             || signer.is_unfollowed()
             || !signer.usage.is_some_and(|usage| usage.sign)
+            || !signer.purpose.lets_a_person_sign()
         {
             return refuse(messages::NOT_FOR_SIGNING);
         }
