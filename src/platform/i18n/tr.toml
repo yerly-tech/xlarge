@@ -1383,6 +1383,7 @@
 "registry.spoken_unknown_input" = "Bu işlem böyle bir girdi kabul etmiyor."
 "registry.spoken_inputs_unknown" = "Bu işlemin girdileri bilinmiyor."
 "registry.spoken_record_not_list" = "Kayıt kaynağı kayıtları listelemelidir."
+"registry.named_not_list" = "Ada göre yanıt veren liste, modülün kendi listelerinden biri olmalıdır."
 "registry.spoken_record_step_up" = "Kayıt kaynağı yeniden oturum açmayı gerektiriyor."
 "registry.spoken_unknown_action" = "Bizim tarafımızda bir sorun oldu."
 "registry.spoken_unknown_field" = "Bizim tarafımızda bir sorun oldu."
