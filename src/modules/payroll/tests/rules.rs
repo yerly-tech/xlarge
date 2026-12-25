@@ -31,7 +31,7 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
-fn d(text: &str) -> Decimal {
+pub(crate) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a decimal")
 }
 
@@ -87,19 +87,19 @@ async fn at(db: &Db, handle: &Handle, key: &str, instant: &str, email: &str) -> 
     Ctx::open(&then, &Store::in_memory(), key, &grant.token).await
 }
 
-fn refused_with(found: Result<impl std::fmt::Debug>, code: &str) {
+pub(crate) fn refused_with(found: Result<impl std::fmt::Debug>, code: &str) {
     match found {
         Err(err) => assert_eq!(err.code, code, "{err:?}"),
         Ok(answer) => panic!("expected {code}, got {answer:?}"),
     }
 }
 
-struct World {
+pub(crate) struct World {
     db: Db,
-    handle: Handle,
-    owner: Ctx,
-    ayse: String,
-    ben: String,
+    pub(crate) handle: Handle,
+    pub(crate) owner: Ctx,
+    pub(crate) ayse: String,
+    pub(crate) ben: String,
     can: String,
 }
 
@@ -120,7 +120,7 @@ async fn an_employee(handle: &Handle, name: &str) -> Result<String> {
     .id)
 }
 
-async fn world() -> Result<World> {
+pub(crate) async fn world() -> Result<World> {
     let db = Db::in_memory().await?;
     let handle = workspace(&db, "acme").await?;
     person(&handle, "owner@acme.test", Role::Owner).await?;
@@ -149,7 +149,7 @@ async fn world() -> Result<World> {
 }
 
 impl World {
-    async fn as_(&self, email: &str) -> Result<Ctx> {
+    pub(crate) async fn as_(&self, email: &str) -> Result<Ctx> {
         at(
             &self.db,
             &self.handle,
@@ -162,7 +162,7 @@ impl World {
 }
 
 /// A rate of a test's own, round and not the law's.
-async fn a_rate(
+pub(crate) async fn a_rate(
     ctx: &Ctx,
     key: &str,
     value: &str,
@@ -186,7 +186,7 @@ async fn a_rate(
 }
 
 /// The test's year of rates, every one from the first of January.
-async fn the_year(ctx: &Ctx, skip: &[&str]) -> Result<()> {
+pub(crate) async fn the_year(ctx: &Ctx, skip: &[&str]) -> Result<()> {
     for (key, value) in [
         ("min_wage_monthly", "20000"),
         ("sgk_employee_rate", "0.14"),
@@ -213,7 +213,7 @@ async fn the_year(ctx: &Ctx, skip: &[&str]) -> Result<()> {
     Ok(())
 }
 
-async fn accept_the_year(ctx: &Ctx) -> Result<()> {
+pub(crate) async fn accept_the_year(ctx: &Ctx) -> Result<()> {
     rates::accept(
         ctx,
         Accepting {
@@ -225,7 +225,7 @@ async fn accept_the_year(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-async fn a_card(ctx: &Ctx, employee: &str, from: &str, gross: &str) -> Result<()> {
+pub(crate) async fn a_card(ctx: &Ctx, employee: &str, from: &str, gross: &str) -> Result<()> {
     cards::create(
         ctx,
         NewCard {
@@ -242,7 +242,7 @@ async fn a_card(ctx: &Ctx, employee: &str, from: &str, gross: &str) -> Result<()
     Ok(())
 }
 
-async fn a_run(ctx: &Ctx, month: &str) -> Result<Run> {
+pub(crate) async fn a_run(ctx: &Ctx, month: &str) -> Result<Run> {
     runs::create(
         ctx,
         NewRun {
@@ -252,7 +252,7 @@ async fn a_run(ctx: &Ctx, month: &str) -> Result<Run> {
     .await
 }
 
-async fn worked(ctx: &Ctx, run: &Run) -> Result<Run> {
+pub(crate) async fn worked(ctx: &Ctx, run: &Run) -> Result<Run> {
     runs::work_out(
         ctx,
         At {
@@ -263,7 +263,7 @@ async fn worked(ctx: &Ctx, run: &Run) -> Result<Run> {
     .await
 }
 
-fn at_version(run: &Run) -> At {
+pub(crate) fn at_version(run: &Run) -> At {
     At {
         id: run.row.id.clone(),
         version: run.row.version,
@@ -271,14 +271,14 @@ fn at_version(run: &Run) -> At {
 }
 
 /// A month worked out, reviewed and closed.
-async fn closed(ctx: &Ctx, month: &str) -> Result<Run> {
+pub(crate) async fn closed(ctx: &Ctx, month: &str) -> Result<Run> {
     let run = a_run(ctx, month).await?;
     let run = worked(ctx, &run).await?;
     let run = runs::review(ctx, at_version(&run)).await?;
     runs::close(ctx, at_version(&run)).await
 }
 
-fn line<'a>(run: &'a Run, name: &str) -> &'a xlarge_module_payroll::model::LineRow {
+pub(crate) fn line<'a>(run: &'a Run, name: &str) -> &'a xlarge_module_payroll::model::LineRow {
     run.lines
         .iter()
         .find(|line| line.employee_name == name)
@@ -890,7 +890,7 @@ async fn turkey_s_file_works_the_minimum_wage_out_to_its_sources_figures() -> Re
             .iter()
             .all(|one| !one.accepted && one.row.source.is_some())
     );
-    assert_eq!(listed.iter().filter(|one| one.row.secondary).count(), 3);
+    assert_eq!(listed.iter().filter(|one| one.row.secondary).count(), 2);
     a_card(&world.owner, &world.ben, "2025-06-01", "33030").await?;
     let run = a_run(&world.owner, "2026-01").await?;
     refused_with(worked(&world.owner, &run).await, "payroll.not_accepted");

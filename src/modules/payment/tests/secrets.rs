@@ -19,15 +19,19 @@ const PASSWORD: &str = "a long enough password";
 
 static KEY: LazyLock<Key> = LazyLock::new(Key::generate);
 
-struct Ready {
-    db: Db,
-    handle: Handle,
-    owner: Ctx,
+pub(crate) struct Ready {
+    pub(crate) db: Db,
+    pub(crate) handle: Handle,
+    pub(crate) owner: Ctx,
     registry: Registry,
 }
 
 impl Ready {
-    async fn call(&self, name: &str, input: serde_json::Value) -> Result<serde_json::Value> {
+    pub(crate) async fn call(
+        &self,
+        name: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value> {
         self.registry.call(&self.owner, name, input).await
     }
 }
@@ -80,7 +84,7 @@ async fn workspace(db: &Db, key: &str) -> Result<(Handle, Ctx)> {
     Ok((handle, owner))
 }
 
-async fn ready() -> Result<Ready> {
+pub(crate) async fn ready() -> Result<Ready> {
     second_step::serve(second_step::Served {
         key: || Some(&*KEY),
         everybody: || false,
@@ -188,6 +192,8 @@ async fn a_second_workspace_opens_its_own_key() -> Result<()> {
             live: false,
             api_key: Some(first_key.clone()),
             secret: Some(first_secret.clone()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -203,6 +209,8 @@ async fn a_second_workspace_opens_its_own_key() -> Result<()> {
             live: false,
             api_key: Some(second_key.clone()),
             secret: Some(second_secret.clone()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -242,6 +250,8 @@ async fn demo_is_refused_on_a_live_workspace_and_kept_on_a_trial() -> Result<()>
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -263,6 +273,8 @@ async fn demo_is_refused_on_a_live_workspace_and_kept_on_a_trial() -> Result<()>
             live: true,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -293,6 +305,8 @@ async fn an_unknown_provider_and_a_stale_save_are_refused() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -310,6 +324,8 @@ async fn an_unknown_provider_and_a_stale_save_are_refused() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -325,6 +341,8 @@ async fn an_unknown_provider_and_a_stale_save_are_refused() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -349,6 +367,8 @@ async fn iyzico_on_without_a_key_is_refused_and_an_empty_paste_keeps_the_old_one
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -368,6 +388,8 @@ async fn iyzico_on_without_a_key_is_refused_and_an_empty_paste_keeps_the_old_one
             live: true,
             api_key: Some(api_key.clone()),
             secret: Some(secret.clone()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: Some("fee.card".into()),
             iban: None,
             currency: None,
@@ -385,6 +407,8 @@ async fn iyzico_on_without_a_key_is_refused_and_an_empty_paste_keeps_the_old_one
             live: true,
             api_key: Some("  ".into()),
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: Some("fee.card".into()),
             iban: None,
             currency: None,

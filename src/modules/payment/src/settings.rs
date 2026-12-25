@@ -1,8 +1,7 @@
-//! A workspace's providers, and the iyzico key sealed on that workspace
-//! (spec 185).
+//! A workspace's providers, and the keys sealed on that workspace (spec 185).
 //!
-//! Demo may be turned on only while the workspace is on a trial. The key and
-//! the secret are sealed under the server's key and never answered, logged or
+//! Demo may be turned on only while the workspace is on a trial. The key, the
+//! secret and PayTR's salt are sealed under the server's key and never answered, logged or
 //! taken out. A server with no sealing key cannot keep one.
 
 use serde::{Deserialize, Serialize};
@@ -19,18 +18,23 @@ use crate::model::{KINDS, NamedIban, ProviderShown, Save, Shown};
 /// The longest a key or a secret the owner pastes may be.
 const MOST_SECRET: usize = 2000;
 const MOST_PROFILE: usize = 80;
+const MOST_STORE_NUMBER: usize = 64;
 
-const PROVIDER_FIELDS: &str = "kind, enabled, live, fee_profile, version";
+const PROVIDER_FIELDS: &str = "kind, enabled, live, fee_profile, store_number, version";
 
 /// What a change of a transfer IBAN already named is approved under: a
 /// changed IBAN sends the money elsewhere. A workspace that has not said otherwise asks a manager.
 /// The request and the effect write it out, as the boundary check asks.
 pub const IBAN_CHANGE: &str = "payment.iban";
 
-/// The iyzico pair, opened. Debug prints no value.
+/// One provider's sealed values, opened. Debug prints no value.
 pub struct MerchantKeys {
     pub api_key: String,
+    /// Empty for PayTR, which has a salt instead.
     pub secret: String,
+    /// PayTR's salt. None for any other, and for a PayTR key kept before the
+    /// salt was asked for.
+    pub merchant_salt: Option<String>,
 }
 
 impl std::fmt::Debug for MerchantKeys {
@@ -38,6 +42,7 @@ impl std::fmt::Debug for MerchantKeys {
         f.debug_struct("MerchantKeys")
             .field("api_key", &"[redacted]")
             .field("secret", &"[redacted]")
+            .field("merchant_salt", &"[redacted]")
             .finish()
     }
 }
@@ -47,6 +52,17 @@ struct SealedPair {
     #[serde(rename = "apiKey")]
     api_key: String,
     secret: String,
+    #[serde(rename = "merchantSalt", default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merchant_salt: Option<String>,
+}
+
+/// What the owner pasted, still open.
+struct Pasted {
+    api_key: Option<String>,
+    secret: Option<String>,
+    store_number: Option<String>,
+    merchant_salt: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
@@ -55,6 +71,7 @@ struct ProviderRow {
     enabled: bool,
     live: bool,
     fee_profile: Option<String>,
+    store_number: Option<String>,
     version: i64,
 }
 
@@ -79,29 +96,20 @@ pub async fn shown(ctx: &Ctx) -> Result<Shown> {
     let ibans = ibans(ctx.handle()).await?;
     let mut providers = Vec::with_capacity(KINDS.len());
     for kind in KINDS {
-        let secret_set = if keyed(kind) {
-            open_keys_for(ctx.handle(), kind).await?.is_some()
-        } else {
-            false
-        };
-        match rows.iter().find(|row| row.kind == kind) {
-            Some(row) => providers.push(ProviderShown {
-                kind: row.kind.clone(),
-                enabled: row.enabled,
-                live: row.live,
-                secret_set,
-                fee_profile: row.fee_profile.clone(),
-                version: row.version,
-            }),
-            None => providers.push(ProviderShown {
+        let keys = open_keys_for(ctx.handle(), kind).await?;
+        let row = rows
+            .iter()
+            .find(|row| row.kind == kind)
+            .cloned()
+            .unwrap_or_else(|| ProviderRow {
                 kind: kind.to_string(),
                 enabled: false,
                 live: false,
-                secret_set,
                 fee_profile: None,
+                store_number: None,
                 version: 0,
-            }),
-        }
+            });
+        providers.push(shown_of(row, keys.as_ref()));
     }
     Ok(Shown {
         providers,
@@ -109,6 +117,23 @@ pub async fn shown(ctx: &Ctx) -> Result<Shown> {
         waiting: None,
         can_keep_a_secret: second_step::key().is_some(),
     })
+}
+
+/// One row as the screen lists it. A PayTR key kept with no store number or no
+/// salt says so; nothing else is asked for either.
+fn shown_of(row: ProviderRow, keys: Option<&MerchantKeys>) -> ProviderShown {
+    let paytr = (row.kind == "paytr").then_some(keys).flatten();
+    ProviderShown {
+        needs_store_number: paytr.is_some() && row.store_number.is_none(),
+        needs_salt: paytr.is_some_and(|keys| keys.merchant_salt.is_none()),
+        kind: row.kind,
+        enabled: row.enabled,
+        live: row.live,
+        secret_set: keys.is_some(),
+        fee_profile: row.fee_profile,
+        store_number: row.store_number,
+        version: row.version,
+    }
 }
 
 /// Whether a provider needs a key and a signing secret before it is called.
@@ -126,15 +151,8 @@ pub async fn provider(handle: &Handle, kind: &str) -> Result<Option<ProviderShow
     else {
         return Ok(None);
     };
-    let secret_set = keyed(kind) && open_keys_for(handle, kind).await?.is_some();
-    Ok(Some(ProviderShown {
-        kind: row.kind,
-        enabled: row.enabled,
-        live: row.live,
-        secret_set,
-        fee_profile: row.fee_profile,
-        version: row.version,
-    }))
+    let keys = open_keys_for(handle, kind).await?;
+    Ok(Some(shown_of(row, keys.as_ref())))
 }
 
 /// Whether this provider's own row says live. Missing is false. Demo and a
@@ -176,6 +194,7 @@ pub async fn open_keys_for(handle: &Handle, kind: &str) -> Result<Option<Merchan
     Ok(Some(MerchantKeys {
         api_key: pair.api_key,
         secret: pair.secret,
+        merchant_salt: pair.merchant_salt,
     }))
 }
 
@@ -210,7 +229,32 @@ pub async fn save(ctx: &Ctx, input: Save) -> Result<Shown> {
         "payment.secret_too_long",
         "secret",
     )?;
-    let sealed = seal_provider(ctx.handle(), kind, input.enabled, api_key, secret).await?;
+    // The store number and the salt are PayTR's alone.
+    let (store_number, merchant_salt) = if kind == "paytr" {
+        (
+            clipped(
+                input.store_number,
+                MOST_STORE_NUMBER,
+                "payment.store_number_long",
+                "storeNumber",
+            )?,
+            clipped(
+                input.merchant_salt,
+                MOST_SECRET,
+                "payment.secret_too_long",
+                "merchantSalt",
+            )?,
+        )
+    } else {
+        (None, None)
+    };
+    let pasted = Pasted {
+        api_key,
+        secret,
+        store_number: store_number.clone(),
+        merchant_salt,
+    };
+    let sealed = seal_provider(ctx.handle(), kind, input.enabled, pasted).await?;
     let named = named_iban(ctx.handle(), kind, input.currency, input.iban).await?;
     let naming = match named {
         Some(named) => naming_of(ctx.handle(), named).await?,
@@ -245,6 +289,7 @@ pub async fn save(ctx: &Ctx, input: Save) -> Result<Shown> {
                  enabled = $enabled,
                  live = $live,
                  fee_profile = IF $fee_profile = '' THEN NONE ELSE $fee_profile END,
+                 store_number = IF $store_number = '' THEN $was.store_number ELSE $store_number END,
                  version = ($was.version ?? 0) + 1;
              IF $sealed {
                  UPSERT type::record('payment_secret', $kind) SET
@@ -264,6 +309,7 @@ pub async fn save(ctx: &Ctx, input: Save) -> Result<Shown> {
         .bind("enabled", input.enabled)
         .bind("live", live)
         .bind("fee_profile", fee_profile.unwrap_or_default())
+        .bind("store_number", store_number.unwrap_or_default())
         .bind("sealed", sealed.as_ref().map(|(blob, _)| blob.clone()))
         .bind("key_id", sealed.as_ref().map(|(_, id)| id.clone()))
         .bind(
@@ -372,12 +418,17 @@ async fn seal_provider(
     handle: &Handle,
     kind: &str,
     enabled: bool,
-    api_key: Option<String>,
-    secret: Option<String>,
+    pasted: Pasted,
 ) -> Result<Option<(String, String)>> {
     if !keyed(kind) {
         return Ok(None);
     }
+    if kind == "paytr" {
+        return seal_paytr(handle, enabled, pasted).await;
+    }
+    let Pasted {
+        api_key, secret, ..
+    } = pasted;
     let changing = api_key.is_some() || secret.is_some();
     let previous = open_keys_for(handle, kind).await?;
     if !changing && !(enabled && previous.is_none()) {
@@ -391,9 +442,72 @@ async fn seal_provider(
     let (Some(api_key), Some(secret)) = (api_key, secret) else {
         return Err(AppError::new("payment.keys_missing").on_field("apiKey"));
     };
-    let blob = serde_json::to_vec(&SealedPair { api_key, secret })
-        .map_err(|_| AppError::internal("payment.secret_unreadable"))?;
-    Ok(Some((key.seal(&blob)?, key.id().to_string())))
+    seal(
+        key,
+        &SealedPair {
+            api_key,
+            secret,
+            merchant_salt: None,
+        },
+    )
+    .map(Some)
+}
+
+fn seal(key: &second_step::Key, pair: &SealedPair) -> Result<(String, String)> {
+    let blob =
+        serde_json::to_vec(pair).map_err(|_| AppError::internal("payment.secret_unreadable"))?;
+    Ok((key.seal(&blob)?, key.id().to_string()))
+}
+
+/// PayTR has three values and no fourth: the store's number, its key and its
+/// salt. Turning it on, or changing one of them, needs all three between what
+/// was pasted and what is kept, and the refusal names the one missing. A key
+/// kept before the other two were asked for stays, and so does what else is
+/// saved beside it, until one of them is changed.
+async fn seal_paytr(
+    handle: &Handle,
+    enabled: bool,
+    pasted: Pasted,
+) -> Result<Option<(String, String)>> {
+    let row = provider(handle, "paytr").await?;
+    let was_on = row.as_ref().is_some_and(|row| row.enabled);
+    let kept_number = row.and_then(|row| row.store_number);
+    let sealing = pasted.api_key.is_some() || pasted.merchant_salt.is_some();
+    let renumbered = pasted.store_number.is_some() && pasted.store_number != kept_number;
+    let previous = open_keys_for(handle, "paytr").await?;
+    let turned_on = enabled && !(was_on && previous.is_some());
+    if !sealing && !renumbered && !turned_on {
+        return Ok(None);
+    }
+    let Some(key) = second_step::key() else {
+        return Err(AppError::new("payment.no_sealing_key"));
+    };
+    if pasted.store_number.or(kept_number).is_none() {
+        return Err(AppError::new("payment.paytr_no_store_number").on_field("storeNumber"));
+    }
+    let (kept_key, kept_secret, kept_salt) = match previous {
+        Some(kept) => (Some(kept.api_key), kept.secret, kept.merchant_salt),
+        None => (None, String::new(), None),
+    };
+    let Some(api_key) = pasted.api_key.or(kept_key) else {
+        return Err(AppError::new("payment.paytr_no_key").on_field("apiKey"));
+    };
+    let Some(merchant_salt) = pasted.merchant_salt.or(kept_salt) else {
+        return Err(AppError::new("payment.paytr_no_salt").on_field("merchantSalt"));
+    };
+    if !sealing {
+        return Ok(None);
+    }
+    seal(
+        key,
+        &SealedPair {
+            api_key,
+            // PayTR gives none. What an older build was handed is kept.
+            secret: pasted.secret.unwrap_or(kept_secret),
+            merchant_salt: Some(merchant_salt),
+        },
+    )
+    .map(Some)
 }
 
 /// The IBAN a transfer for a document of `company` shows in this currency:

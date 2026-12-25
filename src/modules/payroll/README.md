@@ -9,7 +9,7 @@ worked out to the cent; payslips; and the books told on close.
 | Edition | community |
 | Group | organisation |
 | Depends on | employees; uses attendance for the working days meal and travel are paid for |
-| Schema version | 7 |
+| Schema version | 8 |
 
 ## No rate in the code
 
@@ -17,11 +17,22 @@ Every value a payroll uses is a `payroll_parameter` row: a rate's key, its
 value, its first and last day, how often it changes (yearly, every six
 months, by law), where it was read and whether only a secondary source said
 so. The keys are names (`rates::KEYS`); none has a value here. The product
-offers a file of a year's rates (`rates/tr-2026.toml`, from Yerly Tech's
-research, every row with its source's address, three marked secondary);
-loading it writes rows nobody has accepted. **A month whose rates are not
+offers a file of a year's rates (`rates/tr-2026.toml`,
+`rates/tr-2027.toml`, from Yerly Tech's research, every row with its source's address, two marked secondary);
+loading it writes rows nobody has accepted. Where a row already there has
+another value than the file, the list and the row show both
+(`fileValue`), and `payroll.take_rate` puts the file's in its place for the
+days after the last closed month: the closed months' days stay a row of the
+old value, accepted by whom it was, and the new row waits for the owner. **A month whose rates are not
 all accepted, or not all there, does not work out**: the owner accepts a
 period (`payroll.accept`).
+
+A file may hold a year that is not all published. What is missing is under
+`awaited`, by name and with who publishes it, never with an estimate:
+`payroll.awaited` lists it on the rates screen, and a month that needs one is
+refused by the figure's name (`payroll.rate_awaited`), a meal's or a travel's
+exemption too when somebody is paid one. A later version of the file moves the
+figure to a row; loading it again writes the new rows alone.
 
 ## The working
 
@@ -31,10 +42,20 @@ period (`payroll.accept`).
   by its days: its share of the pay, the base of social security between the
   minimum wage and the ceiling (its multiple), each share at that piece's
   rate, the treasury's discount where the owner says the workspace takes it.
+- Pay under the minimum wage is insured on it. The worker's own premiums are
+  on what they earned; both shares of the difference are the employer's (law
+  5510 art. 82, and law 4447 art. 49 for unemployment insurance), inside
+  `employer_sgk` and `employer_unemployment`. The treasury's discount is
+  never taken from them.
 - The income tax is the year's tariff (the month's last day's) on the
   cumulative base of the year's closed months and this one; the minimum
   wage's own tax, on the minimum wage's own cumulative base, is exempt, never
-  more than the tax. The stamp tax on the minimum wage is exempt the same
+  more than the tax. That base counts the months the person was in this job
+  this year (`exemption.rs`; Income Tax General Communique 319, article 6,
+  examples 7 and 8): the months with a line of theirs in a closed run, and
+  before the company's first closed month of the year, the months from the
+  staff card's hiring day, or the first pay card where the card names none.
+  A break counts in neither base. The stamp tax on the minimum wage is exempt the same
   way. Meal and travel in cash are exempt up to their rates a working day.
 - A card begun inside a month splits it: a later card
   pays its own days on the calendar, the earlier card the rest of the
@@ -72,6 +93,13 @@ period (`payroll.accept`).
 - Each of these is checked in the transaction that moves the run, and every
   create, review and close of a company's year writes `payroll_year` first,
   so two of them at once cannot both pass on what the other has not yet done.
+
+- A closed month stays as it was closed. Where its exemption was counted from
+  before the person started, its income tax was too low: working a later month
+  out says so on the line and the run (`tax_short`, each month and its amount,
+  this year's and last year's), and puts nothing right by itself.
+- A run keeps the closed months it was worked out on (`closed_before`) and does
+  not close once another has joined them (`payroll.prior_changed`).
 
 ## The books
 

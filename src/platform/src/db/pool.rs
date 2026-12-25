@@ -146,7 +146,21 @@ impl Db {
         let key = (name.to_string(), role);
         let mut pool = self.pool.lock().await;
         if let Some((conn, turn)) = pool.get(&key) {
-            return Ok(self.assembled(name, conn.clone(), turn.clone()));
+            let handle = self.assembled(name, conn.clone(), turn.clone());
+            drop(pool);
+            // An HTTP session can expire even while its workspace stays busy.
+            // Probe before handing it out so we never replay a caller's write.
+            if self.credentials.is_some()
+                && (self.endpoint.starts_with("http://") || self.endpoint.starts_with("https://"))
+                && let Err(err) = handle
+                    .conn
+                    .query("RETURN true")
+                    .await
+                    .and_then(|r| r.check())
+            {
+                return self.recover_http_session(handle, role, err).await;
+            }
+            return Ok(handle);
         }
         if self.credentials.is_some() && self.is_in_memory() && role != As::Server {
             return self.session_on_the_datastore(&mut pool, name, role).await;
@@ -187,6 +201,38 @@ impl Db {
         let turn = shared_turn(&pool, name);
         pool.insert(key, (conn.clone(), turn.clone()));
         Ok(self.assembled(name, conn, turn))
+    }
+
+    /// Start without the expired HTTP bearer token. Keep the database's turn
+    /// and replace only the session that failed, even on simultaneous checkouts.
+    pub(super) async fn recover_http_session(
+        &self,
+        handle: Handle,
+        role: As,
+        err: surrealdb::Error,
+    ) -> Result<Handle> {
+        use surrealdb::types::{AuthError, NotAllowedError};
+
+        if !matches!(
+            err.not_allowed_details(),
+            Some(NotAllowedError::Auth(
+                AuthError::SessionExpired | AuthError::TokenExpired
+            ))
+        ) && err.message() != "The session has expired"
+        {
+            return Err(sign_in::session_error(&err));
+        }
+        let name = &handle.database;
+        let mut pool = self.pool.lock().await;
+        let Some((conn, turn)) = pool.get_mut(&(name.clone(), role)) else {
+            return Err(sign_in::session_error(&err));
+        };
+        if Arc::ptr_eq(conn, &handle.conn) {
+            let fresh = open(&self.endpoint, &self.namespace, self.signing_in(name, role)).await?;
+            use_database(&fresh, &self.namespace, name).await?;
+            *conn = Arc::new(fresh);
+        }
+        Ok(self.assembled(name, conn.clone(), turn.clone()))
     }
 
     /// The workspace user or the alert reader, as a session on the server's
