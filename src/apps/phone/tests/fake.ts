@@ -43,6 +43,8 @@ export class FakeServer {
   down: string | null = null;
   /** Screens beside the captured ones, by `screen:` name. */
   readonly screens = new Map<string, readonly unknown[]>();
+  /** Its files, by path. */
+  readonly files = new Map<string, StubResponse>();
   /** Reads beside the captured ones: what each answers its input with. */
   readonly answers = new Map<string, (input: Row) => Row>();
   /** Writes beside the captured ones: what each does with its input. */
@@ -140,6 +142,8 @@ export class FakeServer {
       const language = url.pathname.split("/").at(-1) as keyof typeof words;
       return { headers: { "x-xl-screens": "*" }, body: words[language] };
     }
+    const kept = this.files.get(url.pathname);
+    if (kept !== undefined) return kept;
     if (url.pathname !== "/api/v1/action") return this.#refused(404, "http.not_found");
     if (!named) return this.#refused(404, "workspace.unknown");
 

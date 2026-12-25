@@ -179,6 +179,8 @@ export function createShell(door: Door): Shell {
       translate,
       searchLabel: words("list.search"),
       emptyLabel: words("list.empty"),
+      picture: (source) => door.picture(source),
+      noPicture: say("picture.none"),
     });
     let page: Page | null = null;
     const store = new A2uiStore({

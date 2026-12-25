@@ -4,6 +4,27 @@ import { MEDIA_TYPE, PROTOCOL_VERSION, isObject, refusalOf, type Json, type Refu
 import type { SessionVault } from "./vault";
 import { withRetryKey } from "../../web/src/write-key";
 
+/** A file of the server's by its id, which is what a record holds. */
+const FILE_ID = /^[\w-]+$/;
+const FILES = "/api/v1/files/";
+
+/** What is drawn as a picture. A drawing in SVG is a document, which may name
+ *  other addresses, so it is none. */
+const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
+const PICTURE_INSIDE = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]*$/i;
+
+/** More than a photograph of a phone's own camera takes. */
+const PICTURE_BYTES = 20 * 1024 * 1024;
+
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  // A multiple of three, so that no part but the last one is padded.
+  for (let at = 0; at < bytes.length; at += 24_576) {
+    text += btoa(String.fromCharCode(...bytes.subarray(at, at + 24_576)));
+  }
+  return text;
+}
+
 export type Answer =
   | { readonly kind: "screen"; readonly messages: readonly unknown[] }
   | { readonly kind: "record"; readonly record: Json }
@@ -112,6 +133,33 @@ export class Door {
     }
     if (Array.isArray(body)) return { kind: "screen", messages: body };
     return { kind: "record", record: isObject(body) ? body : {} };
+  }
+
+  /**
+   * A picture a screen names, as a `data:` URL, or `null` where there is none
+   * to draw. Only this server is asked, with every rule of the door, and the
+   * session goes only to where the server keeps its files: a picture of another
+   * host would tell that host who reads which screen, and when.
+   */
+  async picture(source: string): Promise<string | null> {
+    if (PICTURE_INSIDE.test(source)) return source;
+    const url = URL.parse(FILE_ID.test(source) ? FILES + source : source, `${this.place.origin}/`);
+    if (url === null || url.origin !== this.place.origin || url.username + url.password !== "") {
+      return null;
+    }
+    const kept = this.#token !== null && url.pathname.startsWith(FILES);
+    try {
+      const response = await this.#ask(url.href, {
+        headers: kept ? { authorization: `Bearer ${this.#token}` } : {},
+      });
+      const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!response.ok || !PICTURE.test(type)) return null;
+      if (Number(response.headers.get("content-length") ?? 0) > PICTURE_BYTES) return null;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return bytes.length > PICTURE_BYTES ? null : `data:${type};base64,${base64(bytes)}`;
+    } catch {
+      return null;
+    }
   }
 
   /** The words a screen is written in, by code, and the screens they cover. */
