@@ -34,6 +34,7 @@ pub mod shop;
 pub mod showcase;
 pub mod standing;
 pub mod stock_notice;
+pub mod tender;
 pub mod tickets;
 pub mod wish;
 

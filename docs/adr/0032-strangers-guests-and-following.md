@@ -117,7 +117,10 @@ the request is kept, not even a digest of it: a digest of a short request — a
 name and a phone number — is a guess anybody holding the table can confirm.
 The action is the line drawn instead, and the rest is the client's rule: a
 new key of at least 128 random bits for every new intent, the same key only
-for the same thing sent again (2026-10-05).
+for the same thing sent again (2026-10-05). The web client keeps a write's key
+until the page has been read again after it (2026-12-25): a payment that was
+saved while the page after it was lost was entered a second time from the old
+page and stored twice.
 
 The server runs the claim, the write and settlement in one task. The
 request waits for it. Closing the connection leaves the task running.

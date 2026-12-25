@@ -27,6 +27,9 @@ xlarge-platform = { workspace = true }
 xlarge-module-employees = { path = "../employees" }
 # A catering's supplier, read through what partners publishes.
 xlarge-module-partners = { path = "../partners" }
+# How many places the workspace's currency is written to: the list that crate
+# carries, which answers in a workspace without the module too.
+xlarge-module-currency = { path = "../currency" }
 
 [dev-dependencies]
 tokio = { workspace = true }

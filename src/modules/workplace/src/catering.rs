@@ -32,10 +32,16 @@ async fn supplier_name(ctx: &Ctx, supplier: Option<&str>) -> Result<Option<Strin
     })
 }
 
-async fn shown(ctx: &Ctx, row: CateringRow) -> Result<Catered> {
+/// How many places a catering's cost is worked out at: the workspace's own
+/// currency's.
+async fn places(ctx: &Ctx) -> Result<u32> {
+    xlarge_platform::money::base_places(ctx, xlarge_module_currency::published::places_of).await
+}
+
+async fn shown(ctx: &Ctx, row: CateringRow, places: u32) -> Result<Catered> {
     Ok(Catered {
         supplier_name: supplier_name(ctx, row.supplier.as_deref()).await?,
-        cost: Rounding::HalfUp.apply(Decimal::from(row.headcount) * row.unit_cost, 2),
+        cost: Rounding::HalfUp.apply(Decimal::from(row.headcount) * row.unit_cost, places),
         row,
     })
 }
@@ -60,7 +66,7 @@ async fn row(handle: &Handle, id: &str) -> Result<CateringRow> {
 
 pub async fn get(ctx: &Ctx, id: &str) -> Result<Catered> {
     let row = row(ctx.handle(), id).await?;
-    shown(ctx, row).await
+    shown(ctx, row, places(ctx).await?).await
 }
 
 fn a_month(text: &str) -> Result<String> {
@@ -92,9 +98,10 @@ pub async fn month(ctx: &Ctx, filter: MonthFilter) -> Result<Month> {
         .await
         .map_err(AppError::from)?;
     let rows: Vec<CateringRow> = found.take(0).map_err(AppError::from)?;
+    let places = places(ctx).await?;
     let mut served = Vec::with_capacity(rows.len());
     for row in rows {
-        served.push(shown(ctx, row).await?);
+        served.push(shown(ctx, row, places).await?);
     }
     let heads = served.iter().map(|one| one.row.headcount).sum();
     let cost = served.iter().map(|one| one.cost).sum();

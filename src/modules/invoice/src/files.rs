@@ -114,6 +114,7 @@ pub async fn written(
     seller: &Identity,
     kind: Kind,
 ) -> Result<String> {
+    shared::can_be_carried(invoice)?;
     let tax = seller
         .tax_number
         .as_deref()
@@ -184,12 +185,14 @@ pub fn with_parties(
     extras: &FileExtras<'_>,
     kind: Kind,
 ) -> String {
+    let (invoice, rounding) = shared::carried(invoice);
+    let invoice = invoice.as_ref();
     match kind {
-        Kind::Peppol => ubl(invoice, seller, extras, false),
-        Kind::XrechnungUbl => ubl(invoice, seller, extras, true),
-        Kind::Cii => cii(invoice, seller, extras, CiiKind::Plain),
-        Kind::XrechnungCii => cii(invoice, seller, extras, CiiKind::Xrechnung),
-        Kind::FacturX => cii(invoice, seller, extras, CiiKind::FacturX),
+        Kind::Peppol => ubl(invoice, seller, extras, rounding, false),
+        Kind::XrechnungUbl => ubl(invoice, seller, extras, rounding, true),
+        Kind::Cii => cii(invoice, seller, extras, rounding, CiiKind::Plain),
+        Kind::XrechnungCii => cii(invoice, seller, extras, rounding, CiiKind::Xrechnung),
+        Kind::FacturX => cii(invoice, seller, extras, rounding, CiiKind::FacturX),
     }
 }
 

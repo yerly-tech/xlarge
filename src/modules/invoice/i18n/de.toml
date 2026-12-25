@@ -125,6 +125,7 @@
 "invoice.order_already_invoiced" = "Dieser Auftrag hat schon eine Rechnung; seine Zeilen bleiben, einschließlich der Umsatzsteuer, wie abgerechnet."
 "invoice.not_a_draft" = "Nur ein Entwurf wird ausgestellt."
 "invoice.not_issued" = "Nur eine ausgestellte Rechnung wird gedruckt oder als Datei geschrieben."
+"invoice.file_cannot_agree" = "Diese Datei fasst zwei Nachkommastellen, und eine Rechnung in {currency} mit einbehaltener Umsatzsteuer geht mit zwei Stellen nicht auf. Senden Sie stattdessen die gedruckte Rechnung."
 "invoice.facturx_failed" = "Die Factur-X-Datei konnte nicht geschrieben werden."
 "invoice.empty" = "Eine Rechnung ohne Positionen wird nicht ausgestellt. Fügen Sie zuerst hinzu, was Sie abrechnen."
 "invoice.lines_do_not_add_up" = "Die Positionen ergeben nicht die Rechnungssumme."

@@ -398,7 +398,7 @@ where
         match run().await.and_then(|response| response.check()) {
             Ok(response) => return Ok(response),
             Err(err)
-                if started.elapsed() < crate::db::RETRY_FOR
+                if crate::db::worth_another_try(attempt, started)
                     && looks_like_a_conflict(&err.to_string()) =>
             {
                 tokio::time::sleep(crate::db::pause_before(attempt)).await;

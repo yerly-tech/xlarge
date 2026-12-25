@@ -98,20 +98,7 @@ async fn a_client_who_leaves_ends_the_live_queries_without_a_warning() {
         .check()
         .expect("the tables");
 
-    let logged = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Log(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
-    // Another parallel test may have cached these callsites as "never"
-    // before this subscriber existed; rebuild them before the watch.
-    tracing::callsite::rebuild_interest_cache();
+    let log = crate::test_support::log::read(tracing::Level::WARN);
 
     let bell = watch(handle.clone(), "owner", Role::Owner)
         .await
@@ -151,7 +138,7 @@ async fn a_client_who_leaves_ends_the_live_queries_without_a_warning() {
     }
     // The driver's kill is spawned. Give it a turn to say so, if it does.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(
         !logs.contains("Failed to kill live query") && !logs.contains("Anonymous access"),
         "a client leaving logged:\n{logs}"
@@ -163,19 +150,6 @@ async fn lives(handle: &Handle, query: &str) -> usize {
     let info: Option<serde_json::Value> = response.take(0).expect("a row");
     info.and_then(|info| info["lives"].as_object().map(serde_json::Map::len))
         .unwrap_or(0)
-}
-
-struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("logs").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 /// The last listener leaving ends the bell at once. It used to be noticed

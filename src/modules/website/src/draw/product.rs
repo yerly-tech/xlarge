@@ -3,8 +3,9 @@
 
 use maud::{Markup, html};
 
-use super::shared::{base_line, frame, image_src, lira, word};
+use super::shared::{base_line, frame, image_src, word};
 use super::shop::{breadcrumbs, ribbon_line};
+use crate::tender::Tender;
 
 /// The portal customer's control on one product. Absent for everybody else.
 pub struct WishMark {
@@ -14,7 +15,7 @@ pub struct WishMark {
 
 /// One product. The title is the SEO title when the listing has one.
 /// `rules` are the published delivery methods. An empty list draws none.
-/// Fees are whole kuruş, written as lira by integer division.
+/// Fees are whole kuruş, written as lira.
 /// `collect` is the pickup points a visitor may choose for an order. None
 /// draws no form and takes no payment.
 /// `wish` is the signed-in portal customer's button. A stranger gets none.
@@ -43,11 +44,13 @@ pub fn shop_one(
         &[],
         &[],
         None,
+        &Tender::lira(),
     )
 }
 
 /// One product. `crumbs` replace the lone link back to the shop. The listing
-/// price stays off this page: a variant's price is the picker's.
+/// price stays off this page: a variant's price is the picker's. Fees are in
+/// `tender`.
 #[allow(clippy::too_many_arguments)]
 pub fn product_page(
     theme: &str,
@@ -61,6 +64,7 @@ pub fn product_page(
     crumbs: &[crate::model::Crumb],
     recent: &[crate::model::ShopRelated],
     base: Option<&crate::model::BaseUnit>,
+    tender: &Tender,
 ) -> String {
     let title = item.seo_title.as_deref().unwrap_or(item.name.as_str());
     let description = item
@@ -84,7 +88,7 @@ pub fn product_page(
             }
             h1 { (item.name) }
             (ribbon_line(language, item.ribbon.as_deref()))
-            (base_line(language, base))
+            (base_line(language, base, tender))
             p { (sku_label) " " (item.sku) }
             @if let Some(category) = &item.category_name {
                 p { (category) }
@@ -120,7 +124,7 @@ pub fn product_page(
                     }
                     ul {
                         @for band in &method.bands {
-                            li { (band_line(language, band)) }
+                            li { (band_line(language, band, tender)) }
                         }
                     }
                 }
@@ -360,8 +364,8 @@ pub fn wish_list(
     )
 }
 
-fn band_line(language: &str, band: &crate::model::DeliveryBand) -> String {
-    let fee = lira(band.fee_kurus);
+fn band_line(language: &str, band: &crate::model::DeliveryBand, tender: &Tender) -> String {
+    let fee = tender.text(band.fee_kurus);
     match band.kind.as_str() {
         "weight" => format!(
             "{} {} {}: {fee}",
@@ -372,7 +376,7 @@ fn band_line(language: &str, band: &crate::model::DeliveryBand) -> String {
         "amount" => format!(
             "{} {}: {fee}",
             word(language, "website.delivery.starts"),
-            lira(band.from_value)
+            tender.text(band.from_value)
         ),
         _ => format!("{} {fee}", word(language, "website.delivery.flat")),
     }

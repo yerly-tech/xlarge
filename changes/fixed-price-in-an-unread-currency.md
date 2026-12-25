@@ -1,0 +1,1 @@
+- A shop, event or course page, a cart and the product feed no longer fall back to Turkish lira when the workspace's currency cannot be read: they answer "not available right now" (503) and publish no price, and a form sent meanwhile changes nothing.

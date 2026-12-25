@@ -1,0 +1,1 @@
+- A cost centre's budget reads its portions at the places of the workspace's currency, on the budgets screen and where a blocking budget refuses an entry: 60 yen counted as 0.60 and 60 dinars as 600. A workspace in a currency of two places sees no change.

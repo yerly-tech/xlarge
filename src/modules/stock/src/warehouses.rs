@@ -14,6 +14,38 @@ use xlarge_platform::page::{Cursor, Listing, Page, SortKey, Source};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::read;
 
+/// Ana depo's id, opened when the workspace has none yet: a place is made on
+/// it before the seed has run. Read on the editor connection, which sees every
+/// company's warehouse.
+pub(crate) async fn default_warehouse(handle: &Handle) -> Result<String> {
+    let _writer = company::write_company(handle, None)?;
+    let find = async || -> Result<Option<String>> {
+        let mut response = handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM stock_warehouse WHERE code = 'ANA' LIMIT 1")
+            .await
+            .map_err(AppError::from)?;
+        let found: Vec<String> = response.take(0).map_err(AppError::from)?;
+        Ok(found.into_iter().next())
+    };
+    if let Some(warehouse) = find().await? {
+        return Ok(warehouse);
+    }
+    // Checked again beside the write: two starts at once open one.
+    handle
+        .guarded(
+            "IF array::len(SELECT VALUE id FROM stock_warehouse WHERE code = 'ANA' LIMIT 1) = 0 {
+                 CREATE stock_warehouse:ana SET code = 'ANA', name = 'Ana depo',
+                     company = type::record('company', 'the');
+             };",
+        )
+        .run()
+        .await?;
+    find()
+        .await?
+        .ok_or_else(|| AppError::internal("stock.warehouse_not_created"))
+}
+
 /// What a fresh workspace and an upgraded one both end on. Idempotent: a
 /// second run finds the warehouse, the places and the operation types already
 /// there and writes nothing that would move a version.
@@ -25,14 +57,11 @@ use xlarge_platform::wire::read;
 /// draws from when nobody names one.
 pub async fn ensure_default(handle: &Handle) -> Result<()> {
     let _writer = company::write_company(handle, None)?;
+    default_warehouse(handle).await?;
     handle
         .conn()
         .query(
             "
-IF array::len(SELECT VALUE id FROM stock_warehouse WHERE code = 'ANA' LIMIT 1) = 0 {
-    CREATE stock_warehouse:ana SET code = 'ANA', name = 'Ana depo',
-        company = type::record('company', 'the');
-};
 UPDATE stock_location SET
     warehouse = IF warehouse = NONE THEN
                     parent.warehouse ?? parent.parent.warehouse ?? parent.parent.parent.warehouse

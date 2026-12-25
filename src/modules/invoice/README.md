@@ -79,7 +79,11 @@ name it (spec 020).
   invoice keeps the EPC code instead.
 - **Files beside UBL-TR** (spec 191). An issued invoice is also Peppol BIS
   Billing 3.0 (UBL), UN/CEFACT CII D16B, XRechnung 3.0 as UBL and as CII,
-  and Factur-X EN 16931. Each is written and read back. A GLN is the
+  and Factur-X EN 16931. Each is written and read back. These formats hold
+  two decimal places, so an invoice in a currency of three (a dinar) is
+  added up again from its lines at two, and what separates that from the
+  amount owed is the file's rounding amount (BT-114); one with withheld VAT
+  is refused, because no term of the format holds it. A GLN is the
   electronic address, scheme 0088, when the partner has one. The tax number
   is the VAT id. XRechnung's buyer reference is the partner's Leitweg-ID
   when one is stored, otherwise the invoice note, otherwise the customer's

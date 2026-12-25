@@ -25,4 +25,4 @@ Ein Angebot sagt einem Kunden Position für Position und in einer Währung, was 
 - Um ein gesendetes oder abgelehntes Angebot zu ändern, klicken Sie auf **Überarbeiten**: Ein neuer Entwurf entsteht, das alte wird **Überarbeitet**. Ein angenommenes wird nicht überarbeitet.
 - Bei einer Annahme werden Inhaber und Manager benachrichtigt; **Auftrag anlegen** macht daraus einmal einen Kundenauftrag.
 - Ein Verkaufsteam, mit Leitung und Mitgliedern, kann auf dem Angebot stehen. Der Angebotsbildschirm zeigt den Namen des Teams.
-- Die Marge einer Position ist ihr Netto abzüglich der Kosten, in ganzen Kuruş. Ohne Kosten, oder bei einem Angebot in einer anderen Währung, steht Unbekannt, nie 0. Null heißt, die Position wurde zum Einstand verkauft.
+- Die Marge einer Position ist ihr Netto abzüglich der Kosten, eine ganze Zahl der kleinsten Währungseinheit. Ohne Kosten, oder bei einem Angebot in einer anderen Währung, steht Unbekannt, nie 0. Null heißt, die Position wurde zum Einstand verkauft.

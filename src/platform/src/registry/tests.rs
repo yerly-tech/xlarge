@@ -104,6 +104,7 @@ fn a_secret_is_replaced_wherever_it_is_and_whatever_it_is_called() {
         "cardNumber": "4242424242424242",
         "cvc": "918273",
         "cardToken": "tok-secret-card",
+        "merchantSalt": "salt-of-the-store",
     });
     let hidden = redact(value);
     let text = hidden.to_string();
@@ -116,6 +117,7 @@ fn a_secret_is_replaced_wherever_it_is_and_whatever_it_is_called() {
         "4242424242424242",
         "918273",
         "tok-secret-card",
+        "salt-of-the-store",
     ] {
         assert!(!text.contains(secret), "{secret} survived: {text}");
     }

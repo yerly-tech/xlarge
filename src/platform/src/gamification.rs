@@ -729,9 +729,10 @@ fn whole(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
         // An integer string stays that integer. A decimal string is money,
-        // half-up to two places, in whole cents. A float is not money.
+        // half-up to two places, in whole cents: a goal's target is typed in
+        // hundredths in every currency. A float is not money.
         Some(Value::String(text)) => text.parse().unwrap_or_else(|_| {
-            crate::arrange::kurus_of(&Value::String(text.clone())).unwrap_or(0)
+            crate::arrange::kurus_of(&Value::String(text.clone()), 2).unwrap_or(0)
         }),
         _ => 0,
     }

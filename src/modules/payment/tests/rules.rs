@@ -185,11 +185,11 @@ async fn one_link_and_one_document() -> Result<()> {
 }
 
 #[test]
-fn the_readme_matches_schema_12_and_the_providers_this_module_depends_on() {
+fn the_readme_matches_schema_13_and_the_providers_this_module_depends_on() {
     let readme = include_str!("../README.md");
     assert!(
-        readme.contains("| Schema version | 12 |"),
-        "module.toml is schema 12"
+        readme.contains("| Schema version | 13 |"),
+        "module.toml is schema 13"
     );
     assert!(
         readme.contains("| Depends on | bank, invoice, sales, partners |"),
@@ -209,7 +209,7 @@ fn the_readme_matches_schema_12_and_the_providers_this_module_depends_on() {
     }
     let schema = include_str!("../schema.surql");
     assert!(
-        schema.starts_with("-- payment, schema version 12:"),
+        schema.starts_with("-- payment, schema version 13:"),
         "the schema header still names an older version"
     );
 }

@@ -31,8 +31,8 @@ pub(crate) use guarded::first_real_error;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
 pub(crate) use guarded::{
-    RETRY_FOR, SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for,
-    define_again_on_conflict, pause_before,
+    SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for, define_again_on_conflict,
+    pause_before, worth_another_try,
 };
 use guarded::{refuse_early_return, refuse_own_transaction};
 use sign_in::{SigningIn, http_twin, open};
@@ -661,7 +661,7 @@ impl Guarded<'_> {
                 Err(err)
                     if err.code == "db.conflict"
                         && attempt < self.attempts
-                        && started.elapsed() < RETRY_FOR =>
+                        && worth_another_try(attempt, started) =>
                 {
                     tracing::debug!(attempt, "two writers collided; running the body again");
                     tokio::time::sleep(pause_before(attempt)).await;

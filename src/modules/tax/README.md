@@ -25,7 +25,7 @@ rate and keeps it; the tax amount is worked out on that line, never here.
   law changes a rate, the new one is a new row and the old one is put away, so
   every document priced at the old one still means the old one.
 - A declaration tag is a label of at most 40 characters (`declaration_tag`).
-  It is not a KDV-1 box: those boxes are enterprise filing (spec 186). A line
+  It is not a KDV-1 box: XL does not fill in the VAT return (spec 186). A line
   copies the tag when it is written. The community report that sums by tag
   lives on the invoice.
 - A formula, when a rate has one, is the tax amount instead of the per cent.

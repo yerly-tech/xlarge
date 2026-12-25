@@ -93,14 +93,9 @@ fn day_named(day: Option<&str>, field: &str) -> Result<Option<String>> {
     }
 }
 
-/// How many places a currency's amounts are written to: ISO 4217's, and two
-/// for a code the list does not have.
-pub async fn places_of(handle: &Handle, currency: &str) -> Result<u32> {
-    Ok(xlarge_module_currency::published::by_code(handle, currency)
-        .await?
-        .and_then(|found| u32::try_from(found.places).ok())
-        .unwrap_or(2))
-}
+/// How many places a currency's amounts are written to, from the module that
+/// owns the list.
+pub use xlarge_module_currency::published::places_of;
 
 pub(crate) async fn row(handle: &Handle, id: &str) -> Result<QuoteRow> {
     let (open, companies) = company::bound(handle);

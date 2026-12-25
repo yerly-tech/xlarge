@@ -9,7 +9,7 @@ pipeline's figures, and the website's inquiry form.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners; uses sales for a won lead's quote |
-| Schema version | 13 |
+| Schema version | 14 |
 
 ## The rules the database keeps
 
@@ -44,11 +44,11 @@ pipeline's figures, and the website's inquiry form.
 - Every write names the version it read.
 - Two leads join into the one opened first (spec 178, A36). An empty field is filled from the other. Worth and likelihood of nought count as empty. Where both are filled and they differ, the lead written later wins. Notes, activities, files and tags are joined. The other lead is not deleted: it keeps the id it was merged into, and one merge row stores the pair. A tag is a name a person types. A state the books refuse (won into lost, or lost into won) stays as it is, and the merge row keeps the state that was not applied.
 - An assignment rule names a team and, optionally, a region (spec 178, A36). The first rule in the user's sequence wins, including a rule that names no region. The team's members are taken in the order they were named, one assignment at a time. A lead or a deal with no region matches only a rule that names none.
-- Monthly recurring revenue is an amount typed on a deal, kept in whole kuruş. It is not the deal amount, and the deal amount is not divided by twelve. The figure adds won deals only. The won/lost report is separate: worth or amount in whole kuruş, by stage and lost reason, over the days they were decided.
-- A recurring plan is monthly, yearly or a number of months the owner names (spec 196). A deal keeps one plan and the amount one period comes to, in whole kuruş; its monthly figure is that amount over the plan's months, half up. A deal from before the plans keeps its monthly figure and is given no plan.
+- Monthly recurring revenue is an amount typed on a deal, kept in whole minor units of the workspace's currency with the places they were counted at (one kept before schema 14 was counted at two, and is read at the currency's own places without being rewritten). It is not the deal amount, and the deal amount is not divided by twelve. The figure adds won deals only. The won/lost report is separate: worth or amount in whole minor units of the workspace's currency, by stage and lost reason, over the days they were decided.
+- A recurring plan is monthly, yearly or a number of months the owner names (spec 196). A deal keeps one plan and the amount one period comes to, in the same minor units; its monthly figure is that amount over the plan's months, half up. A deal from before the plans keeps its monthly figure and is given no plan.
 - A meeting is planned from a deal through the port this module declares (spec 196, ADR 0050). The meetings module answers it; with no answer the deal shows no meetings and nothing fails, and planning one is refused in words. A deal lists its planned meetings and shows the next one on its card and in the deals list.
 - An activity plan is a named list of steps (spec 196). A step says the kind, the words, how many days after the plan is applied it is due, and whether the lead's salesperson or one named person is given it. Applying writes every step on a lead in one transaction; a merged lead or an empty plan is refused.
-- The forecast counts active leads with an expected closing day in that day's month, per salesperson and team (spec 196). Pipeline and forecast use one money rule (spec 200): convert each lead's worth to whole kuruş, multiply by likelihood, round that lead half up to one kuruş, then sum. The pipeline's grouped sums run in the database with the platform's half-up rule; grouping does not change a total, and an unrepresentable amount is `crm.amount_overflow`. Forecast totals count a lead once even when its person is in two teams.
+- The forecast counts active leads with an expected closing day in that day's month, per salesperson and team (spec 196). Pipeline and forecast use one money rule (spec 200): convert each lead's worth to whole minor units of the workspace's currency, multiply by likelihood, round that lead half up to one of them, then sum. The pipeline's grouped sums run in the database with the platform's half-up rule; grouping does not change a total, and an unrepresentable amount is `crm.amount_overflow`. Forecast totals count a lead once even when its person is in two teams.
 - A lead is offered the active leads and the partners that share its e-mail, its phone as E.164 or its company name (spec 196). Nothing is merged until a person picks one and uses the merge action already here.
 
 ## The rules in Rust

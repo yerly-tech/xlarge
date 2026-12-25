@@ -11,6 +11,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
 use crate::delivery;
+use crate::tender::places_of;
 
 use super::carts::load;
 use super::pricing::{bill_of, enough, fee_of, frozen_bill, goods_of, priced, quoted_lines};
@@ -120,14 +121,22 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
         .clone()
         .ok_or_else(|| AppError::new("website.cart.method").on_field("method"))?;
     let currency = currency_of(ctx).await?;
-    let lines = priced(ctx.handle(), &cart.id).await?;
+    let places = places_of(ctx.handle(), &currency).await?;
+    let lines = priced(ctx.handle(), &cart.id, places).await?;
     if lines.is_empty() {
         return Err(AppError::new("website.cart.empty"));
     }
     enough(ctx, &lines).await?;
     let goods = goods_of(&lines)?;
     let delivery = fee_of(ctx.handle(), &method, &lines, goods).await?;
-    let bill = bill_of(ctx.handle(), cart.coupon.as_deref(), goods, delivery).await?;
+    let bill = bill_of(
+        ctx.handle(),
+        cart.coupon.as_deref(),
+        goods,
+        delivery,
+        places,
+    )
+    .await?;
     let accepted = if terms.is_some() {
         Some(ctx.now())
     } else {
@@ -267,6 +276,8 @@ async fn place(ctx: &Ctx, cart_id: &str) -> Result<Order> {
         .method
         .clone()
         .ok_or_else(|| AppError::new("website.cart.method").on_field("method"))?;
+    let currency = currency_of(ctx).await?;
+    let places = places_of(ctx.handle(), &currency).await?;
     let quoted = if cart.quoted_total_kurus.is_some() {
         quoted_lines(ctx.handle(), &cart.id).await?
     } else {
@@ -276,7 +287,7 @@ async fn place(ctx: &Ctx, cart_id: &str) -> Result<Order> {
     let lines = if let Some(lines) = quoted {
         lines
     } else {
-        priced(ctx.handle(), &cart.id).await?
+        priced(ctx.handle(), &cart.id, places).await?
     };
     enough(ctx, &lines).await?;
     let (goods, delivery, bill) = if frozen {
@@ -295,16 +306,23 @@ async fn place(ctx: &Ctx, cart_id: &str) -> Result<Order> {
             goods,
             cart.quoted_discount_kurus.unwrap_or(0),
             total,
+            places,
         )
         .await?;
         (goods, delivery, bill)
     } else {
         let goods = goods_of(&lines)?;
         let delivery = fee_of(ctx.handle(), &method, &lines, goods).await?;
-        let bill = bill_of(ctx.handle(), cart.coupon.as_deref(), goods, delivery).await?;
+        let bill = bill_of(
+            ctx.handle(),
+            cart.coupon.as_deref(),
+            goods,
+            delivery,
+            places,
+        )
+        .await?;
         (goods, delivery, bill)
     };
-    let currency = currency_of(ctx).await?;
     if bill.total != opened.amount_kurus || currency != opened.currency {
         return Err(AppError::new("website.cart.too_much"));
     }
@@ -331,6 +349,7 @@ async fn place(ctx: &Ctx, cart_id: &str) -> Result<Order> {
             delivery,
             bill: &bill,
             currency: &currency,
+            places,
             method: &method_row.id,
             method_name: &method_row.name,
             lines: &lines,

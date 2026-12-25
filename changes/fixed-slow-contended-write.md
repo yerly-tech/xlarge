@@ -1,0 +1,1 @@
+- When two people save to the same record at once on a busy server, the save that has to wait is now tried at least six times. Before, a save whose first try took more than three seconds was told the server was busy after that single try.

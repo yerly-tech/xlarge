@@ -10,7 +10,8 @@
 //! takes the next one and remembers the place, so the following assignment
 //! continues the turn. Two teams keep two turns.
 //!
-//! Monthly revenue is an amount the person types, stored in whole minor currency units. It
+//! Monthly revenue is an amount the person types, stored in whole minor units
+//! of the workspace's currency with the places they were counted at. It
 //! is not the deal amount and it is not that amount divided by twelve. The
 //! report adds it for won deals only. The won/lost report is a different
 //! figure: the lead's worth or the deal's amount, also in whole minor currency units, grouped
@@ -160,12 +161,33 @@ fn chosen(mut rules: Vec<Candidate>, region: Option<&str>) -> Option<Candidate> 
         .find(|rule| matches_region(&rule.region, asked))
 }
 
-pub(crate) fn kurus_of(amount: Decimal) -> Result<i64> {
-    let rounded = amount.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+/// How many places this module's amounts have: the workspace's own currency's.
+pub(crate) async fn places(ctx: &Ctx) -> Result<u32> {
+    xlarge_platform::money::base_places(ctx, xlarge_module_sales::published::places_of).await
+}
+
+/// Ten to the `places`: how many minor units one of the currency has.
+pub(crate) fn scale_of(places: u32) -> Decimal {
+    Decimal::from(10_i64.pow(places.min(8)))
+}
+
+/// An amount as whole minor units at `places`, half up.
+pub(crate) fn kurus_of(amount: Decimal, places: u32) -> Result<i64> {
+    let rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     rounded
-        .checked_mul(Decimal::from(100))
+        .checked_mul(scale_of(places))
         .and_then(|minor| minor.to_i64())
         .ok_or_else(|| AppError::new("crm.amount_overflow"))
+}
+
+/// Whole minor units a deal keeps, counted at `kept` places, at `places`. One
+/// written before the places were recorded was counted at two.
+pub(crate) fn kept_at(minor: i64, kept: Option<i64>, places: u32) -> Result<i64> {
+    let kept = kept.and_then(|kept| u32::try_from(kept).ok()).unwrap_or(2);
+    if kept == places {
+        return Ok(minor);
+    }
+    kurus_of(Decimal::from(minor) / scale_of(kept), places)
 }
 
 pub(crate) fn whole_kurus(amount: Decimal) -> Result<i64> {
@@ -177,9 +199,10 @@ pub(crate) fn whole_kurus(amount: Decimal) -> Result<i64> {
         .ok_or_else(|| AppError::new("crm.amount_overflow"))
 }
 
-/// One lead's worth in whole kurus, weighted and rounded half up to one kurus.
-pub(crate) fn weighted_kurus(worth: Decimal, likelihood: i64) -> Result<i64> {
-    let worth = kurus_of(worth)?;
+/// One lead's worth in whole minor units at `places`, weighted and rounded half
+/// up to one of them.
+pub(crate) fn weighted_kurus(worth: Decimal, likelihood: i64, places: u32) -> Result<i64> {
+    let worth = kurus_of(worth, places)?;
     Decimal::from(worth)
         .checked_mul(Decimal::from(likelihood))
         .and_then(|raw| raw.checked_div(Decimal::ONE_HUNDRED))
@@ -529,11 +552,12 @@ pub async fn assign_deal(ctx: &Ctx, input: Assign) -> Result<Deal> {
 }
 
 pub async fn set_recurring(ctx: &Ctx, input: RecurringDraft) -> Result<Recurring> {
+    let places = places(ctx).await?;
     let monthly = match input.monthly {
         Some(amount) if amount < Decimal::ZERO => {
             return Err(AppError::new("crm.bad_mrr").on_field("monthly"));
         }
-        Some(amount) => Some(kurus_of(amount)?),
+        Some(amount) => Some(kurus_of(amount, places)?),
         None => None,
     };
     let deal = deals::deal(ctx, input.id.trim()).await?;
@@ -546,6 +570,7 @@ pub async fn set_recurring(ctx: &Ctx, input: RecurringDraft) -> Result<Recurring
         .guarded(
             "LET $moved = (UPDATE type::record('crm_deal', $id) SET
                  monthly_kurus = $monthly ?? NONE,
+                 monthly_places = IF $monthly = NONE OR $monthly = NULL THEN NONE ELSE $places END,
                  version = version + 1
              WHERE version = $version AND company_ref = type::record('company', $company)
              RETURN VALUE id);
@@ -555,6 +580,7 @@ pub async fn set_recurring(ctx: &Ctx, input: RecurringDraft) -> Result<Recurring
         .bind("id", deal.row.id.clone())
         .bind("version", input.version)
         .bind("monthly", monthly)
+        .bind("places", i64::from(places))
         .run()
         .await?;
     let (open, companies) = company::bound(ctx.handle());
@@ -575,24 +601,31 @@ pub async fn set_recurring(ctx: &Ctx, input: RecurringDraft) -> Result<Recurring
     row.ok_or_else(|| AppError::not_found("crm.no_such_deal"))
 }
 
-pub async fn mrr(handle: &Handle) -> Result<Mrr> {
+pub async fn mrr(ctx: &Ctx) -> Result<Mrr> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Kept {
+        monthly_kurus: i64,
+        monthly_places: Option<i64>,
+    }
+    let places = places(ctx).await?;
+    let handle = ctx.handle();
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT VALUE monthly_kurus FROM crm_deal
+            "SELECT monthly_kurus, monthly_places FROM crm_deal
              WHERE state = 'won' AND monthly_kurus != NONE AND {READ_IN_REF}"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let rows: Vec<i64> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Kept> = response.take(0).map_err(AppError::from)?;
     let mut monthly_kurus = 0i64;
     for row in rows {
         monthly_kurus = monthly_kurus
-            .checked_add(row)
+            .checked_add(kept_at(row.monthly_kurus, row.monthly_places, places)?)
             .ok_or_else(|| AppError::new("crm.amount_overflow"))?;
     }
     Ok(Mrr { monthly_kurus })
@@ -617,9 +650,10 @@ fn fold(
     into: &mut BTreeMap<(String, String, String), Acc>,
     kind: &str,
     rows: Vec<MoneyRow>,
+    places: u32,
 ) -> Result<()> {
     for row in rows {
-        let kurus = kurus_of(row.amount)?;
+        let kurus = kurus_of(row.amount, places)?;
         let key = (
             kind.to_string(),
             row.stage,
@@ -658,7 +692,8 @@ fn fold(
     Ok(())
 }
 
-pub async fn outcomes(handle: &Handle, start: &str, end: &str) -> Result<Vec<Outcome>> {
+pub async fn outcomes(ctx: &Ctx, start: &str, end: &str) -> Result<Vec<Outcome>> {
+    let handle = ctx.handle();
     let start = day(start, "start")?;
     let end = day(end, "end")?;
     if start > end {
@@ -689,8 +724,9 @@ pub async fn outcomes(handle: &Handle, start: &str, end: &str) -> Result<Vec<Out
     let deals: Vec<MoneyRow> = response.take(0).map_err(AppError::from)?;
     let leads: Vec<MoneyRow> = response.take(1).map_err(AppError::from)?;
     let mut grouped = BTreeMap::new();
-    fold(&mut grouped, "deal", deals)?;
-    fold(&mut grouped, "lead", leads)?;
+    let places = places(ctx).await?;
+    fold(&mut grouped, "deal", deals, places)?;
+    fold(&mut grouped, "lead", leads, places)?;
     Ok(grouped
         .into_iter()
         .map(|((kind, stage, reason), acc)| Outcome {
@@ -799,7 +835,7 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "Monthly recurring revenue of won deals, in whole kurus",
             personal: &[],
-            handler: |ctx, _| Box::pin(async move { out(&mrr(ctx.handle()).await?) }),
+            handler: |ctx, _| Box::pin(async move { out(&mrr(&ctx).await?) }),
         },
         ActionDef {
             name: "crm.outcomes",
@@ -812,7 +848,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let span: Span = read(input)?;
-                    out(&outcomes(ctx.handle(), &span.start, &span.end).await?)
+                    out(&outcomes(&ctx, &span.start, &span.end).await?)
                 })
             },
         },
@@ -861,23 +897,36 @@ mod tests {
     #[test]
     fn monthly_revenue_is_whole_kurus() {
         assert_eq!(
-            kurus_of(Decimal::from_str_exact("30.00").unwrap()).unwrap(),
+            kurus_of(Decimal::from_str_exact("30.00").unwrap(), 2).unwrap(),
             3000
         );
-        assert_eq!(
-            kurus_of(Decimal::from_str_exact("25.505").unwrap()).unwrap(),
-            2551
-        );
+        for (places, minor) in [(0, 26), (2, 2551), (3, 25505)] {
+            assert_eq!(
+                kurus_of(Decimal::from_str_exact("25.505").unwrap(), places).unwrap(),
+                minor
+            );
+        }
+    }
+
+    #[test]
+    fn what_a_deal_keeps_is_read_at_the_currency_s_places() {
+        // Yen written at hundredths before the places were recorded.
+        assert_eq!(kept_at(123_400, None, 0).unwrap(), 1234);
+        assert_eq!(kept_at(1234, Some(0), 0).unwrap(), 1234);
+        assert_eq!(kept_at(123, None, 3).unwrap(), 1230);
+        assert_eq!(kept_at(1234, Some(3), 3).unwrap(), 1234);
+        assert_eq!(kept_at(3000, None, 2).unwrap(), 3000);
+        assert_eq!(kept_at(3000, Some(2), 2).unwrap(), 3000);
     }
 
     #[test]
     fn weighted_value_rounds_each_lead_half_up_to_one_kurus() {
-        let half = weighted_kurus(Decimal::from_str_exact("0.01").unwrap(), 50).unwrap();
-        let other_half = weighted_kurus(Decimal::from_str_exact("0.02").unwrap(), 25).unwrap();
+        let half = weighted_kurus(Decimal::from_str_exact("0.01").unwrap(), 50, 2).unwrap();
+        let other_half = weighted_kurus(Decimal::from_str_exact("0.02").unwrap(), 25, 2).unwrap();
         assert_eq!((half, other_half), (1, 1));
         assert_eq!(half + other_half, 2, "two half-kurus results are not one");
         assert_eq!(
-            weighted_kurus(Decimal::MAX, 100)
+            weighted_kurus(Decimal::MAX, 100, 2)
                 .expect_err("an unrepresentable amount is refused")
                 .code,
             "crm.amount_overflow"

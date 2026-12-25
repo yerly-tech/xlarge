@@ -89,7 +89,7 @@ use unchanged::{
 /// The field names whose values are secrets, wherever they appear. Matched by
 /// name and at any depth, so a module that adds an action taking a `password`
 /// is covered without having to remember that it should be.
-const SECRETS: [&str; 33] = [
+const SECRETS: [&str; 34] = [
     "password",
     "newpassword",
     "new_password",
@@ -115,6 +115,8 @@ const SECRETS: [&str; 33] = [
     "accesstoken",
     "appsecret",
     "verifytoken",
+    // The salt PayTR signs with beside its key (spec 185).
+    "merchantsalt",
     // A card number, its CVC, and the provider token that pays (spec 192).
     // `number` is not here: an invoice number is not a secret. The card
     // field on the wire is `cardNumber`.
@@ -212,6 +214,8 @@ struct Tables {
     spoken_phrases: BTreeMap<&'static str, Vec<spoken::Phrase>>,
     inputs: BTreeMap<String, BTreeSet<String>>,
     lists: BTreeSet<String>,
+    /// Lists that answer by a whole name, as `answers_by_name` says.
+    by_name: BTreeSet<String>,
     /// The tables an automation rule may name (spec 178), as the manifests'
     /// `[[automation]]` entries say. One not here is closed to rules.
     rule_tables: BTreeMap<String, crate::automation::OpenTable>,

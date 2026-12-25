@@ -7,10 +7,11 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::base;
-use crate::draw;
 use crate::model::{
     BaseUnit, OptionalPick, ShopListing, ShownPrice, VariantAxis, VariantLink, VariantOffer,
 };
+
+use crate::tender::Tender;
 
 use super::LIST_FIELDS;
 use super::manage::listing;
@@ -182,8 +183,8 @@ async fn published_path(handle: &Handle, product: &str) -> Result<Option<String>
 ///
 /// None when the product does not vary: the page stays as it is today. The
 /// first real variant is chosen until the visitor picks a value. A value
-/// replaces the choice on its own attribute. Price is the listing's kurus
-/// plus the variant's extra. Stock, when the workspace has it, is that
+/// replaces the choice on its own attribute. Price is the listing's plus the
+/// variant's extra, in `tender`. Stock, when the workspace has it, is that
 /// variant's on hand. A combination with no variant is not for sale, and the
 /// shop does not create one.
 pub async fn variant_offer(
@@ -191,6 +192,7 @@ pub async fn variant_offer(
     item: &ShopListing,
     chosen: &[String],
     stock: bool,
+    tender: &Tender,
 ) -> Result<Option<VariantOffer>> {
     let Some((axes, variants)) = products::for_shop(handle, &item.product).await? else {
         return Ok(None);
@@ -199,12 +201,11 @@ pub async fn variant_offer(
     let found = variants
         .iter()
         .find(|variant| !variant.is_default && same_values(&variant.values, &selected));
-    let (price, variant_id) = match found {
-        Some(variant) => priced(item.price_kurus, variant.price_extra)
-            .map(|text| (Some(text), Some(variant.id.clone())))
-            .unwrap_or((None, None)),
-        None => (None, None),
-    };
+    let sold = found.and_then(|variant| {
+        let kurus = tender.priced(item.price_kurus, variant.price_extra)?;
+        Some((kurus, variant.id.clone()))
+    });
+    let (kurus, variant_id) = sold.unzip();
     let on_hand = match (stock, found) {
         (true, Some(variant)) => {
             let qty = xlarge_module_stock::published::on_hand_of(
@@ -239,7 +240,8 @@ pub async fn variant_offer(
         })
         .collect();
     Ok(Some(VariantOffer {
-        price,
+        price: kurus.map(|kurus| tender.text(kurus)),
+        kurus,
         on_hand,
         variant: variant_id,
         axes: links,
@@ -285,12 +287,6 @@ fn same_values(left: &[String], right: &[String]) -> bool {
     left == right
 }
 
-fn priced(base: Option<i64>, extra: i64) -> Option<String> {
-    let base = base.filter(|price| *price > 0)?;
-    let unit = base.checked_add(extra)?;
-    (unit > 0).then(|| draw::lira(unit))
-}
-
 fn shelf(qty: Decimal) -> String {
     qty.normalize().to_string()
 }
@@ -310,7 +306,11 @@ fn choice_href(slug: &str, values: &[String]) -> String {
 /// not vary shows its listing price. A product that varies shows the lowest
 /// positive (listing + extra) of its live non-default variants, with `from`.
 /// When none of those is a price, the listing price stands without `from`.
-pub async fn shown_price(handle: &Handle, item: &ShopListing) -> Result<Option<ShownPrice>> {
+pub async fn shown_price(
+    handle: &Handle,
+    item: &ShopListing,
+    tender: &Tender,
+) -> Result<Option<ShownPrice>> {
     let Some(base) = item.price_kurus.filter(|price| *price > 0) else {
         return Ok(None);
     };
@@ -326,12 +326,9 @@ pub async fn shown_price(handle: &Handle, item: &ShopListing) -> Result<Option<S
         if variant.is_default {
             continue;
         }
-        let Some(unit) = base.checked_add(variant.price_extra) else {
+        let Some(unit) = tender.priced(Some(base), variant.price_extra) else {
             continue;
         };
-        if unit <= 0 {
-            continue;
-        }
         lowest = Some(lowest.map_or(unit, |have| have.min(unit)));
     }
     match lowest {
@@ -352,10 +349,11 @@ pub async fn shown_price(handle: &Handle, item: &ShopListing) -> Result<Option<S
 pub async fn shown_prices(
     handle: &Handle,
     items: &[ShopListing],
+    tender: &Tender,
 ) -> Result<Vec<Option<ShownPrice>>> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        out.push(shown_price(handle, item).await?);
+        out.push(shown_price(handle, item, tender).await?);
     }
     Ok(out)
 }
@@ -388,20 +386,9 @@ pub async fn base_units(
 pub fn page_kurus(item: &ShopListing, offer: Option<&VariantOffer>) -> Option<i64> {
     if let Some(offer) = offer {
         offer.variant.as_ref()?;
-        return offer.price.as_deref().and_then(kurus_of_shown);
+        return offer.kurus;
     }
     item.price_kurus.filter(|price| *price > 0)
-}
-
-fn kurus_of_shown(text: &str) -> Option<i64> {
-    let text = text.trim().strip_suffix(" TRY")?;
-    let (whole, frac) = text.split_once('.')?;
-    if frac.len() != 2 {
-        return None;
-    }
-    let whole: i64 = whole.parse().ok()?;
-    let frac: i64 = frac.parse().ok()?;
-    whole.checked_mul(100)?.checked_add(frac)
 }
 
 /// Accessories with a published listing, offered when this product is added.

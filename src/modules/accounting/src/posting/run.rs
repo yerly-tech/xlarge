@@ -110,6 +110,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
     let mut drafter = Drafter::new(handle).await?;
     let sides = drafter.sides();
     let places = crate::intake::places(ctx).await?;
+    crate::budget::keep_places(ctx).await?;
     let mut ran = Ran::default();
     for document in documents {
         let standing = standing(handle, &document.document).await?;

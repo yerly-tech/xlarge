@@ -1,4 +1,7 @@
-//! Wall-clock budgets for tests that measure how fast work finishes.
+//! Wall-clock budgets for tests that measure how fast work finishes, and the
+//! one way a test reads the log.
+
+pub mod log;
 
 use std::ffi::OsStr;
 use std::num::NonZeroU64;

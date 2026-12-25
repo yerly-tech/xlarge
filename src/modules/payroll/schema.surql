@@ -1,3 +1,9 @@
+-- payroll, schema version 8: a line says which closed months of its person
+-- withheld too little income tax and by how much (`tax_short`,
+-- `tax_short_months`), and a run keeps the closed months it was worked out on
+-- (`closed_before`). Three fields added; no row is rewritten. Versions 1 to 7
+-- stay.
+--
 -- payroll, schema version 7: a company session reads the runs of its
 -- companies and writes none. A run is written only by the module's own
 -- actions, so it never closes without telling the books. Versions 1 to 6
@@ -114,6 +120,10 @@ DEFINE FIELD OVERWRITE state ON payroll_run TYPE string DEFAULT 'draft'
     ASSERT $value IN ['draft', 'reviewed', 'closed', 'cancelled'];
 DEFINE FIELD OVERWRITE worked_at ON payroll_run TYPE option<datetime>;
 DEFINE FIELD OVERWRITE closed_on ON payroll_run TYPE option<string>;
+-- The closed months of its company and year when it was last worked out. The
+-- minimum wage's exemption counts them, so it does not close once another
+-- month has joined them. None on a run worked out before the field.
+DEFINE FIELD OVERWRITE closed_before ON payroll_run TYPE option<array<string>>;
 DEFINE FIELD OVERWRITE created_by ON payroll_run TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE version ON payroll_run TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE payroll_run_of ON payroll_run FIELDS month;
@@ -198,6 +208,14 @@ DEFINE FIELD OVERWRITE stamp_tax_exemption ON payroll_line TYPE decimal DEFAULT 
 DEFINE FIELD OVERWRITE stamp_tax ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE net ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE employer_cost ON payroll_line TYPE decimal DEFAULT 0dec;
+-- What closed months withheld too little from this person, said when this
+-- month was worked out: the sum, and each month with its amount. The closed
+-- months stay as they were closed.
+DEFINE FIELD OVERWRITE tax_short ON payroll_line TYPE decimal DEFAULT 0dec;
+DEFINE FIELD OVERWRITE tax_short_months ON payroll_line TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE tax_short_months.*.month ON payroll_line TYPE string
+    ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE tax_short_months.*.amount ON payroll_line TYPE decimal;
 DEFINE INDEX OVERWRITE payroll_line_once ON payroll_line FIELDS run, employee UNIQUE;
 DEFINE INDEX OVERWRITE payroll_line_of ON payroll_line FIELDS employee;
 DEFINE EVENT OVERWRITE payroll_line_frozen ON TABLE payroll_line

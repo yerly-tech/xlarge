@@ -1,3 +1,8 @@
+-- payment, schema version 13: a provider keeps the store's number PayTR gives
+-- (`store_number`), which is shown. PayTR's salt is sealed beside its key on
+-- `payment_secret`. A row written before version 13 has neither, and the
+-- settings screen says to add them. Versions 1 to 12 stay.
+--
 -- payment, schema version 12: a transaction keeps the day it went done
 -- (`done_on`), and the invoice payment it records is paid on that day, so a
 -- delivery retried on a later day records it at the rate of the first. A row
@@ -34,13 +39,15 @@ DEFINE FIELD OVERWRITE enabled ON payment_provider TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE live ON payment_provider TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE fee_profile ON payment_provider TYPE option<string>
     ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE store_number ON payment_provider TYPE option<string>
+    ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 64);
 DEFINE FIELD OVERWRITE version ON payment_provider TYPE int DEFAULT 1;
 DEFINE EVENT OVERWRITE payment_provider_version_moves ON TABLE payment_provider
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
     THEN { THROW '{"code":"payment.stale","field":"version"}' };
 
--- The iyzico key and secret, sealed under the server's key. One row, id
--- `iyzico`. Definitions travel; the row does not (`door::KEPT_OUT`).
+-- A provider's key and secret, and PayTR's key and salt, sealed under the
+-- server's key. One row per provider, its id the provider's. Definitions travel; the row does not (`door::KEPT_OUT`).
 DEFINE TABLE OVERWRITE payment_secret SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE sealed_secret ON payment_secret TYPE string
     ASSERT string::len($value) > 0;

@@ -3,7 +3,8 @@
 
 use maud::{DOCTYPE, PreEscaped, html};
 
-use super::shared::{BASE, COMPARE, FACE, frame, lira, money, theme_name, theme_vars, word};
+use super::shared::{BASE, COMPARE, FACE, frame, theme_name, theme_vars, word};
+use crate::tender::Tender;
 
 /// The comparison page. Each column is one variant. On a narrow screen the
 /// table stacks (spec 187, B20).
@@ -12,6 +13,7 @@ pub fn compare(
     language: &str,
     page: &crate::model::ComparePage,
     notice: Option<&str>,
+    tender: &Tender,
 ) -> String {
     let theme = theme_name(theme);
     let css = format!("{}{}{}{}", FACE, theme_vars(theme), BASE, COMPARE);
@@ -67,7 +69,7 @@ pub fn compare(
                                         td {
                                             span class="compare-label" { (price) }
                                             @if let Some(kurus) = column.price {
-                                                (lira(kurus))
+                                                (tender.text(kurus))
                                             }
                                         }
                                     }
@@ -122,7 +124,7 @@ pub struct CheckoutPage {
     pub delivery_kurus: Option<i64>,
     pub discount_kurus: i64,
     pub total_kurus: i64,
-    pub currency: String,
+    pub tender: Tender,
     pub coupon: Option<String>,
     pub coupon_notice: Option<String>,
     pub distance_href: Option<String>,
@@ -182,16 +184,16 @@ pub fn checkout(theme: &str, language: &str, page: &CheckoutPage) -> String {
                         }
                         h2 { (word(language, "website.cart.summary")) }
                         @for line in &page.lines {
-                            p { (line.name) " " (line.qty) " " (money(line.line_kurus, &page.currency)) }
+                            p { (line.name) " " (line.qty) " " (page.tender.text(line.line_kurus)) }
                         }
-                        p { (word(language, "website.cart.goods")) " " (money(page.goods_kurus, &page.currency)) }
+                        p { (word(language, "website.cart.goods")) " " (page.tender.text(page.goods_kurus)) }
                         @if page.discount_kurus > 0 {
-                            p { (word(language, "website.cart.discount")) " " (money(page.discount_kurus, &page.currency)) }
+                            p { (word(language, "website.cart.discount")) " " (page.tender.text(page.discount_kurus)) }
                         }
                         @if let Some(delivery) = page.delivery_kurus {
-                            p { (word(language, "website.cart.delivery")) " " (money(delivery, &page.currency)) }
+                            p { (word(language, "website.cart.delivery")) " " (page.tender.text(delivery)) }
                         }
-                        p { (word(language, "website.cart.total")) " " (money(page.total_kurus, &page.currency)) }
+                        p { (word(language, "website.cart.total")) " " (page.tender.text(page.total_kurus)) }
                         p {
                             label {
                                 (word(language, "website.cart.coupon"))
@@ -335,9 +337,9 @@ fn checkout_step(theme: &str, language: &str, page: &CheckoutPage) -> String {
                             "review" => {
                                 h2 { (word(language, "website.cart.summary")) }
                                 @for line in &page.lines {
-                                    p { (line.name) " " (line.qty) " " (money(line.line_kurus, &page.currency)) }
+                                    p { (line.name) " " (line.qty) " " (page.tender.text(line.line_kurus)) }
                                 }
-                                p { (word(language, "website.cart.total")) " " (money(page.total_kurus, &page.currency)) }
+                                p { (word(language, "website.cart.total")) " " (page.tender.text(page.total_kurus)) }
                                 p {
                                     label {
                                         (word(language, "website.cart.email_label"))

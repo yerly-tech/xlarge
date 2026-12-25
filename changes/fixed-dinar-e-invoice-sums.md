@@ -1,0 +1,1 @@
+- A Peppol, XRechnung, CII or Factur-X file of an invoice in a currency of three decimal places adds up at the two places the format holds, and carries what is left as its rounding amount (BT-114). One with withheld VAT is refused in words (`invoice.file_cannot_agree`), because no term of the format holds it.

@@ -5,8 +5,10 @@
 //! names the token, and deleting the card tells the provider to forget it.
 //!
 //! The first adapters are iyzico and Stripe, each reached over the server's own
-//! egress and proved against a fake. Money crosses as whole minor currency
-//! units in both directions, never as a decimal.
+//! egress and proved against a fake. Money is whole minor units of its
+//! currency here, and crosses in the unit the provider's own document names for
+//! that currency (`units`). A currency it does not take is refused before
+//! anything is sent.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -45,11 +47,12 @@ pub struct Token {
     pub last_four: String,
 }
 
-/// One charge: whole minor currency units, in the workspace's currency.
+/// One charge: whole minor units of `currency`, which has `places`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Charge {
     pub amount_kurus: i64,
     pub currency: String,
+    pub places: u32,
     pub description: String,
     /// Sent to a provider that takes one, so the same charge asked again is
     /// one charge there too. Made from this workspace's claim on the charge,
@@ -332,11 +335,12 @@ impl Cards for Providers {
             }
             match provider {
                 "iyzico" => {
+                    let price = counted(provider, charge)?.words();
                     let body = serde_json::json!({
                         "locale": "tr",
                         "conversationId": charge.description,
-                        "price": kurus_words(charge.amount_kurus),
-                        "paidPrice": kurus_words(charge.amount_kurus),
+                        "price": price,
+                        "paidPrice": price,
                         "currency": charge.currency,
                         "cardToken": token,
                         "paymentGroup": "PRODUCT",
@@ -380,7 +384,7 @@ impl Cards for Providers {
                 "stripe" => {
                     let body = format!(
                         "amount={}&currency={}&payment_method={}&confirm=true&description={}",
-                        charge.amount_kurus,
+                        counted(provider, charge)?.units,
                         encode(&charge.currency.to_ascii_lowercase()),
                         encode(token),
                         encode(&charge.description)
@@ -528,12 +532,14 @@ fn tail(digits: &str) -> String {
     digits[len.saturating_sub(4)..].to_string()
 }
 
-/// Whole minor currency units as the decimal words a provider asks for: `12345` is
-/// `"123.45"`. Never a float, and never rounded twice.
-pub fn kurus_words(kurus: i64) -> String {
-    let lira = kurus / 100;
-    let cents = kurus % 100;
-    format!("{lira}.{cents:02}")
+/// A charge as its provider counts it.
+fn counted(provider: &str, charge: &Charge) -> Result<crate::units::Counted> {
+    crate::units::sent(
+        provider,
+        charge.amount_kurus,
+        &charge.currency,
+        charge.places,
+    )
 }
 
 fn encode(text: &str) -> String {
@@ -742,13 +748,22 @@ pub async fn charge(ctx: &xlarge_platform::context::Ctx, asking: Charging) -> Re
     }
     let card = one(ctx.handle(), &asking.card).await?;
     let (key, base) = provider_settings(&card.provider)?;
+    let currency = match asking
+        .currency
+        .map(|currency| currency.trim().to_ascii_uppercase())
+        .filter(|currency| !currency.is_empty())
+    {
+        Some(currency) => currency,
+        None => {
+            xlarge_platform::tenant::get_by_handle(ctx)
+                .await?
+                .base_currency
+        }
+    };
     let mut charge = Charge {
         amount_kurus: asking.amount_kurus,
-        currency: asking
-            .currency
-            .map(|currency| currency.trim().to_ascii_uppercase())
-            .filter(|currency| !currency.is_empty())
-            .unwrap_or_else(|| "TRY".into()),
+        places: xlarge_module_sales::published::places_of(ctx.handle(), &currency).await?,
+        currency,
         description: asking.description.unwrap_or_else(|| {
             format!(
                 "Charge on {}",
@@ -883,6 +898,8 @@ fn took_nothing(err: &AppError) -> bool {
         "payment.card_no_key"
         | "payment.card_bad_amount"
         | "payment.card_unknown_provider"
+        | "payment.provider_currency"
+        | "payment.provider_amount"
         | "payment.card_declined"
         | "egress.address_refused"
         | "egress.https_only"
@@ -999,6 +1016,7 @@ mod tests {
                 &Charge {
                     amount_kurus: 12345,
                     currency: "TRY".into(),
+                    places: 2,
                     description: "An order".into(),
                     idempotency_key: Some("xlarge-card-charge-1".into()),
                 },
@@ -1043,6 +1061,7 @@ mod tests {
                 &Charge {
                     amount_kurus: 999,
                     currency: "TRY".into(),
+                    places: 2,
                     description: "A coffee".into(),
                     idempotency_key: None,
                 },
@@ -1055,6 +1074,53 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&calls[0].body).expect("json");
         assert_eq!(body["price"], "9.99");
         assert_eq!(body["cardToken"], "iyz-token");
+        Ok(())
+    }
+
+    /// Yen, dinars and lira through both adapters: each in the unit the
+    /// provider's document names, and nothing sent for a currency it does not.
+    #[tokio::test]
+    async fn a_charge_is_sent_as_the_provider_counts_its_currency() -> Result<()> {
+        for (provider, currency, places, sent) in [
+            ("iyzico", "TRY", 2, Some("\"price\":\"12.34\"")),
+            ("iyzico", "JPY", 0, None),
+            ("iyzico", "KWD", 3, None),
+            ("stripe", "TRY", 2, Some("amount=1234&currency=try")),
+            ("stripe", "JPY", 0, Some("amount=1234&currency=jpy")),
+            ("stripe", "KWD", 3, None),
+            ("stripe", "ISK", 0, Some("amount=123400&currency=isk")),
+        ] {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let port = at(
+                200,
+                r#"{"id":"pi_1","paymentId":"pay-1","status":"succeeded"}"#,
+                seen.clone(),
+            );
+            let charge = Charge {
+                amount_kurus: 1234,
+                currency: currency.into(),
+                places,
+                description: "A coffee".into(),
+                idempotency_key: None,
+            };
+            let charged = port
+                .charge(provider, "token", &charge, Some("k"), "https://pay.example")
+                .await;
+            let calls = seen.lock().expect("seen");
+            match sent {
+                Some(sent) => {
+                    assert_eq!(charged?.amount_kurus, 1234, "{provider} {currency}");
+                    let body = String::from_utf8_lossy(&calls[0].body);
+                    assert!(body.contains(sent), "{provider} {currency}: {body}");
+                }
+                None => {
+                    let why = charged.expect_err("a currency it does not take");
+                    assert_eq!(why.code, "payment.provider_currency");
+                    assert!(took_nothing(&why), "the same key may try again");
+                    assert!(calls.is_empty(), "{provider} {currency}: nothing is sent");
+                }
+            }
+        }
         Ok(())
     }
 

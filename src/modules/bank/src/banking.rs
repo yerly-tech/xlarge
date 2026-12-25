@@ -446,6 +446,38 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
     }
 }
 
+/// The line an account has under one id, as far as a file can tell it.
+#[derive(Debug, serde::Deserialize, surrealdb::types::SurrealValue)]
+pub(crate) struct Recorded {
+    pub day: String,
+    pub direction: String,
+    pub amount: Decimal,
+    pub description: String,
+}
+
+pub(crate) async fn recorded(
+    handle: &Handle,
+    account: &str,
+    bank_id: &str,
+) -> Result<Option<Recorded>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT day, direction, amount, description FROM bank_line \
+             WHERE account = type::record('bank_account', $account) AND bank_id = $bank_id \
+             AND {READ_IN} LIMIT 1"
+        ))
+        .bind(("account", account.to_string()))
+        .bind(("bank_id", bank_id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
 /// How many lines are which, worked out (462).
 pub async fn summary(handle: &Handle) -> Result<Summary> {
     let (open, companies) = company::bound(handle);

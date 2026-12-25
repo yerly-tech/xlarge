@@ -8,7 +8,7 @@ use crate::model::{At, DealRow, Losing, MovingDeal, Stage, StageRobot};
 use crate::pipeline;
 
 use super::pipelines::today;
-use super::reading::{deal_company, deal_row};
+use super::reading::{deal_company, deal_row, shown_row};
 
 const ROBOTS: [&str; 3] = ["remind", "todo", "quote"];
 
@@ -53,7 +53,7 @@ pub async fn move_deal(ctx: &Ctx, input: MovingDeal) -> Result<DealRow> {
         .bind("today", today(ctx))
         .run()
         .await?;
-    deal_row(handle, &input.id).await
+    shown_row(ctx, &input.id).await
 }
 
 /// Won. The stage stays, so a later reopen is back where it was. Already won
@@ -86,7 +86,7 @@ pub async fn win_deal(ctx: &Ctx, at: At) -> Result<DealRow> {
         .bind("today", today(ctx))
         .run()
         .await?;
-    deal_row(handle, &at.id).await
+    shown_row(ctx, &at.id).await
 }
 
 /// Lost, with one of the reasons spec 091 already keeps. A note may come
@@ -136,7 +136,7 @@ pub async fn lose_deal(ctx: &Ctx, input: Losing) -> Result<DealRow> {
         .bind("today", today(ctx))
         .run()
         .await?;
-    deal_row(handle, &input.id).await
+    shown_row(ctx, &input.id).await
 }
 
 /// Back to active, in the stage it left. This is a new stay only as far as a
@@ -172,7 +172,7 @@ pub async fn reopen_deal(ctx: &Ctx, at: At) -> Result<DealRow> {
         .bind("today", today(ctx))
         .run()
         .await?;
-    deal_row(handle, &at.id).await
+    shown_row(ctx, &at.id).await
 }
 
 pub async fn set_stage_robot(handle: &Handle, input: StageRobot) -> Result<Stage> {

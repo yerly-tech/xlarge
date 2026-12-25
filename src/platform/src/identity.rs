@@ -189,6 +189,7 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// (`import_job.companies`). Option: a job from before is read by its claim,
 /// and no old row is rewritten. Import tables are private to the editor.
 /// 110 holds a refused letter for the owner and remembers why.
+/// 111 defines `fn::name_key`, what a module's index on whole names holds.
 /// 112 keeps the company on a waiting assistant step, the approval request
 /// on a retry key, and on an approval request the record id of the approved
 /// write and what the card its asker pressed had shown. All are optional.

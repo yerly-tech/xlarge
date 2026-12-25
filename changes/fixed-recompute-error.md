@@ -1,0 +1,1 @@
+- When bringing a workspace's stored rows up to a new schema fails, the server now reports the refusal that stopped it instead of an unexpected error.

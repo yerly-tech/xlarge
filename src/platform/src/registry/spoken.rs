@@ -46,7 +46,20 @@ impl Registry {
         self.tables.spoken.values()
     }
 
+    /// Whether this list takes `named` and answers from an index.
+    pub fn answers_by_name(&self, action: &str) -> bool {
+        self.tables.by_name.contains(action)
+    }
+
     pub fn declare_spoken(&mut self, manifest: &ModuleManifest) -> Result<()> {
+        for list in &manifest.answers_by_name {
+            if owner(list) != manifest.key || !self.tables.lists.contains(list) {
+                return Err(AppError::internal("registry.named_not_list")
+                    .with("module", &manifest.key)
+                    .with("action", list));
+            }
+            self.tables_mut().by_name.insert(list.clone());
+        }
         for entry in &manifest.spoken {
             self.add_spoken(manifest, entry).map_err(|error| {
                 error

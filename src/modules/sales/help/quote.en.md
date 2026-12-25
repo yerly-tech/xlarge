@@ -25,4 +25,4 @@ A quote tells a customer what you offer, line by line, in one currency.
 - To change a sent or rejected quote, click **Revise**: a new draft opens and the old one becomes **Revised**. An accepted quote is not revised.
 - When a quote is accepted, the owner and managers are told; **Make the order** turns it into a sales order, once.
 - A sales team, its leader and its members, can be named on the quote. The quote's screen shows the team's name.
-- A line's margin is its net minus its cost, in whole kuruş. No cost, or a quote in another currency, is Unknown, never 0. Zero means the line was sold at cost.
+- A line's margin is its net minus its cost, a whole number of the currency's smallest unit. No cost, or a quote in another currency, is Unknown, never 0. Zero means the line was sold at cost.

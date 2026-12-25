@@ -23,4 +23,4 @@ Satış siparişi, müşterinin teslim edilmesini istediği şeyleri tutar. Kabu
 - Bir teklif yalnızca bir kez siparişe çevrilir.
 - **Satışçı** siparişi yazan kişidir ve taslakta değiştirilebilir. **Satış performansı** ekranı onaylanan siparişleri satışçıya göre sayar.
 - Teklife yazılmış satış ekibi, tekliften yazılan siparişe kopyalanır. Sipariş ekranı ekibin adını gösterir.
-- Bir satırın marjı, net tutarından maliyeti düşülmüş halidir, tam kuruş olarak. Maliyet yoksa ya da sipariş başka bir para birimindeyse marj Bilinmiyor'dur, asla 0 değil. Sıfır, satırın maliyetine satıldığı anlamına gelir.
+- Bir satırın marjı, net tutarından maliyeti düşülmüş halidir, para biriminin en küçük biriminin tam sayısı olarak. Maliyet yoksa ya da sipariş başka bir para birimindeyse marj Bilinmiyor'dur, asla 0 değil. Sıfır, satırın maliyetine satıldığı anlamına gelir.

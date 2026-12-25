@@ -213,7 +213,7 @@
 "trainings.title.attempt_history" = "Attempt history"
 "trainings.title.competence_history" = "Competence history"
 "trainings.outside.closed" = "This course is not on the site."
-"trainings.outside.price" = "The price is a whole number of kuruş, or the course is free."
+"trainings.outside.price" = "The price is a whole number of the currency's smallest unit, or the course is free."
 "trainings.outside.email" = "That is not an e-mail address."
 "trainings.outside.no_payment" = "Payments are not on for this workspace."
 "trainings.outside.not_in" = "This lesson opens when the course is free or paid."

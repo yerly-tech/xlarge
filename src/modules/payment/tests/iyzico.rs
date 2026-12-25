@@ -132,6 +132,8 @@ fn saving(api_key: &str, secret: &str) -> Save {
         live: false,
         api_key: Some(api_key.into()),
         secret: Some(secret.into()),
+        store_number: None,
+        merchant_salt: None,
         fee_profile: None,
         iban: None,
         currency: None,

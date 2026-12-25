@@ -45,6 +45,10 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
@@ -54,7 +58,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -286,7 +290,7 @@ async fn won_recurring_deals_sum_to_mrr_and_outcomes_group_by_stage_and_reason()
         },
     )
     .await?;
-    assert_eq!(depth::mrr(&world.handle).await?.monthly_kurus, 5550);
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, 5550);
     deals::reopen_deal(
         &world.seller,
         At {
@@ -295,7 +299,7 @@ async fn won_recurring_deals_sum_to_mrr_and_outcomes_group_by_stage_and_reason()
         },
     )
     .await?;
-    assert_eq!(depth::mrr(&world.handle).await?.monthly_kurus, 3000);
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, 3000);
 
     let lost = deals::open_deal(&world.seller, opening("Lost", &customer, "10.00")).await?;
     let lost = depth::set_recurring(
@@ -317,7 +321,7 @@ async fn won_recurring_deals_sum_to_mrr_and_outcomes_group_by_stage_and_reason()
         },
     )
     .await?;
-    assert_eq!(depth::mrr(&world.handle).await?.monthly_kurus, 3000);
+    assert_eq!(depth::mrr(&world.seller).await?.monthly_kurus, 3000);
 
     let won_lead = lead(&world.seller, "Won lead", "80.00").await?;
     pipeline::win(
@@ -342,7 +346,7 @@ async fn won_recurring_deals_sum_to_mrr_and_outcomes_group_by_stage_and_reason()
     .await?;
 
     let day = kept.decided_on.clone().expect("the day it was won");
-    let rows = depth::outcomes(&world.handle, &day, &day).await?;
+    let rows = depth::outcomes(&world.seller, &day, &day).await?;
     let deal_won = row(&rows, "deal", true);
     assert_eq!(deal_won.won, 1);
     assert_eq!(deal_won.lost, 0);
@@ -357,13 +361,13 @@ async fn won_recurring_deals_sum_to_mrr_and_outcomes_group_by_stage_and_reason()
     assert_eq!(row(&rows, "lead", false).lost_kurus, 2000);
     assert!(rows.windows(2).all(|pair| pair[0].kind <= pair[1].kind));
 
-    let quiet = depth::outcomes(&world.handle, "2020-01-01", "2020-01-02").await?;
+    let quiet = depth::outcomes(&world.seller, "2020-01-01", "2020-01-02").await?;
     assert!(quiet.is_empty());
-    let backwards = depth::outcomes(&world.handle, "2026-12-01", "2026-01-01")
+    let backwards = depth::outcomes(&world.seller, "2026-12-01", "2026-01-01")
         .await
         .expect_err("the end is first");
     assert_eq!(code(&backwards), "crm.outcome_range");
-    let bad = depth::outcomes(&world.handle, "yesterday", &day)
+    let bad = depth::outcomes(&world.seller, "yesterday", &day)
         .await
         .expect_err("not a day");
     assert_eq!(code(&bad), "crm.bad_day");

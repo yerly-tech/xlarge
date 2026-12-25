@@ -149,6 +149,12 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     );
     assert!(html.contains("Guest"), "{html}");
     assert!(html.contains("15.00 TRY"), "{html}");
+    let mut abroad = page::load(&handle, &event).await?.expect("the page");
+    for (code, places, price) in [("JPY", 0, "1500 JPY"), ("KWD", 3, "1.500 KWD")] {
+        abroad.places = places;
+        let html = page::html("default", "en", &abroad, code, None, None);
+        assert!(html.contains(price), "{html}");
+    }
     assert!(html.contains("Free"), "{html}");
     assert!(!html.contains("Later"), "{html}");
     assert!(!html.contains("Late"), "{html}");
@@ -303,6 +309,8 @@ async fn paying(db: &Db, handle: &Handle) -> Result<Ctx> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -432,6 +440,8 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: Some("TR330006100519786457841326".into()),
             currency: Some("TRY".into()),

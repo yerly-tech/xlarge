@@ -79,6 +79,8 @@ async fn scripted_demo() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: Some("payment.fee".into()),
             iban: None,
             currency: None,

@@ -3,6 +3,8 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use serde_json::Value;
 
+use crate::tender::Tender;
+
 /// The face every theme names. The file is the web client's own Inter, served
 /// by the site host. A reader whose browser has not fetched it yet still has
 /// a face: the stack falls back to the letters already on the machine.
@@ -93,11 +95,15 @@ pub(super) fn frame(
     .into_string()
 }
 
-pub(super) fn base_line(language: &str, unit: Option<&crate::model::BaseUnit>) -> Markup {
+pub(super) fn base_line(
+    language: &str,
+    unit: Option<&crate::model::BaseUnit>,
+    tender: &Tender,
+) -> Markup {
     html! {
         @if let Some(unit) = unit {
             p {
-                span { (lira(unit.kurus)) }
+                span { (tender.text(unit.kurus)) }
                 " "
                 span { (per_word(language, &unit.per)) }
             }
@@ -115,17 +121,9 @@ pub(super) fn per_word(language: &str, per: &str) -> String {
     word(language, code)
 }
 
-/// Whole kuruş as lira, by integer division. 1500 is `15.00 TRY`.
+/// Whole kuruş as lira. 1500 is `15.00 TRY`.
 pub fn lira(kurus: i64) -> String {
-    let whole = kurus.div_euclid(100);
-    let frac = kurus.rem_euclid(100);
-    format!("{whole}.{frac:02} TRY")
-}
-
-pub(super) fn money(kurus: i64, currency: &str) -> String {
-    let whole = kurus.div_euclid(100);
-    let frac = kurus.rem_euclid(100);
-    format!("{whole}.{frac:02} {currency}")
+    Tender::lira().text(kurus)
 }
 
 pub fn word(language: &str, code: &str) -> String {

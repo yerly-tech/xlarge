@@ -19,8 +19,8 @@ pub(crate) use pipelines::pipeline_company;
 pub use pipelines::{
     add_pipeline, carry, first_of, open_of, pipelines, require_pipeline, sales_id,
 };
-pub(crate) use reading::deal_company;
 pub use reading::{deal, deal_row, deals, figures, open_deal_stages};
+pub(crate) use reading::{deal_company, shown_row};
 pub use robot::{
     ROBOT_GRANTS, ROBOT_NAME, ROBOT_SOURCE, robot_quote, robot_remind, robot_todo, stage_robot,
 };

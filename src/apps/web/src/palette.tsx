@@ -286,8 +286,11 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
     const printable = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
     if (printable && document.activeElement !== field) {
       event.preventDefault();
-      setTyped(typed() + event.key);
-      lookFor(typed());
+      // Kept here: a signal just written still answers with what it held
+      // before, and the search went out without the letter just typed.
+      const text = typed() + event.key;
+      setTyped(text);
+      lookFor(text);
       setAt(0);
       field?.focus();
       return;

@@ -349,7 +349,7 @@ async fn a_model_s_words_are_never_logged_whatever_rust_log_says() {
                 .with_ansi(false)
                 .with_writer(move || writer.clone()),
         );
-    let _scope = tracing::subscriber::set_default(subscriber);
+    let _scope = xlarge_platform::test_support::log::listen(subscriber);
     tracing::trace!(target: "rig::completions", "request: words-never-logged-1");
     tracing::trace!(target: "rig::streaming", "chunk: words-never-logged-2");
     tracing::trace!(target: "anthropic", "words-never-logged-3");
