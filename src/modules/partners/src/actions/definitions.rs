@@ -4,7 +4,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::Page;
 use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef};
 
-use super::{archive, create, get, list, restore, set_auto_post, suppliers, update};
+use super::{archive, create, get, list, named, restore, set_auto_post, suppliers, update};
 use crate::depth;
 use crate::model::{
     NewPartner, NewPartnerBank, NewPartnerTag, NewPlace, PartnerEdit, PartnerTagChange,
@@ -113,6 +113,18 @@ const PERSONAL: &[&str] = &[
     "endpointId",
 ];
 
+/// What the list keeps out of the chain: the same, and the whole name it is
+/// asked for, which is a person's as much as the one it finds.
+const LISTED: &[&str] = &{
+    let mut all = ["named"; PERSONAL.len() + 1];
+    let mut at = 0;
+    while at < PERSONAL.len() {
+        all[at] = PERSONAL[at];
+        at += 1;
+    }
+    all
+};
+
 pub fn definitions() -> Vec<ActionDef> {
     let mut actions = vec![
         ActionDef {
@@ -154,11 +166,16 @@ pub fn definitions() -> Vec<ActionDef> {
             confirm: false,
             script_safe: true,
             summary: "A page of partners",
-            personal: PERSONAL,
+            personal: LISTED,
             handler: |ctx, input| {
                 Box::pin(async move {
                     let args: ListArgs = xlarge_platform::wire::read(input)?;
-                    let listing = list(ctx.handle(), args.page, args.include_archived).await?;
+                    let listing = match &args.named {
+                        Some(name) => {
+                            named(ctx.handle(), args.page, args.include_archived, name).await?
+                        }
+                        None => list(ctx.handle(), args.page, args.include_archived).await?,
+                    };
                     xlarge_platform::page::answer(listing).await
                 })
             },
@@ -545,6 +562,9 @@ struct ListArgs {
     page: Page,
     #[serde(default)]
     include_archived: bool,
+    /// A whole name: only the rows that may have it.
+    #[serde(default)]
+    named: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

@@ -210,6 +210,8 @@ struct Tables {
     spoken_phrases: BTreeMap<&'static str, Vec<spoken::Phrase>>,
     inputs: BTreeMap<String, BTreeSet<String>>,
     lists: BTreeSet<String>,
+    /// Lists that answer by a whole name, as `answers_by_name` says.
+    by_name: BTreeSet<String>,
     /// The tables an automation rule may name (spec 178), as the manifests'
     /// `[[automation]]` entries say. One not here is closed to rules.
     rule_tables: BTreeMap<String, crate::automation::OpenTable>,

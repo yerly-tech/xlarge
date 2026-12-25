@@ -1386,6 +1386,7 @@
 "registry.spoken_unknown_input" = "The action has no such input."
 "registry.spoken_inputs_unknown" = "No inputs are known for this action."
 "registry.spoken_record_not_list" = "The record source must list records."
+"registry.named_not_list" = "A list that answers by name must be one of the module's own lists."
 "registry.spoken_record_step_up" = "The record source requires a fresh sign-in."
 "registry.spoken_unknown_action" = "Something went wrong at our end."
 "registry.spoken_unknown_field" = "Something went wrong at our end."

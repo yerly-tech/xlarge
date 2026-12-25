@@ -17,3 +17,33 @@ pub fn suffix_end(text: &str, end: usize) -> usize {
     }
     at
 }
+
+/// The condition a list adds when it is asked for a whole name (`named`, for
+/// a list in its module's `answers_by_name`). The table keeps `name_key`, an
+/// indexed `fn::name_key` of what the list calls a row. The empty key is a name
+/// no key can tell, and `NONE` a row its own guard kept from being given one:
+/// both are answered for the caller to compare.
+pub const NAMED: &str = "name_key IN [$name_key, $bare_name_key, '', NONE]";
+
+/// What [`NAMED`] binds: the name's key, and the key of the name without a
+/// Turkish suffix after its last apostrophe.
+pub fn named_binds(name: &str) -> [(&'static str, serde_json::Value); 2] {
+    let bare = name
+        .rfind(['\'', '’', '`'])
+        .filter(|&at| suffix_end(name, at) == name.len())
+        .map_or(name, |at| &name[..at]);
+    [
+        ("name_key", key(name).into()),
+        ("bare_name_key", key(bare).into()),
+    ]
+}
+
+/// `fn::name_key` for a name somebody asks for, in its composed spelling. A
+/// name the database gives the empty key has one here that no row holds.
+pub fn key(name: &str) -> String {
+    crate::i18n::fold_key(&name.replace("i\u{307}", "i"))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('\u{3C2}', "\u{3C3}")
+}
