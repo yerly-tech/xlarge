@@ -384,7 +384,8 @@ jobs:
     needs: paths
     if: github.event_name != 'schedule' && needs.paths.outputs.phone == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 12 minutes with an empty cache (2026-12-25), most of it nsh's runner.
+    timeout-minutes: 25
     permissions:
       contents: read
     env:
