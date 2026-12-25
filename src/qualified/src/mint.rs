@@ -150,6 +150,11 @@ impl Key {
         sequence(&[&algorithm, &bits(&self.bits())])
     }
 
+    /// The same key, for PSS only and with this hash and salt.
+    pub(crate) fn info_for_pss(&self, hash: Hash, salt: u64) -> Vec<u8> {
+        sequence(&[&pss_algorithm(hash, salt), &bits(&self.bits())])
+    }
+
     /// The AlgorithmIdentifier beside a signature.
     pub(crate) fn algorithm(&self) -> Vec<u8> {
         match self.scheme {
@@ -351,6 +356,18 @@ pub(crate) struct Said {
     pub(crate) until: Option<i64>,
     pub(crate) produced: i64,
     pub(crate) nonce: Option<Vec<u8>>,
+    /// Extensions beside the answer about this certificate.
+    pub(crate) beside: Vec<Extension>,
+}
+
+/// The moment the key was no longer its holder's.
+pub(crate) fn invalid_since(at: i64) -> Extension {
+    ("2.5.29.24", false, long_time(at))
+}
+
+/// An extension nobody knows, that has to be understood.
+pub(crate) fn strange() -> Extension {
+    ("1.2.3.4.5", true, number(1))
 }
 
 impl Said {
@@ -361,6 +378,7 @@ impl Said {
             until: Some(at + DAY),
             produced: at,
             nonce: None,
+            beside: Vec::new(),
         }
     }
 }
@@ -386,7 +404,12 @@ pub(crate) fn ocsp(said: &Said, serial: u64, issuer: &Holder, responder: &Holder
         .until
         .map(|until| tlv(0xa0, &long_time(until)))
         .unwrap_or_default();
-    let single = sequence(&[&id, &status, &long_time(said.from), &until]);
+    let beside = if said.beside.is_empty() {
+        Vec::new()
+    } else {
+        tlv(0xa1, &extensions(&said.beside))
+    };
+    let single = sequence(&[&id, &status, &long_time(said.from), &until, &beside]);
     let nonce = said
         .nonce
         .as_ref()
@@ -420,11 +443,36 @@ pub(crate) fn crl(
     until: i64,
     more: &[Extension],
 ) -> Vec<u8> {
+    let revoked: Vec<Entry> = revoked
+        .iter()
+        .map(|(serial, at, reason)| (*serial, *at, vec![because(*reason)]))
+        .collect();
+    crl_of(issuer, &revoked, from, until, more)
+}
+
+pub(crate) fn because(reason: u8) -> Extension {
+    ("2.5.29.21", false, tlv(der::ENUMERATED, &[reason]))
+}
+
+/// A number on a list, the time it got there and what is said beside it.
+pub(crate) type Entry = (u64, i64, Vec<Extension>);
+
+pub(crate) fn crl_of(
+    issuer: &Holder,
+    revoked: &[Entry],
+    from: i64,
+    until: i64,
+    more: &[Extension],
+) -> Vec<u8> {
     let entries: Vec<u8> = revoked
         .iter()
-        .flat_map(|(serial, at, reason)| {
-            let reason = extensions(&[("2.5.29.21", false, tlv(der::ENUMERATED, &[*reason]))]);
-            sequence(&[&number(*serial), &time(*at), &reason])
+        .flat_map(|(serial, at, beside)| {
+            let beside = if beside.is_empty() {
+                Vec::new()
+            } else {
+                extensions(beside)
+            };
+            sequence(&[&number(*serial), &time(*at), &beside])
         })
         .collect();
     let entries = if entries.is_empty() {

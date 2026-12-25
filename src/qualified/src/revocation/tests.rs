@@ -232,3 +232,66 @@ fn a_list_counts_when_it_is_whole_and_the_issuers() {
         "other issuers' too"
     );
 }
+
+#[test]
+fn what_is_said_beside_a_revocation_is_read() {
+    let office = office();
+    let said = |status, beside| {
+        let said = Said {
+            revoked: status,
+            beside,
+            ..Said::good(NOW)
+        };
+        office
+            .ask(&mint_ocsp(&said, 3, &office.issuer, &office.responder))
+            .map(|answer| answer.status)
+    };
+    let listed = |serial, beside| {
+        office
+            .look(&crl_of(
+                &office.issuer,
+                &[(serial, NOW, beside)],
+                NOW,
+                NOW + DAY,
+                &[],
+            ))
+            .map(|answer| answer.status)
+    };
+    let revoked = |at, reason| Some(Status::Revoked { at, reason });
+    let stolen = NOW - 9 * DAY;
+    let on_a_list = Some((NOW, Some(1)));
+    assert_eq!(
+        said(on_a_list, vec![invalid_since(stolen)]),
+        revoked(stolen, Some(1))
+    );
+    assert_eq!(
+        listed(3, vec![because(1), invalid_since(stolen)]),
+        revoked(stolen, Some(1))
+    );
+    assert_eq!(
+        said(on_a_list, vec![invalid_since(NOW + DAY)]),
+        revoked(NOW, Some(1)),
+        "the earlier one"
+    );
+    assert_eq!(
+        listed(3, vec![invalid_since(NOW + DAY)]),
+        revoked(NOW, None),
+        "the earlier one"
+    );
+    let broken = ("2.5.29.24", false, number(7));
+    for beside in [strange(), broken] {
+        assert_eq!(said(on_a_list, vec![beside.clone()]), Some(Status::Unclear));
+        assert_eq!(listed(3, vec![beside]), Some(Status::Unclear));
+    }
+    assert_eq!(
+        said(None, vec![strange()]),
+        Some(Status::Unclear),
+        "good, but"
+    );
+    assert_eq!(
+        listed(9, vec![strange()]),
+        None,
+        "a list that cannot be followed says nothing"
+    );
+    assert_eq!(listed(9, vec![because(1)]), Some(Status::Good));
+}

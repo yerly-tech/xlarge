@@ -352,3 +352,46 @@ fn a_second_signature_is_refused() {
     let twice = prepared.embed(&signature).expect("fits");
     assert_eq!(check(&world, &twice, NOW), Err(messages::MORE_THAN_ONE));
 }
+
+/// The hour a key was stolen is often known only after a signature with it.
+#[test]
+fn a_key_that_was_stolen_before_it_signed_is_refused() {
+    let world = World::new(Scheme::P256);
+    let file = stamped(&world);
+    let later = NOW + 2 * DAY;
+    for reason in [Some(1), Some(2), None] {
+        world.revoked.replace(vec![(3, NOW + DAY, reason)]);
+        for by_list in [false, true] {
+            world.ocsp_is_silent.set(by_list);
+            world.beside.replace(vec![invalid_since(NOW - 2 * DAY)]);
+            assert_eq!(
+                check(&world, &file, later),
+                Err(messages::REVOKED),
+                "{reason:?} {by_list}"
+            );
+            world.beside.replace(vec![invalid_since(NOW + 60)]);
+            check(&world, &file, later).expect("stolen after the stamp");
+        }
+    }
+    // The issuer's own key is held to the same.
+    world.revoked.replace(vec![(2, NOW + DAY, Some(2))]);
+    world.beside.replace(vec![invalid_since(NOW - DAY)]);
+    assert_eq!(check(&world, &file, later), Err(messages::REVOKED));
+}
+
+/// Something about this certificate was said that has to be understood and is
+/// not. Another source that says "good" does not outweigh it.
+#[test]
+fn an_answer_with_an_unknown_critical_part_is_not_good() {
+    let world = World::new(Scheme::P256);
+    let file = stamped(&world);
+    world.revoked.replace(vec![(3, NOW + DAY, None)]);
+    world.beside.replace(vec![strange()]);
+    for by_list in [false, true] {
+        world.ocsp_is_silent.set(by_list);
+        assert_eq!(
+            check(&world, &file, NOW + 2 * DAY),
+            Err(messages::REVOCATION_UNKNOWN)
+        );
+    }
+}

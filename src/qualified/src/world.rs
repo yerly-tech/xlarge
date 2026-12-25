@@ -33,6 +33,8 @@ pub(crate) struct World {
     pub(crate) clock: Cell<i64>,
     /// Number, time and reason.
     pub(crate) revoked: RefCell<Vec<(u64, i64, Option<u8>)>>,
+    /// What every answer about a revoked certificate says beside that.
+    pub(crate) beside: RefCell<Vec<Extension>>,
     pub(crate) ocsp_is_silent: Cell<bool>,
     pub(crate) crl_is_silent: Cell<bool>,
     pub(crate) stamping: RefCell<Clockwork>,
@@ -82,6 +84,7 @@ impl World {
             stamper,
             clock: Cell::new(NOW),
             revoked: RefCell::default(),
+            beside: RefCell::default(),
             ocsp_is_silent: Cell::new(false),
             crl_is_silent: Cell::new(false),
             stamping: RefCell::default(),
@@ -189,13 +192,18 @@ impl Answers for World {
         let nonce = nonce[nonce.len() - 16..].to_vec();
         let now = self.clock.get();
         let issuer = self.issuer_of(serial);
+        let revoked = self
+            .revoked
+            .borrow()
+            .iter()
+            .find(|(number, at, _)| *number == serial && *at <= now)
+            .map(|(_, at, reason)| (*at, *reason));
         let said = Said {
-            revoked: self
-                .revoked
-                .borrow()
-                .iter()
-                .find(|(number, at, _)| *number == serial && *at <= now)
-                .map(|(_, at, reason)| (*at, *reason)),
+            beside: match revoked {
+                Some(_) => self.beside.borrow().clone(),
+                None => Vec::new(),
+            },
+            revoked,
             nonce: Some(nonce),
             ..Said::good(now - 60)
         };
@@ -219,14 +227,22 @@ impl Answers for World {
             _ => &self.middle,
         };
         let now = self.clock.get();
-        let revoked: Vec<(u64, i64, u8)> = self
+        let beside = self.beside.borrow().clone();
+        let revoked: Vec<Entry> = self
             .revoked
             .borrow()
             .iter()
             .filter(|(number, at, _)| *at <= now && std::ptr::eq(self.issuer_of(*number), issuer))
-            .map(|(number, at, reason)| (*number, *at, reason.unwrap_or(0)))
+            .map(|(number, at, reason)| {
+                let reason = reason.map(because);
+                (
+                    *number,
+                    *at,
+                    reason.into_iter().chain(beside.clone()).collect(),
+                )
+            })
             .collect();
-        Some(crl(issuer, &revoked, now - 60, now + DAY, &[]))
+        Some(crl_of(issuer, &revoked, now - 60, now + DAY, &[]))
     }
 }
 

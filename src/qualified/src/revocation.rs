@@ -22,11 +22,32 @@ const MAX_RESPONDERS: usize = 8;
 const BASIC: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01];
 const NONCE: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x02];
 
+/// id-ce, the extensions beside one revocation and of a whole list.
+const REASON: &[u8] = &[0x55, 0x1d, 21];
+const INVALID_SINCE: &[u8] = &[0x55, 0x1d, 24];
+const PART_OF: &[u8] = &[0x55, 0x1d, 28];
+
 /// What an answer says about one certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
     Good,
-    Revoked { at: i64, reason: Option<u8> },
+    Revoked {
+        at: i64,
+        reason: Option<u8>,
+    },
+    /// Something was said about it that has to be understood and is not.
+    Unclear,
+}
+
+impl Status {
+    fn is_better_than(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Good, _) => true,
+            (Self::Revoked { at, .. }, Self::Revoked { at: other, .. }) => other < at,
+            (Self::Revoked { .. }, Self::Unclear) => true,
+            _ => false,
+        }
+    }
 }
 
 /// A usable answer.
@@ -155,13 +176,7 @@ fn read_ocsp(
     for answer in answers {
         if let Some(answer) = single(answer, certificate, issuer, produced_at)? {
             // Two answers about one certificate: the worse one counts.
-            if !matches!(
-                found,
-                Some(Answer {
-                    status: Status::Revoked { .. },
-                    ..
-                })
-            ) {
+            if found.is_none_or(|known: Answer| known.status.is_better_than(answer.status)) {
                 found = Some(answer);
             }
         }
@@ -195,13 +210,7 @@ fn single(
         Some(next) => der::whole(next.body, der::TIME)?.time()?,
         None => this_update.saturating_add(DEFAULT_LIFE),
     };
-    if let Some(extensions) = fields.maybe(0xa1)?
-        && read_extensions(extensions.body)?
-            .iter()
-            .any(|(_, critical, _)| *critical)
-    {
-        return Err(Malformed);
-    }
+    let beside = fields.maybe(0xa1)?.map(|list| list.body);
     fields.end()?;
     let status = match status.tag {
         0x80 => Status::Good,
@@ -217,10 +226,38 @@ fn single(
         // "Unknown" is not an answer.
         _ => return Err(Malformed),
     };
+    let status = with_beside(status, beside);
     if this_update > produced_at.saturating_add(SKEW) || until < this_update {
         return Err(Malformed);
     }
     Ok(usable(status, this_update, until, certificate))
+}
+
+/// The status, with what the extensions beside it add.
+///
+/// The invalidity date is when the key is thought to have left its holder's
+/// hands (RFC 5280, 5.3.2). It is often earlier than the day that became
+/// known, and then it is the one that counts. An extension that has to be
+/// understood and is not makes the whole statement one we cannot use.
+fn with_beside(status: Status, extensions: Option<&[u8]>) -> Status {
+    let Some(extensions) = extensions else {
+        return status;
+    };
+    let read = || -> Result<Status, Malformed> {
+        let mut status = status;
+        for (name, critical, value) in read_extensions(extensions)? {
+            match (name, &mut status) {
+                (REASON, Status::Revoked { reason, .. }) => *reason = reason_code(value)?,
+                (INVALID_SINCE, Status::Revoked { at, .. }) => {
+                    *at = (*at).min(der::whole(value, der::TIME)?.time()?);
+                }
+                _ if critical => return Err(Malformed),
+                _ => {}
+            }
+        }
+        Ok(status)
+    };
+    read().unwrap_or(Status::Unclear)
 }
 
 /// Once a certificate has ended its issuer may forget it, so a later "good"
@@ -332,13 +369,11 @@ fn read_crl(
     let entries = fields.maybe(der::SEQUENCE)?;
     if let Some(extensions) = fields.maybe(0xa0)? {
         for (name, critical, value) in read_extensions(extensions.body)? {
-            // 2.5.29.28, the part of the certificates this list is about.
-            if name == [0x55, 0x1d, 28] {
-                if !covers(value, certificate)? {
-                    return Err(Malformed);
-                }
-            } else if critical {
-                // A delta list is one of these.
+            let is_followed = match name {
+                PART_OF => covers(value, certificate)?,
+                _ => !critical,
+            };
+            if !is_followed {
                 return Err(Malformed);
             }
         }
@@ -354,24 +389,42 @@ fn read_crl(
     Ok(usable(status, this_update, until, certificate))
 }
 
+/// What a list says about one number. A list with a part anywhere that has to
+/// be understood and is not says nothing about anybody (RFC 5280, 5.3).
 fn find(mut entries: Reader<'_>, serial: &[u8]) -> Result<Option<Status>, Malformed> {
+    let mut found: Option<Status> = None;
+    let mut is_followed = true;
     while !entries.done() {
         let mut entry = entries.take(der::SEQUENCE)?.inside();
-        if entry.take(der::INTEGER)?.body != serial {
-            continue;
-        }
-        let at = entry.any()?.time()?;
-        let mut reason = None;
-        if let Some(extensions) = entry.maybe(der::SEQUENCE)? {
-            for (name, _, value) in read_extensions(extensions.whole)? {
-                if name == [0x55, 0x1d, 21] {
-                    reason = reason_code(value)?;
-                }
+        let is_ours = entry.take(der::INTEGER)?.body == serial;
+        let since = entry.any()?;
+        let beside = entry.maybe(der::SEQUENCE)?.map(|list| list.whole);
+        entry.end()?;
+        if is_ours {
+            let status = Status::Revoked {
+                at: since.time()?,
+                reason: None,
+            };
+            let status = with_beside(status, beside);
+            if found.is_none_or(|known| known.is_better_than(status)) {
+                found = Some(status);
             }
+        } else if let Some(beside) = beside {
+            is_followed &= is_known(beside)?;
         }
-        return Ok(Some(Status::Revoked { at, reason }));
     }
-    Ok(None)
+    match (is_followed, found) {
+        (true, found) => Ok(found),
+        (false, Some(_)) => Ok(Some(Status::Unclear)),
+        (false, None) => Err(Malformed),
+    }
+}
+
+/// Whether nothing beside an entry has to be understood and is not.
+fn is_known(extensions: &[u8]) -> Result<bool, Malformed> {
+    Ok(read_extensions(extensions)?
+        .iter()
+        .all(|(name, critical, _)| !critical || *name == REASON || *name == INVALID_SINCE))
 }
 
 /// IssuingDistributionPoint: the list may be about users only, or

@@ -110,6 +110,9 @@ impl Court<'_> {
         if heard.iter().any(|answer| is_against(answer, moment, role)) {
             return Err(Refusal::new(messages::REVOKED));
         }
+        if heard.iter().any(|answer| answer.status == Status::Unclear) {
+            return Err(Refusal::new(messages::REVOCATION_UNKNOWN));
+        }
         Ok(found)
     }
 
@@ -149,6 +152,8 @@ impl Court<'_> {
 }
 
 fn is_against(answer: &Answer, moment: i64, role: Role) -> bool {
+    // The time is the earlier one of the revocation and of the day the key
+    // is thought to have been stolen.
     let Status::Revoked { at, reason } = answer.status else {
         return false;
     };

@@ -61,6 +61,10 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    a responder the issuer delegated, when it is about this certificate, and
    when it is in date for the moment it is asked about. No usable answer means
    "could not be checked". Every certificate below the root is asked about.
+   When an answer says since when the key is thought to have been stolen, the
+   earlier one of that day and the day of the revocation counts. An answer
+   with a part that has to be understood and is not is no "good" from
+   anybody. A list of changes only is not a list.
 7. **Time.** Without a stamp we trust, the moment is now. With one, it is the
    time the stamp proves: a certificate revoked after that time still signed
    validly, one revoked before did not.
