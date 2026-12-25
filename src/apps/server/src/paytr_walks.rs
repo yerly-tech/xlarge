@@ -217,6 +217,7 @@ async fn open(server: &Fixture, uri: &str, lang: &str) -> Seen {
         server,
         Request::builder()
             .uri(uri)
+            .header(header::HOST, HERE)
             .header(header::ACCEPT_LANGUAGE, lang)
             .body(Body::empty())
             .expect("a request"),
@@ -224,13 +225,21 @@ async fn open(server: &Fixture, uri: &str, lang: &str) -> Seen {
     .await
 }
 
+/// This server was told no address of its own, so the only host it takes for
+/// one is its own machine's.
+const HERE: &str = "acme.localhost:3000";
+
 async fn send(server: &Fixture, uri: &str, form: &str) -> Seen {
+    send_at(server, HERE, uri, form).await
+}
+
+async fn send_at(server: &Fixture, host: &str, uri: &str, form: &str) -> Seen {
     see(
         server,
         Request::builder()
             .method("POST")
             .uri(uri)
-            .header(header::HOST, "acme.example.test")
+            .header(header::HOST, host)
             .header(header::ACCEPT_LANGUAGE, "en")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(Body::from(form.to_string()))
@@ -310,7 +319,7 @@ async fn a_payer_walks_the_page_to_paid() {
         assert!(going.policy.contains("form-action 'self'"));
         let sent = paytr.sent().last().cloned().expect("a call").1;
         let back = format!(
-            "merchant_ok_url=https%3A%2F%2Facme.example.test{}",
+            "merchant_ok_url=http%3A%2F%2Facme.localhost%3A3000{}",
             uri.replace('/', "%2F")
         );
         assert!(sent.contains(&back), "{sent}");
@@ -350,6 +359,61 @@ async fn a_payer_walks_the_page_to_paid() {
                 .contains("The test payment went through")
         );
         assert_eq!(paytr.sent().len(), calls);
+    })
+    .await;
+}
+
+/// The page is everybody's who has the link. The host one of them names is not
+/// where the next one is sent back to: PayTR's page is not opened, and the
+/// seller reads what is missing.
+#[tokio::test]
+async fn a_host_a_visitor_names_opens_no_page() {
+    let paytr = Fake::new();
+    stand_in_for_this_task(paytr.egress(), async {
+        let server = ready().await;
+        paytr_on(&server, false).await;
+        let (_, uri) = payable(&server).await;
+        for host in [
+            "acme.example.test",
+            "evil.example",
+            "evil.example:80",
+            "evil.example/.localhost",
+            "evil.example#.localhost",
+            "evil.example?.localhost",
+            "evil.example\\.localhost",
+            "me@evil.example",
+            "localhost@evil.example:80",
+            "",
+        ] {
+            let seen = send_at(&server, host, &uri, PAYER).await;
+            assert_eq!(seen.status, StatusCode::OK, "{host}");
+            assert!(
+                seen.page.contains("This payment cannot be opened yet"),
+                "{host}: {}",
+                seen.page
+            );
+            assert!(!seen.page.contains("<form"), "{host}: {}", seen.page);
+        }
+        assert!(paytr.sent().is_empty(), "PayTR heard nothing");
+
+        let owner = server.owner().await;
+        let (status, shown) = server
+            .post(
+                json!({ "surfaceId": "", "action": "payment.settings", "context": {} }),
+                Some(&owner),
+            )
+            .await;
+        assert_eq!(status, 200, "{shown}");
+        for lang in ["en", "tr", "de"] {
+            let missing = xlarge_module_payment::dictionary(lang)
+                .lines()
+                .find(|line| line.starts_with("\"payment.text.paytr_no_address\""))
+                .unwrap_or_default();
+            assert!(missing.contains("XLARGE_PUBLIC_URL"), "{lang}: {missing}");
+        }
+
+        send(&server, &uri, PAYER).await;
+        assert_eq!(paytr.opened().len(), 1, "this machine is its own address");
     })
     .await;
 }

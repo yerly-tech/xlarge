@@ -353,27 +353,56 @@ async fn page(State(api): State<Api>, headers: HeaderMap, Path(link): Path<Strin
         Ok(None) => return html(StatusCode::NOT_FOUND, line(&lang, "payment.no_such_link")),
         Err(err) => return trouble(&lang, &err),
     };
-    match shown(&ctx, &api, &lang, &link).await {
+    match shown(&ctx, &api, &headers, &lang, &link).await {
         Ok(page) => html(StatusCode::OK, page),
         Err(err) => trouble(&lang, &err),
     }
 }
 
-async fn shown(ctx: &Ctx, api: &Api, lang: &str, link: &str) -> Result<String, AppError> {
+async fn shown(
+    ctx: &Ctx,
+    api: &Api,
+    headers: &HeaderMap,
+    lang: &str,
+    link: &str,
+) -> Result<String, AppError> {
     let shown = engine::pay_page(ctx, link).await?;
-    Ok(standing(lang, link, &seller(ctx, api).await?, &shown))
+    let seller = seller(ctx, api).await?;
+    if shown.standing.may_start() && back_to(ctx, headers, link).is_none() {
+        return Ok(no_way_back(lang, &seller, &shown));
+    }
+    Ok(standing(lang, link, &seller, &shown))
 }
 
 /// The address PayTR sends the payer back to: this workspace's own, as the
-/// server was told it, or the one the payer is at.
+/// server was told it. The page is everybody's who has the link, and the host
+/// a request names is whatever its sender wrote, so one of them could choose
+/// where the next is sent after paying. It is taken only for this machine's.
 fn back_to(ctx: &Ctx, headers: &HeaderMap, link: &str) -> Option<String> {
     let origin = xlarge_platform::mail::address_of(ctx.tenant()).or_else(|| {
         headers
             .get(header::HOST)
             .and_then(|host| host.to_str().ok())
-            .map(xlarge_platform::connector::origin_of)
+            .map(str::to_ascii_lowercase)
+            .filter(|host| xlarge_platform::connector::is_this_machine(host))
+            .map(|host| xlarge_platform::connector::origin_of(&host))
     })?;
     Some(format!("{}/pay/{link}", origin.trim_end_matches('/')))
+}
+
+/// The payer cannot be sent to PayTR, because nothing says where to come back
+/// to. The seller's settings screen says what to set.
+fn no_way_back(lang: &str, seller: &str, shown: &PayPage) -> String {
+    tracing::warn!("a pay page cannot be opened: XLARGE_PUBLIC_URL is not set");
+    drawn(
+        lang,
+        "",
+        &format!(
+            "{}<p role=\"alert\">{}</p>",
+            about(lang, seller, shown),
+            word(lang, "payment.pay.no_address", &[]),
+        ),
+    )
 }
 
 /// `POST /pay/<link>`: PayTR's page is asked for, and the payer goes on to it.
@@ -416,6 +445,9 @@ async fn go(
     ip: String,
 ) -> Result<String, AppError> {
     let before = engine::pay_page(ctx, link).await?;
+    let Some(back) = back_to(ctx, headers, link) else {
+        return shown(ctx, api, headers, lang, link).await;
+    };
     let field = |name: &str| typed.get(name).cloned().unwrap_or_default();
     let buyer = Buyer {
         name: field("name"),
@@ -424,7 +456,6 @@ async fn go(
         phone: field("phone"),
         ip,
     };
-    let back = back_to(ctx, headers, link).unwrap_or_default();
     let started = engine::pay_start(ctx, link, &buyer, &goods(lang, &before), &back, lang).await;
     let seller = seller(ctx, api).await?;
     if let Err(err) = started {
