@@ -1355,6 +1355,86 @@ fn the_changed_crates_step_finds_what_to_compare_with() {
     assert_eq!(parent_unset, (Some(0), since("HEAD^")));
 }
 
+#[test]
+fn a_change_to_the_phone_app_runs_its_headless_tests() {
+    // The path check of ci.yml, run on one changed file at a time as the
+    // runner runs it (`bash -e`), from the point where it knows the files.
+    let (_, text) = workflows()
+        .into_iter()
+        .find(|(file, _)| file == "ci.yml")
+        .expect("ci.yml");
+    let jobs = workflow_jobs(&text);
+    let script = jobs
+        .iter()
+        .flat_map(|(_, steps)| steps)
+        .filter_map(|step| step_script(step))
+        .find(|script| script.contains("git diff --name-only"))
+        .expect("ci.yml compares the commit with its base");
+    let (_, sorts) = script
+        .split_once("cargo metadata --no-deps --format-version 1 > /dev/null\n")
+        .expect("the step sorts the files after it reads the manifests");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock")
+        .as_nanos();
+    let work = std::env::temp_dir().join(format!("xlarge-phone-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&work).expect("a folder");
+    let answer = |changed: &str| {
+        let output = work.join("output");
+        std::fs::write(&output, "").expect("an output file");
+        let status = hermetic("bash", &work)
+            .args(["-e", "-c", sorts])
+            .env("changed", changed)
+            .env("GITHUB_OUTPUT", &output)
+            .status()
+            .expect("bash runs");
+        assert!(status.success(), "{changed}: the path check failed");
+        let said = std::fs::read_to_string(&output).expect("the output");
+        said.lines()
+            .find_map(|line| line.strip_prefix("phone="))
+            .map(str::to_string)
+    };
+    let asked = [
+        ("src/apps/phone/client/shell.ts", "true"),
+        ("src/apps/phone/a2ui-nsh.rev", "true"),
+        ("design/safir/tokens.json", "true"),
+        ("stack.just", "true"),
+        (".github/workflows/ci.yml", "true"),
+        ("src/catalog/catalog.json", "true"),
+        // Behind a file that already asks for the Rust suite.
+        ("Cargo.toml\nsrc/apps/phone/client/shell.ts", "true"),
+        ("src/apps/server/src/main.rs", "false"),
+        ("docs/README.md", "false"),
+    ];
+    let said: Vec<_> = asked.iter().map(|(path, _)| answer(path)).collect();
+    let _ = std::fs::remove_dir_all(&work);
+    for ((path, wanted), said) in asked.iter().zip(said) {
+        assert_eq!(said.as_deref(), Some(*wanted), "{path}");
+    }
+
+    let (_, phone) = jobs
+        .iter()
+        .find(|(job, _)| job == "phone")
+        .expect("ci.yml has a job for the phone app");
+    let position = |wanted: &str| {
+        phone
+            .iter()
+            .position(|step| step.iter().any(|line| line.contains(wanted)))
+            .unwrap_or_else(|| panic!("the phone job has no `{wanted}`"))
+    };
+    let checked = position("sha256sum --check");
+    assert!(checked < position("just phone-check"));
+    assert!(checked < position("just phone-test"));
+
+    // The summary job is the one a merge waits for.
+    let (_, summary) = text.split_once("\n  tests:\n").expect("the summary job");
+    let needs = summary
+        .lines()
+        .find(|line| line.trim_start().starts_with("needs:"))
+        .expect("what the summary needs");
+    assert!(needs.contains("phone"), "{needs}");
+}
+
 /// The Rust version `docs/upstream.toml` pins.
 fn pinned_rust() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

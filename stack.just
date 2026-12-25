@@ -1225,9 +1225,10 @@ e2e-path grep="@path":
 # ─────────────────────────── phone ───────────────────────────
 
 # The phone app needs nsh 0.10.1 on the machine and the a2ui-nsh renderer at the
-# commit in src/apps/phone/a2ui-nsh.rev. CI has neither, so these recipes are
-# run by whoever changes the app. Only phone-safe and phone-on-disk need a
-# simulator or an emulator, and neither starts or stops one.
+# commit in src/apps/phone/a2ui-nsh.rev. CI installs nsh, fetches the renderer,
+# and runs phone-check and phone-test on every change to the app; the other
+# recipes are run by whoever changes it. Only phone-safe and phone-on-disk need
+# a simulator or an emulator, and neither starts or stops one.
 
 # Fetch the phone app's A2UI renderer at its pinned commit into target/a2ui-nsh; give a local clone of a2ui-nsh to fetch from it instead of from GitHub
 [group('phone')]
