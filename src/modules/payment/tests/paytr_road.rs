@@ -2,8 +2,6 @@
 //! in whatever order PayTR's notice, the payer and the seller come. PayTR is
 //! `paytr_fake`, in this process.
 
-use std::sync::{Arc, Mutex};
-
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use xlarge_module_invoice::invoices;
@@ -17,7 +15,7 @@ use xlarge_platform::files::Store;
 use xlarge_platform::tenant;
 
 use crate::books;
-use crate::secrets::{Lines, Ready, ready};
+use crate::secrets::{Ready, ready};
 
 /// One invoice of 1200 lira, and the pay link PayTR takes it by.
 struct Road {
@@ -577,19 +575,7 @@ async fn the_job_asks_less_often_and_then_leaves_it_to_a_person() -> Result<()> 
 /// the log, a row a takeout carries, or the takeout.
 #[tokio::test]
 async fn the_road_leaves_no_secret_and_no_payer_behind() -> Result<()> {
-    let logged = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let writer = {
-        let logged = logged.clone();
-        move || Lines(logged.clone())
-    };
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(writer)
-        .finish();
-    let _logging = tracing::subscriber::set_default(subscriber);
-    // Another parallel test may have cached these callsites as "never"
-    // before this subscriber was there.
-    tracing::callsite::rebuild_interest_cache();
+    let log = xlarge_platform::test_support::log::read(tracing::Level::TRACE);
 
     let road = Road::open(false).await?;
     let first = road.start().await?;
@@ -600,7 +586,6 @@ async fn the_road_leaves_no_secret_and_no_payer_behind() -> Result<()> {
     road.told(&fake::refused(&first, AMOUNT)).await?;
     let second = road.start().await?;
     road.paytr.is_down(true);
-    tracing::callsite::rebuild_interest_cache();
     road.ask().await?;
     road.paytr.is_down(false);
     road.paytr.knows(&second, &known("1200", "1200", ""));
@@ -608,7 +593,7 @@ async fn the_road_leaves_no_secret_and_no_payer_behind() -> Result<()> {
     assert_eq!(road.standing().await?, Standing::Paid);
 
     let closed = tenant::export(&road.ready.db, &Store::in_memory(), "acme").await?;
-    let logs = String::from_utf8(logged.lock().expect("logs").clone()).expect("text");
+    let logs = log.text();
     assert!(
         logs.contains("PayTR could not be asked"),
         "the log was read: {} bytes",
