@@ -50,6 +50,10 @@ fn file(number: &str, uuid: &str, day: &str) -> String {
 }
 
 async fn ready() -> Result<World> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -57,7 +61,7 @@ async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: None,
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -305,5 +309,47 @@ async fn a_lost_draft_update_still_records_the_supplier_invoice() -> Result<()> 
     assert!(again.confirmed);
     assert_eq!(again.purchase_invoice.as_deref(), Some(invoice.as_str()));
     assert_eq!(invoices(&world.handle).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn incoming_amounts_keep_the_file_currency_through_confirmation() -> Result<()> {
+    for (currency, net, vat, net_minor, vat_minor) in [
+        ("TRY", "1000.01", "200.02", 100001, 20002),
+        ("JPY", "1001", "201", 1001, 201),
+        ("KWD", "1000.001", "200.002", 1000001, 200002),
+    ] {
+        let world = ready_in(currency).await?;
+        let order = an_order(&world).await?;
+        let day = world.buyer.today();
+        let xml = file("EDO2026000000001", "uuid-money", &day.to_string())
+            .replace("TRY", currency)
+            .replace("1000.00", net)
+            .replace("200.00", vat)
+            .replace("<cac:Item>", &format!(r#"<cac:TaxTotal><cbc:TaxAmount currencyID="{currency}">{vat}</cbc:TaxAmount></cac:TaxTotal><cac:Item>"#));
+        let draft = actions::receive(&world.handle, &xml, day.date).await?;
+        assert_eq!(
+            (draft.net_kurus, draft.vat_kurus),
+            (net_minor, vat_minor),
+            "{currency}"
+        );
+        let lines = actions::lines(&world.handle, &draft.id).await?;
+        assert_eq!(lines[0].qty, d("10"));
+        assert_eq!(lines[0].net_kurus, net_minor);
+        assert_eq!(lines[0].vat_kurus, vat_minor);
+        actions::confirm(&world.buyer, &draft.id, draft.version, Some(&order.row.id)).await?;
+        let mut result = world
+            .handle
+            .conn()
+            .query("SELECT VALUE [net, vat, net_base + vat_base] FROM purchase_invoice")
+            .await
+            .map_err(AppError::from)?;
+        let amounts: Vec<Vec<Decimal>> = result.take(0).map_err(AppError::from)?;
+        assert_eq!(
+            amounts,
+            vec![vec![d(net), d(vat), d(net) + d(vat)]],
+            "{currency}"
+        );
+    }
     Ok(())
 }

@@ -1,3 +1,6 @@
+-- edocument, schema version 5: new UBL-TR drafts keep the scale of their amounts.
+-- Version 4 drafts and Peppol file amounts are in hundredths.
+--
 -- edocument, schema version 4: one sent Peppol invoice is one row. A second
 -- send of the same invoice finds that row. Versions 1 to 3 stay.
 --
@@ -18,6 +21,7 @@ DEFINE FIELD OVERWRITE number ON edocument_draft TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE day ON edocument_draft TYPE string;
 DEFINE FIELD OVERWRITE currency ON edocument_draft TYPE string;
+DEFINE FIELD OVERWRITE places ON edocument_draft TYPE option<int> READONLY ASSERT $value = NONE OR $value IN [0, 1, 2, 3, 4];
 DEFINE FIELD OVERWRITE net_kurus ON edocument_draft TYPE int ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE vat_kurus ON edocument_draft TYPE int ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE uuid ON edocument_draft TYPE string
