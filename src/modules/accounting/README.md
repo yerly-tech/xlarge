@@ -231,9 +231,9 @@ ledger the same way. The net-style figures are that one ledger's; a TFRS-only
 reclassification or a VUK-only reversal shows on its own screen and never on
 the other, and both stay in the audit chain.
 
-The trial balance says e-Defter is enterprise filing (spec 186). Spec 163's
-community e-Defter download moved there. This build writes no berat and
-sends none. The journal stays, and the download on that screen stays the
-trial balance. Nothing is signed, and this build holds no signing key. The
-statutory action reads VUK only, whatever ledger the shared trial-balance
-query names (spec 204).
+The trial balance says that XL makes no e-Defter file, VAT return or Ba-Bs form
+(spec 186), and that an approved provider makes the e-Defter file. No module
+here writes a berat or sends one. The journal stays, and the download on that
+screen stays the trial balance. Nothing is signed, and this build holds no
+signing key. The statutory action reads VUK only, whatever ledger the shared
+trial-balance query names (spec 204).
