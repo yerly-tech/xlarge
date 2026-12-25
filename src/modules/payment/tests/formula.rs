@@ -117,10 +117,18 @@ async fn a_formula_taxed_invoice_settled_in_full_is_paid() -> Result<()> {
         },
     )
     .await?;
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
     let customer = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(json!({ "name": "Deniz Su", "kind": "customer" }))
-            .expect("a partner"),
+        serde_json::from_value(json!({
+            "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
+        }))
+        .expect("a partner"),
     )
     .await?
     .id;

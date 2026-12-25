@@ -90,6 +90,23 @@ async fn ready() -> Result<World> {
     )
     .await?;
     let owner = Ctx::open(&db, &files, "acme", &grant.token).await?;
+    // Every file names both sides by their tax numbers.
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
+    handle
+        .conn()
+        .query(
+            "UPDATE partner SET tax_number = '1111111114', version = version + 1
+             WHERE name = 'South';
+             UPDATE partner SET tax_number = '2222222224', version = version + 1
+             WHERE tax_number = NONE;",
+        )
+        .await?
+        .check()?;
     Ok(World {
         db,
         files,
@@ -507,7 +524,7 @@ async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
     xlarge_module_invoice::published::load_withholding_codes(
         &world.handle,
         &[xlarge_module_invoice::published::WithholdingToLoad {
-            code: "T50".into(),
+            code: "604".into(),
             name: "Half of the VAT".into(),
             fraction: d("0.5"),
         }],
@@ -540,7 +557,7 @@ async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
     )
     .await?;
     // One line withholds and one does not: the whole bill waits.
-    for withholding_code in [Some("T50".to_string()), None] {
+    for withholding_code in [Some("604".to_string()), None] {
         invoices::add_line(
             &world.owner,
             NewLine {
@@ -575,7 +592,7 @@ async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
     assert_eq!(mirrored.state, "draft");
     assert_eq!(mirrored.withheld, issued.withheld);
     assert_eq!(mirrored.lines.len(), 2);
-    assert_eq!(mirrored.lines[0].withholding_code.as_deref(), Some("T50"));
+    assert_eq!(mirrored.lines[0].withholding_code.as_deref(), Some("604"));
     assert_eq!(mirrored.lines[0].withholding_fraction, Some(d("0.5")));
     assert_eq!(mirrored.lines[1].withholding_code, None);
     assert_eq!(mirrored.lines[1].withholding_fraction, None);

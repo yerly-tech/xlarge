@@ -1124,7 +1124,7 @@ async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Resu
         .handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'HALF-FOR-A-TEST', name = 'half for a test', fraction = 0.5dec",
+            "CREATE invoice_withholding SET code = '604', name = 'half for a test', fraction = 0.5dec",
         )
         .await
         .map_err(AppError::from)?
@@ -1146,7 +1146,7 @@ async fn a_return_whose_withholding_cancels_a_negative_share_is_posted() -> Resu
         },
     )
     .await?;
-    for withholding in [None, Some("HALF-FOR-A-TEST")] {
+    for withholding in [None, Some("604")] {
         invoices::add_line(
             &world.ctx,
             NewLine {

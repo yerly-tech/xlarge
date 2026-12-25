@@ -199,6 +199,7 @@ async fn each_company_keeps_its_own_invoice_sequence() -> Result<()> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
 
     let issue = |ctx: Ctx| {
         let customer = customer.clone();
@@ -354,6 +355,7 @@ async fn an_invoice_from_an_order_takes_the_orders_company() -> Result<()> {
     identity::add_company_member(&handle, "the", &owner.id).await?;
     identity::add_company_member(&handle, "subsidiary", &owner.id).await?;
     let there = Ctx::open(&db, &files, "acme", &grant.token).await?;
+    crate::filing::seller(&there).await?;
     assert_eq!(there.current_company().as_deref(), Some("subsidiary"));
     let order = xlarge_module_sales::orders::create(
         &there,
@@ -472,6 +474,7 @@ async fn a_down_payment_invoice_takes_the_orders_company() -> Result<()> {
     identity::add_company_member(&handle, "the", &owner.id).await?;
     identity::add_company_member(&handle, "subsidiary", &owner.id).await?;
     let there = Ctx::open(&db, &files, "acme", &grant.token).await?;
+    crate::filing::seller(&there).await?;
     assert_eq!(there.current_company().as_deref(), Some("subsidiary"));
     let order = xlarge_module_sales::orders::create(
         &there,

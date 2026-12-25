@@ -80,6 +80,8 @@ async fn ready_in(timezone: Option<String>, now: &str) -> Result<World> {
         .expect("a partner"),
     )
     .await?;
+    crate::filing::seller(&ctx).await?;
+    crate::filing::untaxed(&ctx, &customer.id).await?;
     Ok(World {
         db,
         handle,

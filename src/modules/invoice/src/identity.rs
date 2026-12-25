@@ -38,22 +38,7 @@ pub async fn get(handle: &Handle) -> Result<Identity> {
         .await
         .map_err(AppError::from)?;
     let found: Option<Identity> = response.take(0).map_err(AppError::from)?;
-    Ok(found.unwrap_or(Identity {
-        legal_name: None,
-        tax_number: None,
-        tax_office: None,
-        address: None,
-        city: None,
-        district: None,
-        first_name: None,
-        family_name: None,
-        efatura_letters: "EFT".into(),
-        earsiv_letters: "EAR".into(),
-        export_letters: "EXP".into(),
-        eirsaliye_letters: "EIR".into(),
-        e_despatch: false,
-        version: 0,
-    }))
+    Ok(found.unwrap_or_default())
 }
 
 /// Who an issued document names beside its customer, as it was that day.

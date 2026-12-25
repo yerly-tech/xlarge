@@ -82,6 +82,12 @@ pub(crate) async fn ready() -> Result<World> {
     .await?;
     let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    xlarge_module_invoice::identity::set(
+        &ctx,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
     let partner = |body: serde_json::Value| async {
         Ok::<String, AppError>(
             xlarge_module_partners::actions::create(
@@ -92,15 +98,37 @@ pub(crate) async fn ready() -> Result<World> {
             .id,
         )
     };
-    let customer = partner(json!({ "name": "Deniz Su", "kind": "customer" })).await?;
+    let customer = partner(json!({
+        "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
+    }))
+    .await?;
     let abroad = partner(json!({ "name": "Rhein Labor GmbH", "kind": "customer" })).await?;
-    let supplier = partner(json!({ "name": "Reagent Co", "kind": "supplier" })).await?;
+    let supplier = partner(json!({
+        "name": "Reagent Co", "kind": "supplier", "taxNumber": "1111111114",
+    }))
+    .await?;
     // What this workspace sells abroad with no product on the line is analysis,
     // a service.
     let services = xlarge_module_invoice::fiscal::save(
         &handle,
         serde_json::from_value(json!({ "name": "Services abroad", "exemptionCode": "302" }))
             .expect("a position"),
+    )
+    .await?;
+    // What it is sold without VAT is no exemption: 351 says so on the file.
+    let untaxed = xlarge_module_invoice::fiscal::save(
+        &handle,
+        serde_json::from_value(json!({ "name": "Without VAT", "exemptionCode": "351" }))
+            .expect("a position"),
+    )
+    .await?;
+    let found = xlarge_module_invoice::identity::partner_fiscal(&handle, &customer).await?;
+    xlarge_module_invoice::identity::set_partner_fiscal(
+        &ctx,
+        serde_json::from_value(json!({
+            "id": customer, "version": found.version, "fiscalPosition": untaxed.id,
+        }))
+        .expect("a change"),
     )
     .await?;
     let found = fiscal::partner_fiscal(&handle, &abroad).await?;
@@ -1404,7 +1432,7 @@ async fn a_withheld_invoice_posts_only_when_an_account_is_named() -> Result<()> 
         .handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'NOT-A-GIB-CODE', name = 'half for a test', fraction = 0.5dec",
+            "CREATE invoice_withholding SET code = '604', name = 'half for a test', fraction = 0.5dec",
         )
         .await
         .map_err(AppError::from)?
@@ -1431,7 +1459,7 @@ async fn a_withheld_invoice_posts_only_when_an_account_is_named() -> Result<()> 
             unit_price: d("100"),
             discount: None,
             vat_code: "KDV20".into(),
-            withholding_code: Some("NOT-A-GIB-CODE".into()),
+            withholding_code: Some("604".into()),
         },
     )
     .await?;

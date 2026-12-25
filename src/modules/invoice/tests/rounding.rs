@@ -78,6 +78,8 @@ async fn ready() -> Result<World> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
+    crate::filing::untaxed(&ctx, &customer).await?;
     Ok(World {
         handle,
         ctx,

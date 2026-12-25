@@ -146,6 +146,7 @@ pub(super) async fn ready() -> Result<World> {
         },
     )
     .await?;
+    crate::filing::seller(&ctx).await?;
     Ok(World {
         db,
         handle,
@@ -1836,7 +1837,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         .handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'NOT-A-GIB-CODE', \
+            "CREATE invoice_withholding SET code = '604', \
              name = 'half for a test', fraction = 0.5dec;",
         )
         .await
@@ -1845,12 +1846,9 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         .map_err(AppError::from)?;
 
     let mut held = a_line(&draft, None, "1", "100", "KDV20");
-    held.withholding_code = Some("NOT-A-GIB-CODE".into());
+    held.withholding_code = Some("604".into());
     let added = invoices::add_line(&world.ctx, held).await?;
-    assert_eq!(
-        added.row.withholding_code.as_deref(),
-        Some("NOT-A-GIB-CODE")
-    );
+    assert_eq!(added.row.withholding_code.as_deref(), Some("604"));
     assert_eq!(added.row.withholding_fraction, Some(d("0.5")));
     assert_eq!(added.withheld, d("10.00"));
 
@@ -1858,13 +1856,13 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         (
             "CREATE invoice_line SET invoice = type::record('invoice', $id), position = 50, \
              description = 'bad', qty = 1dec, unit_price = 10dec, vat_code = 'KDV20', \
-             vat_rate = 20dec, withholding_code = 'NOT-A-GIB-CODE', withholding_fraction = 0.2dec",
+             vat_rate = 20dec, withholding_code = '604', withholding_fraction = 0.2dec",
             "invoice.unknown_withholding",
         ),
         (
             "CREATE invoice_line SET invoice = type::record('invoice', $id), position = 51, \
              description = 'bad', qty = 1dec, unit_price = 10dec, vat_code = 'KDV20', \
-             vat_rate = 20dec, withholding_code = 'NOT-A-GIB-CODE', withholding_fraction = NONE",
+             vat_rate = 20dec, withholding_code = '604', withholding_fraction = NONE",
             "invoice.withholding_needs_both",
         ),
         (
@@ -1883,7 +1881,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
     }
 
     let mut edge = a_line(&draft, None, "1", "0.05", "KDV20");
-    edge.withholding_code = Some("NOT-A-GIB-CODE".into());
+    edge.withholding_code = Some("604".into());
     let edge = invoices::add_line(&world.ctx, edge).await?;
     // VAT on 0.05 at 20% is 0.01. Half of that is 0.005, which rounds half up
     // to 0.01, the same way the invoice rounds VAT.
@@ -1909,7 +1907,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         "document-level withholding: {xml}"
     );
     assert!(
-        xml.contains("<cbc:TaxTypeCode>NOT-A-GIB-CODE</cbc:TaxTypeCode>"),
+        xml.contains("<cbc:TaxTypeCode>604</cbc:TaxTypeCode>"),
         "the table's code is the TaxTypeCode: {xml}"
     );
     assert!(
@@ -1943,7 +1941,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
     )
     .await?;
     let mut export = a_line(&abroad, Some("BUFFER"), "1", "10", "KDV0");
-    export.withholding_code = Some("NOT-A-GIB-CODE".into());
+    export.withholding_code = Some("604".into());
     invoices::add_line(&world.ctx, export).await?;
     let abroad = invoices::get(&world.handle, &abroad.row.id).await?;
     let err = issued(&world, &abroad, Some("47.5"))
@@ -2047,7 +2045,7 @@ async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> 
         .conn()
         .query(
             "CREATE invoice_withholding SET code = '601', \
-             name = 'nine tenths', fraction = 0.9dec;",
+             name = 'four tenths', fraction = 0.4dec;",
         )
         .await
         .map_err(AppError::from)?

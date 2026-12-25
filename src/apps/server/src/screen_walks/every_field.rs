@@ -307,11 +307,13 @@ async fn walk_every_field_of_every_form() {
         pictures.push(picture(&format!("logo-{n}.png")).await);
     }
 
-    // A customer, for the screens that are about one.
+    // A customer, for the screens that are about one, and the seller an
+    // invoice to them names.
+    server.sells().await;
     let (status, partner) = server
         .post(
             serde_json::json!({ "surfaceId": "", "action": "partners.create",
-                                "context": { "name": "A customer" } }),
+                                "context": { "name": "A customer", "taxNumber": "1234567890" } }),
             Some(&owner),
         )
         .await;

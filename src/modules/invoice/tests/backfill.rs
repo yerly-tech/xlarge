@@ -102,6 +102,7 @@ async fn setup(legacy: bool) -> Result<World> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
     Ok(World { ctx, customer })
 }
 

@@ -236,6 +236,24 @@ impl Fixture {
         }
     }
 
+    /// The company as every invoice's file names it. A walk that issues one
+    /// and is about something else starts here.
+    pub(crate) async fn sells(&self) {
+        let ctx =
+            xlarge_platform::context::Ctx::system(&self.db, &self.files, self.tenant.as_str())
+                .await
+                .expect("a context");
+        xlarge_module_invoice::identity::set(
+            &ctx,
+            serde_json::from_value(serde_json::json!({
+                "legalName": "Acme", "taxNumber": "1234567890",
+            }))
+            .expect("an identity"),
+        )
+        .await
+        .expect("the seller");
+    }
+
     pub(crate) async fn owner(&self) -> String {
         self.sign_in("owner@example.com", &self.password.clone())
             .await

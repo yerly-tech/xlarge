@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { TAX_NUMBER, namesTheSeller, saysWhyThereIsNoVat } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // Invoices (spec 020). Every label comes from the dictionary the server sends.
@@ -25,7 +26,8 @@ test("an invoice is written by hand, issued with its number, and found on the li
   const tag = unique();
   const customer = `Customer ${tag}`;
   const sku = `VISIT-${tag}`;
-  await call("partners.create", { name: customer, kind: "customer" });
+  await namesTheSeller(call);
+  await call("partners.create", { name: customer, kind: "customer", taxNumber: TAX_NUMBER });
   await call("products.create", { sku, name: "Sampling visit", unit: "PCS" });
 
   await openEntry(page, text("invoice.nav.invoices"));
@@ -103,8 +105,9 @@ test("an issued lira invoice shows the TR payment QR", async ({ page }) => {
   const text = await labels(page);
   const call = await caller(page, token);
   const customer = `QR Customer ${unique()}`;
-  const partner = await call("partners.create", { name: customer, kind: "customer" });
-  await call("invoice.set_identity", { legalName: "ACME", city: "ANKARA" });
+  await namesTheSeller(call);
+  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: TAX_NUMBER });
+  await call("invoice.set_identity", { legalName: "ACME", taxNumber: "1234567890", city: "ANKARA" });
   const draft = await call("invoice.create", { partner: partner.id, paymentDays: "30" });
   await call("invoice.add_line", {
     id: draft.id,
@@ -144,7 +147,9 @@ test("a dollar invoice keeps its own currency on the list, its card and its paym
   const text = await labels(page);
   const call = await caller(page, token);
   const customer = `Dollar Customer ${unique()}`;
-  const partner = await call("partners.create", { name: customer, kind: "customer" });
+  await namesTheSeller(call);
+  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: TAX_NUMBER });
+  await saysWhyThereIsNoVat(call, partner.id);
   const draft = await call("invoice.create", {
     partner: partner.id,
     currency: "USD",

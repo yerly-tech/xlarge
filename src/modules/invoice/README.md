@@ -83,15 +83,20 @@ name it (spec 020).
   person's two names come together with the number they belong to. An invoice
   issued before that version reads the GLNs and the seller as they are. The file
   keeps GİB's rules of the package dated 2026-12-23. What it cannot go without
-  is asked for at issue, before a number is taken, and only of an e-Fatura and
-  of an export of goods. An export is asked for the seller's tax office, the
+  is asked for at issue, before a number is taken, for every profile and for a
+  credit and a debit note: `needs.rs` writes the file the invoice is about to
+  become and holds it to `rules.rs`, the same rules `edocument` checks a file
+  with, so there is one list and no number is taken for a file our own checker
+  refuses. A workspace whose books are not in lira does not file its e-Arşiv
+  invoices with the authority and is not asked. An e-Arşiv invoice is asked for
+  the seller's name and number, and the customer's number or a person's two
+  names; a person without a number is written with 11111111111. An export is asked for the seller's tax office, the
   delivery terms, how the goods travel, the customer's city and each line's
   customs code; an e-Fatura for the tax number,
   city and district of both parties, the first and family name of a person, the
   exemption of a line without VAT, the sixteen-character number of the invoice
-  a return names, and the seller's Turkish account for a public body. A draft,
-  a printed invoice and an e-Arşiv one are never refused for it; `edocument`
-  names what such a file lacks. The invoice keeps the rules it was issued under
+  a return names, and the seller's Turkish account for a public body. A draft
+  is never refused for it. The invoice keeps the rules it was issued under
   (`file_rules`, schema version 39): one issued before them keeps its file as
   it was (`ubl/before.rs`). Sending the file to the tax authority is the
   enterprise sending module's (P5).
@@ -230,7 +235,9 @@ name it (spec 020).
   a sale's total is rounded to the step, half up, in the invoice's own
   currency, and the difference is stored on the invoice. Posting writes
   that difference on its own, to the account copied at issue, and leaves
-  the revenue lines as the lines add up. It cannot be turned on without an
+  the revenue lines as the lines add up. In the UBL file it is a line of its
+  own, and on an export, where a line needs a customs code, it is the totals'
+  `PayableRoundingAmount`. It cannot be turned on without an
   account. A draft may also carry one of the eleven Incoterms 2020 codes,
   which the UBL file writes as DeliveryTerms, and how the goods travel
   (`transport_mode`, the eight UNECE codes).
@@ -277,7 +284,8 @@ name it (spec 020).
   `WithholdingTaxTotal` from the line's code and fraction. PayableAmount is
   the gross less the withheld VAT. A withheld return (TEVKIFATIADE) carries no
   `WithholdingTaxTotal`: GİB refuses it there.
-- **Exemption codes**: 555 goes on a line that has VAT. 308 and 339 are only for
+- **Exemption codes**: 555 goes on a line that has VAT, never beside another
+  code or a line without VAT. 308 and 339 are only for
   an invoice under an investment incentive certificate, which this module does
   not write, so a fiscal position is not given one
   (`invoice.only_for_incentive`); a position that already names one keeps it.

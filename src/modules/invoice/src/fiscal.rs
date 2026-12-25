@@ -601,15 +601,14 @@ async fn apply_position(
     Ok((vat, exemption))
 }
 
-/// Whether what the lines of one rate are charged adds up to nought.
+/// Whether none of the lines of one rate is charged any VAT. An advance that
+/// takes back all that was charged is not that: its lines have VAT.
 fn comes_to_no_vat(invoice: &Invoice, code: &str) -> bool {
     invoice
         .lines
         .iter()
         .filter(|line| line.row.vat_code == code)
-        .map(|line| line.vat)
-        .sum::<rust_decimal::Decimal>()
-        .is_zero()
+        .all(|line| line.vat.is_zero())
 }
 
 /// The position's own reason for a line without VAT. 555 is none: it goes on a

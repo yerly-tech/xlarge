@@ -93,7 +93,7 @@ pub use crate::model::{NewPlace, Partner, PartnerEdit};
 
 /// A partner as an invoice names it (spec 020): its name, tax number and
 /// address, read by the module that keeps them.
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Fiscal {
     pub id: String,

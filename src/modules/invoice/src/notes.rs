@@ -605,6 +605,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     }
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     let mut prepared = Vec::with_capacity(copied.len());
+    let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut adding = Decimal::ZERO;
     let mut adding_vat = Decimal::ZERO;
@@ -631,6 +632,19 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         prepared.push(Prepared {
             id: original.row.id.clone(),
             net: line.net.to_string(),
+        });
+        lines.push(NoteLine {
+            id: original.row.id.clone(),
+            position: original.row.position,
+            description: original.row.description.clone(),
+            product: original.row.product.clone(),
+            vat_code: original.row.vat_code.clone(),
+            vat_rate: original.row.vat_rate,
+            exemption_code: original.row.exemption_code.clone(),
+            exemption_reason: original.row.exemption_reason.clone(),
+            net,
+            vat,
+            gross: net + vat,
         });
     }
     adding.rescale(places);
@@ -709,7 +723,6 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // What the invoice has no copy of comes from the customer as they are now.
     let mut buyer = invoice.row.clone();
     crate::needs::fill(handle, &mut buyer).await?;
-    crate::needs::for_note(&buyer, &identity, &profile)?;
     let seller_party =
         serde_json::to_value(&identity).map_err(|_| AppError::internal("invoice.bad_identity"))?;
     let company = crate::invoices::company_of(handle, &invoice.row.id).await?;
@@ -723,21 +736,49 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             on.chars().take(4).collect::<String>(),
         )
     } else {
-        let letters = match profile.as_str() {
-            "efatura" | "ticari" | "kamu" => identity.efatura_letters,
-            "export" => identity.export_letters,
-            _ => identity.earsiv_letters,
-        };
         (
-            letters,
+            crate::invoices::letters_of(&profile, &identity).to_string(),
             company::series_key(crate::invoices::series_of(&profile), &company),
             series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone()),
         )
     };
+    let id = ids::new_id();
+    // The note as it is about to be written, held to the authority's rules
+    // before it takes a number: this one is of its series and nobody's.
+    lines.sort_by_key(|line| line.position);
+    let year: String = period.chars().take(4).collect();
+    let about_to_be = Note {
+        id: id.clone(),
+        invoice: invoice.row.id.clone(),
+        direction: if debit { "debit" } else { "credit" }.into(),
+        number: format!("{letters}{year}{:09}", 0),
+        profile: profile.clone(),
+        issued_on: on.clone(),
+        note: crate::invoices::tidy(input.note.clone()),
+        origin_note: origin.clone(),
+        partner: invoice.row.partner.clone(),
+        currency: invoice.row.currency.clone(),
+        base_currency: invoice.row.base_currency.clone(),
+        rate: invoice.row.rate,
+        customer_name: invoice.row.customer_name.clone(),
+        customer_tax_number: buyer.customer_tax_number.clone(),
+        customer_address: buyer.customer_address.clone(),
+        customer_city: buyer.customer_city.clone(),
+        customer_district: buyer.customer_district.clone(),
+        customer_first_name: buyer.customer_first_name.clone(),
+        customer_family_name: buyer.customer_family_name.clone(),
+        customer_country: invoice.row.customer_country.clone(),
+        file_rules: Some(crate::ubl::RULES.into()),
+        seller: None,
+        net: adding - adding_vat,
+        vat: adding_vat,
+        gross: adding,
+        lines,
+    };
+    crate::needs::for_note(&about_to_be, &invoice, &identity, ctx.today().date)?;
     crate::invoices::the_series(handle, &key).await?;
     let take = series::taking(&key, &period, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
-    let id = ids::new_id();
     let differences = match base_gross {
         Some(gross) => standing.closing_fx(
             crate::allocation::minor(adding, places)?,

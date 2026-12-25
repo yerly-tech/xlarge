@@ -104,6 +104,7 @@ async fn ready() -> Result<World> {
         },
     )
     .await?;
+    crate::filing::seller(&ctx).await?;
     Ok(World {
         handle,
         ctx,

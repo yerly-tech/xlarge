@@ -63,6 +63,16 @@ pub async fn file_parties(
     crate::needs::parties(handle, partner).await
 }
 
+/// The same customer with nothing asked, for a file whose number was taken
+/// before anything was: what is on the card now, or none when the partner is
+/// gone.
+pub async fn file_parties_as_they_are(
+    handle: &Handle,
+    partner: &str,
+) -> Result<Option<(xlarge_module_partners::published::Fiscal, String)>> {
+    crate::needs::known(handle, partner).await
+}
+
 /// The three letters a delivery note's file number starts with. `EIR` until
 /// the workspace changes them (spec 163).
 pub async fn despatch_letters(handle: &Handle) -> Result<String> {

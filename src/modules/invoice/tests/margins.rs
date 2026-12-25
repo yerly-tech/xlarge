@@ -97,10 +97,11 @@ async fn ready_in(currency: &str) -> Result<World> {
     }))
     .await?;
     let silent = partner(json!({
-        "name": "Deniz Su", "kind": "customer",
+        "name": "Deniz Su", "kind": "customer", "taxNumber": "1111111114",
         "address": "Kordon 2", "city": "Izmir",
     }))
     .await?;
+    crate::filing::seller(&ctx).await?;
     Ok(World {
         ctx,
         customer,

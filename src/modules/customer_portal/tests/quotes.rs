@@ -74,8 +74,9 @@ async fn ready() -> Result<World> {
     let staff = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     let mut customers = Vec::new();
     for partner in [
-        serde_json::json!({ "name": "Deniz Su", "kind": "customer", "email": "deniz@example.com" }),
-        serde_json::json!({ "name": "Quiet Foods", "kind": "customer" }),
+        serde_json::json!({ "name": "Deniz Su", "kind": "customer", "email": "deniz@example.com",
+            "firstName": "Deniz", "familyName": "Su" }),
+        serde_json::json!({ "name": "Quiet Foods", "kind": "customer", "taxNumber": "1234567890" }),
     ] {
         customers.push(
             xlarge_module_partners::actions::create(
@@ -573,6 +574,14 @@ async fn a_customer_sees_their_issued_invoices_and_nobody_else_s() -> Result<()>
     let world = ready().await?;
     xlarge_module_invoice::migrate(&world.handle).await?;
     xlarge_module_invoice::extend(&world.handle).await?;
+    xlarge_module_invoice::identity::set(
+        &world.staff,
+        serde_json::from_value(
+            serde_json::json!({ "legalName": "Acme", "taxNumber": "1234567890" }),
+        )
+        .expect("an identity"),
+    )
+    .await?;
     let write = |partner: String| {
         let staff = world.staff.clone();
         async move {

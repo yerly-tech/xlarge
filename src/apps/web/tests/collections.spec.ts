@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { TAX_NUMBER, namesTheSeller } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // Payments and returns (spec 026). Every label comes from the dictionary the
@@ -22,7 +23,8 @@ test("a payment and a return lower what is open on an issued invoice", { tag: "@
   const text = await labels(page);
   const call = await caller(page, token);
   const customer = `Customer ${unique()}`;
-  const partner = await call("partners.create", { name: customer, kind: "customer" });
+  await namesTheSeller(call);
+  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: TAX_NUMBER });
   const draft = await call("invoice.create", { partner: partner.id, paymentDays: "30" });
   await call("invoice.add_line", {
     id: draft.id,

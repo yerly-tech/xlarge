@@ -452,6 +452,29 @@ pub struct Identity {
     pub version: i64,
 }
 
+/// The empty one a workspace starts with: nobody named, and the letters every
+/// series begins with until they are changed.
+impl Default for Identity {
+    fn default() -> Self {
+        Self {
+            legal_name: None,
+            tax_number: None,
+            tax_office: None,
+            address: None,
+            city: None,
+            district: None,
+            first_name: None,
+            family_name: None,
+            efatura_letters: "EFT".into(),
+            earsiv_letters: "EAR".into(),
+            export_letters: "EXP".into(),
+            eirsaliye_letters: "EIR".into(),
+            e_despatch: false,
+            version: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityChange {

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { TAX_NUMBER, namesTheSeller } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // The customer own page.
@@ -29,7 +30,8 @@ test("a customer link opens their own invoices and nothing else", async ({ page,
   const invoiceFor = async (
     name: string,
   ): Promise<{ number: string; partner: { id: string } }> => {
-    const partner = await call("partners.create", { name, kind: "customer" });
+    await namesTheSeller(call);
+    const partner = await call("partners.create", { name, kind: "customer", taxNumber: TAX_NUMBER });
     const draft = await call("invoice.create", { partner: partner.id, paymentDays: "30" });
     await call("invoice.add_line", {
       id: draft.id,

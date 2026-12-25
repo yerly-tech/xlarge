@@ -111,6 +111,12 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
     .await?;
     xlarge_module_sales::prepay::wire(&BEGIN);
     let customer = books(&db, &handle).await?;
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("an identity"),
+    )
+    .await?;
 
     let quote = actions::create(
         &owner,

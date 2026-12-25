@@ -28,6 +28,15 @@ pub(crate) fn profile_for(
     }
 }
 
+/// The three letters the numbers of this profile begin with.
+pub(crate) fn letters_of<'a>(profile: &str, identity: &'a crate::model::Identity) -> &'a str {
+    match profile {
+        "efatura" | "ticari" | "kamu" => &identity.efatura_letters,
+        "export" => &identity.export_letters,
+        _ => &identity.earsiv_letters,
+    }
+}
+
 pub async fn issue(ctx: &Ctx, input: Issuing) -> Result<Invoice> {
     issue_on(ctx, input, None).await
 }
@@ -65,20 +74,15 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         rate,
         rate_kind,
         rate_day,
-        identity,
+        parties,
         exempted,
         seller_iban,
         plug,
         plug_account,
     } = ready(ctx, &mut found, input.rate, &today, &company).await?;
-    let parties = crate::identity::now_of(handle, &found.row.partner, &identity).await?;
     let seller_party = serde_json::to_value(&parties.seller)
         .map_err(|_| AppError::internal("invoice.bad_identity"))?;
-    let letters = match profile {
-        "efatura" | "ticari" | "kamu" => identity.efatura_letters,
-        "export" => identity.export_letters,
-        _ => identity.earsiv_letters,
-    };
+    let letters = letters_of(profile, &parties.seller).to_string();
     // B's bill is written before the issue, so a failed issue can be retried
     // and the unique index keeps one bill (spec 189). An ordinary customer
     // writes nothing.
@@ -215,14 +219,15 @@ struct Ready {
     rate: Option<Decimal>,
     rate_kind: Option<&'static str>,
     rate_day: Option<String>,
-    identity: crate::model::Identity,
+    parties: crate::identity::Kept,
     exempted: Vec<serde_json::Value>,
     seller_iban: Option<String>,
     plug: Decimal,
     plug_account: Option<String>,
 }
 
-/// Everything an invoice is refused for, asked before anything is written. A
+/// Everything an invoice is refused for, asked before anything is written: the
+/// last of it is the authority's rules, asked of the very file it will have. A
 /// prepayment asks the same of the invoice it will need, before the money is
 /// taken ([`check_down_payment`]).
 async fn ready(
@@ -296,7 +301,6 @@ async fn ready(
                 .get_or_insert_with(|| crate::abroad::GOODS.into());
         }
     }
-    let mut unnumbered = None;
     if profile == "export" {
         for line in &mut found.lines {
             let code = match &line.row.product {
@@ -309,9 +313,6 @@ async fn ready(
                 },
                 None => None,
             };
-            if code.is_none() && unnumbered.is_none() {
-                unnumbered = Some(line.row.description.clone());
-            }
             line.row.customs_code = code;
         }
     }
@@ -333,16 +334,31 @@ async fn ready(
     let places = u32::try_from(found.row.places).unwrap_or(2);
     let (plug, plug_account) =
         crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
-    crate::needs::before_issue(
-        found,
-        &identity,
-        profile,
-        &crate::needs::Beside {
-            iban: seller_iban.as_deref(),
-            unnumbered: unnumbered.as_deref(),
-            rounded: !plug.is_zero(),
-        },
-    )?;
+    let parties = crate::identity::now_of(handle, &found.row.partner, &identity).await?;
+    // The invoice as `issue_on` writes it, but for the number: this one is of
+    // its series and nobody's.
+    let mut issued = found.clone();
+    let row = &mut issued.row;
+    let year: String = today.chars().take(4).collect();
+    row.number = Some(format!("{}{year}{:09}", letters_of(profile, &identity), 0));
+    row.profile = Some(profile.into());
+    row.sold_abroad = sold.map(|sold| sold.word().into());
+    row.issued_on = Some(today.into());
+    row.due_on.clone_from(&due_on);
+    row.rate = rate;
+    row.rate_day.clone_from(&rate_day);
+    row.rounding = plug;
+    row.seller_iban.clone_from(&seller_iban);
+    row.file_rules = Some(crate::ubl::RULES.into());
+    issued.gross += plug;
+    for line in &mut issued.lines {
+        line.row.exemption_reason = line
+            .row
+            .exemption_code
+            .as_deref()
+            .map(crate::exemption::reason);
+    }
+    crate::needs::before_issue(&issued, &parties, profile, ctx.today().date)?;
     Ok(Ready {
         profile,
         sold,
@@ -350,7 +366,7 @@ async fn ready(
         rate,
         rate_kind,
         rate_day,
-        identity,
+        parties,
         exempted,
         seller_iban,
         plug,

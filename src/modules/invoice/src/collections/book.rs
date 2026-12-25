@@ -522,12 +522,22 @@ mod book_company {
         }
         let customer = xlarge_module_partners::actions::create(
             &handle,
-            serde_json::from_value(serde_json::json!({ "name": "Deniz Su", "kind": "customer" }))
-                .expect("a partner"),
+            serde_json::from_value(serde_json::json!({
+                "name": "Deniz Su", "kind": "customer", "firstName": "Deniz", "familyName": "Su",
+            }))
+            .expect("a partner"),
         )
         .await?
         .id;
         let north = open(&db, &handle, "owner@example.com").await?;
+        crate::identity::set(
+            &north,
+            serde_json::from_value(
+                serde_json::json!({ "legalName": "Acme", "taxNumber": "1234567890" }),
+            )
+            .expect("an identity"),
+        )
+        .await?;
         let north_invoice = issue(&north, &customer).await?;
         handle
             .conn()

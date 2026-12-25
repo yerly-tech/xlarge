@@ -76,6 +76,7 @@ async fn a_person_as_a_customer(fixture: &Fixture, owner: &str) -> serde_json::V
         "partners.create",
         serde_json::json!({
             "name": "Ayse Yilmaz", "kind": "customer", "taxNumber": "10000000146",
+            "firstName": "Ayse", "familyName": "Yilmaz",
             "email": "ayse@example.com", "phone": "0532 000 00 00",
             "address": "Gul Sokak 3", "city": "Ankara"
         }),

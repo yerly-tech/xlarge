@@ -90,8 +90,10 @@ pub(super) async fn ready_in(currency: &str) -> Result<World> {
     }
     let supplier = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(serde_json::json!({ "name": "Reagent Co", "kind": "supplier" }))
-            .expect("a supplier"),
+        serde_json::from_value(serde_json::json!({
+            "name": "Reagent Co", "kind": "supplier", "taxNumber": "1111111114",
+        }))
+        .expect("a supplier"),
     )
     .await?
     .id;
@@ -4186,6 +4188,14 @@ async fn with_the_books(world: &mut World) -> Result<()> {
     world.buyer = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
     world.manager = acting_as(&world.db, &world.handle, "manager@example.com").await?;
     world.boss = acting_as(&world.db, &world.handle, "boss@example.com").await?;
+    xlarge_module_invoice::identity::set(
+        &world.boss,
+        serde_json::from_value(
+            serde_json::json!({ "legalName": "Acme", "taxNumber": "1234567890" }),
+        )
+        .expect("a seller"),
+    )
+    .await?;
     Ok(())
 }
 
