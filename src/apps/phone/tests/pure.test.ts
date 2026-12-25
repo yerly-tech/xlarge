@@ -38,6 +38,54 @@ describe("an address", () => {
   });
 });
 
+describe("an address that is not a plain one", () => {
+  test("is refused, whatever it would be read as", () => {
+    for (const typed of [
+      "@erp.example.com", ":@erp.example.com", "user@erp.example.com", "https://@erp.example.com",
+      "https://:@erp.example.com", "//erp.example.com", "https:erp.example.com", "https:/erp.example.com",
+      "https:///erp.example.com", "http:80", "https:443", ":443", "443", "erp.example.com:", "erp.example.com:port",
+      "erp.example.com?", "erp.example.com/?", "erp.example.com#", "erp.example.com/#", "erp.example.com?a=1",
+      "erp.example.com.", "erp.example.com.:8443", "https://erp.example.com./", ".erp.example.com",
+      "erp..example.com", "erp.example.com\\x", "erp.example.com//", "erp%2eexample.com", "[::1", "::1",
+      "-erp.example.com", "erp.example.com:0", "erp.example.com:99999", "javascript:alert(1)",
+    ]) {
+      expect([typed, readAddress(typed)]).toEqual([typed, { refused: "address" }]);
+    }
+    // The browser's other ways to write a number as an address.
+    for (const typed of ["0x7f.1", "2130706433", "127.1", "0177.0.0.1"]) {
+      expect([typed, readAddress(typed)]).toEqual([typed, { refused: "address" }]);
+    }
+  });
+
+  test("a plain one is read, an address by number too", () => {
+    for (const [typed, origin] of [
+      ["erp.example.com:443", "https://erp.example.com"],
+      ["erp", "https://erp"],
+      ["erp-2.example.com/", "https://erp-2.example.com"],
+      ["192.168.1.20:8443", "https://192.168.1.20:8443"],
+      ["[2001:db8::1]:8443", "https://[2001:db8::1]:8443"],
+      // Letters of another script are shown as what they are.
+      ["yеrly.app", "https://xn--yrly-v4d.app"],
+    ] as const) {
+      expect([typed, readAddress(typed)]).toEqual([typed, { origin }]);
+    }
+  });
+
+  test("a key is a name under a host's own name, and under nothing else", () => {
+    const at = (origin: string): string | null => hostOf({ origin, key: "acme" });
+    expect(at("https://lab.example")).toBe("https://acme.lab.example");
+    for (const origin of [
+      "https://127.0.0.1", "https://192.168.1.20:8443", "https://[::1]", "https://[2001:db8::1]:8443",
+      "https://erp", "https://localhost:8443", `https://${"a-long-name.".repeat(21)}com`,
+    ]) {
+      expect([origin, at(origin)]).toEqual([origin, null]);
+    }
+    // A name of a host is 63 characters at most.
+    expect(hostOf({ origin: "https://lab.example", key: "a".repeat(63) })?.length).toBe(83);
+    expect(hostOf({ origin: "https://lab.example", key: "a_" })).toBe(null);
+  });
+});
+
 describe("a request that failed", () => {
   test("is named by what the platform says of it", () => {
     const said = (message: string): string =>

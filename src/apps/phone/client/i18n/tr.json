@@ -19,6 +19,8 @@
   "bar.sign_out": "Çıkış yap",
   "bar.change": "Sunucuyu değiştir",
   "fault.address": "Bu adreste bir Yerly XL sunucusu yok. Adresi denetleyin.",
+  "fault.address_shape": "Yalnız sunucunun adını yazın, örneğin erp.example.com; portu varsa onu da ekleyin.",
+  "fault.by_name": "Sunucu yerinde, ama çalışma alanlarını adla tanıyor. Sunucunun numarası yerine adını yazın.",
   "fault.https": "Adres https:// ile başlamalı. Bu uygulama açık bağlantı kullanmaz.",
   "fault.key": "Sunucu yerinde, ama bu anahtar onun çalışma alanlarından biri değil. Anahtarı denetleyin.",
   "fault.key_shape": "Anahtarda yalnız harf, rakam ve _ bulunur.",
