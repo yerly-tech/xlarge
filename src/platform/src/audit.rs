@@ -153,7 +153,7 @@ async fn append_taking_turns(
     loop {
         attempt += 1;
         match append(handle, record, acting_for, closing).await {
-            Err(err) if collided(&err) && started.elapsed() < crate::db::RETRY_FOR => {
+            Err(err) if collided(&err) && crate::db::worth_another_try(attempt as u32, started) => {
                 tracing::debug!(
                     attempt,
                     code = err.code,
