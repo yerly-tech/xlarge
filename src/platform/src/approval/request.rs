@@ -163,6 +163,7 @@ pub(super) async fn checked(
         "company": company,
         "action": asking.action,
         "input": asking.input,
+        "reviewed": crate::review::seen(asking.action),
         "steps": steps,
     });
     Ok((id, row))
@@ -198,24 +199,32 @@ pub async fn asked_for_any(
         },
     )
     .await?;
-    Ok(Some(serde_json::json!({
-        "request": request,
-        "waiting": true,
-        "said": { "code": "approvals.write_waiting", "params": { "action": action } },
-    })))
+    Ok(Some(super::waiting_answer(
+        &request,
+        serde_json::json!({
+            "said": { "code": "approvals.write_waiting", "params": { "action": action } },
+        }),
+    )))
+}
+
+/// A write to run once its request is approved.
+#[derive(Debug, Clone)]
+pub struct ApprovedWrite {
+    pub action: String,
+    pub input: serde_json::Value,
+    /// What the asker's card showed, when an assistant's card asked
+    /// (`crate::review`): the approved write is held to it as the press was.
+    pub reviewed: Option<String>,
 }
 
 /// The write an approved request gates as itself, and what it was asked
 /// with: what the registry runs once the last step said yes (spec 134). None
 /// for a request of any other kind, one not approved, and one that ran.
-pub async fn approved_write(
-    handle: &Handle,
-    request: &str,
-) -> Result<Option<(String, serde_json::Value)>> {
+pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<ApprovedWrite>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT subject, action, input FROM type::record('approval_request', $request)
+            "SELECT subject, action, input, reviewed FROM type::record('approval_request', $request)
              WHERE state = 'approved' AND ran = NONE",
         )
         .bind(("request", request.to_string()))
@@ -225,7 +234,11 @@ pub async fn approved_write(
     Ok(found.into_iter().next().and_then(|row| {
         let subject = row["subject"].as_str()?;
         let action = row["action"].as_str()?;
-        (gated_write(subject) == Some(action)).then(|| (action.to_string(), row["input"].clone()))
+        (gated_write(subject) == Some(action)).then(|| ApprovedWrite {
+            action: action.to_string(),
+            input: row["input"].clone(),
+            reviewed: row["reviewed"].as_str().map(str::to_string),
+        })
     }))
 }
 

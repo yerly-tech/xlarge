@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::ReferenceLabel;
 use super::told::{id_of, records_in};
@@ -41,6 +41,9 @@ pub struct References {
     /// `@r1`, `@r2`: the rows of a report's result set, kept for a next tool
     /// that takes a set (spec 148, part D). The model never sees them.
     sets: Vec<SetRef>,
+    /// Names looked up for the person's card, by record id. Never shown to a
+    /// model.
+    looked_up: BTreeMap<String, String>,
 }
 
 /// How long a run's tag is: six letters and digits, drawn.
@@ -69,6 +72,7 @@ impl References {
             names: Vec::new(),
             values: Vec::new(),
             sets: Vec::new(),
+            looked_up: BTreeMap::new(),
         }
     }
 
@@ -122,6 +126,56 @@ impl References {
         format!("@p{}", self.values.len())
     }
 
+    /// The name the person reads for a record of this run.
+    fn name(&self, id: &str) -> Option<&String> {
+        self.names
+            .iter()
+            .find(|name| name.id == id)
+            .map(|name| &name.display)
+            .or_else(|| {
+                self.kept
+                    .iter()
+                    .find(|kept| kept.id.as_deref() == Some(id) && kept.name.is_some())
+                    .and_then(|kept| kept.name.as_ref())
+            })
+            .or_else(|| self.looked_up.get(id))
+    }
+
+    /// Give a record the name the person reads for it, on its reference too.
+    pub(super) fn learn(&mut self, id: &str, name: &str) {
+        for kept in &mut self.kept {
+            if kept.id.as_deref() == Some(id) && kept.name.is_none() {
+                kept.name = Some(name.to_string());
+            }
+        }
+        self.looked_up.insert(id.to_string(), name.to_string());
+    }
+
+    /// The action whose answer in this run was this record.
+    pub(super) fn answered_by(&self, id: &str) -> Option<&'static str> {
+        self.kept
+            .iter()
+            .find(|kept| kept.id.as_deref() == Some(id))
+            .map(|kept| kept.action)
+    }
+
+    /// Every record id in an input that has no name yet: one a reference of
+    /// this run stands for, or anything written as the server writes an id.
+    pub(super) fn unnamed(&self, value: &serde_json::Value, ids: &mut BTreeSet<String>) {
+        use serde_json::Value;
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| self.unnamed(item, ids)),
+            Value::Object(fields) => fields.values().for_each(|field| self.unnamed(field, ids)),
+            Value::String(id) => {
+                let known = self.answered_by(id).is_some() || crate::ids::is_id(id);
+                if known && self.name(id).is_none() {
+                    ids.insert(id.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn name_records(&self, value: &mut serde_json::Value) {
         use serde_json::Value;
         match value {
@@ -130,18 +184,7 @@ impl References {
                 .values_mut()
                 .for_each(|field| self.name_records(field)),
             Value::String(id) => {
-                if let Some(name) = self
-                    .names
-                    .iter()
-                    .find(|n| n.id == id.as_str())
-                    .map(|n| &n.display)
-                    .or_else(|| {
-                        self.kept
-                            .iter()
-                            .find(|r| r.id.as_deref() == Some(id.as_str()))
-                            .and_then(|r| r.name.as_ref())
-                    })
-                {
+                if let Some(name) = self.name(id) {
                     id.clone_from(name);
                 }
             }
@@ -149,16 +192,15 @@ impl References {
         }
     }
 
-    /// Resolve names while the run still holds them. Mask before looking
-    /// up names so a personal record field cannot be uncovered by its label.
+    /// The fields of a prepared write as the person reads them: each record
+    /// by its name, and each field with its form's label. `safe` is the input
+    /// with what this person may not read already hidden (`card::prepare`).
     pub(super) fn preview(
         &self,
         registry: &crate::registry::Registry,
         def: &crate::registry::ActionDef,
-        input: &serde_json::Value,
+        mut safe: serde_json::Value,
     ) -> BTreeMap<String, serde_json::Value> {
-        let safe = crate::registry::conceal(def.personal, input.clone());
-        let mut safe = super::masked(safe, &registry.guarded_fields(def.name));
         self.name_records(&mut safe);
         let mut fields = BTreeMap::new();
         let serde_json::Value::Object(values) = safe else {

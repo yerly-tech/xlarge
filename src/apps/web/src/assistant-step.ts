@@ -9,6 +9,8 @@ export type ReviewStep = {
   company?: string;
   companyName?: string;
   reviewKey?: string;
+  /** Why the card cannot be pressed, as a dictionary code. */
+  blocked?: string;
   input: Record<string, unknown>;
   opensAfter?: { screen: string; field: string };
   preview?: Record<string, ReviewColumn & { value: unknown; currency?: string; columns?: Record<string, ReviewColumn> }>;
@@ -27,26 +29,43 @@ export type SendStep = (
   review?: ReviewRequest,
 ) => Promise<boolean>;
 
-export function presentFields(input: object): [string, unknown][] {
-  return Object.entries(input).filter(([, value]) => value != null && value !== "");
+const empty = (value: unknown) => value == null || value === "";
+
+/** The fields there is something to say about: those with a value and, where
+ *  the write changes a record, those it empties. One not given is left out. */
+export function presentFields(input: object, clears = false): [string, unknown][] {
+  return Object.entries(input).filter(([, value]) => !empty(value) || (clears && value !== undefined));
 }
+
+/** A field given empty is removed by the write, unless the write makes a new
+ *  record: there it was only left blank. */
+export function clearsFields(action?: string): boolean {
+  return !!action && !/\.(create|add|record)(_|$)/.test(action);
+}
+
+/** The approvals door puts this on the answer of a write that was asked for
+ *  and not made (`approval::PENDING`). A record's own `waiting` field says
+ *  nothing about approval. */
+const PENDING = "$approval";
 
 // The input determines which fields are present. A missing screen label
 // must never make a field disappear, and a masked value stays masked.
 export function fieldsOf(step: ReviewStep) {
-  const given = presentFields(step.input);
+  const given = presentFields(step.input, clearsFields(step.action));
   // What the server worked out for the person and nobody typed: a price from
   // the list. It is shown, and is not part of the call.
   const typed = new Set(given.map(([key]) => key));
   const found = Object.entries(step.preview ?? {})
     .map(([key, field]): [string, unknown] => [key, field.value])
-    .filter(([key, value]) => !typed.has(key) && value != null && value !== "");
+    .filter(([key, value]) => !typed.has(key) && !empty(value));
   return [...given, ...found].map(([key, raw]) => {
     const field = step.preview?.[key];
+    const value = field ? field.value : raw;
     return {
       key,
       label: field?.label || key,
-      value: field ? field.value : raw,
+      value,
+      removed: empty(value),
       format: field?.format,
       currency: field?.currency,
       columns: field?.columns,
@@ -54,7 +73,7 @@ export function fieldsOf(step: ReviewStep) {
   });
 }
 
-export function confirmation(step: ReviewStep, send: SendStep, review?: {
+export function confirmation(original: ReviewStep, send: SendStep, review?: {
   key: string;
   active: () => boolean;
   stop: () => void;
@@ -62,6 +81,11 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
 }, here: () => boolean = () => true) {
   const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed" | "approval" | "approved" | "refused">("ready");
   const [error, setError] = createSignal<AppError | null>(null);
+  // What the card shows. A press refused because the values moved is answered
+  // with a fresh one, which is the same step and so the same write. Read the
+  // plain variable here: signal writes are batched.
+  let step = original;
+  const [shown, setShown] = createSignal<ReviewStep>(original);
   // Signal writes are batched in the browser. Close the gate synchronously,
   // including for a second click in the very same event loop turn.
   let ready = true;
@@ -80,7 +104,16 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
     setError(null);
     return true;
   };
-  const key = review?.key ?? step.reviewKey;
+  let key = review?.key ?? step.reviewKey;
+  const renew = () => send("agents.review_again", { key, action: step.action, input: step.input },
+    undefined, "steps", () => {}, {
+      receive: (fresh) => {
+        const { preview, blocked, reviewKey } = fresh as Pick<ReviewStep, "preview" | "blocked" | "reviewKey">;
+        step = { ...step, preview, blocked };
+        if (reviewKey) key = reviewKey;
+        setShown(step);
+      },
+    });
   const [checking, setChecking] = createSignal(false);
   let inProgress = false;
   let repeated = false;
@@ -109,6 +142,8 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
     if (!ready) return false;
     // With or without a continuation, a card belongs to the view that drew it.
     if (review ? !review.active() : !here()) { cancel(); return false; }
+    // Something on it cannot be shown to this person in words.
+    if (step.blocked) return false;
     // A completed step has no write left to send.
     if (step.outcome !== "waiting") {
       cancel();
@@ -120,19 +155,24 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
     try {
       let body: Record<string, unknown> = {};
       let wrongCompany = false;
+      let moved = false;
       const ok = await send(step.action, step.input, undefined, "steps", (reason) => {
         wrongCompany = reason.code === "agents.review_company";
+        moved = reason.code === "agents.review_moved";
         setError(reason);
       },
         { key, receive: (result) => { body = result; } });
-      if (!ok && wrongCompany) {
+      // Nothing was written, and the old values can no longer be.
+      if (!ok && moved) await renew().catch(() => false);
+      if (!ok && (wrongCompany || moved)) {
+        if (review && !review.active()) { cancel(); return false; }
         ready = true;
         setState("ready");
         return false;
       }
-      if (ok && (body.waiting || (body.repeated && (body.refused || body.approved)))) {
+      if (ok && typeof body[PENDING] === "string") {
         repeated = body.repeated === true;
-        setState(body.waiting ? "approval" : body.refused ? "refused" : "approved");
+        setState(body.refused ? "refused" : body.approved ? "approved" : "approval");
         return false;
       }
       if (review) {
@@ -157,7 +197,7 @@ export function confirmation(step: ReviewStep, send: SendStep, review?: {
       return false;
     }
   };
-  return { state, error, take, cancel, dismiss, check, checking, canCheck: !!key };
+  return { step: shown, state, error, take, cancel, dismiss, check, checking, canCheck: !!key };
 }
 
 export type Resume = { keys: string[] };

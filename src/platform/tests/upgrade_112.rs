@@ -1,6 +1,7 @@
-//! A workspace at identity schema 110 taking 111, which added three optional
+//! A workspace at identity schema 110 taking 112, which added four optional
 //! fields: the company on an assistant step, the approval request on a retry
-//! key and the record an approved write made.
+//! key, and on an approval request the record its write made and what the card
+//! its asker pressed had shown.
 //!
 //! Kept as the file that shipped rather than rebuilt from today's, because the
 //! point is a database somebody really has.
@@ -151,15 +152,19 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].request, "waiting");
 
-    // And 111's three fields are there to be written.
+    // And 112's four fields are there to be written.
     handle
         .conn()
         .query(
             "CREATE agent_turn SET conversation = agent_conversation:old, speaker = 'model',
                  words = '', tool_steps = [{ action: 'book.note', outcome: 'waiting', company: 'the' }];
+             CREATE approval_request:reviewed SET subject = 'stock.adjustment',
+                 requested_by = type::record('app_user', $asker), company = company:the,
+                 action = 'stock.post_adjustment', input = {}, reviewed = 'what the card showed';
              UPDATE retry_key:spent SET approval = 'waiting';
              UPDATE approval_request:waiting SET written = 'note:second';",
         )
+        .bind(("asker", asker.clone()))
         .await
         .map_err(AppError::from)?
         .check()
@@ -171,6 +176,11 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
             .any(|turn| turn["tool_steps"][0]["company"] == "the")
     );
     assert_eq!(now[4][0]["approval"], "waiting");
+    assert!(
+        now[2]
+            .iter()
+            .any(|request| request["reviewed"] == "what the card showed")
+    );
 
     // The request can still be decided by somebody else.
     let grant = identity::sign_in(&handle, "decider@example.com", "a long enough password").await?;

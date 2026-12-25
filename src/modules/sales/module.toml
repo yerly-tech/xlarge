@@ -113,7 +113,9 @@ rate = 60
 days = 30
 
 # What the card of a prepared line shows beside what was typed: the quote's
-# number in place of its id, and the price the line will be written at.
+# number in place of its id, what is offered by its code and name, and the
+# price the line will be written at. `sales.add_line` checks the same answer
+# again with the values it writes (`xlarge_platform::review::agree`).
 [[reviews]]
 action = "sales.add_line"
 reads = "sales.line_price"
@@ -124,10 +126,36 @@ from = "quoteLabel"
 label = "sales.field.quote"
 
 [[reviews.fields]]
+field = "product"
+from = "productLabel"
+label = "sales.field.product"
+
+[[reviews.fields]]
+field = "panel"
+from = "panelLabel"
+label = "sales.field.panel"
+
+[[reviews.fields]]
+field = "variant"
+from = "variantLabel"
+label = "sales.field.variant"
+
+[[reviews.fields]]
+field = "unit"
+from = "unit"
+label = "sales.field.unit"
+
+[[reviews.fields]]
+field = "vatCode"
+from = "vatCode"
+label = "sales.field.vat"
+
+# As many places as the price has, as in the quote's own table of lines.
+[[reviews.fields]]
 field = "unitPrice"
 from = "unitPrice"
 label = "sales.field.unit_price"
-format = "money"
+format = "decimal"
 currency = "currency"
 
 [publishes]

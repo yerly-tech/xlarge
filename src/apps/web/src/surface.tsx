@@ -50,6 +50,10 @@ import {
 import { newKey } from "./pos-queue";
 import { runPasskey } from "./passkey";
 
+/** What a confirmation card asks for itself. None of these writes a record. */
+const ofTheCard = (action: string) =>
+  action === "agents.ask" || action === "agents.review_status" || action === "agents.review_again";
+
 /** One in-flight stored-card charge. A second click of the same form sends
  *  the same key, so the charge is taken once. Cleared when that charge is
  *  answered, so a later charge of the same card is a new one. */
@@ -533,7 +537,7 @@ export function createSurface(
         context: sent,
       },
     };
-    const retry = review && (review.key || action === "agents.ask" || action === "agents.review_status")
+    const retry = review && (review.key || ofTheCard(action))
       ? { headers: review.key ? withRetryKey(headers(), review.key) : headers(), finish: (_attempt: Attempt) => {} }
       : retryHeaders(action, from, context ?? {});
     const read = await askedBody(() =>
@@ -590,7 +594,7 @@ export function createSurface(
         return false;
       }
       review?.receive((body ?? {}) as Record<string, unknown>);
-      if (action !== "agents.ask" && action !== "agents.review_status") events.acted?.(action);
+      if (!ofTheCard(action)) events.acted?.(action);
       return true;
     }
 

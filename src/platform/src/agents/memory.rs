@@ -701,15 +701,21 @@ async fn converse_part(
                 return Err(AppError::forbidden("agents.review_company"));
             }
         }
+        // Compared without what each card showed: a fresh card of a step is
+        // the same step.
+        let cards = review_keys(
+            &company,
+            &review.conversation,
+            last.at,
+            &lending.id,
+            waiting(&last.steps),
+        );
         if review.keys.is_empty()
-            || review.keys
-                != review_keys(
-                    &company,
-                    &review.conversation,
-                    last.at,
-                    &lending.id,
-                    waiting(&last.steps),
-                )
+            || !review
+                .keys
+                .iter()
+                .map(|key| crate::once::card_of(key))
+                .eq(cards.iter())
         {
             return Err(stale());
         }
@@ -850,22 +856,29 @@ async fn converse_part(
         let company = ctx
             .current_company()
             .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
-        let keys = review_keys(&company, &written.id, written.at, &lending.id, steps);
-        for (card, key) in answered
+        let mut keys = review_keys(&company, &written.id, written.at, &lending.id, steps);
+        for (step, key) in answered
             .steps
             .iter_mut()
-            .filter_map(|s| s.review.as_mut())
-            .zip(&keys)
+            .filter(|step| step.review.is_some())
+            .zip(&mut keys)
         {
-            card.review_key.clone_from(key);
+            *key = step.key_of(key);
+            if let Some(card) = &mut step.review {
+                card.review_key.clone_from(key);
+            }
         }
-        answered.resume = Some(Resume {
-            conversation: written.id.clone(),
-            rights: rights.into(),
-            keys,
-            language: language.map(str::to_owned),
-            choices: choices.to_vec(),
-        });
+        // A batch with a card nobody can press can never be finished, so the
+        // assistant does not go on after it. Its other cards can be pressed.
+        if answered.steps.iter().all(|step| step.blocked.is_none()) {
+            answered.resume = Some(Resume {
+                conversation: written.id.clone(),
+                rights: rights.into(),
+                keys,
+                language: language.map(str::to_owned),
+                choices: choices.to_vec(),
+            });
+        }
     }
     answered.conversation = Some(written.id);
     Ok(answered)

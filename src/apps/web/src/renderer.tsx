@@ -25,7 +25,7 @@ import { headers, token } from "./session";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
 import { language, loadWholeWords, t } from "./i18n";
-import { confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
+import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
 import { fromKurus } from "./figures";
@@ -617,6 +617,7 @@ export function StepReview(props: {
   onClose?: (done: boolean) => void;
 }): JSX.Element {
   const card = props.card;
+  const step = card.step;
   const description = createUniqueId();
   const previous = document.activeElement;
   let submitted = false;
@@ -646,7 +647,8 @@ export function StepReview(props: {
     const fallback = label(`${props.step.action.split(".")[0]}.field.${snake}`, readable);
     return code && code !== key ? label(code, fallback) : fallback;
   };
-  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string, currency?: string): JSX.Element => {
+  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string, currency?: string, inRow = false): JSX.Element => {
+    if (value === "[unnamed]") return t("agents.step.unnamed");
     if (value === "[personal]" || value === "[masked]" || value === "[redacted]") return t("agents.step.hidden");
     if (typeof value === "string" && lookup) return <ReviewName lookup={lookup} code={value} />;
     if (typeof value === "boolean") return t(value ? "agents.step.yes" : "agents.step.no");
@@ -654,12 +656,13 @@ export function StepReview(props: {
       if (!value.length) return "[]";
       return (
         <ol class="list-decimal space-y-2 ps-5">
-          <For each={value}>{(row) => <li>{display(row, format, columns)}</li>}</For>
+          <For each={value}>{(row) => <li>{display(row, format, columns, undefined, undefined, true)}</li>}</For>
         </ol>
       );
     }
     if (value && typeof value === "object") {
-      const entries = presentFields(value);
+      // A row is written whole, so an empty cell of it removes nothing.
+      const entries = presentFields(value, !inRow && clearsFields(props.step.action));
       if (!entries.length) return "{}";
       return (
         <dl class="grid min-w-0 gap-1">
@@ -667,7 +670,8 @@ export function StepReview(props: {
             {([key, item]) => (
               <div class="min-w-0">
                 <dt class="font-semibold">{fieldLabel(key, columns?.[key]?.label)}</dt>
-                <dd>{display(item, columns?.[key]?.format, undefined, columns?.[key]?.lookup)}</dd>
+                <dd>{item == null || item === "" ? t("agents.step.removed")
+                  : display(item, columns?.[key]?.format, undefined, columns?.[key]?.lookup, undefined, inRow)}</dd>
               </div>
             )}
           </For>
@@ -676,7 +680,9 @@ export function StepReview(props: {
     }
     if (value == null || value === "") return "";
     const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-    return shown(value, format || (date ? "date" : ""), currency ?? props.step.input.currency) || String(value);
+    const words = shown(value, format || (date ? "date" : ""), currency ?? props.step.input.currency) || String(value);
+    // A price keeps every place it has, so its currency stands beside it.
+    return format === "decimal" && currency ? `${words} ${currency}` : words;
   };
   return (
     <Show when={card.state() !== "cancelled"} fallback={<p>{t("agents.outcome.cancelled")}</p>}>
@@ -717,20 +723,24 @@ export function StepReview(props: {
             </Show>
             <Show when={props.step.outcome === "waiting"}>
               <dl class="grid w-full min-w-0 gap-1">
-                <For each={fieldsOf(props.step)}>
+                <For each={fieldsOf(step())}>
                   {(field) => (
                     <div class="min-w-0">
                       <dt class="font-semibold">{fieldLabel(field.key, field.label)}</dt>
-                      <dd class="whitespace-pre-wrap">{display(field.value, field.format, field.columns, undefined, field.currency)}</dd>
+                      <dd class="whitespace-pre-wrap">{field.removed ? t("agents.step.removed") : display(field.value, field.format, field.columns, undefined, field.currency)}</dd>
                     </div>
                   )}
                 </For>
               </dl>
             </Show>
           </div>
+          <Show when={step().blocked}>
+            {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason())}</p>}
+          </Show>
           <Show when={card.error()}>
             {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason().code, reason().params)}</p>}
           </Show>
+          <Show when={!step().blocked}>
           <button
             type="button"
             class="xl-button xl-button-danger"
@@ -744,6 +754,7 @@ export function StepReview(props: {
           >
             {t("action.yes_go_ahead")}
           </button>
+          </Show>
           <button
             type="button"
             class="xl-button"

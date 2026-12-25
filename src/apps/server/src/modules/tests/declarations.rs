@@ -12,7 +12,7 @@ use super::*;
 /// Fields an action keeps out of the chain that are stored under another
 /// name, or not at all, each with where: what erasure clears for them is
 /// what that name's declaration says.
-const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 27] = [
+const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 28] = [
     (
         "identity.link_ldap_account",
         "account",
@@ -101,6 +101,12 @@ const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 27] = [
         "text",
         "the reply a person typed, kept as `crm_whatsapp_reply.body`, which \
              crm's [[personal]] names, and cleared with the lead (spec 175)",
+    ),
+    (
+        "crm.whatsapp_recipient",
+        "to",
+        "read from `crm_whatsapp_thread`'s profile name and phone or user id, \
+             which crm's [[personal]] names; nothing is kept (issue 334)",
     ),
     (
         "notify.subscribe",

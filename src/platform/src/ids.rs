@@ -33,6 +33,13 @@ pub fn new_id() -> String {
         .to_string()
 }
 
+/// Whether a text is an identifier as [`new_id`] writes one, with or without
+/// its table before it (`product:01J…`).
+pub fn is_id(text: &str) -> bool {
+    let bare = text.split_once(':').map_or(text, |(_, bare)| bare);
+    bare.len() == 26 && Ulid::from_string(bare).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::new_id;

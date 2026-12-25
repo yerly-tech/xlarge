@@ -861,17 +861,11 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
     let waiting = &answered.steps[1];
     assert!(matches!(waiting.outcome, Outcome::Waiting), "{waiting:?}");
     assert_eq!(waiting.preview["person"]["value"], NAME);
-    assert_eq!(
-        waiting.preview["text"]["value"],
-        xlarge_platform::registry::PERSONAL
-    );
+    assert_eq!(waiting.preview["text"]["value"], "call back");
     assert_eq!(waiting.input["text"], "call back");
     assert_eq!(waiting.input["lines"][0]["person"], ID);
     assert_eq!(waiting.preview["lines"]["value"][0]["person"], NAME);
-    assert_eq!(
-        waiting.preview["lines"]["value"][0]["text"],
-        xlarge_platform::registry::PERSONAL
-    );
+    assert_eq!(waiting.preview["lines"]["value"][0]["text"], NAME);
     assert!(
         provider
             .sent()
@@ -1561,8 +1555,8 @@ async fn a_card_whose_lending_ended_in_the_batch_is_not_shown() -> Result<()> {
 }
 
 /// **A module's own read puts on the card what the input does not say**, as
-/// the person and not under the lending; a masked field stays masked, and
-/// neither the call nor the model gets any of it.
+/// the person and not under the lending, a personal field in full; neither the
+/// call nor the model gets any of it.
 #[tokio::test]
 async fn a_card_shows_what_its_module_works_out_and_the_model_does_not() -> Result<()> {
     use xlarge_platform::manifest::{ReviewDecl, ReviewFieldDecl};
@@ -1604,11 +1598,359 @@ async fn a_card_shows_what_its_module_works_out_and_the_model_does_not() -> Resu
     assert_eq!(note.preview["person"]["value"], "letter:q7w3");
     assert_eq!(note.preview["person"]["label"], "book.field.person");
     assert_eq!(note.preview["note"]["value"], INJECTION);
-    assert_eq!(
-        answer.steps[1].preview["text"]["value"],
-        xlarge_platform::registry::PERSONAL
-    );
+    assert_eq!(answer.steps[1].preview["text"]["value"], INJECTION);
     let sent = serde_json::to_string(&answer.sent_record).expect("a record");
     assert!(!sent.contains("letter:q7w3") && !sent.contains(INJECTION));
+    Ok(())
+}
+
+/// The price the shop's list holds in this test's process, one per action.
+static PRICE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(4250);
+static SOLD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+const SHOP: &str = "book.shop";
+
+/// Actions a test adds to the book: what they are called, what is personal in
+/// them, and the read behind the card.
+fn a_write(name: &'static str, personal: &'static [&'static str]) -> ActionDef {
+    ActionDef {
+        name,
+        permission: "book.write",
+        kind: ActionKind::Write,
+        confirm: false,
+        script_safe: true,
+        summary: "A write of this test",
+        personal,
+        handler: |_, _| Box::pin(async { Ok(serde_json::json!({ "id": "note:first" })) }),
+    }
+}
+
+fn a_read(name: &'static str) -> ActionDef {
+    ActionDef {
+        kind: ActionKind::Read,
+        permission: "book.read",
+        ..a_write(name, &[])
+    }
+}
+
+impl Ready {
+    /// The book with these actions too, all in a set every person has lent.
+    async fn and(mut self, actions: Vec<ActionDef>) -> Result<Self> {
+        let mut names: Vec<String> = BOOK.iter().map(|name| name.to_string()).collect();
+        names.extend(
+            actions
+                .iter()
+                .filter(|def| def.kind == ActionKind::Write)
+                .map(|def| def.name.to_string()),
+        );
+        self.registry.add(actions)?;
+        self.registry.lendable(
+            "book",
+            &[],
+            &[LendsDecl {
+                name: SHOP.into(),
+                summary: "Sell from the book".into(),
+                actions: names,
+                rate: 60,
+                days: 1,
+            }],
+        )?;
+        self.local_model_at("blind").await?;
+        for person in [&self.owner, &self.operator, &self.staff] {
+            self.lend(person, SHOP).await?;
+        }
+        Ok(self)
+    }
+
+    fn reviewed(&mut self, action: &str, reads: &str, field: &str) -> Result<()> {
+        use xlarge_platform::manifest::{ReviewDecl, ReviewFieldDecl};
+        self.registry.declare_reviews(
+            "book",
+            &[ReviewDecl {
+                action: action.into(),
+                reads: reads.into(),
+                fields: vec![ReviewFieldDecl {
+                    field: field.into(),
+                    from: field.into(),
+                    label: format!("book.field.{field}"),
+                    format: Some("decimal".into()),
+                    currency: None,
+                }],
+            }],
+        )
+    }
+
+    async fn asked(&self, who: &Ctx, calls: Vec<Line>) -> Result<(turn::Answered, Vec<String>)> {
+        let provider = Scripted::answering(calls);
+        let answer = turn::ask(&self.registry, who, &provider, "do it", SHOP).await?;
+        Ok((answer, provider.sent()))
+    }
+
+    async fn press(&self, step: &turn::Step, key: &str) -> Result<serde_json::Value> {
+        xlarge_platform::once::call(
+            &self.registry,
+            &self.owner,
+            &step.action,
+            step.input.clone(),
+            Some(key),
+        )
+        .await
+    }
+}
+
+fn the_key(step: &turn::Step) -> String {
+    step.review.as_ref().expect("a card").review_key.clone()
+}
+
+/// **What a person approves is what is written**, for any action with a
+/// `[[reviews]]` entry and without a word from its module: the price moves
+/// between the card and the press, the press is refused, a fresh card shows
+/// the new price, and the press on that one writes once.
+#[tokio::test]
+async fn a_press_on_a_card_whose_details_moved_is_refused_and_answered_with_a_fresh_one()
+-> Result<()> {
+    let mut sell = a_write("book.sell", &[]);
+    sell.handler = |_, _| {
+        Box::pin(async {
+            SOLD.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::json!({ "id": "note:sold" }))
+        })
+    };
+    let mut price = a_read("book.price");
+    price.handler = |_, _| {
+        Box::pin(async {
+            Ok(serde_json::json!({ "unitPrice": PRICE.load(Ordering::SeqCst).to_string() }))
+        })
+    };
+    let mut ready = ready().await?.and(vec![sell, price]).await?;
+    ready.reviewed("book.sell", "book.price", "unitPrice")?;
+    let sell = || {
+        fixed(Reply::calling(
+            "book.sell",
+            serde_json::json!({ "qty": 10 }),
+        ))
+    };
+
+    let (answer, _) = ready.asked(&ready.owner, vec![sell()]).await?;
+    let step = &answer.steps[0];
+    assert_eq!(step.preview["unitPrice"]["value"], "4250");
+    PRICE.store(9900, Ordering::SeqCst);
+    let key = the_key(step);
+    let refused = ready.press(step, &key).await.expect_err("the price moved");
+    assert_eq!(refused.code, "agents.review_moved");
+    assert_eq!(SOLD.load(Ordering::SeqCst), 0, "nothing was written");
+
+    let again = turn::review_again(
+        &ready.registry,
+        &ready.owner,
+        serde_json::json!({ "key": key, "action": "book.sell", "input": step.input }),
+    )
+    .await?;
+    assert_eq!(again["preview"]["unitPrice"]["value"], "9900");
+    let fresh = again["reviewKey"].as_str().expect("a key").to_string();
+    assert_ne!(fresh, key);
+    // A key with what the card showed cut off is not a card.
+    let bare = fresh.rsplit_once('.').expect("five parts").0;
+    let refused = ready.press(step, bare).await.expect_err("no card");
+    assert_eq!(refused.code, "agents.review_ended");
+    ready.press(step, &fresh).await?;
+    // A later move does not make the finished write a new one.
+    PRICE.store(100, Ordering::SeqCst);
+    let repeated = ready.press(step, &fresh).await?;
+    assert_eq!(repeated["repeated"], true);
+    assert_eq!(SOLD.load(Ordering::SeqCst), 1);
+
+    let (answer, _) = ready.asked(&ready.owner, vec![sell()]).await?;
+    let step = &answer.steps[0];
+    ready.press(step, &the_key(step)).await?;
+    assert_eq!(SOLD.load(Ordering::SeqCst), 2, "an unchanged card writes");
+    Ok(())
+}
+
+/// **A card whose details could not be read says so and has no press**: it
+/// does not fall back to the bare call.
+#[tokio::test]
+async fn a_card_whose_details_were_refused_cannot_be_pressed() -> Result<()> {
+    use xlarge_platform::agents::memory;
+    let mut price = a_read("book.closed_price");
+    price.handler = |_, _| Box::pin(async { Err(AppError::forbidden("action.forbidden")) });
+    let mut ready = ready()
+        .await?
+        .and(vec![a_write("book.sell_closed", &[]), price])
+        .await?;
+    ready.reviewed("book.sell_closed", "book.closed_price", "unitPrice")?;
+    let provider = Scripted::new(vec![Reply::calling(
+        "book.sell_closed",
+        serde_json::json!({ "qty": 10 }),
+    )]);
+    let answer =
+        memory::converse(&ready.registry, &ready.owner, &provider, "sell", SHOP, None).await?;
+    let step = &answer.steps[0];
+    assert!(matches!(step.outcome, Outcome::Waiting));
+    assert_eq!(step.blocked.as_deref(), Some("agents.card_unread"));
+    assert!(answer.resume.is_none(), "nothing to continue");
+    let card = serde_json::to_value(step).expect("a card");
+    assert_eq!(card["blocked"], "agents.card_unread");
+    assert!(card.get("reviewKey").is_none(), "{card}");
+    Ok(())
+}
+
+/// **The card is for the person who presses**: the number and the words of a
+/// message stand on it in full. The model, the record of what it was sent,
+/// the chain and the log get none of it.
+#[tokio::test]
+async fn a_card_shows_the_person_what_they_may_read_and_nobody_else() -> Result<()> {
+    let mut number = a_read("book.number");
+    number.handler = |_, _| Box::pin(async { Ok(serde_json::json!({ "to": PHONE })) });
+    number.personal = &["to"];
+    let mut ready = ready()
+        .await?
+        .and(vec![
+            a_write("book.message", &["text", "to"]),
+            a_write("book.message_to", &["to"]),
+            number,
+        ])
+        .await?;
+    ready.reviewed("book.message_to", "book.number", "to")?;
+    let mut batch = Reply::calling(
+        "book.message",
+        serde_json::json!({ "to": "+90 555 777 8899", "text": "the quince letter" }),
+    );
+    batch
+        .calls
+        .extend(Reply::calling("book.message_to", serde_json::json!({ "person": 7 })).calls);
+    let (answer, sent) = ready.asked(&ready.owner, vec![fixed(batch)]).await?;
+    let [message, looked_up] = &answer.steps[..] else {
+        panic!("two cards: {:?}", answer.steps)
+    };
+    assert_eq!(message.preview["to"]["value"], "+90 555 777 8899");
+    assert_eq!(message.preview["text"]["value"], "the quince letter");
+    assert!(message.blocked.is_none());
+    assert_eq!(looked_up.preview["to"]["value"], PHONE);
+    assert!(looked_up.blocked.is_none());
+
+    ready.press(message, &the_key(message)).await?;
+    ready.press(looked_up, &the_key(looked_up)).await?;
+    let mut found = ready
+        .handle
+        .conn()
+        .query(
+            "SELECT action, input FROM audit WHERE action IN ['book.message', 'book.message_to']",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let chain: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    assert_eq!(chain.len(), 2);
+    let chain = serde_json::to_string(&chain).expect("the chain");
+    let record = serde_json::to_string(&answer.sent_record).expect("a record");
+    let log = logged();
+    for private in ["555 777 8899", "quince letter", PHONE] {
+        for (place, text) in [("chain", &chain), ("record", &record), ("log", &log)] {
+            assert!(!text.contains(private), "{private} is in the {place}");
+        }
+        assert!(!sent.iter().any(|request| request.contains(private)));
+    }
+    Ok(())
+}
+
+/// **A field this person may not read stays hidden, and nobody presses what
+/// they were not shown**; the person who may read it sees it.
+#[tokio::test]
+async fn a_card_with_a_field_the_person_may_not_read_cannot_be_pressed() -> Result<()> {
+    let ready = ready()
+        .await?
+        .and(vec![a_write("book.set_salary", &[])])
+        .await?;
+    let set = |salary: serde_json::Value| {
+        fixed(Reply::calling(
+            "book.set_salary",
+            serde_json::json!({ "salary": salary }),
+        ))
+    };
+    let (answer, _) = ready.asked(&ready.owner, vec![set(SALARY.into())]).await?;
+    assert_eq!(answer.steps[0].preview["salary"]["value"], SALARY);
+    assert!(answer.steps[0].blocked.is_none());
+    // The mark a model was shown in place of a value is no value to write.
+    let (answer, _) = ready.asked(&ready.owner, vec![set(MASKED.into())]).await?;
+    assert_eq!(
+        answer.steps[0].blocked.as_deref(),
+        Some("agents.card_hidden")
+    );
+    let mut ready = ready;
+    ready.registry.guard_reads(&ReadPolicyDecl {
+        name: "book.owner_salary".into(),
+        actions: vec!["book.get".into()],
+        fields: vec!["salary".into()],
+        hidden_from: vec!["owner".into()],
+        recorded_on: None,
+        kind: None,
+        id: None,
+    })?;
+    let (answer, _) = ready.asked(&ready.owner, vec![set(SALARY.into())]).await?;
+    let step = &answer.steps[0];
+    assert_eq!(step.blocked.as_deref(), Some("agents.card_hidden"));
+    let card = serde_json::to_value(step).expect("a card");
+    assert!(!card.to_string().contains(&SALARY.to_string()), "{card}");
+    assert!(card.get("reviewKey").is_none());
+    Ok(())
+}
+
+/// **No raw id on a card**: a record nobody in this run named is looked up as
+/// the person, and one that cannot be named has no press.
+#[tokio::test]
+async fn a_record_on_a_card_is_named_or_the_card_has_no_press() -> Result<()> {
+    let mut find = a_read("book.unnamed");
+    find.handler = |_, input| {
+        Box::pin(async move {
+            // The page says only the id; asked for one record it says its name.
+            Ok(if input["id"].is_null() {
+                serde_json::json!({ "items": [{ "id": ID }] })
+            } else {
+                serde_json::json!({ "id": ID, "name": NAME })
+            })
+        })
+    };
+    let mut lost = a_read("book.lost");
+    lost.handler =
+        |_, _| Box::pin(async { Ok(serde_json::json!({ "items": [{ "id": "book:n0b0dy77" }] })) });
+    let mut ready = ready()
+        .await?
+        .and(vec![find, lost, a_write("book.file", &[])])
+        .await?;
+    ready.registry.lendable(
+        "book",
+        &[],
+        &[LendsDecl {
+            name: "book.looker".into(),
+            summary: "Look and file".into(),
+            actions: ["book.unnamed", "book.lost", "book.file"]
+                .map(String::from)
+                .into(),
+            rate: 60,
+            days: 1,
+        }],
+    )?;
+    ready.lend(&ready.owner, "book.looker").await?;
+    for (read, blocked, shown) in [
+        ("book.unnamed", None, NAME),
+        ("book.lost", Some("agents.card_unnamed"), "[unnamed]"),
+    ] {
+        let provider = Scripted::answering(vec![
+            fixed(Reply::calling(read, serde_json::json!({}))),
+            handing_back("book.file", "person"),
+        ]);
+        let answer = turn::ask(
+            &ready.registry,
+            &ready.owner,
+            &provider,
+            "file",
+            "book.looker",
+        )
+        .await?;
+        let step = &answer.steps[1];
+        assert_eq!(step.preview["person"]["value"], shown, "{read}");
+        assert_eq!(step.blocked.as_deref(), blocked, "{read}");
+        assert!(!provider.sent().join(" ").contains(NAME));
+    }
     Ok(())
 }

@@ -936,14 +936,29 @@ reads = "sales.line_price"    # a read of this module, given the write's input
 field = "unitPrice"           # the write's field the card shows it as
 from = "unitPrice"            # the field of the read's answer
 label = "sales.field.unit_price"
-format = "money"              # optional
+format = "decimal"            # optional: a price keeps every place it has
 currency = "currency"         # optional: the answer's field with the currency
 ```
 
 The read runs as the person, with their role and company. Its answer goes to
 the card alone: the model is not told it and the write's input does not change.
-A masked field stays masked. When the read refuses, the card shows what was
-given.
+What the person may read is shown in full, also a field named in `personal`;
+a field a read policy hides from their role is not, and then the card has no
+press. When the read refuses, the card says so and has no press.
+
+The whole answer is what the person approved, not only the fields named here.
+A press works it out again and is refused with `agents.review_moved` when
+anything in it differs, so the answer holds nothing that changes by itself, such
+as the time. The action holds itself to it as well, with the values it is about
+to write, so that nothing moves in between:
+
+```rust
+xlarge_platform::review::agree("sales.add_line", &shown)?;
+```
+
+`shown` serialises as the read's answer does. Outside a press the call does
+nothing. `every_reviewed_action_has_a_proof_that_it_holds_to_its_card` lists
+the actions with an entry; a new one adds its own proof there.
 
 Every module also has a generated set, `<module>.agent_writes` (spec 211),
 which a module does not declare and may not name for itself: every write of

@@ -110,6 +110,8 @@ pub struct Review {
     pub company: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub company_name: Option<String>,
+    /// Empty, and left out, on a card that cannot be pressed.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub review_key: String,
 }
 
@@ -124,6 +126,14 @@ pub struct Step {
     /// Display values for the person alone. The call still uses input.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub preview: BTreeMap<String, serde_json::Value>,
+    /// Why this card cannot be pressed, as a dictionary code: a part of it
+    /// could not be shown to the person in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    /// The digest of what the module worked out for the card (`crate::review`).
+    /// It reaches the person as a part of the card's key.
+    #[serde(skip)]
+    pub shown: Option<String>,
     #[serde(flatten)]
     pub outcome: Outcome,
     /// The record a write made or changed, when its module says what it is
@@ -143,6 +153,17 @@ pub struct Step {
     /// told the id and the step count, not these steps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guide: Option<super::guide::Shown>,
+}
+
+impl Step {
+    /// The key this card is pressed with: the step's own, with what the card
+    /// shows on it. None, and so empty, for a card that cannot be pressed.
+    pub(crate) fn key_of(&self, key: &str) -> String {
+        match self.blocked {
+            Some(_) => String::new(),
+            None => crate::once::showing(key, self.shown.as_deref()),
+        }
+    }
 }
 
 /// A record a step made or changed: its kind and its id.
@@ -304,11 +325,13 @@ pub async fn level_now(ctx: &Ctx) -> Result<Level> {
     Ok(level_of(&model))
 }
 
+mod card;
 mod references;
 mod run;
 mod told;
 mod tools;
 
+pub use card::review_again;
 pub use references::*;
 pub use run::*;
 pub use told::*;

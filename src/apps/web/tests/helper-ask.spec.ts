@@ -72,7 +72,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
       partner: { label: "sales.field.partner", value: "Acme" },
       phone: { value: "[masked]" },
       // Worked out by the server for the card: nobody typed it.
-      unitPrice: { label: "sales.field.unit_price", value: "42.50", format: "money", currency: "EUR" },
+      unitPrice: { label: "sales.field.unit_price", value: "42.5075", format: "decimal", currency: "EUR" },
     },
   };
   const writes: unknown[] = [];
@@ -99,7 +99,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(card).toContainText("22.12.2026");
   await expect(card).toContainText("Acme");
   await expect(card.getByText("1.234,50", { exact: true })).toBeVisible();
-  await expect(card.getByText("€42,50", { exact: true })).toBeVisible();
+  await expect(card.getByText("42,5075 EUR", { exact: true })).toBeVisible();
   await expect(card).toContainText("Extra");
   await expect(card).toContainText(input.extra);
   await expect(card).not.toContainText("private");
@@ -119,6 +119,38 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(bubble).toContainText(text("agents.outcome.taken"));
   await expect(card).toHaveCount(0);
   expect(writes).toEqual([input, input]);
+});
+
+test("a card says what will be removed, and one that cannot be shown whole has no press", { tag: "@path" }, async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  await enableAsking(page, token);
+  const change = { action: "partners.update", outcome: "waiting", input: { id: "7", note: null }, preview: { id: { value: "Acme" } } };
+  let step: object = change;
+  await page.route("**/api/v1/action", async (route) => {
+    const { action } = route.request().postDataJSON();
+    if (["agents.ask", "help.ask"].includes(typeof action === "string" ? action : action.name)) {
+      return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
+    }
+    return route.continue();
+  });
+  await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+  const bubble = page.getByRole("dialog", { name: text("helper.title") });
+  const card = bubble.getByRole("alertdialog", { name: text("action.confirm") });
+  const press = card.getByRole("button", { name: text("action.yes_go_ahead") });
+  const ask = async () => {
+    await bubble.getByRole("textbox", { name: text("helper.ask") }).fill("change the partner");
+    await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+  };
+  await ask();
+  await expect(card).toContainText(text("agents.step.removed"));
+  await expect(press).toBeVisible();
+  await card.getByRole("button", { name: text("action.cancel") }).click();
+  step = { ...change, blocked: "agents.card_unnamed", preview: { id: { value: "[unnamed]" } } };
+  await ask();
+  await expect(card.getByRole("alert")).toContainText(text("agents.card_unnamed"));
+  await expect(card).toContainText(text("agents.step.unnamed"));
+  await expect(press).toHaveCount(0);
 });
 
 for (const source of ["bubble", "form"] as const) {

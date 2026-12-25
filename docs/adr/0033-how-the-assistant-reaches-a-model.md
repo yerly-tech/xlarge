@@ -118,7 +118,28 @@ answer in the order they finished. A question that lands while a review is
 being continued ends that review.
 
 A module can name a read for the card (`[[reviews]]` in its manifest). The
-line of a quote shows the quote's number and the price it will be written at.
+line of a quote shows the quote's number, what is offered and the price it
+will be written at.
+
+Amended 2026-12-25. What a person approves is what is written:
+
+- The card's key carries a digest of the whole answer of the module's read. A
+  press works it out again and is refused (`agents.review_moved`) when it
+  differs. The action then compares the values it is about to write
+  (`review::agree`), so nothing moves between the check and the write. The
+  client asks `agents.review_again` for a fresh card of the same step: no model
+  is asked, and it is still one write. An approval request keeps the digest, and
+  the approved write is held to it too.
+- The card is for the person who presses, so what they may read is on it in
+  full, a phone number and the words of a message included. The model, its
+  record, the chain and the log get those masked, as before.
+- A card has no press when a field is hidden from this person, when the
+  module's read was refused, or when a record on it has no name this person can
+  read. It says which in words.
+- A write waits for an approval only when the approvals door put its mark
+  (`$approval`) on the answer. A record's own `waiting` field says nothing
+  about it.
+- A field the write empties is on the card as removed.
 
 We rejected a background job because it would keep going after the person
 left. A suspended provider request would also hold a workspace turn open

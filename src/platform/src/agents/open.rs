@@ -345,6 +345,8 @@ fn open_screens(
     let step = Step {
         review: None,
         preview: Default::default(),
+        blocked: None,
+        shown: None,
         action: NAME.to_string(),
         input: crate::registry::redact(call.input.clone()),
         outcome: Outcome::Done {
@@ -507,6 +509,8 @@ fn open_guide(
     let step = Step {
         review: None,
         preview: Default::default(),
+        blocked: None,
+        shown: None,
         action: NAME.to_string(),
         input: crate::registry::redact(call.input.clone()),
         outcome: Outcome::Done {
@@ -585,6 +589,8 @@ fn refused_with(
     let step = Step {
         review: None,
         preview: Default::default(),
+        blocked: None,
+        shown: None,
         action: NAME.to_string(),
         input: crate::registry::redact(input.clone()),
         outcome: Outcome::Refused {
@@ -957,6 +963,8 @@ fn refused_step(
     let step = Step {
         review: None,
         preview: Default::default(),
+        blocked: None,
+        shown: None,
         action: NAME.to_string(),
         input: crate::registry::redact(input.clone()),
         outcome: Outcome::Refused {

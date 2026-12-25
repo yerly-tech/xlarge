@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use super::super::provider::{Asked, Call, Provider, Reply, Said};
 use super::super::{Level, company, effective_model, guard, load, open, prompt, redact};
+use super::card;
 use super::references::References;
 use super::told::{records_in, refused, report_told, told};
 use super::tools::{allow_tools, apply_load, tools_for_loaded};
@@ -184,11 +185,21 @@ pub async fn ask_after(
             continue;
         }
         let def = registry.authorize(&agent, &step.action)?;
-        let reported = decision.unwrap_or_else(|| {
-            let answer = serde_json::json!({"id":step.record});
-            let reference = references.keep(def.name, &answer);
-            told(registry, def, Level::Blind, &answer, &reference)
-        });
+        let reported = match decision {
+            Some(decision) => decision,
+            None => {
+                let answer = serde_json::json!({"id":step.record});
+                let reference = references.keep(def.name, &answer);
+                // The name is the person's, for the next card. It was not
+                // kept with the conversation, so it is read again as them.
+                if let Some(id) = &step.record
+                    && let Some(name) = card::name_of(registry, ctx, id, Some(def.name)).await
+                {
+                    references.learn(id, &name);
+                }
+                told(registry, def, Level::Blind, &answer, &reference)
+            }
+        };
         let call = format!("call_step_{}", said.len());
         run.allow_call_id(&call);
         said.push(Said::Model {
@@ -379,12 +390,9 @@ pub async fn ask_after(
                         review_company = Some((company, name));
                     }
                     let (company, company_name) = review_company.clone().expect("prepared company");
+                    let key = crate::once::review_key(ctx.now(), &company, &crate::ids::new_id());
                     step.review = Some(super::Review {
-                        review_key: crate::once::review_key(
-                            ctx.now(),
-                            &company,
-                            &crate::ids::new_id(),
-                        ),
+                        review_key: step.key_of(&key),
                         company,
                         company_name,
                     });
@@ -457,66 +465,14 @@ fn waiting(step: &Step) -> bool {
     matches!(step.outcome, Outcome::Waiting)
 }
 
-/// Put what the write's module works out for its card over what was given
-/// (`[[reviews]]`, ADR 0033), read as the person: the lending names what the
-/// model may ask for, and the model is told nothing of this. A masked field
-/// stays masked. A read that refuses leaves the card with what was given,
-/// and the press says what is wrong.
-async fn worked_out(
-    registry: &Registry,
-    person: &Ctx,
-    def: &ActionDef,
-    input: &serde_json::Value,
-    preview: &mut BTreeMap<String, serde_json::Value>,
-) {
-    let Some(review) = registry.review_of(def.name) else {
-        return;
-    };
-    let answer = match registry.call(person, &review.reads, input.clone()).await {
-        Ok(answer) => answer,
-        Err(err) => {
-            tracing::debug!(
-                action = def.name,
-                code = err.code,
-                "a card shows only what was given"
-            );
-            return;
-        }
-    };
-    let personal = registry
-        .get(&review.reads)
-        .map_or(&[][..], |read| read.personal);
-    let answer = super::masked(
-        crate::registry::conceal(personal, crate::registry::redact(answer)),
-        &registry.guarded_fields(def.name),
-    );
-    let hidden = [super::MASKED, crate::registry::PERSONAL, "[redacted]"];
-    for shown in &review.fields {
-        let value = &answer[&shown.from];
-        let covered = preview
-            .get(&shown.field)
-            .and_then(|field| field["value"].as_str())
-            .is_some_and(|given| hidden.contains(&given));
-        if value.is_null() || covered {
-            continue;
-        }
-        let mut field = serde_json::json!({ "value": value, "label": shown.label });
-        if let Some(format) = &shown.format {
-            field["format"] = format.clone().into();
-        }
-        if let Some(currency) = &shown.currency {
-            field["currency"] = answer[currency].clone();
-        }
-        preview.insert(shown.field.clone(), field);
-    }
-}
-
 /// The card that asks the person which record they meant (spec 148, part C):
 /// a step in the answer, as a confirm is, and no model was called.
 fn choosing(candidates: Vec<redact::Candidate>) -> Step {
     Step {
         review: None,
         preview: Default::default(),
+        blocked: None,
+        shown: None,
         action: CHOOSE.to_string(),
         input: serde_json::json!({}),
         outcome: Outcome::Choosing { candidates },
@@ -595,6 +551,8 @@ async fn one_tool(
             let step = Step {
                 review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: call.tool.clone(),
                 input: crate::registry::redact(call.input.clone()),
                 outcome: Outcome::Refused {
@@ -616,13 +574,14 @@ async fn one_tool(
     };
     let shown_input = crate::registry::redact(input.clone());
     if waits(def) {
-        let mut preview = references.preview(registry, def, &shown_input);
-        worked_out(registry, person, def, &input, &mut preview).await;
+        let card = card::prepare(registry, person, def, &input, references).await;
         let step = Step {
             review: None,
-            preview,
+            preview: card.preview,
+            blocked: card.blocked,
+            shown: card.shown,
             action: def.name.to_string(),
-            input: shown_input,
+            input: card.input,
             outcome: Outcome::Waiting,
             record: None,
             open: None,
@@ -698,6 +657,8 @@ async fn one_tool(
             let step = Step {
                 review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: def.name.to_string(),
                 input: shown_input,
                 outcome: Outcome::Done { answer },
@@ -713,6 +674,8 @@ async fn one_tool(
             let step = Step {
                 review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: def.name.to_string(),
                 input: shown_input,
                 outcome: Outcome::Refused {

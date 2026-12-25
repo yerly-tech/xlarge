@@ -58,8 +58,30 @@ pub(crate) fn review_key(at: chrono::DateTime<chrono::Utc>, company: &str, nonce
     format!("review.{}.{company}.{nonce}", at.timestamp())
 }
 
+/// A card's key with what the card shows on it (`crate::review`). The card
+/// itself is the key without it, so a fresh card of the same step is the same
+/// write: it can be made once, whichever of the two is pressed.
+pub(crate) fn showing(key: &str, shown: Option<&str>) -> String {
+    let card = card_of(key);
+    match shown {
+        Some(shown) => format!("{card}.{shown}"),
+        None => card.to_owned(),
+    }
+}
+
+/// A review key without what its card shows.
+pub(crate) fn card_of(key: &str) -> &str {
+    key.match_indices('.')
+        .nth(3)
+        .map_or(key, |(at, _)| &key[..at])
+}
+
+fn shown_on(key: &str) -> Option<&str> {
+    key.splitn(5, '.').nth(4)
+}
+
 // Old cards have no company. They cannot safely be upgraded at press time.
-fn check_review(ctx: &Ctx, key: &str) -> Result<()> {
+pub(crate) fn check_review(ctx: &Ctx, key: &str) -> Result<()> {
     let ended = || AppError::conflict("agents.review_ended");
     let mut parts = key.split('.');
     if parts.next() != Some("review") {
@@ -71,6 +93,7 @@ fn check_review(ctx: &Ctx, key: &str) -> Result<()> {
         .ok_or_else(ended)?;
     let company = parts.next().ok_or_else(ended)?;
     if parts.next().is_none_or(str::is_empty)
+        || parts.next().is_some_and(str::is_empty)
         || parts.next().is_some()
         || ctx.now().timestamp().abs_diff(stamp) >= 23 * 3600
     {
@@ -112,13 +135,21 @@ pub async fn call(
     }
     // A stale review must never outlive its retry claim. Ordinary caller
     // keys retain the rolling one-day policy.
+    let mut card = key;
+    let mut shown = None;
     if ctx.principal().kind == "person" && key.starts_with("review.") {
         check_review(ctx, key)?;
+        card = card_of(key);
+        shown = shown_on(key).map(str::to_owned);
+        // A card that could not show what its module works out has no press.
+        if registry.review_of(name).is_some() && shown.is_none() {
+            return Err(AppError::conflict("agents.review_ended"));
+        }
     }
     // Authorised first, so a key is never taken for a call that would be
     // refused at the door.
     registry.authorize(ctx, name)?;
-    let id = crate::identity::digest_of(&format!("{}\0{key}", ctx.actor()));
+    let id = crate::identity::digest_of(&format!("{}\0{card}", ctx.actor()));
 
     // Claim inside the task too: the database can commit a claim before
     // its future delivers the result. Dropping a JoinHandle detaches it.
@@ -134,7 +165,11 @@ pub async fn call(
         async move {
             let _active = active;
             let _turn = turn;
-            keyed(&registry, &ctx, &name, input, id).await
+            let write = keyed(&registry, &ctx, &name, input, id);
+            match shown {
+                Some(shown) => crate::review::pressed(&name, &shown, write).await,
+                None => write.await,
+            }
         }
         .in_current_span(),
     )
@@ -211,7 +246,7 @@ pub async fn review_status(
 
 pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Receipt> {
     check_review(ctx, key)?;
-    let id = crate::identity::digest_of(&format!("{}\0{key}", ctx.actor()));
+    let id = crate::identity::digest_of(&format!("{}\0{}", ctx.actor(), card_of(key)));
     let mut result = ctx
         .handle()
         .conn()
@@ -265,6 +300,7 @@ async fn keyed(
         if let Some(request) = found["approval"].as_str() {
             let mut answer = status(decision(ctx, request).await?);
             answer["request"] = request.into();
+            answer[crate::approval::PENDING] = request.into();
             answer["repeated"] = true.into();
             return Ok(answer);
         }
@@ -285,8 +321,9 @@ async fn keyed(
         })?;
     match result {
         Ok(answer) => {
-            let waiting = answer["waiting"] == true;
-            let approval = answer["request"].as_str().filter(|_| waiting);
+            // Only the approvals door says a write was asked for and not
+            // made. A record may have a `waiting` of its own.
+            let approval = crate::approval::pending(&answer);
             let written = answer
                 .get("id")
                 .and_then(|id| id.as_str())
@@ -302,7 +339,7 @@ async fn keyed(
                      SET done = $done, written = $written ?? NONE, approval = $approval ?? NONE",
                 )
                 .bind("id", &id)
-                .bind("done", !waiting)
+                .bind("done", approval.is_none())
                 .bind("approval", approval)
                 .bind("written", written)
                 .run()

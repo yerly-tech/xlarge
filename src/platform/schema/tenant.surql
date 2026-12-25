@@ -2302,6 +2302,9 @@ DEFINE FIELD OVERWRITE first_step_from ON approval_policy TYPE option<string>;
 -- request already approved, and nothing else of it changes with it (the
 -- event `approval_request_is_resolved_once` above lets that one write by).
 DEFINE FIELD OVERWRITE written ON approval_request TYPE option<string>;
+-- A digest of what the asker's card showed, when an assistant's card asked:
+-- the approved write is refused when it would write something else.
+DEFINE FIELD OVERWRITE reviewed ON approval_request TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE ran ON approval_request TYPE option<string>;
 
 -- Version 46 (spec 135): a workspace's own scripts. The engine is a crate;

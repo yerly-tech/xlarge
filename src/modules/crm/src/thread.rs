@@ -16,6 +16,7 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::egress;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::review;
 use xlarge_platform::wire;
 
 use crate::deals;
@@ -76,6 +77,41 @@ pub struct Sent {
     pub lead: String,
     pub thread: String,
     pub meta_id: String,
+}
+
+/// Who a reply on this thread goes to: what a person reads before they press.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recipient {
+    /// The customer's name on WhatsApp and their number, or the id Meta knows
+    /// them by where they gave no number.
+    to: String,
+    thread: String,
+    user_id: Option<String>,
+    phone: Option<String>,
+}
+
+fn recipient_of(thread: &ThreadRow) -> Recipient {
+    let reached = thread.phone.as_deref().or(thread.user_id.as_deref());
+    let to: Vec<&str> = [thread.profile_name.as_deref(), reached]
+        .into_iter()
+        .flatten()
+        .collect();
+    Recipient {
+        to: to.join(", "),
+        thread: thread.id.clone(),
+        user_id: thread.user_id.clone(),
+        phone: thread.phone.clone(),
+    }
+}
+
+/// Who `crm.send_whatsapp` would write to, asked with the same input.
+pub async fn recipient(ctx: &Ctx, input: serde_json::Value) -> Result<Recipient> {
+    let asked: Asked = wire::read(input)?;
+    let thread = locate(ctx.handle(), &asked, true)
+        .await?
+        .ok_or_else(|| AppError::new("crm.whatsapp_window"))?;
+    Ok(recipient_of(&thread))
 }
 
 /// A person pressing send. A job is the system, the robot is a script, and
@@ -393,6 +429,8 @@ pub async fn send(ctx: &Ctx, input: serde_json::Value) -> Result<Sent> {
     let thread = locate(ctx.handle(), &asked, true)
         .await?
         .ok_or_else(|| AppError::new("crm.whatsapp_window"))?;
+    // The message goes to this address and no other the card may have shown.
+    review::agree("crm.send_whatsapp", &recipient_of(&thread))?;
     let (open, _) = window(ctx, &thread.id).await?;
     if !open {
         return Err(AppError::new("crm.whatsapp_window"));

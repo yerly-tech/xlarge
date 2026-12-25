@@ -214,6 +214,9 @@ pub struct ScreenFact {
     pub module: String,
     pub permission: Option<String>,
     pub has_query: bool,
+    /// The read behind a screen about one record, and the field of its input
+    /// the record's id goes in. A person's card names a record through it.
+    pub record: Option<(String, String)>,
     pub reads: bool,
     pub only_writes: bool,
     pub submits: Vec<String>,

@@ -248,6 +248,11 @@ pub(crate) fn declare_with(
             module,
             permission,
             has_query: def.query.is_some(),
+            record: def
+                .query
+                .as_ref()
+                .zip(def.about.as_ref())
+                .map(|(query, about)| (query.action.clone(), about.clone())),
             reads: !def.reads.is_empty(),
             only_writes,
             submits,

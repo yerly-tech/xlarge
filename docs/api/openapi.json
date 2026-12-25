@@ -3827,6 +3827,14 @@
       "confirm": false
     },
     {
+      "name": "crm.whatsapp_recipient",
+      "module": "crm",
+      "summary": "Who a WhatsApp reply on a lead or its deal would go to, before it is sent",
+      "permission": "crm.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "crm.whatsapp_status",
       "module": "crm",
       "summary": "The WhatsApp window and the old link on a lead, or on the deal that lead opened",

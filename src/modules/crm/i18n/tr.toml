@@ -285,6 +285,7 @@
 "crm.title.whatsapp_thread" = "WhatsApp"
 "crm.action.whatsapp_send" = "Gönder"
 "crm.field.whatsapp" = "Mesaj"
+"crm.field.whatsapp_to" = "Alıcı"
 "crm.field.whatsapp_direction" = "Yön"
 "crm.field.whatsapp_state" = "Durum"
 "crm.field.whatsapp_at" = "Zaman"

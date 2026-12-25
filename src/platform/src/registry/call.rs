@@ -127,6 +127,18 @@ impl Registry {
             );
             return Err(AppError::forbidden("scripts.needs_the_person").with("action", def.name));
         }
+        // A press on an assistant's card is refused when what the module
+        // works out for it is no longer what the card showed (`crate::review`):
+        // before a second person is asked, and before the action runs. The
+        // action checks once more with the values it writes.
+        if let Some(review) = self.review_of(def.name)
+            && let Some(shown) = crate::review::seen(def.name)
+        {
+            let now = Box::pin(self.call_once(ctx, &review.reads, input.clone(), false)).await?;
+            if crate::review::digest(&now) != shown {
+                return Err(crate::review::moved());
+            }
+        }
         // What an agent's write does decides the rest: whatever it reaches
         // that posts, pays, sends or publishes refuses at that line, though no
         // module named the action (`crate::gate::reached`).
@@ -397,9 +409,7 @@ impl Registry {
         };
         let ran = Box::pin(self.call_once(ctx, &action, input, false)).await;
         let how = match &ran {
-            Ok(answer) if answer.get("waiting") == Some(&serde_json::Value::Bool(true)) => {
-                "waiting".to_string()
-            }
+            Ok(answer) if crate::approval::pending(answer).is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
@@ -441,11 +451,16 @@ impl Registry {
         let Some(request) = decided["request"].as_str().map(str::to_string) else {
             return Ok(decided);
         };
-        let Some((action, asked)) = crate::approval::approved_write(ctx.handle(), &request).await?
-        else {
+        let Some(write) = crate::approval::approved_write(ctx.handle(), &request).await? else {
             return Ok(decided);
         };
-        let ran = Box::pin(self.call_once(ctx, &action, asked, true)).await;
+        let run = Box::pin(self.call_once(ctx, &write.action, write.input, true));
+        // Asked from an assistant's card: held to what that card showed, now
+        // that somebody has decided on it.
+        let ran = match &write.reviewed {
+            Some(shown) => crate::review::pressed(&write.action, shown, run).await,
+            None => run.await,
+        };
         let how = match &ran {
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),

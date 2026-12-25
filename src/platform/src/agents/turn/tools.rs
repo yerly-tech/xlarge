@@ -138,6 +138,8 @@ pub(super) fn apply_load(
             let step = Step {
                 review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: load::NAME.to_string(),
                 input,
                 outcome: Outcome::Done {
@@ -154,6 +156,8 @@ pub(super) fn apply_load(
             let step = Step {
                 review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: load::NAME.to_string(),
                 input,
                 outcome: Outcome::Refused {

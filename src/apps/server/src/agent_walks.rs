@@ -223,7 +223,13 @@ async fn a_request_in_words_becomes_a_draft_quote() {
                 quote["lines"][count - 1]["unitPrice"],
                 "the card's price is the one that was written"
             );
-            assert_eq!(price["format"], "money");
+            assert_eq!(price["format"], "decimal", "every place it has");
+            // The product's reference was issued again after the last press.
+            assert_eq!(
+                step.preview["product"]["value"],
+                ["CAUSTIC-25 Causticvale soda", "ACETONE-5 Acetovale"][count - 1]
+            );
+            assert_eq!(step.preview["product"]["label"], "sales.field.product");
             assert_eq!(price["currency"], quote["currency"]);
             assert!(!provider.sent().concat().contains(number));
         }
@@ -568,6 +574,7 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
         let status = json!({"action":step.action, "key":resume.keys[0]});
         let first = press().await.unwrap();
         assert_eq!(first["waiting"], true);
+        assert_eq!(first["$approval"], first["request"]);
         let model = Scripted::new(vec![Reply::calling("sales.create_quote", json!({}))]);
         let pending = memory::resume(&registry, &ctx, &model, &resume)
             .await
@@ -639,5 +646,391 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
             assert_eq!(outcome["id"], *id);
             assert!(!model.sent()[0].contains(id));
         }
+    }
+}
+
+/// One workspace with an assistant, and what a card of it is asked for with.
+struct Desk {
+    fixture: Fixture,
+    owner: String,
+    registry: xlarge_platform::registry::Registry,
+    ctx: Ctx,
+}
+
+async fn desk(rights: &str) -> Desk {
+    use serde_json::json;
+    let fixture = ready().await;
+    crate::crm_walks::granted(&fixture).await;
+    let owner = fixture.owner().await;
+    call(
+        &fixture,
+        &owner,
+        "agents.set_model",
+        json!({ "place": "local", "endpoint": "in-the-building", "model": "qwen" }),
+    )
+    .await;
+    call(&fixture, &owner, "agents.lend", json!({ "rights": rights })).await;
+    let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
+        .await
+        .expect("the owner's session");
+    Desk {
+        fixture,
+        owner,
+        registry: crate::modules::registry().expect("a registry"),
+        ctx,
+    }
+}
+
+impl Desk {
+    async fn call(&self, action: &str, input: serde_json::Value) -> serde_json::Value {
+        call(&self.fixture, &self.owner, action, input).await
+    }
+
+    /// The card of one prepared write, what the run kept of what the model was
+    /// sent, and the requests themselves.
+    async fn card(
+        &self,
+        rights: &str,
+        action: &'static str,
+        input: serde_json::Value,
+    ) -> (turn::Step, String) {
+        let provider = Scripted::new(vec![Reply::calling(action, input)]);
+        let answer = turn::ask(&self.registry, &self.ctx, &provider, "prepare it", rights)
+            .await
+            .expect("asked");
+        let step = answer.steps.into_iter().next().expect("a card");
+        assert!(matches!(step.outcome, Outcome::Waiting), "{step:?}");
+        let sent = format!(
+            "{} {}",
+            provider.sent().concat(),
+            serde_json::to_string(&answer.sent_record).expect("a record")
+        );
+        (step, sent)
+    }
+
+    async fn press(
+        &self,
+        action: &str,
+        input: &serde_json::Value,
+        key: &str,
+    ) -> xlarge_platform::error::Result<serde_json::Value> {
+        xlarge_platform::once::call(&self.registry, &self.ctx, action, input.clone(), Some(key))
+            .await
+    }
+
+    /// The write by itself, called on a card that showed something else: its
+    /// own check stands with no registry in front of it.
+    async fn on_another_card(&self, action: &str, input: &serde_json::Value) -> String {
+        let def = self.registry.get(action).expect("an action");
+        xlarge_platform::review::pressed(
+            action,
+            "another card",
+            (def.handler)(self.ctx.clone(), input.clone()),
+        )
+        .await
+        .expect_err("not what the card showed")
+        .code
+    }
+}
+
+fn key_of(step: &turn::Step) -> String {
+    step.review.as_ref().expect("a review").review_key.clone()
+}
+
+/// Every action with a `[[reviews]]` entry holds the values it writes to the
+/// card itself. A module that adds one adds its proof here, as the two tests
+/// below are for these.
+#[test]
+fn every_reviewed_action_has_a_proof_that_it_holds_to_its_card() {
+    let registry = crate::modules::registry().expect("registry");
+    let mut reviewed: Vec<&str> = registry
+        .iter()
+        .map(|def| def.name)
+        .filter(|name| registry.review_of(name).is_some())
+        .collect();
+    reviewed.sort_unstable();
+    assert_eq!(reviewed, ["crm.send_whatsapp", "sales.add_line"]);
+}
+
+/// **The price moves between the card and the press**: the card shows 42.50,
+/// a colleague makes it 99, and the press writes nothing and says why. The
+/// fresh card shows 99, and the press on it writes one line at 99.
+#[tokio::test]
+async fn a_line_is_written_at_the_price_on_its_card_or_not_at_all() {
+    use serde_json::json;
+    const RIGHTS: &str = "sales.drafting_quotes";
+    let desk = desk(RIGHTS).await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Zephyrine Kimya", "kind": "customer" }),
+        )
+        .await;
+    let product = desk
+        .call(
+            "products.create",
+            json!({ "sku": "CAUSTIC-25", "name": "Causticvale soda", "unit": "KG" }),
+        )
+        .await;
+    let priced = |price: &str| {
+        json!({
+            "id": format!("product:{}", product["id"].as_str().expect("an id")),
+            "price": price, "vat": "KDV20",
+        })
+    };
+    desk.call("sales.set_price", priced("42.50")).await;
+    let quote = desk
+        .call("sales.create_quote", json!({ "partner": customer["id"] }))
+        .await;
+    let line = json!({ "id": quote["id"], "product": product["id"], "qty": "10" });
+    let (step, _) = desk.card(RIGHTS, "sales.add_line", line.clone()).await;
+    assert_eq!(step.blocked, None);
+    let shown = step.preview["unitPrice"]["value"].clone();
+    desk.call("sales.set_price", priced("99.00")).await;
+
+    let key = key_of(&step);
+    let refused = desk
+        .press("sales.add_line", &step.input, &key)
+        .await
+        .expect_err("the price moved");
+    assert_eq!(refused.code, "agents.review_moved");
+    assert_eq!(
+        desk.on_another_card("sales.add_line", &line).await,
+        "agents.review_moved"
+    );
+    let lines = async || {
+        desk.call("sales.quote", json!({ "id": quote["id"] })).await["lines"]
+            .as_array()
+            .expect("lines")
+            .clone()
+    };
+    assert!(lines().await.is_empty(), "nothing was written");
+
+    let fresh = desk
+        .call(
+            "agents.review_again",
+            json!({ "key": key, "action": "sales.add_line", "input": step.input }),
+        )
+        .await;
+    let now = fresh["preview"]["unitPrice"]["value"].clone();
+    assert_ne!(now, shown);
+    let key = fresh["reviewKey"].as_str().expect("a key");
+    for _ in 0..2 {
+        desk.press("sales.add_line", &step.input, key)
+            .await
+            .expect("an unchanged card");
+    }
+    let written = lines().await;
+    assert_eq!(written.len(), 1, "one card, one line");
+    assert_eq!(written[0]["unitPrice"], now);
+
+    // A price with four places is on the card with four places.
+    let typed = json!({
+        "id": quote["id"], "product": product["id"], "qty": "1", "unitPrice": "1.2345",
+    });
+    let (step, _) = desk.card(RIGHTS, "sales.add_line", typed).await;
+    assert_eq!(step.preview["unitPrice"]["value"], "1.2345");
+    assert_eq!(step.preview["unitPrice"]["format"], "decimal");
+}
+
+/// **A second person's yes does not write another price**: the asker pressed a
+/// card at 42.50 and the request waits. The price moves, the approver says yes,
+/// and no line is written at a price the asker never saw.
+#[tokio::test]
+async fn an_approved_line_is_held_to_the_card_its_asker_pressed() {
+    use serde_json::json;
+    const RIGHTS: &str = "sales.drafting_quotes";
+    for moves in [true, false] {
+        let desk = desk(RIGHTS).await;
+        let manager = desk.fixture.joins(Role::Manager).await;
+        desk.call(
+            "approvals.add_policy",
+            json!({ "subject": "action:sales.add_line", "firstStep": "manager" }),
+        )
+        .await;
+        let customer = desk
+            .call(
+                "partners.create",
+                json!({ "name": "Zephyrine Kimya", "kind": "customer" }),
+            )
+            .await;
+        let product = desk
+            .call(
+                "products.create",
+                json!({ "sku": "CAUSTIC-25", "name": "Causticvale soda", "unit": "KG" }),
+            )
+            .await;
+        let id = format!("product:{}", product["id"].as_str().expect("an id"));
+        let price = |price: &str| json!({ "id": id, "price": price, "vat": "KDV20" });
+        desk.call("sales.set_price", price("42.50")).await;
+        let quote = desk
+            .call("sales.create_quote", json!({ "partner": customer["id"] }))
+            .await;
+        let line = json!({ "id": quote["id"], "product": product["id"], "qty": "10" });
+        let (step, _) = desk.card(RIGHTS, "sales.add_line", line).await;
+        let asked = desk
+            .press("sales.add_line", &step.input, &key_of(&step))
+            .await
+            .expect("asked for");
+        assert!(asked["$approval"].is_string(), "{asked}");
+        if moves {
+            desk.call("sales.set_price", price("99.00")).await;
+        }
+        let inbox = call(&desk.fixture, &manager, "approvals.inbox", json!({})).await;
+        let decision = json!({ "surfaceId": "", "action": "approvals.decide", "context": {
+            "step": inbox["rows"][0]["id"], "decision": "approved", "reason": "Fine",
+        }});
+        let (_, answer) = desk.fixture.post(decision, Some(&manager)).await;
+        assert_eq!(
+            answer.to_string().contains("agents.review_moved"),
+            moves,
+            "{answer}"
+        );
+        let quote = desk.call("sales.quote", json!({ "id": quote["id"] })).await;
+        let lines = quote["lines"].as_array().expect("lines").len();
+        assert_eq!(lines, usize::from(!moves));
+    }
+}
+
+/// **A person reads the message they send and who gets it**: the words and
+/// the recipient of a WhatsApp reply and the number of an SMS stand on the
+/// card in full, and stay masked in the chain. The reply goes to the
+/// recipient on the card or nowhere.
+#[tokio::test]
+async fn a_message_is_read_in_full_on_its_card_and_masked_in_the_chain() {
+    use serde_json::json;
+    const CRM: &str = "crm.agent_writes";
+    const SMS: &str = "communication.agent_writes";
+    let desk = desk(CRM).await;
+    desk.call("agents.lend", json!({ "rights": SMS })).await;
+    let lead = desk
+        .call("crm.create", json!({ "title": "Delta Labs, a new lab" }))
+        .await;
+    let id = lead["id"].as_str().expect("a lead").to_string();
+    desk.ctx
+        .handle()
+        .conn()
+        .query(
+            "CREATE type::record('crm_whatsapp_thread', 'thread1') SET user_id = 'TR.123456789',
+                 phone = '905550001122', profile_name = 'Mira', lead = type::record('crm_lead', $lead)",
+        )
+        .bind(("lead", id.clone()))
+        .await
+        .and_then(|done| done.check())
+        .expect("a thread");
+
+    let words = "We cancel your order";
+    let reply = json!({ "lead": id, "text": words });
+    let (step, _) = desk.card(CRM, "crm.send_whatsapp", reply.clone()).await;
+    assert_eq!(step.blocked, None, "{:?}", step.preview);
+    assert_eq!(step.preview["text"]["value"], words);
+    assert_eq!(step.preview["to"]["value"], "Mira, 905550001122");
+    assert_eq!(step.preview["lead"]["value"], "Delta Labs, a new lab");
+    assert_eq!(
+        desk.on_another_card("crm.send_whatsapp", &reply).await,
+        "agents.review_moved"
+    );
+    // The window is shut, so the press is refused; the chain keeps the try.
+    let refused = desk
+        .press("crm.send_whatsapp", &step.input, &key_of(&step))
+        .await
+        .expect_err("no message in the last 24 hours");
+    assert_eq!(refused.code, "crm.whatsapp_window");
+
+    let (step, sent) = desk
+        .card(
+            SMS,
+            "communication.sms_send",
+            json!({ "to": "+905551112233", "body": "Your order is ready" }),
+        )
+        .await;
+    assert_eq!(step.preview["to"]["value"], "+905551112233");
+    assert_eq!(step.preview["body"]["value"], "Your order is ready");
+    assert_eq!(step.blocked, None);
+    assert!(!sent.contains("+905551112233") && !sent.contains("905550001122"));
+    let _ = desk
+        .press("communication.sms_send", &step.input, &key_of(&step))
+        .await;
+    let chain = serde_json::to_string(&crate::proposal_walks::entries(&desk.fixture).await)
+        .expect("the chain");
+    assert!(
+        !chain.contains("+905551112233") && !chain.contains(words),
+        "{chain}"
+    );
+}
+
+/// **A finished write is not taken for a waiting one**: an order sent for its
+/// own approval and a job asked to close answer `waiting: true` about the
+/// record. The write is made, so the retry with the same key says so.
+#[tokio::test]
+async fn a_record_that_waits_is_a_finished_write_and_its_retry_says_repeated() {
+    use serde_json::json;
+    let desk = desk("agents.reading").await;
+    // Somebody who may decide on the order.
+    desk.fixture.joins(Role::Manager).await;
+    xlarge_platform::entitlement::grant(
+        &desk.fixture.db,
+        desk.fixture.tenant.as_str(),
+        "work_orders",
+        None,
+        None,
+    )
+    .await
+    .expect("granted");
+    desk.call(
+        "products.create",
+        json!({ "sku": "PAPER", "name": "Filter paper", "unit": "KG" }),
+    )
+    .await;
+    let supplier = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Reagent Co", "kind": "supplier" }),
+        )
+        .await;
+    let order = desk
+        .call(
+            "purchase.create_order",
+            json!({ "partner": supplier["id"] }),
+        )
+        .await;
+    desk.call(
+        "purchase.add_line",
+        json!({ "id": order["id"], "product": "PAPER", "qty": "10",
+                "unitPrice": "100", "vatCode": "KDV20A" }),
+    )
+    .await;
+    let order = desk
+        .call("purchase.order", json!({ "id": order["id"] }))
+        .await;
+    let job = desk
+        .call(
+            "work_orders.create",
+            json!({ "title": "Inspect the fume hoods", "kind": "inspection" }),
+        )
+        .await;
+    let job = desk
+        .call(
+            "work_orders.start",
+            json!({ "id": job["id"], "version": job["version"] }),
+        )
+        .await;
+    for (action, input) in [
+        (
+            "purchase.submit",
+            json!({ "id": order["id"], "version": order["version"] }),
+        ),
+        (
+            "work_orders.ask_close",
+            json!({ "id": job["id"], "version": job["version"], "reason": "All six pass" }),
+        ),
+    ] {
+        let first = desk.press(action, &input, action).await.expect(action);
+        assert_eq!(first["waiting"], true, "{action} is about a waiting record");
+        assert!(first.get("$approval").is_none(), "{action}");
+        let again = desk.press(action, &input, action).await.expect(action);
+        assert_eq!(again["repeated"], true, "{action}: {again}");
+        assert_eq!(again["id"], first["id"], "{action}");
+        assert!(again.get("$approval").is_none(), "{action}");
     }
 }

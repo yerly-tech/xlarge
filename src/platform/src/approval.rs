@@ -31,8 +31,8 @@ pub use policy::{
 };
 pub(crate) use request::ran_with_record;
 pub use request::{
-    Asking, Requests, approved_write, ask, asked_for_any, assign_companies, belongs_to, ran,
-    requests_in, waiting_under,
+    ApprovedWrite, Asking, Requests, approved_write, ask, asked_for_any, assign_companies,
+    belongs_to, ran, requests_in, waiting_under,
 };
 pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};
 
@@ -62,7 +62,8 @@ const WRITE_REQUESTS: &str = "
                      ELSE type::decimal($ask.amount) END,
             requested_by = type::record('app_user', $ask.asker),
             company = type::record('company', $ask.company),
-            action = $ask.action, input = $ask.input;
+            action = $ask.action, input = $ask.input,
+            reviewed = $ask.reviewed ?? NONE;
         FOR $at IN $ask.steps {
             -- The id is the server's, and sortable (ADR 0007): lexicographic
             -- order is creation order. The inbox pages by it, so what has
@@ -106,15 +107,37 @@ pub async fn asked_for_many(
         },
     )
     .await?;
-    Ok(Some(serde_json::json!({
-        "request": request,
-        "waiting": true,
-        "count": count,
-        "said": {
-            "code": if count == 1 { "approvals.one_waiting" } else { "approvals.many_waiting" },
-            "params": { "count": count.to_string() }
-        },
-    })))
+    Ok(Some(waiting_answer(
+        &request,
+        serde_json::json!({
+            "count": count,
+            "said": {
+                "code": if count == 1 { "approvals.one_waiting" } else { "approvals.many_waiting" },
+                "params": { "count": count.to_string() }
+            },
+        }),
+    )))
+}
+
+/// The key that says an answer is a request waiting for its decision, with the
+/// request's id. No module's own field is spelled like it, so a record that
+/// happens to have a `waiting` field is never taken for one. The client reads
+/// the same key (`assistant-step.ts`).
+pub const PENDING: &str = "$approval";
+
+/// The answer of a write that asked for an approval instead of being made:
+/// `answer` with the request on it. The only way to make one.
+pub fn waiting_answer(request: &str, mut answer: serde_json::Value) -> serde_json::Value {
+    answer["request"] = request.into();
+    answer["waiting"] = true.into();
+    answer[PENDING] = request.into();
+    answer
+}
+
+/// The request an answer waits for, when it is a pending approval
+/// ([`waiting_answer`]) and not a write that was made.
+pub fn pending(answer: &serde_json::Value) -> Option<&str> {
+    answer.get(PENDING)?.as_str()
 }
 
 /// [`ask`], by a module that knows whose company the work lands in: a stock

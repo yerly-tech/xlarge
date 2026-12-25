@@ -28,6 +28,7 @@ actions = [
   "crm.stage_robot", "crm.robot_remind", "crm.robot_todo", "crm.robot_quote",
   "crm.whatsapp", "crm.set_whatsapp", "crm.receive_whatsapp",
   "crm.whatsapp_thread", "crm.send_whatsapp", "crm.whatsapp_status",
+  "crm.whatsapp_recipient",
   "crm.set_team", "crm.teams", "crm.set_assign_rule", "crm.assign_rules",
   "crm.assign_lead", "crm.assign_deal", "crm.set_recurring", "crm.mrr", "crm.outcomes",
   "crm.mine", "crm.reveal", "crm.set_reveal", "crm.add_reveal_rule",
@@ -135,6 +136,17 @@ label = "crm.nav.activity_plans"
 group = "system"
 icon = "list-checks"
 order = 65
+
+# A reply names a lead, not an address: the card of a prepared one says who it
+# goes to, and the press sends to nobody else.
+[[reviews]]
+action = "crm.send_whatsapp"
+reads = "crm.whatsapp_recipient"
+
+[[reviews.fields]]
+field = "to"
+from = "to"
+label = "crm.field.whatsapp_to"
 
 # What another module may read of these rows through a link, as
 # "<table>.<field>" (contract rule 10). Everything else is this module's
