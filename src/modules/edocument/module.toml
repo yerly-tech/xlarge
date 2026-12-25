@@ -4,11 +4,11 @@ name = "edocument"
 # `laboratory` gives it only to a workspace whose kind names it.
 group = "commercial"
 edition = "community"
-schema_version = 4
+schema_version = 5
 depends_on = ["purchase"]
 # The despatch file reads a delivery through stock and the seller's letters
 # through invoice, only where the workspace has them (spec 178).
-uses = ["invoice", "stock", "partners"]
+uses = ["invoice", "stock", "partners", "currency"]
 
 # All ten extension points, declared even where empty, so a reader never has
 # to wonder whether this module reaches into something.
@@ -69,10 +69,11 @@ fields = []
 legacy_tables = []
 held = []
 # Every number this module stores, as table.column. `version` is the counter
-# the database moves on every write. Money is whole kurus. A line's quantity
+# the database moves on every write. Money is whole minor units. A line's quantity
 # is the decimal the file named.
 quantities = [
     "edocument_draft.version",
+    "edocument_draft.places",
     "edocument_draft.net_kurus",
     "edocument_draft.vat_kurus",
     "edocument_draft_line.position",

@@ -194,6 +194,14 @@ pub fn rewrite(
         }
     }
 
+    // A match that touches an e-mail, a phone or another of those that win over
+    // a name is none, so it must not take the place of a name beside it.
+    occurrences.retain(|found| {
+        !paired
+            .iter()
+            .any(|(start, end, kind)| *kind != "number" && found.start < *end && *start < found.end)
+    });
+
     // turkish-on-purpose: the overlapping names and the words around them are Turkish.
     // A longer name wins where two names overlap: `Deniz Yılmaz` is one name,
     // not `Deniz` and `Yılmaz`.
@@ -495,6 +503,17 @@ mod tests {
         assert_eq!(words("load Ada"), "load @n1");
         assert_eq!(words("Ad Ada"), "Ad @n1");
         assert_eq!(words("tun Deniz"), "tun @n1");
+    }
+
+    /// `Ana, ana` would be the longer match and is part of an address.
+    #[test]
+    fn a_name_beside_an_address_is_not_lost_to_a_match_inside_it() {
+        let names = [DisplayName::new("Ana Ana", "contact", "contact:ana")];
+        let mut references = References::for_a_run();
+        match rewrite(&names, "Ann Ana Ana, ana@b.co", &[], &mut references) {
+            Rewrite::Words(words) => assert_eq!(words, "Ann @n1, @p1"),
+            Rewrite::Choose(candidates) => panic!("unexpected choice: {candidates:?}"),
+        }
     }
 
     // turkish-on-purpose: every spelling below is a Turkish name and suffix.
