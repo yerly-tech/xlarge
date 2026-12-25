@@ -57,7 +57,12 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     if found.row.kind != "down_payment" {
         crate::fiscal::apply_draft(handle, &found).await?;
     }
+    // From here on the draft is the one these lines are: whatever is checked
+    // below is checked of them, and the number is taken only for them. Read
+    // before the invoice, so a line changed between the two is seen.
+    let lines_seen = lines_as_they_are(handle, &input.id).await?;
     let mut found = get(handle, &input.id).await?;
+    stale(&found.row, input.version)?;
     let today = match on {
         Some(day) => {
             chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
@@ -118,9 +123,20 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         ))
     };
     let (open, companies) = company::bound(handle);
-    handle
+    let written = handle
         .guarded(format!(
-            "{take}
+            "LET $draft = (SELECT state, version FROM type::record('invoice', $id)
+                 WHERE {READ_IN})[0];
+             IF $draft = NONE {{
+                 THROW '{{\"code\":\"invoice.no_such_invoice\",\"field\":\"id\"}}'
+             }};
+             -- The draft that was checked, and its lines: a line moves no
+             -- version, so the lines are held to themselves.
+             IF $draft.state != 'draft' OR $draft.version != $seen
+                 OR ({LINES_AS_THEY_ARE}) != $lines_seen {{
+                 THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}'
+             }};
+             {take}
              LET $number = $letters + $year + $sequence;
              FOR $line IN $exempted {{
                  UPDATE type::record('invoice_line', $line.id) SET
@@ -159,6 +175,8 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
              {outbox};"
         ))
         .bind("id", found.row.id.clone())
+        .bind("seen", input.version)
+        .bind("lines_seen", lines_seen)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("letters", letters)
@@ -203,12 +221,36 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("seller_iban", seller_iban)
         .bind("due_on", due_on)
         .run()
-        .await?;
+        .await;
+    if let Err(refused) = written {
+        // Thrown away after the other company's bill was written: nobody will
+        // issue this invoice, so the bill goes with it, as it does when the
+        // draft is thrown away. One that was only changed keeps its bill.
+        if refused.code == "invoice.no_such_invoice" {
+            crate::intercompany::on_cancelled(handle, &found.row.id).await?;
+        }
+        return Err(refused);
+    }
     let issued = get(handle, &found.row.id).await?;
     // A product's own letter, once, now that the invoice is issued (spec 178).
     // No letter, or a customer with no e-mail, leaves the issue as it is.
     crate::letters::on_issued(ctx, &issued).await?;
     Ok(issued)
+}
+
+/// Every line of the invoice `$id`, whole, as one word to compare.
+const LINES_AS_THEY_ARE: &str = "crypto::sha256(<string> (SELECT * FROM invoice_line
+    WHERE invoice = type::record('invoice', $id) ORDER BY position))";
+
+async fn lines_as_they_are(handle: &Handle, id: &str) -> Result<String> {
+    let mut response = handle
+        .conn()
+        .query(format!("RETURN {LINES_AS_THEY_ARE}"))
+        .bind(("id", id.trim().to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let seen: Option<String> = response.take(0).map_err(AppError::from)?;
+    seen.ok_or_else(|| AppError::not_found("invoice.no_such_invoice").on_field("id"))
 }
 
 /// What an invoice is issued with, worked out before its number is taken.

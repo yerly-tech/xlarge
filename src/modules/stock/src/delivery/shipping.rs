@@ -144,6 +144,11 @@ async fn ship(
             "LET $to = (SELECT VALUE id FROM stock_location
                         WHERE kind = 'customer' AND archived = false ORDER BY code LIMIT 1)[0];
              IF $to = NONE {{ THROW '{{\"code\":\"stock.no_customer_place\"}}' }};
+             -- Cancelled since it was read: no note, and no number.
+             LET $still = type::record('sales_order', $order);
+             IF $still.state != 'confirmed' {{
+                 THROW '{{\"code\":\"stock.order_not_confirmed\",\"field\":\"order\"}}'
+             }};
              {take}
              CREATE type::record('stock_delivery', $id) SET
                  code = $code, sales_order = type::record('sales_order', $order),

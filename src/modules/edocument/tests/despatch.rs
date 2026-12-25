@@ -367,3 +367,42 @@ async fn an_old_advice_that_is_not_whole_is_said_to_be() -> Result<()> {
     }
     Ok(())
 }
+
+/// Two people write the same advice at once, each with their own carrier. Both
+/// have passed every check when the first takes the number: the other is handed
+/// that same file, and one number is spent.
+#[tokio::test]
+async fn two_who_write_it_at_once_get_one_file() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let customer = company(&world, "Deniz Su", "1111111114").await?;
+    let id = shipped(&world, &customer).await?;
+    let carried = Ask {
+        id: id.clone(),
+        carrier_name: Some("Hizli Kargo".into()),
+        carrier_tax_number: Some("1111111114".into()),
+        ..Ask::default()
+    };
+    let turn = xlarge_platform::series::hold(&world.handle).await;
+    let (first, second, ()) = tokio::join!(
+        despatch::file(&world.ctx, driven(&id)),
+        despatch::file(&world.ctx, carried),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            drop(turn);
+        }
+    );
+    let (first, second) = (first?, second?);
+    assert_eq!(first.number, "EIR2026000000001");
+    assert_eq!(second.xml, first.xml);
+    assert_ne!(
+        first.xml.contains("<cac:DriverPerson>"),
+        first.xml.contains("<cac:CarrierParty>"),
+        "one person's answers, not half of each: {}",
+        first.xml
+    );
+    let other = shipped(&world, &customer).await?;
+    let next = despatch::file(&world.ctx, driven(&other)).await?;
+    assert_eq!(next.number, "EIR2026000000002");
+    Ok(())
+}

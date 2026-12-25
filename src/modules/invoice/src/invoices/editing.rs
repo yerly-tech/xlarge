@@ -186,6 +186,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
     };
     let (set_formula, formula) = formula_column(vat.formula.clone());
     let id = ids::new_id();
+    // A new line meets no row an issue reads, so the database alone cannot
+    // tell the two apart: they take turns, and the later one sees the other.
+    let turn = xlarge_platform::series::hold(handle).await;
     handle
         .guarded(
             "LET $invoice = type::record('invoice', $invoice_id);
@@ -230,6 +233,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
         .bind("formula", formula)
         .run()
         .await?;
+    drop(turn);
     get(handle, &found.id)
         .await?
         .lines

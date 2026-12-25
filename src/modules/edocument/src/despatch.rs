@@ -714,8 +714,10 @@ async fn kept(handle: &Handle, id: &str) -> Result<Option<Kept>> {
 }
 
 /// Take the number once, from the series of these letters and this year, and
-/// store what was typed with it. Without a series the row is already there: it
-/// keeps its number and has its gaps filled.
+/// store what was typed with it, in one write. Of two first downloads at once
+/// the one that came first is stored whole, and the other finds it there and
+/// takes nothing. Without a series the row is an earlier one: it keeps its
+/// number and has its gaps filled.
 async fn keep(
     handle: &Handle,
     id: &str,
@@ -753,34 +755,48 @@ async fn keep(
         let TAKE = series::taking(SERIES, year, "sequence")?;
         handle
             .guarded(format!(
-                "{TAKE}
-                 LET $number = $letters + $year + $sequence;
-                 CREATE type::record('edocument_despatch', $id) SET number = $number;"
+                "IF !record::exists(type::record('edocument_despatch', $id)) {{
+                     {TAKE}
+                     LET $number = $letters + $year + $sequence;
+                     CREATE type::record('edocument_despatch', $id) SET
+                         number = $number,
+                         foreign_plate = $kept.foreign_plate ?? NONE,
+                         plate = $kept.plate ?? NONE,
+                         shipped_at = $kept.shipped_at ?? NONE,
+                         driver_first_name = $kept.driver_first_name ?? NONE,
+                         driver_family_name = $kept.driver_family_name ?? NONE,
+                         driver_number = $kept.driver_number ?? NONE,
+                         carrier_name = $kept.carrier_name ?? NONE,
+                         carrier_tax_number = $kept.carrier_tax_number ?? NONE,
+                         written_at = time::now();
+                 }};"
             ))
             .bind("id", id.to_string())
             .bind("letters", letters.to_string())
             .bind("year", year.to_string())
+            .bind("kept", values)
+            .run()
+            .await?;
+    } else {
+        handle
+            .guarded(
+                "UPDATE type::record('edocument_despatch', $id) SET
+                     foreign_plate = IF plate = NONE THEN $kept.foreign_plate ?? NONE
+                         ELSE foreign_plate END,
+                     plate = plate ?? $kept.plate ?? NONE,
+                     shipped_at = shipped_at ?? $kept.shipped_at ?? NONE,
+                     driver_first_name = driver_first_name ?? $kept.driver_first_name ?? NONE,
+                     driver_family_name = driver_family_name ?? $kept.driver_family_name ?? NONE,
+                     driver_number = driver_number ?? $kept.driver_number ?? NONE,
+                     carrier_name = carrier_name ?? $kept.carrier_name ?? NONE,
+                     carrier_tax_number = carrier_tax_number ?? $kept.carrier_tax_number ?? NONE,
+                     written_at = written_at ?? time::now();",
+            )
+            .bind("id", id.to_string())
+            .bind("kept", values)
             .run()
             .await?;
     }
-    handle
-        .guarded(
-            "UPDATE type::record('edocument_despatch', $id) SET
-                 foreign_plate = IF plate = NONE THEN $kept.foreign_plate ?? NONE
-                     ELSE foreign_plate END,
-                 plate = plate ?? $kept.plate ?? NONE,
-                 shipped_at = shipped_at ?? $kept.shipped_at ?? NONE,
-                 driver_first_name = driver_first_name ?? $kept.driver_first_name ?? NONE,
-                 driver_family_name = driver_family_name ?? $kept.driver_family_name ?? NONE,
-                 driver_number = driver_number ?? $kept.driver_number ?? NONE,
-                 carrier_name = carrier_name ?? $kept.carrier_name ?? NONE,
-                 carrier_tax_number = carrier_tax_number ?? $kept.carrier_tax_number ?? NONE,
-                 written_at = written_at ?? time::now();",
-        )
-        .bind("id", id.to_string())
-        .bind("kept", values)
-        .run()
-        .await?;
     kept(handle, id)
         .await?
         .ok_or_else(|| AppError::new("edocument.bad_despatch").on_field("number"))

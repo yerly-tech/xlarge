@@ -39,7 +39,11 @@ name it (spec 020).
   e-Fatura profile says so, spec 178), export for goods sold to a customer
   abroad, e-Arşiv for anybody else — and takes the next number of that profile's series: three
   letters, the year and nine digits, `EAR2026000000001`, gapless and starting
-  again each year. TICARI and KAMU share the e-Fatura series. A draft marked
+  again each year. The number is taken only for the draft that was checked: in
+  the write that takes it, its state, its version and its lines are held to what
+  the checks saw. One changed, issued or thrown away meanwhile takes no number
+  and answers `invoice.stale` or `invoice.no_such_invoice`.
+  TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
   TEVKIFATIADE. A
   customer invoice brought from another program (spec 164) keeps the number

@@ -269,6 +269,8 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
         line.ok_or_else(|| AppError::new("invoice.down_payment_is_one_line").on_field("lines"))?;
     let net = -line.unit_price;
     let gross = -line.signed_gross.unwrap_or(Decimal::ZERO);
+    // In turn with an issue, as every new line of a draft is.
+    let _turn = xlarge_platform::series::hold(ctx.handle()).await;
     let written = ctx
         .handle()
         .guarded(

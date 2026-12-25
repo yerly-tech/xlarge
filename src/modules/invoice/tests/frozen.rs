@@ -19,17 +19,17 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self as people, NewUser, Role};
 use xlarge_platform::tenant;
 
-struct World {
-    handle: Handle,
-    ctx: Ctx,
-    customer: String,
+pub(super) struct World {
+    pub(super) handle: Handle,
+    pub(super) ctx: Ctx,
+    pub(super) customer: String,
 }
 
-fn d(text: &str) -> Decimal {
+pub(super) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-async fn ready() -> Result<World> {
+pub(super) async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -94,7 +94,7 @@ async fn ready() -> Result<World> {
 }
 
 /// A draft of lines of (product, qty, price, VAT code).
-async fn draft(world: &World, lines: &[(Option<&str>, &str, &str, &str)]) -> Result<Invoice> {
+pub(super) async fn draft(world: &World, lines: &[(Option<&str>, &str, &str, &str)]) -> Result<Invoice> {
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
@@ -125,7 +125,7 @@ async fn draft(world: &World, lines: &[(Option<&str>, &str, &str, &str)]) -> Res
     invoices::get(&world.handle, &draft.row.id).await
 }
 
-async fn issue(world: &World, draft: &Invoice) -> Result<Invoice> {
+pub(super) async fn issue(world: &World, draft: &Invoice) -> Result<Invoice> {
     invoices::issue(
         &world.ctx,
         Issuing {
