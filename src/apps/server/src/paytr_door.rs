@@ -118,7 +118,16 @@ async fn notice(
     };
     match engine::paytr_told(&ctx, &body).await {
         Ok(told) => {
-            note(&ctx, &told).await;
+            if let Err(err) = note(&ctx, &told).await {
+                tracing::error!(
+                    action = "payment.paytr_notice",
+                    tenant = ctx.tenant().as_str(),
+                    error = %err,
+                    order = %told.order,
+                    "AUDIT NOT WRITTEN: a change was made and the chain does not say so"
+                );
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
             ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "OK").into_response()
         }
         Err(err) => not_stored(&err),
@@ -138,34 +147,47 @@ fn not_stored(err: &AppError) -> Response {
 }
 
 /// What PayTR said, in the workspace's own chain: the payment, the order and
-/// the word. Written by the machine, once, when this delivery is the one that
-/// moved something. The money is already in the books; a chain that cannot be
-/// written is said loudly, not refused.
-async fn note(ctx: &Ctx, told: &Told) {
-    if told.said == Said::Before {
-        return;
+/// the word. Written by the machine, once. The money is already in the books,
+/// so a chain that cannot be written is said loudly and PayTR is not answered:
+/// it says the same again, and the line still owed is written then.
+async fn note(ctx: &Ctx, told: &Told) -> Result<(), AppError> {
+    /// Two deliveries of one notice would both find its line missing.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if engine::unnoted(ctx, &told.order).await?.is_none() {
+        return Ok(());
     }
-    let input = serde_json::json!({
-        "id": told.attempt.id,
-        "order": told.order,
-        "said": told.said.as_str(),
-    });
-    if let Err(err) = crate::note_in_the_chain_by_the_machine(
-        ctx.handle(),
-        ctx.tenant().as_str(),
-        "payment.paytr_notice",
-        input.clone(),
-    )
-    .await
-    {
-        tracing::error!(
-            action = "payment.paytr_notice",
-            tenant = ctx.tenant().as_str(),
-            error = %err,
-            input = %input,
-            "AUDIT NOT WRITTEN: a change was made and the chain does not say so"
-        );
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let Some(said) = engine::unnoted(ctx, &told.order).await? else {
+        return Ok(());
+    };
+    // Written before, by a server that stopped before it could say so.
+    if told.said != Said::Before || !in_the_chain(ctx, &told.order, &said).await? {
+        crate::note_in_the_chain_by_the_machine(
+            ctx.handle(),
+            ctx.tenant().as_str(),
+            "payment.paytr_notice",
+            serde_json::json!({ "id": told.attempt.id, "order": told.order, "said": said }),
+        )
+        .await?;
     }
+    engine::noted(ctx, &told.order, &said).await
+}
+
+async fn in_the_chain(ctx: &Ctx, order: &str, said: &str) -> Result<bool, AppError> {
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT VALUE seq FROM audit
+             WHERE action = 'payment.paytr_notice' AND input.order = $order
+                   AND input.said = $said LIMIT 1",
+        )
+        .bind(("order", order.to_string()))
+        .bind(("said", said.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<i64> = response.take(0).map_err(AppError::from)?;
+    Ok(!found.is_empty())
 }
 
 fn language_of(headers: &HeaderMap) -> String {

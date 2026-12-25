@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
-use xlarge_module_invoice::invoices;
+use xlarge_module_invoice::{collections, invoices, model::Voiding};
 use xlarge_module_payment::engine::{self, Buyer, Said, Standing};
 use xlarge_module_payment::paytr_fake::{self as fake, Fake};
 use xlarge_platform::clock::Clock;
@@ -133,6 +133,27 @@ impl Road {
                 json!({ "kind": "paytr", "enabled": true, "live": live, "version": 1 }),
             )
             .await?;
+        Ok(())
+    }
+
+    /// Every payment the invoice still counts.
+    async fn void_what_is_paid(&self) -> Result<()> {
+        for paid in invoices::get(&self.ready.handle, &self.invoice)
+            .await?
+            .payments
+            .into_iter()
+            .filter(|paid| paid.live)
+        {
+            collections::void_payment(
+                self.ctx(),
+                Voiding {
+                    id: paid.id,
+                    version: paid.version,
+                    void_reason: Some("a test".into()),
+                },
+            )
+            .await?;
+        }
         Ok(())
     }
 
@@ -581,6 +602,75 @@ async fn an_answer_of_the_other_kind_of_money_is_left_to_a_person() -> Result<()
         assert_eq!(road.payments().await?, 1);
         assert!(road.unplaced().await?.is_empty());
     }
+    Ok(())
+}
+
+/// PayTR took the money and the invoice did not take the payment: a person
+/// reads it in the list with the reason, until it is recorded.
+#[tokio::test]
+async fn money_the_invoice_did_not_take_is_listed_until_it_is_recorded() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    // Part of it is paid in cash while the payer is at PayTR.
+    xlarge_module_invoice::published::record_payment(
+        road.ctx(),
+        xlarge_module_invoice::published::NewPayment {
+            id: road.invoice.clone(),
+            paid_on: road.ctx().today().to_string(),
+            amount: 1.into(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    assert!(road.unplaced().await?.is_empty());
+    assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Paid);
+    let shown = road.ready.call("payment.settings", json!({})).await?;
+    assert_eq!(shown["anyToLookAt"], true, "{shown}");
+    let listed = shown["lookAt"].as_array().expect("a list");
+    assert_eq!(listed.len(), 1, "{shown}");
+    assert_eq!(listed[0]["order"], order.as_str());
+    assert_eq!(listed[0]["why"], "payment.unrecorded.more_than_open");
+    assert_eq!(listed[0]["currency"], "TRY");
+    assert_eq!(listed[0]["test"], true);
+    // PayTR says it again: still not taken, and still one line.
+    assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Before);
+    assert_eq!(
+        road.unplaced().await?,
+        ["payment.unrecorded.more_than_open"]
+    );
+
+    road.void_what_is_paid().await?;
+    assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Before);
+    assert!(road.unplaced().await?.is_empty());
+    let invoice = invoices::get(&road.ready.handle, &road.invoice).await?;
+    assert_eq!(invoice.open, 0.into());
+    Ok(())
+}
+
+/// The way back from a test that closed an invoice, as the help says it: the
+/// payment is voided on the invoice, which is owed again. Neither PayTR's
+/// notice, said again, nor the link pays it a second time.
+#[tokio::test]
+async fn a_test_s_payment_is_voided_on_the_invoice() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    road.told(&fake::paid(&order, AMOUNT)).await?;
+    let paid = invoices::get(&road.ready.handle, &road.invoice).await?;
+    assert_eq!(paid.open, 0.into());
+    road.void_what_is_paid().await?;
+    let owed = invoices::get(&road.ready.handle, &road.invoice).await?;
+    assert_eq!(owed.open, 1200.into());
+    assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Before);
+    let owed = invoices::get(&road.ready.handle, &road.invoice).await?;
+    assert_eq!(owed.open, 1200.into());
+    // The link is this invoice's one, and is used.
+    let again = engine::open_paytr_link(road.ctx(), &road.invoice).await?;
+    assert_eq!(
+        (again.id, again.state.as_str()),
+        (road.payment.clone(), "done")
+    );
+    assert_eq!(road.standing().await?, Standing::Paid);
     Ok(())
 }
 
