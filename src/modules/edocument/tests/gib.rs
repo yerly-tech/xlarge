@@ -1903,3 +1903,22 @@ async fn a_555_rounded_to_cash_says_so_in_its_totals() -> Result<()> {
     }
     Ok(())
 }
+
+/// A sale with a special tax base is a type of invoice this product does not
+/// write yet, and the refusal says so, naming the line and the code.
+#[tokio::test]
+async fn a_special_tax_base_is_refused_as_not_written_yet() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let buyer = company(&world, "Deniz Su", "1111111114").await?;
+    for code in ["801", "812"] {
+        let base = position(&world, &format!("Base {code}"), "KDV20", code).await?;
+        receives(&world, &buyer, Some("temel"), Some(&base), None).await?;
+        let sale = draft(&world, &buyer, None, &[(None, "KDV20", None)]).await?;
+        let err = issue(&world, &sale, None).await.expect_err("a special base");
+        assert_eq!(err.code, "invoice.file_refuses_special_base");
+        assert_eq!(err.params["code"], code);
+        assert_eq!(err.params["line"], "Sampling & analysis");
+    }
+    Ok(())
+}

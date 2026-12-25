@@ -431,10 +431,14 @@ impl<'a> About<'a> {
                     self.unexplained
                         .unwrap_or_else(|| self.line(|line| line.free)),
                 ),
-            said::EXEMPTION_CODE
-            | said::EXEMPTION_TYPE
-            | said::SPECIAL_BASE_TYPE
-            | said::REGISTERED_EXPORT_TYPE => line(
+            // A type of invoice nobody can be asked to put right: it is not
+            // written here yet.
+            said::SPECIAL_BASE_TYPE => line(
+                "invoice.file_refuses_special_base",
+                self.line(|line| line.exemption == Some(about)),
+            )
+            .with("code", about),
+            said::EXEMPTION_CODE | said::EXEMPTION_TYPE | said::REGISTERED_EXPORT_TYPE => line(
                 "invoice.file_refuses_exemption",
                 self.line(|line| line.exemption == Some(about)),
             )

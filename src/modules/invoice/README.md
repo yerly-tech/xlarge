@@ -358,6 +358,9 @@ portal, with what is still open on each (`customer_portal.invoices`).
 
 ## Not here yet
 
+- An invoice with a special tax base: the exemption codes 801 to 812 and the
+  type OZELMATRAH they need. Such an invoice is refused before a number is
+  taken (`invoice.file_refuses_special_base`).
 - Paying back a customer's credit or setting it against a later invoice, an
   exchange-difference invoice, advance payments and the partner statement:
   P6, with the ledger.
