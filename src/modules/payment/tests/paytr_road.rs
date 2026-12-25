@@ -125,6 +125,17 @@ impl Road {
             .collect())
     }
 
+    /// The store is switched to live or back while the link is out.
+    async fn switch(&self, live: bool) -> Result<()> {
+        self.ready
+            .call(
+                "payment.save",
+                json!({ "kind": "paytr", "enabled": true, "live": live, "version": 1 }),
+            )
+            .await?;
+        Ok(())
+    }
+
     fn at(&self, at: DateTime<Utc>) {
         self.ready
             .db
@@ -462,7 +473,7 @@ fn known(amount: &str, total: &str, rest: &str) -> String {
     format!(
         r#"{{"status":"success","payment_amount":"{amount}","payment_total":"{total}",
             "payment_date":"2026-12-25","currency":"TL","kart_marka":"made up",
-            "masked_pan":"979203******9104","test_mode":"1"{rest}}}"#
+            "masked_pan":"97920358****9104","test_mode":"1"{rest}}}"#
     )
 }
 
@@ -499,6 +510,77 @@ async fn a_payment_whose_notice_never_comes_is_asked_about() -> Result<()> {
     let calls = road.paytr.sent().len();
     assert_eq!(road.ask().await?.asked, 0);
     assert_eq!(road.paytr.sent().len(), calls);
+    Ok(())
+}
+
+/// PayTR signs no test mark, so it has to be the order's own: what the store
+/// was when the page was opened, whichever way it is switched since.
+#[tokio::test]
+async fn a_notice_of_the_other_kind_of_money_is_refused() -> Result<()> {
+    const REAL: &str = "&payment_amount=120000&currency=TL";
+    for live in [false, true] {
+        let road = Road::open(live).await?;
+        let order = road.start().await?;
+        let test = fake::paid(&order, AMOUNT);
+        let real = fake::notice(&order, "success", AMOUNT, REAL);
+        let marked = fake::notice(&order, "success", AMOUNT, &format!("{REAL}&test_mode=yes"));
+        let no_test = fake::notice(&order, "failed", AMOUNT, "&failed_reason_code=6");
+        let (own, other, other_no) = if live {
+            (&real, &test, fake::refused(&order, AMOUNT))
+        } else {
+            (&test, &real, no_test)
+        };
+        for store in [live, !live] {
+            if store != live {
+                road.switch(store).await?;
+            }
+            for wrong in [other, &other_no] {
+                let why = road.told(wrong).await.expect_err("the other money");
+                assert_eq!(why.code, "payment.not_settled", "live {live} now {store}");
+            }
+            let why = road.told(&marked).await.expect_err("no mark of PayTR's");
+            assert_eq!(why.code, "payment.provider_bad_answer");
+            assert_eq!(road.standing().await?, Standing::Waiting);
+            assert_eq!(road.payments().await?, 0);
+        }
+        assert_eq!(road.told(own).await?, Said::Paid, "live {live}");
+        assert_eq!(
+            engine::pay_page(road.ctx(), &road.link).await?.test,
+            !live,
+            "it stays what it was opened as"
+        );
+        // Paid already, and the other mark is still not believed.
+        assert!(road.told(other).await.is_err());
+        assert_eq!(road.payments().await?, 1);
+    }
+    Ok(())
+}
+
+/// The same of what PayTR's status page answers, and a person is told.
+#[tokio::test]
+async fn an_answer_of_the_other_kind_of_money_is_left_to_a_person() -> Result<()> {
+    for live in [false, true] {
+        let road = Road::open(live).await?;
+        let began = Utc::now();
+        road.at(began);
+        let order = road.start().await?;
+        road.switch(!live).await?;
+        road.at(began + Duration::minutes(40));
+        let test = known("1200", "1200", "");
+        let real = test.replace(r#""test_mode":"1""#, r#""test_mode":"0""#);
+        let (own, other) = if live { (real, test) } else { (test, real) };
+        road.paytr.knows(&order, &other);
+        let machine = Ctx::system(&road.ready.db, &Store::in_memory(), "acme").await?;
+        let came_to =
+            stand_in_for_this_task(road.paytr.egress(), engine::paytr_ask(&machine)).await?;
+        assert_eq!((came_to.asked, came_to.waiting), (1, 1), "live {live}");
+        assert_eq!(road.unplaced().await?, ["payment.not_settled"]);
+        assert_eq!(road.payments().await?, 0);
+        road.paytr.knows(&order, &own);
+        assert_eq!(road.ask().await?.paid, 1, "live {live}");
+        assert_eq!(road.payments().await?, 1);
+        assert!(road.unplaced().await?.is_empty());
+    }
     Ok(())
 }
 
@@ -631,7 +713,8 @@ async fn the_road_leaves_no_secret_and_no_payer_behind() -> Result<()> {
         &hash,
         &format!("page{first}"),
         &format!("page{second}"),
-        "979203",
+        // Eight digits: six are the microseconds of one log line in a million.
+        "97920358",
         &who.name,
         &who.email,
         &who.address,

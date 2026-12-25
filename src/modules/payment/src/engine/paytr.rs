@@ -460,14 +460,13 @@ pub async fn paytr_notice(ctx: &Ctx, body: &[u8]) -> Result<Attempt> {
 
 /// PayTR's notice, checked and stored. A wrong signature, an order this
 /// workspace did not open, another amount or currency than the payment's, and
-/// a test's notice on a live store are refused and write nothing. A refusal is
-/// kept on its order and leaves the payment pending, as another try may still
+/// a test mark that is not the order's own are refused and write nothing. A
+/// refusal is kept on its order and leaves the payment pending, as another try may still
 /// pay it. PayTR repeats a notice until it is answered: one stored before
 /// moves nothing.
 pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
-    let told = crate::providers::paytr(ctx.handle(), xlarge_platform::egress::current())
-        .await?
-        .told(body)?;
+    let paytr = providers::paytr(ctx.handle(), xlarge_platform::egress::current()).await?;
+    let told = paytr.told(body)?;
     let order = told.event.reference.clone();
     let kept = try_of(ctx.handle(), &order).await?;
     // An order with no row is the payment's own id, as a payment begun under
@@ -477,6 +476,11 @@ pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
     if attempt.provider != "paytr" {
         return Err(AppError::new("payment.cannot_move").on_field("provider"));
     }
+    // An order with no row has no mark of its own, and follows the store.
+    same_money(
+        &told,
+        kept.as_ref().map_or(!paytr.is_live(), |kept| kept.test),
+    )?;
     if kept.is_some_and(|kept| kept.state == "paid") {
         // The first delivery may have stopped before the invoice's payment.
         let attempt = finish(ctx, &attempt.id).await?;
@@ -490,6 +494,16 @@ pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
         return refused(ctx, attempt, order, &told).await;
     }
     take(ctx, &attempt, order, &told).await
+}
+
+/// PayTR does not sign its test mark, so it has to be the one the order was
+/// opened with, whichever way the store has been switched since: a test's
+/// money is none, and real money is not a test's.
+fn same_money(told: &PayTrTold, test: bool) -> Result<()> {
+    if told.test == test {
+        return Ok(());
+    }
+    Err(AppError::new("payment.not_settled").on_field("status"))
 }
 
 /// PayTR says this order was paid: believed only for the payment's own amount
@@ -628,12 +642,15 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
             Err(err) => Err(err.clone()),
         };
         let taken = match said {
-            Ok(Some(told)) => {
-                let attempt = load(ctx.handle(), &one.payment).await?;
-                take(ctx, &attempt, one.order.clone(), &told)
-                    .await
-                    .map(Some)
-            }
+            Ok(Some(told)) => match same_money(&told, one.test) {
+                Ok(()) => {
+                    let attempt = load(ctx.handle(), &one.payment).await?;
+                    take(ctx, &attempt, one.order.clone(), &told)
+                        .await
+                        .map(Some)
+                }
+                Err(err) => Err(err),
+            },
             Ok(None) => Ok(None),
             Err(err) => Err(err),
         };

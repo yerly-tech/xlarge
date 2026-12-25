@@ -689,7 +689,14 @@ impl Adapter {
                 hex::encode(signed) == signature
             }
             // Its signature is in the form it posts, not in a header.
-            Shape::PayTr => return self.paytr_notice(body).map(|told| told.event),
+            Shape::PayTr => {
+                let told = self.paytr_notice(body)?;
+                // No order of ours is at hand here to compare the mark with.
+                if told.test && self.live {
+                    return Err(AppError::new("payment.not_settled").on_field("status"));
+                }
+                return Ok(told.event);
+            }
             Shape::PayPal | Shape::Adyen | Shape::Mollie | Shape::Param => {
                 let name = match self.shape {
                     Shape::PayPal => "paypal-transmission-sig",
@@ -731,10 +738,14 @@ impl Adapter {
     /// total_amount. `total_amount` is what was collected, and "may be more
     /// than" what was asked; `payment_amount` is what was asked, and it and
     /// `currency` come only with a success and are not signed. So what was
-    /// asked is believed only up to the signed total.
+    /// asked is believed only up to the signed total. `test_mode` is not signed
+    /// either: who takes the answer compares all three with its own order.
+    /// The signature covers four fields, so a form that could be read two ways
+    /// is not read.
     fn paytr_notice(&self, body: &[u8]) -> Result<PayTrTold> {
         let store = self.paytr_store()?;
-        let fields = form_fields(body);
+        let bad = || AppError::new("payment.provider_bad_answer");
+        let fields = form_fields(body).ok_or_else(bad)?;
         let field = |name: &str| {
             fields
                 .iter()
@@ -750,17 +761,19 @@ impl Adapter {
         if !egress::same(signed.as_bytes(), field("hash").as_bytes()) {
             return Err(AppError::new("payment.bad_signature"));
         }
-        let bad = || AppError::new("payment.provider_bad_answer");
         let whole = |text: &str| text.parse::<i64>().ok().filter(|units| *units >= 0);
         if order.is_empty() {
             return Err(bad());
         }
         let total = whole(total).ok_or_else(bad)?;
+        let test = test_marked(field("test_mode")).ok_or_else(bad)?;
         let (units, state) = match status {
             "success" => {
                 let asked = whole(field("payment_amount")).ok_or_else(bad)?;
-                // A test's money is not real, and a live store starts none.
-                if asked > total || (self.live && field("test_mode") == "1") {
+                if field("currency").is_empty() {
+                    return Err(bad());
+                }
+                if asked > total {
                     return Err(AppError::new("payment.not_settled").on_field("status"));
                 }
                 (asked, "done")
@@ -777,7 +790,7 @@ impl Adapter {
                 currency: lira_named(field("currency")),
                 state: state.into(),
             },
-            test: field("test_mode") == "1",
+            test,
             reason: (state == "failed"
                 && (1..=4).contains(&reason.len())
                 && reason.bytes().all(|byte| byte.is_ascii_digit()))
@@ -838,8 +851,18 @@ impl Adapter {
         }
         let asked = hundredths(&text_of(&row.payment_amount)).ok_or_else(bad)?;
         let total = hundredths(&text_of(&row.payment_total)).ok_or_else(bad)?;
-        let test = text_of(&row.test_mode) == "1";
-        if asked > total || (self.live && test) {
+        let test = match &row.test_mode {
+            serde_json::Value::Null => Some(false),
+            serde_json::Value::String(_) | serde_json::Value::Number(_) => {
+                test_marked(&text_of(&row.test_mode))
+            }
+            _ => None,
+        }
+        .ok_or_else(bad)?;
+        if row.currency.is_empty() {
+            return Err(bad());
+        }
+        if asked > total {
             return Err(AppError::new("payment.not_settled").on_field("status"));
         }
         Ok(Some(PayTrTold {
@@ -853,6 +876,17 @@ impl Adapter {
             test,
             reason: None,
         }))
+    }
+}
+
+/// PayTR's word on whether the money was a test's: "Sent as 1 in test mode or
+/// while running a test in live mode", and otherwise 0 or not at all. Anything
+/// else is not taken for real money.
+fn test_marked(mark: &str) -> Option<bool> {
+    match mark {
+        "1" => Some(true),
+        "" | "0" => Some(false),
+        _ => None,
     }
 }
 
@@ -1124,14 +1158,23 @@ fn encode(text: &str) -> String {
     out
 }
 
-/// The fields of a posted form. One that is not text is left out.
-fn form_fields(body: &[u8]) -> Vec<(String, String)> {
-    body.split(|byte| *byte == b'&')
-        .filter_map(|field| {
-            let at = field.iter().position(|byte| *byte == b'=')?;
-            Some((decode(&field[..at])?, decode(&field[at + 1..])?))
-        })
-        .collect()
+/// The fields of a posted form, each named once. None when one comes twice or
+/// cannot be read, a body cut in the middle of an escape among them: which of
+/// two is meant, and what is missing, is not guessed.
+fn form_fields(body: &[u8]) -> Option<Vec<(String, String)>> {
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for field in body
+        .split(|byte| *byte == b'&')
+        .filter(|field| !field.is_empty())
+    {
+        let at = field.iter().position(|byte| *byte == b'=')?;
+        let name = decode(&field[..at])?;
+        if fields.iter().any(|(kept, _)| *kept == name) {
+            return None;
+        }
+        fields.push((name, decode(&field[at + 1..])?));
+    }
+    Some(fields)
 }
 
 fn decode(text: &[u8]) -> Option<String> {
@@ -1872,6 +1915,36 @@ mod tests {
             .webhook(&[], &paytr_notice("order1", "success", "1233", asked, LESS))
             .expect_err("too little");
         assert_eq!(why.code, "payment.not_settled");
+    }
+
+    /// The signature covers four of the fields, so a form that could be read
+    /// two ways, or not to its end, is not read at all.
+    #[test]
+    fn a_paytr_notice_that_reads_two_ways_is_refused() {
+        const PAID: &str = "otv+NtJZYMWuxXxLHy56QQG6Re1djWLoVV25wtKU8Tk=";
+        let (adapter, _) = named(Shape::PayTr);
+        let asked = "&payment_amount=1234&currency=TL";
+        let whole = paytr_notice("order1", "success", "1234", asked, PAID);
+        assert!(adapter.webhook(&[], &whole).is_ok());
+        for more in [
+            "&payment_amount=1234",
+            "&currency=USD",
+            "&%63urrency=USD",
+            "&hash=x",
+            "&failed_reason_msg=%C4&failed_reason_msg=x",
+            "&failed_reason_msg=%C4",
+            "&failed_reason_msg=%zz",
+            "&failed_reason_msg=%C4%9",
+            "&failed_reason_msg=%",
+            "&failed_reason_msg",
+        ] {
+            let body = [whole.as_slice(), more.as_bytes()].concat();
+            let why = adapter.webhook(&[], &body).expect_err(more);
+            assert_eq!(why.code, "payment.provider_bad_answer", "{more}");
+        }
+        let nameless = paytr_notice("order1", "success", "1234", "&payment_amount=1234", PAID);
+        let why = adapter.webhook(&[], &nameless).expect_err("no currency");
+        assert_eq!(why.code, "payment.provider_bad_answer");
     }
 
     /// PayTR's refund page: "If there is no transaction for the order number
