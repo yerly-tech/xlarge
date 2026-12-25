@@ -4,7 +4,7 @@
  * what was drawn stays. It draws nothing.
  */
 
-import { computed, effect, network, signal, untracked, windowSize, type Accessor } from "nsh";
+import { Keyboard, computed, effect, network, signal, untracked, windowSize, type Accessor } from "nsh";
 import { createNavStack, type NavStackState } from "nsh/base";
 import {
   A2uiStore,
@@ -61,6 +61,8 @@ export interface Page {
   /** The parts it is made of, as they were drawn, to tell the same page again. */
   readonly parts: string;
   readonly answer: (record: Json) => void;
+  /** Closes the part that sends something, until what it gives back is called. */
+  readonly close: (componentId: string) => () => void;
   /** Whether a list on it says it has more rows. */
   readonly hasMore: Accessor<boolean>;
   /** Whether a pull has come near enough to its end to ask for them. */
@@ -137,8 +139,9 @@ export function createShell(door: Door): Shell {
   let turn = 0;
   const drawn = new Set<Page>();
   const seats = new WeakMap<Page, Seat>();
-  /** The pages a write is on its way from: one at a time from each. */
-  const writing = new Set<Seat>();
+  /** The pages a write is on its way from, one at a time from each, and what
+   *  opens the part again that sent it. */
+  const writing = new Map<Seat, () => void>();
   let paging = false;
   let gone = false;
   /** Which session this is, counted. What was asked in one that is over changes
@@ -173,6 +176,7 @@ export function createShell(door: Door): Shell {
     era += 1;
     turn += 1;
     running.set(0);
+    for (const reopen of writing.values()) reopen();
     writing.clear();
     paging = false;
   }
@@ -220,6 +224,7 @@ export function createShell(door: Door): Shell {
 
   function draw(name: string, context: Json, messages: readonly unknown[]): Page | null {
     const answer = signal<Json | null>(null);
+    const closed = signal<string | null>(null);
     const translate = (code: string): string => words(code);
     const clock = typingClock();
     const drawing = registerXlargeCatalogComponents(new ComponentRegistry(), {
@@ -240,6 +245,8 @@ export function createShell(door: Door): Shell {
       translate,
       searchLabel: words("list.search"),
       emptyLabel: words("list.empty"),
+      isClosed: (componentId) => closed() === componentId,
+      sendingLabel: say("part.sending"),
       picture: (source) => door.picture(source),
       noPicture: say("picture.none"),
     });
@@ -271,6 +278,12 @@ export function createShell(door: Door): Shell {
       surface,
       registry,
       answer: (record) => answer.set(record),
+      close: (componentId) => {
+        closed.set(componentId);
+        // Whatever has the keyboard lets go of it, on every platform alike.
+        Keyboard.dismiss();
+        return () => closed.set(null);
+      },
       hasMore: () => listWithMore(surface, rest()) !== undefined,
       near: pulling(),
       dispose: () => store.dispose(),
@@ -652,7 +665,8 @@ export function createShell(door: Door): Shell {
     const mine = intents;
     const now = era;
     const key = name.endsWith(UNNAMED) ? undefined : mine.key(slot, payload);
-    writing.add(seat);
+    const reopen = page.close(source);
+    writing.set(seat, reopen);
     let answer: Answer | undefined;
     try {
       answer = await asking(
@@ -667,7 +681,11 @@ export function createShell(door: Door): Shell {
         { wrote: name, from: seat },
       );
     } finally {
-      writing.delete(seat);
+      if (writing.get(seat) === reopen) {
+        writing.delete(seat);
+        // Once the renderer has heard how it went, and emptied what was sent.
+        setTimeout(reopen, 0);
+      }
     }
     if (answer === undefined) return false;
     if (answer.kind === "refused") {

@@ -192,6 +192,119 @@ describe("what was typed beside a write that was done", () => {
   });
 });
 
+describe("while a write is on its way", () => {
+  const TALK = "id:partners.partner:talk:text";
+  const CITY = "id:partners.partner:details:edit:city";
+  const FIELDS: readonly Part[] = [
+    { component: "Form", submit: "partners.create", children: ["name", "city"] },
+    NAME,
+    { id: "city", component: "Field", field: "city", label: "partners.field.city" },
+  ];
+
+  /** Types `text`, sends it slowly, and goes on typing before the answer is
+   *  there: the part takes nothing, and says so to a screen reader. Refused, it
+   *  is open again with what was typed, and what is added then is sent with it.
+   *  The keys are a keyboard's: `app.type` would give the box the focus first. */
+  async function closes(
+    { app, server }: { app: App; server: FakeServer },
+    write: string,
+    send: string,
+    box: string,
+    text: string,
+  ): Promise<void> {
+    const sending = `label:${en["part.sending"]}`;
+    server.slow.set(write, 1_000);
+    server.fails.set(write, { status: 400, body: { code: "partners.title.list" } });
+    await app.type(box, text);
+    await app.keyboard.press("x");
+    expect([app.enabled(box), app.value(box)]).toEqual([true, `${text}x`]);
+    await app.press(send);
+    await app.keyboard.press("y");
+    expect([app.enabled(box), app.value(box)]).toEqual([false, `${text}x`]);
+    const heard = app.accessibility(sending);
+    expect([heard?.disabled, heard?.busy, heard?.children]).toEqual([true, true, []]);
+    await app.waitFor("id:notice-text");
+    expect([app.enabled(box), app.value(box), app.shows(sending)]).toEqual([true, `${text}x`, false]);
+
+    server.fails.clear();
+    await app.type(box, "z");
+    await app.press(send);
+    await app.keyboard.press("y");
+    await app.waitUntil(() => server.did.length === 1);
+    expect(Object.values(server.did[0]?.input ?? {})).toContain(`${text}xz`);
+  }
+
+  test("the message box is closed, and open again after it", async () => {
+    const at = await onRecord();
+    const { app } = at;
+    await closes(at, "talk.write", "id:partners.partner:talk:send", TALK, "Call back on Monday");
+    await app.waitUntil(() => (app.value(TALK) ?? "") === "" && app.enabled(TALK));
+    await app.type(TALK, "And on Tuesday");
+    expect(app.value(TALK)).toBe("And on Tuesday");
+  });
+
+  test("the row of a record that is corrected is closed, and the message box is not", async () => {
+    const at = await onRecord();
+    const { app, server } = at;
+    await app.press("id:partners.partner:details:value:city");
+    await closes(at, "partners.update", "id:partners.partner:details:save:city", CITY, "Izmir");
+    await app.waitFor(CITY, { state: "gone" });
+    server.slow.set("partners.update", 1_000);
+    await app.press("id:partners.partner:details:value:city");
+    await app.type(CITY, "Ankara");
+    await app.press("id:partners.partner:details:save:city");
+    await app.type(TALK, "Half a thought");
+    await app.waitFor(CITY, { state: "gone" });
+    expect(app.value(TALK)).toBe("Half a thought");
+  });
+
+  test("every field of a form is closed, and open again after it", async () => {
+    const at = await onForm(FIELDS);
+    const { app } = at;
+    await app.type("id:partners.form:name", "Harbor Tools");
+    await closes(at, "partners.create", "id:partners.form:root:submit", "id:partners.form:city", "Izmir");
+    await app.waitUntil(() => app.enabled("id:partners.form:name"));
+    expect(app.value("id:partners.form:name") ?? "").toBe("");
+  });
+
+  test("a form that is not drawn takes no room, and one that is does", async () => {
+    const below = async (when: unknown): Promise<number> => {
+      const { app } = await onForm(
+        [
+          { component: "Card", plain: true, children: ["above", "form", "below"] },
+          { id: "above", component: "Text", text: "Above" },
+          { id: "form", component: "Form", submit: "partners.create", when: { "@path": "/open" }, children: ["name"] },
+          NAME,
+          { id: "below", component: "Text", text: "Below" },
+        ],
+        { open: when },
+      );
+      expect(app.shows("id:partners.form:name")).toBe(Boolean(when));
+      const [above, under] = [app.layout("text:Above"), app.layout("text:Below")];
+      return (under?.y ?? 0) - (above?.y ?? 0) - (above?.height ?? 0);
+    };
+    const { app } = await onForm([
+      { component: "Card", plain: true, children: ["above", "below"] },
+      { id: "above", component: "Text", text: "Above" },
+      { id: "below", component: "Text", text: "Below" },
+    ]);
+    const [above, under] = [app.layout("text:Above"), app.layout("text:Below")];
+    const gap = (under?.y ?? 0) - (above?.y ?? 0) - (above?.height ?? 0);
+    expect([await below(""), await below(false)]).toEqual([gap, gap]);
+    expect((await below("yes")) > gap + 44).toBe(true);
+  });
+
+  test("the person can still leave the page", async () => {
+    const { app, server } = await onForm(FIELDS);
+    server.slow.set("partners.create", 1_000);
+    await app.type("id:partners.form:name", "Harbor Tools");
+    await app.press("id:partners.form:root:submit");
+    expect(app.enabled("id:partners.form:name")).toBe(false);
+    await app.back();
+    await app.waitFor("text:Customer 1 of one");
+  });
+});
+
 describe("an answer that comes late", () => {
   const BACK: readonly Part[] = [
     { component: "Form", submit: "partners.create", after: "back", children: ["name"] },

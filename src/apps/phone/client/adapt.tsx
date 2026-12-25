@@ -119,6 +119,51 @@ function sideways(draw: A2uiComponentRenderer, need: Need): A2uiComponentRendere
   );
 }
 
+/** The parts that hold what somebody typed until the part itself sends it. */
+const HOLDS_TYPING = ["Arrange", "Conversation", "Detail", "Form", "Table", "Wizard"];
+
+/** Whether the renderer draws a part at all, by its own rule of `when` and
+ *  `unless`. One it does not draw takes no room, nor does the view around it. */
+function isDrawn(props: A2uiComponentProps): boolean {
+  const holds = (guard: unknown): boolean => {
+    const value = unwrapBinding(guard);
+    return Array.isArray(value) ? value.length > 0 : Boolean(value);
+  };
+  const when = props.bridge.prop("when")();
+  const unless = props.bridge.prop("unless")();
+  return (when === undefined || holds(when)) && (unless === undefined || !holds(unless));
+}
+
+/** Closes a part while what it sent is on its way: the renderer empties it once
+ *  that was done, with whatever was added meanwhile. Nothing in a disabled view
+ *  takes input. No box in it says so, so to a screen reader the part is one
+ *  element for as long, and says it for all of them. */
+function closing(
+  draw: A2uiComponentRenderer,
+  words: PartWords,
+): A2uiComponentRenderer {
+  return (props) => {
+    const isClosed = (): boolean => words.isClosed(props.node.componentId);
+    return (
+      <View
+        disabled={isClosed()}
+        accessible={isClosed()}
+        accessibilityLabel={isClosed() ? words.sendingLabel : undefined}
+        accessibilityState={isClosed() ? { disabled: true, busy: true } : undefined}
+        class="disabled:opacity-60"
+        style={{ display: isDrawn(props) ? "flex" : "none" }}
+      >
+        <View
+          accessibilityElementsHidden={isClosed()}
+          importantForAccessibility={isClosed() ? "no-hide-descendants" : "auto"}
+        >
+          {draw(props)}
+        </View>
+      </View>
+    );
+  };
+}
+
 /** A table left to the renderer keeps its columns, and its longest value. */
 const tableNeeds: Need = (props) => {
   const columns = props.bridge.prop("columns")();
@@ -176,6 +221,9 @@ const detailNeeds =
 export interface PartWords extends PictureParts {
   readonly searchLabel: string;
   readonly emptyLabel: string;
+  /** Whether what this part sent is still on its way. */
+  readonly isClosed: (componentId: string) => boolean;
+  readonly sendingLabel: string;
 }
 
 /** The catalog's renderers, with those that overrun a narrow screen given a way
@@ -203,6 +251,10 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
         <RowList part={props} {...words} />
       </If>
     ));
+  }
+  for (const type of HOLDS_TYPING) {
+    const draw = registry.resolve(CATALOG_ID, type);
+    if (draw !== undefined) registry.register(CATALOG_ID, type, closing(draw, words));
   }
   return registry;
 }

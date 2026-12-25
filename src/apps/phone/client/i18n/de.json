@@ -19,6 +19,7 @@
   "bar.sign_out": "Abmelden",
   "bar.change": "Server wechseln",
   "picture.none": "Ein Bild, das hier nicht gezeigt werden kann",
+  "part.sending": "Wird gesendet. Es öffnet sich wieder, sobald der Server geantwortet hat.",
   "fault.address": "Unter dieser Adresse gibt es keinen Yerly-XL-Server. Prüfen Sie die Adresse.",
   "fault.address_shape": "Geben Sie nur den Namen des Servers ein, zum Beispiel erp.example.com, mit dem Port, falls er einen hat.",
   "fault.by_name": "Der Server ist da, erkennt seine Arbeitsbereiche aber am Namen. Geben Sie statt der Nummer den Namen des Servers ein.",

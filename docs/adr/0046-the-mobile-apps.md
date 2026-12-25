@@ -274,7 +274,12 @@ was done, in every kind of part. The renderer takes an action for sent as soon a
 the app has it, so the app answers it itself, when the server has
 (`client/sending.ts`). A refusal, a lost answer and a lost connection leave the
 box as it was, and the words beside it say which it was; when the page has been
-closed meanwhile they say that instead. An answer that comes late changes the page
+closed meanwhile they say that instead. While the write is on its way the part
+that sent it takes no typing, and is one element to a screen reader that says so
+(nsh 0.10.1 does not say it of a box inside a disabled view, measured): the
+renderer empties the whole part when the write was done, so what was added
+meanwhile would go with it. The rest of the page stays open, and the person can
+leave it. An answer that comes late changes the page
 it was sent from and no other. A page read again after a write takes the new
 values and keeps its boxes when the server sends the same parts; a page with
 other parts, or with a list that is searched, is drawn anew, and what was typed
