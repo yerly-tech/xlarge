@@ -114,15 +114,15 @@ mod tests {
         assert_eq!(shipped.len(), manifest.extends.surfaces.len());
     }
 
-    /// The driver and the carrier are schema version 5. The header says the same number
-    /// the module declares.
+    /// Whether the plate is a foreign one is schema version 6. The header says the same
+    /// number the module declares.
     #[test]
-    fn the_schema_header_says_version_5() {
+    fn the_schema_header_says_version_6() {
         let manifest = manifest().expect("module.toml");
-        assert_eq!(manifest.schema_version, 5);
+        assert_eq!(manifest.schema_version, 6);
         let header = SCHEMA.lines().next().unwrap_or("");
         assert!(
-            header.contains("schema version 5"),
+            header.contains("schema version 6"),
             "schema header: {header}"
         );
     }

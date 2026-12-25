@@ -4,7 +4,7 @@ name = "edocument"
 # `laboratory` gives it only to a workspace whose kind names it.
 group = "commercial"
 edition = "community"
-schema_version = 5
+schema_version = 6
 depends_on = ["purchase"]
 # The despatch file reads a delivery through stock and the seller's letters
 # through invoice, only where the workspace has them (spec 178).

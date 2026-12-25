@@ -22,6 +22,6 @@ A delivery's e-despatch number is stored once, with the plate, the hour, the dri
 
 `rules.rs` holds what GİB's schematron asks of the files this product writes, from the package dated 2026-12-23. Each rule has GİB's rule name, GİB's sentence and a sentence of ours that names the party, the line or the code that breaks it. Both checkers run them. An incoming file is read more leniently: it is somebody else's, and a draft of it is still wanted.
 
-A despatch is refused before its number is taken when the file cannot go without something: the customer's tax number, city, district or five-digit postcode, the driver or the carrier, the plate with a driver.
+A despatch is refused before its number is taken when the file cannot go without something: the customer's tax number, city, district or five-digit postcode, the driver or the carrier, the plate with a driver. A plate that is not shaped like a Turkish one is refused until the person says that the vehicle is foreign: a typing mistake is not declared as a foreign plate.
 
 `tests/gib.rs` issues every kind of file from the product, holds each to the rules, and breaks each rule once. It leaves the files in `target/gib`. `just gib-xsd <folder>` holds those to GİB's XSD, given the package's `xsdrt` folder: the package is not in this repository. The signature and `UBLExtensions` are the integrator's to add, so the files left there carry a placeholder for the two.

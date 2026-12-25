@@ -61,6 +61,23 @@ async fn a_delivery_file_is_stable_and_a_missing_note_is_refused() -> Result<()>
     assert_eq!(long.code, "edocument.bad_despatch");
     assert_eq!(long.field.as_deref(), Some("plate"));
 
+    // A digit too few in the province's number: a mistake, until the person
+    // says that the vehicle is foreign.
+    let typed = |foreign_plate| Ask {
+        plate: Some("3 ABC 34".into()),
+        foreign_plate,
+        ..driven(&id)
+    };
+    for said in [None, Some(false)] {
+        let wrong = despatch::file(&world.ctx, typed(said))
+            .await
+            .expect_err("a plate that is not a Turkish one");
+        assert_eq!(wrong.code, "edocument.plate_not_turkish");
+        assert_eq!(wrong.field.as_deref(), Some("plate"));
+        assert_eq!(wrong.params["about"], "3 ABC 34");
+    }
+
+    // Nothing above took a number.
     let first = despatch::file(&world.ctx, driven(&id)).await?;
     assert_eq!(first.number, "EIR2026000000001");
     assert_eq!(first.filename, "EIR2026000000001.xml");
@@ -94,5 +111,40 @@ async fn a_delivery_file_is_stable_and_a_missing_note_is_refused() -> Result<()>
     assert_eq!(second.xml, first.xml);
     assert!(!second.xml.contains("06XYZ06"));
     assert!(!second.xml.contains("Veli"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_foreign_plate_is_one_the_person_says_is_foreign() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let customer = company(&world, "Deniz Su", "1111111114").await?;
+    let id = shipped(&world, &customer).await?;
+    let file = despatch::file(
+        &world.ctx,
+        Ask {
+            plate: Some("CB 1234 AB".into()),
+            foreign_plate: Some(true),
+            ..driven(&id)
+        },
+    )
+    .await?;
+    let foreign = r#"<cbc:LicensePlateID schemeID="YABANCIPLAKA">CB1234AB</cbc:LicensePlateID>"#;
+    assert!(file.xml.contains(foreign), "{}", file.xml);
+    // Another plate typed later changes neither the plate nor the answer.
+    let again = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(again.xml, file.xml);
+
+    // A row written before anybody was asked keeps the file it had.
+    world
+        .handle
+        .conn()
+        .query("UPDATE edocument_despatch SET foreign_plate = NONE")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let older = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(older.xml, file.xml);
     Ok(())
 }

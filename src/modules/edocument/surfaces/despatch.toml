@@ -37,6 +37,14 @@ input = "text"
 example = "34 ABC 34"
 
 [[components]]
+id = "foreign_plate"
+type = "Field"
+parent = "write"
+field = "foreign_plate"
+label = "edocument.field.foreign_plate"
+input = "flag"
+
+[[components]]
 id = "time"
 type = "Field"
 parent = "write"

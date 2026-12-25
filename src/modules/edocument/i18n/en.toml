@@ -34,6 +34,7 @@
 "edocument.title.despatch_file" = "E-despatch file"
 "edocument.field.delivery" = "Delivery"
 "edocument.field.plate" = "Trailer plate"
+"edocument.field.foreign_plate" = "The vehicle has a foreign plate"
 "edocument.field.filename" = "File"
 "edocument.action.write_despatch" = "Write the e-despatch"
 "edocument.action.download" = "Download the UBL"
@@ -147,4 +148,5 @@
 "edocument.despatch_needs_carrier" = "The e-despatch to {partner} needs a driver or a carrier. Fill in one of them."
 "edocument.despatch_needs_driver" = "The driver on the e-despatch to {partner} needs a first name, a family name and an identity number."
 "edocument.despatch_needs_plate" = "The e-despatch to {partner} names a driver, so it needs the vehicle's plate."
+"edocument.plate_not_turkish" = "“{about}” is not a Turkish plate, such as 34 ABC 34. Is the vehicle registered abroad? Then say so with the plate; if not, correct the plate."
 "edocument.despatch_needs_carrier_number" = "The carrier on the e-despatch to {partner} needs its tax number."

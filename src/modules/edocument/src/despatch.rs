@@ -32,6 +32,9 @@ pub struct NoteLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Carried {
     pub plate: Option<String>,
+    /// What the person said of the plate. A file written before anybody was
+    /// asked has no answer, and its shape says it as it always did.
+    pub foreign_plate: Option<bool>,
     pub driver_first_name: Option<String>,
     pub driver_family_name: Option<String>,
     /// The driver's identity number.
@@ -70,6 +73,10 @@ pub struct DespatchFile {
 pub struct Ask {
     pub id: String,
     pub plate: Option<String>,
+    /// The vehicle is registered abroad. A plate that is not shaped like a
+    /// Turkish one is refused without it: a typing mistake is not a foreign
+    /// plate.
+    pub foreign_plate: Option<bool>,
     /// `09:30`. Left out, the hour the delivery note was written.
     pub time: Option<String>,
     pub driver_first_name: Option<String>,
@@ -154,14 +161,12 @@ pub fn document(note: &Note<'_>) -> Result<String> {
 fn stage(carried: &Carried) -> String {
     let mut inside = String::new();
     if let Some(plate) = carried.plate.as_deref() {
-        // Written without spaces. One that is not shaped like a Turkish plate
-        // is a foreign one.
+        // Written without spaces.
         let plate = plain_plate(plate);
-        let scheme = if crate::rules::plate_ok(&plate) {
-            "PLAKA"
-        } else {
-            "YABANCIPLAKA"
-        };
+        let foreign = carried
+            .foreign_plate
+            .unwrap_or_else(|| !crate::rules::plate_ok(&plate));
+        let scheme = if foreign { "YABANCIPLAKA" } else { "PLAKA" };
         inside += &format!(
             r#"<cac:TransportMeans><cac:RoadTransport><cbc:LicensePlateID schemeID="{scheme}">{}</cbc:LicensePlateID></cac:RoadTransport></cac:TransportMeans>"#,
             esc(&plate)
@@ -292,9 +297,11 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     if source.lines.is_empty() {
         return Err(AppError::new("edocument.despatch_needs_lines").on_field("lines"));
     }
+    let plate = tidy_plate(ask.plate)?;
     let asked = Kept {
         number: String::new(),
-        plate: tidy_plate(ask.plate)?,
+        foreign_plate: plate.as_ref().map(|_| ask.foreign_plate.unwrap_or(false)),
+        plate,
         shipped_at: clock_of(ask.time)?,
         driver_first_name: tidy(ask.driver_first_name),
         driver_family_name: tidy(ask.driver_family_name),
@@ -379,6 +386,7 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
         },
         carried: Carried {
             plate: kept.plate,
+            foreign_plate: kept.foreign_plate,
             driver_first_name: kept.driver_first_name,
             driver_family_name: kept.driver_family_name,
             driver_number: kept.driver_number,
@@ -449,6 +457,7 @@ fn tidy_plate(plate: Option<String>) -> Result<Option<String>> {
 struct Kept {
     number: String,
     plate: Option<String>,
+    foreign_plate: Option<bool>,
     shipped_at: Option<String>,
     driver_first_name: Option<String>,
     driver_family_name: Option<String>,
@@ -467,6 +476,11 @@ impl Kept {
         let first = |stored: &Option<String>, typed: Option<String>| stored.clone().or(typed);
         Kept {
             number: before.number.clone(),
+            // The answer is about the plate that is kept.
+            foreign_plate: match before.plate {
+                Some(_) => before.foreign_plate,
+                None => self.foreign_plate,
+            },
             plate: first(&before.plate, self.plate),
             shipped_at: first(&before.shipped_at, self.shipped_at),
             driver_first_name: first(&before.driver_first_name, self.driver_first_name),
@@ -502,6 +516,13 @@ impl Kept {
         if named > 0 && self.plate.is_none() {
             return missing("edocument.despatch_needs_plate", "plate");
         }
+        if let (Some(plate), Some(false)) = (self.plate.as_deref(), self.foreign_plate)
+            && !crate::rules::plate_ok(&plain_plate(plate))
+        {
+            return Err(AppError::new("edocument.plate_not_turkish")
+                .with("about", plate)
+                .on_field("plate"));
+        }
         if self.carrier_name.is_some() && self.carrier_tax_number.is_none() {
             return missing(
                 "edocument.despatch_needs_carrier_number",
@@ -516,7 +537,7 @@ async fn kept(handle: &Handle, id: &str) -> Result<Option<Kept>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT number, plate, shipped_at, driver_first_name, driver_family_name,
+            "SELECT number, plate, foreign_plate, shipped_at, driver_first_name, driver_family_name,
                     driver_number, carrier_name, carrier_tax_number
              FROM type::record('edocument_despatch', $id)",
         )
@@ -538,6 +559,7 @@ async fn keep(
 ) -> Result<Kept> {
     let values = serde_json::json!({
         "plate": whole.plate,
+        "foreign_plate": whole.foreign_plate,
         "shipped_at": whole.shipped_at,
         "driver_first_name": whole.driver_first_name,
         "driver_family_name": whole.driver_family_name,
@@ -579,6 +601,8 @@ async fn keep(
     handle
         .guarded(
             "UPDATE type::record('edocument_despatch', $id) SET
+                 foreign_plate = IF plate = NONE THEN $kept.foreign_plate ?? NONE
+                     ELSE foreign_plate END,
                  plate = plate ?? $kept.plate ?? NONE,
                  shipped_at = shipped_at ?? $kept.shipped_at ?? NONE,
                  driver_first_name = driver_first_name ?? $kept.driver_first_name ?? NONE,

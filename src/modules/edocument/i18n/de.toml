@@ -34,6 +34,7 @@
 "edocument.title.despatch_file" = "E-Lieferschein-Datei"
 "edocument.field.delivery" = "Lieferung"
 "edocument.field.plate" = "Anhängerkennzeichen"
+"edocument.field.foreign_plate" = "Das Fahrzeug hat ein ausländisches Kennzeichen"
 "edocument.field.filename" = "Datei"
 "edocument.action.write_despatch" = "E-Lieferschein schreiben"
 "edocument.action.download" = "UBL herunterladen"
@@ -147,4 +148,5 @@
 "edocument.despatch_needs_carrier" = "Der E-Lieferschein an {partner} braucht einen Fahrer oder einen Frachtführer. Tragen Sie einen davon ein."
 "edocument.despatch_needs_driver" = "Der Fahrer auf dem E-Lieferschein an {partner} braucht Vorname, Nachname und Identitätsnummer."
 "edocument.despatch_needs_plate" = "Der E-Lieferschein an {partner} nennt einen Fahrer und braucht deshalb das Kennzeichen."
+"edocument.plate_not_turkish" = "„{about}“ ist kein türkisches Kennzeichen wie 34 ABC 34. Ist das Fahrzeug im Ausland zugelassen? Dann geben Sie das beim Kennzeichen an; sonst berichtigen Sie es."
 "edocument.despatch_needs_carrier_number" = "Der Frachtführer auf dem E-Lieferschein an {partner} braucht seine Steuernummer."

@@ -1,3 +1,7 @@
+-- edocument, schema version 6: whether the person said the plate is a foreign one
+-- (`foreign_plate`). Only a field is added; a row from before has no answer.
+-- Versions 1 to 5 stay.
+--
 -- edocument, schema version 5: what the tax authority asks of a despatch
 -- advice beside its number and plate: the hour, the driver and the carrier.
 -- Only fields are added; a row from before keeps its number and plate.
@@ -79,6 +83,9 @@ DEFINE FIELD OVERWRITE carrier_name ON edocument_despatch TYPE option<string>
     ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 200);
 DEFINE FIELD OVERWRITE carrier_tax_number ON edocument_despatch TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{10,11}$');
+-- Schema 6. What the person said of a plate that is not shaped like a Turkish
+-- one. NONE on a row written before anybody was asked.
+DEFINE FIELD OVERWRITE foreign_plate ON edocument_despatch TYPE option<bool>;
 DEFINE FIELD OVERWRITE written_at ON edocument_despatch TYPE option<datetime>;
 
 -- ─────────────────────── Peppol documents ───────────────────────

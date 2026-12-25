@@ -34,6 +34,7 @@
 "edocument.title.despatch_file" = "E-irsaliye dosyası"
 "edocument.field.delivery" = "İrsaliye"
 "edocument.field.plate" = "Dorse plakası"
+"edocument.field.foreign_plate" = "Araç yabancı plakalı"
 "edocument.field.filename" = "Dosya"
 "edocument.action.write_despatch" = "E-irsaliyeyi yaz"
 "edocument.action.download" = "UBL indir"
@@ -147,4 +148,5 @@
 "edocument.despatch_needs_carrier" = "{partner} e-İrsaliyesinde şoför ya da taşıyıcı gerekli. Birini doldurun."
 "edocument.despatch_needs_driver" = "{partner} e-İrsaliyesinde şoförün adı, soyadı ve kimlik numarası birlikte gerekli."
 "edocument.despatch_needs_plate" = "{partner} e-İrsaliyesinde şoför yazılı; araç plakası da gerekli."
+"edocument.plate_not_turkish" = "“{about}” bir Türk plakası değil; örnek: 34 ABC 34. Araç yurt dışında mı kayıtlı? Öyleyse yabancı plakalı olduğunu işaretleyin; değilse plakayı düzeltin."
 "edocument.despatch_needs_carrier_number" = "{partner} e-İrsaliyesinde taşıyıcının vergi numarası gerekli."
