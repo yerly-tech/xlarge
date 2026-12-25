@@ -196,3 +196,24 @@ describe("with a press", () => {
     expect(server.did.map((each) => each.name)).toEqual(["partners.wipe", "partners.create"]);
   });
 });
+
+describe("a server that does not say which actions only read", () => {
+  test("is asked again the next time, and the person is told", async () => {
+    const server = new FakeServer(ONE, { key: "one", customers: 30 });
+    server.sessions.add("kept");
+    server.describes = "nothing";
+    const app = await xl([server], {
+      storage: { place: place(ONE, "one"), [`session ${ONE} one`]: "kept" },
+    });
+    await app.waitFor("text:Customer 1 of one");
+    await app.type("id:partners.list:table:search", "customer 30");
+    await app.submit("id:partners.list:table:search");
+    await app.waitFor(`text:${en["fault.answer"]} ${en["fault.kept"]}`);
+    expect(asked(app, "partners.list")).toBe(0);
+    server.describes = "reads";
+    await app.press("id:retry");
+    await app.waitFor("text:Customer 1 of one", { state: "gone" });
+    expect(app.shows("text:Customer 30 of one")).toBe(true);
+    expect(app.shows("id:notice")).toBe(false);
+  });
+});

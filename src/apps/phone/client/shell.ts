@@ -43,6 +43,10 @@ const AT_THE_DOOR = new Set([
   "screen:auth.second-step-setup",
 ]);
 
+/** What the server takes without a name leaves nothing that says who sent it,
+ *  and so no retry key either (src/platform/src/registry/unchanged.rs). */
+const UNNAMED = "_unnamed";
+
 /** What needs a browser or a file, and has no way on this app yet. */
 const NOT_HERE = new Set(["auth.passkey_start", "auth.single_sign_on_start"]);
 
@@ -177,8 +181,10 @@ export function createShell(door: Door): Shell {
   const unanswered = (name: string, unsent: boolean, seat: Seat): string => {
     if (!isOpen(seat)) return say(unsent ? "fault.not_sent_gone" : "fault.maybe_sent_gone");
     if (unsent) return say("fault.not_sent");
-    // The door takes no retry key from who is not signed in yet.
-    return say(name.startsWith("auth.") ? "fault.maybe_sent_door" : "fault.maybe_sent");
+    // The door takes no retry key from who is not signed in yet, nor with what
+    // is sent without a name.
+    const once = !name.startsWith("auth.") && !name.endsWith(UNNAMED);
+    return say(once ? "fault.maybe_sent" : "fault.maybe_sent_door");
   };
 
   /** Runs one question; a failure becomes a notice and nothing drawn is lost.
@@ -474,7 +480,7 @@ export function createShell(door: Door): Shell {
   function met(described: Json): void {
     who = emailOf(described["person"]) ?? who;
     const names = described["reads"];
-    reads = new Set(Array.isArray(names) ? names : []);
+    if (Array.isArray(names)) reads = new Set(names);
   }
 
   const DESCRIBE = { name: "shell.describe", context: { reads: true } };
@@ -531,6 +537,8 @@ export function createShell(door: Door): Shell {
       const described = await read(page, answer);
       if (described === null) return false;
       met(described);
+      // Kept, it would stop every search and every next page without a word.
+      if (reads === null) throw new NetFault("answer");
     }
     if (!page.atTheDoor && reads?.has(name) === true) return true;
     notice.set({ text: say("screen.unasked"), offline: false });
@@ -640,12 +648,19 @@ export function createShell(door: Door): Shell {
     const payload = payloadOf(context);
     const mine = intents;
     const now = era;
-    const key = mine.key(slot, payload);
+    const key = name.endsWith(UNNAMED) ? undefined : mine.key(slot, payload);
     writing.add(seat);
     let answer: Answer | undefined;
     try {
       answer = await asking(
-        () => door.send({ name, context, surfaceId: page.surface.surfaceId, source, key }),
+        () =>
+          door.send({
+            name,
+            context,
+            surfaceId: page.surface.surfaceId,
+            source,
+            ...(key !== undefined && { key }),
+          }),
         { wrote: name, from: seat },
       );
     } finally {

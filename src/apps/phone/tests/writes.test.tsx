@@ -141,6 +141,33 @@ describe("a write", () => {
     expect(new Set(keys(app, "partners.create")).size).toBe(1);
   });
 
+  test("sent without a name takes no retry key, and nobody is promised that it is done once", async () => {
+    const { app, server } = await atTheForm();
+    for (const name of ["feedback.suggest_unnamed", "feedback.answer_unnamed"]) {
+      server.writes.set(name, () => ({ id: "said" }));
+      server.screens.set(
+        FORM,
+        screen(FORM, [
+          { component: "Form", submit: name, after: "screen:partners.list", children: ["name"] },
+          { id: "name", component: "Field", field: "name", label: "partners.field.name" },
+        ]),
+      );
+      await app.back();
+      await app.press("text:Add partner");
+      await app.waitFor(SAVE);
+      await app.type("id:partners.form:name", "More light");
+      server.loses = "to a proxy";
+      await app.press(SAVE);
+      await app.waitFor("id:notice");
+      expect(said(app)).toContain(en["fault.maybe_sent_door"]);
+      expect(said(app)).not.toContain(en["fault.maybe_sent"]);
+      expect(app.value("id:partners.form:name")).toBe("More light");
+      expect(keys(app, name)).toEqual([undefined]);
+      server.loses = "nothing";
+      await app.press("id:dismiss");
+    }
+  });
+
   test("on a record that was done all the same is not done a second time", async () => {
     const server = new FakeServer(ONE, { key: "one" });
     server.sessions.add("kept");

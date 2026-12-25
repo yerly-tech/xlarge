@@ -9,7 +9,9 @@ export type Fault =
   /** The phone has no connection. */
   | "offline"
   /** The server asks to be asked later. */
-  | "busy";
+  | "busy"
+  /** It answered, and not with what was asked for. */
+  | "answer";
 
 export class NetFault extends Error {
   readonly fault: Fault;

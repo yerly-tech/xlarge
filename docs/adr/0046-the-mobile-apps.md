@@ -284,8 +284,9 @@ elsewhere on it is lost.
 by the web client's own rule (`src/apps/web/src/write-key.ts`): the same input
 sent again is the same key, and the server does it once. "It was not sent" is
 said only when no connection was made. Otherwise the app says that it may have
-been done. The server takes no such key at the door, before a sign-in, and the
-words there say so.
+been done. The server takes no such key at the door, before a sign-in, nor with
+what is sent without a name, and the words there do not promise that it is done
+once.
 
 **Whose page it is.** The server's host is in the app's own bar on every page,
 above what the server draws, on a surface nothing of the server's can cover or

@@ -53,6 +53,8 @@ export class FakeServer {
   readonly fails = new Map<string, StubResponse>();
   /** How long an action's answer takes, in milliseconds, by its name. */
   readonly slow = new Map<string, number>();
+  /** Whether `shell.describe` says which actions only read, and who asks. */
+  describes: "reads" | "nothing" = "reads";
   /** What was done, each time it was: a write and its input. */
   readonly did: { readonly name: string; readonly input: Row }[] = [];
   /** The actions that only read, as `shell.describe` names them. */
@@ -207,7 +209,7 @@ export class FakeServer {
         return {
           body: {
             person: { email: this.email, role: "owner" },
-            ...(context["reads"] === true
+            ...(context["reads"] === true && this.describes === "reads"
               ? { reads: [...this.reads, ...this.answers.keys()] }
               : {}),
           },
