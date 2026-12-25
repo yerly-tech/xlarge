@@ -261,6 +261,38 @@ entry. `restore-check` deletes its temporary copy before you can query it.
 
 ## 6. Upgrading
 
+**Moving from SurrealDB 3.3.5 to 4.1.5?** Follow the
+[export and import procedure](../deploy/README.md#upgrading-from-surrealdb-335)
+before using the ordinary upgrade below. Keep writes paused. Export each
+workspace on 3.3.5, import into an empty 4.1.5 store and export again. Compare
+the two files on the host before leaving maintenance.
+
+```sh
+just compare-datastores before-surrealdb-4.xlarge after-surrealdb-4.xlarge
+just compare-datastores --lang en --help
+```
+
+Review the ids, field paths and definitions. Exit 0 means equal, 1 means
+different and 2 means incomplete. Spelling and field order are counted
+separately. The report omits values. Keep both files private.
+
+<!-- turkish-on-purpose: The upgrade check is also documented in Turkish. -->
+**Türkçe** — Bakım modunda her çalışma alanını 3.3.5 sürümünde dışa
+aktarın. Boş bir 4.1.5 deposuna aktarıp tekrar dışa aktarın. Bakımı bitirmeden
+önce yukarıdaki komutla iki dosyayı karşılaştırın. Kimlikleri, alan yollarını
+ve tanımları inceleyin. Değerler gösterilmez. Yazım ve alan sırası farkları
+ayrı sayılır. Çıkış kodu 0 eşit, 1 farklı, 2 karşılaştırma tamamlanamadı.
+Yardım için `just compare-datastores --lang tr --help` çalıştırın.
+
+**Deutsch** — Im Wartungsmodus jeden Arbeitsbereich unter 3.3.5 exportieren,
+in einen leeren 4.1.5-Speicher importieren und erneut exportieren. Vor der
+Freigabe beide Dateien mit dem obigen Befehl vergleichen. IDs, Feldpfade und
+Definitionen prüfen. Werte bleiben verborgen. Schreibweise und Feldreihenfolge
+werden getrennt gezählt. Rückgabecode 0 bedeutet gleich, 1 unterschiedlich,
+2 unvollständig. Hilfe mit `just compare-datastores --lang de --help`.
+
+### Ordinary upgrades
+
 ```sh
 git pull
 docker compose -f deploy/docker-compose.yml up -d --build

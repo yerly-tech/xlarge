@@ -1,0 +1,1 @@
+- Before resuming writes after a SurrealDB upgrade, run `just compare-datastores before.xlarge after.xlarge` to check each exported record and definition. It lists ids and changed fields without printing values, counts representation differences separately and returns a distinct status for an incomplete comparison.

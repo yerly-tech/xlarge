@@ -178,6 +178,7 @@ eval-148 model:
 [group('rust')]
 [doc("The whole suite, doctests included")]
 test:
+    python3 scripts/rehearse/compare_datastores_test.py Values Reading Takeouts
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --workspace
     # Spec 166: the fixture product is outside the workspace, so the line
     # above does not build it. Same checkout, no fetch.
@@ -235,6 +236,7 @@ test-fast:
     # The doctests still run in `just test` and in CI. What is bought here is
     # that work the product's own rules reject does not reach a commit, so it
     # does not reach a push either.
+    python3 scripts/rehearse/compare_datastores_test.py Values Reading Takeouts
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test --workspace --lib --bins --tests
     # Spec 166: the fixture product is outside the workspace, so the line
     # above does not build it. Same checkout, no fetch.
@@ -537,6 +539,18 @@ start-memory binary="":
 [group('rust')]
 surreal-get version="":
     @scripts/surreal-pinned.sh {{version}}
+
+# Compare before.xlarge and after.xlarge or two read-only server URLs. Run just compare-datastores --help for details.
+[group('rust')]
+[positional-arguments]
+compare-datastores *options:
+    @scripts/rehearse/compare-datastores "$@"
+
+# Compare takeouts and two in-memory servers. Optionally supply two SurrealDB binary paths.
+[group('rust')]
+[positional-arguments]
+test-compare-datastores surreal="" surreal_b="":
+    @env SURREAL="$1" SURREAL_B="$2" python3 scripts/rehearse/compare_datastores_test.py
 
 # What a request pays, over a socket against a real database (spec 003)
 #
