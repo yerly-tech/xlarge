@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::sync::Mutex;
 
 use super::LEAST;
@@ -23,6 +24,7 @@ pub(super) fn inside(allowed: &[(usize, usize)], start: usize, end: usize) -> bo
 pub(super) fn first_plain(
     plain: &str,
     needle: &str,
+    one_word: bool,
     allowed: &[(usize, usize)],
     raw: &str,
     at: &[usize],
@@ -31,13 +33,95 @@ pub(super) fn first_plain(
         return None;
     }
     let digits = needle.chars().all(|ch| ch.is_ascii_digit());
-    plain
-        .match_indices(needle)
-        .map(|(found, _)| found)
-        .find(|found| {
-            let end = *found + needle.len();
-            !inside(allowed, *found, end) && !(digits && digit_touches(raw, at, *found, end))
-        })
+    let short = one_word && needle.len() <= SHORT_WORD;
+    let map = OnceCell::new();
+    // A match with no raw byte of its own is none to be skipped.
+    let skipped = |start: usize, end: usize| {
+        let map: &RawMap = map.get_or_init(|| RawMap::new(at, plain.len()));
+        let (Some(start), Some(end)) = (map.start(start), map.end(end)) else {
+            return false;
+        };
+        digits && digit_touches(raw, start, end) || short && joins_two_words(raw, start, end)
+    };
+    matches(plain, needle).find(|start| {
+        let end = start + needle.len();
+        !inside(allowed, *start, end) && !((digits || short) && skipped(*start, end))
+    })
+}
+
+/// The longest value of one word that is not looked for across two. A longer
+/// one does not come out of two neighbours by chance.
+const SHORT_WORD: usize = 5;
+
+/// Whether a value, as it was written, is one word of letters: the only kind
+/// [`SHORT_WORD`] is about.
+pub(super) fn one_word(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.chars().all(char::is_alphabetic)
+}
+
+/// Whether this match is there only because folding took out what stood
+/// between two words: `"load","arguments"` holds the first name `Ada`, and
+/// every call after a list with an Ada in it was refused. Such a match cuts
+/// a word at its start or its end. The same letters in one word are the value
+/// wherever they stand in it, and so are whole pieces (`A-da`) and letters
+/// written one by one (`A d a`, `A.D.A.`).
+fn joins_two_words(raw: &str, start: usize, end: usize) -> bool {
+    let letters = |piece: &str| piece.chars().filter(|ch| ch.is_alphanumeric()).count();
+    let pieces = || raw[start..end].split(parts_words).map(letters);
+    pieces().filter(|letters| *letters > 0).count() > 1
+        && pieces().any(|letters| letters > 1)
+        && (letter_beyond(before_escape(&raw[..start]).chars().rev())
+            || letter_beyond(raw[end..].chars()))
+}
+
+/// Whether a reader sees two words where this character stands between
+/// letters. What is not listed parts nothing: a combining mark (a lowercased
+/// `ELİF` is `eli` and U+0307 and `f`), a soft hyphen, a zero-width space.
+fn parts_words(ch: char) -> bool {
+    ch.is_whitespace()
+        || ch.is_ascii_punctuation()
+        || matches!(ch, '«' | '»' | '·' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}')
+}
+
+/// Whether a letter or a digit is what a reader sees next, walking outward.
+/// Any other character a reader sees, an emoji or an arrow too, ends the walk.
+fn letter_beyond(mut chars: impl Iterator<Item = char>) -> bool {
+    chars
+        .find(|ch| !unseen(*ch))
+        .is_some_and(char::is_alphanumeric)
+}
+
+/// The text up to a match, or nothing when it ends in a JSON escape for a
+/// break: the body is read as it is sent, where a new line is a backslash and
+/// an `n`, and that `n` is no letter beside the match.
+fn before_escape(text: &str) -> &str {
+    let Some(rest) = text.strip_suffix(['n', 'r', 't']) else {
+        return text;
+    };
+    let slashes = rest.len() - rest.trim_end_matches('\\').len();
+    if slashes % 2 == 1 { "" } else { text }
+}
+
+/// The characters a reader does not see beside a letter: combining marks,
+/// format characters and variation selectors.
+fn unseen(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}'
+            | '\u{300}'..='\u{36f}'
+            | '\u{61c}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{20d0}'..='\u{20ff}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{fe20}'..='\u{fe2f}'
+            | '\u{feff}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
 }
 
 /// Whether a digit in the original text sits against this folded span.
@@ -49,27 +133,61 @@ pub(super) fn first_plain(
 /// a digit with only letters between it and the value still sits against it
 /// (`01M70TQ4250AA`). A space or any other separator does end it (`10 42.50`,
 /// `42.50/kg`), and the price is still found.
-fn digit_touches(raw: &str, at: &[usize], folded_start: usize, folded_end: usize) -> bool {
-    let Some((start, end)) = raw_span(at, folded_start, folded_end) else {
-        return false;
-    };
+fn digit_touches(raw: &str, start: usize, end: usize) -> bool {
     digit_beyond(raw[..start].chars().rev()) || digit_beyond(raw[end..].chars())
 }
 
-/// The raw byte span of a folded match. Bytes that folding dropped between
-/// the first and last kept character stay inside the span.
-fn raw_span(at: &[usize], folded_start: usize, folded_end: usize) -> Option<(usize, usize)> {
-    let mut first = None;
-    let mut last = 0;
-    for (index, folded) in at.iter().copied().enumerate() {
-        if (folded_start..folded_end).contains(&folded) {
-            if first.is_none() {
-                first = Some(index);
-            }
-            last = index + 1;
+/// Every place a folded value stands at, also one that begins inside the one
+/// before: `ad Ada` holds `ad A` and, from its last letter on, the name. Both
+/// texts are folded, so ASCII.
+pub(crate) fn matches<'a>(plain: &'a str, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        if needle.is_empty() {
+            return None;
         }
+        let found = from + plain.get(from..)?.find(needle)?;
+        from = found + 1;
+        Some(found)
+    })
+}
+
+/// The raw span of each folded byte, so a match in the folded text can become
+/// the person's original spelling. Bytes that folding dropped inside a match stay
+/// inside its span.
+pub(crate) struct RawMap {
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl RawMap {
+    pub(crate) fn new(at: &[usize], len: usize) -> Self {
+        let mut starts = vec![usize::MAX; len];
+        let mut ends = vec![0; len];
+        for (raw, folded) in at.iter().enumerate() {
+            if *folded == usize::MAX || *folded >= len {
+                continue;
+            }
+            starts[*folded] = starts[*folded].min(raw);
+            ends[*folded] = ends[*folded].max(raw + 1);
+        }
+        Self { starts, ends }
     }
-    first.map(|start| (start, last))
+
+    pub(crate) fn start(&self, folded: usize) -> Option<usize> {
+        self.starts
+            .get(folded)
+            .copied()
+            .filter(|at| *at != usize::MAX)
+    }
+
+    pub(crate) fn end(&self, folded_end: usize) -> Option<usize> {
+        folded_end
+            .checked_sub(1)
+            .and_then(|last| self.ends.get(last))
+            .copied()
+            .filter(|at| *at != 0)
+    }
 }
 
 /// A digit reached by walking outward through letters only. A space, a
