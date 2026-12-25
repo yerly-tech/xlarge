@@ -209,7 +209,7 @@ fn the_readme_matches_schema_14_and_the_providers_this_module_depends_on() {
     }
     let schema = include_str!("../schema.surql");
     assert!(
-        schema.starts_with("-- payment, schema version 13:"),
+        schema.starts_with("-- payment, schema version 14:"),
         "the schema header still names an older version"
     );
 }
