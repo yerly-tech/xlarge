@@ -318,6 +318,24 @@ async fn walk_every_field_of_every_form() {
         )
         .await;
     assert_eq!(status, 200, "{partner}");
+    // A line of theirs without VAT says why: 351, a sale that is no exemption.
+    let (status, position) = server
+        .post(
+            serde_json::json!({ "surfaceId": "", "action": "invoice.save_fiscal_position",
+                                "context": { "name": "Without VAT", "exemptionCode": "351" } }),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, 200, "{position}");
+    let (status, fiscal) = server
+        .post(
+            serde_json::json!({ "surfaceId": "", "action": "invoice.set_partner_fiscal",
+                                "context": { "id": partner["id"], "version": 0,
+                                             "fiscalPosition": position["id"] } }),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, 200, "{fiscal}");
     // A customer group, so the price-rule form's picker has one to choose.
     // No screen creates a tag before that form is sent.
     let (status, tag) = server
