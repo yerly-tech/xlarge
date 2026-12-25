@@ -2,7 +2,7 @@
 
 use rust_decimal::Decimal;
 use xlarge_module_project::model::{HoursChange, NewHours, NewProject, NewTask, ProjectFilter};
-use xlarge_module_project::{plan, share, work};
+use xlarge_module_project::{plan, share, slice, work};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
@@ -284,5 +284,92 @@ async fn old_project_rows_migrate_to_the_first_company() -> Result<()> {
             .await
             .is_err()
     );
+    Ok(())
+}
+
+/// What a task waits for is read inside the person's own company session too.
+/// A query in a computed field that names a table with a company rule made
+/// SurrealDB answer that session with an internal error, on a read of the
+/// whole task and on any write of it. The rule still picks the edges.
+#[tokio::test]
+async fn a_company_session_reads_and_writes_a_task_that_waits_on_another() -> Result<()> {
+    let world = ready().await?;
+    let first = fill(&world.a, "First").await?;
+    let made = fill(&world.a, "Second").await?;
+    let next = work::add_task(
+        &world.a,
+        NewTask {
+            id: made.project.clone(),
+            name: "Next".into(),
+            assignee: None,
+            parent: None,
+            priority: None,
+            planned_hours: None,
+            deadline: None,
+            note: None,
+        },
+    )
+    .await?;
+    slice::add_dependency(
+        &world.handle,
+        slice::NewDependency {
+            task: next.id.clone(),
+            waits_on: made.task.clone(),
+        },
+    )
+    .await?;
+    // An edge of the other company on the same task, written past the
+    // events that keep a task's edges inside its project and its company.
+    world
+        .handle
+        .conn()
+        .query(
+            "REMOVE EVENT project_task_dependency_is_sound ON project_task_dependency;
+             REMOVE EVENT project_dependency_is_in_its_company ON project_task_dependency;
+             CREATE project_task_dependency SET company = company:south,
+                 task = type::record('project_task', $task),
+                 waits_on = type::record('project_task', $other);",
+        )
+        .bind(("task", next.id.clone()))
+        .bind(("other", first.task.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+
+    const WAITING: &str = "SELECT VALUE array::sort(waiting_on.map(|$one| record::id($one))) \
+         FROM type::record('project_task', $task)";
+    let reading = world.a.handle().company_read();
+    let mut answer = reading
+        .conn()
+        .query(WAITING)
+        .query("SELECT VALUE name FROM (SELECT * FROM type::record('project_task', $task))")
+        .query(
+            "UPDATE type::record('project_task', $task) SET note = 'seen', version = version + 1
+                 RETURN VALUE note",
+        )
+        .bind(("task", next.id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let waiting: Vec<Vec<String>> = answer.take(0).map_err(AppError::from)?;
+    assert_eq!(waiting, [[made.task.clone()]], "only its own company's");
+    let names: Vec<String> = answer.take(1).map_err(AppError::from)?;
+    assert_eq!(names, ["Next"]);
+    let notes: Vec<String> = answer.take(2).map_err(AppError::from)?;
+    assert_eq!(notes, ["seen"]);
+
+    let mut whole = world
+        .handle
+        .conn()
+        .query(WAITING)
+        .bind(("task", next.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let waiting: Vec<Vec<String>> = whole.take(0).map_err(AppError::from)?;
+    let mut both = vec![made.task, first.task];
+    both.sort();
+    assert_eq!(waiting, [both], "the server reads every company's");
     Ok(())
 }

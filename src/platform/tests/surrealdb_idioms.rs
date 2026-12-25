@@ -578,3 +578,106 @@ async fn a_decimal_filter_judges_the_value_not_how_it_was_written() -> Result<()
     );
     Ok(())
 }
+
+/// The modules' schema and extension files and the workspace's own, each with
+/// its whole-line comments taken out.
+fn workspace_schemas() -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files: Vec<_> = std::fs::read_dir(root.join("../modules"))
+        .expect("the modules")
+        .flatten()
+        .flat_map(|one| ["schema.surql", "extends.surql"].map(|name| one.path().join(name)))
+        .filter(|one| one.exists())
+        .chain([root.join("schema/tenant.surql")])
+        .map(|file| {
+            let text = std::fs::read_to_string(&file)
+                .expect("a schema file")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("--") || *line == "-- recompute")
+                .map(|line| format!("{line}\n"))
+                .collect();
+            (file.display().to_string(), text)
+        })
+        .collect();
+    assert!(files.len() > 50, "only {} schema files read", files.len());
+    files
+}
+
+/// A definition without its closures: `LET $sum = |$row| …;` goes, up to its
+/// semicolon.
+fn without_closures(text: &str) -> String {
+    let mut pieces = text.split("= |$");
+    let mut out = pieces.next().unwrap_or_default().to_string();
+    for piece in pieces {
+        out.push_str(piece.split_once(';').map_or("", |(_, rest)| rest));
+    }
+    out
+}
+
+/// The tables with a company rule that a computed field's own text queries.
+fn ruled_reads<'a>(
+    definition: &str,
+    ruled: &'a std::collections::BTreeSet<String>,
+) -> Vec<&'a str> {
+    let Some((_, body)) = definition.split_once(" COMPUTED ") else {
+        return Vec::new();
+    };
+    let body = without_closures(body);
+    let words: Vec<&str> = body
+        .split_whitespace()
+        .filter(|one| *one != "ONLY")
+        .collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0].trim_start_matches(['(', '{']) == "FROM")
+        .filter_map(|pair| {
+            let table = pair[1].trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            ruled.get(table).map(String::as_str)
+        })
+        .collect()
+}
+
+/// SurrealDB answers a person's company session with an internal error when it
+/// reads or writes a row whose computed field queries a table with a row rule
+/// (measured on 4.1.5). The same query inside a closure of the field runs, and
+/// keeps the rule: `purchase_invoice.owed`, `project_task.waiting_on`.
+#[test]
+fn no_computed_field_queries_a_table_with_a_row_rule_outside_a_closure() {
+    let files = workspace_schemas();
+    let ruled: std::collections::BTreeSet<String> = files
+        .iter()
+        .flat_map(|(_, text)| text.split("DEFINE TABLE ").skip(1))
+        .filter_map(|one| {
+            let head = one.split(';').next()?;
+            let name = head
+                .trim_start_matches("OVERWRITE ")
+                .trim_start_matches("IF NOT EXISTS ")
+                .split_whitespace()
+                .next()?;
+            head.contains(" WHERE ").then(|| name.to_string())
+        })
+        .collect();
+    assert!(ruled.len() > 50, "only {} ruled tables read", ruled.len());
+
+    // The reader sees the shape it is for, and lets the closure through.
+    let edge = std::collections::BTreeSet::from(["edge".to_string()]);
+    let plain = "FIELD x ON t COMPUTED { RETURN (SELECT VALUE n FROM edge WHERE t = $this.id); }";
+    let closed = "FIELD x ON t COMPUTED { LET $f = |$t: record| (SELECT VALUE n \
+                  FROM edge WHERE t = $t); RETURN $f($this.id); }";
+    assert_eq!(ruled_reads(plain, &edge), ["edge"]);
+    assert!(ruled_reads(closed, &edge).is_empty());
+
+    let mut found = Vec::new();
+    for (file, text) in &files {
+        for one in text
+            .split("DEFINE ")
+            .filter(|one| one.starts_with("FIELD "))
+        {
+            for table in ruled_reads(one, &ruled) {
+                let head = one.lines().next().unwrap_or_default();
+                found.push(format!("{file}: {head} reads {table}"));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
