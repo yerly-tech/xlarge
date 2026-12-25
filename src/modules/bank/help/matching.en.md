@@ -21,6 +21,6 @@ You record which invoice a payment into the bank settles by matching the stateme
 - A line whose bank id is already recorded for the account is not added twice.
 - An IBAN with the wrong length or check digits is not kept.
 - With **Match in bulk**, the owner or a manager confirms every suggestion at or above the **Least score** they give.
-- A CSV, CAMT.053 or MT940 file loads its lines onto the account. A line already recorded is skipped. Where the bank writes the same reference on every line (NONREF, 0, 9999999999), a line is told by its day, amount, text and place among equal lines. An amount is rounded half-up to the currency's places.
+- A CSV, CAMT.053 or MT940 file loads its lines onto the account. A line already recorded is skipped, and the screen says how many were added and how many skipped. Where the bank writes the same reference on every line (NONREF, 0, 9999999999), a line is told by its day, amount, text and place among equal lines. An amount is rounded half-up to the currency's places.
 - An MT940 file has to add up: its opening balance and its lines give its closing balance, page by page. When they do not, nothing is loaded, and the message names the statement and the difference.
 - **Reconciliation rules** propose a ledger account and a partner from the description, the amount, or both. Confirming a proposal records that choice. It does not write a payment.

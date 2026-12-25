@@ -1,0 +1,1 @@
+- Loading a bank statement now says how many lines were added and how many were left out because they were already recorded.

@@ -144,6 +144,7 @@
 "bank.statement_page_missing" = "Statement {statement} opens with {opening}, but the page before it closed with {closing}: a difference of {difference}. A page may be missing. Nothing was loaded."
 "bank.statement_cut_short" = "Statement {statement} has an opening balance and no closing one. The file may be cut short. Nothing was loaded."
 "bank.statement_balance" = "The balance {balance} of statement {statement} could not be read. Nothing was loaded."
+"bank.statement_loaded" = "Statement loaded. Lines added: {added}. Lines left out because they were already recorded: {skipped}."
 "bank.statement_too_long" = "A statement file holds at most {max} lines."
 "bank.rule_name" = "A rule needs a name, of at most 80 characters."
 "bank.rule_text" = "The text a rule matches is at most 200 characters."

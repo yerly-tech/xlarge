@@ -21,6 +21,6 @@ Welche Rechnung ein Zahlungseingang begleicht, halten Sie fest, indem Sie Zeilen
 - Eine Zeile, deren Bank-ID für das Konto schon erfasst ist, wird nicht doppelt angelegt.
 - Eine IBAN mit falscher Länge oder falschen Prüfziffern wird nicht gespeichert.
 - Mit **Sammelzuordnung** bestätigen Inhaber oder Manager alle Vorschläge ab der angegebenen **Mindestpunktzahl**.
-- Eine CSV-, CAMT.053- oder MT940-Datei lädt ihre Zeilen auf das Konto. Eine schon erfasste Zeile wird übersprungen. Schreibt die Bank in jede Zeile dieselbe Referenz (NONREF, 0, 9999999999), wird eine Zeile an Tag, Betrag, Text und ihrem Platz unter gleichen Zeilen erkannt. Ein Betrag wird halb auf die Stellen der Währung gerundet.
+- Eine CSV-, CAMT.053- oder MT940-Datei lädt ihre Zeilen auf das Konto. Eine schon erfasste Zeile wird übersprungen, und der Bildschirm sagt, wie viele hinzugefügt und wie viele übersprungen wurden. Schreibt die Bank in jede Zeile dieselbe Referenz (NONREF, 0, 9999999999), wird eine Zeile an Tag, Betrag, Text und ihrem Platz unter gleichen Zeilen erkannt. Ein Betrag wird halb auf die Stellen der Währung gerundet.
 - Eine MT940-Datei muss aufgehen: Anfangssaldo und Zeilen ergeben Seite für Seite den Schlusssaldo. Sonst wird nichts geladen, und die Meldung nennt den Auszug und die Differenz.
 - **Abgleichsregeln** schlagen aus dem Verwendungszweck, dem Betrag oder beidem ein Sachkonto und einen Partner vor. Das Bestätigen eines Vorschlags hält diese Wahl fest. Es schreibt keine Zahlung.

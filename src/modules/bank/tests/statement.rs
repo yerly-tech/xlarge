@@ -630,3 +630,41 @@ async fn a_statement_cut_short_or_with_an_unreadable_balance_loads_nothing() -> 
     assert_eq!(mt940(&world, &format!("{whole}-}}\n")).await?.added, 1);
     Ok(())
 }
+
+/// The person who loads a file is told how many of its lines were known.
+#[tokio::test]
+async fn a_load_says_how_many_lines_were_added_and_how_many_were_known() -> Result<()> {
+    let world = ready().await?;
+    let monday = entry("261102", "C100,00NTRFNONREF", "A");
+    let tuesday = entry("261103", "C100,00NTRFNONREF", "A");
+    let load = xlarge_module_bank::actions::definitions()
+        .into_iter()
+        .find(|action| action.name == "bank.import_statement")
+        .expect("the action");
+    for (text, added, skipped) in [
+        (file(std::slice::from_ref(&monday)), "1", "0"),
+        (file(&[monday, tuesday]), "1", "1"),
+    ] {
+        let input = json!({ "account": "Main", "format": "mt940", "text": text });
+        let answer = (load.handler)(world.ctx.clone(), input).await?;
+        assert_eq!(
+            answer["said"],
+            json!({
+                "code": "bank.statement_loaded",
+                "params": { "added": added, "skipped": skipped },
+            })
+        );
+    }
+    for language in ["en", "tr", "de"] {
+        let words = xlarge_module_bank::dictionary(language);
+        let line = words
+            .lines()
+            .find(|line| line.starts_with("\"bank.statement_loaded\""))
+            .unwrap_or_default();
+        assert!(
+            line.contains("{added}") && line.contains("{skipped}"),
+            "{language}: {line}"
+        );
+    }
+    Ok(())
+}

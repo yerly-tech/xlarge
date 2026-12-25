@@ -144,6 +144,7 @@
 "bank.statement_page_missing" = "Auszug {statement} beginnt mit {opening}, die Seite davor schloss aber mit {closing}: eine Differenz von {difference}. Vielleicht fehlt eine Seite. Es wurde nichts geladen."
 "bank.statement_cut_short" = "Auszug {statement} hat einen Anfangssaldo, aber keinen Schlusssaldo. Die Datei ist vielleicht unvollständig. Es wurde nichts geladen."
 "bank.statement_balance" = "Der Saldo {balance} des Auszugs {statement} konnte nicht gelesen werden. Es wurde nichts geladen."
+"bank.statement_loaded" = "Auszug geladen. Hinzugefügte Zeilen: {added}. Übersprungen, weil schon erfasst: {skipped}."
 "bank.statement_too_long" = "Eine Auszugsdatei trägt höchstens {max} Zeilen."
 "bank.rule_name" = "Eine Regel braucht einen Namen, höchstens 80 Zeichen."
 "bank.rule_text" = "Der Text, den eine Regel sucht, ist höchstens 200 Zeichen."
