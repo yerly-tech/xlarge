@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::file::{File, Object, Revision, View};
+use super::shown;
 use super::value::{Dict, Value, get};
 use super::xmp;
 use crate::check::Refusal;
@@ -118,6 +119,8 @@ pub(crate) fn judge(file: &File<'_>) -> Result<Judged, Refusal> {
             return refuse(messages::NOT_COVERED);
         }
     }
+    // The last word is not about reasons: whatever a page shows is the same.
+    shown::unchanged(file, approval.revision)?;
     Ok(Judged {
         approval,
         stamps,
@@ -142,12 +145,12 @@ fn already_signed(file: &File<'_>) -> Result<bool, Refusal> {
     Ok(false)
 }
 
-fn is_signature_field(field: &Dict) -> bool {
+pub(super) fn is_signature_field(field: &Dict) -> bool {
     get(field, "FT").is_some_and(|kind| kind.is_name("Sig"))
 }
 
 /// A list, whether it is written in place or behind a reference.
-fn list(view: View<'_, '_>, value: Option<&Value>) -> Result<Vec<Value>, Refusal> {
+pub(super) fn list(view: View<'_, '_>, value: Option<&Value>) -> Result<Vec<Value>, Refusal> {
     match value.map(|value| view.resolve(value)).transpose()? {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(Value::List(list)) => Ok(list),
@@ -156,7 +159,7 @@ fn list(view: View<'_, '_>, value: Option<&Value>) -> Result<Vec<Value>, Refusal
 }
 
 /// The names whose values are not the same in both.
-fn differing<'d>(before: &'d Dict, after: &'d Dict) -> BTreeSet<&'d [u8]> {
+pub(super) fn differing<'d>(before: &'d Dict, after: &'d Dict) -> BTreeSet<&'d [u8]> {
     before
         .keys()
         .chain(after.keys())
@@ -180,9 +183,9 @@ fn grown(before: &[Value], after: &[Value]) -> Option<Vec<Value>> {
     old.next().is_none().then_some(added)
 }
 
-fn same(file: &File<'_>, one: &Object, other: &Object) -> bool {
+pub(super) fn same(file: &File<'_>, one: &Object, other: &Object) -> bool {
     let bytes = |object: &Object| object.data.clone().and_then(|range| file.bytes.get(range));
-    if bytes(one) != bytes(other) {
+    if one.generation != other.generation || bytes(one) != bytes(other) {
         return false;
     }
     match (&one.value, &other.value) {
@@ -193,6 +196,19 @@ fn same(file: &File<'_>, one: &Object, other: &Object) -> bool {
     }
 }
 
+/// Whether an object is still the kind of thing it was: a stream or not, a
+/// list or a dictionary, and by its own name the same type.
+fn is_still(old: &Object, new: &Object) -> bool {
+    old.data.is_some() == new.data.is_some()
+        && match (&old.value, &new.value) {
+            (Value::Dict(old), Value::Dict(new)) => ["Type", "Subtype"]
+                .iter()
+                .all(|name| get(old, name) == get(new, name)),
+            (Value::List(_), Value::List(_)) => true,
+            _ => false,
+        }
+}
+
 struct Step<'f, 'a> {
     file: &'f File<'a>,
     index: usize,
@@ -201,6 +217,8 @@ struct Step<'f, 'a> {
     after: View<'f, 'a>,
     /// The first number the original does not use.
     ours: usize,
+    /// Whether an earlier revision has the signature.
+    signed: bool,
     /// The key for a changed object: something else once the file is signed.
     changed_key: &'static str,
     added_key: &'static str,
@@ -253,6 +271,7 @@ impl<'f, 'a> Step<'f, 'a> {
             before,
             after: file.view(index + 1),
             ours,
+            signed,
             changed_key,
             added_key,
             changed,
@@ -381,12 +400,12 @@ impl<'f, 'a> Step<'f, 'a> {
                 _ => return refuse(self.changed_key),
             }
         }
-        self.explain(new);
+        self.explain(new, old)?;
         if !old_form.contains_key(b"DR".as_slice()) {
             self.mark(get(&new_form, "DR"))?;
         }
         if let Some(fields) = get(&new_form, "Fields") {
-            self.explain(fields);
+            self.explain(fields, get(&old_form, "Fields"))?;
         }
         let old_fields = list(self.before, get(&old_form, "Fields"))?;
         let new_fields = list(self.after, get(&new_form, "Fields"))?;
@@ -402,11 +421,24 @@ impl<'f, 'a> Step<'f, 'a> {
         Ok(())
     }
 
-    /// The object behind a reference may change, because its content is judged.
-    fn explain(&mut self, value: &Value) {
-        if let Some((number, _)) = value.as_ref() {
+    /// The object behind a reference has a reason when its number was free, or
+    /// when the same place led to it before and it is still what it was. A new
+    /// reference to an old object is no reason to write that object again.
+    fn explain(&mut self, value: &Value, before: Option<&Value>) -> Result<(), Refusal> {
+        let Some((number, _)) = value.as_ref() else {
+            return Ok(());
+        };
+        let is_free = self.new.contains(&number);
+        let was_here = self.changed.contains(&number) && before == Some(value);
+        if is_free || was_here && self.is_what_it_was(number)? {
             self.explained.insert(number);
         }
+        Ok(())
+    }
+
+    fn is_what_it_was(&self, number: u32) -> Result<bool, Refusal> {
+        let (old, new) = (self.before.object(number)?, self.after.object(number)?);
+        Ok(matches!((old, new), (Some(old), Some(new)) if is_still(&old, &new)))
     }
 
     fn new_field(&mut self, field: &Value) -> Result<(), Refusal> {
@@ -443,7 +475,7 @@ impl<'f, 'a> Step<'f, 'a> {
             self.new_widget(kid, &widget)?;
         }
         if let Some(kids) = get(&dict, "Kids") {
-            self.explain(kids);
+            self.explain(kids, None)?;
         }
         match get(&dict, "V") {
             Some(value) => self.signature(value),
@@ -455,7 +487,7 @@ impl<'f, 'a> Step<'f, 'a> {
     }
 
     fn new_widget(&mut self, number: u32, widget: &Dict) -> Result<(), Refusal> {
-        if self.is_drawn(widget)? {
+        if is_drawn(self.after, widget)? {
             return refuse(messages::DRAWN);
         }
         self.widgets.insert(number);
@@ -463,26 +495,6 @@ impl<'f, 'a> Step<'f, 'a> {
             self.mark(get(widget, name))?;
         }
         Ok(())
-    }
-
-    /// Whether the widget covers any of the page.
-    fn is_drawn(&self, widget: &Dict) -> Result<bool, Refusal> {
-        const HIDDEN: usize = 2;
-        if get(widget, "F")
-            .and_then(Value::as_usize)
-            .is_some_and(|flags| flags & HIDDEN != 0)
-        {
-            return Ok(false);
-        }
-        let rect = list(self.after, get(widget, "Rect"))?;
-        if rect.is_empty() {
-            return Ok(false);
-        }
-        let sides: Vec<f64> = rect.iter().filter_map(Value::as_f64).collect();
-        let [left, bottom, right, top] = sides[..] else {
-            return refuse(messages::UNREADABLE);
-        };
-        Ok(left != right && bottom != top)
     }
 
     /// An empty signature field that was there is signed in this revision.
@@ -535,7 +547,7 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         // A place we drew for a signature may show one. A field somebody
         // added may not.
-        if number as usize >= self.ours && self.is_drawn(new)? {
+        if number as usize >= self.ours && is_drawn(self.after, new)? {
             return refuse(messages::DRAWN);
         }
         self.explained.insert(number);
@@ -643,7 +655,7 @@ impl<'f, 'a> Step<'f, 'a> {
             }
             self.explained.insert(number);
             if let Some(notes) = new_notes {
-                self.explain(notes);
+                self.explain(notes, old_notes)?;
             }
         }
         Ok(())
@@ -667,19 +679,67 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         self.mark(Some(store))?;
         self.mark(Some(&Value::Dict(dict)))?;
-        // Evidence that came with an earlier revision may be rearranged,
-        // unless a signature's drawing uses the same object.
-        let old = self.reach(get(before, "DSS"))?;
+        // The store and its lists may be written again where they were,
+        // unless a signature's drawing uses the same object. A certificate,
+        // an answer or a list of an issuer stays as it came.
+        let kept = self.kept(get(before, "DSS"), store)?;
         let drawn = self.reach(get(before, "AcroForm"))?;
-        let changed: Vec<u32> = self.changed.iter().copied().collect();
-        for number in changed {
-            if number as usize >= self.ours && old.contains(&number) && !drawn.contains(&number) {
+        for number in kept {
+            if self.changed.contains(&number)
+                && number as usize >= self.ours
+                && !drawn.contains(&number)
+                && let (Some(old), Some(new)) =
+                    (self.before.object(number)?, self.after.object(number)?)
+                && new.data.is_none()
+                && is_still(&old, &new)
+            {
                 self.explained.insert(number);
-                let value = self.revision.objects.get(&number).map(|o| o.value.clone());
-                self.mark(value.as_ref())?;
+                self.mark(Some(&new.value))?;
             }
         }
         Ok(())
+    }
+
+    /// The objects the same place led to before and leads to now.
+    fn kept(&self, before: Option<&Value>, after: &Value) -> Result<BTreeSet<u32>, Refusal> {
+        let mut kept = BTreeSet::new();
+        let mut waiting = Vec::from_iter(before.map(|before| (before.clone(), after.clone())));
+        while let Some(pair) = waiting.pop() {
+            match pair {
+                (Value::Ref(old, _), Value::Ref(new, _)) if old == new => {
+                    if kept.insert(new)
+                        && let (Some(old), Some(new)) =
+                            (self.before.object(old)?, self.after.object(new)?)
+                    {
+                        waiting.push((old.value.clone(), new.value.clone()));
+                    }
+                }
+                (Value::Dict(old), Value::Dict(mut new)) => {
+                    waiting.extend(
+                        old.into_iter()
+                            .filter_map(|(name, old)| Some((old, new.remove(&name)?))),
+                    );
+                }
+                // A place in a list is known by what it leads to.
+                (Value::List(old), Value::List(new)) => {
+                    let new: BTreeSet<u32> = new
+                        .iter()
+                        .filter_map(Value::as_ref)
+                        .map(|(number, _)| number)
+                        .collect();
+                    waiting.extend(
+                        old.into_iter()
+                            .filter(|item| {
+                                item.as_ref()
+                                    .is_some_and(|(number, _)| new.contains(&number))
+                            })
+                            .map(|item| (item.clone(), item)),
+                    );
+                }
+                _ => {}
+            }
+        }
+        Ok(kept)
     }
 
     /// The added and changed objects a value led to before this revision.
@@ -728,12 +788,17 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.changed_key);
         }
         if let Some(new) = new {
-            self.explain(new);
+            self.explain(new, old)?;
         }
         Ok(())
     }
 
     /// The metadata may be written again with the same title and author.
+    ///
+    /// Signing programs built on iText note their name and the hour in the
+    /// information and the metadata each time they save, and so again when
+    /// they add evidence. Once the file is signed that is only for the packet
+    /// that is there: a further revision brings no other one.
     fn metadata(&mut self, before: &Dict, after: &Dict) -> Result<(), Refusal> {
         let (old, new) = (get(before, "Metadata"), get(after, "Metadata"));
         let touched = old
@@ -741,6 +806,9 @@ impl<'f, 'a> Step<'f, 'a> {
             .is_some_and(|(number, _)| self.changed.contains(&number));
         if old == new && !touched {
             return Ok(());
+        }
+        if self.signed && old != new {
+            return refuse(self.changed_key);
         }
         let read =
             |view: View<'_, '_>, value: Option<&Value>| -> Result<Option<Vec<u8>>, Refusal> {
@@ -768,7 +836,7 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.changed_key);
         }
         if let Some(new) = new {
-            self.explain(new);
+            self.explain(new, old)?;
         }
         Ok(())
     }
@@ -907,6 +975,26 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         Ok(true)
     }
+}
+
+/// Whether the widget covers any of the page.
+pub(super) fn is_drawn(view: View<'_, '_>, widget: &Dict) -> Result<bool, Refusal> {
+    const HIDDEN: usize = 2;
+    if get(widget, "F")
+        .and_then(Value::as_usize)
+        .is_some_and(|flags| flags & HIDDEN != 0)
+    {
+        return Ok(false);
+    }
+    let rect = list(view, get(widget, "Rect"))?;
+    if rect.is_empty() {
+        return Ok(false);
+    }
+    let sides: Vec<f64> = rect.iter().filter_map(Value::as_f64).collect();
+    let [left, bottom, right, top] = sides[..] else {
+        return refuse(messages::UNREADABLE);
+    };
+    Ok(left != right && bottom != top)
 }
 
 /// The keys of an annotation that shows a signature. An action is not one.

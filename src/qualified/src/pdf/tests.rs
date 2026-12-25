@@ -12,7 +12,7 @@ const PLACE: &str =
     "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 10 90 40] /F 4 /P 3 0 R >>";
 
 /// Append objects the way a program with a classic table does.
-fn update(before: &[u8], objects: &[(u32, &str)], trailer: &str) -> Vec<u8> {
+pub(super) fn update(before: &[u8], objects: &[(u32, &str)], trailer: &str) -> Vec<u8> {
     let mut out = before.to_vec();
     let mut table = String::new();
     let text = String::from_utf8_lossy(before);
@@ -40,7 +40,7 @@ fn update(before: &[u8], objects: &[(u32, &str)], trailer: &str) -> Vec<u8> {
     out
 }
 
-fn last_xref(pdf: &[u8]) -> usize {
+pub(super) fn last_xref(pdf: &[u8]) -> usize {
     let text = String::from_utf8_lossy(pdf);
     let tail = &text[text.rfind("startxref").expect("a cross-reference") + 9..];
     tail.split_whitespace()
@@ -51,7 +51,7 @@ fn last_xref(pdf: &[u8]) -> usize {
 
 /// One page with a drawing, a note and, in the second form, a drawn place
 /// for a signature.
-fn paper_with(catalog: &str, page: &str) -> Vec<u8> {
+pub(super) fn paper_with(catalog: &str, page: &str) -> Vec<u8> {
     update(
         b"%PDF-1.7\n",
         &[
@@ -71,7 +71,7 @@ fn paper_with(catalog: &str, page: &str) -> Vec<u8> {
     )
 }
 
-fn paper() -> Vec<u8> {
+pub(super) fn paper() -> Vec<u8> {
     paper_with("<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R >>", PAGE)
 }
 
@@ -83,7 +83,7 @@ fn paper_with_a_place() -> Vec<u8> {
 }
 
 /// The same page behind a compressed cross-reference and an object stream.
-fn packed_paper() -> Vec<u8> {
+pub(super) fn packed_paper() -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let bodies = [
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -137,7 +137,7 @@ fn packed_paper() -> Vec<u8> {
     out
 }
 
-fn deflate(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn deflate(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(bytes).expect("in memory");
     encoder.finish().expect("in memory")
@@ -157,7 +157,7 @@ fn typst_page() -> Vec<u8> {
     typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).expect("typst wrote the pdf")
 }
 
-fn sign(original: &[u8], before: &[u8], kind: Kind) -> Vec<u8> {
+pub(super) fn sign(original: &[u8], before: &[u8], kind: Kind) -> Vec<u8> {
     let file = File::read(original, before).expect("reads");
     append_field(&file, &[], kind, 64)
         .expect("a place for the signature")
@@ -165,11 +165,11 @@ fn sign(original: &[u8], before: &[u8], kind: Kind) -> Vec<u8> {
         .expect("fits")
 }
 
-fn read(original: &[u8], signed: &[u8]) -> Result<Judged, Refusal> {
+pub(super) fn read(original: &[u8], signed: &[u8]) -> Result<Judged, Refusal> {
     judge(&File::read(original, signed)?)
 }
 
-fn refusal(original: &[u8], signed: &[u8]) -> &'static str {
+pub(super) fn refusal(original: &[u8], signed: &[u8]) -> &'static str {
     match read(original, signed) {
         Ok(_) => "accepted",
         Err(refusal) => refusal.key(),
@@ -178,7 +178,7 @@ fn refusal(original: &[u8], signed: &[u8]) -> &'static str {
 
 /// A signature another program writes: every object by hand, the form in an
 /// object of its own, the information and the metadata written again.
-fn by_hand(original: &[u8], changes: &[(u32, &str)]) -> Vec<u8> {
+pub(super) fn by_hand(original: &[u8], changes: &[(u32, &str)]) -> Vec<u8> {
     let mut objects: Vec<(u32, &str)> = vec![
         (
             1,
@@ -227,7 +227,7 @@ fn by_hand(original: &[u8], changes: &[(u32, &str)]) -> Vec<u8> {
 }
 
 /// Write the byte range of the last signature in the file.
-fn cover(mut pdf: Vec<u8>) -> Vec<u8> {
+pub(super) fn cover(mut pdf: Vec<u8>) -> Vec<u8> {
     let find = |pdf: &[u8], word: &[u8]| pdf.windows(word.len()).rposition(|found| found == word);
     let Some(range_at) = find(&pdf, b"1111111111 2222222222 3333333333") else {
         return pdf;

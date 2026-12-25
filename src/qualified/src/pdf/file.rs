@@ -31,6 +31,8 @@ const MAX_HOPS: usize = 8;
 #[derive(Debug, Clone)]
 pub(crate) struct Object {
     pub(crate) value: Value,
+    /// The second number of its name.
+    pub(crate) generation: u16,
     /// The stream's bytes in the file, still packed.
     pub(crate) data: Option<Range<usize>>,
     /// Where the values of the object's own dictionary sit in the file.
@@ -41,6 +43,7 @@ impl Object {
     fn packed(value: Value) -> Self {
         Self {
             value,
+            generation: 0,
             data: None,
             places: Places::new(),
         }
@@ -289,6 +292,7 @@ impl Scan {
         reader.word(b"endobj")?;
         let object = Object {
             value,
+            generation,
             data,
             places,
         };

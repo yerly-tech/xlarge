@@ -34,7 +34,15 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    where a signature must touch it: the catalog's form and evidence, one page's
    list of annotations, the form's list of fields, the structure tree's entry
    for the field, and the dates and producer in the document information.
-   Metadata may be rewritten when its title, author and description stay.
+   Metadata may be rewritten when its title, author and description stay. An
+   old object gets no reason from a new reference to it: the same place led to
+   it before and it is still the same kind of thing, or its number was free.
+   After the signature the information and the metadata may still be written
+   again where they were, because programs built on iText do that each time
+   they save, also when they only add evidence.
+   A second check asks for no reasons. It follows everything a page shows or
+   runs from the page tree of the original, and refuses when any of it is not
+   the same bytes with the same meaning in a later revision.
 2. **What a reader sees.** A signature drawn on the page is refused, because a
    drawing can cover a result. It is allowed only in an empty signature field
    the original already had.
