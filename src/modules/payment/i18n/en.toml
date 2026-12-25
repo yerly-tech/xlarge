@@ -41,6 +41,7 @@
 "payment.store_number_long" = "That store number is too long."
 "payment.paytr_order_number" = "PayTR takes an order number of letters and digits only, 64 at most."
 "payment.paytr_buyer" = "PayTR asks for what is bought, the buyer's name, address, telephone and e-mail and the page to come back to, and one is missing or too long."
+"payment.paytr_no_such_order" = "PayTR knows no payment by this order number, so nothing was given back. A payment kept by an earlier version may hold PayTR's page token instead of the number: give that one back in PayTR's merchant panel."
 "payment.secret_too_long" = "That secret is too long."
 "payment.fee_profile_long" = "That fee profile name is too long."
 "payment.secret_unreadable" = "The sealed secret could not be opened."

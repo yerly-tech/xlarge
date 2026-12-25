@@ -584,6 +584,10 @@ impl Adapter {
                         amount_kurus: refund.amount_kurus,
                         state: "refunded".into(),
                     }),
+                    // "If there is no transaction for the order number": an
+                    // older build gave the page's token as the reference, and
+                    // PayTR knows no order by it.
+                    Some("failed") => Err(AppError::new("payment.paytr_no_such_order")),
                     Some(_) => Err(AppError::new("payment.provider_refused")),
                     None => Err(AppError::new("payment.provider_bad_answer")),
                 }
@@ -1153,6 +1157,9 @@ mod tests {
                 "iade" if String::from_utf8_lossy(&outgoing.body).contains("no-such-order") => {
                     br#"{"status":"error","err_no":"004","err_msg":"no such order"}"#.to_vec()
                 }
+                "iade" if String::from_utf8_lossy(&outgoing.body).contains("tokenofapage") => {
+                    br#"{"status":"failed"}"#.to_vec()
+                }
                 "iade" => br#"{"status":"success","is_test":"1","merchant_oid":"order-1","return_amount":"11.97"}"#.to_vec(),
                 _ if outgoing.url.ends_with("/refund") || outgoing.url.ends_with("/refunds") => {
                     br#"{"id":"rf-1","status":"refunded"}"#.to_vec()
@@ -1676,6 +1683,25 @@ mod tests {
             .webhook(&[], &paytr_notice("order1", "success", "1233", asked, LESS))
             .expect_err("too little");
         assert_eq!(why.code, "payment.not_settled");
+    }
+
+    /// PayTR's refund page: "If there is no transaction for the order number
+    /// you have requested, the status value returns failed." That is what a
+    /// payment kept by an older build gets, whose reference is the page's
+    /// token: it is told apart from any other refusal.
+    #[tokio::test]
+    async fn a_paytr_refund_of_an_order_it_does_not_know_says_so() {
+        let (adapter, _) = named(Shape::PayTr);
+        let why = adapter
+            .refund(&Refund {
+                reference: "tokenofapage".into(),
+                amount_kurus: 1197,
+                currency: "TRY".into(),
+                places: 2,
+            })
+            .await
+            .expect_err("no such order");
+        assert_eq!(why.code, "payment.paytr_no_such_order");
     }
 
     /// A króna is sent to Adyen times a hundred, and its notice comes back as

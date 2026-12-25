@@ -492,3 +492,56 @@ async fn a_test_notice_pays_nothing_on_a_live_store() -> Result<()> {
     assert_eq!(standing(&ready).await?.0, "pending");
     Ok(())
 }
+
+/// A payment an older build started has PayTR's page token as its reference.
+/// The adapter sends it as the order, PayTR knows no such order, and that is
+/// what is said; and the engine, which calls no provider for a refund, sends
+/// the person to PayTR's panel. Neither moves the payment.
+#[tokio::test]
+async fn a_payment_kept_with_the_page_s_token_is_refused_clearly() -> Result<()> {
+    let ready = ready().await?;
+    paytr_on(&ready).await?;
+    engine::begin_keyed(
+        &ready.owner,
+        "paytr",
+        "cart",
+        "cart-1",
+        1234,
+        "TRY",
+        "ORDER1",
+    )
+    .await?;
+    ready
+        .handle
+        .conn()
+        .query(
+            "UPDATE payment_transaction SET state = 'done', provider_ref = 'tokenofapage',
+                 version = version + 1",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let kept = standing(&ready).await?;
+
+    let (egress, seen) = stand_in(r#"{"status":"failed"}"#);
+    let why = providers::paytr(&ready.handle, egress)
+        .await?
+        .refund(&Refund {
+            reference: "tokenofapage".into(),
+            amount_kurus: 1234,
+            currency: "TRY".into(),
+            places: 2,
+        })
+        .await
+        .expect_err("PayTR knows no such order");
+    assert_eq!(why.code, "payment.paytr_no_such_order");
+    assert_eq!(seen.lock().expect("seen").len(), 1);
+
+    let why = engine::refund(&ready.owner, "ORDER1", 1234)
+        .await
+        .expect_err("given back at PayTR");
+    assert_eq!(why.code, "payment.refund_at_provider");
+    assert_eq!(standing(&ready).await?, kept);
+    Ok(())
+}
