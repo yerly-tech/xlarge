@@ -127,6 +127,12 @@ pub struct ModuleManifest {
     /// walks every registered action against them.
     #[serde(default)]
     pub gates: GatesDecl,
+    /// This module's lists that take `named`, a whole name, and answer the
+    /// rows that may have it from an index (`names::NAMED`), under the list's
+    /// own rights. The door asks such a list for the record a sentence names
+    /// instead of reading all its pages.
+    #[serde(default)]
+    pub answers_by_name: Vec<String>,
     /// Actions a person may ask for in words (ADR 0051).
     #[serde(default)]
     pub spoken: Vec<SpokenDecl>,

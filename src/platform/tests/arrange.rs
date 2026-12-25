@@ -102,7 +102,7 @@ fn sums_are_whole_kurus_and_a_float_is_refused() {
         json!({"stageName": "new", "amount": "10.10"}),
         json!({"stageName": "new", "amount": "0.20"}),
     ];
-    let groups = arrange::fold(&rows, &["stageName".into()], &["amount".into()]).expect("fold");
+    let groups = arrange::fold(&rows, &["stageName".into()], &["amount".into()], 2).expect("fold");
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0]["count"], 2);
     assert_eq!(groups[0]["sums"]["amount"], "1030");
@@ -111,7 +111,7 @@ fn sums_are_whole_kurus_and_a_float_is_refused() {
         json!({"k": "a", "amount": "0.1"}),
         json!({"k": "a", "amount": "0.2"}),
     ];
-    let groups = arrange::fold(&halves, &["k".into()], &["amount".into()]).expect("halves");
+    let groups = arrange::fold(&halves, &["k".into()], &["amount".into()], 2).expect("halves");
     assert_eq!(groups[0]["sums"]["amount"], "30");
 
     let two = vec![
@@ -119,7 +119,7 @@ fn sums_are_whole_kurus_and_a_float_is_refused() {
         json!({"a": "x", "b": "2"}),
         json!({"a": "x", "b": "1"}),
     ];
-    let groups = arrange::fold(&two, &["a".into(), "b".into()], &[]).expect("two");
+    let groups = arrange::fold(&two, &["a".into(), "b".into()], &[], 2).expect("two");
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0]["values"], json!(["x", "1"]));
     assert_eq!(groups[0]["count"], 2);
@@ -127,12 +127,12 @@ fn sums_are_whole_kurus_and_a_float_is_refused() {
     assert!(groups[0]["sums"].as_object().expect("sums").is_empty());
 
     let blank = vec![json!({"stageName": null}), json!({})];
-    let groups = arrange::fold(&blank, &["stageName".into()], &[]).expect("blank");
+    let groups = arrange::fold(&blank, &["stageName".into()], &[], 2).expect("blank");
     assert_eq!(groups[0]["values"], json!([""]));
     assert_eq!(groups[0]["count"], 2);
 
     let floated = vec![json!({"stage": "a", "amount": 1.5})];
-    let err = arrange::fold(&floated, &["stage".into()], &["amount".into()]).expect_err("float");
+    let err = arrange::fold(&floated, &["stage".into()], &["amount".into()], 2).expect_err("float");
     assert_eq!(err.code, "views.bad_amount");
 
     let err = arrange::fields_ok(&["a".into(), "b".into(), "c".into()], 1, 2).expect_err("many");
@@ -227,6 +227,21 @@ async fn a_group_reads_the_list_the_person_may_read() -> Result<()> {
     Ok(())
 }
 
+/// Yen, lira and dinars: a sum keeps every place its currency has.
+#[test]
+fn a_sum_is_counted_at_the_places_it_is_given() {
+    let rows = vec![
+        json!({"k": "a", "c": "x", "amount": "1.234"}),
+        json!({"k": "a", "c": "x", "amount": "1.234"}),
+    ];
+    for (places, sum) in [(0, "2"), (2, "246"), (3, "2468")] {
+        let groups = arrange::fold(&rows, &["k".into()], &["amount".into()], places).expect("fold");
+        assert_eq!(groups[0]["sums"]["amount"], sum, "{places}");
+        let pivot = arrange::pivot_of(&rows, "k", "c", "sum:amount", places).expect("pivot");
+        assert_eq!(pivot["cells"][0][0], sum, "{places}");
+    }
+}
+
 #[test]
 fn a_pivot_is_rows_by_columns_and_one_measure_in_kurus() {
     let rows = vec![
@@ -236,7 +251,7 @@ fn a_pivot_is_rows_by_columns_and_one_measure_in_kurus() {
         json!({"stageName": "won", "owner": "lee", "amount": "0.2"}),
         json!({"owner": "ada", "amount": "1.00"}),
     ];
-    let counted = arrange::pivot_of(&rows, "stageName", "owner", "count").expect("count");
+    let counted = arrange::pivot_of(&rows, "stageName", "owner", "count", 2).expect("count");
     assert_eq!(counted["rows"], json!(["", "new", "won"]));
     assert_eq!(counted["columns"], json!(["ada", "lee"]));
     assert_eq!(
@@ -251,16 +266,16 @@ fn a_pivot_is_rows_by_columns_and_one_measure_in_kurus() {
             .any(|line| line.starts_with("new,") && line.contains('2'))
     );
 
-    let summed = arrange::pivot_of(&rows, "stageName", "owner", "sum:amount").expect("sum");
+    let summed = arrange::pivot_of(&rows, "stageName", "owner", "sum:amount", 2).expect("sum");
     assert_eq!(summed["cells"][1][0], "1030");
     assert_eq!(summed["cells"][2][1], "30");
     assert_eq!(summed["cells"][0][0], "100");
     assert!(summed["csv"].as_str().expect("csv").contains("1030"));
 
     let floated = vec![json!({"stage": "a", "owner": "ada", "amount": 1.5})];
-    let err = arrange::pivot_of(&floated, "stage", "owner", "sum:amount").expect_err("float");
+    let err = arrange::pivot_of(&floated, "stage", "owner", "sum:amount", 2).expect_err("float");
     assert_eq!(err.code, "views.bad_amount");
-    let err = arrange::pivot_of(&rows, "stageName", "owner", "average").expect_err("measure");
+    let err = arrange::pivot_of(&rows, "stageName", "owner", "average", 2).expect_err("measure");
     assert_eq!(err.code, "views.bad_field");
 }
 
@@ -319,7 +334,7 @@ async fn a_pivot_reads_the_same_list_and_refuses_what_is_not_one() -> Result<()>
 #[test]
 fn a_pivot_csv_defuses_a_key_a_spreadsheet_would_run() {
     let rows = vec![json!({ "stageName": "=1+1", "owner": "@cmd", "amount": "1.00" })];
-    let pivot = arrange::pivot_of(&rows, "stageName", "owner", "sum:amount").expect("a pivot");
+    let pivot = arrange::pivot_of(&rows, "stageName", "owner", "sum:amount", 2).expect("a pivot");
     let csv = pivot["csv"].as_str().expect("csv");
     assert!(csv.lines().any(|line| line.starts_with("'=1+1,")), "{csv}");
     assert!(csv.contains("'@cmd"), "{csv}");

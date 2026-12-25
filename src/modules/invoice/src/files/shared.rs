@@ -1,7 +1,64 @@
+use std::borrow::Cow;
+
 use rust_decimal::Decimal;
 use rust_decimal::prelude::RoundingStrategy;
+use xlarge_platform::error::{AppError, Result};
 
 use crate::model::{Invoice, Line};
+
+/// The invoice as the format can say it, and its rounding amount (BT-114).
+///
+/// A currency of more than two places does not fit (see [`money`]). Rounding
+/// each amount apart would leave sums that do not agree, so the figures are
+/// worked out again from the lines up, each at two places: a line's net
+/// (BT-131), the VAT bases and the net total as sums of lines (BR-S-08,
+/// BR-CO-10), a rate's VAT from its base (BR-CO-17), the VAT total as the sum
+/// of the rates (BR-CO-14). What the customer owes stays the invoice's own
+/// amount at two places, and what separates the two is the rounding amount:
+/// BR-CO-16, "Amount due for payment (BT-115) = Invoice total amount with VAT
+/// (BT-112) - Paid amount (BT-113) + Rounding amount (BT-114)".
+///
+/// A currency of two places or none is written as it is, with no rounding
+/// amount.
+pub(super) fn carried(invoice: &Invoice) -> (Cow<'_, Invoice>, Decimal) {
+    if invoice.row.places <= 2 {
+        return (Cow::Borrowed(invoice), Decimal::ZERO);
+    }
+    let mut told = invoice.clone();
+    for line in &mut told.lines {
+        // The price stays what it was, a discount already taken off it.
+        line.row.unit_price = price_of(line);
+        line.row.discount = Decimal::ZERO;
+        line.net = at_two(line.net);
+    }
+    for share in &mut told.vat_by_rate {
+        share.base = told
+            .lines
+            .iter()
+            .filter(|line| line.row.vat_code == share.code)
+            .map(|line| line.net)
+            .sum();
+        share.vat = at_two(share.base * share.rate / Decimal::ONE_HUNDRED);
+    }
+    told.net = told.lines.iter().map(|line| line.net).sum();
+    told.vat = told.vat_by_rate.iter().map(|share| share.vat).sum();
+    told.row.rounding = at_two(told.row.rounding);
+    told.gross = told.net + told.vat + told.row.rounding;
+    let rounding = at_two(invoice.gross) - told.gross;
+    (Cow::Owned(told), rounding)
+}
+
+/// Refuse the one invoice [`carried`] cannot make agree: VAT the customer
+/// withholds has no term in EN 16931, so what is owed is not the total, and
+/// the rounding amount would have to hide the difference.
+pub(super) fn can_be_carried(invoice: &Invoice) -> Result<()> {
+    if invoice.row.places > 2 && !invoice.withheld.is_zero() {
+        return Err(AppError::new("invoice.file_cannot_agree")
+            .with("currency", &invoice.row.currency)
+            .on_field("currency"));
+    }
+    Ok(())
+}
 
 pub(super) fn shares(invoice: &Invoice) -> Vec<(Decimal, Decimal, Decimal, Option<&str>)> {
     if !invoice.vat_by_rate.is_empty() {
@@ -124,15 +181,34 @@ pub(super) fn unit_code(unit: Option<&str>) -> &'static str {
     }
 }
 
-/// Two decimal places, half away from zero. A whole number is still written
-/// with the two places the currency keeps, so 100 is `100.00`.
+/// An amount: two decimal places in every currency, half away from zero. The
+/// format fixes them: EN 16931's BR-DEC rules, "The allowed maximum number of
+/// decimals for the Invoice line net amount (BT-131) is 2", and the same for
+/// every total and VAT amount. A dinar's third place cannot be carried here;
+/// [`carried`] keeps the sums right without it.
+/// A whole number is still written with two, so 100 is `100.00`.
 pub(super) fn money(value: Decimal) -> String {
-    let scaled = value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+    written(value, 2)
+}
+
+/// A unit price (BT-146), at the currency's places and never fewer than two:
+/// Peppol BIS Billing 3.0, "Unit price amount does not set restrictions on
+/// number of decimals, as contrast to the Amount type."
+pub(super) fn price(value: Decimal, places: i64) -> String {
+    written(value, u32::try_from(places).unwrap_or(2).max(2))
+}
+
+fn at_two(value: Decimal) -> Decimal {
+    value.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)
+}
+
+fn written(value: Decimal, places: u32) -> String {
+    let scaled = value.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
     let negative = scaled.is_sign_negative();
     let plain = scaled.abs().to_string();
     let (whole, frac) = plain.split_once('.').unwrap_or((plain.as_str(), ""));
     let mut frac = frac.to_string();
-    while frac.len() < 2 {
+    while frac.len() < places as usize {
         frac.push('0');
     }
     let body = format!("{whole}.{frac}");
@@ -161,4 +237,18 @@ pub(super) fn esc(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dinar_s_price_keeps_its_third_place_and_an_amount_has_two() {
+        let dinars = Decimal::new(1234, 3);
+        assert_eq!(price(dinars, 3), "1.234");
+        assert_eq!(price(dinars, 2), "1.23");
+        assert_eq!(price(Decimal::from(65), 0), "65.00");
+        assert_eq!(money(dinars), "1.23");
+    }
 }

@@ -572,12 +572,11 @@ where
     }
 
     let captured = Arc::new(Mutex::new(Vec::new()));
-    let dispatch =
-        tracing::Dispatch::new(tracing_subscriber::registry().with(Warnings(captured.clone())));
-    let guard = tracing::dispatcher::set_default(&dispatch);
+    let listening = xlarge_platform::test_support::log::listen(
+        tracing_subscriber::registry().with(Warnings(captured.clone())),
+    );
     let outcome = future.await;
-    drop(guard);
-    tracing::callsite::rebuild_interest_cache();
+    drop(listening);
     let warnings = captured.lock().expect("captured warnings").clone();
     (outcome, warnings)
 }

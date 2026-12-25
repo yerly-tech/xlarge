@@ -597,6 +597,11 @@ async fn a_priced_course_admits_when_demo_is_done_and_not_before() -> Result<()>
     let html = outside::html("en", &shown, None, None);
     assert!(html.contains("25.00 TRY"), "{html}");
     assert!(html.contains("name=\"provider\""), "{html}");
+    for (code, price) in [("JPY", "2500 JPY"), ("KWD", "2.500 KWD")] {
+        let shown = outside::page(&handle, Some("FIRE-1"), Some(&learner.id), code).await?;
+        let html = outside::html("en", &shown, None, None);
+        assert!(html.contains(price), "{html}");
+    }
 
     xlarge_platform::entitlement::grant(&db, "acme", "payment", None, None).await?;
     xlarge_module_payment::migrate(&handle).await?;
@@ -610,6 +615,8 @@ async fn a_priced_course_admits_when_demo_is_done_and_not_before() -> Result<()>
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,
@@ -698,6 +705,8 @@ async fn a_transfer_admits_while_the_payment_stays_pending() -> Result<()> {
             live: false,
             api_key: None,
             secret: None,
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: Some(TRY_IBAN.into()),
             currency: Some("TRY".into()),
@@ -759,6 +768,8 @@ async fn iyzico_admits_only_after_the_signed_notice() -> Result<()> {
             live: false,
             api_key: Some("acme-key".into()),
             secret: Some("acme-secret".into()),
+            store_number: None,
+            merchant_salt: None,
             fee_profile: None,
             iban: None,
             currency: None,

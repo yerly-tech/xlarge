@@ -2,8 +2,9 @@ key = "partners"
 name = "Partners"
 group = "master_data"
 edition = "community"
-schema_version = 13
+schema_version = 14
 depends_on = []
+answers_by_name = ["partners.list"]
 
 # The nine extension points. Declared even where empty, so a reader never has
 # to wonder whether this module touches something or simply forgot to say.

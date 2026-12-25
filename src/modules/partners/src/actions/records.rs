@@ -3,6 +3,7 @@
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
+use xlarge_platform::names;
 use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::phone::kept;
 use xlarge_platform::wire::tidy;
@@ -153,13 +154,25 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Partner> {
 /// told nothing. Ordering by a sortable id means the newest is also the last
 /// created, with no second column to keep in step.
 pub async fn list(handle: &Handle, page: Page, include_archived: bool) -> Result<Listing<Partner>> {
-    list_of(handle, page, include_archived, false).await
+    list_of(handle, page, include_archived, false, None).await
+}
+
+/// The rows of [`list`] that may be called `name`, from the index on
+/// `name_key`. Never fewer than are: a name Unicode can spell in two ways is
+/// answered whatever was asked, so the caller compares each.
+pub async fn named(
+    handle: &Handle,
+    page: Page,
+    include_archived: bool,
+    name: &str,
+) -> Result<Listing<Partner>> {
+    list_of(handle, page, include_archived, false, Some(name)).await
 }
 
 /// The suppliers only, in use: what a purchase order's picker offers (spec
 /// 019). A picker cannot pass a filter, so it has a list of its own.
 pub async fn suppliers(handle: &Handle, page: Page) -> Result<Listing<Partner>> {
-    list_of(handle, page, false, true).await
+    list_of(handle, page, false, true, None).await
 }
 
 async fn list_of(
@@ -167,6 +180,7 @@ async fn list_of(
     page: Page,
     include_archived: bool,
     suppliers: bool,
+    name: Option<&str>,
 ) -> Result<Listing<Partner>> {
     // Through the platform's pager rather than a query of this module's own.
     // Every module had its own, each one a different shape for the
@@ -192,6 +206,10 @@ async fn list_of(
     // is kept out of the query when it found nothing, because an `IN` beside
     // a full-text index makes the planner read the whole table.
     let mut binds = page.query_binds();
+    if let Some(name) = name {
+        filter.push(names::NAMED);
+        binds.extend(names::named_binds(name));
+    }
     if page.searched().is_some() {
         let found = xlarge_platform::fields::found(handle, "partner", &page).await?;
         if found.is_empty() {

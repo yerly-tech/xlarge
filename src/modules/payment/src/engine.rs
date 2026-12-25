@@ -16,7 +16,7 @@ mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, webhook};
+pub use checkout::{Page, Payer, checkout, paytr_notice, webhook};
 pub use links::{LinkView, for_document, open_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
@@ -136,6 +136,12 @@ async fn begin_with_key(
     // The provider box is not `Send`. Drop it before the next await.
     if !provider_for(kind)?.allows(&currency) {
         return Err(AppError::new("payment.currency").on_field("currency"));
+    }
+    // A card provider takes the currencies its own document names. A demo and
+    // a transfer send nothing to one.
+    if !matches!(kind, "demo" | "transfer") {
+        let places = xlarge_module_sales::published::places_of(ctx.handle(), &currency).await?;
+        crate::units::taken(kind, &currency, places)?;
     }
     if amount_kurus <= 0 {
         return Err(AppError::new("payment.refund_state").on_field("amountKurus"));

@@ -379,7 +379,7 @@ pub(super) async fn collect_submit(
         return missing_page(&headers);
     }
     let path = format!("/shop/{slug}");
-    let Some(page) = shop_html(
+    let page = match shop_page(
         &api,
         Some(tenant),
         &headers,
@@ -391,8 +391,9 @@ pub(super) async fn collect_submit(
         presented_cookie(&headers),
     )
     .await
-    else {
-        return missing_page(&headers);
+    {
+        Ok(page) => page,
+        Err(refused) => return refused,
     };
     let button = chat_button(&api, Some(tenant), &path, &headers).await;
     document_recent(page.html, page.recent, &button)

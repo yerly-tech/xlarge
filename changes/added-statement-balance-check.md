@@ -1,0 +1,1 @@
+- An MT940 statement has to add up before any of it is loaded: the opening balance and the lines give the closing balance, page by page. Otherwise nothing is loaded, and the message names the statement and the difference. A file cut short before its closing balance, or one with a page left out in the middle, is refused too.

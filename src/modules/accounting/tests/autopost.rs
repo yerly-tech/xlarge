@@ -107,6 +107,18 @@ async fn a_held_entry_keeps_the_currency_places_on_its_day() -> Result<()> {
         assert_eq!(posted[0].day, "2026-12-01");
         assert_eq!(posted[0].debit, d(amount));
         assert_eq!(posted[0].credit, d(amount));
+        // The printed total keeps the places the entry has.
+        let trial = xlarge_module_accounting::statements::trial_balance(
+            &ctx,
+            xlarge_module_accounting::statements::Range {
+                from: Some("2026-12-01".into()),
+                to: Some("2026-12-31".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let printed = trial.printed["closing"].to_string();
+        assert!(printed.contains(&format!("\"{amount}\"")), "{printed}");
     }
     Ok(())
 }

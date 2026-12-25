@@ -1,4 +1,4 @@
--- partners, schema version 13.
+-- partners, schema version 14.
 --
 -- Written to be applied twice with no effect the second time: the server brings
 -- a tenant up to date on its own, nobody runs a migration by hand.
@@ -83,6 +83,14 @@ DEFINE INDEX OVERWRITE partner_name_search ON partner FIELDS name
 DEFINE INDEX OVERWRITE partner_code_search ON partner FIELDS code
     FULLTEXT ANALYZER xlarge_search BM25;
 
+-- partners, schema version 13: what a partner is found by when somebody says
+-- its whole name (issue 342). Computed on every write; the platform gives the
+-- rows that were here before theirs, once, through the default.
+DEFINE FIELD OVERWRITE name_key ON partner TYPE string
+    DEFAULT ''
+    VALUE fn::name_key(name);
+DEFINE INDEX OVERWRITE partner_name_key ON partner FIELDS name_key;
+
 -- Partner codes come from the workspace's number series (`partners.code`), not
 -- from counting rows: two requests at the same moment must not receive the same
 -- number. They came from a `SEQUENCE` once, whose position a takeout does not
@@ -127,7 +135,7 @@ DEFINE FIELD OVERWRITE country ON partner TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[A-Z]{2}$');
 DEFINE FIELD OVERWRITE province ON partner TYPE option<string>
     ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
--- partners, schema version 13: what an e-invoice and a despatch advice name
+-- partners, schema version 14: what an e-invoice and a despatch advice name
 -- apart: the district of the city, and a person's first and family name. All
 -- optional. Nothing is guessed from the name or the city a partner already has.
 DEFINE FIELD OVERWRITE district ON partner TYPE option<string>
@@ -260,7 +268,7 @@ DEFINE FIELD OVERWRITE bic ON partner_bank TYPE option<string>
 -- ─────────────────────────── credits (spec 192) ───────────────────────────
 --
 -- turkish-on-purpose: the lira's minor unit is named by its own name.
--- One wallet a workspace, in credits. A purchase is paid in whole kurus
+-- One wallet a workspace, in credits. A purchase is paid in whole kuruş
 -- through the payment engine; a call to an outside service spends credits.
 -- Nothing here holds a key or a person's data. The wallet may not go below
 -- nought, and the ledger keeps every move after it.

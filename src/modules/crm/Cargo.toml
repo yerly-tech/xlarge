@@ -32,12 +32,11 @@ xlarge-module-partners = { path = "../partners" }
 xlarge-module-sales = { path = "../sales" }
 
 [dev-dependencies]
+# The log a test reads (`test_support::log`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 xlarge-catalog = { workspace = true }
 xlarge-module-uom = { path = "../uom" }
-# To read every line the server logs in a test that proves WhatsApp's tokens
-# are in none of them (spec 175); already the workspace's, for the binary's logs.
-tracing-subscriber = { workspace = true }
 
 [[test]]
 name = "it"

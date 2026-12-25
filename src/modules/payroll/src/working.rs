@@ -5,8 +5,9 @@
 //!
 //! - The month is cut wherever a rate changes inside it, and each piece is
 //!   weighed by its days: its share of the pay, the base of social security
-//!   capped at that piece's ceiling, and each share of it at that piece's
-//!   rate.
+//!   between that piece's floor and ceiling, and each share of it at that
+//!   piece's rate. Pay under the floor is raised to it for the base, and the
+//!   employer pays both shares on the difference.
 //! - The income tax is the year's tariff, in force on the month's last day,
 //!   on the cumulative base: what the year's closed months already taxed,
 //!   and this one. The minimum wage's own tax, worked out on the minimum
@@ -85,6 +86,21 @@ pub fn exempt_base(rates: &Rates, day: NaiveDate) -> Result<Decimal, Missing> {
     let sgk = cents(wage * rate(rates, "sgk_employee_rate", day)?);
     let unemployment = cents(wage * rate(rates, "unemployment_employee_rate", day)?);
     Ok(wage - sgk - unemployment)
+}
+
+/// The minimum wage's own tax in a month, exempt, never more than the tax
+/// worked out: the tariff on its base of the months counted before
+/// (`min_wage_before`) and this one.
+pub fn exemption(
+    min_wage_before: Decimal,
+    income_tax_worked: Decimal,
+    rates: &Rates,
+    day: NaiveDate,
+) -> Result<Decimal, Missing> {
+    let exempt = exempt_base(rates, day)?;
+    let min_wage_tax =
+        cents(tariff(min_wage_before + exempt, rates, day)? - tariff(min_wage_before, rates, day)?);
+    Ok(min_wage_tax.min(income_tax_worked))
 }
 
 /// One piece of a month in which no rate changes: its days, and the rates of
@@ -190,7 +206,8 @@ impl Worked {
 /// stamp tax and the minimum wage's exemption are the last piece's (the
 /// month's last day). `cumulative_before` is the income tax base of the
 /// year's closed months before this one; `min_wage_before` the minimum
-/// wage's own exempt base for those months, each by its own rates.
+/// wage's own exempt base for the months the person was in this job before it
+/// this year (`exemption.rs`), each by its own rates.
 pub fn work(
     pay: &Pay,
     pieces: &[Piece],
@@ -217,6 +234,11 @@ pub fn work(
     let mut employer_sgk = Decimal::ZERO;
     let mut employer_unemployment = Decimal::ZERO;
     let mut discount = Decimal::ZERO;
+    // The worker's shares on the difference up to the floor, which the
+    // employer pays (law 5510 art. 82; unemployment insurance by law 4447
+    // art. 49, which applies the same article).
+    let mut floor_sgk = Decimal::ZERO;
+    let mut floor_unemployment = Decimal::ZERO;
     let days_share = Decimal::from(pay.days) / Decimal::from(30);
     for piece in pieces {
         let weight = Decimal::from(piece.days()) / Decimal::from(all_days);
@@ -229,10 +251,16 @@ pub fn work(
             wage * rate(rates, "base_ceiling_multiple", piece.from)? * days_share * weight;
         let floor = wage * days_share * weight;
         let piece_base = piece_pay.max(floor).min(ceiling);
+        // What the worker earned, and what is missing up to the floor.
+        let earned = piece_pay.min(piece_base);
+        let difference = piece_base - earned;
         base += piece_base;
-        employee_sgk += piece_base * rate(rates, "sgk_employee_rate", piece.from)?;
-        employee_unemployment +=
-            piece_base * rate(rates, "unemployment_employee_rate", piece.from)?;
+        let sgk = rate(rates, "sgk_employee_rate", piece.from)?;
+        employee_sgk += earned * sgk;
+        floor_sgk += difference * sgk;
+        let unemployment = rate(rates, "unemployment_employee_rate", piece.from)?;
+        employee_unemployment += earned * unemployment;
+        floor_unemployment += difference * unemployment;
         employer_sgk += piece_base * rate(rates, "sgk_employer_rate", piece.from)?;
         employer_unemployment +=
             piece_base * rate(rates, "unemployment_employer_rate", piece.from)?;
@@ -251,8 +279,10 @@ pub fn work(
     let treasury_discount = cents(discount);
     // A discount larger than the share, or deductions past the pay, stay at
     // zero. A rate that would do the first is refused when it is written.
-    let employer_sgk = (cents(employer_sgk) - treasury_discount).max(Decimal::ZERO);
-    let employer_unemployment = cents(employer_unemployment);
+    // The discount is taken from the employer's own share alone.
+    let employer_sgk =
+        (cents(employer_sgk) - treasury_discount).max(Decimal::ZERO) + cents(floor_sgk);
+    let employer_unemployment = cents(employer_unemployment) + cents(floor_unemployment);
 
     // The income tax, by the tariff of the month's last day.
     let rates = &last.rates;
@@ -277,12 +307,7 @@ pub fn work(
         tariff(cumulative_before + tax_base, rates, last.until)?
             - tariff(cumulative_before, rates, last.until)?,
     );
-    let exempt = exempt_base(rates, last.until)?;
-    let min_wage_tax = cents(
-        tariff(min_wage_before + exempt, rates, last.until)?
-            - tariff(min_wage_before, rates, last.until)?,
-    );
-    let min_wage_tax_exemption = min_wage_tax.min(income_tax_worked);
+    let min_wage_tax_exemption = exemption(min_wage_before, income_tax_worked, rates, last.until)?;
     let income_tax = income_tax_worked - min_wage_tax_exemption;
 
     // The stamp tax on the gross, the minimum wage's exempt.

@@ -86,7 +86,7 @@ pub async fn group(ctx: &Ctx, ask: GroupAsk) -> Result<Value> {
     fields_ok(&ask.money, 0, 8)?;
     let (rows, partial) = read_rows(ctx, &registry, &ask.action, ask.input).await?;
     Ok(serde_json::json!({
-        "groups": fold(&rows, &ask.by, &ask.money)?,
+        "groups": fold(&rows, &ask.by, &ask.money, crate::money::own_places(ctx).await?)?,
         "partial": partial,
     }))
 }
@@ -106,7 +106,8 @@ pub async fn pivot(ctx: &Ctx, ask: PivotAsk) -> Result<Value> {
         return Err(AppError::new("views.bad_field").on_field("measure"));
     }
     let (rows, partial) = read_rows(ctx, &registry, &ask.action, ask.input).await?;
-    let mut table = pivot_of(&rows, &ask.row, &ask.column, &ask.measure)?;
+    let places = crate::money::own_places(ctx).await?;
+    let mut table = pivot_of(&rows, &ask.row, &ask.column, &ask.measure, places)?;
     if let Some(object) = table.as_object_mut() {
         object.insert("partial".into(), Value::Bool(partial));
     }
@@ -165,8 +166,9 @@ fn measure_ok(measure: &str) -> bool {
     measure == "count" || measure.strip_prefix("sum:").is_some_and(field_name)
 }
 
-/// One group's key, how many rows, and each money field as whole kuruş.
-pub fn fold(rows: &[Value], by: &[String], money: &[String]) -> Result<Vec<Value>> {
+/// One group's key, how many rows, and each money field as whole minor units
+/// at `places`.
+pub fn fold(rows: &[Value], by: &[String], money: &[String], places: u32) -> Result<Vec<Value>> {
     let mut grouped: BTreeMap<Vec<String>, (i64, Vec<i64>)> = BTreeMap::new();
     for row in rows {
         let key = by
@@ -181,7 +183,7 @@ pub fn fold(rows: &[Value], by: &[String], money: &[String]) -> Result<Vec<Value
             .checked_add(1)
             .ok_or_else(|| AppError::new("views.bad_amount"))?;
         for (at, field) in money.iter().enumerate() {
-            let add = kurus_of(row.get(field).unwrap_or(&Value::Null))?;
+            let add = kurus_of(row.get(field).unwrap_or(&Value::Null), places)?;
             entry.1[at] = entry.1[at]
                 .checked_add(add)
                 .ok_or_else(|| AppError::new("views.bad_amount"))?;
@@ -200,8 +202,14 @@ pub fn fold(rows: &[Value], by: &[String], money: &[String]) -> Result<Vec<Value
 }
 
 /// Rows by columns, one measure. A count is how many rows. A sum is whole
-/// kuruş. Missing pairs are zero. Keys are ordered, and a blank key is `""`.
-pub fn pivot_of(rows: &[Value], row: &str, column: &str, measure: &str) -> Result<Value> {
+/// minor units at `places`. Missing pairs are zero. Keys are ordered, and a blank key is `""`.
+pub fn pivot_of(
+    rows: &[Value],
+    row: &str,
+    column: &str,
+    measure: &str,
+    places: u32,
+) -> Result<Value> {
     let sum_field = match measure {
         "count" => None,
         other => {
@@ -224,7 +232,7 @@ pub fn pivot_of(rows: &[Value], row: &str, column: &str, measure: &str) -> Resul
         column_keys.insert(column_key.clone());
         let add = match sum_field {
             None => 1,
-            Some(field) => kurus_of(record.get(field).unwrap_or(&Value::Null))?,
+            Some(field) => kurus_of(record.get(field).unwrap_or(&Value::Null), places)?,
         };
         let entry = totals.entry((row_key, column_key)).or_insert(0);
         *entry = entry
@@ -289,9 +297,9 @@ fn text_at(row: &Value, field: &str) -> String {
     }
 }
 
-/// A decimal string, half-up to two places, times one hundred. A JSON float
-/// is refused: an amount is never one.
-pub fn kurus_of(value: &Value) -> Result<i64> {
+/// A decimal string as whole minor units at `places`, half up. A JSON float is
+/// refused: an amount is never one.
+pub fn kurus_of(value: &Value, places: u32) -> Result<i64> {
     if value.is_null() {
         return Ok(0);
     }
@@ -307,10 +315,11 @@ pub fn kurus_of(value: &Value) -> Result<i64> {
         }
         _ => return Err(AppError::new("views.bad_amount").on_field("money")),
     };
-    let rounded = decimal.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    let minor = rounded * Decimal::from(100);
-    minor
-        .to_i64()
+    let rounded = decimal.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
+    10_i64
+        .checked_pow(places)
+        .and_then(|scale| rounded.checked_mul(Decimal::from(scale)))
+        .and_then(|minor| minor.to_i64())
         .ok_or_else(|| AppError::new("views.bad_amount").on_field("money"))
 }
 

@@ -41,7 +41,7 @@
 "sales.field.vat" = "VAT"
 "sales.field.position" = "#"
 "sales.field.net" = "Amount"
-"sales.field.margin" = "Margin (kuruş)"
+"sales.field.margin" = "Margin (smallest currency unit)"
 "sales.field.dropship" = "Supplier ships to the customer"
 "sales.margin.unknown" = "Unknown"
 "sales.field.vat_amount" = "VAT amount"

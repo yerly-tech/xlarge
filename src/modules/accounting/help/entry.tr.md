@@ -8,7 +8,7 @@ asks = ["elle muhasebe kaydı girmek", "yanlış girdiğim fişi düzeltmek", "h
 +++
 Kesilen faturalar, tahsilatlar ve iadeler deftere kendiliğinden kaydedilir. Açılış kasası ya da bir düzeltme gibi başka bir şey için yevmiye fişini elle yazarsınız.
 
-Her olağan fiş, aynı satırlarla **VUK** ve **TFRS/UFRS** defterlerinde bağlantılı bir çift olarak başlar. Mali müşavir `accounting.adjust` işlemiyle temel fişe bağlı, dengeli bir düzeltmeyi yalnız seçtiği deftere yazabilir. İşlem defteri, günü, nedeni, değişmez bir tekrar anahtarını ve para biriminin tam kuruşlarıyla yazılmış satırları ister. Aynı anahtarla yinelenen istek ilk düzeltmeyi döndürür.
+Her olağan fiş, aynı satırlarla **VUK** ve **TFRS/UFRS** defterlerinde bağlantılı bir çift olarak başlar. Mali müşavir `accounting.adjust` işlemiyle temel fişe bağlı, dengeli bir düzeltmeyi yalnız seçtiği deftere yazabilir. İşlem defteri, günü, nedeni, değişmez bir tekrar anahtarını ve para biriminin en küçük biriminin tam sayılarıyla yazılmış satırları ister. Aynı anahtarla yinelenen istek ilk düzeltmeyi döndürür.
 
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Yevmiye**'yi açın ve **Fiş yaz**'a tıklayın.

@@ -647,3 +647,43 @@ async fn a_queued_start_conflicts_with_the_final_version_write() -> Result<()> {
     );
     Ok(())
 }
+
+/// A person saves while the server replaces an index behind them, as it does
+/// after an upgrade. SurrealDB undoes the whole write and says the index's
+/// build was cancelled. Nothing was stored and the same write is taken a
+/// moment later, so it is a collision, tried again like any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_an_index_was_replaced_under_is_written_again() -> Result<()> {
+    // The write reaches the index before the replacement, and only after it.
+    for (name, first) in [("before", "sample"), ("after", "elsewhere")] {
+        let handle = sample(name).await?;
+        let setup = "DEFINE TABLE elsewhere SCHEMALESS;
+            FOR $i IN 0..20 { INSERT INTO sample (SELECT VALUE {n: $this} FROM array::range(0, 500)) RETURN NONE; };
+            DEFINE INDEX OVERWRITE by_n ON sample FIELDS n CONCURRENTLY;";
+        handle.conn().query(setup).await?.check()?;
+        let writer = handle.own_session().await?;
+        let write = format!(
+            "BEGIN; CREATE {first}:a SET n = 1; SLEEP 2s; CREATE sample:b SET n = 2; COMMIT;"
+        );
+        let (written, replaced) = tokio::join!(
+            crate::db::define_again_on_conflict_for(writer.conn(), &write, TEST_BUDGET),
+            async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                handle
+                    .conn()
+                    .query("DEFINE INDEX OVERWRITE by_n ON sample FIELDS n, m CONCURRENTLY;")
+                    .await?
+                    .check()
+            }
+        );
+        replaced?;
+        written.unwrap_or_else(|err| panic!("{name}: {err:?}"));
+        let kept: Vec<i64> = handle
+            .conn()
+            .query("SELECT VALUE n FROM sample:b")
+            .await?
+            .take(0)?;
+        assert_eq!(kept, [2], "{name}: written once");
+    }
+    Ok(())
+}

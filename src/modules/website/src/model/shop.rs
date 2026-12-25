@@ -86,7 +86,7 @@ pub struct ShopListing {
     pub canonical: Option<String>,
     pub archived: bool,
     pub version: i64,
-    /// Whole kurus. None stays off the product feed and off the product page.
+    /// Whole minor units of the workspace's currency. None stays off the product feed and off the product page.
     pub price_kurus: Option<i64>,
     /// `new`, `sale`, `sold_out`, or a short word. None draws nothing.
     #[serde(default)]
@@ -95,7 +95,7 @@ pub struct ShopListing {
     /// base-unit price.
     #[serde(default)]
     pub content_qty: Option<i64>,
-    /// The compare-at price, in whole kurus. None draws no struck-through price.
+    /// The compare-at price, in the same units. None draws no struck-through price.
     #[serde(default)]
     pub compare_kurus: Option<i64>,
 }
@@ -158,6 +158,8 @@ pub struct ShopFilterValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VariantOffer {
     pub price: Option<String>,
+    /// The same price in whole minor units.
+    pub kurus: Option<i64>,
     pub on_hand: Option<String>,
     pub variant: Option<String>,
     pub axes: Vec<VariantAxis>,
@@ -187,8 +189,8 @@ pub struct ComparePage {
     pub rows: Vec<String>,
 }
 
-/// One variant on the comparison page. `price` is the listing's kurus plus
-/// the variant's extra, and none when that sum is not a price.
+/// One variant on the comparison page. `price` is the listing's plus the
+/// variant's extra, in whole minor units, and none when that sum is not a price.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompareColumn {
     pub listing: String,
@@ -218,7 +220,7 @@ pub struct NewListing {
     pub seo_description: Option<String>,
     #[serde(default)]
     pub canonical: Option<String>,
-    /// Whole kurus. Omitted means the listing has no feed price.
+    /// Whole minor units of the workspace's currency. Omitted means the listing has no feed price.
     #[serde(default)]
     pub price_kurus: Option<i64>,
 }

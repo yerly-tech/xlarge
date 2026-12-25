@@ -1,26 +1,57 @@
 // Money a chart prints.
 //
-// The caption is the kuruş string. A float is only the bar's height: past
+// The caption is the minor-unit string. A float is only the bar's height: past
 // 2^53 the integer is no longer exact, and the caption would round.
 
-/** Whole kuruş, as the major-unit string `money` already formats. */
-export function fromKurus(raw: unknown): string {
+/** How many places each currency has, as the server's list says. Only the
+ *  codes that have not two are in it. */
+let known: Record<string, number> | undefined;
+
+/** Keep what the server said about currencies when it described itself. */
+export function learnPlaces(places: Record<string, number> | undefined): void {
+  known = places;
+}
+
+/** How many decimal places an amount in a currency is written to: none for the
+ *  yen, two for the lira, three for the Kuwaiti dinar. Nothing while the server
+ *  has not said. */
+export function placesOf(currency: string): number | undefined {
+  return known && (known[currency.toUpperCase()] ?? 2);
+}
+
+/** The same, and the browser's own answer until the server has said. A browser
+ *  knows ISO 4217 too, so 2,000 yen is not drawn as 20 on a first screen. */
+export function placesAt(currency: string): number {
+  const said = placesOf(currency);
+  if (said !== undefined) return said;
+  try {
+    return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
+  } catch {
+    // Not a currency code.
+    return 2;
+  }
+}
+
+/** Whole minor units at `places`, as the major-unit string `money` already
+ *  formats. */
+export function fromKurus(raw: unknown, places: number): string {
   const text = String(raw ?? "0").trim();
-  if (!/^-?\d+$/.test(text)) return "0.00";
-  const negative = text.startsWith("-");
-  const digits = negative ? text.slice(1) : text;
-  const padded = digits.padStart(3, "0");
-  return `${negative ? "-" : ""}${padded.slice(0, -2)}.${padded.slice(-2)}`;
+  const whole = /^-?\d+$/.test(text) ? text : "0";
+  if (places === 0) return whole;
+  const negative = whole.startsWith("-");
+  const digits = negative ? whole.slice(1) : whole;
+  const padded = digits.padStart(places + 1, "0");
+  return `${negative ? "-" : ""}${padded.slice(0, -places)}.${padded.slice(-places)}`;
 }
 
 /** One chart point. `caption` is what a person reads. `value` is only the height. */
 export type MoneyPoint = { label: string; value: number; caption: string };
 
-export function moneyChartPoints(raw: unknown): MoneyPoint[] {
+export function moneyChartPoints(raw: unknown, places: number): MoneyPoint[] {
   const points = Array.isArray(raw) ? raw : [];
   return points.flatMap((point) => {
     const one = (point ?? {}) as Record<string, unknown>;
-    const caption = fromKurus(one.value);
+    const caption = fromKurus(one.value, places);
     const height = Number(caption);
     if (!Number.isFinite(height)) return [];
     return [{ label: String(one.label ?? ""), value: height, caption }];

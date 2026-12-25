@@ -28,6 +28,8 @@ pub async fn pipeline(ctx: &Ctx) -> Result<Pipeline> {
         worth: Decimal,
         reason: Option<String>,
     }
+    let places = depth::places(ctx).await?;
+    let scale = depth::scale_of(places);
     let handle = ctx.handle();
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -35,9 +37,9 @@ pub async fn pipeline(ctx: &Ctx) -> Result<Pipeline> {
         .conn()
         .query(format!(
             "SELECT record::id(stage) AS stage, count() AS leads,
-                 math::sum(fn::money_half_up(worth, 2) * 100dec) AS worth_kurus,
+                 math::sum(fn::money_half_up(worth, $places) * <decimal>$scale) AS worth_kurus,
                  math::sum(fn::money_half_up(
-                     fn::money_half_up(worth, 2) * 100dec * likelihood / 100dec, 0
+                     fn::money_half_up(worth, $places) * <decimal>$scale * likelihood / 100dec, 0
                  )) AS weighted_kurus
              FROM crm_lead
              WHERE state = 'active' AND merged_into = NONE AND {READ_IN_REF}
@@ -47,6 +49,8 @@ pub async fn pipeline(ctx: &Ctx) -> Result<Pipeline> {
              FROM crm_lead
              WHERE state != 'active' AND merged_into = NONE AND {READ_IN_REF};",
         ))
+        .bind(("places", i64::from(places)))
+        .bind(("scale", scale.to_string()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
@@ -79,8 +83,8 @@ pub async fn pipeline(ctx: &Ctx) -> Result<Pipeline> {
             .ok_or_else(|| AppError::new("crm.amount_overflow"))?;
         figures.push(StageFigure {
             leads: here.map_or(0, |row| row.leads),
-            worth: Decimal::from(worth) / Decimal::ONE_HUNDRED,
-            weighted: Decimal::from(weighted) / Decimal::ONE_HUNDRED,
+            worth: Decimal::from(worth) / scale,
+            weighted: Decimal::from(weighted) / scale,
             id: stage.id,
             name: stage.name,
         });
@@ -137,8 +141,8 @@ pub async fn pipeline(ctx: &Ctx) -> Result<Pipeline> {
         .await?
         .base_currency;
     Ok(Pipeline {
-        worth: Decimal::from(worth_total) / Decimal::ONE_HUNDRED,
-        weighted: Decimal::from(weighted_total) / Decimal::ONE_HUNDRED,
+        worth: Decimal::from(worth_total) / scale,
+        weighted: Decimal::from(weighted_total) / scale,
         stages,
         months,
         reasons,

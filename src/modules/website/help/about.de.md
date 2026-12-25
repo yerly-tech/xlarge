@@ -16,7 +16,7 @@ Ein Formularblock ist das Kontaktformular. Es fragt eine kleine Summe, die diese
 
 Der Shop listet ein veröffentlichtes Produkt mit seinen Bildern und seiner Webkategorie. Ein Entwurf steht weder in der Liste noch auf seiner Seite. Die Produktseite zeigt auch die Website-Beschreibung des Produkts, seine Bildergalerie und seine Alternativen und sein Zubehör. Eine leere Galerie zeigt nichts. Die Liste filtert nach einem Attributwert: `/shop?a=<Wert>` behält ein Produkt, wenn eine aktive Variante jeden genannten Wert trägt. Ein Produkt mit nur seiner Standardvariante bleibt auf der Liste, bis ein Wert genannt wird.
 
-Eine veröffentlichte Lieferart steht auf der Produktseite, mit Gebühren nach Gewicht, nach Betrag oder als Pauschale, in ganzen Kuruş. Von dieser Seite wird nichts bestellt.
+Eine veröffentlichte Lieferart steht auf der Produktseite, mit Gebühren nach Gewicht, nach Betrag oder als Pauschale, in ganzen Zahlen der kleinsten Einheit der Währung (Kuruş, Yen, Fils). Von dieser Seite wird nichts bestellt.
 
 Der Warenkorb ist /shop/cart. Ein Besucher behält einen Warenkorb in einem Cookie und braucht kein Konto. Ein angemeldeter Kunde behält seinen eigenen, und die Anmeldung fügt den Warenkorb des Besuchers hinzu. Der Kunde nennt eine Lieferadresse und eine Lieferart. Die Gebühr ist eine Regel: ein Betragsband, wenn die Ware es erreicht, sonst ein Gewichtsband, sonst die Pauschale. Vor dem Zahlen setzt der Kunde zwei Häkchen. Eines verweist auf den Fernabsatzvertrag und eines auf das Vorabinformationsformular, beides veröffentlichte Seiten dieser Site. Die Bestellung wird einmal geschrieben, wenn die Zahlung fertig ist oder eine Überweisung gewählt wird. Ein Warenkorb, den jemand mit einer E-Mail und dem Wunsch nach Angeboten liegen lässt, bekommt nach der Wartezeit des Arbeitsbereichs (vier Stunden, wenn nichts anderes gilt) eine Erinnerung.
 
@@ -24,7 +24,7 @@ Eine Lieferart kann Abholstellen nennen: ein Ort, eine Stadt und eine Adresse. E
 
 Ein angemeldeter Portal-Kunde kann ein veröffentlichtes Produkt auf eine Wunschliste setzen. Die Liste gehört nur ihm. Ein Fremder und eine Personalsitzung sehen sie nicht. Ein Kunde kann verlangen, benachrichtigt zu werden, wenn ein gemerktes Produkt wieder auf Lager ist, und erhält dann eine Mail.
 
-Ein veröffentlichtes Angebot mit einem Preis in ganzen Kuruş steht im Produkt-Feed, als XML und als CSV. Die Produktseite zeigt diesen Preis nicht.
+Ein veröffentlichtes Angebot mit einem Preis steht im Produkt-Feed, als XML und als CSV. Die Produktseite zeigt diesen Preis nicht.
 
 Ein veröffentlichtes Forum listet Fragen. Ein Portal-Kunde fragt, antwortet, stimmt einmal ab und nimmt eine Antwort an. Eine verborgene Frage oder Antwort steht nicht auf der Seite. Eine Frage trägt höchstens fünf Schlagwörter und das Brett filtert nach einem. Karma zählt angenommene Antworten und Stimmen; ein Kunde liest sein eigenes.
 

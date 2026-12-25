@@ -181,7 +181,8 @@ async fn four_variants_sit_side_by_side_and_a_fifth_does_not() -> Result<()> {
     assert_eq!(compare::slots_of(&header), four);
     assert!(compare::slots_of("xl_compare=nope").is_empty());
 
-    let page = compare::show(&handle, &four, false).await?;
+    let lira = xlarge_module_website::tender::Tender::lira();
+    let page = compare::show(&handle, &four, false, &lira).await?;
     assert_eq!(page.rows, vec!["Size".to_string()]);
     assert_eq!(page.columns[0].name, "Glass flask · M");
     assert_eq!(page.columns[0].price, Some(4000));
@@ -196,7 +197,7 @@ async fn four_variants_sit_side_by_side_and_a_fifth_does_not() -> Result<()> {
     assert_eq!(page.columns[2].href, "/shop/beaker");
     assert!(page.columns[2].on_hand.is_none());
 
-    let html = draw::compare("default", "en", &page, Some("website.compare.full"));
+    let html = draw::compare("default", "en", &page, Some("website.compare.full"), &lira);
     assert!(html.contains("Glass flask · M"));
     assert!(html.contains("40.00 TRY"));
     assert!(html.contains("25.00 TRY"));

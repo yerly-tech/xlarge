@@ -3,7 +3,7 @@
 
 use maud::{PreEscaped, html};
 
-use super::shared::{frame, money, word};
+use super::shared::{frame, word};
 
 /// One ticket a visitor can take on the event page.
 #[derive(Clone, Debug)]
@@ -57,7 +57,8 @@ pub struct SponsorLine {
     pub logo: Option<String>,
 }
 
-/// A booth type on the public page. The price is whole kuruş.
+/// A booth type on the public page. The price is whole minor units
+/// of the page's currency.
 pub struct BoothLine {
     pub name: String,
     pub price_kurus: i64,
@@ -74,7 +75,7 @@ pub struct EventTickets {
     pub agenda: Vec<AgendaLine>,
     pub sponsors: Vec<SponsorLine>,
     pub booths: Vec<BoothLine>,
-    pub currency: String,
+    pub tender: crate::tender::Tender,
     pub notice: Option<String>,
     pub ticket_href: Option<String>,
     pub page_url: Option<String>,
@@ -216,7 +217,7 @@ pub fn event_tickets(theme: &str, language: &str, page: &EventTickets) -> String
                         li {
                             (booth.name)
                             " "
-                            (money(booth.price_kurus, &page.currency))
+                            (page.tender.text(booth.price_kurus))
                             " "
                             (booth.count)
                         }
@@ -269,7 +270,7 @@ pub fn event_tickets(theme: &str, language: &str, page: &EventTickets) -> String
                                         @if offer.price_kurus == 0 {
                                             (word(language, "website.event.free"))
                                         } @else {
-                                            (money(offer.price_kurus, &page.currency))
+                                            (page.tender.text(offer.price_kurus))
                                         }
                                     }
                                 }

@@ -18,7 +18,38 @@ pub struct Guarded<'a> {
 /// request has its workspace's turn, which it may have waited up to ten
 /// seconds for (`door::workspaces::WAIT`). Each attempt is a transaction of its
 /// own, and nothing is held between two: no transaction, no lock.
-pub(crate) const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+///
+/// Only `worth_another_try` reads it, beside `LEAST_TRIES`.
+const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How many times a contended write is tried at least, however long one of the
+/// tries takes.
+///
+/// `RETRY_FOR` alone gave a write one try when its first took longer than
+/// that on a busy machine: it collided once and was answered `db.busy`. When
+/// every attempt is slower than the pause, one writer of a crowd lands each
+/// round, so a crowd needs about as many tries as it has people. Measured with
+/// `just rehearse slow-tries` (4.1.4 on surrealkv, attempts held 400 ms, ten
+/// rounds a size): five tries landed all of three at once and 39 of 40 with
+/// four at once; six landed every write of two, three, four and six at once.
+/// Eight at once needed eight and sixteen needed seventeen; a crowd that size
+/// is told it is busy once `RETRY_FOR` is over too.
+///
+/// A person does not wait without end for it. The tries are counted, a request
+/// is cut off at thirty seconds by the door (`xlarge_door::Limits::timeout`)
+/// and a read action by `READ_DEADLINE`, whatever try it is on. A write action
+/// has no deadline of its own, for the reason `READ_DEADLINE` gives.
+pub(super) const LEAST_TRIES: u32 = 6;
+
+/// Whether a write that collided on its `attempt`th try, the first of them at
+/// `started`, is tried again: every retry of a person's write asks here.
+pub(crate) fn worth_another_try(attempt: u32, started: std::time::Instant) -> bool {
+    worth_another_try_for(RETRY_FOR, attempt, started)
+}
+
+fn worth_another_try_for(wait: Duration, attempt: u32, started: std::time::Instant) -> bool {
+    attempt < LEAST_TRIES || started.elapsed() < wait
+}
 
 /// How long a schema waits for the apply another process is making (spec 006).
 ///
@@ -29,7 +60,7 @@ pub(crate) const RETRY_FOR: std::time::Duration = std::time::Duration::from_secs
 /// answers `db.busy` rather than waiting for ever.
 pub(crate) const SCHEMA_RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// A collision that outlasted `RETRY_FOR` is told as what it is to a person:
+/// A collision that outlasted `RETRY_FOR` and `LEAST_TRIES` is told as what it is to a person:
 /// busy, try again in a moment. `db.conflict` never reaches anybody; a record
 /// another person changed since it was read is each module's `.stale`.
 pub fn spent(err: AppError) -> AppError {
@@ -104,8 +135,8 @@ pub(crate) async fn define_again_on_conflict(conn: &Surreal<Any>, text: &str) ->
     define_again_on_conflict_for(conn, text, RETRY_FOR).await
 }
 
-/// Run `run` again while it collides, for `RETRY_FOR` from its first try; a
-/// collision still there is `db.busy` (`spent`). Only for something that is
+/// Run `run` again while it collides, for `RETRY_FOR` from its first try and
+/// `LEAST_TRIES` times at least; a collision still there is `db.busy` (`spent`). Only for something that is
 /// the same sent twice as sent once: a definition, an `UPSERT` of the same
 /// content, a `USE`, live queries a failed opening ended. A transaction of
 /// several statements is `Handle::guarded`'s.
@@ -131,7 +162,9 @@ where
     loop {
         attempt += 1;
         match run().await {
-            Err(err) if err.code == "db.conflict" && started.elapsed() < wait => {
+            Err(err)
+                if err.code == "db.conflict" && worth_another_try_for(wait, attempt, started) =>
+            {
                 tracing::debug!(attempt, "two writers collided; trying again");
                 tokio::time::sleep(pause_before(attempt)).await;
             }

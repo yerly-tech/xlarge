@@ -2,7 +2,7 @@ key = "payroll"
 name = "Payroll"
 group = "organisation"
 edition = "community"
-schema_version = 7
+schema_version = 8
 stage = "beta"
 # A pay card is a person's, read through what employees publishes.
 depends_on = ["employees"]
@@ -12,8 +12,8 @@ uses = ["attendance"]
 [extends]
 schema = []
 actions = [
-  "payroll.rates", "payroll.rate", "payroll.add_rate", "payroll.delete_rate", "payroll.accept",
-  "payroll.load_file", "payroll.settings", "payroll.set_settings",
+  "payroll.rates", "payroll.awaited", "payroll.rate", "payroll.add_rate", "payroll.delete_rate", "payroll.accept",
+  "payroll.take_rate", "payroll.load_file", "payroll.settings", "payroll.set_settings",
   "payroll.cards", "payroll.card", "payroll.add_card",
   "payroll.runs", "payroll.run", "payroll.create_run", "payroll.work_out", "payroll.change_line",
   "payroll.review", "payroll.reopen", "payroll.close", "payroll.cancel",
@@ -87,6 +87,7 @@ legal_years = 10
 "payroll.card" = ["gross", "meal_daily", "travel_daily", "disability", "note"]
 "payroll.runs" = [
   "total_pay", "net", "income_tax", "stamp_tax", "social_security", "employer_cost",
+  "tax_short",
 ]
 "payroll.run" = [
   "extra", "overtime_pay", "gross", "meal_cash", "travel_cash", "total_pay",
@@ -94,7 +95,7 @@ legal_years = 10
   "employer_unemployment", "treasury_discount", "tax_exempt_allowances",
   "disability_deduction", "tax_base", "cumulative_before", "income_tax_worked",
   "min_wage_tax_exemption", "income_tax", "stamp_tax_worked", "stamp_tax_exemption",
-  "stamp_tax", "net", "employer_cost", "social_security",
+  "stamp_tax", "net", "employer_cost", "social_security", "tax_short", "amount",
 ]
 "payroll.payslips" = [
   "extra", "overtime_pay", "gross", "meal_cash", "travel_cash", "total_pay",
@@ -102,7 +103,7 @@ legal_years = 10
   "employer_unemployment", "treasury_discount", "tax_exempt_allowances",
   "disability_deduction", "tax_base", "cumulative_before", "income_tax_worked",
   "min_wage_tax_exemption", "income_tax", "stamp_tax_worked", "stamp_tax_exemption",
-  "stamp_tax", "net", "employer_cost",
+  "stamp_tax", "net", "employer_cost", "tax_short", "amount",
 ]
 "payroll.payslip" = [
   "extra", "overtime_pay", "gross", "meal_cash", "travel_cash", "total_pay",
@@ -110,7 +111,7 @@ legal_years = 10
   "employer_unemployment", "treasury_discount", "tax_exempt_allowances",
   "disability_deduction", "tax_base", "cumulative_before", "income_tax_worked",
   "min_wage_tax_exemption", "income_tax", "stamp_tax_worked", "stamp_tax_exemption",
-  "stamp_tax", "net", "employer_cost",
+  "stamp_tax", "net", "employer_cost", "tax_short", "amount",
 ]
 
 [publishes]
@@ -137,7 +138,8 @@ quantities = [
   "payroll_line.tax_base", "payroll_line.cumulative_before", "payroll_line.income_tax_worked",
   "payroll_line.min_wage_tax_exemption", "payroll_line.income_tax",
   "payroll_line.stamp_tax_worked", "payroll_line.stamp_tax_exemption", "payroll_line.stamp_tax",
-  "payroll_line.net", "payroll_line.employer_cost",
+  "payroll_line.net", "payroll_line.employer_cost", "payroll_line.tax_short",
+  "payroll_line.tax_short_months.*.amount",
 ]
 
 [invariants.later]
@@ -153,6 +155,7 @@ quantities = [
 money = [
   "payroll.add_rate",
   "payroll.delete_rate",
+  "payroll.take_rate",
   "payroll.accept",
   "payroll.load_file",
   "payroll.set_settings",

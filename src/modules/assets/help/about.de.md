@@ -15,7 +15,7 @@ Eine **Anlage** ist etwas, das dem Unternehmen gehört und jahrelang genutzt wir
 4. **Abschreibungsplan** zeigt sie Monat für Monat: was jeder Monat abschreibt, was bis dahin abgeschrieben ist, was sie dann wert ist und welche Monate gebucht sind.
 
 ## Gut zu wissen
-- Der Plan ist linear: Anschaffungskosten weniger Restwert, geteilt durch die Nutzungsdauer, auf den Cent gerundet, ab dem Monat nach der Anschaffung; der letzte Monat nimmt den Rest, damit die Monate genau aufgehen.
+- Der Plan ist linear: Anschaffungskosten weniger Restwert, geteilt durch die Nutzungsdauer, auf die kleinste Einheit der Währung des Arbeitsbereichs gerundet, ab dem Monat nach der Anschaffung; der letzte Monat nimmt den Rest, damit die Monate genau aufgehen.
 - Jede Nacht wird der gerade beendete Monat den Büchern gemeldet, einmal je Anlage und Monat: das Aufwandskonto ihrer Art (770, wenn der Inhaber nichts anderes sagt) gegen die kumulierte Abschreibung (257). Eine Führungskraft kann einen Monat mit Namen buchen, mit **Abschreibung eines Monats buchen** unter **Anlagearten**.
 - Ausgemustert wird eine Anlage ab dem Monat ihrer Ausmusterung nicht mehr abgeschrieben. Ist ein Monat gebucht, ändern sich Anschaffungskosten, Restwert, Nutzungsdauer, Tag und Art nicht mehr; Name und Notiz schon.
 - Ein Code ist einer, wie auch immer er geschrieben wird: DB-001 und db-001 sind dieselbe Anlage.

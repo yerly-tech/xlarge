@@ -20,7 +20,7 @@ Tax rates set the VAT of quote, order, purchase and invoice lines. A workspace s
 - A code is kept in capitals and used once; a second rate with the same code is refused.
 - A rate is a per cent between 0 and 100.
 - A formula, when the rate has one, is the tax amount instead of the per cent. It may name base, quantity, unit_price, rate, weight, volume and category. A formula that cannot be read, or that names anything else, is refused when the rate is saved. The amount is rounded to the currency's minor unit, half up. The formula never changes afterwards; a new formula is a new rate.
-- A rate's per cent and what it is for never change afterwards; its name and its declaration tag can be corrected. The tag names the line a return will sum. It is not a KDV-1 box: those boxes are enterprise filing. When a rate changes, add a new one and put the old one away. That way every document written at the old rate keeps its meaning.
+- A rate's per cent and what it is for never change afterwards; its name and its declaration tag can be corrected. The tag names the line a return will sum. It is not a KDV-1 box: XL does not fill in the VAT return. When a rate changes, add a new one and put the old one away. That way every document written at the old rate keeps its meaning.
 - An invoice line copies the tag of the rate it was written at. A report sums the VAT of issued invoices by that tag. A line with no tag is left out, and a later change of the rate's tag does not move a line already issued.
 - A rate put away leaves the list and every picker, but the documents that used it keep it.
 - Selling documents offer only the selling rates, and purchase orders only the buying rates.

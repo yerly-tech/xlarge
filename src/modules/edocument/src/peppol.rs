@@ -558,6 +558,9 @@ fn tag(xml: &str, name: &str) -> Option<String> {
     Some(from[..to].to_string())
 }
 
+/// Hundredths in every currency, which is all the file can carry: EN 16931's
+/// BR-DEC rules, "The allowed maximum number of decimals for the Invoice line
+/// net amount (BT-131) is 2", and the same for every total and VAT amount.
 fn money(text: &str) -> Result<i64> {
     use rust_decimal::Decimal;
     use rust_decimal::RoundingStrategy;

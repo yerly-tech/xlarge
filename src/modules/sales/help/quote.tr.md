@@ -25,4 +25,4 @@ Teklif, bir müşteriye ne sunduğunuzu satır satır ve tek bir para biriminde 
 - Gönderilmiş ya da reddedilmiş bir teklifi değiştirmek için **Revize et**'e tıklayın: yeni bir taslak açılır, eskisi **Revize edildi** olur. Kabul edilmiş teklif revize edilmez.
 - Teklif kabul edildiğinde sahip ve yöneticilere haber verilir; **Siparişe çevir** onu bir kez satış siparişine çevirir.
 - Bir satış ekibi, lideri ve üyeleriyle birlikte teklife yazılabilir. Teklif ekranı ekibin adını gösterir.
-- Bir satırın marjı, net tutarından maliyeti düşülmüş halidir, tam kuruş olarak. Maliyet yoksa ya da teklif başka bir para birimindeyse marj Bilinmiyor'dur, asla 0 değil. Sıfır, satırın maliyetine satıldığı anlamına gelir.
+- Bir satırın marjı, net tutarından maliyeti düşülmüş halidir, para biriminin en küçük biriminin tam sayısı olarak. Maliyet yoksa ya da teklif başka bir para birimindeyse marj Bilinmiyor'dur, asla 0 değil. Sıfır, satırın maliyetine satıldığı anlamına gelir.

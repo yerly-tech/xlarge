@@ -149,7 +149,7 @@ pub(crate) async fn add_location_in(
 
 /// The warehouse a place is on, by id. Read on the editor connection: a
 /// company session would not see another company's warehouse.
-async fn place_warehouse(handle: &Handle, place: &str) -> Result<Option<String>> {
+pub(crate) async fn place_warehouse(handle: &Handle, place: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()
         .query(

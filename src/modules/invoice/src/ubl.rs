@@ -85,7 +85,7 @@ fn scheme(tax_number: Option<&str>) -> &'static str {
 /// The rules take two decimals. A currency counted in thousandths is written
 /// with two where its third is nought.
 fn amount(tag: &str, mut value: Decimal, currency: &str) -> String {
-    if value.scale() > 2 && value.round_dp(2) == value {
+    if value.scale() > 2 && value.normalize().scale() <= 2 {
         value.rescale(2);
     }
     format!(

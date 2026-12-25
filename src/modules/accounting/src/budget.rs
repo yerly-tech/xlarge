@@ -203,9 +203,9 @@ fn signed(kind: &str, debit: Decimal, credit: Decimal) -> Decimal {
 }
 
 /// The actuals of one stored line, read from the journal the way the block
-/// event reads them: VUK rows over the line's days, portions in kurus over
-/// 100, nothing stored beside the line.
-fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
+/// event reads them: VUK rows over the line's days, portions as whole minor
+/// units at the currency's `places`, nothing stored beside the line.
+fn usage(line: &StoredLine, flat: &[FlatLine], places: u32) -> Decimal {
     let sign = if is_credit_normal(&line.account_kind) {
         -Decimal::ONE
     } else {
@@ -219,7 +219,7 @@ fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
                 .filter(|bit| &bit.account == cost_centre)
                 .map(|bit| bit.kurus)
                 .sum();
-            sign * Decimal::new(kurus, 2)
+            sign * Decimal::new(kurus, places)
         }
         None => {
             let (debit, credit) = own
@@ -229,6 +229,26 @@ fn usage(line: &StoredLine, flat: &[FlatLine]) -> Decimal {
             signed(&line.account_kind, debit, credit)
         }
     }
+}
+
+/// The places of the workspace's currency, which a portion is stored at.
+async fn places(ctx: &Ctx) -> Result<u32> {
+    xlarge_platform::money::base_places(ctx, xlarge_module_currency::published::places_of).await
+}
+
+/// Put the currency's places on the lines written before a line kept them.
+/// The posting run calls this before it writes portions, and nothing else
+/// writes new ones. A currency of two places changes no line.
+pub async fn keep_places(ctx: &Ctx) -> Result<()> {
+    ctx.handle()
+        .guarded(
+            "UPDATE budget_line SET places = $places, version = version + 1
+             WHERE (places ?? 2) != $places;",
+        )
+        .bind("places", places(ctx).await?)
+        .run()
+        .await?;
+    Ok(())
 }
 
 /// Every budget line with its actuals against the amount, the budgets
@@ -289,9 +309,10 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
         }
         _ => Vec::new(),
     };
+    let places = places(ctx).await?;
     let mut lines = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
-        let actual = usage(&row, &flat);
+        let actual = usage(&row, &flat, places);
         let remaining = row.amount - actual;
         lines.push(Line {
             id: row.id,
@@ -495,8 +516,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
                  account = type::record('account', $account),
                  analytic = IF ($analytic ?? NONE) = NONE THEN NONE
                      ELSE type::record('analytic_account', $analytic) END,
-                 amount = type::decimal($amount);",
+                 amount = type::decimal($amount), places = $places;",
         )
+        .bind("places", places(ctx).await?)
         .bind("id", id.clone())
         .bind("budget", budget.id.clone())
         .bind("account", account)

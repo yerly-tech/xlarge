@@ -28,7 +28,7 @@ pub struct Ask {
     pub to: String,
 }
 
-/// Whole kuruş for one ask. The books keep lira; the answer is kuruş.
+/// One ask, in whole minor units of the books' currency at its own places.
 pub trait AccountFigures: Send + Sync {
     fn figure<'a>(
         &'a self,
@@ -81,8 +81,8 @@ fn a_day(text: &str, field: &str) -> Result<String> {
 }
 
 /// Work a tile's formula out. Calls are resolved through `port` first, in
-/// whole kuruş, and the engine then sees only decimals. The one rounding is
-/// the final value, to a whole kuruş, half to even.
+/// whole minor units, and the engine then sees only decimals. The one rounding
+/// is the final value, to a whole minor unit, half to even.
 pub async fn evaluate_with(
     ctx: &Ctx,
     formula: &str,

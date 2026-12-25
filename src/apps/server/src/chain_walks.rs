@@ -349,11 +349,9 @@ async fn a_live_sign_in_code_is_not_written_to_the_log() {
 
     let server = ready().await;
     let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let dispatch =
-        tracing::Dispatch::new(tracing_subscriber::registry().with(Written(written.clone())));
-    // Scoped to this thread, not the process: another test in this binary
-    // installs the global one and asserts that it is alone in doing so.
-    let guard = tracing::dispatcher::set_default(&dispatch);
+    let listening = xlarge_platform::test_support::log::listen(
+        tracing_subscriber::registry().with(Written(written.clone())),
+    );
 
     let (status, body) = server
         .post(
@@ -365,13 +363,7 @@ async fn a_live_sign_in_code_is_not_written_to_the_log() {
             None,
         )
         .await;
-    drop(guard);
-    // A scoped subscriber's interest is global: every call site it sees
-    // stays enabled after the guard is gone, and a later walk that touches
-    // SurrealDB took its trace path and overflowed a 2 MiB stack. Rebuild
-    // once the subscriber is gone, so the rest of the binary sees the one
-    // it actually has.
-    tracing::callsite::rebuild_interest_cache();
+    drop(listening);
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["sent"], true, "{body}");
 

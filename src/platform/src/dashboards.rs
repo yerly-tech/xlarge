@@ -525,12 +525,13 @@ async fn draw_card(ctx: &Ctx, registry: &registry::Registry, card: &Drawn<'_>) -
             Err(err) if withheld(&err) => return Ok(refused),
             Err(err) => return Err(err),
         };
+    let places = crate::money::own_places(ctx).await?;
     let mut body = match card.kind {
         "number" => serde_json::json!({
-            "value": total(&rows, card.measure)?,
+            "value": total(&rows, card.measure, places)?,
         }),
         "chart" => serde_json::json!({
-            "points": points(&rows, card.by, card.measure)?,
+            "points": points(&rows, card.by, card.measure, places)?,
         }),
         "list" => serde_json::json!({
             "columns": card.columns,
@@ -551,7 +552,7 @@ async fn draw_card(ctx: &Ctx, registry: &registry::Registry, card: &Drawn<'_>) -
     Ok(body)
 }
 
-/// Whole kuruş, or unknown when the books cannot answer. Unknown is not zero.
+/// Whole minor units of the books' currency, or unknown when the books cannot answer. Unknown is not zero.
 async fn draw_formula(ctx: &Ctx, card: &Drawn<'_>) -> Result<Value> {
     let unknown = serde_json::json!({
         "kind": card.kind,
@@ -576,24 +577,24 @@ async fn draw_formula(ctx: &Ctx, card: &Drawn<'_>) -> Result<Value> {
     }
 }
 
-fn total(rows: &[Value], measure: &str) -> Result<i64> {
+fn total(rows: &[Value], measure: &str, places: u32) -> Result<i64> {
     if measure == "count" {
         return i64::try_from(rows.len()).map_err(|_| AppError::new("views.bad_amount"));
     }
     let Some(field) = measure.strip_prefix("sum:") else {
         return Err(AppError::new("views.bad_field").on_field("measure"));
     };
-    let groups = crate::arrange::fold(rows, &[], &[field.to_string()])?;
+    let groups = crate::arrange::fold(rows, &[], &[field.to_string()], places)?;
     if groups.is_empty() {
         return Ok(0);
     }
     whole(&groups[0]["sums"][field])
 }
 
-fn points(rows: &[Value], by: &str, measure: &str) -> Result<Vec<Value>> {
+fn points(rows: &[Value], by: &str, measure: &str, places: u32) -> Result<Vec<Value>> {
     let sum = measure.strip_prefix("sum:");
     let money: Vec<String> = sum.map(|field| vec![field.to_string()]).unwrap_or_default();
-    let groups = crate::arrange::fold(rows, &[by.to_string()], &money)?;
+    let groups = crate::arrange::fold(rows, &[by.to_string()], &money, places)?;
     let mut points = Vec::with_capacity(groups.len());
     for group in groups {
         let label = group

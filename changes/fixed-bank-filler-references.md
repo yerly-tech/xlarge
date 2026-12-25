@@ -1,0 +1,1 @@
+- A bank statement whose lines all carry the same reference (`NONREF`, `0`, `9999999999`) now loads. Such a filler was taken for the line's own number: a file of several lines was refused, and the next day's line was left out as already known. A line is now told by its day, amount, text and place among equal lines, and loading the same file twice still adds nothing.

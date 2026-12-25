@@ -57,7 +57,7 @@ fn cart(step: Option<&str>, extras: &[&str]) -> CheckoutPage {
         delivery_kurus: None,
         discount_kurus: 0,
         total_kurus: 1500,
-        currency: "TRY".into(),
+        tender: xlarge_module_website::tender::Tender::lira(),
         coupon: None,
         coupon_notice: None,
         distance_href: None,

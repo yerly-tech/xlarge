@@ -4,8 +4,10 @@ group = "organisation"
 edition = "community"
 schema_version = 3
 depends_on = ["employees"]
-# A catering's supplier, where the workspace has partners.
-uses = ["partners"]
+# A catering's supplier, where the workspace has partners. How many places the
+# workspace's currency has: the answer is the list the currency module's crate
+# carries, so a workspace without that module has it.
+uses = ["partners", "currency"]
 
 [extends]
 schema = []

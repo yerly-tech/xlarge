@@ -23,4 +23,4 @@ Ein Kundenauftrag hält fest, was der Kunde geliefert haben möchte. Er entsteht
 - Ein Angebot wird nur einmal zum Auftrag.
 - **Verkäufer** ist, wer den Auftrag geschrieben hat; im Entwurf lässt sich das ändern. **Verkaufsleistung** zählt bestätigte Aufträge je Verkäufer.
 - Ein auf dem Angebot genanntes Verkaufsteam wird auf den daraus geschriebenen Auftrag kopiert. Der Auftragsbildschirm zeigt den Namen des Teams.
-- Die Marge einer Position ist ihr Netto abzüglich der Kosten, in ganzen Kuruş. Ohne Kosten, oder bei einem Auftrag in einer anderen Währung, steht Unbekannt, nie 0. Null heißt, die Position wurde zum Einstand verkauft.
+- Die Marge einer Position ist ihr Netto abzüglich der Kosten, eine ganze Zahl der kleinsten Währungseinheit. Ohne Kosten, oder bei einem Auftrag in einer anderen Währung, steht Unbekannt, nie 0. Null heißt, die Position wurde zum Einstand verkauft.

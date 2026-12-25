@@ -30,10 +30,10 @@ xlarge-catalog = { workspace = true }
 xlarge-platform = { workspace = true }
 
 [dev-dependencies]
+# The log a test reads (`test_support::log`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 # The door is exercised as a router, serving a product of the test's own.
 tower = { workspace = true }
-# One guard test reads the line a refusal writes, as a caller's log would.
-tracing-subscriber = { workspace = true }
 # The mount helper is tested against real module crates (spec 166), the way a
 # product outside the workspace mounts them by git at a pin. The small set
 # mounts expense and tax and carries what expense declares (spec 178 A40);
