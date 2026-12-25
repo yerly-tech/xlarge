@@ -25,6 +25,10 @@ pub(super) struct World {
 }
 
 pub(super) async fn ready() -> Result<World> {
+    ready_in(None).await
+}
+
+async fn ready_in(base_currency: Option<String>) -> Result<World> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -32,7 +36,7 @@ pub(super) async fn ready() -> Result<World> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency,
             state: None,
         },
     )
@@ -451,5 +455,35 @@ async fn analytic_report_reads_one_ledger() -> Result<()> {
         .await?;
     assert_eq!(through["ledger"], "TFRS_IFRS");
     assert_eq!(through["rows"][0]["kurus"], 700);
+    Ok(())
+}
+
+#[tokio::test]
+async fn printed_totals_match_both_sides_of_the_journal_in_the_books_currency() -> Result<()> {
+    for (currency, net, vat, total) in [
+        ("TRY", "10.01", "2.09", "12.10"),
+        ("JPY", "11", "2", "13"),
+        ("KWD", "10.001", "2.002", "12.003"),
+    ] {
+        let world = ready_in(Some(currency.into())).await?;
+        ledger::add_entry(
+            &world.ctx,
+            NewEntry {
+                day: Some("2026-09-10".into()),
+                description: "Cash sale".into(),
+                lines: vec![
+                    line("100", None, total, ""),
+                    line("600", None, "", net),
+                    line("391", None, "", vat),
+                ],
+            },
+        )
+        .await?;
+        let report = statements::trial_balance(&world.ctx, days()).await?;
+        assert_eq!(report.debit, d(net) + d(vat));
+        assert_eq!(report.credit, report.debit);
+        assert_eq!(report.printed["closing"][0]["value"], total);
+        assert_eq!(report.printed["closing"][1]["value"], total);
+    }
     Ok(())
 }
