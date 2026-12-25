@@ -227,18 +227,32 @@ fn withholding_subtotal(share: &WithholdingShare, currency: &str) -> String {
     out
 }
 
-/// Document-level WithholdingTaxTotal: one block, a subtotal per code.
+impl WithholdingShare {
+    /// Whether the two add up to a tax the revenue administration still takes
+    /// for its base: within one smallest amount. Rounded lines can add up past it.
+    fn adds_up_with(&self, other: &Self) -> bool {
+        let due = (self.taxable + other.taxable) * self.fraction;
+        let unit = Decimal::new(1, other.withheld.scale());
+        (self.withheld + other.withheld - due).abs() <= unit
+    }
+}
+
+/// Document-level WithholdingTaxTotal: one block, a subtotal per code. On a
+/// note (`within`) a line that would take its code's subtotal out of the range
+/// has one of its own, as each line's VAT has.
 fn withholding_total(
     lines: impl Iterator<Item = WithholdingShare>,
     withheld: Decimal,
     currency: &str,
+    within: bool,
 ) -> String {
     let mut shares: Vec<WithholdingShare> = Vec::new();
     for line in lines {
-        match shares
-            .iter_mut()
-            .find(|share| share.code == line.code && share.fraction == line.fraction)
-        {
+        match shares.iter_mut().find(|share| {
+            share.code == line.code
+                && share.fraction == line.fraction
+                && (!within || share.adds_up_with(&line))
+        }) {
             Some(share) => {
                 share.taxable += line.taxable;
                 share.withheld += line.withheld;
@@ -394,6 +408,7 @@ pub fn document_with_gln(
             .filter_map(WithholdingShare::invoice_line),
         invoice.withheld,
         currency,
+        false,
     );
     // The cash-rounding plug is part of the extension and of what is payable,
     // and it carries no VAT (spec 178).
@@ -556,6 +571,7 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         note.lines.iter().filter_map(WithholdingShare::note_line),
         note.withheld,
         currency,
+        true,
     );
     x += "<cac:LegalMonetaryTotal>";
     x += &amount("LineExtensionAmount", note.net, currency);

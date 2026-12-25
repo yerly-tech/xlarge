@@ -1,38 +1,36 @@
 //! What a line's price credits and customer returns take of its VAT and its
 //! withholding, whatever their order.
 //!
-//! Both count from one running total. After every document the VAT taken back
-//! is the line's rate on the net taken back so far, rounded once, and the
-//! withholding is the line's fraction of that VAT, rounded once. The document
-//! takes the difference, and the one that ends the line takes what is left of
-//! it. A void removes the last document of its line, so it moves the total
-//! back to where it stood.
+//! One rule holds for every document, the last of a line too: its VAT is what
+//! its own net carries at the line's rate, its withholding what that VAT
+//! carries at the line's fraction, each within one smallest amount of the
+//! currency, and the withholding is never above the VAT. The revenue
+//! administration judges each file alone and allows that much (0.01 in lira).
+//! `share_of` is the only place that decides it, and nothing narrows or
+//! widens what it answers.
 //!
-//! The difference of two rounded totals is less than one smallest amount of
-//! the currency from the document's own net times the rate. That is what the
-//! revenue administration's file allows (0.01 in lira).
+//! Inside that range the documents of a line count from one running total.
+//! After each, the VAT taken back is the line's rate on the net taken back so
+//! far, rounded once, and the withholding the line's fraction of that VAT,
+//! rounded once. The one that ends the line asks for what is left of it. A
+//! void removes the last document of its line, so it moves the total back to
+//! where it stood.
 //!
-//! What holds, and what does not:
+//! What follows from it:
 //! - Of a line whose own VAT and withholding are its rates, rounded once, every
-//!   running total is its rate, rounded once. Each line rounded on its own is
-//!   such a line.
+//!   running total is its rate, rounded once, and the last document takes
+//!   exactly what is left. Each line rounded on its own is such a line.
 //! - An invoice rounded on its total can leave a line further from its rate.
-//!   The running total then lies between the rate, rounded once, and the
-//!   line's own difference from it, so it is never further off than the
-//!   invoice's line is. It is off only where meeting the rate would put this
-//!   document, or the rest of the line taken back in one piece, more than one
-//!   smallest amount from its own net's tax, or its withholding above its VAT.
-//! - Some orders of documents could have met the rate every time, had the
-//!   later ones been known. They are not known when the first is written, and
-//!   its file is judged alone, so the tolerance wins over the running total.
-//!   Of 1 x 0.02, 1 x 0.02 and 3 x 0.02 at 20% the last line has 0.02 of VAT.
-//!   A first 0.02 of it takes 0.01, not 0.00: the 0.04 that stay may come
-//!   back as one, and 0.02 on 0.04 is 0.012 from the rate.
-//! - The document that ends a line takes what is left of it, so the sum is the
-//!   line's own. Only of a line more than one smallest amount from its rate can
-//!   that last one be further than the tolerance from its own net's tax.
-//! - What a build before schema 39 rounded document by document can leave a
-//!   rest no document can carry. `closing` posts that on its own.
+//!   The running total then moves towards the line's own difference only where
+//!   meeting the rate would put this document, or the rest of the line taken
+//!   back in one piece, out of the range. Which documents follow is not known
+//!   when one is written. Of 1 x 0.02, 1 x 0.02 and 3 x 0.02 at 20% the last
+//!   line has 0.02 of VAT. A first 0.02 of it takes 0.01, not 0.00: the 0.04
+//!   that stay may come back as one, and 0.02 on 0.04 is 0.012 from the rate.
+//! - What the last document's range leaves on the line, or has taken past it,
+//!   `closing` posts on its own. That is so of a line the total rounded too far
+//!   from its rate, and of one a build before schema 39 reversed in part. Until
+//!   the line ends its documents can have taken more tax than it has.
 use xlarge_platform::formula;
 
 use super::*;
@@ -50,37 +48,47 @@ fn rate_of(line: &Line) -> Result<Decimal> {
     formula::divide(line.row.vat_rate, Decimal::ONE_HUNDRED)
 }
 
-/// The smallest and the largest tax a file may carry on `base`.
-fn allowed(base: Decimal, rate: Decimal, places: u32) -> Result<(Decimal, Decimal)> {
-    use rust_decimal::RoundingStrategy::{ToNegativeInfinity, ToPositiveInfinity};
-    if base <= Decimal::ZERO {
-        return Ok((Decimal::ZERO, Decimal::ZERO));
-    }
-    let due = formula::multiply(base, rate)?;
-    let unit = Decimal::new(1, places);
-    Ok((
-        (due - unit)
-            .round_dp_with_strategy(places, ToPositiveInfinity)
-            .max(Decimal::ZERO),
-        (due + unit).round_dp_with_strategy(places, ToNegativeInfinity),
-    ))
-}
-
-/// One tax of a document on `base`, when the line has `left` of the tax and
-/// `stays` of the base after it. `wanted` brings the running total to the
-/// rate. It moves only as far as the rest of the line needs to stay within the
-/// tolerance, and never out of the document's own.
+/// One tax of a document: what the line asks for, as far as a file with this
+/// `base` may carry it at `rate`. The line asks for `wanted`, which brings the
+/// running total to the rate, moved as far as the rest of the line needs: it
+/// has `left` of the tax before this document and `stays` of the base after
+/// it. The last document is asked for all that is left, and nothing stays.
+/// Where the file may not say what is asked, it says the tax of its own base,
+/// rounded towards it. `capped` is a withholding, never above its VAT.
 fn share_of(
     wanted: Decimal,
     left: Decimal,
-    base: Decimal,
-    stays: Decimal,
+    [base, stays]: [Decimal; 2],
     rate: Decimal,
+    capped: bool,
     places: u32,
 ) -> Result<Decimal> {
-    let (least, most) = allowed(stays, rate, places)?;
-    let (low, high) = allowed(base, rate, places)?;
-    Ok(wanted.max(left - most).min(left - least).max(low).min(high))
+    use rust_decimal::RoundingStrategy::{ToNegativeInfinity, ToPositiveInfinity};
+    let up = |tax: Decimal| tax.round_dp_with_strategy(places, ToPositiveInfinity);
+    let down = |tax: Decimal| tax.round_dp_with_strategy(places, ToNegativeInfinity);
+    let unit = Decimal::new(1, places);
+    let range = |base: Decimal| -> Result<(Decimal, Decimal, Decimal)> {
+        if base <= Decimal::ZERO {
+            return Ok(Default::default());
+        }
+        let due = formula::multiply(base, rate)?;
+        let most = down(due + unit);
+        Ok((
+            up(due - unit).max(Decimal::ZERO),
+            due,
+            if capped { most.min(base) } else { most },
+        ))
+    };
+    let (least, _, most) = range(stays)?;
+    let asked = wanted.max(left - most).min(left - least);
+    let (low, due, high) = range(base)?;
+    Ok(if asked > high {
+        up(due)
+    } else if asked < low {
+        down(due)
+    } else {
+        asked
+    })
 }
 
 impl Credits {
@@ -97,40 +105,39 @@ impl Credits {
         places: u32,
     ) -> Result<(Decimal, Decimal)> {
         let before = self.lines.get(&line.row.id).cloned().unwrap_or_default();
-        let left = self.left(invoice, line);
-        let total = before.net + net;
-        if last || total >= line.net {
-            return Ok((left.vat, left.withheld.min(left.vat)));
-        }
         let rate = rate_of(line)?;
-        let of_line = (line.vat - before.vat).max(Decimal::ZERO);
-        let due = crate::notes::amounts(total, line, places)?.1;
-        let vat = share_of(
-            due - before.vat,
-            of_line,
-            net,
-            line.net - total,
-            rate,
-            places,
-        )?
-        .min(left.vat);
         let fraction = line.row.withholding_fraction;
-        let held = crate::invoices::withheld_of(before.vat + vat, fraction, places)?;
-        let held_left = (line.withheld - before.withheld).max(Decimal::ZERO);
-        let stays = of_line - vat;
-        let held = share_of(
-            held - before.withheld,
-            held_left,
-            vat,
-            stays,
-            fraction.unwrap_or_default(),
-            places,
-        )?
-        // The rest of the line withholds no more than its VAT either.
-        .max(held_left - stays)
-        .min(left.withheld)
-        .min(vat)
-        .max(Decimal::ZERO);
+        let share = fraction.unwrap_or_default();
+        let total = before.net + net;
+        // A down payment taken off the invoice ends it before its lines do.
+        let ends = self.total.net + net >= invoice.net;
+        if last || total >= line.net || ends {
+            // The invoice's own rest counts only then: until it ends, a line
+            // that has not may have given back more tax than it has.
+            let left = if ends {
+                self.left(invoice, line)
+            } else {
+                let rest = Returned::of_line(line).less(&before);
+                Returned {
+                    net: rest.net,
+                    vat: rest.vat.max(Decimal::ZERO),
+                    withheld: rest.withheld.max(Decimal::ZERO),
+                }
+            };
+            let alone = [net, Decimal::ZERO];
+            let vat = share_of(left.vat, left.vat, alone, rate, false, places)?;
+            let alone = [vat, Decimal::ZERO];
+            let held = share_of(left.withheld, left.withheld, alone, share, true, places)?;
+            return Ok((vat, held));
+        }
+        let left = (line.vat - before.vat).max(Decimal::ZERO);
+        let due = crate::notes::amounts(total, line, places)?.1;
+        let bases = [net, line.net - total];
+        let vat = share_of(due - before.vat, left, bases, rate, false, places)?;
+        let bases = [vat, left - vat];
+        let left = (line.withheld - before.withheld).max(Decimal::ZERO);
+        let due = crate::invoices::withheld_of(before.vat + vat, fraction, places)?;
+        let held = share_of(due - before.withheld, left, bases, share, true, places)?;
         Ok((vat, held))
     }
 }

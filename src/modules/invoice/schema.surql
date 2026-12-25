@@ -2,8 +2,8 @@
 -- VAT and withholding on price note lines and base withholding on notes.
 -- The invoice version orders reversals even when a return was opened
 -- before its lines were added. Missing amounts retain the previous rules.
--- What such older rows leave of a line is kept in `reversal_closings` when a
--- later note or return ends it.
+-- What the documents of a line leave of its taxes, or took too much, is kept
+-- in `reversal_closings` when a note or return ends it.
 --
 -- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
 -- person entered at issue. Issued invoices keep the kind they have.
@@ -388,7 +388,7 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
         <decimal> math::sum(SELECT VALUE issued_withheld FROM invoice_line
             WHERE invoice = $invoice AND issued_withheld != NONE)
     ELSE $withheld END;
-    -- What older reversals left of a line that has ended since (schema 39).
+    -- What the reversals of a line left of it when it ended (schema 39).
     LET $closings = $this.reversal_closings ?? [];
     LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat)
         - math::sum($closings.withheld)) / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
@@ -572,12 +572,14 @@ DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON invoice
     WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
         AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
     THEN { THROW '{"code":"invoice.kept","field":"state"}' };
--- Schema 39. Reversals from before it rounded each document alone. When a note
--- or a return ends such a line, what they left of its net, VAT and withholding
--- is kept here beside that document, never written into an old one: signed, in
--- whole minor units, in the invoice's currency and (`base_`) the workspace's.
--- The posting run posts each as an entry of its own. Voiding that return
--- appends the opposite. An invoice with no older reversal never has the field.
+-- Schema 39. Every note and return says the tax of its own net. Rounding on
+-- the invoice's total, and reversals from before schema 39, which rounded each
+-- document alone, can leave a line with a little more or less. When a note or
+-- a return ends such a line, that is kept here beside the document, never
+-- written into one: signed, in whole minor units, in the invoice's currency
+-- and (`base_`) the workspace's. The posting run posts each as an entry of its
+-- own. Voiding that return appends the opposite. An invoice whose documents
+-- add up to its lines never has the field.
 DEFINE FIELD OVERWRITE reversal_closings ON invoice TYPE option<array<object>>;
 DEFINE FIELD OVERWRITE reversal_closings.*.document ON invoice TYPE string;
 DEFINE FIELD OVERWRITE reversal_closings.*.line ON invoice TYPE string;
@@ -1416,7 +1418,20 @@ DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_not
                     ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END
                 FROM invoice_note_line
                 WHERE invoice = $after.invoice AND document.direction = 'credit');
-            IF $credited > $gross {
+            -- The differences those notes closed count with them. VAT past
+            -- the invoice's own does not: the document that ends its line
+            -- gives it back.
+            LET $closings = ($invoice.reversal_closings ?? [])[WHERE string::starts_with(document, 'note:')];
+            LET $unit = [1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec;
+            LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat)) / $unit;
+            LET $past = IF array::len($unkept) = 0 AND $invoice.state != 'draft' THEN
+                $credited - <decimal> math::sum(SELECT VALUE fn::money_half_up(net, $places)
+                    FROM invoice_note_line
+                    WHERE invoice = $after.invoice AND document.direction = 'credit')
+                + <decimal> math::sum($closings.vat) / $unit
+                - <decimal> math::sum(SELECT VALUE issued_vat FROM invoice_line WHERE invoice = $invoice)
+            ELSE 0dec END;
+            IF $credited + $closed - math::max([$past, 0dec]) > $gross {
                 THROW '{"code":"invoice.credit_exceeds_invoice","field":"net"}'
             };
             -- The action also checks older invoices without frozen line amounts.

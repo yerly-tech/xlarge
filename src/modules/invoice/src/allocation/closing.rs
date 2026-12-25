@@ -1,13 +1,15 @@
-//! What older builds left on a line, closed once the line is wholly taken back.
+//! What the documents of a line did not take back, or took too much, closed once
+//! the line is wholly taken back.
 //!
-//! Before schema 39 each return rounded its own share and a price credit gave
-//! back no withholding. Those documents and their entries stay as they are, so
-//! together they can have taken a little more or less than their part of the
-//! line. The document that ends the line stays a document a person can read,
-//! its withholding no more than its VAT, and takes what it can. What is still
-//! missing, or was taken too much, is stored here beside it and posted as an
-//! entry of its own. An invoice with no reversal from before schema 39 never
-//! gets one: its last document takes exactly what is left.
+//! Every note and return says the tax of its own net (`running`), the last one
+//! too, so together they can end a little off the line. There are two causes.
+//! Rounding on the invoice's total can put more or less tax on a line than any
+//! file may carry on its net. And before schema 39 each return rounded its own
+//! share and a price credit gave back no withholding; those documents and
+//! their entries stay as they are. What is still missing when the line ends,
+//! or was taken too much, is stored here beside the document that ended it and
+//! posted as an entry of its own. An invoice whose documents add up to its
+//! lines never gets one.
 
 use super::*;
 
@@ -81,20 +83,25 @@ pub(crate) struct Ending<'a> {
     pub words: String,
 }
 
-/// The words of the entry, naming the invoice.
-pub(crate) fn words(language: &str, invoice: &Invoice) -> String {
+/// The words of the entry, naming the invoice. `credits` are counted with the
+/// document that ends the line.
+pub(crate) fn words(language: &str, invoice: &Invoice, credits: &Credits) -> String {
     xlarge_platform::i18n::say_from(
         crate::dictionary,
         language,
-        "invoice.closes_an_old_difference",
+        if credits.older.is_empty() {
+            "invoice.closes_a_difference"
+        } else {
+            "invoice.closes_an_old_difference"
+        },
         &[("number", invoice.row.number.as_deref().unwrap_or_default())],
     )
 }
 
 impl Credits {
     /// What stays of `line`, or of the whole invoice, when a document counted
-    /// here has just ended it: none when it did not, when nothing stays, or
-    /// when no older build took a part. `lines` are `reversible` ones.
+    /// here has just ended it: none when it did not, or when nothing stays.
+    /// `lines` are `reversible` ones.
     pub(crate) fn stays(
         &self,
         invoice: &Returned,
@@ -102,11 +109,9 @@ impl Credits {
         line: &Line,
         places: u32,
     ) -> Option<Returned> {
-        if self.older.is_empty() {
-            return None;
-        }
         // Each old reversal rounded its net by half a unit at most. More than
-        // that past a line is an old credit a person meant.
+        // that past a line is an old credit a person meant. This build never
+        // takes more net than a line has.
         let rounded = |net: Decimal, rows: i64| {
             net <= Decimal::ZERO && -net <= Decimal::new(rows, places) / Decimal::TWO
         };
@@ -128,7 +133,7 @@ impl Credits {
                 whole
             } else {
                 let id = &line.row.id;
-                let rows = *self.older.get(id)?;
+                let rows = self.older.get(id).copied().unwrap_or_default();
                 let own = Returned::of_line(line).less(self.lines.get(id)?);
                 if !rounded(own.net, rows) {
                     return None;
@@ -141,7 +146,13 @@ impl Credits {
 
 impl Standing {
     /// Counts a document that settles, or a difference, as recorded.
-    fn count(&mut self, settled: i64, taken: i64, of: &Returned, base: (i64, i64)) -> Result<()> {
+    pub(super) fn count(
+        &mut self,
+        settled: i64,
+        taken: i64,
+        of: &Returned,
+        base: (i64, i64),
+    ) -> Result<()> {
         self.settled = plus(self.settled, settled)?;
         self.taken = plus(self.taken, taken)?;
         self.credits.total.net += of.net;

@@ -358,7 +358,7 @@ quantities = [
   # workspace's own currency, in whole minor units, stored when each was
   # recorded; the rate a payment's money arrived at and a refund's left at.
   "invoice.base_net", "invoice.base_vat", "invoice.base_owed", "invoice.settlement_fx.*.amount",
-  # What older reversals left of a line, closed with the document that ended it.
+  # What its reversals left of a line, closed with the document that ended it.
   "invoice.reversal_closings.*.position", "invoice.reversal_closings.*.net",
   "invoice.reversal_closings.*.vat", "invoice.reversal_closings.*.withheld",
   "invoice.reversal_closings.*.base_settled", "invoice.reversal_closings.*.base_vat",

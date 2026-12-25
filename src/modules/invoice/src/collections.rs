@@ -107,8 +107,8 @@ pub(crate) struct Settled {
     pub returned_withheld: Decimal,
     pub payments: Vec<Payment>,
     pub returns: Vec<ReturnRow>,
-    /// Price credit notes, net of withholding, and what older reversals left
-    /// of a line that has ended since.
+    /// Price credit notes, net of withholding, and what was closed beside the
+    /// documents that ended a line.
     pub credited: Decimal,
     /// Price debit notes, net of withholding. They raise what is owed.
     pub debited: Decimal,

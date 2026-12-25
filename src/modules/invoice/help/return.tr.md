@@ -18,8 +18,9 @@ Müşteri faturaladığınız malın bir kısmını geri gönderdiğinde iadeyi 
 ## Bilmeniz gerekenler
 - Bir satırdan, faturalanandan daha önce geri gelenler düşüldükten sonra kalandan fazlası iade edilemez. Ekran her satır için **Faturalanan**, **Geri gelen** ve **Daha gelebilecek** miktarları gösterir.
 - İade, bir satırın geri gelen kısmını faturalandığı gibi, KDV ve varsa sadakat indirimi dahil, geri verir; KDV dahil 120.00 fiyatlı bir ürün iade edilirse 120.00 geri verir.
-- Bir satır parça parça geri gelirse iadeler ve fiyat alacak notları, o ana kadar geri alınan tutarın KDV'sini birlikte, tek yuvarlamayla geri verir. Bu yüzden iki eşit iade arasında bir kuruş fark olabilir; hepsinin toplamı satırın KDV'sine tam eşittir.
-- Bu kuraldan önce kaydedilen iadeler ve fiyat alacak notları tek tek yuvarlanmıştı. Böyle bir satırın son kısmı geri gelince onlardan kalan fark, yevmiyeye eski bir farkı kapattığını söyleyen ayrı bir kayıt olarak yazılır. Eski belgeler değişmez, müşterinin hesabı sıfırda kapanır.
+- Bir satır parça parça geri gelirse iadeler ve fiyat alacak notları, o ana kadar geri alınan tutarın KDV'sini birlikte, tek yuvarlamayla geri verir. Bu yüzden iki eşit iade arasında bir kuruş fark olabilir.
+- Her iadenin ve fiyat alacak notunun KDV'si ve tevkifatı kendi matrahına göre doğrudur, en çok bir kuruş oynar; tevkifat hiçbir zaman KDV'yi aşmaz. Bu, satırı bitiren son belge için de geçerlidir. Satırda birkaç kuruş vergi kalırsa ya da fazla geri verilmişse, fark yevmiyeye ayrı bir kayıt olarak yazılır ve müşterinin hesabı sıfırda kapanır. Bu, vergiler fatura toplamında yuvarlanıyorsa olabilir; her satır kendi içinde yuvarlanıyorsa olmaz. İade iptal edilirse o kayıt da geri alınır.
+- Bu kuraldan önce kaydedilen iadeler ve fiyat alacak notları tek tek yuvarlanmıştı, alacak notları tevkifatı da geri vermiyordu. Böyle bir satırın son kısmı geri gelince onlardan kalan fark aynı şekilde, eski bir farkı kapattığını söyleyen bir kayıtla kapatılır. Eski belgeler değişmez.
 - Bir müşterinin aynı numaralı iade faturası ikinci kez kaydedilemez.
 - İade ileri bir tarihe yazılamaz.
 - İade değiştirilmez ve silinmez. Yanlışsa sahip ya da yönetici gerekçesini yazarak **İadeyi iptal et** ile iptal eder.

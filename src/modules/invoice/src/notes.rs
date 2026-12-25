@@ -556,8 +556,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut adding = Returned::default();
-    // What stays of the lines the note ends, where an older build took part of
-    // them, each counted before the next line is worked out.
+    // What stays of the lines the note ends, each counted before the next line
+    // is worked out.
     let mut stay = Vec::new();
     let mut credits = standing.credits.clone();
     let whole = Returned::whole(&invoice);
@@ -629,11 +629,16 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         (Some(standing.takes(payable)?), None)
     };
     // A negative cash-rounding plug can make the invoice's gross limit
-    // tighter than the sum of the individual lines.
+    // tighter than the sum of the individual lines. The differences the notes
+    // close count with them. VAT past the invoice's own does not: the document
+    // that ends its line gives it back.
     if !debit {
-        let cap = invoice.gross;
-        let earlier = standing.credits.price_gross;
-        if earlier + adding > cap {
+        let mut priced = standing.credits.priced.clone();
+        priced.add(&took);
+        for (_, left) in &stay {
+            priced.add(left);
+        }
+        if priced.net + priced.vat.min(invoice.vat) > invoice.gross {
             return Err(AppError::new("invoice.credit_exceeds_invoice").on_field("net"));
         }
     }
@@ -733,7 +738,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 } else {
                     "credit.price"
                 },
-                words: words(ctx.language(), &invoice),
+                words: words(ctx.language(), &invoice, &credits),
             },
             places,
         )?,

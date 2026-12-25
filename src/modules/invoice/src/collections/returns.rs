@@ -209,7 +209,7 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
 /// own. Its taxes come from the running total the line shares with its price
 /// credits (`Credits::taxes_of`). A rounded quantity share can miss the last
 /// cent in either direction, and a price credit can finish the line before all
-/// the goods come back, so the last goods or the last net take the rest.
+/// the goods come back, so the last goods take the rest of the net.
 pub(crate) fn return_taxes(
     credits: &Credits,
     invoice: &Returned,
@@ -328,7 +328,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
             } else {
                 "return.slip"
             },
-            words: words(ctx.language(), &invoice),
+            words: words(ctx.language(), &invoice, &credits),
         },
         places,
     )?;

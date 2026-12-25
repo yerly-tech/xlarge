@@ -18,8 +18,9 @@ When a customer sends back part of what you invoiced, you record the return on t
 ## Good to know
 - No more of a line can come back than was invoiced, less what came back already. The screen shows **Invoiced**, **Came back** and **May still come back** for each line.
 - A return gives back the returned part of a line as it was billed, VAT and any loyalty discount included, so an item priced 120.00 with VAT included gives back 120.00.
-- When a line comes back in parts, returns and price credits together take back the VAT of everything taken back so far, rounded once. Two equal returns can therefore differ by a kuruş, and together they come to exactly the line's VAT.
-- Returns and price credits recorded before this rule were rounded one by one. When the last part of such a line comes back, what they left is posted as an entry of its own in the journal, saying it closes an old difference. The old documents do not change, and the customer's account ends at nought.
+- When a line comes back in parts, returns and price credits together take back the VAT of everything taken back so far, rounded once. Two equal returns can therefore differ by a kuruş.
+- The VAT and the withholding on every return and price credit note are right for its own net, to within one kuruş, and the withholding is never more than the VAT. This is true of the last one too. If the line then has a few kuruş of tax left, or has given back too much, the difference is posted as an entry of its own in the journal and the customer's account ends at nought. This can happen when your taxes are rounded on the invoice total. When every line is rounded on its own it does not. Voiding the return takes that entry back.
+- Returns and price credits recorded before this rule were rounded one by one, and price credits gave back no withholding. When the last part of such a line comes back, what they left is closed by the same kind of entry, saying it closes an old difference. The old documents do not change.
 - A customer's return invoice with the same number cannot be recorded twice.
 - A return is never dated in the future.
 - A return is never changed or deleted. If it is wrong, the owner or a manager voids it with **Void the return**, giving a reason.

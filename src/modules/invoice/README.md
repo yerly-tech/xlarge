@@ -191,47 +191,57 @@ name it (spec 020).
   net plus VAT less withholding. The UBL file shows the withholding on
   each affected line and in the totals, and deducts it from the payable
   amount. Notes issued before schema 39 keep their original amounts.
-  From schema 39 the credits and live returns of a line share one
-  running total. Each takes the VAT the line's rate gives for the net taken
-  back so far, rounded once, less the VAT taken before it, and the
-  withholding on that VAT the same way. So a document's VAT stays within one
-  smallest amount of the currency (0.01 in lira, 1 in yen) of its own net
-  times the rate, and its withholding is never more than its VAT. The
-  document that ends the line takes exactly what is left of it. None takes
-  more than the line and the invoice have left.
-  With each line rounded on its own, every running total is the rate on the
-  net taken back so far, rounded once. Taxes rounded on the total can put a
-  line further from its rate, and then not every running total meets it. It
-  lies between the rate and the line's own difference from it, never further
-  off than the invoice's line is. It is off only where meeting the rate would
-  put this document, or the rest of the line taken back in one piece, more
-  than one smallest amount from its own net's tax. Which documents follow is
-  not known when one is written, so another order could have met the rate
-  throughout: of lines of 0.02, 0.02 and 3 x 0.02 at 20%, a first 0.02 of the
-  last line takes 0.01 of VAT and not 0.00. The document that ends the line
-  takes the rest of the difference, as the invoice did. Where that
-  rounding left a line with a VAT below nought or a withholding above its
-  VAT, those smallest amounts come back with the invoice's other lines.
-  Base amounts use the same difference
-  on converted totals, as the invoice converts each tax once.
-- **Lines older builds reversed in part** (`reversal_closings`, schema 39).
-  Before schema 39 each return rounded its own share and a price credit gave
-  back no withholding, so what they left of a line can be more withholding
-  than VAT, or less than nothing. Nothing old is changed. The note or return
-  that ends such a line takes what it can and keeps its withholding within its
-  VAT. What stays of the net, the VAT and the withholding is kept on the
-  invoice beside that document, and the posting run posts it once as
-  `closing:<document>:<line number>`, by that document's profile and on the
-  day the line ended, with words that say it closes an old difference. 120,
-  the withheld account and 391 then end at nought and the customer is owed
-  nothing. Voiding that return posts the opposite. A line old documents
-  already ended is closed by the one that ends the invoice, and stays as it is
-  when nothing follows. What an older build credited and took back twice is
-  no rounding: it stays the customer's credit. An invoice whose notes and
-  returns are all from schema 39 on never gets such an entry.
+  From schema 39 every credit note and return says the tax of its own net:
+  its VAT is its net times the line's rate and its withholding that VAT times
+  the line's fraction, each to within one smallest amount of the currency
+  (0.01 in lira, 1 in yen), and the withholding is never more than the VAT.
+  This holds for each line of every such document, the one that ends the
+  line too, because the revenue administration judges each file alone. The
+  rate of a line whose VAT is a formula is the share of its net that the
+  formula came to.
+  Inside that range the documents of a line share one running total. Each
+  takes the VAT the line's rate gives for the net taken back so far, rounded
+  once, less the VAT taken before it, and the withholding on that VAT the
+  same way. With each line rounded on its own, that alone makes the last
+  document take exactly what is left. Taxes rounded on the invoice's total
+  can put a line further from its rate. A document then leans towards the
+  line's own VAT where the rest of the line, taken back in one piece, would
+  otherwise be out of the range: of lines of 0.02, 0.02 and 3 x 0.02 at 20%,
+  a first 0.02 of the last line takes 0.01 of VAT and not 0.00. Until such a
+  line ends, its documents can have taken a little more or less tax than their
+  part of it, and an invoice with nothing else left can show the customer that
+  little in credit.
+  Where that rounding left a line with a VAT below nought or a withholding
+  above its VAT, those smallest amounts come back with the invoice's other
+  lines. Base amounts use the same difference on converted totals, as the
+  invoice converts each tax once.
   The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
   It names the original invoice in BillingReference and writes quantity 1 because
-  UBL requires a quantity; the stored line has none.
+  UBL requires a quantity; the stored line has none. The withholding of its
+  lines is added up by code, as on the invoice; a line whose rounding would
+  take that sum out of the range has a subtotal of its own.
+- **What is left of a line is closed on its own** (`reversal_closings`,
+  schema 39). When the last part of a line comes back and the taxes of its
+  notes and returns do not add up to the line's, the difference is an entry
+  of its own and no document is bent to hide it. There are two causes. The
+  invoice was rounded on its total, and the line carries more or less VAT than
+  any file may say on its net: of four lines of 0.02 at 20% the last has 0.02
+  of VAT, its credit note says 0.01, and 0.01 is closed. Or a build before
+  schema 39 took part of the line, when each return rounded its own share and
+  a price credit gave back no withholding: after such a credit of 80 out of
+  100, the note for the last 20 gives back its own 2 of withholding, and the 8
+  the old one left out are closed.
+  The difference is kept on the invoice beside the document that ended the
+  line. The posting run posts it once as `closing:<document>:<line number>`,
+  by that document's profile and on the day the line ended, and its words say
+  which of the two it closes. 120, the withheld account and 391 then end at
+  nought and the customer is owed nothing. Voiding that return posts the
+  opposite. Documents already issued never change. A line old documents
+  already ended is closed by the document that ends the invoice, and stays as
+  it is when nothing follows. What an older build credited and took back
+  twice is no rounding: it stays the customer's credit. An invoice whose
+  documents add up to its lines gets no such entry, so one rounded line by
+  line and taken back from schema 39 on never does.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a
   price difference or late interest that raises an issued sale. The lines
   are amounts, as on a credit note, so stock does not move. There is no
@@ -279,9 +289,9 @@ name it (spec 020).
   A return's net is its part of the line, rounded. Its VAT and withholding
   come from the running total the line shares with its price credits, above.
   The last live quantity or the return that exhausts the line alongside
-  price credits takes the remainder. Each amount is limited to what is
-  left on both the line and invoice, and the withholding that stays is
-  never more than the VAT that stays. Older credits that exceeded their
+  price credits takes the rest of the net, limited to what is left on both
+  the line and the invoice, and what the taxes then leave is closed on its
+  own, above. Older credits that exceeded their
   line keep their entries. A return cannot be voided while a later live
   return or price credit depends on any of its lines. The invoice version
   when each line was added determines the order. For two older rows the

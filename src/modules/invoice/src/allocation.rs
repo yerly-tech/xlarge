@@ -191,7 +191,7 @@ pub(crate) struct Standing {
     pub settled: i64,
     /// S0, in the workspace's currency.
     pub taken: i64,
-    /// The differences of older reversals already closed, counted above.
+    /// The differences already closed, counted above.
     closed: Vec<Closing>,
 }
 
@@ -326,7 +326,8 @@ impl Returned {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Credits {
     pub lines: BTreeMap<String, Returned>,
-    pub price_gross: Decimal,
+    /// What the price credits took, with the differences they closed.
+    pub priced: Returned,
     pub total: Returned,
     /// How many reversals recorded before schema 39 each line has.
     pub older: BTreeMap<String, i64>,
@@ -455,7 +456,7 @@ pub(crate) fn legacy_return(back: &Returned, rate: Option<Decimal>, places: u32)
     )
 }
 
-/// The differences of older reversals closed on an invoice.
+/// The differences closed on an invoice.
 pub(crate) async fn closings_of(handle: &Handle, id: &str) -> Result<Vec<Closing>> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -558,7 +559,11 @@ pub(crate) async fn standing(
             owed = plus(owed, payable)?;
             base = plus(base, lira)?;
         } else {
-            credits.price_gross += note.net + note.vat;
+            credits.priced.add(&Returned {
+                net: note.net,
+                vat: note.vat,
+                withheld: note.withheld,
+            });
             credits.add_base(
                 match note.base_vat {
                     Some(stored) => stored,
@@ -585,6 +590,9 @@ pub(crate) async fn standing(
     }
     for closing in &closed {
         let of = closing.amounts(places);
+        if closing.document.starts_with("note:") {
+            credits.priced.add(&of);
+        }
         credits.add_line(closing.line.clone(), of.net, of.vat, of.withheld);
         credits.add_base(closing.base_vat, closing.base_withheld)?;
         settled = plus(settled, closing.payable()?)?;
@@ -689,6 +697,8 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod every_order;
 #[cfg(test)]
 mod parts;
 #[cfg(test)]

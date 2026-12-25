@@ -1,7 +1,8 @@
 //! Invoices whose first returns and price credits an older build recorded,
 //! each rounded on its own (before invoice schema 39). What those took stays
-//! as it was. The document that ends such a line posts what they left as an
-//! entry of its own, once, so 120, the withheld account and 391 end at nought.
+//! as it was. The document that ends such a line says the tax of its own net
+//! and posts what they left as an entry of its own, once, so 120, the withheld
+//! account and 391 end at nought.
 
 use super::*;
 
@@ -205,13 +206,52 @@ async fn vat_taken_past_the_line_comes_back_to_391() -> Result<()> {
         old_return(&world, &sale, 1, "1", (4, 1, 0)).await?;
     }
     let note = credit_at(&world, &sale.row.id, 1, "0.09").await?;
-    assert_eq!((note.vat, note.withheld), (d("0"), d("0")));
+    // Its own net carries 0.018 and a file may not say 0.00 of it.
+    assert_eq!((note.vat, note.withheld), (d("0.01"), d("0")));
     check_reversed(&world, &sale.row.id).await?;
     let entries = journal(&world).await?;
     let closed = closings(&entries);
     assert_eq!(closed.len(), 1);
-    assert_eq!(closed[0].2, "391 0 0.01; 120 0.01 0");
+    assert_eq!(closed[0].2, "391 0 0.02; 120 0.02 0");
     Ok(())
+}
+
+/// Ten at 0.03 with half withheld: 0.30, 0.06 and 0.03. Seven old returns took
+/// 0.03, 0.01 and 0.00 each, so the line has given back 0.01 too much VAT. The
+/// note for the last 0.09 owes 0.018 by its own net and may not say 0.00.
+#[tokio::test]
+async fn a_note_after_too_much_old_vat_still_says_the_vat_of_its_own_net() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_withheld(&world, "TRY", None, &[("10", "0.03")]).await?;
+    let id = &sale.row.id;
+    assert_eq!(
+        (sale.net, sale.vat, sale.withheld),
+        (d("0.30"), d("0.06"), d("0.03"))
+    );
+    for _ in 0..7 {
+        old_return(&world, &sale, 1, "1", (4, 1, 0)).await?;
+    }
+    twice(&world).await?;
+    check_note_balance(&world, id, d("0.05")).await?;
+    let start = books(&world).await?;
+    let (line, voiding) = return_part(&world, id, 1, "3").await?;
+    assert!(
+        (line.vat - line.net * d("0.2")).abs() <= d("0.01"),
+        "{line:?}"
+    );
+    check_reversed(&world, id).await?;
+    collections::void_return(&world.ctx, voiding).await?;
+    twice(&world).await?;
+    check_note_balance(&world, id, d("0.05")).await?;
+    let back = books(&world).await?;
+    assert_eq!(
+        [back.receivable, back.output_vat, back.withheld],
+        [start.receivable, start.output_vat, start.withheld]
+    );
+    let note = credit_at(&world, id, 1, "0.09").await?;
+    super::price_credits::check_file(&world, &sale, &note).await?;
+    assert_eq!((note.vat, note.withheld), (d("0.01"), d("0.01")));
+    check_reversed(&world, id).await
 }
 
 /// Ten at half a kurus came to 0.05, and seven old returns took a kurus each.
@@ -227,20 +267,22 @@ async fn net_taken_past_the_line_comes_back_with_the_last_goods() -> Result<()> 
     check_reversed(&world, &sale.row.id).await
 }
 
-/// An old credit gave back VAT and no withholding: 80 of 100 took 16 of VAT,
-/// so the last 20 can give back 4 of the 10 withheld.
+/// An old credit gave back VAT and no withholding: 80 of 100 took 16 of VAT.
+/// The last 20 has 4 of VAT and gives back the 2 withheld of it, and the 8 the
+/// old credit left out are an entry of their own.
 #[tokio::test]
 async fn withholding_an_old_credit_left_out_is_closed_too() -> Result<()> {
     let world = closing_world("TRY").await?;
     let sale = issue_withheld(&world, "TRY", None, &[("1", "100")]).await?;
     old_credit(&world, &sale, "80", (9600, 1600)).await?;
     let note = credit_at(&world, &sale.row.id, 1, "20").await?;
-    assert_eq!((note.vat, note.withheld), (d("4"), d("4")));
+    super::price_credits::check_file(&world, &sale, &note).await?;
+    assert_eq!((note.vat, note.withheld), (d("4"), d("2")));
     check_reversed(&world, &sale.row.id).await?;
     let entries = journal(&world).await?;
     let closed = closings(&entries);
     assert_eq!(closed.len(), 1);
-    assert_eq!(closed[0].2, "120 6 0; 136.01 0 6");
+    assert_eq!(closed[0].2, "120 8 0; 136.01 0 8");
     Ok(())
 }
 

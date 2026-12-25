@@ -1699,19 +1699,31 @@ async fn split_withheld_after_a_legacy_credit() -> Result<()> {
     let sale = legacy_credit(&world).await?;
     twice(&world).await?;
     let before = standing(&world, "note:old").await?;
-    let mut held = Decimal::ZERO;
-    for net in ["250", "500"] {
-        let key = credit(&world, &sale.row.id, net).await?;
-        held += notes::get(&world.handle, &key).await?.withheld;
-        assert!(held <= sale.withheld);
+    // Each note gives back half the VAT of its own net. The old one gave back
+    // none of its 25, and the last note closes that beside it.
+    let mut last = String::new();
+    for (net, held) in [("250", "25"), ("500", "50")] {
+        last = credit(&world, &sale.row.id, net).await?;
+        assert_eq!(
+            notes::get(&world.handle, &last).await?.withheld,
+            d(held),
+            "{net}"
+        );
     }
-    assert_eq!(held, sale.withheld);
+    let closing = format!("closing:note:{last}:1");
     assert_eq!(
         notes::get(&world.handle, "old").await?.withheld,
         Decimal::ZERO
     );
     twice(&world).await?;
     assert_eq!(standing(&world, "note:old").await?, before);
+    assert_eq!(
+        posted(&world.handle, &closing).await?,
+        vec![
+            ("120".into(), d("25"), d("0"), Some(world.customer.clone())),
+            ("136.01".into(), d("0"), d("25"), None),
+        ]
+    );
     let totals = closed_at_zero(&world, &sale.row.id).await?;
     assert_eq!(
         (totals.output_vat, totals.withheld),

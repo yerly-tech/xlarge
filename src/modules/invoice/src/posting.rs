@@ -32,8 +32,8 @@ use crate::allocation::Closing;
 pub struct ToPost {
     /// `invoice:<id>`, `payment:<id>`, `refund:<id>`, `fx:<id>` (of a payment
     /// or a refund), `return:<id>`, `note:<id>`, `rounding:<id>`, or
-    /// `closing:<document>:<line>`, what older reversals left of a line that
-    /// document ended.
+    /// `closing:<document>:<line>`, what the reversals of a line had left of it
+    /// when that document ended it.
     pub document: String,
     /// Which posting profile: `sale.home`, `sale.abroad`, `return.supplier`,
     /// `payment.<method>`, `return.invoice`, `return.slip`, `credit.price`,
@@ -258,7 +258,7 @@ fn exchange_difference(of: &ToPost, id: &str, difference: Decimal) -> ToPost {
     }
 }
 
-/// What older reversals left of a line, as its own document: a price credit's
+/// What the reversals of a line left of it, as its own document: a price credit's
 /// amounts, signed, on the day the line ended.
 fn closing_entry(of: Closing, partner: &str, company: &str, places: u32) -> ToPost {
     let withheld = amount(of.base_withheld, places);
@@ -857,7 +857,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
             });
         }
     }
-    // What older reversals left of a line's net, on the day the line ended.
+    // What the reversals of a line left of its net, on the day it ended.
     for id in closed {
         let invoice = crate::invoices::get(handle, &id).await?;
         let places = crate::invoices::places_of(handle, &invoice.row.base_currency).await?;

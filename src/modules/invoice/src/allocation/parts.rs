@@ -10,9 +10,18 @@ use proptest::prelude::*;
 
 /// A line as drawn: quantity in tenths, unit price in tenths of the
 /// currency's smallest amount, VAT per cent, and tenths of the VAT withheld.
-type Drawn = (i64, i64, i64, i64);
+pub(super) type Drawn = (i64, i64, i64, i64);
 
 fn issued(drawn: &[Drawn], round_at: RoundAt, places: u32) -> Result<Vec<Line>> {
+    issued_at(drawn, Price::Excluded, round_at, places)
+}
+
+pub(super) fn issued_at(
+    drawn: &[Drawn],
+    price: Price,
+    round_at: RoundAt,
+    places: u32,
+) -> Result<Vec<Line>> {
     let asked: Vec<TaxLine> = drawn
         .iter()
         .map(|&(qty, price, rate, tenths)| TaxLine {
@@ -43,10 +52,7 @@ fn issued(drawn: &[Drawn], round_at: RoundAt, places: u32) -> Result<Vec<Line>> 
             .collect(),
         })
         .collect();
-    let policy = Policy {
-        price: Price::Excluded,
-        round_at,
-    };
+    let policy = Policy { price, round_at };
     compute(&asked, &policy, places)?
         .into_iter()
         .zip(asked)
@@ -100,6 +106,8 @@ struct Live {
     line: usize,
     qty: Decimal,
     took: Returned,
+    /// What was posted beside it when it ended its line.
+    closed: Returned,
 }
 
 /// The reversals of one invoice so far.
@@ -193,8 +201,13 @@ impl Reversals {
             self.places,
         )?;
         self.goods[line] -= qty;
-        self.add(line, &took);
-        self.live.push(Live { line, qty, took });
+        let closed = self.add(line, &took);
+        self.live.push(Live {
+            line,
+            qty,
+            took,
+            closed,
+        });
         Ok(())
     }
 
@@ -202,7 +215,13 @@ impl Reversals {
     /// Returns of the other lines may be later.
     fn void(&mut self, line: usize) {
         if let Some(last) = self.live.iter().rposition(|back| back.line == line) {
-            let Live { line, qty, took } = self.live.remove(last);
+            let Live {
+                line,
+                qty,
+                mut took,
+                closed,
+            } = self.live.remove(last);
+            took.add(&closed);
             self.goods[line] += qty;
             let id = self.lines[line].row.id.clone();
             self.credits
@@ -211,22 +230,29 @@ impl Reversals {
         }
     }
 
-    fn add(&mut self, line: usize, took: &Returned) {
+    /// Counts a document, and hands back what is closed beside it.
+    fn add(&mut self, line: usize, took: &Returned) -> Returned {
         assert!(
             figures(took).iter().all(|part| *part >= Decimal::ZERO),
             "{took:?}"
         );
         let before = self.before(line);
         let id = self.lines[line].row.id.clone();
-        self.credits.add_line(id, took.net, took.vat, took.withheld);
+        self.credits.add(&id, took);
+        let stays = self
+            .credits
+            .stays(&self.whole, &self.lines, &self.lines[line], self.places);
+        self.check_taxes(line, took, &before, stays.as_ref());
+        let closed = stays.unwrap_or_default();
+        self.credits.add(&id, &closed);
         self.check();
-        self.check_taxes(line, took, &before);
+        closed
     }
 
     /// The document's own taxes are within one smallest amount of the rate on
-    /// its own net, and the line's running total is the rate on all of it as far
-    /// as `holds_to` says.
-    fn check_taxes(&self, at: usize, took: &Returned, before: &Returned) {
+    /// its own net, the last one's too, and the line's running total is the rate
+    /// on all of it as far as `holds_to` says. `stays` is what is closed.
+    fn check_taxes(&self, at: usize, took: &Returned, before: &Returned, stays: Option<&Returned>) {
         let line = &self.lines[at];
         let told = || format!("{took:?} after {before:?} of {line:?}");
         assert!(took.withheld <= took.vat, "{}", told());
@@ -235,29 +261,49 @@ impl Reversals {
         let fraction = line.row.withholding_fraction.unwrap_or_default();
         let total = self.before(at);
         let ends = total.net == line.net;
-        // How far the invoice itself put the line from its rate.
-        let own = (line.vat - line.net * rate).abs();
-        let own_held = (line.withheld - line.vat * fraction).abs();
-        let away = took.vat - took.net * rate;
-        if own <= unit {
+        for (tax, base, rate, of_line, taken) in [
+            (took.vat, took.net, rate, line.vat, total.vat),
+            (
+                took.withheld,
+                took.vat,
+                fraction,
+                line.withheld,
+                total.withheld,
+            ),
+        ] {
+            let away = tax - base * rate;
             assert!(away.abs() <= unit, "{}", told());
-        } else if !ends {
-            // Such a line can run out of VAT before it runs out of net.
-            let all = took.vat == line.vat - before.vat;
-            assert!(away <= unit && (away >= -unit || all), "{}", told());
-        }
-        if own_held <= unit && (own <= unit || !ends) {
-            let away = took.withheld - took.vat * fraction;
-            assert!(away.abs() <= unit, "{}", told());
+            // More than the line has only when the file cannot say less.
+            assert!(taken <= of_line || away <= Decimal::ZERO, "{}", told());
         }
         if ends {
+            let mut total = total.clone();
+            total.add(&stays.cloned().unwrap_or_default());
             assert_eq!(
                 figures(&total),
                 [line.net, line.vat, line.withheld],
                 "{}",
                 told()
             );
+            // A line rounded on its own needs nothing beside it.
+            let own = (line.vat - line.net * rate).abs();
+            let own_held = (line.withheld - line.vat * fraction).abs();
+            assert!(
+                stays.is_none() || own > unit / Decimal::TWO || own_held > unit / Decimal::TWO,
+                "{}",
+                told()
+            );
         } else {
+            assert!(stays.is_none(), "{}", told());
+            // More than the line owes only when it asks for more withholding
+            // than the file may say, and the document says all its own.
+            assert!(
+                owed(&total) <= line.net + line.vat - line.withheld
+                    || total.vat > line.vat
+                    || took.withheld >= took.vat * fraction,
+                "{}",
+                told()
+            );
             for (rate, base, tax, taken, capped) in [
                 (
                     rate,
@@ -325,18 +371,25 @@ impl Reversals {
         Ok(true)
     }
 
+    /// Nothing is past the invoice or a line, but for the taxes of a line that
+    /// has not ended: `check_taxes` says when its documents may pass it.
     fn check(&self) {
-        let taken = &self.credits.total;
-        for (part, whole) in figures(taken).iter().zip(figures(&self.whole)) {
+        let mut taken = self.credits.total.clone();
+        for line in &self.lines {
+            if let Some(line_taken) = self.credits.lines.get(&line.row.id)
+                && line_taken.net < line.net
+            {
+                taken.vat -= (line_taken.vat - line.vat).max(Decimal::ZERO);
+                taken.withheld -= (line_taken.withheld - line.withheld).max(Decimal::ZERO);
+            }
+        }
+        for (part, whole) in figures(&taken).iter().zip(figures(&self.whole)) {
             assert!(*part <= whole, "{taken:?} of {:?}", self.whole);
         }
-        assert!(
-            owed(taken) <= owed(&self.whole),
-            "{taken:?} of {:?}",
-            self.whole
-        );
         for line in &self.lines {
-            if let Some(taken) = self.credits.lines.get(&line.row.id) {
+            if let Some(taken) = self.credits.lines.get(&line.row.id)
+                && taken.net == line.net
+            {
                 assert!(
                     owed(taken) <= line.net + line.vat - line.withheld,
                     "{taken:?} of {line:?}"
@@ -465,6 +518,29 @@ fn many_rounded_returns_leave_no_more_withholding_than_the_rest_owes() -> Result
     Ok(())
 }
 
+/// The last line of eight is two or more off its rate. Its file may not say so
+/// much, and a return of another line that is ahead of its tax for now must
+/// not take from what this one may still give back.
+#[test]
+fn a_line_far_from_its_rate_ends_with_what_its_file_may_say() -> Result<()> {
+    let drawn = [
+        (60, 105, 20, 5),
+        (9, 181, 10, 2),
+        (9, 12, 0, 0),
+        (1, 50, 0, 0),
+        (1, 50, 0, 0),
+        (27, 33, 1, 5),
+        (1, 50, 0, 0),
+        (46, 165_455, 1, 0),
+    ];
+    for places in [0, 2, 3] {
+        for round_at in [RoundAt::Line, RoundAt::Total] {
+            reverse(&drawn, round_at, places, &[(0, 7, 11_029)])?;
+        }
+    }
+    Ok(())
+}
+
 /// Lines of 1, 1 and 3 at 0.02 with 20% VAT rounded on the total: 0.02 of VAT on
 /// 0.10, all of it on the last line, whose 0.06 would carry 0.012. One unit
 /// comes back, then 0.02 is credited twice. The rate asks 0.00, 0.01 and 0.02
@@ -487,17 +563,30 @@ fn a_line_rounded_on_the_total_gives_its_vat_before_it_is_too_late() -> Result<(
     assert_eq!((now.missed.get(), now.totals.get()), (1, 2));
 
     // Had the first taken none, as the rate asks, the 0.04 left could still be
-    // credited in one piece. That note would carry 0.02 where its net carries
-    // 0.008, and its file allows 0.01 of difference. Nobody knows, when the
-    // first is written, which of the two follows.
+    // credited in one piece. The line would have 0.02 left where that net
+    // carries 0.008, and its file allows 0.01 of difference. Nobody knows, when
+    // the first is written, which of the two follows.
     let mut waited = Reversals::of(&drawn, RoundAt::Total, 2)?.expect("three lines");
     waited
         .credits
         .add_line("2".into(), two, Decimal::ZERO, Decimal::ZERO);
     let rest = two + two;
-    let (vat, _) = credit_taxes(&waited.credits, &waited.whole, &waited.lines[2], rest, 2)?;
-    assert_eq!(vat, two);
-    assert!(vat - rest * Decimal::new(20, 2) > cent);
+    let line = &waited.lines[2];
+    let (vat, withheld) = credit_taxes(&waited.credits, &waited.whole, line, rest, 2)?;
+    // So it says 0.01, and the other 0.01 would need an entry of its own.
+    assert!(two - rest * Decimal::new(20, 2) > cent);
+    assert_eq!(vat, cent);
+    let took = Returned {
+        net: rest,
+        vat,
+        withheld,
+    };
+    waited.credits.add("2", &took);
+    let stays = waited
+        .credits
+        .stays(&waited.whole, &waited.lines, &waited.lines[2], 2)
+        .expect("a kurus is left");
+    assert_eq!(figures(&stays), [Decimal::ZERO, cent, Decimal::ZERO]);
     Ok(())
 }
 
@@ -666,9 +755,18 @@ fn end_an_older_invoice(
             figures(&took).iter().all(|part| *part >= Decimal::ZERO) && took.withheld <= took.vat,
             "{took:?} of {line:?}"
         );
+        let (unit, rate) = (
+            Decimal::new(1, places),
+            line.row.vat_rate / Decimal::ONE_HUNDRED,
+        );
+        let fraction = line.row.withholding_fraction.unwrap_or_default();
+        assert!(
+            (took.vat - took.net * rate).abs() <= unit
+                && (took.withheld - took.vat * fraction).abs() <= unit,
+            "{took:?} of {line:?}"
+        );
         credits.add(&line.row.id, &took);
         if let Some(stays) = credits.stays(&whole, &lines, line, places) {
-            assert!(!credits.older.is_empty());
             credits.add(&line.row.id, &stays);
         }
     }

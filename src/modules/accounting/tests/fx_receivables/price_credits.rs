@@ -38,10 +38,49 @@ fn element<'a>(xml: &'a str, name: &str) -> &'a str {
         .map_or("", |(inside, _)| inside)
 }
 
+/// Every tax a file prints is within the smallest amount of its currency from
+/// its own base times its own per cent, and no withholding is above its VAT.
+/// Read from the file alone: neither the note nor the invoice is asked.
+fn check_range(xml: &str) {
+    let mut seen = 0;
+    for total in xml.split("<cac:WithholdingTaxTotal>").enumerate().flat_map(
+        // What follows a withholding's end is VAT again.
+        |(at, piece)| {
+            let (held, vat) = if at == 0 {
+                ("", piece)
+            } else {
+                piece
+                    .split_once("</cac:WithholdingTaxTotal>")
+                    .expect("a closed total")
+            };
+            [(true, held), (false, vat)]
+        },
+    ) {
+        let (withheld, piece) = total;
+        for subtotal in piece.split("<cac:TaxSubtotal>").skip(1) {
+            let (base, tax) = (
+                amounts(subtotal, "TaxableAmount")[0],
+                amounts(subtotal, "TaxAmount")[0],
+            );
+            let (_, percent) = subtotal.split_once("<cbc:Percent>").expect("a rate");
+            let percent = d(percent.split_once('<').expect("a closed rate").0);
+            let away = tax - base * percent / Decimal::ONE_HUNDRED;
+            assert!(
+                away.abs() <= Decimal::new(1, tax.scale()) && tax >= Decimal::ZERO,
+                "{tax} on {base} at {percent} is {away} off: {xml}"
+            );
+            assert!(!withheld || tax <= base, "{tax} withheld of {base}: {xml}");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 2, "{xml}");
+}
+
 /// The file's totals are the note's own, and so are its lines added up.
-async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result<()> {
+pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result<()> {
     let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
     let xml = ubl::note_document(note, sale, &seller);
+    check_range(&xml);
     let (head, lines) = xml.split_once("<cac:InvoiceLine>").expect("a line");
     let sum = |of: &[Decimal]| of.iter().copied().sum::<Decimal>();
 
@@ -86,6 +125,96 @@ async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result
         note.withheld
     );
     Ok(())
+}
+
+/// Four lines of 0.02 with half the VAT withheld, rounded on the total: the
+/// invoice's 0.02 of VAT is all on the last line, whose own 0.02 carries 0.004.
+/// Its file may say 0.01 at most, so the rest is an entry of its own.
+#[tokio::test]
+async fn a_new_line_with_more_vat_than_a_file_may_carry_is_closed_on_its_own() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    round_at(&world, "total").await?;
+    let sale = issue_lines(&world, "TRY", None, &[("1", "0.02"); 4], 4).await?;
+    let id = &sale.row.id;
+    let vat: Vec<Decimal> = sale.lines.iter().map(|line| line.vat).collect();
+    assert_eq!(vat, [d("0"), d("0"), d("0"), d("0.02")]);
+    assert_eq!(sale.lines[3].withheld, d("0.01"));
+    twice(&world).await?;
+    let start = books(&world).await?;
+    // The goods first: their return closes it too, and its void undoes that.
+    let (line, voiding) = return_part(&world, id, 4, "1").await?;
+    assert_eq!((line.vat, line.withheld), (d("0.01"), d("0.01")));
+    let document = format!("return:{}", voiding.id);
+    let closed = closed_by(&world, &sale, &document, 3).await?;
+    let left = Part {
+        net: d("0"),
+        vat: d("0.01"),
+        held: d("0"),
+    };
+    assert_eq!(closed, Some(left));
+    twice(&world).await?;
+    let entry = posted(&world.handle, &format!("closing:{document}:4")).await?;
+    let entry: Vec<_> = entry
+        .iter()
+        .map(|line| (line.0.as_str(), line.1, line.2))
+        .collect();
+    assert_eq!(
+        entry,
+        [("391", d("0.01"), d("0")), ("120", d("0"), d("0.01"))]
+    );
+    collections::void_return(&world.ctx, voiding).await?;
+    twice(&world).await?;
+    check_note_balance(&world, id, d("0.09")).await?;
+    let back = books(&world).await?;
+    assert_eq!(
+        [back.receivable, back.output_vat, back.withheld],
+        [start.receivable, start.output_vat, start.withheld]
+    );
+    let note = credit_at(&world, id, 4, "0.02").await?;
+    check_file(&world, &sale, &note).await?;
+    assert_eq!((note.vat, note.withheld), (d("0.01"), d("0.01")));
+    twice(&world).await?;
+    // The line is back in the books whole: the other three have no tax.
+    let now = books(&world).await?;
+    assert_eq!(
+        (now.receivable, now.output_vat, now.withheld),
+        (d("0.06"), d("0"), d("0"))
+    );
+    check_note_balance(&world, id, d("0.06")).await?;
+    for position in 1..=3 {
+        let note = credit_at(&world, id, position, "0.02").await?;
+        check_file(&world, &sale, &note).await?;
+    }
+    check_reversed(&world, id).await
+}
+
+/// Five lines of 0.05, each with 0.01 of VAT and, rounded up, 0.01 of it
+/// withheld. Added up, half of 0.05 would be 0.05: the file says it in as many
+/// subtotals as keep each within a kurus.
+#[tokio::test]
+async fn the_withholding_of_many_rounded_lines_stays_in_the_file_s_range() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_lines(&world, "TRY", None, &[("1", "0.05"); 5], 5).await?;
+    let note = notes::credit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: sale.row.id.clone(),
+            lines: (1..=5)
+                .map(|position| notes::NewNoteLine {
+                    position,
+                    net: d("0.05"),
+                })
+                .collect(),
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?;
+    assert_eq!((note.vat, note.withheld), (d("0.05"), d("0.05")));
+    check_file(&world, &sale, &note).await?;
+    check_reversed(&world, &sale.row.id).await
 }
 
 /// Two lines whose VAT is rounded on the total: the second holds one unit
@@ -338,12 +467,44 @@ fn sum_of(parts: &[Part]) -> Part {
     })
 }
 
+/// What the invoice keeps as closed beside a document on one of its lines.
+async fn closed_by(
+    world: &World,
+    sale: &Invoice,
+    document: &str,
+    at: usize,
+) -> Result<Option<Part>> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE (reversal_closings ?? [])[WHERE document = $document AND position = $position]
+                .map(|$of| [$of.net, $of.vat, $of.withheld])
+             FROM type::record('invoice', $id)",
+        )
+        .bind(("id", sale.row.id.clone()))
+        .bind(("document", document.to_string()))
+        .bind(("position", sale.lines[at].row.position))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<Vec<Vec<i64>>> = response.take(0).map_err(AppError::from)?;
+    let found: Vec<Vec<i64>> = found.into_iter().flatten().collect();
+    assert!(found.len() <= 1, "closed once: {found:?}");
+    let places = sale.lines[at].net.scale();
+    Ok(found.first().map(|of| Part {
+        net: Decimal::new(of[0], places),
+        vat: Decimal::new(of[1], places),
+        held: Decimal::new(of[2], places),
+    }))
+}
+
 struct Order<'a> {
     world: &'a World,
     sale: Invoice,
     /// What the invoice put on 120, 391 and the withheld account.
     posted: [Decimal; 3],
-    /// Per line, less what the live documents say they took.
+    /// Per line, less what the live documents say they took and what was
+    /// closed beside them.
     left: Vec<Part>,
     goods: Vec<Decimal>,
     live: Vec<(usize, Decimal, Part, Voiding)>,
@@ -386,7 +547,8 @@ impl Order<'_> {
                 held: took.withheld,
             };
             self.left[at] = self.left[at].less(took);
-            self.check_taxes(at, took);
+            let closed = self.closed_by(&format!("note:{}", note.id), at).await?;
+            self.check_taxes(at, took, closed);
         }
         self.check().await
     }
@@ -402,10 +564,23 @@ impl Order<'_> {
             held: line.withheld,
         };
         self.left[at] = self.left[at].less(took);
-        self.check_taxes(at, took);
+        let closed = self
+            .closed_by(&format!("return:{}", voiding.id), at)
+            .await?;
+        self.check_taxes(at, took, closed);
+        let took = sum_of(&[took, closed.unwrap_or(sum_of(&[]))]);
         self.goods[at] -= qty;
         self.live.push((at, qty, took, voiding));
         self.check().await
+    }
+
+    /// What was closed beside a document that ended this line, stored once.
+    async fn closed_by(&mut self, document: &str, at: usize) -> Result<Option<Part>> {
+        let closed = closed_by(self.world, &self.sale, document, at).await?;
+        if let Some(part) = closed {
+            self.left[at] = self.left[at].less(part);
+        }
+        Ok(closed)
     }
 
     /// Pays a part of what is open and gives it back in two refunds, which
@@ -480,32 +655,53 @@ impl Order<'_> {
     /// amount. Its running total then lies between that and the line's own
     /// difference, and is off only where meeting the rate would put this
     /// document, or the rest of the line in one piece, further than the
-    /// smallest amount from its own net's tax.
-    fn check_taxes(&self, at: usize, took: Part) {
-        let told = || format!("{took:?} after {}", self.told);
-        assert!(
-            Decimal::ZERO <= took.held && took.held <= took.vat,
-            "{}",
-            told()
-        );
+    /// smallest amount from its own net's tax. `closed` is what was closed
+    /// beside a document that ended the line.
+    fn check_taxes(&self, at: usize, took: Part, closed: Option<Part>) {
+        let told = || format!("{took:?} and {closed:?} after {}", self.told);
         let line = &self.sale.lines[at];
         let left = self.left[at];
-        if left.net.is_zero() {
-            return;
-        }
         let unit = Decimal::new(1, line.net.scale());
+        let rate = line.row.vat_rate / Decimal::ONE_HUNDRED;
+        let fraction = line.row.withholding_fraction.unwrap_or_default();
+        let in_range = |of: Part| {
+            Decimal::ZERO <= of.held
+                && of.held <= of.vat
+                && (of.vat - of.net * rate).abs() <= unit
+                && (of.held - of.vat * fraction).abs() <= unit
+        };
+        // Of every document: a last one, and one of an invoice whose smallest
+        // amounts moved between its lines, too.
+        assert!(in_range(took), "{}", told());
         let room = self.traded();
         let traded = !room.is_zero();
+        if left.net.is_zero() {
+            // The line ends where the invoice put it, and has an entry beside
+            // it only when its rest was more or less than a file may say.
+            let rest = sum_of(&[took, closed.unwrap_or(sum_of(&[]))]);
+            if traded {
+                assert!(
+                    left.vat.abs() <= room && left.held.abs() <= room,
+                    "{}",
+                    told()
+                );
+            } else {
+                assert_eq!(left, sum_of(&[]), "{}", told());
+                assert_eq!(closed.is_some(), !in_range(rest), "{}", told());
+            }
+            return;
+        }
+        assert_eq!(closed, None, "{}", told());
         let vat_taken = line.vat - left.vat;
         for (rate, base, tax, capped) in [
             (
-                line.row.vat_rate / Decimal::ONE_HUNDRED,
+                rate,
                 [line.net, line.net - left.net, took.net],
                 [line.vat, vat_taken, took.vat],
                 false,
             ),
             (
-                line.row.withholding_fraction.unwrap_or_default(),
+                fraction,
                 [line.vat, vat_taken, took.vat],
                 [line.withheld, line.withheld - left.held, took.held],
                 true,
@@ -517,9 +713,6 @@ impl Order<'_> {
                 rust_decimal::RoundingStrategy::MidpointAwayFromZero,
             );
             let own = tax[0] - base[0] * rate;
-            if !traded && own.abs() <= unit {
-                assert!((tax[2] - base[2] * rate).abs() <= unit, "{}", told());
-            }
             if tax[1] == wanted {
                 continue;
             }

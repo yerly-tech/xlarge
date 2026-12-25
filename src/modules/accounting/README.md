@@ -102,9 +102,10 @@ the ledger's card on the management overview.
   closed leaves that month as it was. Refunds and both exchange differences
   follow the cash account debited by the posted payment, even if the profile
   changes. A closing difference follows the invoice's receivable account.
-  What returns and price credits from before invoice schema 39 left of a line
-  is an entry of its own (`closing:<document>:<line number>`), once, when a
-  later note or return ends the line, by that document's profile.
+  What the returns and price credits of an invoice line leave of its taxes, or
+  took too much, is an entry of its own (`closing:<document>:<line number>`),
+  once, when a note or return ends the line, by that document's profile. A
+  line whose documents add up to it has none.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on
