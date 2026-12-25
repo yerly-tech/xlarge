@@ -28,3 +28,5 @@ asks = ["aldığımız çekleri nereye kaydederim", "karşılıksız çıkan çe
 - Aynı çek ikinci kez kaydedilemez. Çek silinmez, kayıtta kalır.
 - **Çek yaprağını yazdır** alınan ya da verilen çeki PDF olarak indirir: numarası, muhatabı, tutarı ve vadesi.
 - Çekin durumunu değiştirmek deftere kayıt yazmaz. Bir faturanın çekle ödendiğini, faturada **Tahsilat kaydet** ile **Şekli** alanında **Çek** seçerek kaydedersiniz.
+
+Çek tutarı yazıyla belirtilirken para biriminin kesirleri kullanılır. Japon yeni tam sayı olarak, Türk lirası yüzde bir, Kuveyt dinarı ise binde bir hassasiyetle yazılır.
