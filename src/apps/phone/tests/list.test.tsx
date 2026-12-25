@@ -11,12 +11,11 @@ const OFF = "io: Connection refused (os error 61)";
 
 async function signedIn(
   customers: number,
-  size: { width?: number; height?: number } = {},
+  page?: number,
 ): Promise<{ app: App; server: FakeServer }> {
-  const server = new FakeServer(ONE, { key: "one", customers });
+  const server = new FakeServer(ONE, { key: "one", customers, ...(page && { page }) });
   server.sessions.add("kept");
   const app = await xl([server], {
-    ...size,
     storage: { place: place(ONE, "one"), [`session ${ONE} one`]: "kept" },
   });
   await app.waitFor("text:Customer 1 of one");
@@ -28,18 +27,25 @@ const asked = (app: App, name: string): number =>
 
 describe("the customers", () => {
   test("a page more comes near the end of the list, once", async () => {
-    // A tall window, so that the end is near after a short pull.
-    const { app } = await signedIn(450, { height: 4000 });
-    expect(app.shows("text:Customer 200 of one")).toBe(true);
-    expect(app.shows("text:Customer 201 of one")).toBe(false);
+    // A pull moves 10 points a frame, and each frame draws the page: short
+    // pages, so that the end is near after a short one.
+    const { app } = await signedIn(75, 35);
+    expect(app.shows("text:Customer 35 of one")).toBe(true);
+    expect(app.shows("text:Customer 36 of one")).toBe(false);
+    const view = app.layout("id:scroll:screen:partners.list");
+    const last = app.layout("id:more");
+    if (view === null || last === null) throw new Error("no list");
+    // How far to pull until two screens are left under the one shown.
+    const near = last.y + last.height - view.y - view.height * 3;
+    expect(near).toBeGreaterThan(100);
     expect(asked(app, "partners.list")).toBe(0);
-    await app.scroll("id:scroll:screen:partners.list", 100);
+    await app.scroll("id:scroll:screen:partners.list", 50);
     expect(asked(app, "partners.list")).toBe(0);
-    await app.scroll("id:scroll:screen:partners.list", 2_500);
-    await app.waitFor("text:Customer 400 of one");
+    await app.scroll("id:scroll:screen:partners.list", near);
+    await app.waitFor("text:Customer 70 of one");
     expect(asked(app, "partners.list")).toBe(1);
     await app.press("id:more");
-    await app.waitFor("text:Customer 450 of one");
+    await app.waitFor("text:Customer 75 of one");
     expect(app.shows("id:more")).toBe(false);
     expect(app.count("text:Customer 1 of one")).toBe(1);
   });

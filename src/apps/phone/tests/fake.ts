@@ -14,12 +14,13 @@ import words from "./fixtures/i18n/words.json";
 export const EMAIL = "ayla@example.com";
 export const PASSWORD = "a password for a test";
 export const CODE = "123456";
-const PAGE = 200;
 
 export interface FakeOptions {
   /** The workspace at this address. */
   readonly key: string;
   readonly customers?: number;
+  /** How many of them it sends at a time. */
+  readonly page?: number;
   readonly secondStep?: boolean;
   /** The host this server names its workspaces under. */
   readonly domain?: string;
@@ -59,11 +60,13 @@ export class FakeServer {
   /** The sessions this server gave and still honours. */
   readonly sessions = new Set<string>();
   readonly #waiting = new Set<string>();
+  readonly #page: number;
   #given = 0;
 
   constructor(origin: string, options: FakeOptions) {
     this.origin = origin;
     this.options = options;
+    this.#page = options.page ?? 200;
     const shape = this.#modelOf(listScreen)["partners"] as Row[];
     this.rows = Array.from({ length: options.customers ?? 3 }, (_, n) => ({
       ...shape[0],
@@ -94,7 +97,7 @@ export class FakeServer {
     const query = String(input["query"] ?? "").toLowerCase();
     const found = this.rows.filter((row) => String(row["name"]).toLowerCase().includes(query));
     const from = Number(input["cursor"] ?? 0);
-    const to = from + PAGE;
+    const to = from + this.#page;
     return { rows: found.slice(from, to), nextCursor: to < found.length ? String(to) : null };
   }
 
@@ -195,7 +198,7 @@ export class FakeServer {
         const more =
           nextCursor === null
             ? {}
-            : { _more: { partners: { action: "partners.list", input: { limit: PAGE }, cursor: nextCursor } } };
+            : { _more: { partners: { action: "partners.list", input: { limit: this.#page }, cursor: nextCursor } } };
         return { body: this.#with(listScreen, () => ({ partners: rows, ...more })) };
       }
       case "partners.list":
