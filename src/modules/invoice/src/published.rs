@@ -12,7 +12,7 @@ use xlarge_platform::error::{AppError, Result};
 
 pub use crate::down::issue_down_payment;
 pub use crate::intercompany::{Bills, Mirror, MirrorLine};
-pub use crate::model::{Invoice, PaymentInstallment, PaymentSchedule};
+pub use crate::model::{Identity, Invoice, PaymentInstallment, PaymentSchedule};
 pub use crate::purchases::{Bought, Purchases, SentBack};
 pub use crate::terms::PaymentTerm;
 

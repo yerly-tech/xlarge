@@ -287,19 +287,31 @@ pub fn check(xml: &str) -> Result<Checked> {
     })
 }
 
-/// The file for one delivery. The number is taken once and kept, and so is
-/// what was typed with it, so a second download is the same bytes. What the
-/// file cannot go without is asked for before the number is taken. A missing
-/// delivery is stock's own refusal.
+/// The file for one delivery. It is written once and kept whole, so a second
+/// download is the same bytes whatever has changed on the customer's card, the
+/// seller's identity or the delivery since. What the file cannot go without is
+/// asked for before the number is taken. A missing delivery is stock's own
+/// refusal. One written before the file was kept is written from what it
+/// stored and from the cards of today, and kept from then on.
 pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     let handle = ctx.handle();
     let source = xlarge_module_stock::published::despatch_source(handle, ask.id.trim()).await?;
+    let before = kept(handle, &source.id).await?;
+    if let Some(Kept {
+        number,
+        xml: Some(xml),
+        ..
+    }) = before
+    {
+        return Ok(handed(source.id, number, xml));
+    }
     if source.lines.is_empty() {
         return Err(AppError::new("edocument.despatch_needs_lines").on_field("lines"));
     }
     let plate = tidy_plate(ask.plate)?;
     let asked = Kept {
         number: String::new(),
+        xml: None,
         foreign_plate: plate.as_ref().map(|_| ask.foreign_plate.unwrap_or(false)),
         plate,
         shipped_at: clock_of(ask.time)?,
@@ -312,7 +324,6 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
             given => xlarge_module_partners::published::tax_number_checked(given)?,
         },
     };
-    let before = kept(handle, &source.id).await?;
     let mut whole = asked.under(before.as_ref());
     if whole.shipped_at.is_none() {
         // `2026-10-02 12:00 Europe/Istanbul`: the hour where the workspace is.
@@ -343,20 +354,65 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
     } else {
         "EIR"
     };
-    let kept = keep(
-        handle,
-        &source.id,
-        letters,
-        &year_of(&source.shipped_on, ctx),
-        whole,
-        before.is_some(),
-    )
-    .await?;
-    let number = kept.number.clone();
+    let year = year_of(&source.shipped_on, ctx);
+    let parties = Parties {
+        customer: &customer,
+        country: &country,
+        seller: &seller,
+    };
+    if before.is_none() {
+        // Written once with a number nobody took, so that whatever the checks
+        // refuse is refused before one is.
+        written(
+            &source,
+            &parties,
+            &whole,
+            &format!("{letters}{year}{:09}", 0),
+        )?;
+    }
+    let taken = keep(handle, &source.id, letters, &year, whole, before.is_some()).await?;
+    let xml = match taken.xml {
+        Some(xml) => xml,
+        None => {
+            let xml = written(&source, &parties, &taken, &taken.number)?;
+            keep_file(handle, &source.id, xml).await?
+        }
+    };
+    Ok(handed(source.id, taken.number, xml))
+}
+
+fn handed(id: String, number: String, xml: String) -> DespatchFile {
+    DespatchFile {
+        id,
+        filename: format!("{number}.xml"),
+        number,
+        xml,
+    }
+}
+
+/// Who the file names.
+struct Parties<'a> {
+    customer: &'a xlarge_module_partners::published::Fiscal,
+    country: &'a str,
+    seller: &'a xlarge_module_invoice::published::Identity,
+}
+
+/// The file's text under this number, checked.
+fn written(
+    source: &xlarge_module_stock::published::DespatchSource,
+    parties: &Parties<'_>,
+    kept: &Kept,
+    number: &str,
+) -> Result<String> {
+    let Parties {
+        customer,
+        country,
+        seller,
+    } = parties;
     let note = Note {
         id: source.id.clone(),
-        number: number.clone(),
-        shipped_on: source.shipped_on,
+        number: number.to_string(),
+        shipped_on: source.shipped_on.clone(),
         shipped_at: kept.shipped_at.clone().unwrap_or_else(|| "00:00:00".into()),
         customer: PartyOf {
             tax_number: customer.tax_number.as_deref(),
@@ -368,7 +424,7 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
             district: customer.district.as_deref(),
             city: customer.city.as_deref(),
             zip: customer.zip.as_deref(),
-            country: &country,
+            country,
             tax_office: None,
         },
         supplier: PartyOf {
@@ -385,33 +441,28 @@ pub async fn file(ctx: &Ctx, ask: Ask) -> Result<DespatchFile> {
             tax_office: seller.tax_office.as_deref(),
         },
         carried: Carried {
-            plate: kept.plate,
+            plate: kept.plate.clone(),
             foreign_plate: kept.foreign_plate,
-            driver_first_name: kept.driver_first_name,
-            driver_family_name: kept.driver_family_name,
-            driver_number: kept.driver_number,
-            carrier_name: kept.carrier_name,
-            carrier_tax_number: kept.carrier_tax_number,
+            driver_first_name: kept.driver_first_name.clone(),
+            driver_family_name: kept.driver_family_name.clone(),
+            driver_number: kept.driver_number.clone(),
+            carrier_name: kept.carrier_name.clone(),
+            carrier_tax_number: kept.carrier_tax_number.clone(),
         },
         lines: source
             .lines
-            .into_iter()
+            .iter()
             .map(|line| NoteLine {
                 position: line.position,
-                description: line.description,
+                description: line.description.clone(),
                 qty: line.qty,
-                unit: line.unit,
+                unit: line.unit.clone(),
             })
             .collect(),
     };
     let xml = document(&note)?;
     check(&xml)?;
-    Ok(DespatchFile {
-        id: source.id,
-        filename: format!("{number}.xml"),
-        number,
-        xml,
-    })
+    Ok(xml)
 }
 
 fn tidy(text: Option<String>) -> Option<String> {
@@ -458,6 +509,9 @@ struct Kept {
     number: String,
     plate: Option<String>,
     foreign_plate: Option<bool>,
+    /// The file as it was first written. Everything it prints is in it, so a
+    /// later change to the customer's card does not reach it.
+    xml: Option<String>,
     shipped_at: Option<String>,
     driver_first_name: Option<String>,
     driver_family_name: Option<String>,
@@ -476,6 +530,7 @@ impl Kept {
         let first = |stored: &Option<String>, typed: Option<String>| stored.clone().or(typed);
         Kept {
             number: before.number.clone(),
+            xml: before.xml.clone(),
             // The answer is about the plate that is kept.
             foreign_plate: match before.plate {
                 Some(_) => before.foreign_plate,
@@ -537,7 +592,7 @@ async fn kept(handle: &Handle, id: &str) -> Result<Option<Kept>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT number, plate, foreign_plate, shipped_at, driver_first_name, driver_family_name,
+            "SELECT number, plate, foreign_plate, xml, shipped_at, driver_first_name, driver_family_name,
                     driver_number, carrier_name, carrier_tax_number
              FROM type::record('edocument_despatch', $id)",
         )
@@ -618,6 +673,20 @@ async fn keep(
         .await?;
     kept(handle, id)
         .await?
+        .ok_or_else(|| AppError::new("edocument.bad_despatch").on_field("number"))
+}
+
+/// Keep the file, once: of two first downloads the one that came first stays.
+async fn keep_file(handle: &Handle, id: &str, xml: String) -> Result<String> {
+    handle
+        .guarded("UPDATE type::record('edocument_despatch', $id) SET xml = xml ?? $xml;")
+        .bind("id", id.to_string())
+        .bind("xml", xml)
+        .run()
+        .await?;
+    kept(handle, id)
+        .await?
+        .and_then(|kept| kept.xml)
         .ok_or_else(|| AppError::new("edocument.bad_despatch").on_field("number"))
 }
 

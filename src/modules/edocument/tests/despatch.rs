@@ -139,7 +139,7 @@ async fn a_foreign_plate_is_one_the_person_says_is_foreign() -> Result<()> {
     world
         .handle
         .conn()
-        .query("UPDATE edocument_despatch SET foreign_plate = NONE")
+        .query("UPDATE edocument_despatch SET foreign_plate = NONE, xml = NONE")
         .await
         .map_err(AppError::from)?
         .check()
@@ -168,4 +168,50 @@ fn the_carrier_is_concealed_like_the_driver() {
             "{field} is in plain sight"
         );
     }
+}
+
+/// The file is what was handed over that day, not what the cards say now.
+#[tokio::test]
+async fn a_despatch_keeps_its_bytes_after_the_cards_change() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let customer = company(&world, "Deniz Su", "1111111114").await?;
+    let id = shipped(&world, &customer).await?;
+    let first = despatch::file(&world.ctx, driven(&id)).await?;
+
+    let change = async |sql: &str| {
+        world
+            .handle
+            .conn()
+            .query(sql.to_string())
+            .bind(("customer", customer.clone()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    change(
+        "UPDATE type::record('partner', $customer) SET
+             name = 'Deniz Su ve Ortaklari', district = 'Bornova', city = 'Izmir',
+             address = 'Yeni Sokak 1', zip = '35100', version += 1;
+         UPDATE invoice_identity SET legal_name = 'Another Name', district = 'Besiktas',
+             version += 1;",
+    )
+    .await?;
+    let again = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(again.number, first.number);
+    assert_eq!(again.xml, first.xml);
+
+    // One from before the file was kept is written from the cards of the day
+    // it is asked for, and from then on it is kept too.
+    change("UPDATE edocument_despatch SET xml = NONE").await?;
+    let older = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(older.number, first.number);
+    assert!(older.xml.contains("Deniz Su ve Ortaklari"), "{}", older.xml);
+    change("UPDATE type::record('partner', $customer) SET name = 'Third Name', version += 1;")
+        .await?;
+    let kept = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(kept.xml, older.xml);
+    Ok(())
 }

@@ -142,6 +142,7 @@
 "erasure.field.edocument_despatch.driver_number" = "Şoförün kimlik numarası"
 "erasure.field.edocument_despatch.carrier_name" = "Taşıyıcı"
 "erasure.field.edocument_despatch.carrier_tax_number" = "Taşıyıcının vergi numarası"
+"erasure.field.edocument_despatch.xml" = "Yazıldığı hâliyle dosya"
 "erasure.table.edocument_despatch" = "e-İrsaliye"
 "edocument.bad_time" = "Saati 09:30 gibi yazın."
 "edocument.despatch_needs_seller" = "e-İrsaliye şirketinizin adını taşır; vergi numarasını tutan fatura modülü bu çalışma alanında yok."

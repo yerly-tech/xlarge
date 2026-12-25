@@ -4,7 +4,7 @@ name = "edocument"
 # `laboratory` gives it only to a workspace whose kind names it.
 group = "commercial"
 edition = "community"
-schema_version = 6
+schema_version = 7
 depends_on = ["purchase"]
 # The despatch file reads a delivery through stock and the seller's letters
 # through invoice, only where the workspace has them (spec 178).
@@ -69,6 +69,8 @@ since_schema = 2
 fields = [
     "driver_first_name", "driver_family_name", "driver_number",
     "carrier_name", "carrier_tax_number",
+    # The file as it was written, which names all of them.
+    "xml",
 ]
 kept_from = "written_at"
 legal_years = 10

@@ -142,6 +142,7 @@
 "erasure.field.edocument_despatch.driver_number" = "Identitätsnummer des Fahrers"
 "erasure.field.edocument_despatch.carrier_name" = "Frachtführer"
 "erasure.field.edocument_despatch.carrier_tax_number" = "Steuernummer des Frachtführers"
+"erasure.field.edocument_despatch.xml" = "Die Datei, wie geschrieben"
 "erasure.table.edocument_despatch" = "E-Lieferschein"
 "edocument.bad_time" = "Schreiben Sie die Uhrzeit wie 09:30."
 "edocument.despatch_needs_seller" = "Ein E-Lieferschein nennt Ihre Firma, und dieser Arbeitsbereich hat kein Rechnungsmodul mit ihrer Steuernummer."

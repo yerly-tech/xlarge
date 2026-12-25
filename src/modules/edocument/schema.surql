@@ -1,3 +1,8 @@
+-- edocument, schema version 7: the despatch file as it was first written
+-- (`xml`). Only a field is added; a row from before is given it by its next
+-- download.
+-- Versions 1 to 6 stay.
+--
 -- edocument, schema version 6: whether the person said the plate is a foreign one
 -- (`foreign_plate`). Only a field is added; a row from before has no answer.
 -- Versions 1 to 5 stay.
@@ -86,6 +91,10 @@ DEFINE FIELD OVERWRITE carrier_tax_number ON edocument_despatch TYPE option<stri
 -- Schema 6. What the person said of a plate that is not shaped like a Turkish
 -- one. NONE on a row written before anybody was asked.
 DEFINE FIELD OVERWRITE foreign_plate ON edocument_despatch TYPE option<bool>;
+-- Schema 7. The file as it was first written, so that a later change to a card
+-- does not reach it. NONE on a row written before: its next download keeps it.
+DEFINE FIELD OVERWRITE xml ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR string::len($value) > 0;
 DEFINE FIELD OVERWRITE written_at ON edocument_despatch TYPE option<datetime>;
 
 -- ─────────────────────── Peppol documents ───────────────────────

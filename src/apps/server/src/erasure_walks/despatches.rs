@@ -20,6 +20,7 @@ async fn an_old_despatch_forgets_its_driver_and_its_carrier() {
                  driver_first_name = 'Mehmet', driver_family_name = 'Demir',
                  driver_number = '10000000146',
                  carrier_name = 'Hasan Kaya Nakliyat', carrier_tax_number = '10000000078',
+                 xml = '<DespatchAdvice>Mehmet Demir</DespatchAdvice>',
                  written_at = d'2010-01-01T00:00:00Z';",
         )
         .bind(("id", id))
