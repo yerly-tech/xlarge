@@ -71,7 +71,8 @@ fn joins_two_words(raw: &str, start: usize, end: usize) -> bool {
     let pieces = || raw[start..end].split(parts_words).map(letters);
     pieces().filter(|letters| *letters > 0).count() > 1
         && pieces().any(|letters| letters > 1)
-        && (letter_beyond(raw[..start].chars().rev()) || letter_beyond(raw[end..].chars()))
+        && (letter_beyond(before_escape(&raw[..start]).chars().rev())
+            || letter_beyond(raw[end..].chars()))
 }
 
 /// Whether a reader sees two words where this character stands between
@@ -84,10 +85,43 @@ fn parts_words(ch: char) -> bool {
 }
 
 /// Whether a letter or a digit is what a reader sees next, walking outward.
+/// Any other character a reader sees, an emoji or an arrow too, ends the walk.
 fn letter_beyond(mut chars: impl Iterator<Item = char>) -> bool {
     chars
-        .find(|ch| ch.is_alphanumeric() || parts_words(*ch))
+        .find(|ch| !unseen(*ch))
         .is_some_and(char::is_alphanumeric)
+}
+
+/// The text up to a match, or nothing when it ends in a JSON escape for a
+/// break: the body is read as it is sent, where a new line is a backslash and
+/// an `n`, and that `n` is no letter beside the match.
+fn before_escape(text: &str) -> &str {
+    let Some(rest) = text.strip_suffix(['n', 'r', 't']) else {
+        return text;
+    };
+    let slashes = rest.len() - rest.trim_end_matches('\\').len();
+    if slashes % 2 == 1 { "" } else { text }
+}
+
+/// The characters a reader does not see beside a letter: combining marks,
+/// format characters and variation selectors.
+fn unseen(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}'
+            | '\u{300}'..='\u{36f}'
+            | '\u{61c}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{20d0}'..='\u{20ff}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{fe20}'..='\u{fe2f}'
+            | '\u{feff}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
 }
 
 /// Whether a digit in the original text sits against this folded span.

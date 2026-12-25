@@ -185,6 +185,20 @@ fn a_short_value_is_not_made_of_two_words() {
             "{text}"
         );
     }
+    // A split name beside a JSON escape or a symbol cuts no word.
+    for text in [
+        r"\nA-da",
+        r"x\tAd a",
+        r"\\\rAd a",
+        "gel😀Ad a",
+        "Ad a→gel",
+        "gel₺Ad a",
+        "✓Ad a",
+    ] {
+        assert!(run.hit(text).is_some(), "{text}");
+    }
+    // An escaped backslash and a word that begins with an `n` are no escape.
+    assert!(run.hit(r"C:\\nad arguments").is_none());
     // The same letters answered as two words by the same tool are two words.
     run.record("partners.list", &json!({ "name": "A da" }));
     assert!(run.hit("a bad argument").is_some());
