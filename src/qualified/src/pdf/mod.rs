@@ -22,4 +22,6 @@ mod attacks;
 #[cfg(test)]
 mod forged;
 #[cfg(test)]
+mod honest;
+#[cfg(test)]
 mod tests;

@@ -871,3 +871,232 @@ fn the_form_gains_its_fields_and_little_else_after_the_signature() {
         );
     }
 }
+
+/// Random numbers that are the same on every machine.
+struct Noise(u64);
+
+impl Noise {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, most: usize) -> usize {
+        (self.next() % most.max(1) as u64) as usize
+    }
+
+    fn one_of<'t, T>(&mut self, things: &'t [T]) -> &'t T {
+        &things[self.below(things.len())]
+    }
+}
+
+/// What programs and forgers write, to be put anywhere.
+const PIECES: &[&str] = &[
+    " ",
+    "\n",
+    "\r",
+    "\0",
+    "%",
+    "(",
+    ")",
+    "<",
+    ">",
+    "<<",
+    ">>",
+    "[",
+    "]",
+    "/",
+    "0",
+    "1",
+    "9",
+    "-",
+    ".",
+    "\n4 0 obj\n",
+    "endobj\n",
+    "stream\n",
+    "\nendstream",
+    "trailer\n",
+    "xref\n",
+    "startxref\n",
+    "%%EOF\n",
+    "/AP << /N 4 0 R >>",
+    "/Rect [0 0 200 200]",
+    "/F 4",
+    "/F 2",
+    "/V 4 0 R",
+    "/DA (/F1 40 Tf)",
+    "/Subtype /Link",
+    "/Annots [7 0 R]",
+    "/Contents 41 0 R",
+    "/NeedAppearances true",
+    "/Length 0",
+    "/Type /XRef",
+    "/Kids [7 0 R]",
+    "/Parent 8 0 R",
+    "/OC 6 0 R",
+    "/Border [0 0 90]",
+    "/MK << /BG [0] >>",
+    "/XRefStm 9",
+    "/Prev 0",
+    "/Size 5",
+];
+
+/// Whole objects for a revision made up on the spot.
+const BODIES: &[&str] = &[
+    "null",
+    "[7 0 R]",
+    "[8 0 R 7 0 R]",
+    "<< /Title (Report 7) /Producer (x) /ModDate (D:2027) >>",
+    "<< /Fields [7 0 R] /SigFlags 3 >>",
+    "<< /Certs [41 0 R] /OCSPs [40 0 R] >>",
+    "<< /Length 27 >>\nstream\n0 g 0 0 200 200 re f % pic \nendstream",
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Length 27 >>\nstream\n0 g 0 0 200 200 re f % pic \nendstream",
+    "<< /Type /Annot /Subtype /Widget /FT /Sig /T (N) /Rect [0 0 200 200] /F 4 /AP << /N 41 0 R >> >>",
+    "<< /Type /Annot /Subtype /Widget /FT /Sig /T (N) /Rect [0 0 0 0] /F 132 /V 42 0 R /AP << /N 41 0 R >> >>",
+    "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 100 190 190] /F 4 /P 3 0 R /V 42 0 R /AP << /N 41 0 R >> >>",
+    "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 100 190 190] /F 2 /P 3 0 R /V 42 0 R /AP << /N 41 0 R >> >>",
+    "<< /Type /DocTimeStamp /Filter /Adobe.PPKLite /SubFilter /ETSI.RFC3161 /ByteRange [0 1111111111 2222222222 3333333333] /Contents <616263000000> >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+];
+
+fn changed(noise: &mut Noise, good: &[u8], from: usize) -> Vec<u8> {
+    let mut pdf = good.to_vec();
+    for _ in 0..=noise.below(3) {
+        let at = from + noise.below(pdf.len() - from);
+        let end = (at + noise.below(40)).min(pdf.len());
+        match noise.below(7) {
+            0 => pdf[at] ^= 1 << noise.below(8),
+            1 => pdf[at] = noise.next() as u8,
+            2 => drop(pdf.splice(at..at, noise.one_of(PIECES).bytes())),
+            3 => drop(pdf.splice(at..end, noise.one_of(PIECES).bytes())),
+            4 => drop(pdf.drain(at..end)),
+            5 => {
+                let copy = pdf[at..end].to_vec();
+                let to = from + noise.below(pdf.len() - from);
+                pdf.splice(to..to, copy);
+            }
+            _ => {
+                // The same length, so that every address still fits.
+                let piece = noise.one_of(PIECES).as_bytes();
+                let end = (at + piece.len()).min(pdf.len());
+                pdf[at..end].copy_from_slice(&piece[..end - at]);
+            }
+        }
+        if pdf.len() <= from {
+            return pdf;
+        }
+    }
+    pdf
+}
+
+/// A revision of whole objects, each under some number and for some reason.
+fn made_up(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
+    let numbers = [3, 4, 5, 6, 7, 8, 40, 41, 42];
+    let mut objects: Vec<(u32, String)> = Vec::new();
+    for _ in 0..=noise.below(3) {
+        let number = *noise.one_of(&numbers);
+        if objects.iter().all(|(known, _)| *known != number) {
+            objects.push((number, noise.one_of(BODIES).to_string()));
+        }
+    }
+    if noise.below(3) > 0 {
+        let entries = [
+            "/DSS << /Certs [40 0 R] >>",
+            "/DSS 40 0 R",
+            "/Metadata 41 0 R",
+            "/Extensions << >>",
+            "/Version /2.0",
+        ];
+        let more = dict(&format!("<< {} >>", noise.one_of(&entries)));
+        let in_form = [
+            "/DA (/F1 40 Tf 0 g)",
+            "/DR << /Font << /F1 40 0 R >> >>",
+            "/SigFlags 1",
+            "/Fields [7 0 R 8 0 R 40 0 R]",
+            "/Fields [7 0 R 40 0 R]",
+            "/NeedAppearances false",
+        ];
+        let said = dict(&format!("<< {} >>", noise.one_of(&in_form)));
+        let which = noise.below(3);
+        let catalog = desk.catalog(good, |catalog| {
+            if which > 0 {
+                more.iter().for_each(|(name, value)| {
+                    catalog.insert(name.clone(), value.clone());
+                });
+            }
+            if which < 2 {
+                let mut form = form(catalog);
+                said.iter().for_each(|(name, value)| {
+                    form.insert(name.clone(), value.clone());
+                });
+                catalog.insert(b"AcroForm".to_vec(), Value::Dict(form));
+            }
+        });
+        objects.push((1, catalog));
+    }
+    let objects: Vec<(u32, &str)> = objects
+        .iter()
+        .map(|(number, body)| (*number, body.as_str()))
+        .collect();
+    cover(update(good, &objects, ""))
+}
+
+const MINUTES: u64 = 15;
+
+/// Fifteen minutes of files that are nearly right. None panics or takes long,
+/// and none is taken that a viewer shows otherwise than the signed one.
+///
+/// What comes after the signature is judged here without its stamps' keys:
+/// more is taken than a server would take, and it still has to look the same.
+#[test]
+#[ignore = "runs for fifteen minutes; needs pdftotext and pdftoppm"]
+fn random_changes_are_refused_or_change_nothing() {
+    let start = std::time::Instant::now();
+    let desks: Vec<(Desk, Vec<u8>, Vec<u8>, _)> = ["", "7 0 R", "8 0 R", "7 0 R 8 0 R"]
+        .iter()
+        .map(|fields| {
+            let desk = Desk::new(fields);
+            let signed = desk.signed();
+            let lasting = desk.lasting(&signed);
+            let shown = viewed("fuzz", &signed);
+            assert!(shown == viewed("fuzz", &lasting) && shown.0.contains("100 EUR"));
+            (desk, signed, lasting, shown)
+        })
+        .collect();
+    let mut noise = Noise(0x2545_f491_4f6c_dd1d);
+    let (mut tried, mut taken, mut longest) = ([0u32; 3], [0u32; 3], 0);
+    while start.elapsed().as_secs() < MINUTES * 60 {
+        let (desk, signed, lasting, shown) = &desks[noise.below(desks.len())];
+        let good = if noise.below(3) == 0 { signed } else { lasting };
+        let way = noise.below(3);
+        let file = match way {
+            0 => changed(&mut noise, good, 0),
+            1 => changed(&mut noise, lasting, signed.len()),
+            _ => made_up(&mut noise, desk, good),
+        };
+        if file == *good {
+            continue;
+        }
+        let began = std::time::Instant::now();
+        let is_taken = if way == 0 {
+            desk.verdicts(&file).contains(&"accepted")
+        } else {
+            super::tests::refusal(&desk.sheet, &file) == "accepted"
+        };
+        longest = longest.max(began.elapsed().as_millis());
+        assert!(longest < 2000, "{longest} ms");
+        tried[way] += 1;
+        if is_taken {
+            taken[way] += 1;
+            assert!(
+                *shown == viewed("fuzz", &file),
+                "see target/forged/fuzz.pdf"
+            );
+        }
+    }
+    println!(
+        "anywhere, after the signature, whole revisions: {tried:?} tried, {taken:?} taken, longest {longest} ms"
+    );
+}
