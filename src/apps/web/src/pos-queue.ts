@@ -93,57 +93,129 @@ export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode" | "batch" | "
   localCode?: string;
 };
 
+/** A queued sale as another writer may name it: its place, and the key that
+ *  says it is still that sale. */
+export type Sent = Pick<StoredSale, "seq" | "key">;
+
+/** What a till remembers of a batch it sent. */
+export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
+
+/** The queue. Two tabs of one browser share it, and an answer may come late,
+ *  so a sale that was sent is changed only while its place still holds it, and
+ *  looked at in the same step. */
 export interface QueueStore {
-  put(sale: StoredSale): Promise<void>;
   /** Every waiting sale, earliest first. */
   list(): Promise<StoredSale[]>;
-  remove(seqs: number[]): Promise<void>;
-  /** Keep a sale at the next seq in one step, so a second writer cannot take the same one. */
-  append?(sale: NewSale): Promise<StoredSale>;
+  /** Keep a sale at the next number, in one step. A number is used once. */
+  append(sale: NewSale): Promise<StoredSale>;
+  /** Mark the sales of a batch, all of them or none. */
+  mark(sent: readonly Sent[], mark: Mark): Promise<void>;
+  /** Drop the sales of a batch, all of them or none. */
+  remove(sent: readonly Sent[]): Promise<void>;
 }
 
 const becameOf = (made: boolean): Became => (made ? "done" : "unknown");
 
 const DB_NAME = "pos-offline";
 const STORE_NAME = "sales";
+/** The last number given out. A database of its own: a tab that still runs an
+ *  older client would hold up a new version of the queue's, and would send a
+ *  row of another kind as a sale. */
+const NUMBERS_DB = "pos-offline-numbers";
+const NUMBERS = "numbers";
 
 /** A queue that lives in memory. The walk uses this; the till uses IndexedDB. */
-export function memoryStore(seed: StoredSale[] = []): QueueStore {
-  const rows = seed.slice();
+export function memoryStore(): QueueStore {
+  let rows: StoredSale[] = [];
+  let last = 0;
+  const holds = (sent: readonly Sent[], row: StoredSale) =>
+    sent.some((each) => each.seq === row.seq && each.key === row.key);
   return {
-    async put(sale) {
-      const at = rows.findIndex((row) => row.seq === sale.seq);
-      if (at >= 0) rows[at] = sale;
-      else rows.push(sale);
-    },
     async list() {
-      return rows.slice().sort((left, right) => left.seq - right.seq);
+      return rows.slice();
     },
-    async remove(seqs) {
-      const drop = new Set(seqs);
-      const kept = rows.filter((row) => !drop.has(row.seq));
-      rows.splice(0, rows.length, ...kept);
+    async append(sale) {
+      last += 1;
+      const stored = withSeq(sale, last);
+      rows.push(stored);
+      return stored;
+    },
+    async mark(sent, mark) {
+      rows = rows.map((row) => (holds(sent, row) ? { ...row, ...mark } : row));
+    },
+    async remove(sent) {
+      rows = rows.filter((row) => !holds(sent, row));
     },
   };
 }
 
-function openDb(): Promise<IDBDatabase> {
+function openDb(name: string, make: (db: IDBDatabase) => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const factory = globalThis.indexedDB;
     if (!factory) {
       reject(new Error("indexedDB is missing"));
       return;
     }
-    const request = factory.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "seq" });
-      }
-    };
+    const request = factory.open(name, 1);
+    request.onupgradeneeded = () => make(request.result);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("indexedDB did not open"));
   });
+}
+
+const openSales = () => openDb(DB_NAME, (db) => db.createObjectStore(STORE_NAME, { keyPath: "seq" }));
+const openNumbers = () => openDb(NUMBERS_DB, (db) => db.createObjectStore(NUMBERS));
+
+/** One transaction that writes: over when all of it is kept, or none of it. */
+function writing(db: IDBDatabase, name: string, work: (store: IDBObjectStore) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(name, "readwrite");
+    const failed = () => reject(tx.error ?? new Error("indexedDB did not keep the change"));
+    tx.oncomplete = () => resolve();
+    tx.onerror = failed;
+    tx.onabort = failed;
+    work(tx.objectStore(name));
+  });
+}
+
+/** The next number of this browser's till, above `floor` and never one given
+ *  out before: it is printed as the sale's code. */
+async function nextNumber(floor: number): Promise<number> {
+  const db = await openNumbers();
+  try {
+    let next = 0;
+    await writing(db, NUMBERS, (store) => {
+      const request = store.get("last");
+      request.onsuccess = () => {
+        next = Math.max(floor, (request.result as number | undefined) ?? 0) + 1;
+        store.put(next, "last");
+      };
+    });
+    return next;
+  } finally {
+    db.close();
+  }
+}
+
+/** Do something to each sale that still stands where it was sent from. */
+async function toSent(
+  sent: readonly Sent[],
+  change: (store: IDBObjectStore, row: StoredSale) => void,
+): Promise<void> {
+  const db = await openSales();
+  try {
+    await writing(db, STORE_NAME, (store) => {
+      for (const { seq, key } of sent) {
+        const request = store.get(seq);
+        request.onsuccess = () => {
+          const row = request.result as StoredSale | undefined;
+          if (row?.key === key) change(store, row);
+        };
+      }
+    });
+  } finally {
+    db.close();
+  }
 }
 
 function withSeq(sale: NewSale, seq: number): StoredSale {
@@ -163,57 +235,37 @@ function withSeq(sale: NewSale, seq: number): StoredSale {
 
 /** The till's queue: database `pos-offline`, store `sales`, key `seq`. */
 export function browserStore(): QueueStore {
-  return {
-    async append(sale) {
-      const db = await openDb();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const objectStore = tx.objectStore(STORE_NAME);
-        const request = objectStore.getAll();
-        let stored: StoredSale | undefined;
-        request.onsuccess = () => {
-          const rows = (request.result as StoredSale[]) ?? [];
-          const seq = rows.reduce((max, row) => (row.seq > max ? row.seq : max), 0) + 1;
-          stored = withSeq(sale, seq);
-          objectStore.put(stored);
-        };
-        request.onerror = () => reject(request.error ?? new Error("indexedDB did not list"));
-        tx.oncomplete = () => {
-          if (stored) resolve(stored);
-          else reject(new Error("indexedDB did not keep the sale"));
-        };
-        tx.onerror = () => reject(tx.error ?? new Error("indexedDB did not keep the sale"));
-      });
-    },
-    async put(sale) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(sale);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error("indexedDB did not keep the sale"));
-      });
-    },
-    async list() {
-      const db = await openDb();
+  const list = async () => {
+    const db = await openSales();
+    try {
       const rows = await new Promise<StoredSale[]>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const request = tx.objectStore(STORE_NAME).getAll();
+        const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
         request.onsuccess = () => resolve((request.result as StoredSale[]) ?? []);
         request.onerror = () => reject(request.error ?? new Error("indexedDB did not list"));
       });
-      return rows.slice().sort((left, right) => left.seq - right.seq);
+      return rows.sort((left, right) => left.seq - right.seq);
+    } finally {
+      db.close();
+    }
+  };
+  return {
+    list,
+    async append(sale) {
+      // The number is above whatever waits, which a tab with an older client
+      // may have queued without counting it.
+      const seq = await nextNumber((await list()).reduce((max, row) => Math.max(max, row.seq), 0));
+      const stored = withSeq(sale, seq);
+      const db = await openSales();
+      try {
+        // `add` refuses a place that is taken, where `put` would replace a sale.
+        await writing(db, STORE_NAME, (store) => store.add(stored));
+      } finally {
+        db.close();
+      }
+      return stored;
     },
-    async remove(seqs) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        for (const seq of seqs) store.delete(seq);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error("indexedDB did not drop the sales"));
-      });
-    },
+    mark: (sent, mark) => toSent(sent, (store, row) => store.put({ ...row, ...mark })),
+    remove: (sent) => toSent(sent, (store, row) => store.delete(row.seq)),
   };
 }
 
@@ -240,34 +292,10 @@ export function badgeText(count: number, phrase: (n: string) => string): string 
   return phrase(String(count));
 }
 
-/** One writer per store. Two `enqueue` calls used to both read the list, both
- *  take the same seq, and the second `put` replaced the first. The till's
- *  store also allocates the seq inside one IndexedDB transaction, so two tabs
- *  cannot take it either. */
-const writers = new WeakMap<QueueStore, Promise<void>>();
-
-function oneWriter<T>(store: QueueStore, work: () => Promise<T>): Promise<T> {
-  const earlier = writers.get(store) ?? Promise.resolve();
-  const run = earlier.then(work, work);
-  writers.set(
-    store,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return run;
-}
-
+/** Keep a sale. The store gives it its number in one step, so two at once, or
+ *  two tabs, cannot take the same one. */
 export function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
-  return oneWriter(store, async () => {
-    if (store.append) return store.append(sale);
-    const existing = await store.list();
-    const seq = existing.reduce((max, row) => (row.seq > max ? row.seq : max), 0) + 1;
-    const stored = withSeq(sale, seq);
-    await store.put(stored);
-    return stored;
-  });
+  return store.append(sale);
 }
 
 interface Batch {
@@ -275,7 +303,7 @@ interface Batch {
    *  sales are the same batch, and one more is another. */
   key: string;
   till: string;
-  seqs: number[];
+  sent: Sent[];
   sales: QueuedSale[];
 }
 
@@ -292,7 +320,7 @@ export function batches(rows: StoredSale[]): Batch[] {
     return {
       key: keyOf(group),
       till: group[0]?.till ?? "",
-      seqs: group.map((row) => row.seq),
+      sent: group.map(({ seq, key }) => ({ seq, key })),
       sales: group.map(withoutPlace),
     };
   });
@@ -349,24 +377,16 @@ export async function replay(
   store: QueueStore,
   send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
 ): Promise<number> {
-  const rows = await store.list();
   let sent = 0;
-  for (const batch of batches(rows)) {
-    const mark = async (stands?: StoredSale["stands"]) => {
-      for (const row of rows.filter((each) => batch.seqs.includes(each.seq))) {
-        if (row.batch !== batch.key || row.stands !== stands) {
-          await store.put({ ...row, batch: batch.key, ...(stands && { stands }) });
-        }
-      }
-    };
+  for (const batch of batches(await store.list())) {
     const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
     const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
     if (outcome.became === "waiting" || outcome.became === "refused") {
-      await mark(outcome.became);
+      await store.mark(batch.sent, { batch: batch.key, stands: outcome.became });
       continue;
     }
     if (!isMade(outcome)) break;
-    await store.remove(batch.seqs);
+    await store.remove(batch.sent);
     sent += batch.sales.length;
   }
   return sent;

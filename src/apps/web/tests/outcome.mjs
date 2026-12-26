@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { OUTCOME, learnt, outcomeOf } from "../src/write-key.ts";
-import { batches, enqueue, memoryStore, replay, sendBatch, standing } from "../src/pos-queue.ts";
+import { APPROVAL, OUTCOME, fileOf, learnt, outcomeOf } from "../src/write-key.ts";
+import { batches, browserStore, enqueue, memoryStore, replay, sendBatch, standing } from "../src/pos-queue.ts";
+import { sharedDatabase } from "./shared-database.mjs";
 
 const answer = (said, status = 200) => new Response("{}", { status, headers: said ? { [OUTCOME]: said } : {} });
 
@@ -93,6 +94,112 @@ test("a till's batch nobody can say of stays, and is asked about before that", a
   assert.equal((await store.list()).length, 2);
   assert.equal((await sendBatch(first.key, {}, post(answer(), answer("waiting; repeat")))).became, "waiting");
   assert.deepEqual(new Set(keys), new Set([first.key]));
+});
+
+const said = (became) => ({ became, repeat: false });
+
+/** Two tabs of one browser, and two holders of one queue in memory. */
+const TWO = {
+  "two tabs": () => {
+    globalThis.indexedDB = sharedDatabase();
+    return [browserStore(), browserStore()];
+  },
+  memory: () => {
+    const store = memoryStore();
+    return [store, store];
+  },
+};
+
+for (const [where, two] of Object.entries(TWO)) {
+  // Review of 2026-12-26, 21:44: the other tab's answer came after the queue
+  // was empty and the next sale had the first one's place.
+  for (const late of ["waiting", "refused", "approved", "done"]) {
+    test(`a late ${late} is not about the sale that came after (${where})`, async () => {
+      const [one, other] = two();
+      const first = await enqueue(one, sale());
+      let answer;
+      const slow = replay(other, () => new Promise((resolve) => { answer = resolve; }));
+      while (!answer) await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.equal(await replay(one, async () => said("approved")), 1);
+      const next = await enqueue(one, { ...sale(), cash: "9.00" });
+      assert.notEqual(next.localCode, first.localCode, "a number is used once");
+      answer(said(late));
+      await slow;
+      assert.deepEqual(await one.list(), [next]);
+    });
+
+    test(`a place that holds another sale is left alone by a ${late} (${where})`, async () => {
+      const [one, other] = two();
+      const kept = await enqueue(one, sale());
+      const sent = [{ seq: kept.seq, key: "0".repeat(32) }];
+      if (late === "waiting" || late === "refused") await other.mark(sent, { batch: "b", stands: late });
+      else await other.remove(sent);
+      assert.deepEqual(await one.list(), [kept]);
+    });
+  }
+
+  test(`two tabs that keep a sale at once keep both (${where})`, async () => {
+    const [one, other] = two();
+    const kept = await Promise.all([enqueue(one, sale()), enqueue(other, sale()), enqueue(one, sale())]);
+    assert.deepEqual(kept.map((row) => row.seq).sort(), [1, 2, 3]);
+    assert.equal((await other.list()).length, 3);
+  });
+}
+
+test("a number is above what an older client queued without counting", async () => {
+  const [one] = TWO["two tabs"]();
+  await enqueue(one, sale());
+  const { rows } = indexedDB.tables.get("pos-offline");
+  rows.set(7, { ...rows.get(1), seq: 7, key: "f".repeat(32) });
+  assert.equal((await enqueue(one, sale())).localCode, "L-8");
+});
+
+test("a refusal that is interrupted marks no sale of its batch, and the batch keeps its key", async () => {
+  const [one] = TWO["two tabs"]();
+  await enqueue(one, sale());
+  await enqueue(one, sale());
+  const keys = [];
+  const refused = async (_, key) => { keys.push(key); return said("refused"); };
+  const table = indexedDB.tables.get("pos-offline");
+  // The tab goes once the first row is written: two reads and a write.
+  let left;
+  const send = async (...sent) => { left = 3; return refused(...sent); };
+  table.written = () => { if (left > 0 && --left === 0) throw new Error("the tab was closed"); };
+  await assert.rejects(replay(one, send));
+  assert.deepEqual(standing(await one.list()), { waiting: 0, refused: 0 });
+  assert.equal(await replay(one, refused), 0);
+  assert.deepEqual(standing(await one.list()), { waiting: 0, refused: 2 });
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1], keys[0]);
+  assert.equal(await replay(one, refused), 0);
+  assert.equal(keys.length, 2, "a refused batch is not sent again");
+});
+
+test("a file is one the door says it kept, with a text for an id", async () => {
+  const upload = (became, body, { status = 200, request } = {}) =>
+    fileOf(new Response(typeof body === "string" ? body : JSON.stringify(body), {
+      status, headers: { ...(became && { [OUTCOME]: became }), ...(request && { [APPROVAL]: request }) },
+    }));
+  assert.equal(await upload("done", { id: "file" }), "file");
+  assert.equal(await upload("approved; repeat", { id: "file" }), "file");
+  for (const [became, body, more, code] of [
+    // The older server's answer to an upload that waits: no outcome beside it.
+    [undefined, { waiting: true, request: "one" }, { request: "one" }, "shell.write_unknown"],
+    [undefined, { id: "file" }, {}, "shell.write_unknown"],
+    ["waiting", { id: "one" }, { request: "one" }, "shell.write_waiting"],
+    ["refused", { id: "one" }, {}, "shell.write_refused"],
+    ["done", {}, {}, "shell.write_unknown"],
+    ["done", { id: 7 }, {}, "shell.write_unknown"],
+    ["done", { id: " " }, {}, "shell.write_unknown"],
+    ["done", null, {}, "shell.write_unknown"],
+    ["done", "<html>", {}, "shell.write_unknown"],
+    [undefined, { code: "files.too_big" }, { status: 413 }, "files.too_big"],
+    [undefined, "<html>", { status: 502 }, "shell.failed"],
+  ]) await assert.rejects(upload(became, body, more), { code }, JSON.stringify([became, body]));
+  // Both doors, a file's and a video's, go through it, and nothing else reads an upload.
+  const surface = readFileSync(new URL("../src/surface.tsx", import.meta.url), "utf8");
+  const sends = surface.slice(surface.indexOf("async function upload("));
+  assert.match(sends.slice(0, sends.indexOf("\n  }\n")), /return fileOf\(await fetch\(video \? toServer\("\/api\/v1\/media"\) : toServer\("\/api\/v1\/files"\)/);
 });
 
 // The four names an answer's own field may have. A client that reads one from

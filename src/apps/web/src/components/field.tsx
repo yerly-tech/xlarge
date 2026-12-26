@@ -617,7 +617,8 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
           aria-describedby={describedBy()}
           disabled={sending()}
           onChange={async (event) => {
-            const chosen = event.currentTarget.files?.[0];
+            const box = event.currentTarget;
+            const chosen = box.files?.[0];
             props.ctx.setDraft(name(), undefined);
             setCarried(null);
             if (!chosen) return;
@@ -628,6 +629,9 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
               props.ctx.setDraft(name(), id);
               setCarried(chosen.name);
             } catch (refused) {
+              // The box itself shows the name of what was chosen, and it is not
+              // attached. Emptied, it also takes the same file again.
+              box.value = "";
               props.ctx.refuse({ [name()]: refused as AppError });
             } finally {
               setSending(false);

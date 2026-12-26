@@ -149,6 +149,20 @@ export function whyNotMade({ became }: Outcome): string {
   return became === "refused" ? "shell.write_refused" : "shell.write_unknown";
 }
 
+/** The id of a file that was sent, or the error a person is told. A file is
+ *  one the door says it kept, with a text for an id: an upload that waits for
+ *  an approval answers with its request, and is no file yet. An upload has no
+ *  key to ask again with, so an answer that does not say is refused as unknown,
+ *  an older server's too: that one answers a waiting upload with 200. */
+export async function fileOf(response: Response): Promise<string> {
+  const body = (await response.json().catch(() => null)) as { id?: unknown; code?: unknown } | null;
+  if (!response.ok) throw typeof body?.code === "string" ? body : { code: "shell.failed" };
+  const outcome = outcomeOf(response);
+  if (!isMade(outcome)) throw { code: whyNotMade(outcome) };
+  if (typeof body?.id !== "string" || body.id.trim() === "") throw { code: whyNotMade(UNKNOWN) };
+  return body.id;
+}
+
 /** Actions whose answer is a secret the door does not send again. The caller
  *  names them. This file does not: a module's name belongs to the server. */
 const grants = new Set<string>();

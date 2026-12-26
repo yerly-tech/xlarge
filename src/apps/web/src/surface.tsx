@@ -42,6 +42,7 @@ import {
   attemptOf,
   intentHolder,
   intentSlot,
+  fileOf,
   isMade,
   learnt,
   outcomeOf,
@@ -905,7 +906,7 @@ export function createSurface(
       type === "video/webm" ||
       name.endsWith(".mp4") ||
       name.endsWith(".webm");
-    const response = await fetch(video ? toServer("/api/v1/media") : toServer("/api/v1/files"), {
+    return fileOf(await fetch(video ? toServer("/api/v1/media") : toServer("/api/v1/files"), {
       method: "POST",
       headers: {
         ...headers(),
@@ -917,14 +918,7 @@ export function createSurface(
         "x-file-retention": retention,
       },
       body: file,
-    });
-    const body = (await response.json()) as { id?: unknown } & AppError;
-    if (!response.ok) throw body;
-    // An upload somebody has to agree to is no file yet: what it answered with
-    // is the request's id.
-    const outcome = outcomeOf(response);
-    if (outcome.became !== "unknown" && !isMade(outcome)) throw { code: whyNotMade(outcome) } as AppError;
-    return String(body.id);
+    }));
   }
 
   /** Where a list stopped: the action that fills it, what that action was
