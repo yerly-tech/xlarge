@@ -34,21 +34,24 @@ pub(crate) const KEEP_FIGURES: &str = "
 /// advance finer than that is left as it is, and its issue says so. Asked at
 /// every boot; a draft that has moved is not found again. Issued invoices stay.
 pub async fn drafts_at_the_file_s_places(handle: &Handle) -> Result<()> {
+    let (open, companies) = company::bound(handle);
     handle
-        .guarded(
+        .guarded(format!(
             "FOR $draft IN (SELECT id, places FROM invoice
-                 WHERE state = 'draft' AND base_currency = 'TRY' AND places > 2) {
+                 WHERE state = 'draft' AND base_currency = 'TRY' AND places > 2 {READ_AND}) {{
                  LET $unit = IF $draft.places = 3 THEN 10 ELSE 100 END;
                  LET $finer = (SELECT VALUE id FROM invoice_line WHERE invoice = $draft.id
                      AND ((loyalty_discount ?? 0) % $unit != 0
                          OR (signed_gross ?? 0dec) * 100 != math::floor((signed_gross ?? 0dec) * 100)));
-                 IF array::len($finer) = 0 {
+                 IF array::len($finer) = 0 {{
                      UPDATE invoice_line SET loyalty_discount = loyalty_discount / $unit
                          WHERE invoice = $draft.id AND (loyalty_discount ?? 0) > 0;
                      UPDATE invoice SET places = 2, version = version + 1 WHERE id = $draft.id;
-                 };
-             };",
-        )
+                 }};
+             }};"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .run()
         .await
         .map(|_| ())
@@ -68,10 +71,16 @@ pub async fn keep_figures(handle: &Handle, id: &str) -> Result<bool> {
     let Ok(invoice) = get(handle, id).await else {
         return Ok(false);
     };
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query("SELECT base_net, base_vat FROM type::record('invoice', $id)")
+        .query(format!(
+            "SELECT base_net, base_vat FROM type::record('invoice', $id) WHERE {READ_IN}"
+        ))
         .bind(("id", invoice.row.id.clone()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let kept: Option<BaseKept> = response.take(0).map_err(AppError::from)?;

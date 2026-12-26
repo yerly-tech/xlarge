@@ -11,8 +11,10 @@ use xlarge_module_invoice::{fiscal, identity as papers, invoices, rounding, tax_
 use xlarge_module_purchase::intercompany;
 use xlarge_module_purchase::model::At;
 use xlarge_platform::clock::Clock;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
-use xlarge_platform::schema;
+use xlarge_platform::files::Store;
+use xlarge_platform::{identity, schema};
 
 use crate::intercompany::{World, d, lines_of, post_due, ready};
 use crate::intercompany_issued::{
@@ -1212,5 +1214,127 @@ async fn the_database_keeps_the_figures() -> Result<()> {
         let err = run(&world.handle, sql, "").await.expect_err(sql);
         assert_eq!(err.code, "purchase.intercompany_figures", "{sql}");
     }
+    Ok(())
+}
+
+/// Somebody who is a member of this one company.
+async fn only_in(world: &World, company: &str) -> Result<Ctx> {
+    let email = format!("{company}@example.com");
+    let user = identity::create_user(
+        &world.handle,
+        identity::NewUser {
+            email: email.clone(),
+            name: company.into(),
+            role: identity::Role::Staff,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(&world.handle, company, &user.id).await?;
+    let grant = identity::sign_in(&world.handle, &email, "a long enough password").await?;
+    Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await
+}
+
+/// The bill crosses two companies: the issue and the cancel write it in the
+/// buyer's, and posting asks after the seller's invoice. Neither side is told
+/// anything of the other's. The buyer has what the invoice says to its customer.
+#[tokio::test]
+async fn neither_company_is_told_the_other_s_figures() -> Result<()> {
+    let world = ready().await?;
+    let seller = only_in(&world, "the").await?;
+    let buyer = only_in(&world, "south").await?;
+    let no_invoice = async |id: &str| {
+        let err = invoices::get(buyer.handle(), id).await;
+        assert_eq!(
+            err.expect_err("the seller's").code,
+            "invoice.no_such_invoice"
+        );
+    };
+    let no_bill = async |id: &str| {
+        let err = intercompany::get(seller.handle(), id).await;
+        assert_eq!(
+            err.expect_err("the buyer's").code,
+            "purchase.no_such_intercompany"
+        );
+    };
+
+    // Issued by the seller. The answer names no bill, and the bill has no note.
+    let (id, _) = draft(&world).await?;
+    change(&world, &id, json!({ "note": "our margin is 41" })).await?;
+    let now = invoices::get(seller.handle(), &id).await?;
+    let issued = invoices::issue(
+        &seller,
+        Issuing {
+            id: id.clone(),
+            version: now.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    let bill = the_bill(&world, &id).await?;
+    assert!(!json!(issued).to_string().contains(&bill.id));
+    no_bill(&bill.id).await;
+    no_invoice(&id).await;
+    let read = json!(intercompany::get(buyer.handle(), &bill.id).await?).to_string();
+    assert!(!read.contains("margin"), "{read}");
+
+    // The buyer's own post reads the seller's invoice, and says a word of it at
+    // most: first a bill that takes its figures, then one that cannot.
+    let days = ("2026-11-16", "2026-11-30");
+    let at = |id: &str| At {
+        id: format!("before{id}"),
+        version: 1,
+    };
+    for (kept, code) in [
+        (true, "purchase.stale"),
+        (false, "purchase.intercompany_no_figures"),
+    ] {
+        let (id, _) = draft(&world).await?;
+        issue(&world, &id).await?;
+        run(
+            &world.handle,
+            "LET $bill = (SELECT VALUE id FROM intercompany_bill WHERE source = $id)[0];
+             DELETE intercompany_bill_line WHERE bill = $bill; DELETE $bill;",
+            &id,
+        )
+        .await?;
+        earlier(&world, &id, days, ("50", "30"), "draft").await?;
+        if !kept {
+            lost(&world, &id).await?;
+        }
+        let err = intercompany::post(&buyer, at(&id)).await.expect_err(code);
+        assert_eq!((err.code.as_str(), err.params.len()), (code, 0));
+        no_invoice(&id).await;
+        no_bill(&at(&id).id).await;
+    }
+
+    // Refused for a posted bill, the seller hears the company's name alone.
+    let (other, _) = draft(&world).await?;
+    posted_before(&world, &other, "99").await?;
+    let now = invoices::get(seller.handle(), &other).await?;
+    let err = invoices::issue(
+        &seller,
+        Issuing {
+            id: other.clone(),
+            version: now.row.version,
+            rate: None,
+        },
+    )
+    .await
+    .expect_err("South posted another");
+    assert_eq!(json!(err.params), json!({ "company": "South" }));
+
+    // Cancelled by the seller, whose answer names no bill either.
+    let cancelled = invoices::cancel(
+        &seller,
+        xlarge_module_invoice::model::At {
+            id: id.clone(),
+            version: issued.row.version,
+        },
+    )
+    .await?;
+    assert_eq!(the_bill(&world, &id).await?.state, "cancelled");
+    assert!(!json!(cancelled).to_string().contains(&bill.id));
+    no_bill(&bill.id).await;
     Ok(())
 }

@@ -692,11 +692,16 @@ async fn take_figures_of(
 /// posting asks again. A posted or cancelled bill is
 /// never touched. Returns how many took their figures.
 pub async fn take_figures(handle: &Handle) -> Result<u32> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM intercompany_bill WHERE state = 'draft' AND net = NONE"
+            "SELECT {FIELDS} FROM intercompany_bill
+             WHERE state = 'draft' AND net = NONE AND {READ_IN}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let waiting: Vec<StoredBill> = response.take(0).map_err(AppError::from)?;

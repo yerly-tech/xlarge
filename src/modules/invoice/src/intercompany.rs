@@ -224,10 +224,11 @@ pub async fn standing(handle: &Handle, invoice_id: &str) -> Result<Option<Standi
     let mut response = handle
         .conn()
         .query(
-            "SELECT state, record::id(partner) AS partner, array::len((
-                 SELECT id FROM invoice_line WHERE invoice = $parent.id
-                     AND (issued_net = NONE OR issued_vat = NONE OR issued_withheld = NONE)
-             )) = 0 AS kept, base_net != NONE AS whole
+            "SELECT state, record::id(partner) AS partner,
+                 { LET $invoice = $this.id;
+                     count(SELECT VALUE id FROM invoice_line WHERE invoice = $invoice
+                         AND (issued_net = NONE OR issued_vat = NONE OR issued_withheld = NONE))
+                     = 0 } AS kept, base_net != NONE AS whole
              FROM type::record('invoice', $id) WHERE number != NONE",
         )
         .bind(("id", invoice_id.to_string()))
