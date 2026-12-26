@@ -356,11 +356,12 @@ Every file, certificate, answer and stamp is minted in the tests.
       do it is taken and made to last
       (`pdf::honest::a_page_of_ours_signed_by_any_program_is_taken_and_lasts`,
       2026-12-26)
-- [x] 770,000 random changes to good files in fifteen minutes, a third of them
+- [x] 145,000 random changes to good files in fifteen minutes, a third of them
       to a compressed cross-reference and the streams it leads to: none panics,
-      none takes 0.01 s, and Poppler shows nothing new for the 14,364 that are
-      taken (`pdf::forged::random_changes_are_refused_or_change_nothing`,
-      ignored, release build, 2026-12-26)
+      what follows the signature is cut off each time, and Poppler shows nothing
+      new for the 1,565 others that are taken
+      (`pdf::forged::random_changes_are_refused_or_change_nothing`, ignored,
+      release build, 2026-12-27)
 - [x] the heaviest files take less than 0.8 seconds on a busy Apple laptop and
       about twice their size in memory, and what we wrote is written again in it
       (`heavy::the_heaviest_uploads_stay_within_time_and_memory`, ignored,
