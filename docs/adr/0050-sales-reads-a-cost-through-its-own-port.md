@@ -48,3 +48,28 @@ decision does not add one.
   zero, and the two are not the same number.
 - A host that mounts sales without stock compiles, and every margin there is
   unknown.
+
+## Added 2026-12-26: a port that writes hands its statement back
+
+The same shape carries a write. An invoice to another company of the workspace
+gives that company a bill. The bill is purchase's table, and purchase depends
+on invoice, so invoice owns the port (`Bills`) and purchase implements it.
+
+The port first wrote the bill itself, before the invoice took its number. When
+the number was then refused, the bill stayed with what the draft had said, the
+buyer could post it, and the next issue found it and left it.
+
+**The implementation now writes nothing. It answers with the statement, and
+the issue runs it in the transaction that takes the number.** The bill's lines
+are read from the invoice's in that transaction. There is a bill when there is
+a number, and neither without the other.
+
+Two other ways were set aside. Writing the draft bill anew on each try keeps a
+window in which a bill has no issued invoice, and needs a rule for every way
+out of it: another customer, a deleted draft, two tries at once. Writing it
+after the issue with a job that repeats leaves an issued invoice without its
+bill until the job has run.
+
+A draft bill the first way left behind is replaced by the issue of its
+invoice, and is not posted before that. A posted bill is never changed: the
+issue leaves it and says so.

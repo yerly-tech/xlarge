@@ -88,10 +88,16 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     let seller_party = serde_json::to_value(&parties.seller)
         .map_err(|_| AppError::internal("invoice.bad_identity"))?;
     let letters = letters_of(profile, &parties.seller).to_string();
-    // B's bill is written before the issue, so a failed issue can be retried
-    // and the unique index keeps one bill (spec 189). An ordinary customer
-    // writes nothing.
-    crate::intercompany::mirror_if_company(handle, &found.row.id, &today).await?;
+    // B's bill is asked for here and written below, with the number: a refused
+    // issue leaves none, and an issued one has the bill of its own lines
+    // (spec 189, ADR 0050). An ordinary customer has none.
+    let billed =
+        crate::intercompany::with_issue(handle, &found.row, &company, &today, &due_on).await?;
+    let bill = billed
+        .write
+        .as_ref()
+        .map(|write| format!("{COMPANY_BILL_LINES}{}", write.statement))
+        .unwrap_or_default();
     // The first company keeps the series already printed. Another company
     // counts from one, on its own key.
     let key = company::series_key(series_of(profile), &company);
@@ -123,7 +129,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         ))
     };
     let (open, companies) = company::bound(handle);
-    let written = handle
+    let mut issuing = handle
         .guarded(format!(
             "LET $draft = (SELECT state, version FROM type::record('invoice', $id)
                  WHERE {READ_IN})[0];
@@ -143,6 +149,7 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                      exemption_code = $line.code, exemption_reason = $line.reason,
                      customs_code = $line.customs ?? NONE;
              }};
+             {bill}
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
                  profile = $profile, sold_abroad = $sold_abroad ?? NONE,
@@ -219,24 +226,32 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .bind("base_vat", base.map(|(_, vat, _)| vat))
         .bind("base_owed", base.map(|(_, _, owed)| owed))
         .bind("seller_iban", seller_iban)
-        .bind("due_on", due_on)
-        .run()
-        .await;
-    if let Err(refused) = written {
-        // Thrown away after the other company's bill was written: nobody will
-        // issue this invoice, so the bill goes with it, as it does when the
-        // draft is thrown away. One that was only changed keeps its bill.
+        .bind("due_on", due_on);
+    if let Some(write) = billed.write {
+        issuing = issuing.bind(write.bind, write.values);
+    }
+    if let Err(refused) = issuing.run().await {
+        // Thrown away: nobody will issue this invoice, so a bill an earlier
+        // version wrote ahead of it goes too, as it does when the draft is
+        // thrown away. This issue itself wrote none.
         if refused.code == "invoice.no_such_invoice" {
             crate::intercompany::on_cancelled(handle, &found.row.id).await?;
         }
         return Err(refused);
     }
-    let issued = get(handle, &found.row.id).await?;
+    let mut issued = get(handle, &found.row.id).await?;
+    // A bill the other company had already posted stays as it posted it.
+    issued.intercompany_warning = billed.warning;
     // A product's own letter, once, now that the invoice is issued (spec 178).
     // No letter, or a customer with no e-mail, leaves the issue as it is.
     crate::letters::on_issued(ctx, &issued).await?;
     Ok(issued)
 }
+
+/// The lines of the invoice `$id` as the other company's bill copies them.
+const COMPANY_BILL_LINES: &str = "LET $company_bill_lines = (SELECT position, product, qty,
+        unit_price, vat_rate, discount, withholding_code, withholding_fraction
+    FROM invoice_line WHERE invoice = type::record('invoice', $id) ORDER BY position);";
 
 /// Every line of the invoice `$id`, whole, as one word to compare.
 const LINES_AS_THEY_ARE: &str = "crypto::sha256(<string> (SELECT * FROM invoice_line
@@ -521,7 +536,12 @@ pub async fn autopost_due(ctx: &Ctx) -> Result<u32> {
         )
         .await;
         match issued {
-            Ok(_) => posted += 1,
+            Ok(issued) => {
+                if let Some(code) = issued.intercompany_warning {
+                    tracing::warn!(invoice = row.id, code, "the other company's bill was left");
+                }
+                posted += 1;
+            }
             Err(refused) if refused.status >= 500 => return Err(refused),
             Err(refused) => left(handle, &row.id, &refused).await?,
         }

@@ -2,7 +2,7 @@ key = "purchase"
 name = "Purchase"
 group = "commercial"
 edition = "community"
-schema_version = 28
+schema_version = 29
 # Suppliers are partners, lines are products at a buying VAT rate in a
 # currency the workspace offers, and receipts are stock's moves (stock turns
 # the unit ordered into its own); a return to a supplier writes the invoice
@@ -194,7 +194,7 @@ quantities = [
   # What one purchase line drew from a blanket line.
   "purchase_blanket_draw.qty",
   # Company B's bill of company A's invoice (spec 189). The counter moves
-  # when the draft is posted or cancelled. A line copies the invoice: its
+  # when the draft is posted, cancelled or written anew. A line copies the invoice: its
   # place, how much, the price, the VAT rate and the discount.
   "intercompany_bill.version",
   "intercompany_bill_line.position", "intercompany_bill_line.qty",

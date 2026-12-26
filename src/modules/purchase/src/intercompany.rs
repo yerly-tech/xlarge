@@ -1,10 +1,12 @@
 //! Company B's bill for company A's issued invoice (spec 189).
 //!
 //! The bill has no purchase order: that shape exists only for this case.
-//! It is written on the editor connection, into B's company, once. The
-//! unique index on the source invoice is the second-bill wall. A person
-//! reads and posts it through the company wall. Posting accepts the draft
-//! and writes the same books events a supplier invoice writes, in the bill's
+//! It is written into B's company by the transaction that issues the invoice
+//! (ADR 0050), so it is what the invoice was issued with. The unique index on
+//! the source invoice is the second-bill wall. A person reads and posts it
+//! through the company wall, and not before the invoice has its number: an
+//! earlier version wrote the bill ahead of it. Posting accepts the draft and
+//! writes the same books events a supplier invoice writes, in the bill's
 //! company: stock or the cost of goods, the VAT, and the payable (spec 189).
 //! A bill whose invoice withheld VAT is shown with what is withheld and is
 //! not posted: the books have no account for that part yet.
@@ -16,7 +18,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use surrealdb::types::SurrealValue;
-use xlarge_module_invoice::published::{Bills, Mirror};
+use xlarge_module_invoice::published::{Billed, Bills, Mirror, Written};
 use xlarge_platform::books;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
@@ -30,16 +32,13 @@ pub struct CompanyBills;
 pub static BILLS: CompanyBills = CompanyBills;
 
 impl Bills for CompanyBills {
-    fn mirror<'a>(
+    fn with_issue<'a>(
         &'a self,
         handle: &'a Handle,
-        bill: Mirror,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        let handle = handle.clone();
-        Box::pin(async move {
-            insert_bill(&handle, bill).await?;
-            Ok(())
-        })
+        source: &'a str,
+        bill: Option<Mirror>,
+    ) -> Pin<Box<dyn Future<Output = Result<Billed>> + Send + 'a>> {
+        Box::pin(with_issue(handle, source, bill))
     }
 
     fn source_cancelled<'a>(
@@ -159,6 +158,8 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Bill> {
 /// the withheld part, and the withheld part belongs on an account the
 /// accountant has not named yet. Posting the whole VAT would owe the
 /// supplier too much, so nothing is posted.
+///
+/// A bill whose invoice has no number is refused too: it may still change.
 pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
     let handle = ctx.handle();
     let found = get(handle, &at.id).await?;
@@ -167,6 +168,9 @@ pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
     }
     if found.state != "draft" {
         return Err(AppError::new("purchase.intercompany_cannot_move").on_field("state"));
+    }
+    if !xlarge_module_invoice::published::has_a_number(handle, &found.source).await? {
+        return Err(AppError::new("purchase.intercompany_not_issued"));
     }
     if found.lines.iter().any(withholds) {
         return Err(AppError::new("purchase.intercompany_withholding"));
@@ -292,12 +296,6 @@ fn is_stock(kind: &str) -> bool {
     kind == "stocked" || kind == "consumable"
 }
 
-/// Write the bill, or return the one this source already has. A second
-/// insert that loses the race reads that one and does not change it.
-pub async fn mirror(handle: &Handle, bill: Mirror) -> Result<String> {
-    insert_bill(handle, bill).await
-}
-
 async fn lines_of(handle: &Handle, id: &str) -> Result<Vec<BillLine>> {
     let mut response = handle
         .conn()
@@ -312,9 +310,10 @@ async fn lines_of(handle: &Handle, id: &str) -> Result<Vec<BillLine>> {
 }
 
 /// The bill for this source, across companies. The issuer need not belong
-/// to B. The company wall is on [`get`] and [`post`].
+/// to B. The company wall is on [`get`] and [`post`]. A workspace that never
+/// turned purchase on has no such table, and so no bill.
 async fn find_by_source(handle: &Handle, source: &str) -> Result<Option<Head>> {
-    let mut response = handle
+    let found: Vec<Head> = match handle
         .conn()
         .query(
             "SELECT record::id(id) AS id, state FROM intercompany_bill \
@@ -322,92 +321,79 @@ async fn find_by_source(handle: &Handle, source: &str) -> Result<Option<Head>> {
         )
         .bind(("source", source.to_string()))
         .await
-        .map_err(AppError::from)?;
-    let found: Vec<Head> = response.take(0).map_err(AppError::from)?;
+        .and_then(|mut response| response.take(0))
+    {
+        Ok(found) => found,
+        Err(err) if err.to_string().contains("does not exist") => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
     Ok(found.into_iter().next())
 }
 
-async fn insert_bill(handle: &Handle, bill: Mirror) -> Result<String> {
-    if let Some(existing) = find_by_source(handle, &bill.source).await? {
-        return Ok(existing.id);
+/// The bill of an invoice that is being issued, written whole. One an earlier
+/// version left, with what the draft said then, goes first: the new one keeps
+/// its id and moves its version, so a buyer who has it open is told. With no
+/// company to bill it only goes. `intercompany_bill_kept` stops a posted one.
+const WRITTEN_WITH_THE_ISSUE: &str = "
+    LET $left_version = (SELECT VALUE version
+        FROM type::record('intercompany_bill', $company_bill.id))[0] ?? 0;
+    DELETE intercompany_bill_line
+        WHERE bill = type::record('intercompany_bill', $company_bill.id);
+    DELETE type::record('intercompany_bill', $company_bill.id);
+    IF $company_bill.company != NONE {
+        CREATE type::record('intercompany_bill', $company_bill.id) SET
+            company = type::record('company', $company_bill.company),
+            source = $company_bill.source,
+            supplier = type::record('partner', $company_bill.supplier),
+            currency = $company_bill.currency,
+            issued_on = $company_bill.issued_on,
+            due_on = $company_bill.due_on,
+            state = 'draft',
+            version = $left_version + 1;
+        FOR $line IN $company_bill_lines {
+            CREATE intercompany_bill_line SET
+                bill = type::record('intercompany_bill', $company_bill.id),
+                position = $line.position,
+                product = $line.product,
+                qty = $line.qty,
+                unit_price = $line.unit_price,
+                vat_rate = $line.vat_rate,
+                discount = $line.discount,
+                withholding_code = $line.withholding_code,
+                withholding_fraction = $line.withholding_fraction;
+        };
+    };";
+
+/// What the issue of `source` runs. A posted bill is left, with the warning.
+/// Nothing can post one between this and the issue: the invoice has no number.
+async fn with_issue(handle: &Handle, source: &str, bill: Option<Mirror>) -> Result<Billed> {
+    let left = find_by_source(handle, source).await?;
+    if left.as_ref().is_some_and(|left| left.state == "posted") {
+        return Ok(Billed {
+            write: None,
+            warning: Some("purchase.intercompany_posted".into()),
+        });
     }
-    let id = xlarge_platform::new_id();
-    let lines: Vec<serde_json::Value> = bill
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(at, line)| {
-            let mut row = json!({
-                "position": at + 1,
-                "qty": line.qty.to_string(),
-                "unit_price": line.unit_price.to_string(),
-                "vat_rate": line.vat_rate.to_string(),
-                "discount": line.discount.to_string(),
-            });
-            if let Some(product) = &line.product {
-                row["product"] = json!(product);
-            }
-            if let Some(code) = &line.withholding_code {
-                row["withholding_code"] = json!(code);
-            }
-            if let Some(fraction) = &line.withholding_fraction {
-                row["withholding_fraction"] = json!(fraction.to_string());
-            }
-            row
-        })
-        .collect();
-    let written = handle
-        .conn()
-        .query(
-            "BEGIN TRANSACTION;
-             CREATE type::record('intercompany_bill', $id) SET
-                 company = type::record('company', $company),
-                 source = $source,
-                 supplier = type::record('partner', $supplier),
-                 currency = $currency,
-                 issued_on = $issued_on,
-                 due_on = $due_on,
-                 state = 'draft';
-             FOR $line IN $lines {
-                 CREATE intercompany_bill_line SET
-                     bill = type::record('intercompany_bill', $id),
-                     position = $line.position,
-                     product = IF ($line.product ?? NONE) = NONE THEN NONE
-                               ELSE type::record('product', $line.product) END,
-                     qty = type::decimal($line.qty),
-                     unit_price = type::decimal($line.unit_price),
-                     vat_rate = type::decimal($line.vat_rate),
-                     discount = type::decimal($line.discount),
-                     withholding_code = $line.withholding_code ?? NONE,
-                     withholding_fraction =
-                         IF ($line.withholding_fraction ?? NONE) = NONE THEN NONE
-                         ELSE type::decimal($line.withholding_fraction) END;
-             };
-             COMMIT TRANSACTION;",
-        )
-        .bind(("id", id.clone()))
-        .bind(("company", bill.company))
-        .bind(("source", bill.source.clone()))
-        .bind(("supplier", bill.supplier))
-        .bind(("currency", bill.currency))
-        .bind(("issued_on", bill.issued_on))
-        .bind(("due_on", bill.due_on))
-        .bind(("lines", lines))
-        .await
-        .map_err(AppError::from)?;
-    if let Err(err) = written.check() {
-        let mapped = AppError::from(err);
-        if mapped.code == "db.duplicate"
-            && mapped.params.get("index").map(String::as_str) == Some("intercompany_bill_source")
-        {
-            return find_by_source(handle, &bill.source)
-                .await?
-                .map(|row| row.id)
-                .ok_or(mapped);
-        }
-        return Err(mapped);
+    if left.is_none() && bill.is_none() {
+        return Ok(Billed::default());
     }
-    Ok(id)
+    let id = left.map_or_else(xlarge_platform::new_id, |left| left.id);
+    let mut values = json!({ "id": id, "source": source });
+    if let Some(bill) = bill {
+        values["company"] = json!(bill.company);
+        values["supplier"] = json!(bill.supplier);
+        values["currency"] = json!(bill.currency);
+        values["issued_on"] = json!(bill.issued_on);
+        values["due_on"] = json!(bill.due_on);
+    }
+    Ok(Billed {
+        write: Some(Written {
+            statement: WRITTEN_WITH_THE_ISSUE,
+            bind: "company_bill",
+            values,
+        }),
+        warning: None,
+    })
 }
 
 /// Cancel a draft bill for this source. A posted bill is left as it is and

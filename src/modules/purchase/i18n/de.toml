@@ -364,6 +364,7 @@
 "purchase.intercompany_posted" = "Die Rechnung der anderen Gesellschaft ist bereits gebucht und bleibt so."
 "purchase.intercompany_cannot_move" = "Diese Rechnung kann so nicht wechseln."
 "purchase.intercompany_withholding" = "Eine Rechnung mit einbehaltener MwSt. bucht der Buchhalter, bis ihr Konto festgelegt ist."
+"purchase.intercompany_not_issued" = "Die Ausgangsrechnung ist noch nicht ausgestellt, diese Rechnung kann sich noch ändern. Buchen Sie sie, sobald jene ihre Nummer hat."
 "purchase.no_such_intercompany" = "Diese Zwischenrechnung gibt es nicht."
 "audit.action.purchase.post_intercompany" = "Hat die Zwischenrechnung gebucht"
 "purchase.not_another_company" = "Diese Rechnung gehört dieser Gesellschaft. Zahlen Sie sie als Lieferantenzahlung, nicht zwischen Gesellschaften."

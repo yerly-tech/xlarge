@@ -228,8 +228,9 @@ pub struct Invoice {
     /// to. Absent when no term was applied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terms: Option<PaymentSchedule>,
-    /// Set when this invoice was cancelled and the other company's bill was
-    /// already posted (spec 189). That bill stays posted. Absent otherwise.
+    /// Set when this invoice was just issued or cancelled and the other
+    /// company's bill was already posted (spec 189). That bill stays as it was
+    /// posted. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intercompany_warning: Option<String>,
 }

@@ -364,6 +364,7 @@
 "purchase.intercompany_posted" = "The other company's bill is already posted, so it was left as it is."
 "purchase.intercompany_cannot_move" = "This bill cannot move that way."
 "purchase.intercompany_withholding" = "An invoice that withholds VAT is posted by the accountant until its account is set."
+"purchase.intercompany_not_issued" = "Its invoice is not issued yet, so this bill can still change. Post it once the invoice has its number."
 "purchase.no_such_intercompany" = "There is no such intercompany bill."
 "audit.action.purchase.post_intercompany" = "Posted an intercompany bill"
 "purchase.not_another_company" = "That invoice is this company's. Pay it as a supplier payment, not across companies."

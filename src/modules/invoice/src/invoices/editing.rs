@@ -296,9 +296,6 @@ pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
         return Err(AppError::new("invoice.kept").on_field("state"));
     }
     sale_only(&found)?;
-    // A bill written ahead of the issue, then the draft thrown away, is
-    // cancelled with the draft (spec 189). A posted bill is left as it is.
-    crate::intercompany::on_cancelled(handle, &found.id).await?;
     handle
         .guarded(
             "LET $invoice = type::record('invoice', $id);
@@ -310,6 +307,11 @@ pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
         .bind("id", found.id.clone())
         .bind("order", found.sales_order.clone())
         .run()
+        .await?;
+    // A bill an earlier version wrote ahead of the issue is cancelled once the
+    // draft is gone (spec 189), and not before: somebody may issue it in that
+    // moment, and then it is kept with its bill. A posted bill is left as it is.
+    crate::intercompany::on_cancelled(handle, &found.id)
         .await
         .map(|_| ())
 }

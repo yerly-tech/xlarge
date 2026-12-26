@@ -128,12 +128,38 @@ What the laboratory buys, and what people ask for (spec 019).
   half up to the workspace currency's whole minor units. Posting again adds
   nothing, and the maximum payment stays the open amount.
 - **Intercompany bills** (`intercompany_bill`, spec 189): the draft the other
-  company gets when one company of the workspace invoices it. Its lines copy
-  the invoice's, with the withholding code and fraction, and the bill shows
-  the VAT withheld. Posting it writes the supplier invoice's books events in
+  company gets when one company of the workspace invoices it. The transaction
+  that gives the invoice its number writes it (ADR 0050), so its lines,
+  withholding, dates and currency are the issued invoice's, and an invoice
+  that was refused, or whose customer is no company any more, has none. A
+  draft an earlier version wrote ahead of the number is written anew by the
+  issue, under the same id and the next version; until then posting it is
+  refused (`purchase.intercompany_not_issued`). A posted bill is never
+  changed: an issue that finds one leaves it and answers with
+  `purchase.intercompany_posted`. The bill shows the VAT withheld. Posting it writes the supplier invoice's books events in
   the bill's company. A bill that withholds VAT is refused
   (`purchase.intercompany_withholding`) and stays a draft, because the
   withheld part has no account yet.
+  Bills an earlier version left different from their issued invoice are not
+  corrected. This lists them, and those whose invoice has no number:
+
+  ```surql
+  SELECT record::id(id) AS bill, source, record::id(company) AS company, state
+  FROM intercompany_bill
+  WHERE state != 'cancelled' AND (
+      currency != type::record('invoice', source).currency
+      OR issued_on != type::record('invoice', source).issued_on
+      OR due_on != type::record('invoice', source).due_on
+      OR company.partner != type::record('invoice', source).partner
+      OR (SELECT position, product, qty, unit_price, vat_rate, discount,
+              withholding_code, withholding_fraction
+          FROM intercompany_bill_line WHERE bill = $parent.id ORDER BY position)
+         != (SELECT position, product, qty, unit_price, vat_rate, discount,
+              withholding_code, withholding_fraction
+          FROM invoice_line
+          WHERE invoice = type::record('invoice', $parent.source) ORDER BY position)
+  );
+  ```
 - **Accrued-order preview** (spec 203, round 1): the selected approved orders
   read receipts, supplier-bill links and returns only through the chosen cutoff.
   The order's discounted price and the rate at that cutoff go to accounting's

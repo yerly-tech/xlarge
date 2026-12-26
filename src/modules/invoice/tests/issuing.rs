@@ -3,8 +3,8 @@
 //! draft that was checked, and otherwise nothing is.
 //!
 //! The moment is made the same every time. An invoice to another company of the
-//! workspace asks the host to write that company's bill once its checks are
-//! over and before its number is taken, and the writer here does what somebody
+//! workspace asks the host how that company's bill is written once its checks
+//! are over and before its number is taken, and the writer here does what somebody
 //! else would.
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
 
-use xlarge_module_invoice::intercompany::{self, Bills, Mirror};
+use xlarge_module_invoice::intercompany::{self, Billed, Bills, Mirror};
 use xlarge_module_invoice::invoices;
 use xlarge_module_invoice::model::{Invoice, NewLine};
 use xlarge_platform::db::Handle;
@@ -26,21 +26,22 @@ static MEANWHILE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None
 struct SomebodyElse;
 
 impl Bills for SomebodyElse {
-    fn mirror<'a>(
+    fn with_issue<'a>(
         &'a self,
         handle: &'a Handle,
-        bill: Mirror,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        source: &'a str,
+        _bill: Option<Mirror>,
+    ) -> Pin<Box<dyn Future<Output = Result<Billed>> + Send + 'a>> {
         let sql = MEANWHILE
             .lock()
             .expect("the list")
             .as_mut()
-            .and_then(|list| list.remove(&bill.source));
+            .and_then(|list| list.remove(source));
         Box::pin(async move {
-            match sql {
-                Some(sql) => query(handle, sql, &bill.source).await,
-                None => Ok(()),
+            if let Some(sql) = sql {
+                query(handle, sql, source).await?;
             }
+            Ok(Billed::default())
         })
     }
 

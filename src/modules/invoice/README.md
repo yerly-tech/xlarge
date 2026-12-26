@@ -43,6 +43,8 @@ name it (spec 020).
   the write that takes it, its state, its version and its lines are held to what
   the checks saw. One changed, issued or thrown away meanwhile takes no number
   and answers `invoice.stale` or `invoice.no_such_invoice`.
+  An invoice to another company of the workspace writes that company's bill in
+  the same write, through the port purchase answers (ADR 0050).
   TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
   TEVKIFATIADE. A
