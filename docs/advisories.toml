@@ -137,14 +137,14 @@ until = 2027-02-20
 # rows are repeated in src/apps/phone/safe/deny.toml, not in the root's. They are
 # about the app on a person's phone and say nothing of the server, and
 # `wrong_if` is what to look for when the app changes. All three come with nsh
-# 0.10.1 and only into the Android half; `cargo tree -i` on
+# 0.11.1 and only into the Android half; `cargo tree -i` on
 # aarch64-linux-android says how. nsh builds the app with the feature that brings
 # rsa and the one that brings bincode, whatever this crate asks for, because the
 # app uses what each of them is for (measured on `nsh package --target android`).
 [[phone.triaged]]
 id = "RUSTSEC-2023-0071"
 crate = "rsa"
-why = "rsa 0.10.0-rc.19 comes with nsh's feature crypto (nsh-js -> quickjs-jit-stdlib 0.15.1), which the app needs for the random numbers that name a write; the advisory is about the time an operation with a private RSA key takes, and the app holds no such key and calls no RSA: its TLS is the phone's own and its secrets are under an AES key of the Keystore. rsa 0.10.0 cannot be locked, since it has no feature sha2, which quickjs-jit-stdlib 0.15.1 asks for"
+why = "rsa 0.10.0-rc.19 comes with nsh's feature crypto (nsh-js -> quickjs-jit-stdlib 0.15.3), which the app needs for the random numbers that name a write; the advisory is about the time an operation with a private RSA key takes, and the app holds no such key and calls no RSA: its TLS is the phone's own and its secrets are under an AES key of the Keystore. rsa 0.10.0 cannot be locked, since it has no feature sha2, which quickjs-jit-stdlib 0.15.3 asks for"
 fixed = ">= 0.10.0"
 until = 2027-03-25
 wrong_if = "the client or the renderer calls crypto.subtle with an RSA key, or a private RSA key comes to the phone"
@@ -159,6 +159,6 @@ wrong_if = "a syntax or a theme file is read from the server or from the phone, 
 [[phone.triaged]]
 id = "RUSTSEC-2026-0543"
 crate = "chrono"
-why = "marked unmaintained, not vulnerable; nsh-base 0.10.1 uses it for its calendar and no feature leaves it out, so it goes when nsh leaves it"
+why = "marked unmaintained, not vulnerable; nsh-base 0.11.1 uses it for its calendar and no feature leaves it out, so it goes when nsh leaves it"
 until = 2027-03-25
 wrong_if = "an advisory names a fault in chrono 0.4.46, or a release of nsh is out that does without it"
