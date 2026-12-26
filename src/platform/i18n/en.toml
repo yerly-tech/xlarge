@@ -1390,6 +1390,7 @@
 "registry.masked_of_another_module" = "Something went wrong at our end."
 "module.special_unknown" = "Something went wrong at our end."
 "registry.gate_of_another_module" = "Something went wrong at our end."
+"registry.bad_records" = "Something went wrong at our end."
 "registry.bad_review" = "Something went wrong at our end."
 "registry.gate_on_a_read" = "Something went wrong at our end."
 "registry.gated_script_safe" = "Something went wrong at our end."

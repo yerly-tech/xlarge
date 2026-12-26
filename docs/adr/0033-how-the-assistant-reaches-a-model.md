@@ -163,6 +163,10 @@ Amended 2026-12-25. What a person approves is what is written:
   any depth and through a retry. Only a handler that calls with `dispatch` goes
   on by itself. The header then names each request, with a space between two
   (amended 2026-12-26).
+- An answer that is a repeat's says so in a second header, `x-xl-repeat`, with
+  what became of the first press: `done`, `waiting`, `approved` or `refused`.
+  The card reads neither from the answer, where a plugin may use the same words
+  (amended 2026-12-26).
 - A field the write empties is on the card as removed.
 
 We rejected a background job because it would keep going after the person

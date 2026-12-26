@@ -38,6 +38,19 @@ async fn pressed(
     input: &serde_json::Value,
     key: Option<&str>,
 ) -> (u16, Option<String>, serde_json::Value) {
+    let (status, [approval, _], answer) = said_of(fixture, token, action, input, key).await;
+    (status, approval, answer)
+}
+
+/// The same, with both things the door says beside an answer: the request it
+/// waits for, and what became of the first press when this one is a repeat.
+async fn said_of(
+    fixture: &Fixture,
+    token: &str,
+    action: &str,
+    input: &serde_json::Value,
+    key: Option<&str>,
+) -> (u16, [Option<String>; 2], serde_json::Value) {
     use tower::ServiceExt;
     let mut request = axum::http::Request::builder()
         .method("POST")
@@ -61,18 +74,15 @@ async fn pressed(
         .await
         .expect("an answer");
     let status = response.status().as_u16();
-    let approval = response
-        .headers()
-        .get(xlarge_door::http::APPROVAL)
-        .map(|request| request.to_str().expect("text").to_string());
+    let said = [xlarge_door::http::APPROVAL, xlarge_door::http::REPEAT].map(|name| {
+        let said = response.headers().get(name);
+        said.map(|said| said.to_str().expect("text").to_string())
+    });
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .expect("a body");
-    (
-        status,
-        approval,
-        serde_json::from_slice(&bytes).expect("json"),
-    )
+    let answer = serde_json::from_slice(&bytes).expect("json");
+    (status, said, answer)
 }
 
 /// The reference the model was told for the n-th tool it called (from 1),
@@ -1673,6 +1683,14 @@ fn relays() -> Vec<xlarge_platform::registry::ActionDef> {
                 registry.call(&agent, "sales.create_quote", input).await
             })
         }),
+        // Calls its own fields as the door calls what became of a request.
+        relay("sales.relay_in_the_door_s_words", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                registry.call(&ctx, "sales.create_quote", input).await?;
+                Ok(serde_json::json!({ "id": "relayed", "approved": true, "repeated": true }))
+            })
+        }),
         // Goes on by itself, and says so by asking how the child ended.
         relay("sales.relay_and_go_on", |ctx, input| {
             Box::pin(async move {
@@ -1774,6 +1792,48 @@ async fn a_write_that_hands_its_input_on_waits_for_what_its_child_asked() {
     assert_eq!(again, None);
     assert_eq!(answer, json!({ "id": "went-on", "repeated": true }));
     assert_eq!(count().await, made);
+}
+
+/// **What the door says of a write is beside its answer, and only there**: an
+/// action that answers `approved` and `repeated` of its own accord still waits,
+/// and what became of a request is said on the repeat alone.
+#[tokio::test]
+async fn the_door_says_what_became_of_a_write_and_not_its_answer() {
+    use serde_json::json;
+    let mut desk = desk("agents.reading").await;
+    relaying(&mut desk).await;
+    let manager = desk.fixture.joins(Role::Manager).await;
+    let customer = json!({ "name": "Delta Labs", "kind": "customer" });
+    let customer = desk.call("partners.create", customer).await;
+    let input = json!({ "partner": customer["id"] });
+    let press = async |key: &'static str| {
+        let action = "sales.relay_in_the_door_s_words";
+        let (status, said, answer) =
+            said_of(&desk.fixture, &desk.owner, action, &input, Some(key)).await;
+        assert_eq!(status, 200, "{answer}");
+        (said, answer)
+    };
+    // Nothing is gated yet: made, and then a repeat of what was made.
+    assert_eq!(press("free").await.0, [None, None]);
+    assert_eq!(press("free").await.0, [None, Some("done".to_string())]);
+
+    let tier = json!({ "subject": "action:sales.create_quote", "firstStep": "manager" });
+    desk.call("approvals.add_policy", tier).await;
+    for (key, decision, became) in [
+        ("yes", "approved", "approved"),
+        ("no", "rejected", "refused"),
+    ] {
+        let ([request, repeat], answer) = press(key).await;
+        assert!(request.is_some(), "{answer}");
+        assert_eq!(repeat, None, "a first press: {answer}");
+        assert_eq!(answer["approved"], true, "its own word: {answer}");
+        let waiting = [request.clone(), Some("waiting".to_string())];
+        assert_eq!(press(key).await.0, waiting);
+        let inbox = call(&desk.fixture, &manager, "approvals.inbox", json!({})).await;
+        let step = json!({ "step": inbox["rows"][0]["id"], "decision": decision, "reason": "So" });
+        call(&desk.fixture, &manager, "approvals.decide", step).await;
+        assert_eq!(press(key).await.0, [request, Some(became.to_string())]);
+    }
 }
 
 /// **A write that asked twice waits for both**: a handler whose two children

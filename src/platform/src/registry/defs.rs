@@ -33,9 +33,34 @@ pub enum ActionKind {
 pub struct Dispatched {
     pub answer: serde_json::Value,
     pub approval: Option<String>,
-    /// A repeat (`once`) whose request was approved and written: named still,
-    /// and nothing waits for it.
-    pub(crate) written: bool,
+    /// For a call that was sent again with the same key (`once`) and so ran
+    /// nothing: what became of the first one. An action's own answer can hold
+    /// any field, so nothing else says that an answer is a repeat's.
+    pub repeat: Option<Repeat>,
+}
+
+/// What became of a write that is asked for again with the same key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    /// It was made, and asked nobody.
+    Done,
+    /// Its approval request is not decided, or not carried out yet.
+    Waiting,
+    /// Approved and written. The request is named still, and nothing waits.
+    Approved,
+    /// The approval was refused, or the write was when it ran.
+    Refused,
+}
+
+impl Repeat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Waiting => "waiting",
+            Self::Approved => "approved",
+            Self::Refused => "refused",
+        }
+    }
 }
 
 impl Dispatched {
@@ -44,7 +69,7 @@ impl Dispatched {
         Self {
             answer,
             approval: None,
-            written: false,
+            repeat: None,
         }
     }
 
@@ -52,7 +77,11 @@ impl Dispatched {
     /// waits for what this one asked for. `ctx` is the context it was made
     /// with, which reaches the handler's call from a task of its own too.
     pub(crate) fn handed_on(self, ctx: &Ctx) -> serde_json::Value {
-        if let Some(requests) = self.approval.as_deref().filter(|_| !self.written) {
+        if let Some(requests) = self
+            .approval
+            .as_deref()
+            .filter(|_| self.repeat != Some(Repeat::Approved))
+        {
             ctx.waits_for(requests);
             super::the_handler_waits_for(requests);
         }

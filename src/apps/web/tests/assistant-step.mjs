@@ -84,7 +84,7 @@ for (const reason of ["closed", "repeated", "failed", "cancelled"]) {
       calls++;
       if (reason === "failed") { refused({ code: "action.bad_input" }); return false; }
       if (reason === "closed") batch.stop();
-      review.receive({ repeated: reason === "repeated" });
+      review.receive({}, undefined, reason === "repeated" ? "done" : undefined);
       return true;
     }, () => true, () => assert.fail("continued"));
     const card = batch.card(step);
@@ -119,7 +119,7 @@ for (const repeated of [false, true]) {
     const batch = reviewBatch({ steps: [step, other], resume: { keys: ["first", "second"] } },
       async (action, _, __, ___, ____, review) => {
         calls.push(action);
-        if (review.key === "first") review.receive({ waiting: true, request: "one", repeated }, "one");
+        if (review.key === "first") review.receive({ waiting: true, request: "one", repeated }, "one", repeated ? "waiting" : undefined);
         else review.receive({});
         return true;
       }, () => true, () => assert.fail("continued"));
@@ -173,7 +173,7 @@ test("a repeated pending press may check the decision but never starts another c
   const calls = [];
   const batch = reviewBatch({ steps: [step], resume: { keys: ["same"] } }, async (action, _, __, ___, ____, review) => {
     calls.push(action);
-    if (action === step.action) review.receive({ waiting: true, repeated: true }, "one");
+    if (action === step.action) review.receive({ waiting: true, repeated: true }, "one", "waiting");
     else review.receive({ approved: true });
     return true;
   }, () => true, () => assert.fail("continued twice"));
@@ -337,4 +337,55 @@ test("a write whose child asked waits, whatever its own answer looks like", asyn
   await card.check();
   assert.equal(card.state(), "approved");
   assert.deepEqual(asked, [step.action, "agents.review_status", "agents.review_status"]);
+});
+
+test("while the door says that a write waits, nothing in its answer says otherwise", async () => {
+  // The body of a first press is the action's own: a plugin may call its
+  // fields as the door calls what became of a request.
+  for (const body of [{ approved: true }, { refused: true }, { approved: true, repeated: true, id: "q1" }]) {
+    const asked = [];
+    let decided = { waiting: true };
+    const send = async (action, _, __, ___, ____, review) => {
+      asked.push(action);
+      if (action === "agents.review_status") review.receive(decided);
+      else if (action === "agents.ask") review.receive({ words: "next" });
+      else review.receive(body, "one");
+      return true;
+    };
+    const batch = reviewBatch({ steps: [step], resume: { keys: ["review.1.c.n"] } }, send, () => true, () => {});
+    const card = batch.card(step);
+    assert.equal(await card.take(), false);
+    assert.equal(card.state(), "approval", JSON.stringify(body));
+    await card.check();
+    assert.equal(card.state(), "approval");
+    // Not a repeat, whatever it says: the batch goes on once it is approved.
+    decided = { approved: true };
+    await card.check();
+    assert.equal(card.state(), "approved");
+    assert.deepEqual(asked, [step.action, "agents.review_status", "agents.review_status", "agents.ask"]);
+  }
+});
+
+test("a repeat reads as decided only from what the door says of its request", async () => {
+  for (const [said, state] of [["waiting", "approval"], ["approved", "approved"], ["refused", "refused"]]) {
+    for (const body of [{}, { approved: true }, { refused: true }]) {
+      const card = confirmation({ ...step, reviewKey: "review.1.c.n" }, async (_, __, ___, ____, _____, review) => {
+        review.receive(body, "one", said);
+        return true;
+      });
+      assert.equal(await card.take(), false);
+      assert.equal(card.state(), state, `${said} ${JSON.stringify(body)}`);
+    }
+  }
+});
+
+test("a finished write that calls itself a repeat still carries its batch on", async () => {
+  const asked = [];
+  const send = async (action, _, __, ___, ____, review) => {
+    asked.push(action);
+    review.receive({ id: "q1", repeated: true });
+    return true;
+  };
+  await reviewBatch({ steps: [step], resume: { keys: ["one"] } }, send, () => true, () => {}).card(step).take();
+  assert.deepEqual(asked, [step.action, "agents.ask"]);
 });

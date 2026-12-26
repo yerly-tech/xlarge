@@ -284,7 +284,7 @@ impl Registry {
         let asked = |answer| Dispatched {
             answer,
             approval: ctx.waiting_for(),
-            written: false,
+            repeat: None,
         };
         // A write of many records at once waits for a second person's yes
         // where the owner gave `platform.bulk` a tier (spec 133): asked here,
@@ -421,7 +421,7 @@ impl Registry {
         Ok(Dispatched {
             answer: result,
             approval: waits,
-            written: false,
+            repeat: None,
         })
     }
 

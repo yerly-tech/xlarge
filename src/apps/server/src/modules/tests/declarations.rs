@@ -12,7 +12,28 @@ use super::*;
 /// Fields an action keeps out of the chain that are stored under another
 /// name, or not at all, each with where: what erasure clears for them is
 /// what that name's declaration says.
-const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 29] = [
+const STORED_UNDER_ANOTHER_NAME: [(&str, &str, &str); 32] = [
+    (
+        "partners.merge_card",
+        "one",
+        "the partner named first: `partner.name` with its code, \
+             which partners' [[personal]] names, read for the card and never \
+             kept under this name",
+    ),
+    (
+        "partners.merge_card",
+        "other",
+        "the partner named second: `partner.name` with its code, \
+             which partners' [[personal]] names, read for the card and never \
+             kept under this name",
+    ),
+    (
+        "partners.merge_card",
+        "kept",
+        "the partner that stays: `partner.name` with its code, \
+             which partners' [[personal]] names, read for the card and never \
+             kept under this name",
+    ),
     (
         "partners.list",
         "named",

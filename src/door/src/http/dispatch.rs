@@ -259,8 +259,18 @@ pub async fn dispatch_from(
     if let Some(request) = &did.approval {
         says_it_waits(response.headers_mut(), request);
     }
+    if let Some(repeat) = did.repeat {
+        let said = axum::http::HeaderValue::from_static(repeat.as_str());
+        response.headers_mut().insert(REPEAT, said);
+        expose(response.headers_mut());
+    }
     Ok(response)
 }
+
+/// Says that an answer is a repeat's, and what became of the first press
+/// (`registry::Repeat`). Beside the answer for the same reason as [`APPROVAL`]:
+/// an action may call its own fields `approved` or `repeated`.
+pub const REPEAT: HeaderName = HeaderName::from_static("x-xl-repeat");
 
 /// Names the approval request a write waits for, on the answer of one that was
 /// asked for and not made. Beside the answer and not in it, so that no field of
@@ -274,11 +284,15 @@ pub(super) fn says_it_waits(headers: &mut HeaderMap, request: &str) {
         return;
     };
     headers.insert(APPROVAL, request);
-    // An app with an origin of its own (spec 073) reads a header only when
-    // the answer says it may.
+    expose(headers);
+}
+
+/// An app with an origin of its own (spec 073) reads a header only when the
+/// answer says it may.
+fn expose(headers: &mut HeaderMap) {
     headers.insert(
         axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        axum::http::HeaderValue::from_static("x-xl-approval"),
+        axum::http::HeaderValue::from_static("x-xl-approval, x-xl-repeat"),
     );
 }
 

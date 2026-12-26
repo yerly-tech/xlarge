@@ -21,7 +21,7 @@ use tracing::Instrument;
 
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
-use crate::registry::{ActionKind, Dispatched, Registry};
+use crate::registry::{ActionKind, Dispatched, Registry, Repeat};
 
 tokio::task_local! {
     static TURN: Arc<OwnedSemaphorePermit>;
@@ -290,22 +290,27 @@ async fn keyed(
         }
         if let Some(request) = found["approval"].as_str() {
             let receipt = decision(ctx, request).await?;
-            let written = matches!(receipt, Receipt::Done(_));
+            let repeat = match receipt {
+                Receipt::Done(_) => Repeat::Approved,
+                Receipt::Waiting => Repeat::Waiting,
+                Receipt::Refused => Repeat::Refused,
+            };
             let mut answer = status(receipt);
             answer["request"] = request.into();
             answer["repeated"] = true.into();
             return Ok(Dispatched {
                 answer,
                 approval: Some(request.into()),
-                written,
+                repeat: Some(repeat),
             });
         }
         if found["done"].as_bool() != Some(true) {
             return Err(AppError::conflict("once.in_flight"));
         }
-        return Ok(Dispatched::done(
-            serde_json::json!({ "id": found["written"], "repeated": true }),
-        ));
+        return Ok(Dispatched {
+            repeat: Some(Repeat::Done),
+            ..Dispatched::done(serde_json::json!({ "id": found["written"], "repeated": true }))
+        });
     }
 
     let result = std::panic::AssertUnwindSafe(registry.dispatch(ctx, name, input))
