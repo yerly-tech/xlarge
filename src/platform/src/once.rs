@@ -21,7 +21,7 @@ use tracing::Instrument;
 
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
-use crate::registry::{ActionKind, Dispatched, Registry, Repeat};
+use crate::registry::{ActionKind, Became, Dispatched, Registry};
 
 tokio::task_local! {
     static TURN: Arc<OwnedSemaphorePermit>;
@@ -203,12 +203,13 @@ pub async fn dispatch(
 pub(crate) use crate::approval::Standing as Receipt;
 
 async fn decision(ctx: &Ctx, requests: &str) -> Result<Receipt> {
-    crate::approval::standings(ctx.handle(), &[requests.to_owned()])
+    let standing = crate::approval::standings(ctx.handle(), &[requests.to_owned()])
         .await?
-        .into_iter()
-        .next()
-        .flatten()
-        .ok_or_else(|| AppError::conflict("agents.review_ended"))
+        .pop()
+        .flatten();
+    // One in a company this person is not in, or no longer: it says no more to
+    // them than that it is asked for.
+    Ok(standing.unwrap_or(Receipt::Waiting))
 }
 
 fn status(receipt: Receipt) -> serde_json::Value {
@@ -219,12 +220,23 @@ fn status(receipt: Receipt) -> serde_json::Value {
     }
 }
 
-/// Read a pressed card without ever dispatching the original write.
+/// `asked`: whether an approval request stands behind it.
+fn became(receipt: &Receipt, asked: bool) -> Became {
+    match receipt {
+        Receipt::Waiting => Became::Waiting,
+        Receipt::Refused => Became::Refused,
+        Receipt::Done(_) if asked => Became::Approved,
+        Receipt::Done(_) => Became::Done,
+    }
+}
+
+/// Read a pressed card without ever dispatching the original write. What
+/// became of that write is the outcome here too, beside the answer.
 pub async fn review_status(
     registry: &Registry,
     ctx: &Ctx,
     input: serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<Dispatched> {
     #[derive(serde::Deserialize)]
     struct Check {
         key: String,
@@ -232,10 +244,21 @@ pub async fn review_status(
     }
     let check: Check = crate::wire::read(input)?;
     registry.authorize(ctx, &check.action)?;
-    Ok(status(receipt(ctx, &check.key, &check.action).await?))
+    let (receipt, approval) = read_receipt(ctx, &check.key, &check.action).await?;
+    Ok(Dispatched {
+        became: became(&receipt, approval.is_some()),
+        answer: status(receipt),
+        approval,
+        repeat: false,
+    })
 }
 
 pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Receipt> {
+    Ok(read_receipt(ctx, key, action).await?.0)
+}
+
+/// What became of a pressed card's write, and the request it asked with.
+async fn read_receipt(ctx: &Ctx, key: &str, action: &str) -> Result<(Receipt, Option<String>)> {
     check_review(ctx, key)?;
     let id = crate::identity::digest_of(&format!("{}\0{}", ctx.actor(), card_of(key)));
     let mut result = ctx
@@ -252,9 +275,10 @@ pub(crate) async fn receipt(ctx: &Ctx, key: &str, action: &str) -> Result<Receip
     let row: Option<serde_json::Value> = result.take(0).map_err(AppError::from)?;
     let row = row.ok_or_else(|| AppError::conflict("once.in_flight"))?;
     if let Some(request) = row["approval"].as_str() {
-        return decision(ctx, request).await;
+        return Ok((decision(ctx, request).await?, Some(request.to_owned())));
     }
-    Ok(Receipt::Done(row["written"].as_str().map(str::to_owned)))
+    let written = row["written"].as_str().map(str::to_owned);
+    Ok((Receipt::Done(written), None))
 }
 
 async fn keyed(
@@ -290,25 +314,22 @@ async fn keyed(
         }
         if let Some(request) = found["approval"].as_str() {
             let receipt = decision(ctx, request).await?;
-            let repeat = match receipt {
-                Receipt::Done(_) => Repeat::Approved,
-                Receipt::Waiting => Repeat::Waiting,
-                Receipt::Refused => Repeat::Refused,
-            };
+            let became = became(&receipt, true);
             let mut answer = status(receipt);
             answer["request"] = request.into();
             answer["repeated"] = true.into();
             return Ok(Dispatched {
                 answer,
                 approval: Some(request.into()),
-                repeat: Some(repeat),
+                became,
+                repeat: true,
             });
         }
         if found["done"].as_bool() != Some(true) {
             return Err(AppError::conflict("once.in_flight"));
         }
         return Ok(Dispatched {
-            repeat: Some(Repeat::Done),
+            repeat: true,
             ..Dispatched::done(serde_json::json!({ "id": found["written"], "repeated": true }))
         });
     }

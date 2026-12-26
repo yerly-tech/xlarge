@@ -150,14 +150,14 @@ test("review and take a waiting step on the assistant screen", { tag: "@path" },
     const call = route.request().postDataJSON().action;
     if (call?.name === "sales.create_quote") {
       writes.push(call.context);
-      return route.fulfill({ json: {} });
+      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: {} });
     }
     if (call?.name !== "agents.ask") return route.continue();
     const step = {
       outcome: "waiting", action: "sales.create_quote", input,
       preview: { partner: { label: "sales.field.partner", value: "Acme" } },
     };
-    return route.fulfill({ json: { steps: [step] } });
+    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { steps: [step] } });
   });
   const asking = page.locator("form").filter({
     has: page.getByRole("button", { name: text("agents.action.ask"), exact: true }),

@@ -2,7 +2,11 @@
 //
 // Each sale carries an idempotency key. Replay sends one till at a time, in
 // the order the sales were queued, and drops a sale only after the door
-// accepts that till's batch. A second replay of an empty queue sends nothing.
+// has made that till's batch. A second replay of an empty queue sends nothing.
+// A batch that waits for somebody's approval is not made: it stays here, says
+// so, and is asked about again under the same key, which books nothing twice.
+
+import { UNKNOWN, isMade, learnt, withRetryKey, type Became, type Outcome } from "./write-key.ts";
 
 /** One line of a sale the till has not sent yet. Money is a decimal string. */
 export interface QueuedLine {
@@ -69,6 +73,12 @@ export interface QueuedSale {
 export interface StoredSale extends QueuedSale {
   till: string;
   seq: number;
+  /** The batch it was first sent in. That batch keeps its sales, so the door
+   *  knows it again; a sale rung up later goes in one of its own. */
+  batch?: string;
+  /** What became of that batch while it is not made. A refused one is not
+   *  sent again: a person said no to it. */
+  stands?: "waiting" | "refused";
 }
 
 /** What one till sends when the line is back. */
@@ -78,7 +88,7 @@ export interface FlushBody {
 }
 
 /** A sale that does not yet have its place in the queue. */
-export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode"> & {
+export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode" | "batch" | "stands"> & {
   key?: string;
   localCode?: string;
 };
@@ -91,6 +101,8 @@ export interface QueueStore {
   /** Keep a sale at the next seq in one step, so a second writer cannot take the same one. */
   append?(sale: NewSale): Promise<StoredSale>;
 }
+
+const becameOf = (made: boolean): Became => (made ? "done" : "unknown");
 
 const DB_NAME = "pos-offline";
 const STORE_NAME = "sales";
@@ -259,31 +271,58 @@ export function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
 }
 
 interface Batch {
+  /** The retry key the batch goes under, made of its sales' own keys: the same
+   *  sales are the same batch, and one more is another. */
+  key: string;
   till: string;
   seqs: number[];
   sales: QueuedSale[];
 }
 
-/** One batch per till: tills in the order first seen, sales in queue order. */
+/** One batch per till, and one for what a till has already sent: in the order
+ *  first seen, sales in queue order. A refused one is not among them. */
 export function batches(rows: StoredSale[]): Batch[] {
-  const order: string[] = [];
-  const byTill = new Map<string, StoredSale[]>();
+  const groups = new Map<string, StoredSale[]>();
   for (const row of rows) {
-    const found = byTill.get(row.till);
-    if (found) found.push(row);
-    else {
-      order.push(row.till);
-      byTill.set(row.till, [row]);
-    }
+    if (row.stands === "refused") continue;
+    const slot = JSON.stringify([row.till, row.batch ?? ""]);
+    groups.set(slot, [...(groups.get(slot) ?? []), row]);
   }
-  return order.map((till) => {
-    const group = byTill.get(till) ?? [];
+  return [...groups.values()].map((group) => {
     return {
-      till,
+      key: keyOf(group),
+      till: group[0]?.till ?? "",
       seqs: group.map((row) => row.seq),
       sales: group.map(withoutPlace),
     };
   });
+}
+
+function keyOf(group: StoredSale[]): string {
+  const all = group.reduce((sum, row) => sum ^ BigInt(`0x${row.key}`), 0n);
+  return all.toString(16).padStart(32, "0");
+}
+
+/** How many sales wait for an approval, and how many were refused one. */
+export function standing(rows: StoredSale[]): { waiting: number; refused: number } {
+  const of = (stands: StoredSale["stands"]) => rows.filter((row) => row.stands === stands).length;
+  return { waiting: of("waiting"), refused: of("refused") };
+}
+
+/** One batch sent, and what the door said became of it: an error or an answer
+ *  that never came is unknown, and the batch goes again with the next flush. */
+export async function sendBatch(
+  key: string,
+  headers: Record<string, string>,
+  post: (headers: Record<string, string>) => Promise<Response>,
+): Promise<Outcome> {
+  const send = () => post(withRetryKey(headers, key));
+  try {
+    const response = await send();
+    return response.ok ? await learnt(response, send) : UNKNOWN;
+  } catch {
+    return UNKNOWN;
+  }
 }
 
 function withoutPlace(row: StoredSale): QueuedSale {
@@ -300,19 +339,33 @@ function withoutPlace(row: StoredSale): QueuedSale {
 }
 
 /**
- * Send the queue. `send` answers true when the door accepted that till.
- * A false answer stops the walk and leaves that till, and every till after
- * it, where they are. Returns how many sales were accepted.
+ * Send the queue. `send` answers what became of the batch, or true when it was
+ * made. A batch nobody can say of, or false, stops the walk and leaves that
+ * till, and every till after it, where they are. One that waits for an approval
+ * or was refused one stays too, marked, and the walk goes on. Returns how many
+ * sales were made.
  */
 export async function replay(
   store: QueueStore,
-  send: (body: FlushBody) => Promise<boolean>,
+  send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
 ): Promise<number> {
   const rows = await store.list();
   let sent = 0;
   for (const batch of batches(rows)) {
-    const accepted = await send({ till: batch.till, sales: batch.sales });
-    if (!accepted) break;
+    const mark = async (stands?: StoredSale["stands"]) => {
+      for (const row of rows.filter((each) => batch.seqs.includes(each.seq))) {
+        if (row.batch !== batch.key || row.stands !== stands) {
+          await store.put({ ...row, batch: batch.key, ...(stands && { stands }) });
+        }
+      }
+    };
+    const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
+    const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
+    if (outcome.became === "waiting" || outcome.became === "refused") {
+      await mark(outcome.became);
+      continue;
+    }
+    if (!isMade(outcome)) break;
     await store.remove(batch.seqs);
     sent += batch.sales.length;
   }

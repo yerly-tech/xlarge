@@ -43,7 +43,7 @@ async fn pressed(
 }
 
 /// The same, with both things the door says beside an answer: the request it
-/// waits for, and what became of the first press when this one is a repeat.
+/// waits for, and what became of the write.
 async fn said_of(
     fixture: &Fixture,
     token: &str,
@@ -74,7 +74,7 @@ async fn said_of(
         .await
         .expect("an answer");
     let status = response.status().as_u16();
-    let said = [xlarge_door::http::APPROVAL, xlarge_door::http::REPEAT].map(|name| {
+    let said = [xlarge_door::http::APPROVAL, xlarge_door::http::OUTCOME].map(|name| {
         let said = response.headers().get(name);
         said.map(|said| said.to_str().expect("text").to_string())
     });
@@ -1184,6 +1184,71 @@ async fn the_note_on_a_quote_s_card_is_the_note_that_is_stored() {
     }
 }
 
+/// **A record is confirmed under its own id and no other spelling of it**
+/// (review of 2026-12-26, 16:23). The writes tidy what they are given: a tag's
+/// table before it twice, or spaces round a customer's id, and what was then
+/// written was about a record the card had not named. Free text keeps both.
+#[tokio::test]
+async fn a_record_spelled_another_way_has_no_press() {
+    use serde_json::json;
+    let desk = desk("partners.agent_writes").await;
+    desk.call("agents.lend", json!({ "rights": "sales.drafting_quotes" }))
+        .await;
+    let customer = json!({ "name": "Delta Labs", "kind": "customer" });
+    let customer = desk.call("partners.create", customer).await;
+    let customer = customer["id"].as_str().expect("an id").to_string();
+    let tag = desk
+        .call("partners.add_tag", json!({ "name": "Key" }))
+        .await;
+    let tag = tag["id"].as_str().expect("an id").to_string();
+    let twice = json!([format!("partner_tag:partner_tag:{tag}")]);
+    let padded = json!(format!(" {customer} "));
+    for (rights, action, input, field) in [
+        (
+            "partners.agent_writes",
+            "partners.set_tags",
+            json!({ "id": customer, "tags": twice }),
+            "tags",
+        ),
+        (
+            "sales.drafting_quotes",
+            "sales.create_quote",
+            json!({ "partner": padded }),
+            "partner",
+        ),
+        (
+            "sales.drafting_quotes",
+            "sales.create_quote",
+            json!({ "partner": format!("partner_tag:{customer}") }),
+            "partner",
+        ),
+    ] {
+        let (step, sent) = desk.card(rights, action, input.clone()).await;
+        let unrecognised = Some("agents.card_unrecognised");
+        assert_eq!(step.blocked.as_deref(), unrecognised, "{input}");
+        assert_eq!(
+            step.preview[field]["value"], input[field],
+            "as it was given"
+        );
+        assert_eq!(key_of(&step), "", "no key to press with");
+        assert!(!sent.contains("Delta Labs"));
+        let again = json!({
+            "key": format!("review.{}.the.other", desk.ctx.now().timestamp()),
+            "action": action, "input": input,
+        });
+        let fresh = desk.call("agents.review_again", again).await;
+        assert_eq!(fresh["blocked"].as_str(), unrecognised, "{fresh}");
+    }
+    // Its table before it once is an id's own spelling, and a note is a note.
+    let input = json!({ "partner": format!("partner:{customer}"), "note": padded });
+    let (step, _) = desk
+        .card("sales.drafting_quotes", "sales.create_quote", input)
+        .await;
+    assert_eq!(step.blocked, None);
+    assert_eq!(step.preview["partner"]["value"], "Delta Labs");
+    assert_eq!(step.preview["note"]["value"], padded);
+}
+
 /// The parts of the sweep below, each a test of its own so that they run side
 /// by side: a write belongs to one by its module's first letter, so together
 /// they are every write.
@@ -1298,6 +1363,37 @@ impl Sweep {
             .collect()
     }
 
+    /// A record's id under another spelling has no press in any field that
+    /// holds a record, nor where nothing says what a field holds: the action
+    /// might tidy it, and the card names nobody. Shown as it is, not put right.
+    async fn no_other_spelling(&self, kinds: &Kinds, action: &str, spellings: &[String]) {
+        let records = kinds
+            .iter()
+            .filter(|((of, _), says)| of == action && says.iter().all(|record| *record))
+            .map(|((_, path), _)| path.as_str());
+        for path in records.chain(UNSAID) {
+            for text in spellings {
+                let mut input = serde_json::Map::new();
+                put(&mut input, path, text);
+                let key = path.split('.').next().expect("a field");
+                // A secret is on no card, whatever it says.
+                let safe = xlarge_platform::registry::redact(input.clone().into());
+                let card = self.card(action, &input.into()).await;
+                let why = card["blocked"].as_str().unwrap_or("a press");
+                // A reviewed write's own read refuses such an id before that.
+                let refused = [
+                    "agents.card_unrecognised",
+                    "agents.card_unread",
+                    "agents.card_hidden",
+                ];
+                assert!(refused.contains(&why), "{action} {path} {text:?}: {card}");
+                if why == refused[0] {
+                    assert_eq!(card["preview"][key]["value"], safe[key], "{action} {path}");
+                }
+            }
+        }
+    }
+
     /// A fresh card of a write, as the screen asks for one.
     async fn card(&self, action: &str, input: &serde_json::Value) -> serde_json::Value {
         turn::review_again(
@@ -1344,6 +1440,12 @@ async fn sweep(part: usize) {
     let kinds = desk.kinds();
     let stranger = xlarge_platform::ids::new_id();
     let explained = json!({ customer: "Delta Labs" });
+    let respelled = [
+        format!(" {customer} "),
+        format!("{customer}\n"),
+        format!("partner:partner:{customer}"),
+        format!("partner: {customer}"),
+    ];
     for (set, writes) in desk.writes() {
         let writes: Vec<_> = writes
             .into_iter()
@@ -1434,6 +1536,7 @@ async fn sweep(part: usize) {
                 for (key, value) in words.as_object().expect("words") {
                     assert_eq!(&card["preview"][key]["value"], value, "{action} {key}");
                 }
+                desk.no_other_spelling(&kinds, action, &respelled).await;
             }
         }
     }
@@ -1796,7 +1899,9 @@ async fn a_write_that_hands_its_input_on_waits_for_what_its_child_asked() {
 
 /// **What the door says of a write is beside its answer, and only there**: an
 /// action that answers `approved` and `repeated` of its own accord still waits,
-/// and what became of a request is said on the repeat alone.
+/// and what became of it is said on a first press as on a repeat, which is
+/// marked as one. A write without a key is told too, and so is a read sent with
+/// one: a client that sent a key takes an answer without an outcome for unknown.
 #[tokio::test]
 async fn the_door_says_what_became_of_a_write_and_not_its_answer() {
     use serde_json::json;
@@ -1813,9 +1918,31 @@ async fn the_door_says_what_became_of_a_write_and_not_its_answer() {
         assert_eq!(status, 200, "{answer}");
         (said, answer)
     };
+    let said = |became: &str| Some(became.to_string());
     // Nothing is gated yet: made, and then a repeat of what was made.
-    assert_eq!(press("free").await.0, [None, None]);
-    assert_eq!(press("free").await.0, [None, Some("done".to_string())]);
+    assert_eq!(press("free").await.0, [None, said("done")]);
+    assert_eq!(press("free").await.0, [None, said("done; repeat")]);
+    let of = async |action: &str, input: serde_json::Value, key: Option<&str>| {
+        said_of(&desk.fixture, &desk.owner, action, &input, key)
+            .await
+            .1
+    };
+    let made = json!({ "name": "Echo Ltd", "kind": "customer" });
+    assert_eq!(
+        of("partners.create", made, None).await,
+        [None, said("done")]
+    );
+    let list = || json!({ "query": "Delta" });
+    assert_eq!(of("partners.list", list(), None).await, [None, None]);
+    // A till's offline sales can wait too, and its queue has to be told.
+    let tier = json!({ "subject": "action:pos.flush_offline", "firstStep": "manager" });
+    desk.call("approvals.add_policy", tier).await;
+    let sales = json!({ "till": "one", "sales": [] });
+    let [request, outcome] = of("pos.flush_offline", sales, Some("a-batch")).await;
+    assert!(request.is_some());
+    assert_eq!(outcome, said("waiting"));
+    let keyed = of("partners.list", list(), Some("a-read")).await;
+    assert_eq!(keyed, [None, said("done")]);
 
     let tier = json!({ "subject": "action:sales.create_quote", "firstStep": "manager" });
     desk.call("approvals.add_policy", tier).await;
@@ -1823,16 +1950,17 @@ async fn the_door_says_what_became_of_a_write_and_not_its_answer() {
         ("yes", "approved", "approved"),
         ("no", "rejected", "refused"),
     ] {
-        let ([request, repeat], answer) = press(key).await;
+        let ([request, outcome], answer) = press(key).await;
         assert!(request.is_some(), "{answer}");
-        assert_eq!(repeat, None, "a first press: {answer}");
+        assert_eq!(outcome, said("waiting"), "a first press: {answer}");
         assert_eq!(answer["approved"], true, "its own word: {answer}");
-        let waiting = [request.clone(), Some("waiting".to_string())];
+        let waiting = [request.clone(), said("waiting; repeat")];
         assert_eq!(press(key).await.0, waiting);
         let inbox = call(&desk.fixture, &manager, "approvals.inbox", json!({})).await;
         let step = json!({ "step": inbox["rows"][0]["id"], "decision": decision, "reason": "So" });
         call(&desk.fixture, &manager, "approvals.decide", step).await;
-        assert_eq!(press(key).await.0, [request, Some(became.to_string())]);
+        let decided = said(&format!("{became}; repeat"));
+        assert_eq!(press(key).await.0, [request, decided]);
     }
 }
 

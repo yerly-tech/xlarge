@@ -311,7 +311,7 @@ function callDoor(
   method: string,
   headers: Record<string, string>,
   body: string | null,
-): Promise<{ status: number; type: string; body: string }> {
+): Promise<{ status: number; type: string; body: string; outcome: string }> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       { agent: false, hostname: "127.0.0.1", port, path, method, headers },
@@ -324,7 +324,7 @@ function callDoor(
         res.on("end", () => {
           const raw = res.headers["content-type"];
           const type = Array.isArray(raw) ? (raw[0] ?? "application/octet-stream") : (raw ?? "application/octet-stream");
-          resolve({ status: res.statusCode ?? 502, type, body: received });
+          resolve({ status: res.statusCode ?? 502, type, body: received, outcome: String(res.headers["x-xl-outcome"] ?? "") });
         });
       },
     );
@@ -459,9 +459,9 @@ function forwarded(headers: Record<string, string>, host: string): Record<string
   return out;
 }
 
-async function fulfill(route: { fulfill(options: { status: number; contentType: string; body: string }): Promise<void> }, status: number, contentType: string, body: string): Promise<void> {
+async function fulfill(route: { fulfill(options: { status: number; headers: Record<string, string>; body: string }): Promise<void> }, status: number, contentType: string, body: string, outcome = ""): Promise<void> {
   try {
-    await route.fulfill({ status, contentType, body });
+    await route.fulfill({ status, headers: { "content-type": contentType, ...(outcome && { "x-xl-outcome": outcome }) }, body });
   } catch {
     // The browser left before this answer landed.
   }
@@ -489,7 +489,7 @@ async function arm(page: Page): Promise<void> {
         forwarded(request.headers(), url.host),
         body,
       );
-      await fulfill(route, answered.status, answered.type, answered.body);
+      await fulfill(route, answered.status, answered.type, answered.body, answered.outcome);
     } catch (error) {
       await fulfill(route, 502, "text/plain", error instanceof Error ? error.message : "the trial door did not answer");
     }

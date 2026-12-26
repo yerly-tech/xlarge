@@ -356,7 +356,7 @@ impl Registry {
     /// none has the field, it is the one the write's subject is in. A field
     /// nobody describes, or two screens describe differently, holds words.
     pub fn holds_record(&self, action: &str, path: &str) -> bool {
-        self.field_holds(action, path) == super::Holds::Record
+        self.field_holds(action, path).is_a_record()
     }
 
     /// What the build says a field of a write holds: a record, words, or
@@ -374,8 +374,16 @@ impl Registry {
             .filter_map(|screen| screen.review_fields.get(&at))
             .peekable();
         if said.peek().is_some() {
-            return if said.all(super::ReviewField::is_record) {
-                super::Holds::Record
+            let mut coded = false;
+            return if said.all(|field| {
+                coded |= field.coded || field.lookup.is_some();
+                field.is_record()
+            }) {
+                if coded {
+                    super::Holds::Coded
+                } else {
+                    super::Holds::Record
+                }
             } else {
                 super::Holds::Words
             };

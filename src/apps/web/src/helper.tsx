@@ -23,6 +23,7 @@ import { language, t } from "./i18n";
 import { headers, token } from "./session";
 import { Icon } from "./icons";
 import { reviewBatch, type Resume, type ReviewStep, type SendStep } from "./assistant-step";
+import type { Became } from "./write-key";
 import { StepReview, TYPING_PAUSE_MS } from "./renderer";
 import { toServer } from "./door";
 import { request } from "./request";
@@ -103,7 +104,8 @@ type Step = ReviewStep & {
   /** A report's surface, when the tool that answered was `report.run`. */
   answer?: Report;
   pressed?: boolean;
-  approved?: boolean;
+  /** How a pressed step's write ended, as the door said it. */
+  became?: Became;
   /** Present when this step opened a screen. The shell draws it. */
   open?: OpenedScreen;
   /** Two or three screens one open drew. The shell holds them side by side. */
@@ -858,7 +860,7 @@ export function Helper(props: {
                   </Show>
                   <For each={said().steps?.filter((step) => step.outcome === "waiting" || step.pressed)}>
                     {(step) => (
-                      <Show when={!step.pressed} fallback={<p>{t(step.code ?? (step.approved ? "agents.approval_done" : "agents.outcome.taken"))} — {t(`audit.action.${step.action}`)}</p>}>
+                      <Show when={!step.pressed} fallback={<p>{t(step.code ?? (step.became === "approved" ? "agents.approval_done" : "agents.outcome.taken"))} — {t(`audit.action.${step.action}`)}</p>}>
                       <StepReview
                         step={step}
                         card={batch!.card(step)}

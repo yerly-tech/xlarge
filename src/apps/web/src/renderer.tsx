@@ -462,7 +462,7 @@ function Steps(props: Props): JSX.Element {
   });
   const decision = (step: AgentStep) => {
     const state = batch()?.card(step)?.state();
-    return state === "approval" || state === "approved" || state === "refused" ? state : undefined;
+    return state === "approval" || state === "approved" || state === "refused" || state === "unknown" ? state : undefined;
   };
   const cancelled = (step: AgentStep) => batch()?.card(step)?.state() === "cancelled";
   const failed = (step: AgentStep) => batch()?.card(step)?.state() === "failed";
@@ -689,13 +689,14 @@ export function StepReview(props: {
         <p role="alert">{card.error()?.code === "shell.failed" || card.error()?.code === "once.in_flight"
           ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
       }>
-      <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved"}>
+      <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved" || card.state() === "unknown"}>
         <Show when={props.step.companyName}>
           <p>{t("agents.review_in", { company: props.step.companyName! })}</p>
         </Show>
         <p role="status">{t(card.state() === "approval" ? "agents.approval_waiting" :
-          card.state() === "approved" ? "agents.approval_done" : "agents.approval_refused")}</p>
-        <Show when={card.state() === "approval" && card.canCheck}>
+          card.state() === "approved" ? "agents.approval_done" :
+          card.state() === "unknown" ? "shell.write_unknown" : "agents.approval_refused")}</p>
+        <Show when={(card.state() === "approval" || card.state() === "unknown") && card.canCheck}>
           <button type="button" class="xl-button" disabled={card.checking()} onClick={card.check}>{t("agents.check_approval")}</button>
           <Show when={card.error()}>{(reason) => <p role="alert">{t(reason().code, reason().params)}</p>}</Show>
         </Show>
@@ -730,6 +731,9 @@ export function StepReview(props: {
                       <For each={field.records}>
                         {(record) => <dd class="text-xl-muted" data-step-record>{t("agents.step.record", record)}</dd>}
                       </For>
+                      <Show when={field.twice}>
+                        <dd class="text-xl-danger" data-step-twice>{t("agents.step.field_twice")}</dd>
+                      </Show>
                       <Show when={field.unknown}>
                         <dd class="text-xl-danger" data-step-unknown>{t("agents.step.unknown_field")}</dd>
                       </Show>
@@ -753,7 +757,7 @@ export function StepReview(props: {
             onClick={async () => {
               submitted = true;
               if (await card.take()) props.onClose?.(true);
-              else if (card.state() === "approval" || card.state() === "approved" || card.state() === "refused") props.onClose?.(false);
+              else if (["approval", "approved", "refused", "unknown"].includes(card.state())) props.onClose?.(false);
               if (props.step.outcome !== "waiting") restoreFocus();
             }}
           >

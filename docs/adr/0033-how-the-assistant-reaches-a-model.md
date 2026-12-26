@@ -145,11 +145,16 @@ Amended 2026-12-25. What a person approves is what is written:
   depend on it. A string that is stored as the id of a record this person can
   read is explained by the record's name, apart from the value. An id nobody can
   name has no press where a record goes, nor in a field nothing describes. A
-  field a form describes as words keeps its press. Modules declare the fields a
+  field a form describes as words keeps its press. In every other field a record
+  has two spellings, its id and `table:id` with its own table: a space round it
+  or a second table has no press, and is shown as it was given, because an action
+  may tidy it and then write about a record the card never named. A record that
+  goes in by a code of its own is shown by that code. Modules declare the fields a
   person decides by (`[records]`), and the card of a partner merge says which
   one stays (amended 2026-12-26).
 - A field under its form's spelling is put under the name the form sends. One
-  with an underscore that no form has is refused on the card by name
+  with an underscore that no form has is refused on the card by name, and so are
+  two names that are one field, where one value would be lost
   (amended 2026-12-26).
 - A card has no press when a field is hidden from this person, when the
   module's read was refused, or when a field that holds a record names one this
@@ -163,10 +168,14 @@ Amended 2026-12-25. What a person approves is what is written:
   any depth and through a retry. Only a handler that calls with `dispatch` goes
   on by itself. The header then names each request, with a space between two
   (amended 2026-12-26).
-- An answer that is a repeat's says so in a second header, `x-xl-repeat`, with
-  what became of the first press: `done`, `waiting`, `approved` or `refused`.
-  The card reads neither from the answer, where a plugin may use the same words
-  (amended 2026-12-26).
+- What became of a write is one typed value (`registry::Became`): `done`,
+  `waiting`, `approved` or `refused`. The door says it in one header,
+  `x-xl-outcome`, on the answer of every write and of everything sent with a
+  key, with `; repeat` after it when the key was sent before and nothing ran. An
+  error's answer has none. No client reads it from the answer, where a plugin may
+  use the same words, and a test keeps it so (`tests/outcome.mjs`). An answer to
+  a key that does not say is unknown and never done: the client asks once more
+  with the same key, and then says that it does not know (amended 2026-12-26).
 - A field the write empties is on the card as removed.
 
 We rejected a background job because it would keep going after the person

@@ -33,15 +33,17 @@ pub enum ActionKind {
 pub struct Dispatched {
     pub answer: serde_json::Value,
     pub approval: Option<String>,
-    /// For a call that was sent again with the same key (`once`) and so ran
-    /// nothing: what became of the first one. An action's own answer can hold
-    /// any field, so nothing else says that an answer is a repeat's.
-    pub repeat: Option<Repeat>,
+    /// What became of it. An action's own answer can hold any field, so this
+    /// is the one place that says it, and the door hands it on as it is.
+    pub became: Became,
+    /// Whether this call was sent again with the same key (`once`) and so ran
+    /// nothing: `became` is then what became of the first one.
+    pub repeat: bool,
 }
 
-/// What became of a write that is asked for again with the same key.
+/// What became of a call that was not refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Repeat {
+pub enum Became {
     /// It was made, and asked nobody.
     Done,
     /// Its approval request is not decided, or not carried out yet.
@@ -52,7 +54,7 @@ pub enum Repeat {
     Refused,
 }
 
-impl Repeat {
+impl Became {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Done => "done",
@@ -66,10 +68,19 @@ impl Repeat {
 impl Dispatched {
     /// A call that did what it was asked.
     pub(crate) fn done(answer: serde_json::Value) -> Self {
+        Self::first(answer, None)
+    }
+
+    /// A call that ran, and the requests it waits for when it asked for any.
+    pub(crate) fn first(answer: serde_json::Value, approval: Option<String>) -> Self {
         Self {
             answer,
-            approval: None,
-            repeat: None,
+            became: match approval {
+                Some(_) => Became::Waiting,
+                None => Became::Done,
+            },
+            approval,
+            repeat: false,
         }
     }
 
@@ -80,7 +91,7 @@ impl Dispatched {
         if let Some(requests) = self
             .approval
             .as_deref()
-            .filter(|_| self.repeat != Some(Repeat::Approved))
+            .filter(|_| self.became != Became::Approved)
         {
             ctx.waits_for(requests);
             super::the_handler_waits_for(requests);
@@ -264,6 +275,10 @@ pub struct ReviewField {
     pub format: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lookup: Option<String>,
+    /// Whether a record goes in by something other than its id (`value` of its
+    /// picker).
+    #[serde(skip)]
+    pub coded: bool,
 }
 
 impl ReviewField {
@@ -277,13 +292,23 @@ impl ReviewField {
 /// What the build says a field of a write holds (`Registry::field_holds`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Holds {
-    /// A record, shown to a person by its name.
+    /// A record by its id, shown to a person by its name.
     Record,
+    /// A record by a code of its own, a currency's or an article's: the code
+    /// is what the write takes, and is shown as it is.
+    Coded,
     /// Words, shown as they are stored. So is a field two forms describe
     /// differently.
     Words,
     /// No form and no manifest of the build says.
     Unsaid,
+}
+
+impl Holds {
+    /// Whether it is a record, whatever it goes in by.
+    pub fn is_a_record(self) -> bool {
+        matches!(self, Self::Record | Self::Coded)
+    }
 }
 
 /// One screen, as `screen.open` needs it (spec 150). The permission is the

@@ -19,7 +19,7 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::lending::{self, Lent};
 use xlarge_platform::manifest::{LendsDecl, ReadPolicyDecl};
 use xlarge_platform::registry::{
-    ActionDef, ActionKind, Dispatched, Registry, ReviewField, ScreenFact, SubjectDef,
+    ActionDef, ActionKind, Became, Dispatched, Registry, ReviewField, ScreenFact, SubjectDef,
 };
 use xlarge_platform::second_step::Key;
 use xlarge_platform::tenant::{self, NewTenant};
@@ -180,6 +180,7 @@ fn the_form(id: &str, fields: &[(&str, &str, &str)]) -> ScreenFact {
                     label: format!("book.field.{field}"),
                     format: (*format).into(),
                     lookup: None,
+                    coded: *format == "coded",
                 };
                 ((action.to_string(), field.to_string()), review)
             })
@@ -2250,7 +2251,17 @@ async fn a_prepared_field_has_the_name_its_form_sends() -> Result<()> {
         (
             serde_json::json!({ "streetNumber": "12", "street_number": "13" }),
             serde_json::json!({ "streetNumber": "12", "street_number": "13" }),
-            Some("street_number"),
+            Some("streetNumber street_number"),
+        ),
+        (
+            serde_json::json!({ "street_number": "12", "street__number": "99" }),
+            serde_json::json!({ "street_number": "12", "street__number": "99" }),
+            Some("street_number street__number"),
+        ),
+        (
+            serde_json::json!({ "lines": [{ "unit_price": "4", "unitPrice": "5" }] }),
+            serde_json::json!({ "lines": [{ "unit_price": "4", "unitPrice": "5" }] }),
+            Some("lines"),
         ),
         (
             serde_json::json!({ "lines": [{ "vat_code": "20" }] }),
@@ -2262,11 +2273,17 @@ async fn a_prepared_field_has_the_name_its_form_sends() -> Result<()> {
         let (answer, _) = ready.asked(&ready.owner, vec![call]).await?;
         let step = &answer.steps[0];
         assert_eq!(step.input, sent);
-        let blocked = unknown.map(|_| "agents.card_unknown_field");
+        let twice = sent.to_string().contains("nitPrice\":\"5")
+            || unknown.is_some_and(|names| names.contains(' '));
+        let (code, mark) = match twice {
+            true => ("agents.card_field_twice", "twice"),
+            false => ("agents.card_unknown_field", "unknown"),
+        };
+        let blocked = unknown.map(|_| code);
         assert_eq!(step.blocked.as_deref(), blocked, "{sent}");
         for (key, field) in &step.preview {
-            let marked = field["unknown"] == true;
-            assert_eq!(marked, unknown == Some(key), "{key}: {field}");
+            let named = unknown.is_some_and(|names| names.split(' ').any(|name| name == key));
+            assert_eq!(field[mark] == true, named, "{key}: {field}");
         }
     }
     Ok(())
@@ -2310,6 +2327,7 @@ async fn nothing_a_module_answers_makes_its_finished_write_a_pending_one() -> Re
         serde_json::json!({ "key": the_key(step), "action": "book.marked" }),
     )
     .await?;
-    assert_eq!(status["approved"], true, "{status}");
+    assert_eq!(status.became, Became::Done, "it asked nobody");
+    assert_eq!(status.answer["approved"], true, "{status:?}");
     Ok(())
 }

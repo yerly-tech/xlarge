@@ -7,7 +7,9 @@ const {
   attemptOf,
   intentHolder,
   intentSlot,
-  isRepeated,
+  APPROVAL,
+  OUTCOME,
+  outcomeOf,
   SERVER_KEEPS_MS,
   payloadOf,
   answerKept,
@@ -87,8 +89,13 @@ if (!days.length || days.some((count) => SERVER_KEEPS_MS !== count * 86_400_000)
   throw new Error(`the door keeps a key for ${days} days, and the client for ${SERVER_KEEPS_MS} ms`);
 }
 
-if (!isRepeated({ id: "departments:1", repeated: true })) throw new Error("a repeat was not seen");
-if (isRepeated({ id: "departments:1" })) throw new Error("a first answer was taken for a repeat");
+const saying = (said, request) => outcomeOf({
+  ok: true,
+  headers: new Headers({ ...(said && { [OUTCOME]: said }), ...(request && { [APPROVAL]: request }) }),
+});
+if (!saying("done; repeat").repeat) throw new Error("a repeat was not seen");
+if (saying("done").repeat) throw new Error("a first answer was taken for a repeat");
+if (saying("waiting", "one").request !== "one") throw new Error("the request a write waits for was lost");
 if (answerKept("auth.sign_in")) throw new Error("a sign-in can be finished from a repeat");
 if (!answerKept("customer_portal.open")) {
   throw new Error("a grant is special only once the caller has named it");

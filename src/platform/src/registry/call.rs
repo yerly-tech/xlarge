@@ -281,11 +281,7 @@ impl Registry {
         opened: Option<&crate::audit::Opened>,
     ) -> Result<Dispatched> {
         // What was asked for, by this call and no other: `ctx` is this call's.
-        let asked = |answer| Dispatched {
-            answer,
-            approval: ctx.waiting_for(),
-            repeat: None,
-        };
+        let asked = |answer| Dispatched::first(answer, ctx.waiting_for());
         // A write of many records at once waits for a second person's yes
         // where the owner gave `platform.bulk` a tier (spec 133): asked here,
         // once every guard and before-hook agreed, so what is asked is what
@@ -418,11 +414,7 @@ impl Registry {
                 .await
                 .map(Dispatched::done);
         }
-        Ok(Dispatched {
-            answer: result,
-            approval: waits,
-            repeat: None,
-        })
+        Ok(Dispatched::first(result, waits))
     }
 
     /// The action an agent proposed, run once a person approved it (spec 211

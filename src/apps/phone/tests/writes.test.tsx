@@ -65,6 +65,72 @@ describe("a write", () => {
     expect(second).toBe(first);
   });
 
+  test("that waits for an approval is said to wait, and is no record", async () => {
+    const { app, server } = await atTheForm();
+    server.becomes = "waiting";
+    await app.press(SAVE);
+    await app.waitFor("id:notice");
+    expect(said(app)).toContain(en["write.waiting"]);
+    expect(said(app)).not.toContain(en["write.repeated"]);
+    expect(said(app)).not.toContain("Harbor Tools");
+    expect(server.did.length).toBe(0);
+    // It was asked for, so the same typed again asks for another.
+    await app.press("text:Add partner");
+    await app.waitFor(SAVE);
+    await app.type("id:partners.form:name", "Harbor Tools");
+    await app.press(SAVE);
+    await app.waitFor("id:notice");
+    expect(new Set(keys(app, "partners.create")).size).toBe(2);
+  });
+
+  test("a repeat of one that waits, or was refused, never reads as done", async () => {
+    for (const [becomes, word] of [
+      ["waiting", "write.waiting"],
+      ["refused", "write.refused"],
+    ] as const) {
+      const { app, server } = await atTheForm();
+      server.becomes = becomes;
+      server.loses = "to a proxy";
+      await app.press(SAVE);
+      await app.waitFor("id:notice");
+      server.loses = "nothing";
+      await app.press(SAVE);
+      await app.waitFor(`text:${en[word]}`);
+      expect(said(app)).not.toContain(en["write.repeated"]);
+      expect(server.did.length).toBe(0);
+      // What was typed for a refused one is still there.
+      if (becomes === "refused") expect(app.value("id:partners.form:name")).toBe("Harbor Tools");
+    }
+  });
+
+  test("whose answer does not say what became of it is asked about, and never taken for done", async () => {
+    const { app, server } = await atTheForm();
+    // Neither the answer nor the second one says: nobody knows.
+    server.unsaid = 2;
+    await app.press(SAVE);
+    await app.waitFor(`text:${en["write.unknown"]}`);
+    expect(app.value("id:partners.form:name")).toBe("Harbor Tools");
+    expect(server.did.length).toBe(1);
+    // Pressed again, the first answer does not say and the second one does.
+    server.unsaid = 1;
+    await app.press(SAVE);
+    await app.waitFor("text:Harbor Tools");
+    expect(said(app)).not.toContain(en["write.unknown"]);
+    expect(server.did.length).toBe(1);
+    expect(keys(app, "partners.create").length).toBe(4);
+    expect(new Set(keys(app, "partners.create")).size).toBe(1);
+  });
+
+  test("that waits behind an answer that does not say so is learnt to wait", async () => {
+    const { app, server } = await atTheForm();
+    server.becomes = "waiting";
+    server.unsaid = 1;
+    await app.press(SAVE);
+    await app.waitFor(`text:${en["write.waiting"]}`);
+    expect(said(app)).not.toContain(en["write.repeated"]);
+    expect(server.did.length).toBe(0);
+  });
+
   test("that nobody ever answers may have been done, and again makes one record", async () => {
     const { app, server } = await atTheForm({ clock: {} });
     server.loses = "for good";

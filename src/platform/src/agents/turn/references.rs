@@ -164,9 +164,10 @@ impl References {
             .map(|kept| kept.action)
     }
 
-    /// Every record id in a write's input, with what the build says of the
-    /// fields it stands in: one a reference of this run stands for, or anything
-    /// written as the server writes an id.
+    /// Every record in a write's input, with what the build says of the fields
+    /// it stands in: whatever a field that holds a record has, and anywhere else
+    /// what a reference of this run stands for or is written as the server
+    /// writes an id, its other spellings too.
     pub(super) fn ids_in(
         &self,
         registry: &Registry,
@@ -175,7 +176,9 @@ impl References {
     ) -> BTreeMap<String, BTreeSet<Holds>> {
         let mut ids: BTreeMap<String, BTreeSet<Holds>> = BTreeMap::new();
         each_string(registry, def, Some(""), &mut input, &mut |holds, text| {
-            if self.is_a_record(text) {
+            let held = holds == Holds::Record && !text.is_empty();
+            let hidden = holds != Holds::Words && crate::ids::hides_an_id(text);
+            if held || hidden || self.is_a_record(text) {
                 ids.entry(text.clone()).or_default().insert(holds);
             }
         });
@@ -222,11 +225,11 @@ impl References {
             let path = (!key.contains('.')).then_some(key.as_str());
             each_string(registry, def, path, &mut value, &mut |holds, text| {
                 if self.nameless.contains(text) {
-                    if holds == Holds::Record {
+                    if holds.is_a_record() {
                         *text = NO_NAME.to_string();
                     }
                 } else if let Some(name) = self.name(text) {
-                    if holds == Holds::Record {
+                    if holds.is_a_record() {
                         text.clone_from(name);
                     } else {
                         records.insert(text.clone(), name.clone());

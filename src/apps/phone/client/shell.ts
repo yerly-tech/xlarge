@@ -24,7 +24,7 @@ import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
 import { say, sayOf, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
-import { attemptOf, intentSlot, isRepeated, payloadOf } from "../../web/src/write-key";
+import { attemptOf, intentSlot, isMade, payloadOf, type Outcome } from "../../web/src/write-key";
 
 const HOME = "screen:partners.list";
 const SIGN_IN = "screen:auth.sign-in";
@@ -767,14 +767,26 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       settle();
       return true;
     }
-    const record = answer.record;
+    const { record, outcome } = answer;
+    // Without a key nobody could be asked again, so only what was said counts.
+    const unmade = !isMade(outcome) && (kept !== undefined || outcome.became !== "unknown");
+    const waits = unmade && outcome.became === "waiting";
+    if (unmade && !waits) {
+      // What was typed stays. An answer that did not say keeps its key too.
+      if (outcome.became === "unknown") void kept?.settle("uncertain");
+      else settle();
+      const word = outcome.became === "refused" ? "write.refused" : "write.unknown";
+      notice.set({ text: say(word), offline: false });
+      return false;
+    }
     if (typeof record["token"] === "string") {
       settle();
       await granted(record["token"], record["next"], record["user"]);
       return true;
     }
-    page.answer(record);
-    const told = saidOf(record);
+    // What a write that waits answered with is its request, and no record.
+    if (!waits) page.answer(record);
+    const told = saidOf(record, outcome);
     if (isOnTop(seat)) notice.set(null);
     // A form that shows part of its answer stays, and a field's or a table's
     // own question changed nothing.
@@ -785,7 +797,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       from.type === "Table"
     ) {
       settle();
-      if (isRepeated(record)) {
+      if (waits || outcome.repeat) {
         notice.set(told);
         done = { page, source, told };
         setTimeout(() => (done = null), 0);
@@ -825,9 +837,10 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     if (told !== null && notice() === null) notice.set(told);
   }
 
-  /** What a write that was done says of it, if anything. */
-  function saidOf(record: Json): Notice | null {
-    if (isRepeated(record)) return { text: say("write.repeated"), offline: false };
+  /** What a write that was done, or asked for, says of it, if anything. */
+  function saidOf(record: Json, outcome: Outcome): Notice | null {
+    if (outcome.became === "waiting") return { text: say("write.waiting"), offline: false };
+    if (outcome.repeat) return { text: say("write.repeated"), offline: false };
     const said = record["said"];
     if (!isObject(said) || typeof said["code"] !== "string") return null;
     const params = said["params"] as Readonly<Record<string, string>> | undefined;

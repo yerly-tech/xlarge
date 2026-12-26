@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { AppError } from "./protocol";
+import { UNKNOWN, type Became, type Outcome } from "./write-key.ts";
 
 export type ReviewColumn = { label?: string; format?: string; lookup?: string };
 
@@ -18,21 +19,23 @@ export type ReviewStep = {
 
 /** One field of a card. `records` names, by id, the records whose ids are in
  *  `value` as they will be stored: an explanation beside it, never the value.
- *  `unknown` marks a field the action does not have. */
+ *  `unknown` marks a field the action does not have, `twice` one that was given
+ *  under two names. */
 export type ReviewField = ReviewColumn & {
   value: unknown;
   currency?: string;
   columns?: Record<string, ReviewColumn>;
   records?: Record<string, string>;
   unknown?: boolean;
+  twice?: boolean;
 };
 
 export type ReviewRequest = {
   key?: string;
-  /** The answer and, when the door said the write waits for another person,
-   *  the request it waits for. When the door said the answer is a repeat's,
-   *  what became of the first press. Nothing in the answer itself says either. */
-  receive: (result: Record<string, unknown>, approval?: string, repeat?: string) => void;
+  /** The answer, and what the door said became of the write. Nothing in the
+   *  answer itself says that, and an answer handed over without it is one
+   *  nobody knows the outcome of. */
+  receive: (result: Record<string, unknown>, outcome?: Outcome) => void;
 };
 export type SendStep = (
   action: string,
@@ -57,13 +60,8 @@ export function clearsFields(action?: string): boolean {
   return !!action && !/\.(create|add|record)(_|$)/.test(action);
 }
 
-/** The door's header on the answer of a write that was asked for and not made:
- *  the request's id (`dispatch.rs`). It stands beside the answer, so no field a
- *  module answers with can be taken for it. */
-export const APPROVAL = "x-xl-approval";
-/** The door's header on a repeat, which ran nothing: what became of the first
- *  press, `done`, `waiting`, `approved` or `refused`. */
-export const REPEAT = "x-xl-repeat";
+/** How a card's write ended, and the answer that names what it made. */
+export type Made = { became: Became; body: Record<string, unknown> };
 
 // The input determines which fields are present. A missing screen label
 // must never make a field disappear, and a masked value stays masked.
@@ -88,17 +86,23 @@ export function fieldsOf(step: ReviewStep) {
       columns: field?.columns,
       records: Object.entries(field?.records ?? {}).map(([id, name]) => ({ id, name })),
       unknown: field?.unknown === true,
+      twice: field?.twice === true,
     };
   });
 }
+
+/** How a card stands once the door has said what became of its write. */
+const STATE = {
+  done: "taken", waiting: "approval", approved: "approved", refused: "refused", unknown: "unknown",
+} as const satisfies Record<Became, string>;
 
 export function confirmation(original: ReviewStep, send: SendStep, review?: {
   key: string;
   active: () => boolean;
   stop: () => void;
-  complete: (body: Record<string, unknown>) => void;
+  complete: (made: Made) => void;
 }, here: () => boolean = () => true) {
-  const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed" | "approval" | "approved" | "refused">("ready");
+  const [state, setState] = createSignal<"ready" | "sending" | "taken" | "cancelled" | "failed" | "approval" | "approved" | "refused" | "unknown">("ready");
   const [error, setError] = createSignal<AppError | null>(null);
   // What the card shows. A press refused because the values moved is answered
   // with a fresh one, which is the same step and so the same write. Read the
@@ -137,17 +141,17 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
   let inProgress = false;
   let repeated = false;
   const check = async () => {
-    if (!key || inProgress || state() !== "approval" || (review && !review.active())) return;
+    const undecided = state() === "approval" || state() === "unknown";
+    if (!key || inProgress || !undecided || (review && !review.active())) return;
     inProgress = true;
     setChecking(true);
     setError(null);
     try {
       await send("agents.review_status", { key, action: step.action }, undefined, "steps", setError, {
-        receive: (body) => {
-          if (body.waiting || (review && !review.active())) return;
-          if (!body.approved && !body.refused) return;
-          setState(body.refused ? "refused" : "approved");
-          if (!repeated) review?.complete(body);
+        receive: (body, outcome = UNKNOWN) => {
+          if ((review && !review.active()) || outcome.became === "unknown") return;
+          setState(STATE[outcome.became]);
+          if (outcome.became !== "waiting" && !repeated) review?.complete({ became: outcome.became, body });
         },
       });
     } catch {
@@ -173,8 +177,7 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
     setError(null);
     try {
       let body: Record<string, unknown> = {};
-      let approval: string | undefined;
-      let repeat: string | undefined;
+      let outcome = UNKNOWN;
       let wrongCompany = false;
       let moved = false;
       const ok = await send(step.action, step.input, undefined, "steps", (reason) => {
@@ -182,7 +185,7 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
         moved = reason.code === "agents.review_moved";
         setError(reason);
       },
-        { key, receive: (result, request, again) => { body = result; approval = request; repeat = again; } });
+        { key, receive: (result, said = UNKNOWN) => { body = result; outcome = said; } });
       // Nothing was written, and the old values can no longer be.
       if (!ok && moved) await renew().catch(() => false);
       if (!ok && (wrongCompany || moved)) {
@@ -191,14 +194,16 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
         setState("ready");
         return false;
       }
-      if (ok && approval) {
-        repeated = !!repeat;
-        setState(repeat === "refused" || repeat === "approved" ? repeat : "approval");
+      const { became } = outcome;
+      repeated = outcome.repeat;
+      if (ok && became !== "done") {
+        setState(STATE[became]);
+        if ((became === "approved" || became === "refused") && !repeated) review?.complete({ became, body });
         return false;
       }
       if (review) {
         setState(ok ? "taken" : "failed");
-        if (ok && !repeat) review.complete(body);
+        if (ok && !repeated) review.complete({ became, body });
         else review.stop();
         return ok;
       }
@@ -232,7 +237,7 @@ export function reviewBatch(
 ) {
   const waiting = answer.steps?.filter((step) => step.outcome === "waiting") ?? [];
   const cards = new Map<ReviewStep, ReturnType<typeof confirmation>>();
-  const finished = new Map<ReviewStep, Record<string, unknown>>();
+  const finished = new Map<ReviewStep, Made>();
   const resume = answer.resume;
   let live = true;
   const active = () => live && current();
@@ -241,8 +246,8 @@ export function reviewBatch(
     live = false;
     for (const card of cards.values()) card.cancel();
   };
-  function complete(step: ReviewStep, result: Record<string, unknown>) {
-    finished.set(step, result);
+  function complete(step: ReviewStep, made: Made) {
+    finished.set(step, made);
     if (!active() || finished.size !== waiting.length) return;
     const receive = (body: Record<string, unknown>) => {
       if (!active()) return;
@@ -253,11 +258,11 @@ export function reviewBatch(
           // An earlier navigation has already been displayed.
           return { ...step, open: undefined, panels: undefined, guide: undefined };
         }
-        if (made.refused) return { ...step, outcome: "refused", code: "agents.approval_refused", pressed: true };
+        if (made.became === "refused") return { ...step, outcome: "refused", code: "agents.approval_refused", pressed: true };
         const link = step.opensAfter;
-        const id = link && made[link.field];
+        const id = link && made.body[link.field];
         const opens = link && id ? { screen: link.screen, about: { id } } : undefined;
-        return { ...step, outcome: "done", pressed: true, approved: made.approved, opens };
+        return { ...step, outcome: "done", pressed: true, became: made.became, opens };
       });
       next({ ...body, steps: [...previous, ...(Array.isArray(body.steps) ? body.steps : [])] });
     };
@@ -267,7 +272,7 @@ export function reviewBatch(
   }
   waiting.forEach((step, index) => {
     const key = resume?.keys[index];
-    const card = confirmation(step, send, key ? { key, active, stop, complete: (body) => complete(step, body) } : undefined, active);
+    const card = confirmation(step, send, key ? { key, active, stop, complete: (made) => complete(step, made) } : undefined, active);
     cards.set(step, card);
     if (resume && !key) card.cancel();
   });

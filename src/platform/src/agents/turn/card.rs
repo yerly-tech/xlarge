@@ -11,6 +11,8 @@
 //! field is shown as it will be stored. An id in one is explained by the
 //! record's name, apart from the value. The build does not say of every field
 //! what it holds, so where nothing does, an id nobody can name has no press.
+//! Nor has a record under any spelling but its id or `table:id`
+//! (`ids::spelled`), in either.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,9 +30,13 @@ const HIDDEN: &str = "agents.card_hidden";
 const UNREAD: &str = "agents.card_unread";
 /// A field that holds a record names one this person can read no name of.
 const UNNAMED: &str = "agents.card_unnamed";
+/// A field that holds a record has something that is not one's id.
+const UNRECOGNISED: &str = "agents.card_unrecognised";
 
 /// The action has no field by this name: what is in it would be dropped.
 const UNKNOWN_FIELD: &str = "agents.card_unknown_field";
+/// Two names of the input are one field of the form: one value would be lost.
+const TWICE: &str = "agents.card_field_twice";
 
 /// What stands on the card in place of an id nobody could name.
 pub(super) const NO_NAME: &str = "[unnamed]";
@@ -72,8 +78,14 @@ pub(super) async fn prepare(
     if let Value::Object(given) = &mut given {
         given.retain(|key, _| !fields.contains_key(key));
     }
-    let mut unnamed = false;
+    let (mut unnamed, mut unrecognised) = (false, false);
     for (id, holds) in references.ids_in(registry, def, given) {
+        // Not tidied up here: the action may do that, and what it would then
+        // write about is a record this card never named.
+        if crate::ids::spelled(&id).is_none() {
+            unrecognised |= holds.iter().any(|holds| *holds != Holds::Words);
+            continue;
+        }
         if references.named(&id).is_none() {
             let from = references.answered_by(&id);
             match name_of(registry, person, &id, from).await {
@@ -84,6 +96,12 @@ pub(super) async fn prepare(
         match references.named(&id) {
             // Somebody may be called by one of the marks below.
             Some(name) => hidden |= is_a_mark(name),
+            None if holds.contains(&Holds::Record)
+                && references.answered_by(&id).is_none()
+                && !is_one(person, &id).await =>
+            {
+                unrecognised = true;
+            }
             None => unnamed |= holds.iter().any(|holds| *holds != Holds::Words),
         }
     }
@@ -97,11 +115,21 @@ pub(super) async fn prepare(
             unknown = true;
         }
     }
+    let mut twice = false;
+    for key in given_twice(registry, def, &input) {
+        if let Some(field) = preview.get_mut(&key) {
+            field["unknown"] = false.into();
+            field["twice"] = true.into();
+            twice = true;
+        }
+    }
     preview.extend(fields);
     let blocked = [
         (hidden, HIDDEN),
         (unread, UNREAD),
+        (twice, TWICE),
         (unknown, UNKNOWN_FIELD),
+        (unrecognised, UNRECOGNISED),
         (unnamed, UNNAMED),
     ]
     .into_iter()
@@ -134,8 +162,9 @@ fn is_a_mark(text: &str) -> bool {
 /// The input a model wrote, with each field under the name its form sends it.
 /// A screen's file spells a field `street_number` and the browser sends
 /// `streetNumber`, as every action reads it. Only a name a form of this write
-/// has is put right, and only where the right one is free: what is left over is
-/// refused on the card (`unknown_fields`).
+/// has is put right, and only where no other name of the input is the same
+/// field: what is left over is refused on the card (`given_twice`,
+/// `unknown_fields`).
 pub(super) fn as_its_form_sends(registry: &Registry, def: &ActionDef, input: Value) -> Value {
     renamed(registry, def, "", input)
 }
@@ -147,13 +176,13 @@ fn renamed(registry: &Registry, def: &ActionDef, path: &str, value: Value) -> Va
             .map(|item| renamed(registry, def, path, item))
             .collect(),
         Value::Object(fields) => {
-            let taken: BTreeSet<String> = fields.keys().cloned().collect();
+            let twice = same_field(&fields);
             fields
                 .into_iter()
                 .map(|(key, field)| {
                     let sent = crate::error::camel_case(&key);
                     let right = sent != key
-                        && !taken.contains(&sent)
+                        && !twice.contains(&key)
                         && registry.knows_field(def.name, &under(path, &sent));
                     let key = if right { sent } else { key };
                     let field = renamed(registry, def, &under(path, &key), field);
@@ -163,6 +192,49 @@ fn renamed(registry: &Registry, def: &ActionDef, path: &str, value: Value) -> Va
                 .into()
         }
         other => other,
+    }
+}
+
+/// The names in one object that the browser would send as the same field.
+fn same_field(fields: &serde_json::Map<String, Value>) -> BTreeSet<String> {
+    let mut by_field: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for key in fields.keys() {
+        by_field
+            .entry(crate::error::camel_case(key))
+            .or_default()
+            .push(key);
+    }
+    by_field
+        .into_values()
+        .filter(|names| names.len() > 1)
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+/// The fields of the input that were given twice, under two names, by their
+/// first name. Rows are looked into only where a form says what a row has, as
+/// [`unknown_fields`] does.
+fn given_twice(registry: &Registry, def: &ActionDef, input: &Value) -> BTreeSet<String> {
+    let Value::Object(fields) = input else {
+        return BTreeSet::new();
+    };
+    let mut twice = same_field(fields);
+    for (key, value) in fields {
+        let in_a_row = rows_of(value).iter().filter_map(Value::as_object);
+        if registry.has_rows(def.name, key)
+            && in_a_row.clone().any(|row| !same_field(row).is_empty())
+        {
+            twice.insert(key.clone());
+        }
+    }
+    twice
+}
+
+fn rows_of(value: &Value) -> &[Value] {
+    match value {
+        Value::Array(items) => items,
+        row => std::slice::from_ref(row),
     }
 }
 
@@ -189,15 +261,14 @@ fn unknown_fields(registry: &Registry, def: &ActionDef, input: &Value) -> Vec<St
     fields
         .iter()
         .filter(|(key, value)| {
-            let rows: &[Value] = match value {
-                Value::Array(items) => items,
-                row => std::slice::from_ref(row),
-            };
             unknown("", key)
-                || rows.iter().filter_map(Value::as_object).any(|row| {
-                    registry.has_rows(def.name, key)
-                        && row.keys().any(|column| unknown(key, column))
-                })
+                || rows_of(value)
+                    .iter()
+                    .filter_map(Value::as_object)
+                    .any(|row| {
+                        registry.has_rows(def.name, key)
+                            && row.keys().any(|column| unknown(key, column))
+                    })
         })
         .map(|(key, _)| key.clone())
         .collect()
@@ -266,10 +337,10 @@ pub(super) async fn name_of(
         Some((table, bare)) => (Some(table), bare),
         None => (None, id),
     };
-    let tables = match table {
-        Some(table) => vec![table.to_string()],
-        None => tables_of(person, bare).await.unwrap_or_default(),
-    };
+    let mut tables = tables_of(person, bare).await.unwrap_or_default();
+    if let Some(table) = table {
+        tables.retain(|found| found == table);
+    }
     let mut reads: Vec<(&str, &str)> = Vec::new();
     for table in &tables {
         let modules: BTreeSet<&str> = registry
@@ -307,6 +378,16 @@ pub(super) async fn name_of(
         }
     }
     None
+}
+
+/// Whether an id nobody could name is one all the same: written as the server
+/// writes it, and not under a table that is not the record's.
+async fn is_one(person: &Ctx, id: &str) -> bool {
+    let Some((Some(table), bare)) = crate::ids::spelled(id) else {
+        return crate::ids::is_id(id);
+    };
+    let tables = tables_of(person, bare).await.unwrap_or_default();
+    crate::ids::is_id(id) && (tables.is_empty() || tables.iter().any(|found| found == table))
 }
 
 /// The tables that hold a record with this id. One, but for a chance no id

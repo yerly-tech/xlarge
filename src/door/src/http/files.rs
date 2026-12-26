@@ -188,13 +188,7 @@ async fn receive_as(
     match api.registry.dispatch(&ctx, "files.attach", input).await {
         // An upload that waits for an approval keeps its bytes: the approved
         // write attaches them.
-        Ok(did) => {
-            let mut response = Json(did.answer).into_response();
-            if let Some(request) = &did.approval {
-                super::dispatch::says_it_waits(response.headers_mut(), request);
-            }
-            Ok(response)
-        }
+        Ok(did) => Ok(super::dispatch::answer_of(did)),
         Err(err) => {
             // A retention nobody recognises, a record that is not there: the
             // bytes that came in for it go back out.

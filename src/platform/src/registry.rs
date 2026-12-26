@@ -83,8 +83,8 @@ mod unchanged;
 pub use crate::gate::Gate;
 pub use answers::Answers;
 pub use defs::{
-    ActionDef, ActionHandler, ActionKind, ActionResult, ComponentFact, Dispatched, DraftField,
-    Holds, HookDef, HookHandler, HookResult, PolicyGate, ReadPolicy, Repeat, ReviewField,
+    ActionDef, ActionHandler, ActionKind, ActionResult, Became, ComponentFact, Dispatched,
+    DraftField, Holds, HookDef, HookHandler, HookResult, PolicyGate, ReadPolicy, ReviewField,
     ScreenFact, SubjectDef, When,
 };
 pub use redact::{PERSONAL, PERSONAL_UNCHANGED, conceal, folded, redact};

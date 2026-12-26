@@ -1,6 +1,7 @@
 //! One door for every action, and the context a request opens.
 
 use super::*;
+use xlarge_platform::registry::{Became, Dispatched};
 
 /// One door. A button, an agent and a script all arrive here.
 ///
@@ -86,6 +87,22 @@ pub async fn dispatch(
 /// `dispatch`, knowing the caller's port as well: what the product's traffic
 /// record is told (`Product::traffic`).
 pub async fn dispatch_from(
+    api: Api,
+    headers: HeaderMap,
+    request: ClientAction,
+    caller: &Client,
+) -> Result<Response, ApiError> {
+    let keyed = retry_key(&headers).is_some();
+    let mut response = answered(api, headers, request, caller).await?;
+    // Whoever sends a key asks to be told what became of it. A read, and a
+    // sign-in the door answers itself, keep no key: answered, they are done.
+    if keyed && !response.headers().contains_key(OUTCOME) {
+        says(response.headers_mut(), Became::Done, false, None);
+    }
+    Ok(response)
+}
+
+async fn answered(
     api: Api,
     headers: HeaderMap,
     request: ClientAction,
@@ -193,9 +210,9 @@ pub async fn dispatch_from(
     let ctx = context_recorded(&api, &headers, !unnamed).await?;
     count_a_guest(&ctx).await?;
     if request.name == "agents.review_status" {
-        let answer =
+        let did =
             xlarge_platform::once::review_status(&api.registry, &ctx, request.context).await?;
-        return Ok(answer_json(answer));
+        return Ok(answer_of(did));
     }
     if request.name == "agents.review_again" {
         let card =
@@ -238,13 +255,12 @@ pub async fn dispatch_from(
     if let Some(chunks) = chunks {
         return Ok(answer_chunks(chunks));
     }
+    let is_a_write = api
+        .registry
+        .get(&request.name)
+        .is_ok_and(|def| def.kind == xlarge_platform::registry::ActionKind::Write);
     // A write that went through is one act of the product's traffic record.
-    if !unnamed
-        && api
-            .registry
-            .get(&request.name)
-            .is_ok_and(|def| def.kind == xlarge_platform::registry::ActionKind::Write)
-    {
+    if !unnamed && is_a_write {
         let act = crate::Traffic {
             tenant: ctx.tenant().clone(),
             account: Some(ctx.principal().user.clone()),
@@ -255,44 +271,56 @@ pub async fn dispatch_from(
         };
         product().traffic(&api.db, act, None).await;
     }
-    let mut response = answer_json(did.answer);
-    if let Some(request) = &did.approval {
-        says_it_waits(response.headers_mut(), request);
-    }
-    if let Some(repeat) = did.repeat {
-        let said = axum::http::HeaderValue::from_static(repeat.as_str());
-        response.headers_mut().insert(REPEAT, said);
-        expose(response.headers_mut());
-    }
-    Ok(response)
+    Ok(if is_a_write {
+        answer_of(did)
+    } else {
+        answer_json(did.answer)
+    })
 }
 
-/// Says that an answer is a repeat's, and what became of the first press
-/// (`registry::Repeat`). Beside the answer for the same reason as [`APPROVAL`]:
-/// an action may call its own fields `approved` or `repeated`.
-pub const REPEAT: HeaderName = HeaderName::from_static("x-xl-repeat");
+/// A write's answer, and beside it what became of the write.
+pub(super) fn answer_of(did: Dispatched) -> Response {
+    let mut response = answer_json(did.answer);
+    let request = did.approval.as_deref();
+    says(response.headers_mut(), did.became, did.repeat, request);
+    response
+}
 
-/// Names the approval request a write waits for, on the answer of one that was
-/// asked for and not made. Beside the answer and not in it, so that no field of
-/// a module's can be taken for it. The client reads the same name
-/// (`assistant-step.ts`).
+/// What became of a write (`registry::Became`): `done`, `waiting`, `approved`
+/// or `refused`, and `; repeat` after it on the answer of one that was sent
+/// again with its key and ran nothing. On the answer of every write, and of
+/// everything sent with a key. An error's answer has none: its status and code
+/// say what it is. Beside the answer and not in it, because an action may call
+/// its own fields by the same words. The clients read the same names
+/// (`write-key.ts`).
+pub const OUTCOME: HeaderName = HeaderName::from_static("x-xl-outcome");
+
+/// Names the approval request behind a write that asked for one.
 pub const APPROVAL: HeaderName = HeaderName::from_static("x-xl-approval");
 
-pub(super) fn says_it_waits(headers: &mut HeaderMap, request: &str) {
-    let Ok(request) = axum::http::HeaderValue::from_str(request) else {
-        tracing::error!("an approval request's id is not a header's text");
-        return;
+fn says(headers: &mut HeaderMap, became: Became, repeat: bool, request: Option<&str>) {
+    use axum::http::HeaderValue;
+    let said = became.as_str();
+    let said = if repeat {
+        HeaderValue::from_str(&format!("{said}; repeat"))
+    } else {
+        Ok(HeaderValue::from_static(said))
     };
-    headers.insert(APPROVAL, request);
-    expose(headers);
-}
-
-/// An app with an origin of its own (spec 073) reads a header only when the
-/// answer says it may.
-fn expose(headers: &mut HeaderMap) {
+    match (said, request.map(HeaderValue::from_str).transpose()) {
+        (Ok(said), Ok(request)) => {
+            headers.insert(OUTCOME, said);
+            if let Some(request) = request {
+                headers.insert(APPROVAL, request);
+            }
+        }
+        // Left without an outcome, which no client takes for done.
+        _ => tracing::error!("what became of a write is not a header's text"),
+    }
+    // An app with an origin of its own (spec 073) reads a header only when the
+    // answer says it may.
     headers.insert(
         axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
-        axum::http::HeaderValue::from_static("x-xl-approval, x-xl-repeat"),
+        HeaderValue::from_static("x-xl-approval, x-xl-outcome"),
     );
 }
 

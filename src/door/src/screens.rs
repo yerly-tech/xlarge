@@ -71,6 +71,7 @@ fn form_fields<'a>(
                             .get("review_lookup")
                             .and_then(toml::Value::as_str)
                             .map(str::to_owned),
+                        coded: false,
                     },
                 );
             }
@@ -111,6 +112,10 @@ fn form_fields<'a>(
                 label: label.to_string(),
                 format: input.to_string(),
                 lookup: None,
+                coded: props
+                    .get("value")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|value| value != "id"),
             },
         );
         if form.properties.get("dialog").and_then(toml::Value::as_bool) != Some(true) {
