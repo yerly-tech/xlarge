@@ -156,6 +156,13 @@ jobs:
       - run: cargo deny check licenses
       # The phone app's crate, by its own lock; `just licences` runs the same.
       - run: cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config deny.toml check licenses -A license-exception-not-encountered -A license-not-encountered
+      # The crates under fixtures/ have lock files of their own, which the
+      # workspace build does not read. One that is behind stops `just lint`.
+      - name: the lock files of the fixtures are up to date
+        run: |
+          for manifest in fixtures/*/Cargo.toml; do
+            cargo metadata --locked --format-version 1 --manifest-path "$manifest" > /dev/null
+          done
 
   advisories:
     # deny.toml (`just advisories`): every crate in the build against the
