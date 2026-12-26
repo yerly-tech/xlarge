@@ -5,6 +5,15 @@ use std::path::{Path, PathBuf};
 
 /// Every Rust file of the product: the platform, the modules and the apps.
 fn product_sources() -> Vec<PathBuf> {
+    product_files(".rs")
+}
+
+/// Every SurrealQL file of the product, in the same folders.
+fn product_schemas() -> Vec<PathBuf> {
+    product_files(".surql")
+}
+
+fn product_files(ending: &str) -> Vec<PathBuf> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut out = Vec::new();
     let mut stack = vec![src];
@@ -21,7 +30,7 @@ fn product_sources() -> Vec<PathBuf> {
                 ) {
                     stack.push(path);
                 }
-            } else if name.ends_with(".rs") {
+            } else if name.ends_with(ending) {
                 out.push(path);
             }
         }
@@ -1487,6 +1496,88 @@ fn the_changed_crates_step_finds_what_to_compare_with() {
     assert_eq!(parent_unset, (Some(0), since("HEAD^")));
 }
 
+#[test]
+fn a_change_to_the_phone_app_runs_its_headless_tests() {
+    // The path check of ci.yml, run on one changed file at a time as the
+    // runner runs it (`bash -e`), from the point where it knows the files.
+    let (_, text) = workflows()
+        .into_iter()
+        .find(|(file, _)| file == "ci.yml")
+        .expect("ci.yml");
+    let jobs = workflow_jobs(&text);
+    let script = jobs
+        .iter()
+        .flat_map(|(_, steps)| steps)
+        .filter_map(|step| step_script(step))
+        .find(|script| script.contains("git diff --name-only"))
+        .expect("ci.yml compares the commit with its base");
+    let (_, sorts) = script
+        .split_once("cargo metadata --no-deps --format-version 1 > /dev/null\n")
+        .expect("the step sorts the files after it reads the manifests");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock")
+        .as_nanos();
+    let work = std::env::temp_dir().join(format!("xlarge-phone-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&work).expect("a folder");
+    let answer = |changed: &str| {
+        let output = work.join("output");
+        std::fs::write(&output, "").expect("an output file");
+        let status = hermetic("bash", &work)
+            .args(["-e", "-c", sorts])
+            .env("changed", changed)
+            .env("GITHUB_OUTPUT", &output)
+            .status()
+            .expect("bash runs");
+        assert!(status.success(), "{changed}: the path check failed");
+        let said = std::fs::read_to_string(&output).expect("the output");
+        said.lines()
+            .find_map(|line| line.strip_prefix("phone="))
+            .map(str::to_string)
+    };
+    let asked = [
+        ("src/apps/phone/client/shell.ts", "true"),
+        ("src/apps/phone/a2ui-nsh.rev", "true"),
+        ("design/safir/tokens.json", "true"),
+        ("stack.just", "true"),
+        (".github/workflows/ci.yml", "true"),
+        ("src/catalog/catalog.json", "true"),
+        ("src/apps/web/src/write-key.ts", "true"),
+        // Behind a file that already asks for the Rust suite.
+        ("Cargo.toml\nsrc/apps/phone/client/shell.ts", "true"),
+        ("src/apps/server/src/main.rs", "false"),
+        ("docs/README.md", "false"),
+    ];
+    let said: Vec<_> = asked.iter().map(|(path, _)| answer(path)).collect();
+    let _ = std::fs::remove_dir_all(&work);
+    for ((path, wanted), said) in asked.iter().zip(said) {
+        assert_eq!(said.as_deref(), Some(*wanted), "{path}");
+    }
+
+    let (_, phone) = jobs
+        .iter()
+        .find(|(job, _)| job == "phone")
+        .expect("ci.yml has a job for the phone app");
+    let position = |wanted: &str| {
+        phone
+            .iter()
+            .position(|step| step.iter().any(|line| line.contains(wanted)))
+            .unwrap_or_else(|| panic!("the phone job has no `{wanted}`"))
+    };
+    let checked = position("sha256sum --check");
+    position("just phone-lint");
+    assert!(checked < position("just phone-check"));
+    assert!(checked < position("just phone-test"));
+
+    // The summary job is the one a merge waits for.
+    let (_, summary) = text.split_once("\n  tests:\n").expect("the summary job");
+    let needs = summary
+        .lines()
+        .find(|line| line.trim_start().starts_with("needs:"))
+        .expect("what the summary needs");
+    assert!(needs.contains("phone"), "{needs}");
+}
+
 /// The Rust version `docs/upstream.toml` pins.
 fn pinned_rust() -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -2041,6 +2132,218 @@ fn every_outbox_write_sets_script_depth() {
         missing.is_empty(),
         "an outbox row is written without script_depth:\n{}",
         missing.join("\n")
+    );
+}
+
+/// The lists a query works out with a closure over a parameter inside a
+/// condition, as written: `WHERE id IN $ids.map(|$id| …)`, the same with
+/// `array::map` or `filter`, behind IN, INSIDE and CONTAINS or in front of
+/// them. A text that holds only a condition, to be joined to a query
+/// elsewhere, is read as one.
+///
+/// A list made from the row's own fields is not one of them: it is another
+/// list for every row. Neither is a list with no closure (`$rows.id`,
+/// `array::distinct($ids)`). A list that reaches the condition through a hole
+/// of the text (`IN {LIST}`) is not seen.
+fn lists_worked_out_in_a_condition(surql: &str) -> Vec<String> {
+    use xlarge_platform::scan::{Token, surql_tokens};
+
+    let tokens = surql_tokens(surql);
+    let word = |at: usize| match tokens.get(at) {
+        Some(Token::Ident(word)) => word.to_ascii_uppercase(),
+        _ => String::new(),
+    };
+    let mark = |at: usize| match tokens.get(at) {
+        Some(Token::Punct(mark)) => mark.as_str(),
+        _ => "",
+    };
+    let opens = |at: usize| matches!(mark(at), "(" | "[" | "{");
+    let closes = |at: usize| matches!(mark(at), ")" | "]" | "}");
+    let compares = |at: usize| {
+        let word = word(at);
+        word == "IN" || word.ends_with("INSIDE") || word.starts_with("CONTAINS")
+    };
+    // Where a list beside the operator ends, outside its own brackets.
+    let ends = |at: usize| {
+        matches!(mark(at), "," | ";" | "&" | "|" | "=" | "!=")
+            || compares(at)
+            || matches!(
+                word(at).as_str(),
+                "AND" | "OR" | "NOT" | "WHERE" | "ORDER" | "GROUP" | "LIMIT" | "RETURN"
+            )
+    };
+    // A closure over a parameter: the first thing the list is made from.
+    let worked_out = |from: usize, to: usize| {
+        let closure = (from..to)
+            .any(|at| mark(at) == "|" && matches!(tokens.get(at + 1), Some(Token::Param(_))));
+        let source = (from..to).find(|&at| {
+            matches!(tokens[at], Token::Param(_) | Token::Hole)
+                || matches!(tokens[at], Token::Ident(_))
+                    && mark(at + 1) != "::"
+                    && (at == 0 || mark(at - 1) != "::")
+                    // A cast, `<array<record>> $ids`, names a type.
+                    && (at == 0 || mark(at - 1) != "<")
+        });
+        let over_a_parameter = source.is_some_and(|at| match &tokens[at] {
+            Token::Param(name) => !matches!(name.split('.').next(), Some("this" | "parent")),
+            _ => false,
+        });
+        closure && over_a_parameter
+    };
+
+    let mut found = Vec::new();
+    // Whether each open bracket stands in a condition; the text itself first.
+    let mut condition = vec![true];
+    for at in 0..tokens.len() {
+        let here = condition.last().copied().unwrap_or(false);
+        if opens(at) {
+            condition.push(here);
+        } else if closes(at) {
+            if condition.len() > 1 {
+                condition.pop();
+            }
+        } else if word(at) == "WHERE" {
+            *condition.last_mut().expect("the text itself") = true;
+        } else if mark(at) == ";"
+            || matches!(
+                word(at).as_str(),
+                "SELECT"
+                    | "CREATE"
+                    | "UPDATE"
+                    | "UPSERT"
+                    | "DELETE"
+                    | "INSERT"
+                    | "RELATE"
+                    | "LET"
+                    | "IF"
+                    | "FOR"
+                    | "THROW"
+                    | "DEFINE"
+            )
+            || matches!(&tokens[at], Token::Ident(word)
+                if matches!(word.as_str(), "ORDER" | "GROUP" | "LIMIT" | "RETURN" | "FETCH"))
+        {
+            *condition.last_mut().expect("the text itself") = false;
+        }
+        if !(here && compares(at)) {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut to = at + 1;
+        while to < tokens.len() {
+            if opens(to) {
+                depth += 1;
+            } else if closes(to) {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            } else if depth == 0 && ends(to) {
+                break;
+            }
+            to += 1;
+        }
+        let mut from = at;
+        while from > 0 {
+            let before = from - 1;
+            if closes(before) {
+                depth += 1;
+            } else if opens(before) {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            } else if depth == 0 && ends(before) {
+                break;
+            }
+            from = before;
+        }
+        if worked_out(at + 1, to) || worked_out(from, at) {
+            let shown: Vec<String> = tokens[from..to]
+                .iter()
+                .map(|token| match token {
+                    Token::Ident(word) | Token::Number(word) | Token::Punct(word) => word.clone(),
+                    Token::Param(name) => format!("${name}"),
+                    Token::Str(text) => format!("'{text}'"),
+                    Token::Hole => "{…}".to_string(),
+                })
+                .collect();
+            found.push(shown.join(" "));
+        }
+    }
+    found
+}
+
+/// A list worked out inside a condition is worked out again for every row the
+/// query reads. Measured on SurrealDB 4.1.5, a store on disk, 3,000 ids over
+/// 3,000 rows: seconds with `WHERE id IN $ids.map(|$id| …)`, hundredths of one
+/// with the list in a `LET` first.
+#[test]
+fn a_list_in_a_condition_is_worked_out_before_the_query() {
+    for bad in [
+        "SELECT id FROM t WHERE id IN $ids.map(|$id| type::record('t', $id))",
+        "SELECT id FROM t WHERE a = 1 AND b INSIDE array::map($ids, |$id| type::record('t', $id)) ORDER BY id",
+        "SELECT id FROM t WHERE id NOT IN ($ids.filter(|$id| $id != NONE))",
+        "SELECT id FROM t WHERE id IN array::distinct(array::map($ids ?? [], |$id| $id.x))",
+        "SELECT id FROM t WHERE id IN <array<record>> $ids.map(|$id| $id.x)",
+        "SELECT id FROM t WHERE $ids.map(|$id| type::record('t', $id)) CONTAINS id",
+        "SELECT id FROM t WHERE tags CONTAINSANY $tags.map(|$tag| $tag.name)",
+        "LET $x = (UPDATE t SET a = 1 WHERE id IN $ids.map(|$id| $id.x) AND a = NONE RETURN VALUE id);",
+        "SELECT (SELECT id FROM u WHERE v IN $ids.map(|$id| $id.x)) AS u FROM t",
+        "id IN $ids.map(|$id| type::record('t', $id))",
+    ] {
+        assert_eq!(lists_worked_out_in_a_condition(bad).len(), 1, "{bad}");
+    }
+    for good in [
+        "LET $records = $ids.map(|$id| type::record('t', $id)); SELECT id FROM t WHERE id IN $records",
+        "SELECT id FROM t WHERE id IN $rows.id AND b IN array::distinct($ids)",
+        "SELECT id FROM t WHERE tags.map(|$tag| $tag.name) CONTAINS $name",
+        "SELECT id FROM t WHERE array::len(object::entries(v).filter(|$e| $e[0] IN $keys)) > 0",
+        "SELECT id FROM t WHERE $name IN $this.tags.map(|$tag| $tag.name)",
+        "SELECT id, $ids.map(|$id| $id.x) AS x FROM t WHERE a IN $b ORDER BY id",
+        "FOR $id IN $ids.map(|$id| $id.x) { CREATE t SET a = $id }",
+    ] {
+        assert!(lists_worked_out_in_a_condition(good).is_empty(), "{good}");
+    }
+
+    let mut found = Vec::new();
+    let mut read = 0;
+    for path in product_sources() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        let kept = xlarge_platform::scan::without_its_tests(&text);
+        for literal in xlarge_platform::scan::string_literals(&kept) {
+            if !literal.text.contains('|') {
+                continue;
+            }
+            read += 1;
+            for list in lists_worked_out_in_a_condition(&literal.text) {
+                found.push(format!("{}:{}: {list}", path.display(), literal.line));
+            }
+        }
+    }
+    assert!(read > 50, "only {read} texts were read: the walk is wrong");
+    let mut schemas = 0;
+    for path in product_schemas() {
+        schemas += 1;
+        let text = std::fs::read_to_string(&path).expect("a schema file");
+        for list in lists_worked_out_in_a_condition(&text) {
+            found.push(format!("{}: {list}", path.display()));
+        }
+    }
+    assert!(
+        schemas > 20,
+        "only {schemas} schemas were read: the walk is wrong"
+    );
+    assert!(
+        found.is_empty(),
+        "these lists are worked out again for every row the query reads. Work each \
+         out once, before the query, and give it a name:\n  \
+         LET $records = $ids.map(|$id| type::record('employees', $id));\n  \
+         SELECT … FROM employees WHERE id IN $records;\n\
+         The LET is a statement: the answer is then `take(1)`, and `.check()` before it \
+         keeps a refused id an error. A plain list lets the database read by an index, so \
+         say ORDER BY where the order of the rows matters:\n{}",
+        found.join("\n")
     );
 }
 

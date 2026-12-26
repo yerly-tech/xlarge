@@ -1,0 +1,11 @@
+{
+  "name": "Yerly XL",
+  "id": "tech.yerly.YerlyXL",
+  "version": "2.0.0",
+  "build": 300,
+  "icon": "../../web/public/icon-512.png",
+  "palette": "calm",
+  "door": {
+    "ask": "xl.yerly.app"
+  }
+}

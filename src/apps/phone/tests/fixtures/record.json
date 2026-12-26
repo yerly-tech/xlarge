@@ -1,0 +1,849 @@
+[
+ {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "partners.partner",
+   "catalogId": "tech.yerly.xlarge/v1"
+  }
+ },
+ {
+  "version": "1.0",
+  "updateComponents": {
+   "surfaceId": "partners.partner",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "children": [
+      "archive",
+      "restore",
+      "fill_from_company",
+      "erase",
+      "details",
+      "own_fields",
+      "record_activities",
+      "autopost",
+      "work_card",
+      "talk_card",
+      "history_card"
+     ],
+     "pageTitle": "partners.title.partner",
+     "enumPrefix": "partners.archived.",
+     "heading": {
+      "@path": "/partner/name"
+     },
+     "state": {
+      "@path": "/partner/archived"
+     },
+     "subtitle": {
+      "@path": "/partner/code"
+     },
+     "title": "partners.title.partner",
+     "tones": {
+      "false": "success",
+      "true": "neutral"
+     }
+    },
+    {
+     "id": "archive",
+     "component": "Button",
+     "action": "partners.archive",
+     "after": "screen:partners.partner",
+     "confirm": true,
+     "icon": "ban",
+     "label": "partners.action.archive",
+     "unless": {
+      "@path": "/partner/archived"
+     },
+     "version": {
+      "@path": "/partner/version"
+     }
+    },
+    {
+     "id": "restore",
+     "component": "Button",
+     "action": "partners.restore",
+     "after": "screen:partners.partner",
+     "icon": "check",
+     "label": "partners.action.restore",
+     "version": {
+      "@path": "/partner/version"
+     },
+     "when": {
+      "@path": "/partner/archived"
+     }
+    },
+    {
+     "id": "fill_from_company",
+     "component": "Button",
+     "action": "partners.fill_from_company",
+     "after": "screen:partners.partner",
+     "confirm": true,
+     "icon": "search",
+     "label": "partners.action.fill_from_company",
+     "unless": {
+      "@path": "/partner/archived"
+     },
+     "version": {
+      "@path": "/partner/version"
+     }
+    },
+    {
+     "id": "erase",
+     "component": "Form",
+     "children": [
+      "erase_who_decides",
+      "erase_reason"
+     ],
+     "after": "screen:erasure.page",
+     "confirm": true,
+     "dialog": true,
+     "icon": "user-x",
+     "submit": "erasure.ask",
+     "submitLabel": "erasure.action.ask",
+     "title": "erasure.action.ask"
+    },
+    {
+     "id": "erase_who_decides",
+     "component": "Text",
+     "code": "erasure.text.who_decides"
+    },
+    {
+     "id": "erase_reason",
+     "component": "Field",
+     "checks": [
+      "required"
+     ],
+     "field": "reason",
+     "input": "choice",
+     "label": "erasure.field.reason",
+     "optionPrefix": "erasure.reason.",
+     "options": [
+      "asked",
+      "retention"
+     ]
+    },
+    {
+     "id": "details",
+     "component": "Detail",
+     "record": {
+      "@path": "/partner"
+     },
+     "rows": [
+      {
+       "field": "code",
+       "label": "partners.field.code"
+      },
+      {
+       "edit": {
+        "checks": [
+         "required"
+        ],
+        "input": "text"
+       },
+       "field": "name",
+       "label": "partners.field.name"
+      },
+      {
+       "edit": {
+        "input": "choice",
+        "optionPrefix": "partners.kind.",
+        "options": [
+         "customer",
+         "supplier",
+         "both"
+        ]
+       },
+       "enumPrefix": "partners.kind.",
+       "field": "kind",
+       "label": "partners.field.kind"
+      },
+      {
+       "edit": {
+        "example": "1234567890",
+        "input": "text"
+       },
+       "field": "taxNumber",
+       "label": "partners.field.tax_number"
+      },
+      {
+       "edit": {
+        "checks": [
+         "email"
+        ],
+        "input": "email"
+       },
+       "field": "email",
+       "label": "partners.field.email"
+      },
+      {
+       "edit": {
+        "example": "+902125550000",
+        "input": "text"
+       },
+       "field": "phone",
+       "format": "tel",
+       "label": "partners.field.phone"
+      },
+      {
+       "edit": {
+        "example": "partners.example.address",
+        "input": "note"
+       },
+       "field": "address",
+       "label": "partners.field.address"
+      },
+      {
+       "edit": {
+        "example": "partners.example.city",
+        "input": "text"
+       },
+       "field": "city",
+       "label": "partners.field.city"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "street",
+       "label": "partners.field.street"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "streetNumber",
+       "label": "partners.field.street_number"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "unit",
+       "label": "partners.field.unit"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "zip",
+       "label": "partners.field.zip"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "country",
+       "label": "partners.field.country"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "province",
+       "label": "partners.field.province"
+      },
+      {
+       "edit": {
+        "input": "text"
+       },
+       "field": "gln",
+       "label": "partners.field.gln"
+      }
+     ],
+     "update": "partners.update"
+    },
+    {
+     "id": "own_fields",
+     "component": "Card",
+     "children": [
+      "own_fields_detail"
+     ],
+     "title": "fields.title.own",
+     "when": {
+      "@path": "/custom/any"
+     }
+    },
+    {
+     "id": "own_fields_detail",
+     "component": "Detail",
+     "record": {
+      "@path": "/custom/record"
+     },
+     "rows": {
+      "@path": "/custom/rows"
+     },
+     "update": "fields.set"
+    },
+    {
+     "id": "record_activities",
+     "component": "Card",
+     "children": [
+      "record_activities_list"
+     ],
+     "title": "activities.title.on_record"
+    },
+    {
+     "id": "record_activities_list",
+     "component": "Table",
+     "columns": [
+      {
+       "enumPrefix": "",
+       "field": "summary",
+       "grow": true,
+       "label": "activities.field.summary"
+      },
+      {
+       "field": "typeName",
+       "label": "activities.field.type"
+      },
+      {
+       "field": "dueOn",
+       "format": "date",
+       "label": "activities.field.due_on"
+      },
+      {
+       "enumPrefix": "activities.state.",
+       "field": "state",
+       "label": "activities.field.state"
+      }
+     ],
+     "group": "state",
+     "groupPrefix": "activities.state.",
+     "listAction": "activities.of",
+     "listInput": {
+      "id": "01MAMB15DJH17GG5V1ECQ6NKNM",
+      "table": "partner"
+     },
+     "rowAction": "screen:activities.one",
+     "rows": {
+      "@path": "/recordActivities"
+     }
+    },
+    {
+     "id": "autopost",
+     "component": "Form",
+     "children": [
+      "autopost_on"
+     ],
+     "after": "screen:partners.partner",
+     "submit": "partners.set_auto_post",
+     "submitLabel": "partners.action.set_auto_post",
+     "version": {
+      "@path": "/partner/version"
+     }
+    },
+    {
+     "id": "autopost_on",
+     "component": "Field",
+     "default": {
+      "@path": "/partner/autoPost"
+     },
+     "field": "autoPost",
+     "input": "flag",
+     "label": "partners.field.auto_post"
+    },
+    {
+     "id": "work_card",
+     "component": "Card",
+     "children": [
+      "sales_partner_quotes__root",
+      "documents_partner_contracts__root",
+      "invoice_partner_fiscal__root",
+      "accounting_partner_balance__root",
+      "dealers_partner_card__root",
+      "crm_partner_leads__root"
+     ],
+     "slot": "work",
+     "title": "partners.title.work"
+    },
+    {
+     "id": "talk_card",
+     "component": "Card",
+     "children": [
+      "talk"
+     ],
+     "title": "talk.title"
+    },
+    {
+     "id": "talk",
+     "component": "Conversation",
+     "around": {
+      "@path": "/talk_about"
+     },
+     "called": {
+      "@path": "/partner/name"
+     },
+     "kind": "partner",
+     "rows": {
+      "@path": "/talk"
+     },
+     "screen": "partners.partner"
+    },
+    {
+     "id": "history_card",
+     "component": "Card",
+     "children": [
+      "history"
+     ],
+     "title": "audit.title.history"
+    },
+    {
+     "id": "history",
+     "component": "Table",
+     "columns": [
+      {
+       "field": "at",
+       "format": "datetime",
+       "label": "audit.field.at"
+      },
+      {
+       "enumPrefix": "",
+       "field": "actor",
+       "label": "audit.field.actor"
+      },
+      {
+       "enumPrefix": "",
+       "field": "what",
+       "label": "audit.field.what"
+      },
+      {
+       "enumPrefix": "",
+       "field": "changed",
+       "format": "list",
+       "grow": true,
+       "label": "audit.field.changed"
+      }
+     ],
+     "listAction": "audit.history",
+     "listInput": {
+      "id": "01MAMB15DJH17GG5V1ECQ6NKNM",
+      "kind": "partner",
+      "limit": 20
+     },
+     "rows": {
+      "@path": "/history"
+     }
+    },
+    {
+     "id": "sales_partner_quotes__root",
+     "component": "Card",
+     "children": [
+      "sales_partner_quotes__quotes"
+     ],
+     "plain": true
+    },
+    {
+     "id": "sales_partner_quotes__quotes",
+     "component": "Table",
+     "columns": [
+      {
+       "field": "label",
+       "label": "sales.field.code"
+      },
+      {
+       "enumPrefix": "sales.quote_state.",
+       "field": "state",
+       "label": "sales.field.state",
+       "tones": {
+        "accepted": "success",
+        "draft": "neutral",
+        "rejected": "danger",
+        "sent": "info",
+        "superseded": "neutral"
+       }
+      },
+      {
+       "field": "gross",
+       "format": "decimal",
+       "label": "sales.field.gross"
+      },
+      {
+       "field": "currency",
+       "label": "sales.field.currency"
+      }
+     ],
+     "group": "state",
+     "groupOptions": [
+      "accepted",
+      "draft",
+      "rejected",
+      "sent",
+      "superseded"
+     ],
+     "groupPrefix": "sales.quote_state.",
+     "listAction": "sales.quotes",
+     "listInput": {
+      "limit": 10,
+      "partner": "01MAMB15DJH17GG5V1ECQ6NKNM"
+     },
+     "rowAction": "screen:sales.quote",
+     "rows": {
+      "@path": "/quotes"
+     }
+    },
+    {
+     "id": "documents_partner_contracts__root",
+     "component": "Card",
+     "children": [
+      "documents_partner_contracts__table"
+     ],
+     "plain": true
+    },
+    {
+     "id": "documents_partner_contracts__table",
+     "component": "Table",
+     "columns": [
+      {
+       "field": "number",
+       "label": "documents.field.number"
+      },
+      {
+       "field": "title",
+       "grow": true,
+       "label": "documents.field.title"
+      },
+      {
+       "field": "endsOn",
+       "format": "date",
+       "label": "documents.field.ends_on"
+      },
+      {
+       "enumPrefix": "documents.contract_state.",
+       "field": "state",
+       "label": "documents.field.state"
+      }
+     ],
+     "group": "state",
+     "groupPrefix": "documents.contract_state.",
+     "listAction": "documents.partner_contracts",
+     "listInput": {
+      "partner": "01MAMB15DJH17GG5V1ECQ6NKNM"
+     },
+     "rowAction": "screen:documents.contract",
+     "rows": {
+      "@path": "/contracts"
+     }
+    },
+    {
+     "id": "invoice_partner_fiscal__root",
+     "component": "Card",
+     "children": [
+      "invoice_partner_fiscal__hint",
+      "invoice_partner_fiscal__despatch_hint",
+      "invoice_partner_fiscal__fiscal"
+     ],
+     "plain": true
+    },
+    {
+     "id": "invoice_partner_fiscal__hint",
+     "component": "Text",
+     "code": "invoice.e_invoice_hint"
+    },
+    {
+     "id": "invoice_partner_fiscal__despatch_hint",
+     "component": "Text",
+     "code": "invoice.e_despatch_partner_hint"
+    },
+    {
+     "id": "invoice_partner_fiscal__fiscal",
+     "component": "Detail",
+     "record": {
+      "@path": "/fiscal"
+     },
+     "rows": [
+      {
+       "edit": {
+        "field": "eInvoice",
+        "input": "flag"
+       },
+       "field": "eInvoice",
+       "format": "flag",
+       "label": "invoice.field.e_invoice"
+      },
+      {
+       "edit": {
+        "field": "eProfile",
+        "input": "choice",
+        "optionPrefix": "invoice.e_profile.",
+        "options": [
+         "temel",
+         "ticari",
+         "kamu"
+        ]
+       },
+       "enumPrefix": "invoice.e_profile.",
+       "field": "eProfile",
+       "label": "invoice.field.e_profile"
+      },
+      {
+       "edit": {
+        "field": "eDespatch",
+        "input": "flag"
+       },
+       "field": "eDespatch",
+       "format": "flag",
+       "label": "invoice.field.e_despatch_user"
+      },
+      {
+       "edit": {
+        "example": "invoice.example.tax_office",
+        "field": "taxOffice",
+        "input": "text"
+       },
+       "field": "taxOffice",
+       "label": "invoice.field.tax_office"
+      },
+      {
+       "edit": {
+        "example": "TR",
+        "input": "text"
+       },
+       "field": "country",
+       "label": "invoice.field.country"
+      },
+      {
+       "edit": {
+        "field": "fiscalPosition",
+        "input": "text"
+       },
+       "field": "fiscalPosition",
+       "label": "invoice.field.fiscal_position"
+      }
+     ],
+     "update": "invoice.set_partner_fiscal"
+    },
+    {
+     "id": "accounting_partner_balance__root",
+     "component": "Card",
+     "children": [
+      "accounting_partner_balance__balance"
+     ],
+     "plain": true
+    },
+    {
+     "id": "accounting_partner_balance__balance",
+     "component": "Detail",
+     "record": {
+      "@path": "/balance"
+     },
+     "rows": [
+      {
+       "field": "debit",
+       "format": "money",
+       "label": "accounting.field.debit"
+      },
+      {
+       "field": "credit",
+       "format": "money",
+       "label": "accounting.field.credit"
+      },
+      {
+       "field": "balance",
+       "format": "money",
+       "label": "accounting.field.balance"
+      }
+     ]
+    },
+    {
+     "id": "dealers_partner_card__root",
+     "component": "Card",
+     "children": [
+      "dealers_partner_card__none",
+      "dealers_partner_card__card"
+     ],
+     "plain": true
+    },
+    {
+     "id": "dealers_partner_card__none",
+     "component": "Text",
+     "code": "dealers.text.not_a_dealer",
+     "unless": {
+      "@path": "/dealer/dealer"
+     }
+    },
+    {
+     "id": "dealers_partner_card__card",
+     "component": "Detail",
+     "record": {
+      "@path": "/dealer/card"
+     },
+     "rows": [
+      {
+       "edit": {
+        "input": "choice",
+        "optionPrefix": "dealers.tier.",
+        "options": [
+         "standard",
+         "silver",
+         "gold",
+         "platinum"
+        ]
+       },
+       "enumPrefix": "dealers.tier.",
+       "field": "tier",
+       "label": "dealers.field.tier"
+      },
+      {
+       "edit": {
+        "example": "dealers.example.territory",
+        "input": "text"
+       },
+       "field": "territory",
+       "label": "dealers.field.territory"
+      },
+      {
+       "edit": {
+        "example": "50000",
+        "field": "creditLimit",
+        "input": "decimal"
+       },
+       "field": "creditLimit",
+       "format": "decimal",
+       "label": "dealers.field.credit_limit"
+      }
+     ],
+     "update": "dealers.update",
+     "when": {
+      "@path": "/dealer/dealer"
+     }
+    },
+    {
+     "id": "crm_partner_leads__root",
+     "component": "Card",
+     "children": [
+      "crm_partner_leads__table"
+     ],
+     "title": "crm.title.partner_leads",
+     "when": {
+      "@path": "/leads/any"
+     }
+    },
+    {
+     "id": "crm_partner_leads__table",
+     "component": "Table",
+     "columns": [
+      {
+       "field": "title",
+       "grow": true,
+       "label": "crm.field.title"
+      },
+      {
+       "enumPrefix": "",
+       "field": "stageName",
+       "label": "crm.field.stage"
+      },
+      {
+       "enumPrefix": "crm.state.",
+       "field": "state",
+       "label": "crm.field.state"
+      }
+     ],
+     "group": "state",
+     "groupPrefix": "crm.state.",
+     "rowAction": "screen:crm.lead",
+     "rows": {
+      "@path": "/leads/items"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "version": "1.0",
+  "updateDataModel": {
+   "surfaceId": "partners.partner",
+   "path": "/",
+   "value": {
+    "partner": {
+     "id": "01MAMB15DJH17GG5V1ECQ6NKNM",
+     "code": "C-1",
+     "name": "Cobalt Harbor Supply",
+     "kind": "customer",
+     "taxNumber": null,
+     "email": "finance@cobaltharbor.example",
+     "phone": null,
+     "address": null,
+     "city": null,
+     "street": null,
+     "streetNumber": null,
+     "unit": null,
+     "zip": null,
+     "country": null,
+     "province": null,
+     "gln": null,
+     "leitwegId": null,
+     "endpointScheme": null,
+     "endpointId": null,
+     "latitude": null,
+     "longitude": null,
+     "parent": null,
+     "relation": "company",
+     "preferred": false,
+     "autoPost": false,
+     "tags": [],
+     "archived": false,
+     "version": 1
+    },
+    "talk": [],
+    "_follow": {
+     "record": "talk:r_partner_01MAMB15DJH17GG5V1ECQ6NKNM",
+     "read": "talk.one",
+     "seen": "8247700d03fbeddec544018e195d6e59ba521ff7ca4a5aaa2379f325440a8b69"
+    },
+    "talk_about": {
+     "talk": "r_partner_01MAMB15DJH17GG5V1ECQ6NKNM",
+     "people": [],
+     "unread": false,
+     "follow": {
+      "record": "talk:r_partner_01MAMB15DJH17GG5V1ECQ6NKNM",
+      "read": "talk.one"
+     }
+    },
+    "history": [
+     {
+      "id": "01MAMB15E10RGYKF1FPF8BWJJ1",
+      "seq": 2,
+      "at": "2026-12-24T15:34:34.688718Z",
+      "actor": "dev@localhost",
+      "kind": "person",
+      "action": "partners.create",
+      "subjectKind": "partner",
+      "subjectId": "01MAMB15DJH17GG5V1ECQ6NKNM",
+      "changed": [],
+      "what": "audit.action.partners.create"
+     }
+    ],
+    "quotes": [],
+    "contracts": [],
+    "fiscal": {
+     "id": "01MAMB15DJH17GG5V1ECQ6NKNM",
+     "eInvoice": false,
+     "eDespatch": false,
+     "eProfile": "temel",
+     "taxOffice": null,
+     "country": "TR",
+     "fiscalPosition": null,
+     "version": 0
+    },
+    "balance": {
+     "id": "01MAMB15DJH17GG5V1ECQ6NKNM",
+     "balance": "0",
+     "debit": "0",
+     "credit": "0"
+    },
+    "dealer": {
+     "id": "01MAMB15DJH17GG5V1ECQ6NKNM",
+     "dealer": false,
+     "card": null
+    },
+    "leads": {
+     "any": false,
+     "items": []
+    },
+    "custom": [],
+    "recordActivities": []
+   }
+  }
+ }
+]
