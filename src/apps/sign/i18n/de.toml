@@ -17,7 +17,7 @@
 "qualified.more_than_one" = "Die Datei enthält mehr als eine Signatur. Erwartet wird eine."
 "qualified.content_changed" = "Der Inhalt der Datei wurde geändert. Die Signatur wurde nicht angenommen."
 "qualified.something_added" = "Der Datei wurde etwas anderes als eine Signatur hinzugefügt. Die Signatur wurde nicht angenommen."
-"qualified.added_after" = "Die Datei wurde nach dem Signieren geändert. Die Signatur wurde nicht angenommen."
+"qualified.added_after" = "Diese gespeicherte Datei wurde geändert, nachdem sie für die kommenden Jahre vorbereitet wurde. Sie beweist die Signatur nicht mehr."
 "qualified.not_covered" = "Die Signatur umfasst nicht die ganze Datei. Die Signatur wurde nicht angenommen."
 "qualified.drawn" = "Die Signatur ist auf die Seite gezeichnet und könnte Inhalt verdecken. Wählen Sie eine unsichtbare Signatur und signieren Sie erneut."
 "qualified.certifying" = "Dies zertifiziert und sperrt das Dokument, statt es zu genehmigen. Signieren Sie erneut mit einer gewöhnlichen Signatur."

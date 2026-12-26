@@ -262,8 +262,9 @@ impl<'a> File<'a> {
         // pyHanko writes its first object right behind our last word. A viewer
         // that rebuilds the file may take that object for a part of the word.
         // It then shows the page as it was before.
-        let mut is_behind =
-            !matches!(self.bytes[start - 1], b'\r' | b'\n') && self.bytes[start].is_ascii_digit();
+        let mut is_behind = start == self.original.length
+            && !matches!(self.bytes[start - 1], b'\r' | b'\n')
+            && self.bytes[start].is_ascii_digit();
         let (section, trailer, xref_at, span) = loop {
             if !std::mem::take(&mut is_behind) {
                 next_line(&mut reader)?;
@@ -297,7 +298,12 @@ impl<'a> File<'a> {
             return Err(unreadable());
         }
         line_end(&mut reader)?;
-        reader.word(b"%%EOF")?;
+        // What is glued to the mark is not this revision's. When it holds the
+        // signature, that is cut off.
+        if !reader.starts_with(b"%%EOF") {
+            return Err(unreadable());
+        }
+        reader.at += b"%%EOF".len();
         let eof_at = reader.at;
         for _ in 0..MAX_LINE_ENDS {
             if matches!(reader.peek(), Some(b'\r' | b'\n')) {

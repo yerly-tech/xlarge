@@ -41,7 +41,7 @@ pub const MORE_THAN_ONE: &str = "qualified.more_than_one";
 pub const CONTENT_CHANGED: &str = "qualified.content_changed";
 /// An object was added that no signature needs.
 pub const SOMETHING_ADDED: &str = "qualified.something_added";
-/// The file was changed after the signature.
+/// What stands behind the signature of a stored file is not what we wrote.
 pub const ADDED_AFTER: &str = "qualified.added_after";
 /// The byte range leaves something out.
 pub const NOT_COVERED: &str = "qualified.not_covered";

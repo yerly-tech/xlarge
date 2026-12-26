@@ -17,7 +17,7 @@
 "qualified.more_than_one" = "Dosyada birden fazla imza var. Tek imza beklenir."
 "qualified.content_changed" = "Dosyanın içeriği değiştirilmiş. İmza alınmadı."
 "qualified.something_added" = "Dosyaya imzadan başka bir şey eklenmiş. İmza alınmadı."
-"qualified.added_after" = "Dosya imzalandıktan sonra değiştirilmiş. İmza alınmadı."
+"qualified.added_after" = "Saklanan bu dosya, yıllarca geçerli kalması için hazırlandıktan sonra değiştirilmiş. Artık imzayı kanıtlamıyor."
 "qualified.not_covered" = "İmza dosyanın tamamını kapsamıyor. İmza alınmadı."
 "qualified.drawn" = "İmza sayfanın üzerine çizilmiş ve içeriği örtebilir. Görünmez imza seçip yeniden imzalayın."
 "qualified.certifying" = "Bu bir onay imzası değil, belgeyi kilitleyen bir sertifika imzası. Olağan imzayla yeniden imzalayın."

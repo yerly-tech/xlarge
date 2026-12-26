@@ -127,9 +127,8 @@ fn what_a_viewer_reads_in_the_files_that_were_forged() {
         let desk = on_its_page(&file);
         let file = signed_again(&desk, &file).expect("a signature");
         let kept = desk.kept(&file).expect("taken");
-        let good = desk.signed();
-        super::forged::is_shown_as_signed(&name, &desk, &file, &good);
-        assert_eq!(aloud(&kept), aloud(&good), "{name}");
+        super::forged::is_shown_as_signed(&name, &desk, &file, &desk.signed());
+        assert_eq!(aloud(&kept), aloud(&desk.sheet), "{name}");
         let lasting = desk.lasts(&name, &file);
         assert!(aloud(&lasting).contains("100.00 EUR"), "{name}");
         assert!(!aloud(&lasting).contains("999,999"), "{name}");

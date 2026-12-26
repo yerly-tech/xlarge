@@ -401,14 +401,14 @@ fn all() -> Vec<Forged> {
 /// What a viewer shows for what is kept of a forged file, and for what is made
 /// of it, is what it shows for the good one.
 pub(super) fn is_shown_as_signed(name: &str, desk: &Desk, forged: &[u8], good: &[u8]) {
-    let honest = viewed("good", good);
-    assert!(
-        honest == viewed("kept", &desk.kept(forged).expect(name)),
-        "{name}"
-    );
+    // The tests run beside each other, so each file has a name of its own.
+    let seen = |what: &str, pdf: &[u8]| viewed(&format!("{name} {what}"), pdf);
+    let honest = seen("good", good);
+    let kept = desk.kept(forged).expect(name);
+    assert!(honest == seen("kept", &kept), "{name}");
     let lasting = desk.lasts(name, forged);
-    assert!(honest == viewed("lasting", &lasting), "{name}, lasting");
-    let loaded = viewed(name, forged);
+    assert!(honest == seen("lasting", &lasting), "{name}, lasting");
+    let loaded = seen("loaded", forged);
     println!(
         "{name}: pdftotext reads {:?} in what was loaded, {:?} in what is kept; the picture is {}",
         loaded.0,

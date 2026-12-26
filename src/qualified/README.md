@@ -28,10 +28,14 @@ again in ten years, with nothing but itself and the listed roots?
 
 | Call | What it does | Network |
 |---|---|---|
-| `check_loaded` | compares the file with the original bytes, checks the signature, the certificate, the person and the revocation answers | through the caller's `Answers` |
-| `make_lasting` | the same check, then writes the evidence (DSS) and a document timestamp over it: PAdES B-LTA | `Answers` and `Stamper` |
-| `renew` | adds the evidence for the last stamp and a further stamp, before the last stamp's certificate ends | `Answers` and `Stamper` |
+| `check_loaded` | cuts off what stands behind the signature, compares the rest with the original bytes, checks the signature, the certificate, the person and the revocation answers, and gives back the bytes to keep | through the caller's `Answers` |
+| `make_lasting` | the same check, then writes the evidence (DSS) and a document timestamp behind what is kept: PAdES B-LTA | `Answers` and `Stamper` |
+| `renew` | adds the evidence for the last stamp and a further stamp to a lasting file, before the last stamp's certificate ends | `Answers` and `Stamper` |
 | `check_carried` | checks a lasting file from what it carries, at the time its stamps prove | none |
+
+**Store what a call gives back, never what was loaded**: `Kept::file` of
+`check_loaded`, or the bytes of `make_lasting` and `renew`. A file stored as it
+was loaded, with something behind its signature, is refused by `check_carried`.
 
 Each of them first asks whether the original is a file of ours, by its shape.
 
@@ -76,45 +80,44 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    Everything else is `qualified.not_written_here`. A test typesets every kind
    and checks it (`pdf::ours::tests::what_typst_writes_has_the_shape_of_ours`),
    so a typst that writes another shape fails there and not at a customer.
-2. **The file.** The original is an unchanged prefix. What follows is read as
-   whole revisions, byte by byte: objects, a cross-reference that names exactly
-   those objects, a trailer. A byte that belongs to nothing is refused, and so
-   is an object nothing uses. An object under an old number may differ only
-   where a signature must touch it: the catalog's form and evidence, one page's
-   list of annotations, the form's list of fields, the structure tree's entry
-   for the field, and the dates and producer in the document information.
-   Metadata may be rewritten when its title, author, description and keywords
-   stay, and what it says of rights. An old object gets no reason from a new reference to it: the same place led to
-   it before and it is still the same kind of thing, or its number was free.
-   What programs write beside a signature is measured (below) and taken as it
-   is: the length of the metadata as a number of its own, the order of the tab
-   key on the page, the structure's list of numbers as a new object with the old
-   numbers in it (they rise, none is there twice, and a list that says which it
-   begins and ends with is right), the keywords a second time one by one, a font that is only
-   called one, and a note that covers nothing and is on no page. pyHanko's first
-   object begins right behind our last word. A viewer that rebuilds the file may
-   miss it and then shows the page without it, which is the page as it was.
-   After the signature the information and the metadata may still be written
-   again where they were, because programs built on iText do that each time
-   they save, also when they only add evidence.
+2. **The file ends where the signature ends.** A loaded file is our bytes, then
+   the one signed revision, and the signature's byte range ends where that
+   revision ends. What follows is cut off before anything is judged: not read, not
+   explained, not kept and not an error. The signature stays valid, because it
+   never covered the rest. The end is found forward from our last byte, and what
+   is before it is then read again alone.
+   Dropped are a program's evidence, its timestamp over the document and a second
+   person's signature. The timestamp inside the signature stays. We ask for the
+   evidence ourselves, also for a revocation answer that stood only there, and
+   stamp every file.
+   **One revision** stands between our bytes and the end of the signature. One
+   program writes another first: iText 8, told to add the field first, saves the
+   empty field by itself. That revision may bring one field with nothing to see,
+   and the next one signs in it. No evidence and no document timestamp stands
+   before the signature.
+   **Every byte has a reason.** The revision is objects, a cross-reference that
+   names exactly those, and a trailer. An old object may differ only where a
+   signature must touch it: the catalog's form, one page's list of annotations,
+   the structure tree's entry for the field, the producer and the date in the
+   document information, and the metadata, when its title, author, description,
+   keywords and rights stay. An object that nothing uses is refused, but for two
+   iText 7 leaves (a font that is only called one, a note on no page), and so is
+   a reference past the last number.
    A second check asks for no reasons. It follows everything a page shows or
    runs from the page tree of the original, and refuses when any of it is not
-   the same bytes with the same meaning in a later revision.
+   the same bytes with the same meaning.
    **Two readings, one document.** A viewer that stumbles over the
    cross-reference rebuilds the file from the objects and trailers it finds.
    So the file is read twice: as its cross-references say, and as such a viewer
    does it. The second reading takes every heading of an object, every trailer
    and every packed object that Poppler, pdf.js or MuPDF would take, and the
-   last of each number counts. Both readings have to find the same objects at
-   the same places and the same root. Any difference is a refusal. A word that
-   makes no object and no trailer is no difference, so a certificate may give
-   `/stream.crl` as an address and a reason may speak of a trailer.
-   **Every stream after our bytes is what it says.** A signature brings streams
-   of few kinds: a certificate, an answer or a list, each read to its last
-   byte; metadata; the drawing of a signature; packed objects and the
-   cross-reference. Any other stream is refused, and so is one whose `/Type`
-   says something else.
-   **A cross-reference after our bytes is written one way.** Its `/Size` is one
+   last of each number counts. Any difference is a refusal. A word that makes no
+   object and no trailer is no difference: a reason may speak of a trailer.
+   pyHanko's first object begins right behind our last word. A viewer that
+   rebuilds the file may miss it and then shows the page as it was.
+   **A stream is what it says**: metadata, the drawing of the signature, packed
+   objects or the cross-reference.
+   **A cross-reference is written one way.** Its `/Size` is one
    more than the highest number in the file, no less and no more: a viewer that
    cannot make room for more gives the cross-reference up and rebuilds the file.
    Every object has generation 0. Compressed, it has `/FlateDecode` or no filter,
@@ -124,20 +127,15 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    **What says what an object is stands in the object.** A type, a subtype, a
    field type or a flag behind a reference is refused and never passed over.
 3. **What a reader sees.** A signature drawn on the page is refused, because a
-   drawing can cover a result. It is allowed only in an empty signature field
-   the original already had, and only for the one signature. Nothing that is
-   filled or added after it may be seen, and a timestamp never: anybody can buy
-   one. The form may gain how fields are drawn (`/DA`, `/DR`): PDFBox writes both
-   into every form it opens, and nothing in a report of ours listens to them.
-   After the signature the form gains nothing else but its fields and its
-   signature flags. The place for the signature may gain what programs write
+   drawing can cover a result. It is allowed only in the empty field the original
+   already had. The form may gain how fields are drawn (`/DA`, `/DR`): PDFBox
+   writes both into every form it opens, and nothing in a report of ours listens
+   to them. The place for the signature may gain what programs write
    into it: its page, a name, a border, a colour, how it looks while it is
    pressed, which fields it locks, its element in the structure, a picture, and
    the flags that make it print, read-only and locked or not (4, 68, 132 or 196).
    A place with nothing to see may be locked and not printed (128), as iText 8
-   writes it.
-   A border is nought or one wide. A place
-   that was added hidden is not shown later. A picture is seen only in the place
+   writes it. A border is nought or one wide. A picture is seen only in the place
    of ours, and only its own description is checked, not what it draws.
    **What a reader hears.** A screen reader, and a program that takes the text
    out of a page, follow the structure and not the drawing. An element that
@@ -146,18 +144,21 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    it among its kids, the page and its kids. A kid is a reference to the
    signature's widget: `/Type /OBJR`, `/Obj` and at most the page that lists the
    widget. It may stand behind one reference, and none leads further. Any other
-   key is a refusal, in the element and in its kids. The elements that were
-   there keep all they say, and so do the language, the names of the kinds
-   (`/RoleMap`, `/ClassMap`) and the title.
-   Once the file is signed, the field of a stamp brings no text but the name
-   every field has to have (`/T`) and the word `Timestamp`, with which pyHanko
-   describes it (`/TU`). The stamp itself gives no name, reason, place or
-   contact. The person who signs may say all that, because they sign it.
-4. **The signature.** Exactly one approval signature. Its byte range covers the
-   whole revision except its own contents. After it only evidence and document
-   timestamps may come. A certifying signature is refused. A timestamp kept beside
-   the notes on a signature (`/VRI` with `/TS`) is read and has to be a timestamp
-   token to its last byte, but it proves no time here.
+   key is a refusal. The numbers of the structure rise and none is there twice.
+   The elements that were there keep all they say, and so do the language, the
+   names of the kinds (`/RoleMap`, `/ClassMap`) and the title. The person who
+   signs may describe the field and give a reason, because they sign it.
+4. **The signature and what we add.** Exactly one approval signature, whose byte
+   range covers everything but its own contents. A certifying signature is refused.
+   Behind it stands only what we write, in pairs: a stamp with the evidence found
+   by then, and the evidence for that stamp. `renew` and `check_carried` do not
+   explain it. They read the pieces out of each revision (certificates, answers,
+   lists, the token), write it again from them over the same bytes before it, and
+   compare byte for byte. One other byte is a refusal (`qualified.added_after`).
+   The second half of the file's `/ID` is a hash of what was written, so a damaged
+   piece shows too. Over the last evidence there is no stamp yet: somebody could
+   put other certificates and answers there, written our way. They show nothing,
+   and what they prove is asked of each.
 5. **Algorithms.** RSA of 2048 bits and up with PKCS#1 v1.5 or PSS, ECDSA on
    P-256 and P-384, SHA-256, SHA-384 and SHA-512. SHA-1 signs nothing here. An
    OCSP question still names its certificate by a SHA-1 hash, because that is
@@ -206,15 +207,11 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    in the stream's own dictionary, and a classic table does not follow a stream.
 11. **Work.** The file is hashed once for each algorithm and each answer, list
    and link between certificates is checked once, however many stamps lean on
-   it. An answer costs the signatures it makes us check, at most five, and a
-   string its bytes; what one revision left as it was is not copied for the
-   next. A signature and a stamp may be written in pieces of two bytes, one
+   it. An answer costs the signatures it makes us check, at most five. A signature and a stamp may be written in pieces of two bytes, one
    inside the other, so each of their bytes costs as much as forty-eight that are
    only hashed. The sum is counted, both readings and the look at the original in
    it, and a file that needs more than about a second and a half of one core is
-   refused, on every machine or on none. Its limits: 96 MiB, 64 revisions, 20 of
-   them after the signature (files in use have fewer than ten, and each renewal
-   takes two), 512 pieces of evidence, 24 MiB for one list, 128 KiB for one OCSP
+   refused, on every machine or on none. Its limits: 96 MiB, 512 pieces of evidence, 24 MiB for one list, 128 KiB for one OCSP
    answer (real ones are a few kilobytes), 8 MiB for one string and so for one
    signature, 250,000 added values, and 256 KiB for the metadata.
 
@@ -249,34 +246,27 @@ it, and what to do where there is something to do.
   behind when it is told to sign in a field without a size: it adds a second
   field instead. The person signs in a field that has a size and is ours, or
   adds none.
-- A second person's signature. One report has one signer here.
 - A file that was saved in another shape: rewritten as a whole, or with
   comments or wide gaps between its parts. The person signs the downloaded
   file again and saves it with the signing itself, not with "save as" or
   "print".
-- A file with more than 20 revisions after the signature. The person loads the
-  file as it was right after signing.
 - An original that our typesetter did not write as it stands. An invoice with its
   Factur-X data inside is one: another library writes that file again. A page
   with somebody else's PDF behind it, in which a drawing is called `/Root` or
   `/Info`, is another. The person prints that PDF into a new PDF
   and adds the new one; `ready_to_sign` says so before anybody signs.
-- A table after a compressed cross-reference, or both at once (`/XRefStm`): a
-  viewer follows the one or the other, and they may name two files. Our own files have
-  a classic table, and iText 5, OpenPDF and PDFBox add a classic table to such a
-  file. A compressed cross-reference after our table, as Acrobat may write it, is
-  taken. So the refused order comes up only when a second program saves the file
-  after one that compressed. The person signs the downloaded file with one
-  program. No program we measured writes either into a file of ours.
+- Two cross-references at once (`/XRefStm`), or a table after a compressed one: a
+  viewer follows the one or the other, and they may name two files. A compressed
+  one after our table, as Acrobat may write it, is taken. No program we measured
+  writes the others into a file of ours.
+- A file that was saved more than once before it was signed, but for the empty
+  field of iText 8. The person signs the downloaded file.
 - A `/Size` that leaves room for numbers nobody uses. A viewer that cannot make
   that room rebuilds the file. No program we measured writes one. The person signs
   the downloaded file with another program.
 - A program that adds a file, a script, a layer or any other stream of its own
   beside the signature. The person turns that off, or signs with another
   program.
-- A stamp behind the signature that says why or where it was given, or whose
-  field is described in words of its own. No program we measured writes that. The
-  person loads the file as it was right after signing.
 - A reason, a place or a title that holds the heading of an object, such as
   "4 0 obj", or a trailer with its dictionary. The person signs again with
   another text.
@@ -293,17 +283,18 @@ Limits to know:
 - A program that rewrites the PDF instead of appending to it is refused: its
   file is no longer the one we handed out. So is one that leaves unused objects
   behind, but for the two iText 7 leaves.
-- Every field needs a name, and its maker chooses it. A viewer that finds no
-  description may read the name of a stamp's field aloud. The producer in the
-  document information is as free: iText writes it again with each save.
+- The name of the field and the producer in the document information are the
+  signer's to choose.
 - What real programs write was measured on 2026-12-26 with PDFBox 2.0.37 and
   3.0.8, OpenPDF 1.4.4 and 2.4.1, iText 5.5.13.7, 7.2.7 and 8.0.7, and pyHanko
   0.38.2, on three pages of ours, each with our place for a signature and
   without: seen in the place and not seen, signed at once and into a field that
   was added first, and saved again with evidence, with a stamp and with both.
-  Of 576 files 474 are taken. The others are 48 with a drawing where the report
+  Of 576 files 474 were taken. The others were 48 with a drawing where the report
   has no place for one, 24 with an empty field and no signature yet, and 30 in
-  which OpenPDF left an empty field behind. Not measured is Acrobat, which has no
+  which OpenPDF left an empty field behind. The sixteen kept here were measured
+  again on 2026-12-27, when the rule became that a file ends with its signature.
+  All are taken. The others were not kept. Not measured is Acrobat, which has no
   library to run: its files in the tests are written as we know them. No program
   or provider of Turkey has been tried. Kamu SM's own is built on PDFBox since
   2021 and was built on iText before.
@@ -331,8 +322,13 @@ Every file, certificate, answer and stamp is minted in the tests.
 - [x] every kind of file the typesetter writes has the shape of an original, and
       a file with any other shape is refused at once (`pdf::ours::tests`,
       2026-12-26)
-- [x] an update that hides or replaces content, and a second signature
-      (`pdf::tests`, 2026-12-24)
+- [x] an update that hides or replaces content (`pdf::tests`, 2026-12-24)
+- [x] whatever stands behind the signature is cut off: the kept bytes are those
+      the signature covers, what makes them last is what we write for a file that
+      never had more, and no piece of it comes from there
+      (`pdf::tests::is_cut_off`, asked of each forged file, 2026-12-27)
+- [x] no byte of a lasting file can change and no revision can be added, taken
+      away or moved (`lasting::tests`, 2026-12-27)
 - [x] truncated and random files
       (`pdf::tests::truncated_and_random_files_are_refused_and_nothing_panics`,
       2026-12-24)
@@ -345,16 +341,17 @@ Every file, certificate, answer and stamp is minted in the tests.
 - [x] every page the product prints can be signed, whatever words stand in its
       title, its names, its lines and its pictures, chosen and at random
       (`pdf::printed`, `xlarge-pdf-words`, 2026-12-26)
-- [x] an element, a field and a stamp that came after our bytes bring no words,
-      key by key, with the signature, in the place that was there and behind the
-      signature; the numbers of the structure rise (`pdf::spoken`, 2026-12-26)
+- [x] an element that came with the signature brings no words, key by key, also in
+      the place that was there; the numbers of the structure rise
+      (`pdf::spoken`, 2026-12-26)
 - [x] a reader of XML finds the same title, author and keywords in 20,000 random
       packets before and after the words are written as numbers
       (`xlarge-pdf-words`, 2026-12-26)
 - [x] sixteen files that PDFBox, OpenPDF, iText and pyHanko wrote after a page of
-      ours have a shape that is taken, the twelve of them without a stamp are
-      made to last, and one step away from each new shape is a refusal
-      (`pdf::real`, `fixtures/programs`, 2026-12-26)
+      ours are taken, made to last and renewed, and one step away from each new
+      shape is a refusal (`pdf::real`, `fixtures/programs`, 2026-12-27)
+- [x] six files forged with other tools are cut back to what was signed, or refused
+      where the forgery was signed (`pdf::real`, `fixtures/forged`, 2026-12-27)
 - [x] a report of ours signed and saved as iText 5, OpenPDF, PDFBox and Acrobat
       do it is taken and made to last
       (`pdf::honest::a_page_of_ours_signed_by_any_program_is_taken_and_lasts`,

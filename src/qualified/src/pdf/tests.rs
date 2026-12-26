@@ -250,6 +250,8 @@ pub(super) fn is_cut_off(name: &str, original: &[u8], forged: &[u8]) {
         prepared.embed(b"a stamp").expect("fits")
     });
     assert!(one == other && one.starts_with(kept), "{name}");
+    let mut alone = alone;
+    assert!(read_tail(&mut alone, &one).is_ok(), "{name}, what we wrote");
     // It is ours up to the first byte that is not.
     let mut read = read;
     assert!(read_tail(&mut read, forged).is_err(), "{name}, as ours");
@@ -747,6 +749,33 @@ fn bytes_that_belong_to_nothing_are_refused_or_cut_off() {
         ("a number that is freed", freed.as_bytes()),
     ] {
         is_cut_off(name, &original, &[&signed[..], bytes].concat());
+        // A byte range may end at the mark itself, before the line does.
+        let at_the_mark = without_the_last_line_end(&signed);
+        let glued = [&at_the_mark[..], bytes].concat();
+        is_cut_off(name, &original, &glued);
+        assert_eq!(covered_to(&original, &glued), signed.len() - 1, "{name}");
+    }
+    // Whatever the first bytes behind it are, they change nothing.
+    let glued = [
+        &b"4 0 obj\n<< >>\nendobj\n"[..],
+        b" 0 obj\n<< >>\nendobj\n",
+        b"obj",
+        b"endobj",
+        b"stream\n",
+        b"trailer\n<< /Root 9 0 R >>\n",
+        b"\rtrailer << /Size 1 /Root 9 0 R >>",
+        b"xref\n0 1\n",
+        b"startxref\n0\n%%EOF\n",
+        b"%PDF-1.7\n",
+        b"\r\n\r\n\r\n",
+    ];
+    let bytes: Vec<u8> = (0..=u8::MAX).collect();
+    for signed in [without_the_last_line_end(&signed), signed.clone()] {
+        for tail in bytes.chunks(1).chain(glued) {
+            let loaded = [&signed[..], tail].concat();
+            let read = File::read(&original, &loaded).map(|file| file.bytes == signed);
+            assert_eq!(read.ok(), Some(true), "{:?}", String::from_utf8_lossy(tail));
+        }
     }
     for (name, bytes) in [
         (
@@ -761,6 +790,21 @@ fn bytes_that_belong_to_nothing_are_refused_or_cut_off() {
         let hidden = cover_hidden(&original, &bytes);
         assert_eq!(refusal(&original, &hidden), messages::UNREADABLE, "{name}");
     }
+}
+
+/// The same signed file, one byte shorter, and its byte range with it.
+fn without_the_last_line_end(signed: &[u8]) -> Vec<u8> {
+    let (last, kept) = signed.split_last().expect("bytes");
+    assert_eq!(*last, b'\n');
+    let mut kept = kept.to_vec();
+    let word = b"/ByteRange [0 ";
+    let at = kept.windows(word.len()).rposition(|found| found == word);
+    let at = at.expect("a byte range") + word.len() + 22;
+    let length: usize = String::from_utf8_lossy(&kept[at..at + 10])
+        .parse()
+        .expect("a number");
+    kept[at..at + 10].copy_from_slice(format!("{:010}", length - 1).as_bytes());
+    kept
 }
 
 /// A signed update with bytes in front that its table keeps quiet about.

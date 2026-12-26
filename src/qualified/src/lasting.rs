@@ -36,8 +36,9 @@ pub struct Lasting {
 /// Check a loaded file and make it last.
 ///
 /// The result begins with what [`check_loaded`](crate::check_loaded) keeps:
-/// what a program put behind the signature is left out. It has been read back and proves itself: what this returns, passes
-/// [`check_carried`].
+/// what stands behind the signature is left out, also a stamp of ours, so a
+/// stored lasting file goes to [`renew`]. The result has been read back and
+/// proves itself: it passes [`check_carried`].
 pub fn make_lasting(
     loaded: &Loaded<'_>,
     answers: &dyn Answers,
