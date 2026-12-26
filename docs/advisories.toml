@@ -4,6 +4,8 @@
 # This file is the source. `just advisories` and CI read the ids from the
 # `[advisories]` list in deny.toml, so a row added or removed here is added or
 # removed there too (src/platform/tests/advisories.rs holds the two equal).
+# The rows are the workspace's. The phone app has a lock of its own and rows of
+# its own, `phone.triaged`, at the end.
 
 # quick-xml 0.38.4 remains through Typst.
 # typst-library 0.15.1 -> hayagriva 0.10.1 -> citationberg 0.7.0, through
@@ -47,7 +49,7 @@ until = 2027-02-28
 [[triaged]]
 id = "RUSTSEC-2023-0071"
 crate = "rsa"
-why = "only surrealdb's WebAssembly jsonwebtoken backend retains rsa 0.9.10, and no native build compiles it; no workspace this product makes defines a DEFINE ACCESS with an RS* key; webauthn-rs uses the patched rsa 0.10.0"
+why = "only surrealdb's WebAssembly jsonwebtoken backend retains rsa 0.9.10, and no native build of this workspace compiles it; no workspace this product makes defines a DEFINE ACCESS with an RS* key; webauthn-rs uses the patched rsa 0.10.0"
 fixed = ">= 0.10.0"
 until = 2027-02-20
 
@@ -130,3 +132,33 @@ id = "RUSTSEC-2026-0555"
 crate = "chrono-tz"
 why = "marked unmaintained, not vulnerable; xlarge-platform, attendance and campaigns use it directly for tenant timezones, all versions are affected, and it goes with chrono in the same planned move"
 until = 2027-02-20
+
+# The phone app's own crate, src/apps/phone/safe, with its own Cargo.lock. Its
+# rows are repeated in src/apps/phone/safe/deny.toml, not in the root's. They are
+# about the app on a person's phone and say nothing of the server, and
+# `wrong_if` is what to look for when the app changes. All three come with nsh
+# 0.10.1 and only into the Android half; `cargo tree -i` on
+# aarch64-linux-android says how. nsh builds the app with the feature that brings
+# rsa and the one that brings bincode, whatever this crate asks for, because the
+# app uses what each of them is for (measured on `nsh package --target android`).
+[[phone.triaged]]
+id = "RUSTSEC-2023-0071"
+crate = "rsa"
+why = "rsa 0.10.0-rc.19 comes with nsh's feature crypto (nsh-js -> quickjs-jit-stdlib 0.15.1), which the app needs for the random numbers that name a write; the advisory is about the time an operation with a private RSA key takes, and the app holds no such key and calls no RSA: its TLS is the phone's own and its secrets are under an AES key of the Keystore. rsa 0.10.0 cannot be locked, since it has no feature sha2, which quickjs-jit-stdlib 0.15.1 asks for"
+fixed = ">= 0.10.0"
+until = 2027-03-25
+wrong_if = "the client or the renderer calls crypto.subtle with an RSA key, or a private RSA key comes to the phone"
+
+[[phone.triaged]]
+id = "RUSTSEC-2025-0141"
+crate = "bincode"
+why = "marked unmaintained, not vulnerable; bincode 1.3.3 comes with nsh's feature highlight (nsh-base -> syntect 5.3.0, two-face 0.4.5), which the renderer's Text brings in, and reads only the syntax files compiled into the app"
+until = 2027-03-25
+wrong_if = "a syntax or a theme file is read from the server or from the phone, or an advisory names a fault in bincode 1.3.3"
+
+[[phone.triaged]]
+id = "RUSTSEC-2026-0543"
+crate = "chrono"
+why = "marked unmaintained, not vulnerable; nsh-base 0.10.1 uses it for its calendar and no feature leaves it out, so it goes when nsh leaves it"
+until = 2027-03-25
+wrong_if = "an advisory names a fault in chrono 0.4.46, or a release of nsh is out that does without it"

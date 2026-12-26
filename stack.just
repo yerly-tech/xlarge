@@ -7,6 +7,7 @@
 
 # The Cargo workspace is the repository root; product code lives under src/.
 web_dir := "src/apps/web"
+phone_dir := "src/apps/phone"
 # Where cargo runs, for the build-output recipes copied from the backbone's
 # Rust example (3.25.0): this workspace is the root.
 server_dir := "."
@@ -265,6 +266,10 @@ lint:
     cd {{web_dir}} && { [ -d node_modules ] || npm ci --silent; } && ./node_modules/.bin/tsc --noEmit -p .
     @just _colours
     @just _sides
+    # The phone app's nsh.json files are written from its settings and the
+    # design's tokens; one that drifted from either is refused here.
+    node {{phone_dir}}/builds.mjs
+    just phone-lint
 
 # No colour is named in the web client outside its token block (spec 007).
 #
@@ -301,6 +306,7 @@ fmt:
     # The fixtures outside the workspace, which `just lint` checks too.
     cargo fmt --manifest-path fixtures/mounted-product/Cargo.toml
     cargo fmt --manifest-path fixtures/outside-vertical/Cargo.toml
+    cargo fmt --manifest-path {{phone_dir}}/safe/Cargo.toml
 
 # ──────────────────────── build output ───────────────────────
 # Where cargo writes, for `just doctor` and the wait above (spec 015). A Rust
@@ -1217,3 +1223,86 @@ e2e-path grep="@path":
       exit 1
     fi
     cd {{web_dir}} && RUST_MIN_STACK=16777216 XLARGE_E2E_PORT="$port" XLARGE_GUARD=testing {{nice}} npx playwright test --grep {{quote(grep)}}
+
+# ─────────────────────────── phone ───────────────────────────
+
+# The phone app needs nsh 0.11.0 on the machine and the a2ui-nsh renderer at the
+# commit in src/apps/phone/a2ui-nsh.rev. CI installs nsh, fetches the renderer,
+# and runs phone-lint, phone-check and phone-test on every change to the app; the other
+# recipes are run by whoever changes it. Only phone-safe and phone-on-disk need
+# a simulator or an emulator, and neither starts or stops one.
+
+# Fetch the phone app's A2UI renderer at its pinned commit into target/a2ui-nsh; give a local clone of a2ui-nsh to fetch from it instead of from GitHub
+[group('phone')]
+phone-deps source="":
+    {{phone_dir}}/fetch-renderer.sh {{source}}
+
+# Write the phone app's nsh.json files again, after a change to a build's settings or to design/safir/tokens.json
+[group('phone')]
+phone-builds:
+    node {{phone_dir}}/builds.mjs --write
+
+# Type-check both builds of the phone app, Yerly XL and Yerly+, and its two test apps
+[group('phone')]
+phone-check: phone-deps
+    node {{phone_dir}}/builds.mjs
+    nsh check {{phone_dir}}/xl
+    nsh check {{phone_dir}}/plus
+    nsh check {{phone_dir}}/tests
+    nsh check {{phone_dir}}/live
+
+# Its lock and its workspace are its own, and so are its three faces: the one
+# for the tests builds anywhere; the Keychain's on a Mac, whose build scripts
+# need Apple's compiler; the Keystore's where ANDROID_NDK_HOME names an NDK
+# (measured on 28.2). A face that was not looked at is said.
+#
+# Rustfmt and clippy over the phone app's own Rust crate, for this machine, for iOS on a Mac, and for Android with an NDK
+[group('phone')]
+phone-lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    crate={{phone_dir}}/safe/Cargo.toml
+    cargo fmt --manifest-path "$crate" --check
+    {{nice}} cargo clippy --locked --manifest-path "$crate" --all-targets -- -D warnings
+    has() { rustup target list --installed | grep -qx "$1"; }
+    if [ "$(uname)" = Darwin ] && has aarch64-apple-ios-sim; then
+      {{nice}} cargo clippy --locked --manifest-path "$crate" --target aarch64-apple-ios-sim -- -D warnings
+    else
+      echo "not linted here: the iOS half of $crate (needs a Mac and rustup target add aarch64-apple-ios-sim)"
+    fi
+    llvm=$(echo "${ANDROID_NDK_HOME:-/none}"/toolchains/llvm/prebuilt/*)
+    if [ -d "$llvm/sysroot" ] && has aarch64-linux-android; then
+      export CC_aarch64_linux_android="$llvm/bin/aarch64-linux-android28-clang"
+      export CXX_aarch64_linux_android="$CC_aarch64_linux_android++"
+      export AR_aarch64_linux_android="$llvm/bin/llvm-ar"
+      export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$llvm/sysroot"
+      {{nice}} cargo clippy --locked --manifest-path "$crate" --target aarch64-linux-android -- -D warnings
+    else
+      echo "not linted here: the Android half of $crate (needs ANDROID_NDK_HOME and rustup target add aarch64-linux-android)"
+    fi
+
+# The phone app's headless tests, or those of one file: just phone-test list.test.tsx. All of them start with its Rust crate's own
+[group('phone')]
+phone-test file="": phone-deps
+    {{ if file == "" { nice + " cargo test --locked --manifest-path " + phone_dir + "/safe/Cargo.toml" } else { "" } }}
+    {{nice}} nsh test {{phone_dir}}/tests/{{file}}
+
+# The phone app's session token in the phone's own safe, on a simulator or an emulator that runs: just phone-safe ios <UDID>, just phone-safe android <serial>
+[group('phone')]
+phone-safe target device: phone-deps
+    nsh test {{phone_dir}}/live/safe.test.tsx --target {{target}} --device {{device}}
+
+# The icon is another one here: the build's own is 512 pixels wide, which Apple's
+# tool does not take.
+#
+# Package Yerly XL for the iOS simulator and look, on one that runs, at what it leaves on the phone: its files, its Keychain item, its log, and a second installation
+[group('phone')]
+phone-on-disk udid: phone-deps
+    nsh package {{phone_dir}}/xl --target ios-simulator -o target/phone-on-disk --icon src/apps/web/public/favicon.svg
+    node {{phone_dir}}/live/on-disk.mjs "target/phone-on-disk/Yerly XL.app" {{udid}}
+
+# Walk the phone app, headless, against a real server started here on an in-memory database: key and certificate check, sign-in, the list, its pages, a record, a second step. --capture writes the tests' fixtures again
+[group('phone')]
+phone-walk customers="450" *flags: phone-deps
+    {{nice}} cargo build --locked -p xlarge-server --bin xlarge-server
+    node {{phone_dir}}/live/run.mjs target/debug/xlarge-server --customers {{customers}} {{flags}}
