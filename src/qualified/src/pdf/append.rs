@@ -85,7 +85,7 @@ struct Update<'f, 'a> {
 }
 
 fn reference(number: u32) -> Value {
-    Value::Ref(number, 0)
+    Value::Ref(number)
 }
 
 fn entry(dict: &mut Dict, name: &str, value: Value) {
@@ -119,9 +119,9 @@ impl<'f, 'a> Update<'f, 'a> {
     /// or in the value that is returned.
     fn put(&mut self, place: Option<&Value>, value: Value) -> Value {
         match place {
-            Some(Value::Ref(number, generation)) => {
+            Some(Value::Ref(number)) => {
                 self.bodies.insert(*number, Body::Value(value));
-                Value::Ref(*number, *generation)
+                reference(*number)
             }
             _ => value,
         }
@@ -198,7 +198,7 @@ impl<'f, 'a> Update<'f, 'a> {
             Value::List(vec![Value::number(0); 4].into()),
         );
         entry(&mut widget, "F", Value::number(132));
-        entry(&mut widget, "P", self.view.reference(page)?);
+        entry(&mut widget, "P", reference(page));
         entry(&mut widget, "V", reference(signature));
         // The field's own number makes the name its own.
         entry(
@@ -211,7 +211,7 @@ impl<'f, 'a> Update<'f, 'a> {
         }
         self.bodies.insert(field, Body::Value(Value::Dict(widget)));
 
-        let place = self.view.reference(page)?;
+        let place = reference(page);
         let mut dict = self.view.dict(Some(&place))?;
         let at = get(&dict, "Annots").cloned();
         let mut notes = self.list(at.as_ref())?;
@@ -265,7 +265,7 @@ impl<'f, 'a> Update<'f, 'a> {
         let mut target = Dict::new();
         entry(&mut target, "Type", Value::name("OBJR"));
         entry(&mut target, "Obj", reference(field));
-        entry(&mut target, "Pg", self.view.reference(page)?);
+        entry(&mut target, "Pg", reference(page));
         let mut form = Dict::new();
         entry(&mut form, "Type", Value::name("StructElem"));
         entry(&mut form, "S", Value::name("Form"));
@@ -298,9 +298,8 @@ impl<'f, 'a> Update<'f, 'a> {
         }
         let mut places = BTreeMap::new();
         for (number, body) in &self.bodies {
-            let generation = self.view.generation(*number).unwrap_or(0);
-            places.insert(*number, (out.len(), generation));
-            out.extend(format!("{number} {generation} obj\n").into_bytes());
+            places.insert(*number, out.len());
+            out.extend(format!("{number} 0 obj\n").into_bytes());
             match body {
                 Body::Value(value) => value.write(&mut out),
                 Body::Stream(dict, data) => {
@@ -316,7 +315,7 @@ impl<'f, 'a> Update<'f, 'a> {
         }
         let mut waiting = None;
         if let Some((number, kind, room)) = signature {
-            places.insert(number, (out.len(), 0));
+            places.insert(number, out.len());
             waiting = Some(placeholder(&mut out, number, kind, room));
         }
         self.cross_reference(&mut out, &places);
@@ -328,7 +327,7 @@ impl<'f, 'a> Update<'f, 'a> {
         Ok((out, gap))
     }
 
-    fn cross_reference(&self, out: &mut Vec<u8>, places: &BTreeMap<u32, (usize, u16)>) {
+    fn cross_reference(&self, out: &mut Vec<u8>, places: &BTreeMap<u32, usize>) {
         let at = out.len();
         let stream = self.view.xref_is_stream();
         let mut trailer = Dict::new();
@@ -338,13 +337,11 @@ impl<'f, 'a> Update<'f, 'a> {
             }
         }
         entry(&mut trailer, "Prev", Value::number(self.view.xref_at()));
-        let mut rows: Vec<(u32, usize, u16)> = places
-            .iter()
-            .map(|(number, (at, generation))| (*number, *at, *generation))
-            .collect();
+        let mut rows: Vec<(u32, usize)> =
+            places.iter().map(|(number, at)| (*number, *at)).collect();
         let mut size = self.next;
         if stream {
-            rows.push((size, at, 0));
+            rows.push((size, at));
             size += 1;
         }
         entry(&mut trailer, "Size", Value::number(size as usize));
@@ -355,10 +352,10 @@ impl<'f, 'a> Update<'f, 'a> {
                 .flat_map(|run| [Value::number(run[0].0 as usize), Value::number(run.len())])
                 .collect();
             let mut data = Vec::new();
-            for (_, at, generation) in &rows {
+            for (_, at) in &rows {
                 data.push(1);
                 data.extend_from_slice(&(*at as u64).to_be_bytes()[3..]);
-                data.extend_from_slice(&generation.to_be_bytes());
+                data.extend([0, 0]);
             }
             entry(&mut trailer, "Type", Value::name("XRef"));
             entry(
@@ -377,8 +374,8 @@ impl<'f, 'a> Update<'f, 'a> {
             out.extend(b"xref\n");
             for run in runs {
                 out.extend(format!("{} {}\n", run[0].0, run.len()).into_bytes());
-                for (_, at, generation) in run {
-                    out.extend(format!("{at:010} {generation:05} n\r\n").into_bytes());
+                for (_, at) in run {
+                    out.extend(format!("{at:010} 00000 n\r\n").into_bytes());
                 }
             }
             out.extend(b"trailer\n");
@@ -414,6 +411,6 @@ fn placeholder(out: &mut Vec<u8>, number: u32, kind: Kind, room: usize) -> (usiz
 }
 
 /// Rows whose numbers follow each other.
-fn runs(rows: &[(u32, usize, u16)]) -> Vec<&[(u32, usize, u16)]> {
+fn runs(rows: &[(u32, usize)]) -> Vec<&[(u32, usize)]> {
     rows.chunk_by(|one, next| one.0 + 1 == next.0).collect()
 }

@@ -13,7 +13,7 @@ use crate::evidence::Answers;
 use crate::lasting::check_carried;
 use crate::loaded::{Loaded, Trust, check_loaded};
 use crate::mint::*;
-use crate::pdf::{Evidence, File, Kind, append_evidence, append_field};
+use crate::pdf::{Evidence, File, Kind, append_evidence, append_field, typeset};
 use crate::world::{World, paper};
 
 const MIB: usize = 1024 * 1024;
@@ -86,12 +86,17 @@ fn revision(pdf: Vec<u8>, number: u32, body: &[u8]) -> Vec<u8> {
 }
 
 fn objects(mut pdf: Vec<u8>, bodies: &[(u32, &[u8])]) -> Vec<u8> {
-    let tail = String::from_utf8_lossy(&pdf[pdf.len() - 40..]).into_owned();
+    let tail = String::from_utf8_lossy(&pdf[pdf.len() - 300..]).into_owned();
     let before = tail
         .split_whitespace()
         .rev()
         .nth(1)
         .expect("the last cross-reference");
+    let highest = bodies.iter().map(|(number, _)| *number as usize + 1).max();
+    let size = crate::pdf::last_size(tail.as_bytes()).max(highest.unwrap_or(0));
+    if !pdf.ends_with(b"\n") {
+        pdf.push(b'\n');
+    }
     let mut table = String::new();
     for (number, body) in bodies {
         table.push_str(&format!("{number} 1\n{:010} 00000 n \n", pdf.len()));
@@ -101,7 +106,7 @@ fn objects(mut pdf: Vec<u8>, bodies: &[(u32, &[u8])]) -> Vec<u8> {
     }
     let end = pdf.len();
     pdf.extend(
-        format!("xref\n{table}trailer\n<< /Size 10 /Root 1 0 R /Prev {before} >>\nstartxref\n{end}\n%%EOF\n")
+        format!("xref\n{table}trailer\n<< /Size {size} /Root 1 0 R /Prev {before} >>\nstartxref\n{end}\n%%EOF\n")
             .into_bytes(),
     );
     pdf
@@ -204,7 +209,7 @@ fn with_an_object(body: &[u8]) -> Vec<u8> {
 /// A report of many pages, and what comes after it.
 fn long_report(pages: u32) -> Vec<u8> {
     let kids: String = (0..pages)
-        .map(|page| format!("{} 0 R ", 10 + page))
+        .map(|page| format!("{} 0 R ", 6 + page))
         .collect();
     let tree = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>");
     let mut bodies = vec![
@@ -217,21 +222,13 @@ fn long_report(pages: u32) -> Vec<u8> {
     ];
     bodies.extend((0..pages).map(|page| {
         let body = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>";
-        (10 + page, body.to_string())
+        (6 + page, body.to_string())
     }));
-    let mut pdf = b"%PDF-1.7\n".to_vec();
-    let mut table = String::new();
-    for (number, body) in bodies {
-        table.push_str(&format!("{number} 1\n{:010} 00000 n \n", pdf.len()));
-        pdf.extend(format!("{number} 0 obj\n{body}\nendobj\n").into_bytes());
-    }
-    let at = pdf.len();
-    let size = pages + 10;
-    pdf.extend(
-        format!("xref\n{table}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n")
-            .into_bytes(),
-    );
-    pdf
+    let bodies: Vec<(u32, &str)> = bodies
+        .iter()
+        .map(|(number, body)| (*number, body.as_str()))
+        .collect();
+    typeset(&bodies)
 }
 
 /// A long report signed, and then saved so many times: with nothing, or with

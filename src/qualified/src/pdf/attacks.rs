@@ -5,6 +5,7 @@
 //! shows are also asked alone, so that neither leans on the other.
 
 use super::forged::stream;
+use super::ours::tests::typeset;
 use super::tests::{
     by_hand, certificate, cover, deflate, paper, paper_with, read, refusal, update,
 };
@@ -161,53 +162,53 @@ fn a_list_that_came_with_the_signature_takes_no_note_later() {
 /// Everything a page takes from somewhere else, changed in its own place.
 #[test]
 fn what_a_page_shows_is_followed_wherever_it_leads() {
-    let original = update(
-        b"%PDF-1.7\n",
-        &[
-            (
-                1,
-                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [12 0 R] >> /OCProperties << /D 13 0 R >> >>",
-            ),
-            (
-                2,
-                "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources 5 0 R /MediaBox 11 0 R >>",
-            ),
-            (
-                3,
-                "<< /Type /Page /Parent 2 0 R /Contents [4 0 R] /Annots 9 0 R >>",
-            ),
-            (4, "<< /Length 10 0 R >>\nstream\n/F Do\nendstream"),
-            (5, "<< /XObject << /F 6 0 R >> /Font << /G 7 0 R >> >>"),
-            (
-                6,
-                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 1 >>\nstream\nn\nendstream",
-            ),
-            (
-                7,
-                "<< /Type /Font /Subtype /Type3 /CharProcs << /a 8 0 R >> >>",
-            ),
-            (8, "<< /Length 1 >>\nstream\nn\nendstream"),
-            (9, "[12 0 R]"),
-            (10, "5"),
-            (11, "[0 0 200 200]"),
-            (
-                12,
-                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Result) /V (6.5) /Rect [0 0 9 9] >>",
-            ),
-            (13, "<< /OFF [] >>"),
-        ],
-        "",
-    );
-    let original = other_information(original, 0);
+    let original = typeset(&[
+        (
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /D 13 0 R >> >>",
+        ),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /Resources 5 0 R /MediaBox 11 0 R >>",
+        ),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /Contents [4 0 R] /Annots [12 0 R] >>",
+        ),
+        (4, "<< /Length 5 >>\nstream\n/F Do\nendstream"),
+        (
+            5,
+            "<< /XObject << /F 6 0 R >> /Font << /G 7 0 R /H 9 0 R >> >>",
+        ),
+        (
+            6,
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 1 >>\nstream\nn\nendstream",
+        ),
+        (
+            7,
+            "<< /Type /Font /Subtype /Type3 /CharProcs << /a 8 0 R >> >>",
+        ),
+        (8, "<< /Length 1 >>\nstream\nn\nendstream"),
+        (9, "<< /W [1 1 490] >>"),
+        (11, "[0 0 200 200]"),
+        (
+            12,
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /Dest (Result) >>",
+        ),
+        (13, "<< /OFF [] >>"),
+    ]);
     let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 1111111111 2222222222 3333333333] /Contents <616263000000> >>";
     let field = format!("<< {FIELD} /V 22 0 R >>");
     let sign = |changes: &[(u32, &str)]| {
         let mut objects = vec![
             (
                 1,
-                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [12 0 R 21 0 R] /SigFlags 3 >> /OCProperties << /D 13 0 R >> >>",
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >> /OCProperties << /D 13 0 R >> >>",
             ),
-            (9, "[12 0 R 21 0 R]"),
+            (
+                3,
+                "<< /Type /Page /Parent 2 0 R /Contents [4 0 R] /Annots [12 0 R 21 0 R] >>",
+            ),
             (21, field.as_str()),
             (22, signature),
         ];
@@ -215,7 +216,7 @@ fn what_a_page_shows_is_followed_wherever_it_leads() {
             objects.retain(|(known, _)| known != number);
             objects.push((*number, *body));
         }
-        cover(other_information(update(&original, &objects, ""), 0))
+        cover(update(&original, &objects, ""))
     };
     let good = sign(&[]);
     read(&original, &good).expect("a signature and nothing else");
@@ -232,12 +233,15 @@ fn what_a_page_shows_is_followed_wherever_it_leads() {
             "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 1 >>\nstream\nW\nendstream",
         ),
         (8, "<< /Length 1 >>\nstream\nW\nendstream"),
-        (9, "[21 0 R]"),
-        (10, "4"),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /Contents [4 0 R] /Annots [21 0 R] >>",
+        ),
+        (9, "<< /W [1 1 250] >>"),
         (11, "[0 0 200 100]"),
         (
             12,
-            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Result) /V (9.5) /Rect [0 0 9 9] >>",
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /Dest (Other) >>",
         ),
         (13, "<< /OFF [21 0 R] >>"),
         (
@@ -246,15 +250,11 @@ fn what_a_page_shows_is_followed_wherever_it_leads() {
         ),
         (
             1,
-            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [12 0 R 21 0 R] /NeedAppearances true >> /OCProperties << /D 13 0 R >> >>",
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /NeedAppearances true >> /OCProperties << /D 13 0 R >> >>",
         ),
         (
             1,
-            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] >> /OCProperties << /D 13 0 R >> >>",
-        ),
-        (
-            1,
-            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [12 0 R 21 0 R] >> >>",
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] >> >>",
         ),
     ];
     for (number, body) in changes {
@@ -268,7 +268,7 @@ fn what_a_page_shows_is_followed_wherever_it_leads() {
             "accepted",
             "{number}: {body}, alone"
         );
-        let after = other_information(update(&good, &[(number, body)], ""), 0);
+        let after = update(&good, &[(number, body)], "");
         assert_ne!(
             refusal(&original, &after),
             "accepted",
@@ -377,7 +377,7 @@ const CONTAINER: u32 = 40;
 
 impl Packed<'_> {
     fn write(&self, before: &[u8]) -> Vec<u8> {
-        let mut out = before.to_vec();
+        let mut out = [before, b"\n"].concat();
         let mut rows: Vec<(u32, [u8; 4])> = Vec::new();
         let row = |at: usize| [1, (at >> 8) as u8, at as u8, 0];
         for (number, body) in &self.plain {
@@ -762,17 +762,13 @@ fn a_value_that_is_not_what_it_should_be_is_not_skipped() {
 /// reader follows it and another does not.
 #[test]
 fn a_table_does_not_follow_a_stream() {
-    let original = super::tests::packed_paper();
-    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [21 0 R] >>";
-    let mut objects = signature_objects(&[]);
-    objects[0].1 = catalog("/AcroForm << /Fields [21 0 R] /SigFlags 3 >>");
-    objects.push((3, page.into()));
-    let objects: Vec<(u32, &str)> = objects
-        .iter()
-        .map(|(n, body)| (*n, body.as_str()))
-        .collect();
-    let mixed = cover(other_information(update(&original, &objects, ""), 0));
-    assert_eq!(refusal(&original, &mixed), messages::UNREADABLE);
+    let original = paper();
+    let signed = honest().write(&original);
+    read(&original, &signed).expect("a compressed one after our table");
+    assert_eq!(
+        refusal(&original, &update(&signed, &[], "")),
+        messages::UNREADABLE
+    );
 }
 
 /// `22 1 obj` is not what `22 0 R` leads to.
@@ -783,7 +779,8 @@ fn a_reference_leads_to_the_object_with_both_its_numbers() {
     let text = |pdf: &[u8]| pdf.iter().map(|byte| *byte as char).collect::<String>();
     let bytes = |text: String| text.chars().map(|letter| letter as u8).collect::<Vec<u8>>();
     let table = |text: &str| {
-        let at = text.find("\n22 0 obj").expect("the signature") + 1;
+        let before = text.split("22 0 obj").next().expect("the signature");
+        let at = before.chars().count();
         let line = format!("22 1\n{at:010} 00000 n");
         assert!(text.contains(&line));
         text.replace(&line, &line.replace("00000 n", "00001 n"))

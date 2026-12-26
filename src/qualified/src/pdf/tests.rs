@@ -1,5 +1,6 @@
 use std::io::Write;
 
+use super::ours::tests::{typeset, typst};
 use super::*;
 use crate::check::Refusal;
 use crate::messages;
@@ -7,7 +8,7 @@ use crate::messages;
 const PAGE: &str =
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [6 0 R] >>";
 const DRAWING: &str = "<< /Length 20 >>\nstream\n0 0 50 50 re f % 6.5\nendstream";
-const NOTE: &str = "<< /Type /Annot /Subtype /Text /Rect [1 1 9 9] /Contents (seen) >>";
+const NOTE: &str = "<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /Contents (seen) >>";
 const PLACE: &str =
     "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 10 90 40] /F 4 /P 3 0 R >>";
 
@@ -46,30 +47,33 @@ pub(super) fn piece(kind: Evidence, text: &str) -> Vec<u8> {
 /// Append objects the way a program with a classic table does.
 pub(super) fn update(before: &[u8], objects: &[(u32, &str)], trailer: &str) -> Vec<u8> {
     let mut out = before.to_vec();
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
     let mut table = String::new();
-    let text = String::from_utf8_lossy(before);
-    let mut size = text
-        .rfind("/Size ")
-        .and_then(|at| text[at + 6..].split(' ').next()?.parse().ok())
-        .unwrap_or(9);
+    let mut size = last_size(before) as u32;
     for (number, body) in objects {
         table.push_str(&format!("{number} 1\n{:010} 00000 n \n", out.len()));
         out.extend(format!("{number} 0 obj\n{body}\nendobj\n").into_bytes());
         size = size.max(number + 1);
     }
     let at = out.len();
-    let previous = if before.starts_with(b"%PDF") && before.len() > 20 {
-        format!("/Prev {}", last_xref(before))
-    } else {
-        String::new()
-    };
+    let previous = last_xref(before);
     out.extend(
         format!(
-            "xref\n{table}trailer\n<< /Size {size} /Root 1 0 R /Info 5 0 R {previous} {trailer} >>\nstartxref\n{at}\n%%EOF\n"
+            "xref\n{table}trailer\n<< /Size {size} /Root 1 0 R /Info 5 0 R /Prev {previous} {trailer} >>\nstartxref\n{at}\n%%EOF\n"
         )
         .into_bytes(),
     );
     out
+}
+
+/// What the last trailer says the size is.
+pub(crate) fn last_size(pdf: &[u8]) -> usize {
+    let text = String::from_utf8_lossy(pdf);
+    let tail = &text[text.rfind("/Size ").expect("a size") + 6..];
+    let end = tail.find(|digit: char| !digit.is_ascii_digit());
+    tail[..end.expect("an end")].parse().expect("a number")
 }
 
 pub(super) fn last_xref(pdf: &[u8]) -> usize {
@@ -81,40 +85,33 @@ pub(super) fn last_xref(pdf: &[u8]) -> usize {
         .expect("a number")
 }
 
-/// One page with a drawing, a note and, in the second form, a drawn place
-/// for a signature.
+/// One page with a drawing and a note, in the shape of ours.
 pub(super) fn paper_with(catalog: &str, page: &str) -> Vec<u8> {
-    update(
-        b"%PDF-1.7\n",
-        &[
-            (1, catalog),
-            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-            (3, page),
-            (4, DRAWING),
-            (5, "<< /Title (Report 7) /Producer (ours) >>"),
-            (6, NOTE),
-            (7, PLACE),
-            (
-                8,
-                "<< /Type /Metadata /Subtype /XML /Length 45 >>\nstream\n<x:x><dc:title>Report 7</dc:title></x:x>     \nendstream",
-            ),
-        ],
-        "",
-    )
+    typeset(&[
+        (1, catalog),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, page),
+        (4, DRAWING),
+        (5, "<< /Title (Report 7) /Producer (ours) >>"),
+        (6, NOTE),
+        (7, "<< /Type /StructElem /S /Document /P 1 0 R /K [] >>"),
+        (
+            8,
+            "<< /Type /Metadata /Subtype /XML /Length 45 >>\nstream\n<x:x><dc:title>Report 7</dc:title></x:x>     \nendstream",
+        ),
+    ])
 }
 
 pub(super) fn paper() -> Vec<u8> {
     paper_with("<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R >>", PAGE)
 }
 
+/// The same with an empty place for a signature, under number 9.
 fn paper_with_a_place() -> Vec<u8> {
-    paper_with(
-        "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm << /Fields [7 0 R] >> >>",
-        &PAGE.replace("[6 0 R]", "[6 0 R 7 0 R]"),
-    )
+    with_signature_place(&paper(), 0, [10, 10, 90, 40]).expect("a place")
 }
 
-/// The same page behind a compressed cross-reference and an object stream.
+/// A page behind a compressed cross-reference and an object stream.
 pub(super) fn packed_paper() -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let bodies = [
@@ -175,20 +172,11 @@ pub(super) fn deflate(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("in memory")
 }
 
-/// What the product hands out: a classic table, no form, no packed objects,
-/// and no line end after the last word.
+/// What the product hands out.
 pub(super) fn typst_page() -> Vec<u8> {
-    let engine = typst_as_lib::TypstEngine::builder()
-        .main_file(
-            "#set document(title: \"Report 7\", author: \"Lab\", keywords: (\"waste\", \"pH\"))\n#set page(width: 140pt, height: 90pt)\n= Hello\n",
-        )
-        .fonts(xlarge_platform::fonts::typst())
-        .build();
-    let document = engine
-        .compile::<typst_layout::PagedDocument>()
-        .output
-        .expect("typst compiled the page");
-    typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).expect("typst wrote the pdf")
+    typst(
+        "#set document(title: \"Report 7\", author: \"Lab\", keywords: (\"waste\", \"pH\"))\n#set page(width: 140pt, height: 90pt)\n= Hello\n",
+    )
 }
 
 pub(super) fn sign(original: &[u8], before: &[u8], kind: Kind) -> Vec<u8> {
@@ -283,7 +271,7 @@ pub(super) fn cover(mut pdf: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_signature_is_read_from_every_form_of_file() {
-    for original in [paper(), paper_with_a_place(), packed_paper(), typst_page()] {
+    for original in [paper(), paper_with_a_place(), typst_page()] {
         let signed = sign(&original, &original, Kind::Approval);
         assert!(signed.starts_with(&original));
         let judged = read(&original, &signed).expect("a signature and nothing else");
@@ -334,13 +322,13 @@ fn a_program_that_writes_everything_its_own_way_is_read() {
 #[test]
 fn a_field_we_left_empty_may_show_the_signature() {
     let original = paper_with_a_place();
-    let form = "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm << /Fields [7 0 R] /SigFlags 3 >> >>";
-    let page = PAGE.replace("[6 0 R]", "[6 0 R 7 0 R]");
+    let form = "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm << /Fields [9 0 R] /SigFlags 3 >> >>";
+    let page = PAGE.replace("[6 0 R]", "[6 0 R 9 0 R]");
     let filled = PLACE.replace(">>", "/V 22 0 R /AP << /N 24 0 R >> >>");
     let parts = [
         (1, form),
         (3, page.as_str()),
-        (7, filled.as_str()),
+        (9, filled.as_str()),
         (20, ""),
         (21, ""),
         (23, ""),
@@ -351,7 +339,7 @@ fn a_field_we_left_empty_may_show_the_signature() {
     let parts = [
         (1, form),
         (3, page.as_str()),
-        (7, moved.as_str()),
+        (9, moved.as_str()),
         (20, ""),
         (21, ""),
         (23, ""),
@@ -450,8 +438,8 @@ fn nothing_but_evidence_may_follow_the_signature() {
 #[test]
 fn an_object_the_signature_shows_cannot_be_swapped_as_evidence() {
     let original = paper_with_a_place();
-    let form = "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm << /Fields [7 0 R] >>";
-    let page = PAGE.replace("[6 0 R]", "[6 0 R 7 0 R]");
+    let form = "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm << /Fields [9 0 R] /SigFlags 3 >>";
+    let page = PAGE.replace("[6 0 R]", "[6 0 R 9 0 R]");
     let filled = PLACE.replace(">>", "/V 22 0 R /AP << /N 24 0 R >> >>");
     let shared = format!("{form} /DSS << /Certs [24 0 R] >> >>");
     let drawing =
@@ -462,7 +450,7 @@ fn an_object_the_signature_shows_cannot_be_swapped_as_evidence() {
             &[
                 (1, catalog),
                 (3, &page),
-                (7, &filled),
+                (9, &filled),
                 (20, ""),
                 (21, ""),
                 (23, ""),
@@ -500,7 +488,7 @@ fn a_second_signature_or_none_is_refused() {
     let once = sign(&original, &original, Kind::Approval);
     let twice = sign(&original, &once, Kind::Approval);
     assert_eq!(refusal(&original, &twice), messages::MORE_THAN_ONE);
-    assert_eq!(refusal(&once, &twice), messages::MORE_THAN_ONE);
+    assert_eq!(refusal(&once, &twice), messages::NOT_WRITTEN_HERE);
     assert_eq!(refusal(&original, &original), messages::NO_SIGNATURE);
     let stamp = sign(&original, &original, Kind::Stamp);
     assert_eq!(refusal(&original, &stamp), messages::SOMETHING_ADDED);
@@ -516,7 +504,7 @@ fn another_file_or_a_rewritten_one_is_refused() {
         refusal(&original, &original[..original.len() - 9]),
         messages::NOT_OUR_FILE
     );
-    assert_eq!(refusal(b"", b"%PDF-1.7"), messages::NOT_OUR_FILE);
+    assert_eq!(refusal(b"", b"%PDF-1.7"), messages::NOT_WRITTEN_HERE);
 }
 
 #[test]
@@ -549,7 +537,7 @@ fn bytes_that_belong_to_nothing_are_refused() {
 
 /// A signed update with bytes in front that its table keeps quiet about.
 fn cover_hidden(original: &[u8], hidden: &str) -> Vec<u8> {
-    let before = [original, hidden.as_bytes()].concat();
+    let before = [original, b"\n", hidden.as_bytes()].concat();
     by_hand(&before, &[])
 }
 
@@ -563,7 +551,7 @@ fn truncated_and_random_files_are_refused_and_nothing_panics() {
         noise ^= noise << 17;
         noise
     };
-    for original in [paper(), packed_paper()] {
+    for original in [paper(), paper_with_a_place()] {
         let signed = sign(&original, &original, Kind::Approval);
         for end in original.len()..signed.len() {
             assert_ne!(
@@ -597,7 +585,7 @@ fn truncated_and_random_files_are_refused_and_nothing_panics() {
 fn a_small_file_that_opens_into_a_huge_one_is_refused() {
     let original = paper();
     let bomb = deflate(&vec![0u8; 80 * 1024 * 1024]);
-    let mut loaded = original.clone();
+    let mut loaded = [&original[..], b"\n"].concat();
     let at = loaded.len();
     loaded.extend(
         format!(

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::changes::reasons;
+use super::ours::tests::typeset;
 use super::shown;
 use super::tests::{certificate, cover, update};
 use super::value::{Dict, Value};
@@ -20,38 +21,22 @@ use crate::mint::*;
 use crate::world::World;
 
 const DRAWING: &str = "BT /F1 14 Tf 10 150 Td (Original amount: 100 EUR) Tj ET";
+/// The empty place our own writer puts into the report, under number 7.
 const PLACE: &str = "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 100 190 190] /F 4 /P 3 0 R >>";
-const RESULT: &str = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Result) /V (100) /Rect [20 40 180 70] /F 4 /P 3 0 R >>";
+const PAGE: &str = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> >>";
 /// Room for a signature, in bytes.
 const ROOM: usize = 8 * 1024;
 
-/// A report with a line of text and these fields: 7 is an empty place for a
-/// signature that is seen, 8 a text field without a picture of its own.
-fn sheet(fields: &str) -> Vec<u8> {
-    let form = if fields.is_empty() {
-        String::new()
-    } else {
-        format!("/AcroForm << /Fields [{fields}] >>")
-    };
-    update(
-        b"%PDF-1.7\n",
-        &[
-            (1, &format!("<< /Type /Catalog /Pages 2 0 R {form} >>")),
-            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-            (
-                3,
-                &format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [{fields}] >>"
-                ),
-            ),
-            (4, &stream("", DRAWING)),
-            (5, "<< /Title (Report 7) /Producer (ours) >>"),
-            (6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
-            (7, PLACE),
-            (8, RESULT),
-        ],
-        "",
-    )
+/// A report with a line of text.
+pub(super) fn sheet() -> Vec<u8> {
+    typeset(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, PAGE),
+        (4, &stream("", DRAWING)),
+        (5, "<< /Title (Report 7) /Producer (ours) >>"),
+        (6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ])
 }
 
 pub(super) fn stream(entries: &str, data: &str) -> String {
@@ -77,8 +62,14 @@ pub(super) struct Desk {
 }
 
 impl Desk {
-    pub(super) fn new(fields: &str) -> Self {
-        Self::on(sheet(fields))
+    pub(super) fn new() -> Self {
+        Self::on(sheet())
+    }
+
+    /// The report with an empty place that is seen.
+    pub(super) fn with_a_place() -> Self {
+        let place = with_signature_place(&sheet(), 0, [10, 100, 190, 190]);
+        Self::on(place.expect("a place"))
     }
 
     pub(super) fn on(sheet: Vec<u8>) -> Self {
@@ -218,7 +209,7 @@ type Forged = (&'static str, Desk, Vec<u8>, Vec<u8>);
 fn repaired() -> Vec<Forged> {
     let mut found: Vec<Forged> = Vec::new();
     let mut add = |name, forge: &dyn Fn(&Desk, &[u8]) -> Vec<u8>| {
-        let desk = Desk::new("");
+        let desk = Desk::new();
         let lasting = desk.lasting(&desk.signed());
         let forged = forge(&desk, &lasting);
         found.push((name, desk, forged, lasting));
@@ -265,7 +256,7 @@ fn repaired() -> Vec<Forged> {
 
 /// The empty place in the report filled by a stamp that draws.
 fn stamped(own: bool) -> Forged {
-    let desk = Desk::new("7 0 R");
+    let desk = Desk::with_a_place();
     let lasting = desk.lasting(&desk.signed());
     let filled = PLACE.replace(">>", "/V 40 0 R /AP << /N 41 0 R >> >>");
     let picture = stream(
@@ -292,45 +283,6 @@ fn stamped(own: bool) -> Forged {
     (name, desk, forged, lasting)
 }
 
-/// A font and a way to draw for a field without a picture of its own.
-fn redrawn() -> Forged {
-    let desk = Desk::new("8 0 R");
-    let lasting = desk.lasting(&desk.signed());
-    let catalog = desk.catalog(&lasting, |catalog| {
-        let mut form = form(catalog);
-        form.insert(
-            b"DA".to_vec(),
-            Value::Text(b"/Evil 24 Tf 0 g".to_vec().into()),
-        );
-        form.insert(
-            b"DR".to_vec(),
-            Value::Dict(dict("<< /Font << /Evil 40 0 R >> >>")),
-        );
-        catalog.insert(b"AcroForm".to_vec(), Value::Dict(form));
-    });
-    let forged = update(
-        &lasting,
-        &[
-            (1, &catalog),
-            (
-                40,
-                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /zero 41 0 R /one 41 0 R >> /Encoding << /Type /Encoding /Differences [48 /zero /one] >> /FirstChar 48 /LastChar 49 /Widths [1000 1000] /Resources << >> >>",
-            ),
-            (
-                41,
-                &stream("", "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f"),
-            ),
-        ],
-        "",
-    );
-    (
-        "a font for a field without a picture",
-        desk,
-        forged,
-        lasting,
-    )
-}
-
 /// What Poppler reads and draws for a file.
 pub(super) fn viewed(name: &str, pdf: &[u8]) -> (String, Vec<u8>) {
     let place = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/forged");
@@ -353,7 +305,7 @@ pub(super) fn viewed(name: &str, pdf: &[u8]) -> (String, Vec<u8>) {
 
 fn all() -> Vec<Forged> {
     let mut all = repaired();
-    all.extend([stamped(true), stamped(false), redrawn()]);
+    all.extend([stamped(true), stamped(false)]);
     all
 }
 
@@ -403,7 +355,7 @@ fn a_file_that_a_viewer_would_rebuild_is_refused() {
 /// this rule stands alone.
 #[test]
 fn an_update_ends_exactly() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let signed = desk.signed();
     let later = update(&signed, &[], "");
     let end = last(&later, b"startxref");
@@ -469,7 +421,7 @@ fn an_update_ends_exactly() {
 /// but the table.
 #[test]
 fn an_update_has_no_room_between_its_parts() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let signed = desk.signed();
     let note = information("");
     let good = update(&signed, &[(5, &note)], "");
@@ -513,7 +465,7 @@ fn an_update_has_no_room_between_its_parts() {
 /// neither may: an address ends in "/stream.crl".
 #[test]
 fn nothing_a_viewer_would_find_is_hidden_after_the_signature() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let signed = desk.signed();
     let catalog = |store: &str| {
         desk.catalog(&signed, |catalog| {
@@ -612,7 +564,7 @@ fn nothing_a_viewer_would_find_is_hidden_after_the_signature() {
 /// People write reasons and titles. They may, in what they sign.
 #[test]
 fn a_signer_may_write_about_a_stream() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let sign = |reason: &str| {
         let sig = waiting(APPROVAL).replace("/Filter", &format!("/Reason ({reason}) /Filter"));
         let pdf = update(
@@ -650,12 +602,69 @@ fn a_signer_may_write_about_a_stream() {
 /// After the signature a trailer names the parts of the file and nothing else.
 #[test]
 fn a_later_trailer_says_nothing_new() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let signed = desk.signed();
     let with = |more: &str| super::tests::refusal(&desk.sheet, &update(&signed, &[], more));
-    assert_eq!(with("/ID [<00> <01>]"), "accepted");
+    assert_eq!(with("/ID [(a) (b)]"), "accepted");
+    assert_eq!(with("/ID [(b) (a)]"), messages::NOT_OUR_FILE);
     assert_eq!(with("/Other 4 0 R"), messages::ADDED_AFTER);
     assert_eq!(with("/XRefStm 9"), messages::UNREADABLE);
+}
+
+/// A viewer that is told of more numbers than it has room for, or of fewer than
+/// there are, gives up the cross-reference and rebuilds the file.
+#[test]
+fn the_size_is_one_more_than_the_highest_number() {
+    let desk = Desk::new();
+    let signed = desk.signed();
+    let note = information("");
+    let as_table = |number| update(&signed, &[(number, &note)], "");
+    let catalog = desk.catalog(&signed, |_| {}).into_bytes();
+    let as_stream = super::hidden::Appended::new(vec![(1, catalog)]).after(&signed);
+    let with = |good: &[u8], size: usize| {
+        let word = format!("/Size {}", super::tests::last_size(good));
+        let at = last(good, word.as_bytes());
+        let mut pdf = good.to_vec();
+        pdf.splice(at..at + word.len(), format!("/Size {size}").bytes());
+        super::tests::refusal(&desk.sheet, &pdf)
+    };
+    for good in [as_table(5), as_stream] {
+        let size = super::tests::last_size(&good);
+        assert_eq!(with(&good, size), "accepted");
+        for size in [
+            0,
+            size - 1,
+            size + 1,
+            2_147_483_647,
+            2_147_483_648,
+            9_999_999_999,
+        ] {
+            assert_eq!(with(&good, size), messages::UNREADABLE, "{size}");
+        }
+    }
+    // The right size for a number no viewer has room for.
+    for number in [2_000_000, 2_147_483_646, u32::MAX - 1] {
+        let far = as_table(number);
+        assert_eq!(
+            super::tests::refusal(&desk.sheet, &far),
+            messages::TOO_LARGE,
+            "{number}"
+        );
+    }
+    // A free row does not stand past the end either.
+    let good = as_table(5);
+    let row = "xref\n5 1\n";
+    let at = last(&good, row.as_bytes());
+    for (number, expected) in [(0, "accepted"), (90, messages::UNREADABLE)] {
+        let free = format!("xref\n{number} 1\n0000000000 65535 f\r\n5 1\n");
+        let mut pdf = good.clone();
+        pdf.splice(at..at + row.len(), free.bytes());
+        assert_eq!(
+            super::tests::refusal(&desk.sheet, &pdf),
+            expected,
+            "{number}"
+        );
+    }
 }
 
 /// Whoever buys a stamp, or makes one, does not draw with it.
@@ -670,68 +679,45 @@ fn a_stamp_draws_nothing_in_a_place_that_was_empty() {
     }
 }
 
-/// What it is called, the place, the place under it, what changes and whether
-/// that is taken.
-type Case<'a> = (&'a str, &'a str, Option<&'a str>, Vec<(u32, String)>, bool);
-
-/// A place nobody sees may hold a stamp. A place that is seen holds nothing
-/// new after the signature, by whatever road it is filled.
+/// A place that came before the signature and stayed empty may hold a stamp
+/// when nobody sees it. A place that is seen holds nothing new after the
+/// signature, by whatever road it is filled.
 #[test]
 fn only_a_hidden_place_is_filled_after_the_signature() {
     let hidden = PLACE.replace("/F 4", "/F 6");
     let flat = PLACE.replace("[10 100 190 190]", "[0 0 0 0]");
     let parent = "<< /FT /Sig /T (Approver) /Kids [9 0 R] >>";
-    let kid = PLACE.replace("/FT /Sig /T (Approver)", "/Parent 7 0 R");
-    let hidden_kid = kid.replace("/F 4", "/F 6");
+    let hidden_kid = hidden.replace("/FT /Sig /T (Approver)", "/Parent 7 0 R");
     let filled = |place: &str| place.replacen(" >>", " /V 40 0 R >>", 1);
     let seen = |place: &str| place.replace("/F 6", "/F 4");
-    let cases: Vec<Case<'_>> = vec![
-        ("hidden", &hidden, None, vec![(7, filled(&hidden))], true),
-        ("flat", &flat, None, vec![(7, filled(&flat))], true),
+    // The place, what is under it, what changes and whether that is taken.
+    for (place, kid, changes, is_taken) in [
+        (&*hidden, None, vec![(7, filled(&hidden))], true),
+        (&flat, None, vec![(7, filled(&flat))], true),
+        (&hidden, None, vec![(7, filled(&seen(&hidden)))], false),
+        (parent, Some(&hidden_kid), vec![(7, filled(parent))], true),
         (
-            "no picture yet",
-            PLACE,
-            None,
-            vec![(7, filled(PLACE))],
-            false,
-        ),
-        (
-            "shown now",
-            &hidden,
-            None,
-            vec![(7, filled(&seen(&hidden)))],
-            false,
-        ),
-        (
-            "a hidden kid",
-            parent,
-            Some(&hidden_kid),
-            vec![(7, filled(parent))],
-            true,
-        ),
-        (
-            "a kid that is seen",
-            parent,
-            Some(&kid),
-            vec![(7, filled(parent))],
-            false,
-        ),
-        (
-            "a kid that is shown now",
             parent,
             Some(&hidden_kid),
             vec![(7, filled(parent)), (9, seen(&hidden_kid))],
             false,
         ),
-    ];
-    for (name, place, kid, changes, is_taken) in cases {
+    ] {
         for kind in [STAMP, APPROVAL] {
-            let mut sheet = sheet("7 0 R");
-            let mut objects = vec![(7, place)];
-            objects.extend(kid.map(|kid| (9, kid)));
-            sheet = update(&sheet, &objects, "");
-            let desk = Desk::on(sheet);
-            let signed = desk.signed();
+            let desk = Desk::new();
+            let note = if kid.is_some() { 9 } else { 7 };
+            let page = PAGE.replace("/Contents", &format!("/Annots [{note} 0 R] /Contents"));
+            let mut objects = vec![
+                (
+                    1,
+                    "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R] >> >>",
+                ),
+                (3, &page),
+                (7, place),
+            ];
+            objects.extend(kid.map(|kid| (9, kid.as_str())));
+            let before = update(&desk.sheet, &objects, "");
+            let signed = super::tests::sign(&desk.sheet, &before, Kind::Approval);
             let sig = waiting(kind);
             let mut changes: Vec<(u32, &str)> = changes
                 .iter()
@@ -739,14 +725,27 @@ fn only_a_hidden_place_is_filled_after_the_signature() {
                 .collect();
             changes.push((40, &sig));
             let pdf = cover(update(&signed, &changes, ""));
-            let alone = desk.alone(&pdf);
-            assert_eq!(alone[1] == "accepted", is_taken, "{name} {kind}: {alone:?}");
+            let file = File::read(&desk.sheet, &pdf).expect("reads");
+            let shown = shown::unchanged(&file, 1).map_err(|refusal| refusal.key());
+            assert_eq!(shown.is_ok(), is_taken, "{changes:?}");
+            let given = reasons(&file).map_or_else(|refusal| refusal.key(), |_| "accepted");
             let expected = match (is_taken, kind) {
                 (false, _) => messages::ADDED_AFTER,
                 (true, STAMP) => "accepted",
                 (true, _) => messages::MORE_THAN_ONE,
             };
-            assert_eq!(alone[0], expected, "{name} {kind}");
+            assert_eq!(given, expected, "{kind} {changes:?}");
+        }
+    }
+    // Our own place is seen, so once the file is signed it stays empty.
+    let desk = Desk::with_a_place();
+    for kind in [STAMP, APPROVAL] {
+        for flags in ["/F 4", "/F 6", "/F 132"] {
+            let place = filled(PLACE).replace("/F 4", flags);
+            let objects = [(7, place.as_str()), (40, &waiting(kind))];
+            let pdf = cover(update(&desk.signed(), &objects, ""));
+            assert_eq!(desk.alone(&pdf)[0], messages::ADDED_AFTER, "{kind} {flags}");
+            assert_ne!(desk.alone(&pdf)[1], "accepted", "{kind} {flags}");
         }
     }
 }
@@ -755,7 +754,7 @@ fn only_a_hidden_place_is_filled_after_the_signature() {
 /// also when its rectangle is a point.
 #[test]
 fn a_field_is_no_other_kind_of_note() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let lasting = desk.lasting(&desk.signed());
     let with = |kind: &str| {
         let file = File::read(&desk.sheet, &lasting).expect("reads");
@@ -776,7 +775,7 @@ fn a_field_is_no_other_kind_of_note() {
 /// or past a viewer's room is none there.
 #[test]
 fn a_hidden_place_is_hidden_for_everybody() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let with = |flags: &str| {
         let field = PLACE
             .replace("/F 4", &format!("/F {flags}"))
@@ -804,55 +803,11 @@ fn a_hidden_place_is_hidden_for_everybody() {
     }
 }
 
-#[test]
-fn the_form_says_nothing_new_about_a_field_without_a_picture() {
-    let (name, desk, forged, good) = redrawn();
-    is_refused(name, &desk, &forged);
-    assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
-    assert_eq!(desk.alone(&forged), [messages::ADDED_AFTER; 2], "{name}");
-}
-
-/// What is said for all fields is taken only where no field listens: PDFBox
-/// writes both into any form it opens.
+/// PDFBox writes how fields are drawn into any form it opens. No field of ours
+/// listens to it, and nothing else about a form changes.
 #[test]
 fn the_form_gains_its_fields_and_little_else_after_the_signature() {
-    let free_text = "<< /Type /Annot /Subtype /FreeText /Contents (100) /DA (/Helv 9 Tf) /Rect [20 40 180 70] >>";
-    let unlisted = RESULT;
-    let kid_of_text = "<< /FT /Tx /T (Result) /V (100) /Kids [9 0 R] >>";
-    for (name, fields, notes, objects, leans) in [
-        ("no other field", "", "", vec![], false),
-        ("a place for a signature", "7 0 R", "7 0 R", vec![], false),
-        ("a text field", "8 0 R", "8 0 R", vec![], true),
-        (
-            "a text field the form does not list",
-            "",
-            "8 0 R",
-            vec![(8, unlisted)],
-            true,
-        ),
-        ("a text field nobody shows", "8 0 R", "", vec![], true),
-        (
-            "a text field above its widget",
-            "8 0 R",
-            "9 0 R",
-            vec![
-                (8, kid_of_text),
-                (
-                    9,
-                    "<< /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [20 40 180 70] >>",
-                ),
-            ],
-            true,
-        ),
-        ("free text", "", "8 0 R", vec![(8, free_text)], true),
-    ] {
-        let base = sheet(fields);
-        let page = format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [{notes}] >>"
-        );
-        let mut all = vec![(3, page.as_str())];
-        all.extend(objects);
-        let desk = Desk::on(update(&base, &all, ""));
+    for desk in [Desk::new(), Desk::with_a_place()] {
         let signed = desk.signed();
         let with = |entry: &str, value: Value| {
             let catalog = desk.catalog(&signed, |catalog| {
@@ -862,15 +817,13 @@ fn the_form_gains_its_fields_and_little_else_after_the_signature() {
             });
             desk.alone(&update(&signed, &[(1, &catalog)], ""))
         };
-        let expected = if leans {
-            [messages::ADDED_AFTER; 2]
-        } else {
-            ["accepted"; 2]
-        };
-        let font = Value::Dict(dict("<< /Font << /Helv 6 0 R >> >>"));
-        assert_eq!(with("DR", font), expected, "{name}");
-        let appearance = Value::Text(b"/Helv 0 Tf 0 g ".to_vec().into());
-        assert_eq!(with("DA", appearance), expected, "{name}");
+        for (entry, value) in [
+            ("DR", Value::Dict(dict("<< /Font << /Helv 6 0 R >> >>"))),
+            ("DA", Value::Text(b"/Helv 0 Tf 0 g ".to_vec().into())),
+            ("SigFlags", Value::number(1)),
+        ] {
+            assert_eq!(with(entry, value), ["accepted"; 2], "{entry}");
+        }
         for (entry, value) in [
             ("NeedAppearances", Value::Bool(true)),
             ("NeedAppearances", Value::Bool(false)),
@@ -878,17 +831,8 @@ fn the_form_gains_its_fields_and_little_else_after_the_signature() {
             ("CO", Value::List(Vec::new().into())),
             ("XFA", Value::Text(b"x".to_vec().into())),
         ] {
-            assert_eq!(
-                with(entry, value),
-                [messages::ADDED_AFTER; 2],
-                "{name} {entry}"
-            );
+            assert_eq!(with(entry, value), [messages::ADDED_AFTER; 2], "{entry}");
         }
-        assert_eq!(
-            with("SigFlags", Value::number(1)),
-            ["accepted"; 2],
-            "{name}"
-        );
     }
 }
 
@@ -1151,6 +1095,12 @@ fn streamed(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
     changed(noise, &file, good.len())
 }
 
+/// A page typst wrote, with an empty place.
+fn printed() -> Desk {
+    let page = super::ours::tests::typst("Original amount: 100 EUR");
+    Desk::on(with_signature_place(&page, 0, [70, 100, 190, 190]).expect("a place"))
+}
+
 const MINUTES: u64 = 15;
 
 /// Fifteen minutes of files that are nearly right. None panics or takes long,
@@ -1162,10 +1112,9 @@ const MINUTES: u64 = 15;
 #[ignore = "runs for fifteen minutes; needs pdftotext and pdftoppm"]
 fn random_changes_are_refused_or_change_nothing() {
     let start = std::time::Instant::now();
-    let desks: Vec<(Desk, Vec<u8>, Vec<u8>, _)> = ["", "7 0 R", "8 0 R", "7 0 R 8 0 R"]
-        .iter()
-        .map(|fields| {
-            let desk = Desk::new(fields);
+    let desks: Vec<(Desk, Vec<u8>, Vec<u8>, _)> = [Desk::new(), Desk::with_a_place(), printed()]
+        .into_iter()
+        .map(|desk| {
             let signed = desk.signed();
             let lasting = desk.lasting(&signed);
             let shown = viewed("fuzz", &signed);
@@ -1176,10 +1125,13 @@ fn random_changes_are_refused_or_change_nothing() {
     let mut noise = Noise(0x2545_f491_4f6c_dd1d);
     let (mut tried, mut taken, mut longest) = ([0u32; 4], [0u32; 4], 0);
     while start.elapsed().as_secs() < MINUTES * 60 {
-        let (desk, signed, lasting, shown) = &desks[noise.below(desks.len())];
+        let which = noise.below(desks.len());
+        let (desk, signed, lasting, shown) = &desks[which];
         let good = if noise.below(3) == 0 { signed } else { lasting };
         // The last way gets as much time as the others together.
-        let way = noise.below(6).min(3);
+        // Whole revisions are written for the numbers of the first two.
+        let ways = if which == 2 { 2 } else { 6 };
+        let way = noise.below(ways).min(3);
         let file = match way {
             0 => changed(&mut noise, good, 0),
             1 => changed(&mut noise, lasting, signed.len()),

@@ -5,7 +5,7 @@
 //! never looked at. Each file here is built from a good one by appending
 //! bytes. The rules that refuse it are asked together and one by one.
 
-use super::forged::{APPROVAL, Desk, dict, form, is_refused, seal, stream, viewed, waiting};
+use super::forged::{APPROVAL, Desk, dict, is_refused, seal, stream, viewed, waiting};
 use super::tests::{certificate, cover, deflate, last_xref, refusal, update};
 use super::value::Value;
 use super::*;
@@ -38,6 +38,9 @@ impl Appended {
 
     pub(super) fn after(&self, before: &[u8]) -> Vec<u8> {
         let mut out = before.to_vec();
+        if !out.ends_with(b"\n") {
+            out.push(b'\n');
+        }
         let mut rows: Vec<(u32, [u64; 3])> = self
             .free
             .iter()
@@ -124,7 +127,7 @@ pub(super) type Hidden = (&'static str, Desk, Vec<u8>, Vec<u8>);
 fn after_the_signature() -> Vec<Hidden> {
     let mut found: Vec<Hidden> = Vec::new();
     let mut add = |name, change: &dyn Fn(&mut Appended)| {
-        let desk = Desk::new("");
+        let desk = Desk::new();
         let good = desk.lasting(&desk.signed());
         let mut appended = Appended::new(vec![
             (1, store_with(&desk, &good)),
@@ -147,7 +150,7 @@ fn after_the_signature() -> Vec<Hidden> {
 
 /// The same inside the signed revision, beside the signature.
 fn in_the_signed_revision() -> Hidden {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let signature =
         waiting(APPROVAL).replace("/Filter /Adobe", "/A 80 0 R /B 81 0 R /Filter /Adobe");
     let appended = Appended {
@@ -168,51 +171,10 @@ fn in_the_signed_revision() -> Hidden {
     ("beside the signature", desk, forged, good)
 }
 
-/// Free text on a report without a form, and a form that brings its font.
-fn in_another_font() -> Hidden {
-    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [8 0 R] >>";
-    let note = "<< /Type /Annot /Subtype /FreeText /Rect [20 40 180 90] /Contents (Approved: 100 EUR) /DA (/Evil 18 Tf 0 g) /F 4 >>";
-    let desk = Desk::on(update(&Desk::new("").sheet, &[(3, page), (8, note)], ""));
-    let good = desk.signed();
-    let catalog = desk.catalog(&good, |catalog| {
-        let mut form = form(catalog);
-        form.insert(
-            b"DR".to_vec(),
-            Value::Dict(dict("<< /Font << /Evil 40 0 R >> >>")),
-        );
-        form.insert(
-            b"Fields".to_vec(),
-            Value::List(vec![Value::Ref(21, 0)].into()),
-        );
-        catalog.insert(b"AcroForm".to_vec(), Value::Dict(form));
-    });
-    let objects = [
-        (1, catalog.as_str()),
-        (3, &page.replace("[8 0 R]", "[8 0 R 21 0 R]")),
-        (
-            21,
-            "<< /FT /Sig /T (S) /V 22 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 3 0 R >>",
-        ),
-        (22, &waiting(APPROVAL)),
-        (
-            40,
-            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /zero 41 0 R /one 41 0 R >> /Encoding << /Type /Encoding /Differences [48 /zero /one] >> /FirstChar 48 /LastChar 49 /Widths [1000 1000] /Resources << >> >>",
-        ),
-        (
-            41,
-            &stream("", "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f"),
-        ),
-    ];
-    let forged = seal(update(&desk.sheet, &objects, ""), |message| {
-        desk.world.sign(message, &Style::default())
-    });
-    ("a font for free text", desk, forged, good)
-}
-
 /// Each file as it was sent, and made to last where it was only signed.
 pub(super) fn all() -> Vec<Hidden> {
     let mut all = after_the_signature();
-    all.extend([in_the_signed_revision(), in_another_font()]);
+    all.push(in_the_signed_revision());
     all
 }
 
@@ -230,7 +192,7 @@ type Way<'w> = (&'w str, &'w dyn Fn(&mut Appended));
 /// The first lock by itself: these hide nothing.
 #[test]
 fn a_cross_reference_a_viewer_may_not_read_is_refused() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let good = desk.signed();
     let catalog = desk.catalog(&good, |_| {}).into_bytes();
     let with = |change: &dyn Fn(&mut Appended)| {
@@ -305,7 +267,7 @@ fn a_cross_reference_a_viewer_may_not_read_is_refused() {
 /// what somebody else would take for part of the file has a reason.
 #[test]
 fn an_object_that_poses_as_what_holds_a_file_together_is_refused() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let good = desk.lasting(&desk.signed());
     let with = |body: Vec<u8>| {
         let objects = vec![
@@ -338,7 +300,7 @@ fn an_object_that_poses_as_what_holds_a_file_together_is_refused() {
 /// and still nobody has said what they are.
 #[test]
 fn a_stream_is_what_its_place_says() {
-    let desk = Desk::new("");
+    let desk = Desk::new();
     let good = desk.lasting(&desk.signed());
     let whole = certificate("x");
     let with = |store: &str, body: &str| {
@@ -373,6 +335,24 @@ fn a_stream_is_what_its_place_says() {
     ] {
         assert_ne!(with(store, &body), "accepted", "{store} {body:?}");
     }
+    // A timestamp beside the notes on a signature is read, whatever it is over.
+    let stamped = |body: &[u8]| {
+        let catalog = desk.catalog(&good, |catalog| {
+            let store = dict("<< /VRI << /A << /TS 80 0 R >> >> >>");
+            catalog.insert(b"DSS".to_vec(), Value::Dict(store));
+        });
+        let mut stream = format!("<< /Length {} >>\nstream\n", body.len()).into_bytes();
+        stream.extend(body);
+        stream.extend(b"\nendstream");
+        let objects = vec![(1, catalog.into_bytes()), (80, stream)];
+        refusal(&desk.sheet, &Appended::new(objects).after(&good))
+    };
+    let mut token = desk.world.token(b"some signature", &[1; 16]);
+    assert_eq!(stamped(&token), "accepted");
+    assert_eq!(stamped(&token[..token.len() - 1]), messages::UNREADABLE);
+    let last = token.len() - 1;
+    token[last] ^= 1;
+    assert_eq!(stamped(&token), messages::UNREADABLE);
     // The same beside the signature, under a key nobody knows, and in a form.
     let sign = |more: &str, in_form: &str, body: &str| {
         let objects = [
@@ -416,36 +396,6 @@ fn a_stream_is_what_its_place_says() {
             "{more}{in_form} {body}"
         );
     }
-}
-
-/// A title in our own bytes is somebody's text too.
-#[test]
-fn what_we_handed_out_is_one_document_as_well() {
-    let titled = |number: u32, title: &str| {
-        let information = format!("<< /Title ({title}) /Producer (ours) >>");
-        let sheet = update(&Desk::new("").sheet, &[(number, &information)], "");
-        File::read(&sheet, &sheet).map_or_else(|refusal| refusal.key(), |_| "accepted")
-    };
-    assert_eq!(titled(5, "Report 7"), "accepted");
-    assert_eq!(titled(5, "The waste stream, obj 4 0, trailer"), "accepted");
-    assert_eq!(titled(5, "\n5 0 obj"), messages::UNREADABLE);
-    assert_eq!(titled(5, "\n4 0 obj [ ]"), messages::UNREADABLE);
-    assert_eq!(titled(5, "\n99 0 obj [ ]"), messages::UNREADABLE);
-    assert_eq!(titled(5, "<< /Type /ObjStm"), messages::UNREADABLE);
-    // The trailer behind it has the last word.
-    assert_eq!(titled(5, "<< /Root 4 0 R"), "accepted");
-}
-
-/// Each of the two checks says it: free text listens to a form that was not
-/// there before.
-#[test]
-fn a_form_that_comes_with_the_signature_changes_no_free_text() {
-    let (name, desk, forged, _) = in_another_font();
-    assert_eq!(
-        desk.alone(&forged),
-        [messages::CONTENT_CHANGED; 2],
-        "{name}"
-    );
 }
 
 #[test]

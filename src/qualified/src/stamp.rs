@@ -58,6 +58,11 @@ pub(crate) fn granted(reply: &[u8]) -> Option<&[u8]> {
     read().ok()
 }
 
+/// Whether these bytes are a token whose signature holds, whatever it is over.
+pub(crate) fn is_token(bytes: &[u8]) -> bool {
+    signed_data::check(bytes, Content::Stamp).is_ok()
+}
+
 /// Check a token over `message`. Zeros may follow it, as in a PDF.
 pub(crate) fn read(token: &[u8], message: &[u8]) -> Result<Stamp, Flaw> {
     read_over(token, &|hash| hash.of(message))

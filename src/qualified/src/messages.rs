@@ -28,6 +28,8 @@ pub const UNREADABLE: &str = "qualified.unreadable";
 pub const TOO_LARGE: &str = "qualified.too_large";
 /// The original is not an unchanged prefix.
 pub const NOT_OUR_FILE: &str = "qualified.not_our_file";
+/// The file to hold the loaded one against does not have the shape of ours.
+pub const NOT_WRITTEN_HERE: &str = "qualified.not_written_here";
 /// Nothing was signed.
 pub const NO_SIGNATURE: &str = "qualified.no_signature";
 /// There is a second approval signature.

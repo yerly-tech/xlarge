@@ -93,7 +93,9 @@ pub(crate) enum Value {
     Name(Vec<u8>),
     List(List),
     Dict(Dict),
-    Ref(u32, u16),
+    /// `4 0 R`. A reference with another second number leads nowhere: nothing
+    /// here has one.
+    Ref(u32),
 }
 
 /// A number in one spelling: `1.50` and `+1.5` are both `1.5`.
@@ -118,6 +120,10 @@ const RECTANGLES: &[&[u8]] = &[
     b"Rect",
     b"BBox",
 ];
+
+/// What a thing is. Behind a reference one reader looks it up and another goes
+/// on without, so it is written in its place or the file is refused.
+const KINDS: &[&[u8]] = &[b"Type", b"Subtype", b"FT", b"SubFilter", b"Ff", b"SigFlags"];
 
 /// Forget how the sides of a rectangle were written.
 fn as_sides(name: &[u8], value: &mut Value) {
@@ -167,9 +173,9 @@ impl Value {
         }
     }
 
-    pub(crate) fn as_ref(&self) -> Option<(u32, u16)> {
+    pub(crate) fn as_ref(&self) -> Option<u32> {
         match self {
-            Self::Ref(number, generation) => Some((*number, *generation)),
+            Self::Ref(number) => Some(*number),
             _ => None,
         }
     }
@@ -198,17 +204,10 @@ impl Value {
 
     /// The number of every object this value refers to, however deep.
     pub(crate) fn refs(&self, out: &mut Vec<u32>) {
-        let mut links = Vec::new();
-        self.links(&mut links);
-        out.extend(links.into_iter().map(|(number, _)| number));
-    }
-
-    /// Every reference inside this value, with both its numbers.
-    pub(crate) fn links(&self, out: &mut Vec<(u32, u16)>) {
         match self {
-            Self::Ref(number, generation) => out.push((*number, *generation)),
-            Self::List(list) => list.iter().for_each(|item| item.links(out)),
-            Self::Dict(dict) => dict.values().for_each(|item| item.links(out)),
+            Self::Ref(number) => out.push(*number),
+            Self::List(list) => list.iter().for_each(|item| item.refs(out)),
+            Self::Dict(dict) => dict.values().for_each(|item| item.refs(out)),
             _ => {}
         }
     }
@@ -250,9 +249,7 @@ impl Value {
                 }
                 out.extend(b" >>");
             }
-            Self::Ref(number, generation) => {
-                out.extend(format!("{number} {generation} R").into_bytes());
-            }
+            Self::Ref(number) => out.extend(format!("{number} 0 R").into_bytes()),
         }
     }
 }
@@ -324,9 +321,14 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// How many values were read.
+    pub(crate) fn spent(&self) -> usize {
+        self.given - self.left
+    }
+
     /// Count what `limited` read.
     pub(crate) fn settle(&self, left: &Cell<usize>) {
-        left.set(left.get().saturating_sub(self.given - self.left));
+        left.set(left.get().saturating_sub(self.spent()));
     }
 
     pub(crate) fn peek(&self) -> Option<u8> {
@@ -445,7 +447,8 @@ impl<'a> Reader<'a> {
                     {
                         places.insert(name.clone(), start..self.at);
                     }
-                    if dict.insert(name, value).is_some() {
+                    let is_led = matches!(value, Value::Ref(_)) && KINDS.contains(&&name[..]);
+                    if is_led || dict.insert(name, value).is_some() {
                         return Err(Broken);
                     }
                 }
@@ -634,8 +637,13 @@ impl<'a> Reader<'a> {
         }
         if raw.iter().all(u8::is_ascii_digit) && !raw.is_empty() {
             let after = self.at;
-            if let Some(reference) = self.rest_of_reference(raw) {
-                return Ok(reference);
+            if let Some(generation) = self.rest_of_reference() {
+                let number = std::str::from_utf8(raw).ok();
+                let number = number.and_then(|number| number.parse().ok());
+                return match (number, generation) {
+                    (Some(number), 0) => Ok(Value::Ref(number)),
+                    _ => Err(Broken),
+                };
             }
             self.at = after;
         }
@@ -646,13 +654,12 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    fn rest_of_reference(&mut self, number: &[u8]) -> Option<Value> {
+    fn rest_of_reference(&mut self) -> Option<usize> {
         self.gap();
         let generation = self.digits().ok()?;
         self.gap();
         self.word(b"R").ok()?;
-        let number = std::str::from_utf8(number).ok()?.parse().ok()?;
-        Some(Value::Ref(number, u16::try_from(generation).ok()?))
+        Some(generation)
     }
 }
 
@@ -721,7 +728,6 @@ mod tests {
             assert_eq!(read(one).expect("reads"), read(other).expect("reads"));
         }
         assert_ne!(read(b"(1)"), read(b"1"));
-        assert_ne!(read(b"3 0 R"), read(b"3 1 R"));
         // No viewer takes the second for a width or for flags.
         assert_ne!(read(b"64"), read(b"64.0"));
         assert_ne!(read(b"<< /W [1 2] >>"), read(b"<< /W [1 2.] >>"));
@@ -751,6 +757,9 @@ mod tests {
             b"1x",
             b"truely",
             b"[1 2",
+            b"3 1 R",
+            b"<< /Subtype 9 0 R >>",
+            b"[<< /FT 9 0 R >>]",
         ] {
             assert_eq!(
                 read(bytes),

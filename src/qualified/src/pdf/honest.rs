@@ -8,8 +8,9 @@
 
 use super::changes::reasons;
 use super::forged::{APPROVAL, Desk, dict, seal, stream, waiting};
+use super::ours::tests::typeset;
 use super::shown;
-use super::tests::{certificate, cover, deflate, last_xref, refusal, update};
+use super::tests::{certificate, cover, deflate, last_size, last_xref, refusal};
 use super::value::{Dict, Value, get};
 use super::*;
 use crate::mint::*;
@@ -79,7 +80,7 @@ fn report() -> Vec<u8> {
         .iter()
         .map(|(number, body)| (*number, body.as_str()))
         .collect();
-    update(b"%PDF-1.7\n", &objects, "")
+    typeset(&objects)
 }
 
 fn packet(tool: &str) -> String {
@@ -99,7 +100,7 @@ fn page_with_field(original: &[u8]) -> String {
     let mut page = file.last().numbered(FIRST).expect("a page").clone();
     page.insert(
         b"Annots".to_vec(),
-        super::value::Value::List(vec![super::value::Value::Ref(FIELD, 0)].into()),
+        super::value::Value::List(vec![super::value::Value::Ref(FIELD)].into()),
     );
     let mut out = Vec::new();
     super::value::Value::Dict(page).write(&mut out);
@@ -115,12 +116,13 @@ fn like_itext(before: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
         table.push_str(&format!("{number} 1\n{:010} 00000 n \n", out.len()));
         out.extend(format!("{number} 0 obj\n{body}\nendobj\n").into_bytes());
     }
+    let highest = objects.iter().map(|(number, _)| *number).max();
     let at = out.len();
     out.extend(
         format!(
             "xref\n{table}trailer\n<</Info 5 0 R/Prev {}/Root 1 0 R/Size {}>>\n%iText-7.2.5\n%iText-pdfSign-7.2.5\nstartxref\n{at}\n%%EOF\n",
             last_xref(before),
-            FIELD + 10
+            last_size(before).max(highest.unwrap_or(0) as usize + 1)
         )
         .into_bytes(),
     );
@@ -198,7 +200,7 @@ fn like_acrobat(before: &[u8], plain: &[(u32, String)], packed: &[(u32, String)]
             container + 1,
             squeezed.len(),
             last_xref(before),
-            FIELD + 10
+            container + 2
         )
         .into_bytes(),
     );
@@ -237,7 +239,10 @@ impl Save {
         let mut trailer = file.last().trailer().clone();
         let mut entry = |name: &str, value| trailer.insert(name.as_bytes().to_vec(), value);
         entry("Prev", Value::number(file.last().xref_at()));
-        entry("Size", Value::number(last as usize + 1));
+        entry(
+            "Size",
+            Value::number(last_size(before).max(last as usize + 1)),
+        );
         let at = out.len();
         let trailer = written(&trailer);
         out.extend(
@@ -260,7 +265,7 @@ fn numbers(original: &[u8]) -> [u32; 5] {
     let file = File::read(original, original).expect("reads");
     let view = file.last();
     let catalog = view.catalog().expect("a catalog");
-    let number = |value: Option<&Value>| value.and_then(Value::as_ref).expect("a number").0;
+    let number = |value: Option<&Value>| value.and_then(Value::as_ref).expect("a number");
     [
         view.root().expect("a root"),
         super::changes::pages(view, &catalog).expect("pages")[0],
@@ -285,11 +290,7 @@ fn with(original: &[u8], number: u32, entries: &str) -> String {
 /// attribute.
 fn rewritten(original: &[u8], number: u32) -> String {
     let file = File::read(original, original).expect("reads");
-    let object = file
-        .last()
-        .object(number)
-        .expect("reads")
-        .expect("a packet");
+    let object = file.last().object(number).expect("a packet");
     let packet = file.stream(&object).expect("opens").into_owned();
     let packet = String::from_utf8(packet).expect("text");
     let (from, to) = ("<pdf:Keywords>", "</pdf:Keywords>");
@@ -430,7 +431,7 @@ fn programs(original: &[u8], place: Option<u32>) -> Vec<Program> {
             with_page(vec![
                 in_form(""),
                 widget(
-                    "/F 132 /NM (0b1c-7) /Ff 0 /BS << /W 1 /S /S >> /M (D:20270115080000+03'00') /MK << >>",
+                    "/F 132 /NM (0b1c-7) /Ff 0 /Border [0 0 0] /BS << /W 1 /S /S >> /M (D:20270115080000+03'00') /MK << >>",
                     "/F 132 /NM (0b1c-7) /Ff 0 /BS << /W 0 >> /M (D:20270115080000+03'00') /MK << >>",
                 ),
                 sig("/M (D:20270115080000+03'00')"),
@@ -461,15 +462,8 @@ fn programs(original: &[u8], place: Option<u32>) -> Vec<Program> {
 #[test]
 fn a_page_of_ours_signed_by_any_program_is_taken_and_lasts() {
     let plain = super::tests::typst_page();
-    let [root, page, .., place] = numbers(&plain);
-    let with_a_place = Save { before: "\n", line: "\n", note: "", after: "\n" }.to(
-        &plain,
-        &[
-            (root, with(&plain, root, &format!("<< /AcroForm << /Fields [{place} 0 R] /SigFlags 1 >> >>"))),
-            (page, with(&plain, page, &format!("<< /Annots [{place} 0 R] >>"))),
-            (place, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [70 10 130 40] /F 4 >>".into()),
-        ],
-    );
+    let place = numbers(&plain)[4];
+    let with_a_place = with_signature_place(&plain, 0, [70, 10, 130, 40]).expect("a place");
     for (original, place) in [(plain, None), (with_a_place, Some(place))] {
         let desk = Desk::on(original);
         for (name, save, objects) in programs(&desk.sheet, place) {
@@ -491,41 +485,45 @@ fn a_page_of_ours_signed_by_any_program_is_taken_and_lasts() {
 fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
     let plain = super::tests::typst_page();
     let [root, page, .., place] = numbers(&plain);
-    let field =
-        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [70 10 130 40] /F 4 >>";
-    let save = || Save {
-        before: "\n",
-        line: "\n",
-        note: "",
-        after: "\n",
-    };
-    let in_form = |objects: &str| format!("<< /AcroForm << /Fields [{objects}] /SigFlags 3 >> >>");
-    let original = save().to(
-        &plain,
-        &[
-            (root, with(&plain, root, &in_form(&format!("{place} 0 R")))),
-            (
-                page,
-                with(&plain, page, &format!("<< /Annots [{place} 0 R] >>")),
-            ),
-            (place, field.into()),
-        ],
-    );
+    let original = with_signature_place(&plain, 0, [70, 10, 130, 40]).expect("a place");
     let desk = Desk::on(original);
-    let filled = |entries: &str| {
+    let written = |entries: &str, from: &str, to: &str| {
         let widget = with(&desk.sheet, place, &format!("<< /V 40 0 R {entries} >>"));
-        desk.alone(&cover(save().to(
+        assert!(widget.contains(from), "{widget}");
+        let widget = widget.replacen(from, to, 1);
+        let save = Save {
+            before: "\n",
+            line: "\n",
+            note: "",
+            after: "\n",
+        };
+        desk.alone(&cover(save.to(
             &desk.sheet,
             &[
                 (place, widget),
                 (40, waiting(APPROVAL)),
                 (41, "<< /Annots [] >>".into()),
-            ][..2 + usize::from(entries.contains("41 0 R"))],
+            ][..2 + usize::from([entries, to].concat().contains("41 0 R"))],
         )))
     };
+    let filled = |entries: &str| written(entries, "", "");
+    // What it is and its flags are not looked up somewhere else.
+    for (from, to) in [
+        ("/Subtype /Widget", "/Subtype 41 0 R"),
+        ("/FT /Sig", "/FT 41 0 R"),
+        ("/F 4", "/F 41 0 R"),
+        ("/F 4", "/Ff 41 0 R /F 4"),
+    ] {
+        for verdict in written("", from, to) {
+            assert_ne!(verdict, "accepted", "{to}");
+        }
+    }
     for entries in [
         "",
         "/NM (x)",
+        "/F 132",
+        "/Border [0 0 0]",
+        "/Border [0 0 1]",
         "/Ff 1",
         "/BS << /W 1 >>",
         "/Rect [1 1 1 1]",
@@ -535,6 +533,14 @@ fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
     }
     for entries in [
         "/NM 5",
+        "/F 2",
+        "/F 6",
+        "/F 36",
+        "/F 4.0",
+        "/Border [0 0 90]",
+        "/Border [9 9 1]",
+        "/Border [0 0 1 [3]]",
+        "/Border 41 0 R",
         "/Ff (x)",
         "/Rect [0 0 140 90]",
         "/P 41 0 R",

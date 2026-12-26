@@ -1,22 +1,25 @@
 //! A PDF as the file we handed out plus whole revisions after it.
 //!
-//! The original is read the way a reader does, from its last cross-reference
-//! back. What was added is read the other way, from its first byte on: each
-//! byte belongs to an object, a cross-reference, a trailer or a gap, and the
-//! cross-reference names exactly the objects that are there.
+//! `ours` reads what we handed out. What was added is read here, from its
+//! first byte on: each byte belongs to an object, a cross-reference, a trailer
+//! or a gap, and the cross-reference names exactly the objects that are there.
 //!
 //! All of it is then read a second time as `rebuilt` says, without the
 //! cross-reference. Both readings have to give one document: the same root,
 //! and under each number the same object. Whatever makes a viewer stumble and
 //! rebuild the file, it finds nothing that was not looked at.
+//!
+//! Every object of a file is `4 0 obj`. Another second number is for numbers
+//! that were freed, and no revision that is taken frees one.
 
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::changes::Pages;
+use super::changes::pages;
+use super::ours::Original;
 use super::rebuilt::{Rebuilt, TRAILER_KEYS, poses};
 use super::value::{Broken, Dict, Places, Reader, Value, get, is_space};
 use crate::check::Refusal;
@@ -25,9 +28,10 @@ use crate::work::Work;
 
 /// The whole file.
 pub(crate) const MAX_FILE: usize = 96 * 1024 * 1024;
-/// Objects in one file.
+/// Objects in one file, and one more than their highest number: a viewer keeps
+/// room for each number there could be.
 const MAX_OBJECTS: usize = 2_000_000;
-/// Revisions, and cross-references in the original.
+/// Revisions after our bytes.
 const MAX_REVISIONS: usize = 64;
 /// Revisions after the one with the signature. The evidence and the first stamp
 /// take two or three and each renewal two, so this is some fifty years. Files
@@ -47,7 +51,7 @@ const MAX_GAP: usize = 8;
 const MAX_LINE_ENDS: usize = 2;
 /// White space between two values. Programs leave room for the byte range of a
 /// signature and fill what is left with spaces: iText takes 80 for it.
-const MAX_PADDING: usize = 256;
+pub(super) const MAX_PADDING: usize = 256;
 /// The widths of a compressed cross-reference in an update. iText 5 and 7 and
 /// OpenPDF write 1, up to 5 and 2 (`PdfCrossReferenceTable`, `PdfXrefTable`),
 /// PDFBox as few as its numbers need (`PDFXRefStream`), Acrobat 1, 2 to 4 and
@@ -62,8 +66,6 @@ const MAX_NOTE: usize = 128;
 #[derive(Debug, Clone)]
 pub(crate) struct Object {
     pub(crate) value: Value,
-    /// The second number of its name.
-    pub(crate) generation: u16,
     /// The stream's bytes in the file, still packed.
     pub(crate) data: Option<Range<usize>>,
     /// Where the values of the object's own dictionary sit in the file.
@@ -74,7 +76,6 @@ impl Object {
     fn packed(value: Value) -> Self {
         Self {
             value,
-            generation: 0,
             data: None,
             places: Places::new(),
         }
@@ -84,7 +85,7 @@ impl Object {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Free,
-    At { offset: usize, generation: u16 },
+    At(usize),
     Packed { container: u32, index: usize },
 }
 
@@ -97,15 +98,7 @@ struct Budget {
 }
 
 impl Budget {
-    /// Ours may be as long as it likes.
-    fn for_ours() -> Self {
-        Self {
-            opened: Cell::new(u64::MAX / 2),
-            values: Cell::new(usize::MAX / 2),
-        }
-    }
-
-    fn for_added() -> Self {
+    fn new() -> Self {
         Self {
             opened: Cell::new(MAX_OPENED),
             values: Cell::new(MAX_ADDED),
@@ -118,19 +111,6 @@ impl Budget {
             .set(left.ok_or_else(|| Refusal::new(messages::TOO_LARGE))?);
         Ok(())
     }
-}
-
-/// The bytes we handed out.
-pub(crate) struct Original<'a> {
-    bytes: &'a [u8],
-    places: Section,
-    pub(crate) trailer: Dict,
-    pub(crate) xref_at: usize,
-    pub(crate) xref_is_stream: bool,
-    read: RefCell<BTreeMap<u32, Option<Rc<Object>>>>,
-    /// Where its cross-references begin.
-    sections: Vec<usize>,
-    budget: Budget,
 }
 
 /// One update somebody appended.
@@ -147,7 +127,7 @@ pub(crate) struct Revision {
     pub(crate) end: usize,
 }
 
-fn unreadable() -> Refusal {
+pub(super) fn unreadable() -> Refusal {
     Refusal::new(messages::UNREADABLE)
 }
 
@@ -160,12 +140,12 @@ impl From<Broken> for Refusal {
 /// The original and every revision after it.
 pub(crate) struct File<'a> {
     pub(crate) bytes: &'a [u8],
-    pub(crate) original: Original<'a>,
+    pub(crate) original: Original,
     pub(crate) revisions: Vec<Revision>,
     /// The revisions that have an object under a number, in their order.
     touched: BTreeMap<u32, Vec<usize>>,
     budget: Budget,
-    pages: OnceCell<Pages>,
+    pages: OnceCell<BTreeSet<u32>>,
     /// What the whole check of this file may still cost.
     pub(crate) work: Work,
 }
@@ -180,23 +160,23 @@ pub(crate) struct View<'f, 'a> {
 impl<'a> File<'a> {
     /// Read `bytes` as `original` and what was appended to it.
     pub(crate) fn read(original: &[u8], bytes: &'a [u8]) -> Result<Self, Refusal> {
+        let work = Work::new();
+        let ours = Original::read(original, &work)?;
         if bytes.len() > MAX_FILE {
             return Err(Refusal::new(messages::TOO_LARGE));
         }
-        if original.is_empty() || !bytes.starts_with(original) {
+        if !bytes.starts_with(original) {
             return Err(Refusal::new(messages::NOT_OUR_FILE));
         }
         let mut file = Self {
             bytes,
-            original: Original::read(&bytes[..original.len()])?,
+            original: ours,
             revisions: Vec::new(),
-            budget: Budget::for_added(),
-            work: Work::new(),
+            budget: Budget::new(),
+            work,
             touched: BTreeMap::new(),
             pages: OnceCell::new(),
         };
-        file.work.bytes(original.len())?;
-        file.original.is_the_same_rebuilt()?;
         let mut at = original.len();
         let mut is_signed = false;
         let mut later = 0;
@@ -226,7 +206,6 @@ impl<'a> File<'a> {
                 touched.push(file.revisions.len());
             }
             file.revisions.push(revision);
-            file.last().references_fit()?;
         }
         Ok(file)
     }
@@ -238,12 +217,15 @@ impl<'a> File<'a> {
         }
     }
 
-    /// The pages of the original.
-    pub(crate) fn pages(&self) -> Result<&Pages, Refusal> {
+    /// The pages of the original. No revision that is taken changes which they
+    /// are, so they are looked up once, and a revision only looks at those it
+    /// touches.
+    pub(crate) fn pages(&self) -> Result<&BTreeSet<u32>, Refusal> {
         if let Some(known) = self.pages.get() {
             return Ok(known);
         }
-        let read = Pages::read(self.view(0))?;
+        let original = self.view(0);
+        let read = pages(original, &original.catalog()?)?.into_iter().collect();
         Ok(self.pages.get_or_init(|| read))
     }
 
@@ -273,10 +255,7 @@ impl<'a> File<'a> {
 
     fn revision(&self, start: usize) -> Result<Revision, Refusal> {
         let before = self.last();
-        let mut scan = Scan {
-            is_exact: true,
-            ..Scan::default()
-        };
+        let mut scan = Scan::default();
         let mut reader =
             Reader::limited(self.bytes, start, &self.budget.values).with_spaces(MAX_PADDING);
         let (section, trailer, xref_at, span) = loop {
@@ -289,7 +268,7 @@ impl<'a> File<'a> {
                 if before.xref_is_stream() {
                     return Err(unreadable());
                 }
-                let section = table(&mut reader, &self.budget, true)?;
+                let section = table(&mut reader, &self.budget)?;
                 next_line(&mut reader)?;
                 let from = reader.at;
                 reader.word(b"trailer")?;
@@ -318,8 +297,9 @@ impl<'a> File<'a> {
             }
         }
         let end = reader.at;
-        self.work.bytes(end - start)?;
-        let mut headings: Vec<usize> = scan.found.values().map(|(at, ..)| *at).collect();
+        // Both readings of it.
+        self.work.bytes(2 * (end - start))?;
+        let mut headings: Vec<usize> = scan.found.values().map(|(at, _)| *at).collect();
         headings.extend(xref_is_stream.then_some(xref_at));
         headings.sort_unstable();
         let rebuilt = Rebuilt::read(self.bytes, start..end);
@@ -345,17 +325,24 @@ impl<'a> File<'a> {
         scan.settle_lengths(self.bytes, before)?;
         let objects = scan.settle(self.bytes, &section, before)?;
         let root = get(&trailer, "Root").and_then(Value::as_ref);
-        if objects.iter().any(|(number, object)| {
-            let is_root = root.is_some_and(|(root, _)| root == *number);
-            poses(object, is_root)
-        }) {
+        if objects
+            .iter()
+            .any(|(number, object)| poses(object, root == Some(*number)))
+        {
             return Err(unreadable());
         }
-        let size = get(&trailer, "Size")
-            .and_then(Value::as_usize)
-            .ok_or_else(unreadable)?;
-        let highest = objects.keys().chain(scan.scaffolding.iter()).max();
-        if size < before.size() || highest.is_some_and(|number| *number as usize >= size) {
+        // One more than the highest number there is. A viewer that cannot make
+        // room for more gives up the cross-reference and rebuilds the file.
+        let highest = objects.keys().chain(&scan.scaffolding).max();
+        let size = highest.map_or(0, |number| *number as usize + 1);
+        let size = size.max(before.size());
+        if size > MAX_OBJECTS {
+            return Err(Refusal::new(messages::TOO_LARGE));
+        }
+        let last_row = section.keys().last();
+        if get(&trailer, "Size").and_then(Value::as_usize) != Some(size)
+            || last_row.is_some_and(|number| *number as usize >= size)
+        {
             return Err(unreadable());
         }
         Ok(Revision {
@@ -416,13 +403,10 @@ fn notes(reader: &mut Reader<'_>) -> Result<(), Refusal> {
 /// The objects of one revision, in the order they were written.
 #[derive(Default)]
 struct Scan {
-    found: BTreeMap<u32, (usize, u16, Rc<Object>)>,
-    /// Streams whose length is itself an object: the number, and the length
-    /// that was measured, with and without the line end before the keyword.
-    lengths: Vec<(u32, (u32, u16), Range<usize>)>,
+    found: BTreeMap<u32, (usize, Rc<Object>)>,
+    /// Streams whose length is itself an object: both numbers.
+    lengths: Vec<(u32, u32)>,
     scaffolding: BTreeSet<u32>,
-    /// Somebody appended this, so it has to be written the usual way.
-    is_exact: bool,
 }
 
 impl Scan {
@@ -436,86 +420,25 @@ impl Scan {
             return Err(Refusal::new(messages::TOO_LARGE));
         }
         let at = reader.at;
-        let (number, generation) = heading(reader, self.is_exact)?;
-        let (value, places) = reader.placed_dict()?;
-        reader.gap();
-        let mut data = None;
-        if reader.starts_with(b"stream") {
-            let entries = value.as_dict().ok_or_else(unreadable)?;
-            let start = stream_start(reader)?;
-            let range = match get(entries, "Length") {
-                Some(Value::Ref(to, generation)) => {
-                    let measured = measure(reader.bytes, start).ok_or_else(unreadable)?;
-                    self.lengths
-                        .push((number, (*to, *generation), measured.clone()));
-                    measured
-                }
-                Some(length) => {
-                    let length = length.as_usize().ok_or_else(unreadable)?;
-                    let end = start.checked_add(length).ok_or_else(unreadable)?;
-                    if end > reader.bytes.len() {
-                        return Err(unreadable());
-                    }
-                    start..end
-                }
-                None => return Err(unreadable()),
-            };
-            reader.at = range.end;
-            reader.spaces();
-            if reader.at - range.end > 2 {
-                return Err(unreadable());
-            }
-            reader.word(b"endstream")?;
-            reader.gap();
-            data = Some(range);
-        }
-        reader.word(b"endobj")?;
-        let object = Object {
-            value,
-            generation,
-            data,
-            places,
-        };
-        let kind = object
-            .value
-            .as_dict()
-            .filter(|_| object.data.is_some())
-            .and_then(|dict| get(dict, "Type"))
-            .cloned();
-        if matches!(kind, Some(Value::Ref(..))) {
-            return Err(unreadable());
-        }
-        if kind.as_ref().is_some_and(|kind| kind.is_name("XRef")) {
-            if self
-                .lengths
-                .last()
-                .is_some_and(|(held, ..)| *held == number)
-            {
-                return Err(unreadable());
-            }
-            let trailer = dict(object.value.clone())?;
-            let mut section = stream_section(reader.bytes, &object, budget, self.is_exact)?;
-            self.scaffolding.insert(number);
-            // It may name itself or not; both are common.
-            if let Some(place) = section.remove(&number)
-                && place
-                    != (Place::At {
-                        offset: at,
-                        generation,
-                    })
-            {
-                return Err(unreadable());
-            }
-            if self.found.contains_key(&number) {
-                return Err(unreadable());
-            }
-            return Ok(Some((section, trailer)));
-        }
-        if self
-            .found
-            .insert(number, (at, generation, Rc::new(object)))
-            .is_some()
+        let (number, object, length) = object(reader)?;
+        self.lengths.extend(length.map(|length| (number, length)));
+        let entries = object.value.as_dict().filter(|_| object.data.is_some());
+        if let Some(entries) = entries
+            && get(entries, "Type").is_some_and(|kind| kind.is_name("XRef"))
         {
+            let mut section = stream_section(reader.bytes, &object, budget)?;
+            // It may name itself or not; both are common.
+            let itself = section.remove(&number);
+            if length.is_some()
+                || itself.is_some_and(|place| place != Place::At(at))
+                || self.found.contains_key(&number)
+            {
+                return Err(unreadable());
+            }
+            self.scaffolding.insert(number);
+            return Ok(Some((section, entries.clone())));
+        }
+        if self.found.insert(number, (at, Rc::new(object))).is_some() {
             return Err(unreadable());
         }
         Ok(None)
@@ -523,23 +446,23 @@ impl Scan {
 
     /// A length that is an object of its own has to be the length we measured.
     fn settle_lengths(&mut self, bytes: &[u8], before: View<'_, '_>) -> Result<(), Refusal> {
-        for (number, (to, _), measured) in std::mem::take(&mut self.lengths) {
+        for (number, to) in std::mem::take(&mut self.lengths) {
             let length = match self.found.get(&to) {
-                Some((_, _, object)) => object.value.as_usize(),
-                None => before
-                    .object(to)?
-                    .and_then(|object| object.value.as_usize()),
+                Some((_, object)) => object.value.as_usize(),
+                None => before.object(to).and_then(|object| object.value.as_usize()),
             }
             .ok_or_else(unreadable)?;
+            let Some((_, object)) = self.found.get_mut(&number) else {
+                continue;
+            };
+            let measured = object.data.clone().ok_or_else(unreadable)?;
             let end = measured.start.checked_add(length).ok_or_else(unreadable)?;
             // The measured end includes the line end before the keyword.
             let rest = bytes.get(end..measured.end).ok_or_else(unreadable)?;
             if rest.len() > 2 || !rest.iter().copied().all(is_space) {
                 return Err(unreadable());
             }
-            if let Some((_, _, object)) = self.found.get_mut(&number) {
-                Rc::make_mut(object).data = Some(measured.start..end);
-            }
+            Rc::make_mut(object).data = Some(measured.start..end);
         }
         Ok(())
     }
@@ -556,35 +479,27 @@ impl Scan {
         for (number, place) in section {
             match *place {
                 Place::Free => {
-                    if *number != 0 && before.object(*number)?.is_some() {
+                    if before.object(*number).is_some() {
                         return Err(Refusal::new(messages::CONTENT_CHANGED));
                     }
                 }
-                Place::At { offset, generation } => match self.found.get(number) {
-                    Some((at, found, object)) if *at == offset && *found == generation => {
-                        if before.generation_now(*number)? != generation {
-                            return Err(unreadable());
-                        }
+                Place::At(offset) => match self.found.get(number) {
+                    Some((at, object)) if *at == offset => {
                         objects.insert(*number, object.clone());
                     }
                     Some(_) => return Err(unreadable()),
                     // Some programs list an untouched object again.
-                    None if before.place(*number) == Some(*place) => {}
+                    None if before.place(*number) == Some(offset) => {}
                     None => return Err(unreadable()),
                 },
                 Place::Packed { container, index } => {
-                    if self.found.contains_key(number) || before.generation_now(*number)? != 0 {
+                    if self.found.contains_key(number) {
                         return Err(unreadable());
                     }
                     if let std::collections::btree_map::Entry::Vacant(slot) =
                         opened.entry(container)
                     {
-                        let Some((_, _, object)) = self.found.get(&container) else {
-                            if before.place(*number) == Some(*place) {
-                                continue;
-                            }
-                            return Err(unreadable());
-                        };
+                        let (_, object) = self.found.get(&container).ok_or_else(unreadable)?;
                         slot.insert(open_container(bytes, object, &before.file.budget)?);
                         self.scaffolding.insert(container);
                     }
@@ -618,7 +533,7 @@ impl Scan {
         }
         // What holds the file together may not take an old object's number.
         for number in &self.scaffolding {
-            if before.object(*number)?.is_some() {
+            if before.object(*number).is_some() {
                 return Err(Refusal::new(messages::CONTENT_CHANGED));
             }
         }
@@ -636,24 +551,47 @@ fn measure(bytes: &[u8], start: usize) -> Option<Range<usize>> {
     Some(start..start + found)
 }
 
-fn heading(reader: &mut Reader<'_>, is_exact: bool) -> Result<(u32, u16), Refusal> {
-    let apart = |reader: &mut Reader<'_>| {
-        let start = reader.at;
-        reader.gap();
-        if is_exact && reader.bytes[start..reader.at] != *b" " {
-            return Err(unreadable());
-        }
-        Ok(())
-    };
+/// One object from its heading to `endobj`, and the object that says how long
+/// its stream is, when that is not written in it. The data then reaches to the
+/// keyword.
+pub(super) fn object(reader: &mut Reader<'_>) -> Result<(u32, Object, Option<u32>), Refusal> {
     let number = u32::try_from(reader.digits()?).map_err(|_| unreadable())?;
-    apart(reader)?;
-    let generation = u16::try_from(reader.digits()?).map_err(|_| unreadable())?;
-    apart(reader)?;
-    if !reader.starts_with(b"obj") || number == 0 {
+    if number == 0 || !reader.starts_with(b" 0 obj") {
         return Err(unreadable());
     }
-    reader.at += 3;
-    Ok((number, generation))
+    reader.at += b" 0 obj".len();
+    let (value, places) = reader.placed_dict()?;
+    reader.gap();
+    let (mut data, mut length) = (None, None);
+    if reader.starts_with(b"stream") {
+        let entries = value.as_dict().ok_or_else(unreadable)?;
+        let start = stream_start(reader)?;
+        let range = match get(entries, "Length") {
+            Some(Value::Ref(to)) => {
+                length = Some(*to);
+                measure(reader.bytes, start).ok_or_else(unreadable)?
+            }
+            written => {
+                let written = written.and_then(Value::as_usize).ok_or_else(unreadable)?;
+                start..start.checked_add(written).ok_or_else(unreadable)?
+            }
+        };
+        reader.at = range.end;
+        reader.spaces();
+        if reader.at - range.end > 2 {
+            return Err(unreadable());
+        }
+        reader.word(b"endstream")?;
+        reader.gap();
+        data = Some(range);
+    }
+    reader.word(b"endobj")?;
+    let object = Object {
+        value,
+        data,
+        places,
+    };
+    Ok((number, object, length))
 }
 
 fn stream_start(reader: &mut Reader<'_>) -> Result<usize, Refusal> {
@@ -668,14 +606,7 @@ fn stream_start(reader: &mut Reader<'_>) -> Result<usize, Refusal> {
     Ok(reader.at)
 }
 
-/// A number written in the dictionary itself, when the name is there.
-fn number(dict: &Dict, name: &str) -> Result<Option<usize>, Refusal> {
-    get(dict, name)
-        .map(|value| value.as_usize().ok_or_else(unreadable))
-        .transpose()
-}
-
-fn dict(value: Value) -> Result<Dict, Refusal> {
+pub(super) fn dict(value: Value) -> Result<Dict, Refusal> {
     match value {
         Value::Dict(dict) => Ok(dict),
         _ => Err(unreadable()),
@@ -684,14 +615,10 @@ fn dict(value: Value) -> Result<Dict, Refusal> {
 
 /// A classic cross-reference table. The reader stops before `trailer`.
 ///
-/// A row is twenty bytes, and a reader may go to one by counting. In an update
-/// (`is_exact`) there is no other space either.
-fn table(reader: &mut Reader<'_>, budget: &Budget, is_exact: bool) -> Result<Section, Refusal> {
+/// A row is twenty bytes, and a reader may go to one by counting. There is no
+/// other space either.
+fn table(reader: &mut Reader<'_>, budget: &Budget) -> Result<Section, Refusal> {
     let line = |reader: &mut Reader<'_>| {
-        if !is_exact {
-            reader.spaces();
-            return Ok(());
-        }
         if reader.peek() == Some(b' ') {
             reader.at += 1;
         }
@@ -705,43 +632,31 @@ fn table(reader: &mut Reader<'_>, budget: &Budget, is_exact: bool) -> Result<Sec
             return Ok(section);
         }
         let first = reader.digits()?;
-        if is_exact && reader.peek() != Some(b' ') {
+        if reader.peek() != Some(b' ') {
             return Err(unreadable());
         }
-        reader.at += usize::from(is_exact);
-        if !is_exact {
-            reader.spaces();
-        }
+        reader.at += 1;
         let count = reader.digits()?;
         line(reader)?;
         for step in 0..count {
-            let line = reader
+            let row = reader
                 .bytes
-                .get(reader.at..reader.at.saturating_add(18))
+                .get(reader.at..reader.at.saturating_add(20))
                 .ok_or_else(unreadable)?;
-            let offset = number_in(&line[..10])?;
-            let generation = number_in(&line[11..16])?;
-            if line[10] != b' ' || line[16] != b' ' {
+            let offset = number_in(&row[..10])?;
+            let generation = number_in(&row[11..16])?;
+            if row[10] != b' '
+                || row[16] != b' '
+                || !matches!(&row[18..], b" \n" | b" \r" | b"\r\n")
+            {
                 return Err(unreadable());
             }
-            let place = match line[17] {
-                b'n' => Place::At {
-                    offset,
-                    generation: u16::try_from(generation).map_err(|_| unreadable())?,
-                },
-                b'f' => Place::Free,
+            let place = match (row[17], generation) {
+                (b'n', 0) => Place::At(offset),
+                (b'f', _) => Place::Free,
                 _ => return Err(unreadable()),
             };
-            reader.at += 18;
-            if is_exact {
-                let end = reader.bytes.get(reader.at..reader.at + 2);
-                if !matches!(end, Some(b" \n" | b" \r" | b"\r\n")) {
-                    return Err(unreadable());
-                }
-                reader.at += 2;
-            } else {
-                reader.spaces();
-            }
+            reader.at += 20;
             budget.row()?;
             add(&mut section, first.checked_add(step), place)?;
         }
@@ -773,15 +688,9 @@ fn add(section: &mut Section, number: Option<usize>, place: Place) -> Result<(),
 
 /// The cross-reference a stream holds.
 ///
-/// In an update (`is_exact`) its numbers have the room real programs give them
-/// and no row has one a viewer cannot hold, also where the row says that its
-/// number is free.
-fn stream_section(
-    bytes: &[u8],
-    object: &Object,
-    budget: &Budget,
-    is_exact: bool,
-) -> Result<Section, Refusal> {
+/// Its numbers have the room real programs give them and no row has one a
+/// viewer cannot hold, also where the row says that its number is free.
+fn stream_section(bytes: &[u8], object: &Object, budget: &Budget) -> Result<Section, Refusal> {
     let entries = object.value.as_dict().ok_or_else(unreadable)?;
     let widths: Vec<usize> = get(entries, "W")
         .and_then(Value::as_list)
@@ -792,12 +701,11 @@ fn stream_section(
     let [kind_width, one_width, two_width] = widths[..] else {
         return Err(unreadable());
     };
-    let most = if is_exact { WIDTHS } else { [1, 8, 8] };
-    if one_width == 0 || widths.iter().zip(most).any(|(width, most)| *width > most) {
+    if one_width == 0 || widths.iter().zip(WIDTHS).any(|(width, most)| *width > most) {
         return Err(unreadable());
     }
     let parameters = get(entries, "DecodeParms").and_then(Value::as_list);
-    if is_exact && parameters.is_some_and(|list| list.contains(&Value::Null)) {
+    if parameters.is_some_and(|list| list.contains(&Value::Null)) {
         return Err(unreadable());
     }
     let size = get(entries, "Size")
@@ -830,16 +738,13 @@ fn stream_section(
             let one = field(kind_width, one_width);
             let two = field(kind_width + one_width, two_width);
             // The first number of a free row is the next free object.
-            if is_exact && kind == 0 && one > size as u64 {
+            if kind == 0 && one > size as u64 {
                 return Err(unreadable());
             }
-            let place = match kind {
-                0 => Place::Free,
-                1 => Place::At {
-                    offset: usize::try_from(one).map_err(|_| unreadable())?,
-                    generation: u16::try_from(two).map_err(|_| unreadable())?,
-                },
-                2 => Place::Packed {
+            let place = match (kind, two) {
+                (0, _) => Place::Free,
+                (1, 0) => Place::At(usize::try_from(one).map_err(|_| unreadable())?),
+                (2, _) => Place::Packed {
                     container: u32::try_from(one).map_err(|_| unreadable())?,
                     index: usize::try_from(two).map_err(|_| unreadable())?,
                 },
@@ -1049,229 +954,6 @@ fn paeth(left: u8, up: u8, corner: u8) -> u8 {
     }
 }
 
-impl<'a> Original<'a> {
-    fn read(bytes: &'a [u8]) -> Result<Self, Refusal> {
-        if !bytes.starts_with(b"%PDF-") {
-            return Err(unreadable());
-        }
-        let word = b"startxref";
-        let tail = bytes.len().saturating_sub(2048);
-        let found = bytes[tail..]
-            .windows(word.len())
-            .rposition(|window| window == word)
-            .ok_or_else(unreadable)?;
-        let mut reader = Reader::new(bytes, tail + found + word.len());
-        reader.spaces();
-        let xref_at = reader.digits()?;
-        let mut original = Self {
-            bytes,
-            places: Section::new(),
-            trailer: Dict::new(),
-            xref_at,
-            xref_is_stream: false,
-            read: RefCell::default(),
-            sections: Vec::new(),
-            budget: Budget::for_ours(),
-        };
-        let mut next = Some(xref_at);
-        let mut from_a_table = false;
-        let mut seen = Vec::new();
-        while let Some(at) = next {
-            if seen.contains(&at) || seen.len() >= MAX_REVISIONS {
-                return Err(unreadable());
-            }
-            seen.push(at);
-            let mut reader = Reader::new(bytes, at);
-            let (section, trailer) = if reader.starts_with(b"xref") {
-                from_a_table = true;
-                let section = table(&mut reader, &original.budget, false)?;
-                reader.gap();
-                reader.word(b"trailer")?;
-                (section, dict(reader.value()?)?)
-            } else {
-                if from_a_table {
-                    return Err(unreadable());
-                }
-                let mut scan = Scan::default();
-                reader.gap();
-                let read = scan
-                    .object(&mut reader, &original.budget)?
-                    .ok_or_else(unreadable)?;
-                if seen.len() == 1 {
-                    original.xref_is_stream = true;
-                }
-                read
-            };
-            for (number, place) in section {
-                original.places.entry(number).or_insert(place);
-            }
-            if let Some(at) = number(&trailer, "XRefStm")? {
-                original.sections.push(at);
-                let mut reader = Reader::new(bytes, at);
-                let (section, _) = Scan::default()
-                    .object(&mut reader, &original.budget)?
-                    .ok_or_else(unreadable)?;
-                for (number, place) in section {
-                    original.places.entry(number).or_insert(place);
-                }
-            }
-            original.sections.push(at);
-            next = number(&trailer, "Prev")?;
-            if original.trailer.is_empty() {
-                original.trailer = trailer;
-            }
-        }
-        if get(&original.trailer, "Encrypt").is_some()
-            || number(&original.trailer, "Size")?.is_none()
-        {
-            return Err(unreadable());
-        }
-        Ok(original)
-    }
-
-    /// Hold our own bytes against what a viewer finds that rebuilds them. A
-    /// title is somebody's text too. Of several objects under one number, and
-    /// of several trailers, the last one counts.
-    fn is_the_same_rebuilt(&self) -> Result<(), Refusal> {
-        let rebuilt = Rebuilt::read(self.bytes, 0..self.bytes.len());
-        let after_spaces = |at: usize| {
-            let mut reader = Reader::new(self.bytes, at);
-            reader.spaces();
-            reader.at
-        };
-        let mut found: Vec<(u32, usize, Option<usize>)> = Vec::new();
-        for at in &rebuilt.headings {
-            let number = Reader::new(self.bytes, *at).digits()?;
-            let number = u32::try_from(number).map_err(|_| unreadable())?;
-            found.push((number, *at, None));
-        }
-        for at in &rebuilt.packed {
-            let above = rebuilt.headings.partition_point(|heading| heading < at);
-            let (container, heading, _) = *found[..above].last().ok_or_else(unreadable)?;
-            let stream = match self.places.get(&container) {
-                Some(Place::At { offset, generation }) if after_spaces(*offset) == heading => {
-                    self.at(container, *offset, *generation)?
-                }
-                _ => return Err(unreadable()),
-            };
-            let held = open_container(self.bytes, &stream, &self.budget)?;
-            let held = held.into_iter().enumerate();
-            found.extend(held.map(|(index, (number, _))| (number, heading, Some(index))));
-        }
-        found.sort_unstable();
-        for found in found.chunk_by(|one, next| one.0 == next.0) {
-            let Some((number, at, index)) = found.last().copied() else {
-                continue;
-            };
-            let is_ours = match (self.places.get(&number), index) {
-                (Some(Place::At { offset, .. }), None) => after_spaces(*offset) == at,
-                (
-                    Some(Place::Packed {
-                        container,
-                        index: ours,
-                    }),
-                    Some(index),
-                ) => {
-                    let container = self.places.get(container);
-                    *ours == index
-                        && matches!(container, Some(Place::At { offset, .. }) if after_spaces(*offset) == at)
-                }
-                _ => false,
-            };
-            // A compressed cross-reference may leave itself out.
-            if !is_ours
-                && !self
-                    .sections
-                    .iter()
-                    .any(|section| after_spaces(*section) == at)
-            {
-                return Err(unreadable());
-            }
-        }
-        for key in TRAILER_KEYS {
-            let last = rebuilt.keys.iter().rfind(|(_, found)| *found == key);
-            let last = last
-                .map(|(at, _)| {
-                    let mut reader = Reader::new(self.bytes, *at);
-                    reader.name()?;
-                    reader.value()
-                })
-                .transpose()?;
-            if last.is_some() && last.as_ref() != get(&self.trailer, key) {
-                return Err(unreadable());
-            }
-        }
-        Ok(())
-    }
-
-    fn object(&self, number: u32) -> Result<Option<Rc<Object>>, Refusal> {
-        if let Some(known) = self.read.borrow().get(&number) {
-            return Ok(known.clone());
-        }
-        let read = match self.places.get(&number) {
-            None | Some(Place::Free) => None,
-            Some(Place::At { offset, generation }) => {
-                Some(Rc::new(self.at(number, *offset, *generation)?))
-            }
-            Some(Place::Packed { container, index }) => {
-                let Some(Place::At { offset, generation }) = self.places.get(container) else {
-                    return Err(unreadable());
-                };
-                let stream = self.at(*container, *offset, *generation)?;
-                let held = open_container(self.bytes, &stream, &self.budget)?;
-                let mut wanted = None;
-                // One opened stream answers for every object in it.
-                for (place, (name, value)) in held.into_iter().enumerate() {
-                    let here = Place::Packed {
-                        container: *container,
-                        index: place,
-                    };
-                    if self.places.get(&name) == Some(&here) {
-                        let object = Rc::new(Object::packed(value));
-                        self.read.borrow_mut().insert(name, Some(object.clone()));
-                        if name == number && place == *index {
-                            wanted = Some(object);
-                        }
-                    }
-                }
-                Some(wanted.ok_or_else(unreadable)?)
-            }
-        };
-        self.read.borrow_mut().insert(number, read.clone());
-        Ok(read)
-    }
-
-    fn at(&self, number: u32, offset: usize, generation: u16) -> Result<Object, Refusal> {
-        let mut scan = Scan::default();
-        let mut reader = Reader::new(self.bytes, offset);
-        reader.spaces();
-        if scan.object(&mut reader, &self.budget)?.is_some() {
-            return Err(unreadable());
-        }
-        let (_, found, object) = scan.found.remove(&number).ok_or_else(unreadable)?;
-        let mut object = Rc::unwrap_or_clone(object);
-        if found != generation {
-            return Err(unreadable());
-        }
-        if let Some((_, (to, _), measured)) = scan.lengths.pop() {
-            let Some(Place::At { offset, generation }) = self.places.get(&to) else {
-                return Err(unreadable());
-            };
-            let mut reader = Reader::new(self.bytes, *offset);
-            if heading(&mut reader, false)? != (to, *generation) {
-                return Err(unreadable());
-            }
-            let length = reader.value()?.as_usize().ok_or_else(unreadable)?;
-            let end = measured.start.checked_add(length).ok_or_else(unreadable)?;
-            if end > self.bytes.len() {
-                return Err(unreadable());
-            }
-            object.data = Some(measured.start..end);
-        }
-        Ok(object)
-    }
-}
-
 impl<'f> View<'f, '_> {
     fn added(&self) -> &'f [Revision] {
         &self.file.revisions[..self.revisions]
@@ -1284,75 +966,31 @@ impl<'f> View<'f, '_> {
     }
 
     /// The object under this number, or nothing when the number is not used.
-    pub(crate) fn object(&self, number: u32) -> Result<Option<Rc<Object>>, Refusal> {
+    pub(crate) fn object(&self, number: u32) -> Option<Rc<Object>> {
         let Some(index) = self.file.last_touch(number, self.revisions) else {
-            return self.file.original.object(number);
+            return self.file.original.object(number).cloned();
         };
         let object = self.file.revisions[index].objects.get(&number);
         // Without one the number is what holds the file together.
-        Ok(Some(
+        Some(
             object
                 .cloned()
                 .unwrap_or_else(|| Rc::new(Object::packed(Value::Null))),
-        ))
+        )
     }
 
-    fn place(&self, number: u32) -> Option<Place> {
-        if self.file.last_touch(number, self.revisions).is_some() {
-            return None;
+    /// Where an object of ours begins that nobody wrote again.
+    fn place(&self, number: u32) -> Option<usize> {
+        match self.file.last_touch(number, self.revisions) {
+            Some(_) => None,
+            None => self.file.original.place(number),
         }
-        self.file.original.places.get(&number).copied()
-    }
-
-    /// The generation an object number is used with.
-    pub(crate) fn generation(&self, number: u32) -> Option<u16> {
-        match self.file.original.places.get(&number) {
-            Some(Place::At { generation, .. }) => Some(*generation),
-            Some(Place::Packed { .. }) => Some(0),
-            _ => None,
-        }
-    }
-
-    /// The generation an object has, or a new one begins with.
-    fn generation_now(&self, number: u32) -> Result<u16, Refusal> {
-        Ok(self.object(number)?.map_or(0, |object| object.generation))
-    }
-
-    /// Every reference the last revision brought names an object by both its
-    /// numbers. One that does not leads nowhere for one reader and to the
-    /// object for another.
-    fn references_fit(&self) -> Result<(), Refusal> {
-        let Some(revision) = self.added().last() else {
-            return Ok(());
-        };
-        let mut links = Vec::new();
-        for object in revision.objects.values() {
-            object.value.links(&mut links);
-        }
-        revision
-            .trailer
-            .values()
-            .for_each(|value| value.links(&mut links));
-        for (number, generation) in links {
-            if self
-                .object(number)?
-                .is_some_and(|object| object.generation != generation)
-            {
-                return Err(unreadable());
-            }
-        }
-        Ok(())
     }
 
     /// The dictionary under this number.
     pub(crate) fn numbered(&self, number: u32) -> Result<Dict, Refusal> {
-        let object = self.object(number)?.ok_or_else(unreadable)?;
+        let object = self.object(number).ok_or_else(unreadable)?;
         dict(self.file.copied(&object.value)?)
-    }
-
-    /// The reference that leads to this object.
-    pub(crate) fn reference(&self, number: u32) -> Result<Value, Refusal> {
-        Ok(Value::Ref(number, self.generation_now(number)?))
     }
 
     pub(crate) fn trailer(&self) -> &'f Dict {
@@ -1370,9 +1008,7 @@ impl<'f> View<'f, '_> {
     pub(crate) fn xref_is_stream(&self) -> bool {
         self.added()
             .last()
-            .map_or(self.file.original.xref_is_stream, |revision| {
-                revision.xref_is_stream
-            })
+            .is_some_and(|revision| revision.xref_is_stream)
     }
 
     pub(crate) fn size(&self) -> usize {
@@ -1383,18 +1019,15 @@ impl<'f> View<'f, '_> {
 
     /// The value itself, or what its reference leads to.
     pub(crate) fn resolve(&self, value: &Value) -> Result<Value, Refusal> {
-        let Value::Ref(mut number, mut generation) = *value else {
+        let Value::Ref(mut number) = *value else {
             return self.file.copied(value);
         };
         for _ in 0..MAX_HOPS {
-            let Some(object) = self.object(number)? else {
+            let Some(object) = self.object(number) else {
                 return Ok(Value::Null);
             };
-            if object.generation != generation {
-                return Err(unreadable());
-            }
             match object.value {
-                Value::Ref(next, its) => (number, generation) = (next, its),
+                Value::Ref(next) => number = next,
                 ref found => return self.file.copied(found),
             }
         }
@@ -1411,7 +1044,6 @@ impl<'f> View<'f, '_> {
     pub(crate) fn root(&self) -> Result<u32, Refusal> {
         get(self.trailer(), "Root")
             .and_then(Value::as_ref)
-            .map(|(number, _)| number)
             .ok_or_else(unreadable)
     }
 

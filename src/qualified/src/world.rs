@@ -8,7 +8,7 @@ use crate::der::{self, sequence, tlv};
 use crate::evidence::Answers;
 use crate::loaded::{Loaded, Trust};
 use crate::mint::*;
-use crate::pdf::{File, Kind, append_field};
+use crate::pdf::{File, Kind, append_field, typeset};
 
 /// A statement of the time, as a server may write it wrongly.
 #[derive(Default, Clone)]
@@ -246,28 +246,21 @@ impl Answers for World {
     }
 }
 
-/// A one-page PDF.
+/// A one-page PDF in the shape of ours.
 pub(crate) fn paper() -> Vec<u8> {
-    let mut pdf = b"%PDF-1.7\n".to_vec();
-    let mut table = String::from("0000000000 65535 f \n");
-    for (index, body) in [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
-        "<< /Length 28 >>\nstream\n0 0 50 50 re f % pH is 6.5 \nendstream",
-    ]
-    .iter()
-    .enumerate()
-    {
-        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
-        pdf.extend(format!("{} 0 obj\n{body}\nendobj\n", index + 1).into_bytes());
-    }
-    let at = pdf.len();
-    pdf.extend(
-        format!("xref\n0 5\n{table}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n")
-            .into_bytes(),
-    );
-    pdf
+    typeset(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+        ),
+        (
+            4,
+            "<< /Length 28 >>\nstream\n0 0 50 50 re f % pH is 6.5 \nendstream",
+        ),
+        (5, "<< /Title (Report 7) >>"),
+    ])
 }
 
 impl World {

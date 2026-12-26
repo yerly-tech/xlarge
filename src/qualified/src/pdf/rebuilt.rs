@@ -2,12 +2,12 @@
 //!
 //! Such a viewer goes through the bytes from the first to the last. It takes
 //! every `4 0 obj` for an object, opens every stream that calls itself an
-//! object stream for the objects inside, whoever refers to it, and takes the
-//! last `/Root 1 0 R` for the place where the document begins. It cannot tell
-//! that such words were in a string, a comment or a stream. This finds what
-//! any of three viewers would find: Poppler 26.12.0 (`XRef::constructXRef`),
-//! pdf.js 4.10.38 (`XRef.indexObjects`) and MuPDF 1.28.2 (`pdf_repair_xref`).
-//! `file` then holds it against its own reading.
+//! object stream for the objects inside, whoever refers to it (`poses` keeps
+//! those out), and takes the last `/Root 1 0 R` for the place where the document
+//! begins. It cannot tell that such words were in a string, a comment or a
+//! stream. This finds what any of three viewers would find: Poppler 26.12.0
+//! (`XRef::constructXRef`), pdf.js 4.10.38 (`XRef.indexObjects`) and MuPDF
+//! 1.28.2 (`pdf_repair_xref`). `file` then holds it against its own reading.
 
 use std::ops::Range;
 
@@ -17,7 +17,6 @@ use super::value::{Value, get, is_delimiter, is_space};
 /// What a dictionary has that says where a document begins or how it opens.
 /// MuPDF takes one that has it for a trailer without the word.
 pub(super) const TRAILER_KEYS: [&str; 3] = ["Root", "Encrypt", "Info"];
-const PACKED: &str = "ObjStm";
 
 /// The places of what a viewer would take, in the order of the file.
 #[derive(Default)]
@@ -28,8 +27,6 @@ pub(super) struct Rebuilt {
     pub(super) trailers: Vec<usize>,
     /// Each trailer key with a value that a trailer may have.
     pub(super) keys: Vec<(usize, &'static str)>,
-    /// Each name of an object stream.
-    pub(super) packed: Vec<usize>,
 }
 
 /// What comes next at some place, behind any spaces and comments.
@@ -117,14 +114,10 @@ impl Rebuilt {
         found.headings.reverse();
         found.trailers.reverse();
         found.keys.reverse();
-        found.packed.reverse();
         found
     }
 
     fn name(&mut self, at: usize, name: &[u8], behind: Ahead) {
-        if spells(name, PACKED) {
-            self.packed.push(at);
-        }
         if matches!(behind, Ahead::Reference | Ahead::Dictionary)
             && let Some(key) = TRAILER_KEYS.iter().find(|key| spells(name, key))
         {
@@ -173,7 +166,7 @@ pub(super) fn poses(object: &Object, is_root: bool) -> bool {
     let is = |name| get(dict, "Type").is_some_and(|kind: &Value| kind.is_name(name));
     let is_stream = object.data.is_some();
     is("XRef")
-        || is(PACKED)
+        || is("ObjStm")
         || is("Catalog") && !is_root
         || has("Root")
         || is_stream && (has("W") || has("N") && has("First"))
@@ -244,7 +237,5 @@ mod tests {
         ] {
             assert_eq!(found(text), (vec![], vec![]), "{text:?}");
         }
-        let packed = |text: &str| Rebuilt::read(text.as_bytes(), 0..text.len()).packed;
-        assert_eq!(packed("<< /Type/Obj#53tm /ObjStms 1"), vec![8]);
     }
 }

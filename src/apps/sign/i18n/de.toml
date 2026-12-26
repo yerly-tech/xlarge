@@ -11,6 +11,7 @@
 "qualified.unreadable" = "Die Datei konnte nicht als PDF gelesen werden. Die Signatur wurde nicht angenommen."
 "qualified.too_large" = "Die Datei ist größer als erlaubt. Die Signatur wurde nicht angenommen."
 "qualified.not_our_file" = "Das ist nicht die hier heruntergeladene Datei, oder das Signaturprogramm hat sie neu geschrieben. Signieren Sie die heruntergeladene Datei unverändert."
+"qualified.not_written_here" = "Das Original dieses Dokuments ist keine Datei, die dieses Produkt druckt, daher ist kein Vergleich möglich. Laden Sie das Dokument hier erneut herunter und signieren Sie diese Datei. Die Signatur wurde nicht angenommen."
 "qualified.no_signature" = "Die Datei enthält keine Signatur."
 "qualified.more_than_one" = "Die Datei enthält mehr als eine Signatur. Erwartet wird eine."
 "qualified.content_changed" = "Der Inhalt der Datei wurde geändert. Die Signatur wurde nicht angenommen."

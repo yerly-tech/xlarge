@@ -1,7 +1,18 @@
 # xlarge-qualified
 
-Qualified electronic signatures on a PDF. The private key never comes here,
-this crate opens no socket, and neither community server depends on it.
+Qualified electronic signatures on a PDF, checked against somebody who wants us
+to take a paper that says something else. That attacker has the PDF we handed
+out and loads a file back to us. They can write any bytes they like after ours,
+in any order and as often as they like, before the signature and after it, and
+they can buy timestamps or make their own. They cannot change what we handed
+out: the caller gives us the original from its own store, it was written by our
+own typesetter, and a file that was not is refused before anything else is
+looked at. They cannot sign as the person we named, and they cannot make a
+listed root vouch for them. A person who really signs is not trusted either:
+what they sign has to be our report and nothing beside it.
+
+The private key never comes here, this crate opens no socket, and neither
+community server depends on it.
 
 `issue` signs with a card that answers through this product. The rest of this
 page is the second road: a person downloads our PDF, signs it with any program
@@ -22,12 +33,32 @@ again in ten years, with nothing but itself and the listed roots?
 | `renew` | adds the evidence for the last stamp and a further stamp, before the last stamp's certificate ends | `Answers` and `Stamper` |
 | `check_carried` | checks a lasting file from what it carries, at the time its stamps prove | none |
 
+Each of them first asks whether the original is a file of ours, by its shape.
+
+`with_signature_place` puts an empty place for the signature on a page of a
+report before it is handed out. The product does not use it yet.
+
 `Trust` holds the roots, any extra intermediates and the accepted timestamp
 policies. They are the caller's configuration. Nothing here fetches a root.
 
 ## What is decided
 
-1. **The file.** The original is an unchanged prefix. What follows is read as
+1. **The original.** Only a file our own typesetter wrote is an original. Its
+   shape was measured on the reports, invoices, labels, rolls and long lists the
+   product writes, with typst 0.15.1:
+   - the header typst writes, then the objects 1 to n in that order with nothing
+     between them, each once, none packed, all of generation 0;
+   - one classic cross-reference, written the one way typst writes it, and a
+     trailer with `/Size`, `/Root`, `/Info` and `/ID`, where `/Size` is one
+     more than n; then the end of the file;
+   - no form, no field and no annotation but links, and at most one empty place
+     for a signature, exactly as `with_signature_place` writes it;
+   - nothing that a viewer which rebuilds the file would find beside that.
+
+   Everything else is `qualified.not_written_here`. A test typesets every kind
+   and checks it (`pdf::ours::tests::what_typst_writes_has_the_shape_of_ours`),
+   so a typst that writes another shape fails there and not at a customer.
+2. **The file.** The original is an unchanged prefix. What follows is read as
    whole revisions, byte by byte: objects, a cross-reference that names exactly
    those objects, a trailer. A byte that belongs to nothing is refused, and so
    is an object nothing uses. An object under an old number may differ only
@@ -57,30 +88,37 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    byte; metadata; the drawing of a signature; packed objects and the
    cross-reference. Any other stream is refused, and so is one whose `/Type`
    says something else.
-   **A cross-reference after our bytes is written one way.** Compressed, it has
-   `/FlateDecode` or no filter, no `null` in a list, columns no wider than one,
-   five and two bytes, and free rows that point inside the file. As a table it
-   has no room in it. The end is `startxref`, the number, `%%EOF` and at most
-   two line ends.
-2. **What a reader sees.** A signature drawn on the page is refused, because a
+   **A cross-reference after our bytes is written one way.** Its `/Size` is one
+   more than the highest number in the file, no less and no more: a viewer that
+   cannot make room for more gives the cross-reference up and rebuilds the file.
+   Every object has generation 0. Compressed, it has `/FlateDecode` or no filter,
+   no `null` in a list, columns no wider than one, five and two bytes, and free
+   rows that point inside the file. As a table it has no room in it. The end is
+   `startxref`, the number, `%%EOF` and at most two line ends.
+   **What says what an object is stands in the object.** A type, a subtype, a
+   field type or a flag behind a reference is refused and never passed over.
+3. **What a reader sees.** A signature drawn on the page is refused, because a
    drawing can cover a result. It is allowed only in an empty signature field
    the original already had, and only for the one signature. Nothing that is
    filled or added after it may be seen, and a timestamp never: anybody can buy
-   one. The form may say how fields are drawn (`/DA`, `/DR`) only when no field
-   and no free text listens to it, also when the report had no form before.
-   PDFBox writes both into every form it opens.
+   one. The form may gain how fields are drawn (`/DA`, `/DR`): PDFBox writes both
+   into every form it opens, and nothing in a report of ours listens to them.
    After the signature the form gains nothing else but its fields and its
    signature flags. The place for the signature may gain what programs write
-   into it: its page, a name, flags, a border and a picture. A picture is seen
-   only there, and only its own description is checked, not what it draws.
-3. **The signature.** Exactly one approval signature. Its byte range covers the
+   into it: its page, a name, a border, a picture and the flags that make it
+   print, locked or not (4 or 132). A border is `[0 0 0]` or `[0 0 1]`. A place
+   that was added hidden is not shown later. A picture is seen only in the place
+   of ours, and only its own description is checked, not what it draws.
+4. **The signature.** Exactly one approval signature. Its byte range covers the
    whole revision except its own contents. After it only evidence and document
-   timestamps may come. A certifying signature is refused.
-4. **Algorithms.** RSA of 2048 bits and up with PKCS#1 v1.5 or PSS, ECDSA on
+   timestamps may come. A certifying signature is refused. A timestamp kept beside
+   the notes on a signature (`/VRI` with `/TS`) is read and has to be a timestamp
+   token to its last byte, but it proves no time here.
+5. **Algorithms.** RSA of 2048 bits and up with PKCS#1 v1.5 or PSS, ECDSA on
    P-256 and P-384, SHA-256, SHA-384 and SHA-512. SHA-1 signs nothing here. An
    OCSP question still names its certificate by a SHA-1 hash, because that is
    the form every responder answers (RFC 6960). It is a name, not a proof.
-5. **The certificate.** A chain through intermediates to a listed root, each
+6. **The certificate.** A chain through intermediates to a listed root, each
    link with its dates, its right to sign certificates and its path length. The
    signer's certificate is for signing, says it is qualified, is not a seal's,
    and carries the national id of a named person. If it insists on extended
@@ -94,7 +132,7 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    The person's number may be written alone or as ETSI EN 319 412-1 does,
    `PNOTR-` or `IDCTR-` before the eleven digits. A number of another country
    is compared with its front, as it is written.
-6. **Revocation.** An OCSP answer or a CRL counts when the issuer signed it, or
+7. **Revocation.** An OCSP answer or a CRL counts when the issuer signed it, or
    a responder the issuer delegated, when it is about this certificate, and
    when it is in date for the moment it is asked about. No usable answer means
    "could not be checked". Every certificate below the root is asked about.
@@ -107,7 +145,7 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    earlier one of that day and the day of the revocation counts. An answer
    with a part that has to be understood and is not is no "good" from
    anybody. A list of changes only is not a list.
-7. **Time.** Without a stamp we trust, the moment is now. With one, it is the
+8. **Time.** Without a stamp we trust, the moment is now. With one, it is the
    time the stamp proves: a certificate revoked after that time still signed
    validly, one revoked before did not. This is ETSI EN 319 102-1 V1.3.1,
    5.5.4, step 4 a: without a trusted time the best time known is now, so a
@@ -115,20 +153,20 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    a key was stolen but not since when, the same rule holds with the day of the
    revocation: a signature stamped before that day stands, because it is the
    earliest day anybody named.
-8. **Stamps.** An RFC 3161 request with a nonce. The reply must carry the same
+9. **Stamps.** An RFC 3161 request with a nonce. The reply must carry the same
    nonce and imprint, an accepted policy, a certificate that is for time
    stamping only, and a chain to a listed root.
-9. **Hostile input.** Sizes, nesting, counts and offsets are bounded and
+10. **Hostile input.** Sizes, nesting, counts and offsets are bounded and
    nothing panics. A value that is not what it should be is a refusal and
    never something to go on without: what says how a stream opens is written
-   in the stream's own dictionary, a reference names its object by both
-   numbers, and a classic table does not follow a stream.
-10. **Work.** The file is hashed once for each algorithm and each answer, list
+   in the stream's own dictionary, and a classic table does not follow a stream.
+11. **Work.** The file is hashed once for each algorithm and each answer, list
    and link between certificates is checked once, however many stamps lean on
    it. An answer costs the signatures it makes us check, at most five, and a
    string its bytes; what one revision left as it was is not copied for the
-   next. The sum is counted, both readings in it, and a file that needs more than about a second and
-   a half of one core is refused, on every machine or on none. Its limits:
+   next. The sum is counted, both readings and the look at the original in it,
+   and a file that needs more than about a second and a half of one core is
+   refused, on every machine or on none. Its limits:
    96 MiB, 64 revisions, 20 of them after the signature (files in use have
    fewer than ten, and each renewal takes two), 512 pieces of evidence, 24 MiB
    for one list, 128 KiB
@@ -165,9 +203,14 @@ it, and what to do where there is something to do.
   "print".
 - A file with more than 20 revisions after the signature. The person loads the
   file as it was right after signing.
-- A table after a compressed cross-reference, or both at once. None of the
-  libraries we read (iText 5 and 7, OpenPDF, PDFBox) writes that. The person
-  signs the downloaded file with another program.
+- An original that our typesetter did not write as it stands. An invoice with its
+  Factur-X data inside is one: another library writes that file again.
+- A table after a compressed cross-reference, or both at once. Our own files have
+  a classic table, and iText 5, OpenPDF and PDFBox add a classic table to such a
+  file. A compressed cross-reference after our table, as Acrobat may write it, is
+  taken. So the refused order comes up only when a second program saves the file
+  after one that compressed. The person signs the downloaded file with one
+  program.
 - A program that adds a file, a script, a layer or any other stream of its own
   beside the signature. The person turns that off, or signs with another
   program.
@@ -188,8 +231,8 @@ Limits to know:
   file is no longer the one we handed out. So is one that leaves unused objects
   behind. No real signing program or provider has been tried yet: the files in
   the tests are written as the sources of iText 5, OpenPDF and PDFBox say, and
-  for Acrobat, which has no public source, as we know its files. Kamu SM's own program is built on PDFBox since 2021 and
-  was built on iText before.
+  for Acrobat, which has no public source, as we know its files. Kamu SM's own
+  program is built on PDFBox since 2021 and was built on iText before.
 - A file `issue` signed is checked by `check_signed_pdf`, not by these calls.
 - The issuer may delegate its answers to a responder. Whether that responder's
   own certificate was revoked is not asked.
@@ -211,6 +254,9 @@ Every file, certificate, answer and stamp is minted in the tests.
       2026-12-24)
 - [x] a stale OCSP answer, one signed by a stranger, a silent source
       (`loaded::tests`, `revocation::tests`, 2026-12-24)
+- [x] every kind of file the typesetter writes has the shape of an original, and
+      a file with any other shape is refused at once (`pdf::ours::tests`,
+      2026-12-26)
 - [x] an update that hides or replaces content, and a second signature
       (`pdf::tests`, 2026-12-24)
 - [x] truncated and random files
@@ -226,9 +272,9 @@ Every file, certificate, answer and stamp is minted in the tests.
       do it is taken and made to last
       (`pdf::honest::a_page_of_ours_signed_by_any_program_is_taken_and_lasts`,
       2026-12-26)
-- [x] 815,000 random changes to good files in fifteen minutes, half of them to
-      a compressed cross-reference and the streams it leads to: none panics,
-      none takes 0.1 s, and Poppler shows nothing new for the 9,750 that are
+- [x] 770,000 random changes to good files in fifteen minutes, a third of them
+      to a compressed cross-reference and the streams it leads to: none panics,
+      none takes 0.01 s, and Poppler shows nothing new for the 14,364 that are
       taken (`pdf::forged::random_changes_are_refused_or_change_nothing`,
       ignored, release build, 2026-12-26)
 - [x] the heaviest uploads take less than half a second on an Apple laptop, the

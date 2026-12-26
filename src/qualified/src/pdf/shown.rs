@@ -12,8 +12,8 @@
 use std::collections::BTreeSet;
 
 use super::changes::{
-    differing, is_drawn, is_filled_in, is_signature_field, is_widget, leans_on_the_form, list,
-    notes_of, same, shows_a_widget,
+    differing, is_drawn, is_filled_in, is_signature_field, is_widget, list, notes_of, same,
+    shows_a_widget, touched_pages,
 };
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
@@ -58,17 +58,8 @@ pub(super) fn unchanged(file: &File<'_>, signed_in: usize) -> Result<(), Refusal
     };
     for (name, value) in &catalog {
         if !BESIDE.contains(&name.as_slice()) {
-            shown.follow(original, value)?;
+            shown.follow(original, value);
         }
-    }
-    let form = form(original, &catalog)?;
-    for (name, value) in &form {
-        if !matches!(name.as_slice(), b"Fields" | b"SigFlags") {
-            shown.follow(original, value)?;
-        }
-    }
-    for field in list(original, get(&form, "Fields"))? {
-        shown.follow(original, &field)?;
     }
     for index in 0..file.revisions.len() {
         if index > signed_in {
@@ -90,21 +81,17 @@ impl Shown<'_, '_> {
     }
 
     /// Note every object `value` leads to. The catalog is looked at by itself.
-    fn follow(&mut self, view: View<'_, '_>, value: &Value) -> Result<(), Refusal> {
+    fn follow(&mut self, view: View<'_, '_>, value: &Value) {
         let mut waiting = Vec::new();
         links(value, &mut waiting);
-        while let Some((number, generation)) = waiting.pop() {
-            if number == self.root || !self.objects.insert(number) {
-                continue;
-            }
-            if let Some(object) = view.object(number)? {
-                if object.generation != generation {
-                    return Err(Refusal::new(messages::UNREADABLE));
-                }
+        while let Some(number) = waiting.pop() {
+            if number != self.root
+                && self.objects.insert(number)
+                && let Some(object) = view.object(number)
+            {
                 links(&object.value, &mut waiting);
             }
         }
-        Ok(())
     }
 
     fn step(&mut self, index: usize) -> Result<(), Refusal> {
@@ -128,7 +115,7 @@ impl Shown<'_, '_> {
             .chain(&revision.scaffolding)
             .copied()
             .collect();
-        let pages = self.file.pages()?.touched_by(before, &numbers)?;
+        let pages = touched_pages(before, &numbers)?;
         // The pages, and the lists of annotations that are objects of their own.
         let mut listed = pages.clone();
         for page in &pages {
@@ -140,7 +127,7 @@ impl Shown<'_, '_> {
             .filter(|number| self.objects.contains(number) && !listed.contains(number))
             .collect();
         for number in &touched {
-            match (before.object(*number)?, after.object(*number)?) {
+            match (before.object(*number), after.object(*number)) {
                 (Some(old), Some(new)) if same(self.file, &old, &new) => {}
                 (Some(old), Some(new)) if places.contains(number) => {
                     let (Some(old), Some(new)) = (old.value.as_dict(), new.value.as_dict()) else {
@@ -161,9 +148,9 @@ impl Shown<'_, '_> {
         for field in list(view, get(form, "Fields"))? {
             let dict = view.dict(Some(&field))?;
             if is_signature_field(&dict) && get(&dict, "V").is_none() {
-                places.extend(field.as_ref().map(|(number, _)| number));
+                places.extend(field.as_ref());
                 let kids = list(view, get(&dict, "Kids"))?;
-                places.extend(kids.iter().filter_map(Value::as_ref).map(|(kid, _)| kid));
+                places.extend(kids.iter().filter_map(Value::as_ref));
             }
         }
         Ok(places)
@@ -181,7 +168,7 @@ impl Shown<'_, '_> {
                 return self.refuse();
             }
             if let Some(value) = new.get(name) {
-                self.follow(after, value)?;
+                self.follow(after, value);
             }
         }
         let is_seen = if self.signed {
@@ -225,11 +212,8 @@ impl Shown<'_, '_> {
         for name in differing(old, new) {
             match (name, new.get(name)) {
                 (b"Fields" | b"SigFlags", _) => {}
-                (b"DA" | b"DR", Some(value))
-                    if !old.contains_key(name)
-                        && !leans_on_the_form(before, &before.catalog()?)? =>
-                {
-                    self.follow(after, value)?;
+                (b"DA" | b"DR", Some(value)) if !old.contains_key(name) => {
+                    self.follow(after, value);
                 }
                 (b"NeedAppearances", Some(Value::Bool(false))) if !self.signed => {}
                 _ => return self.refuse(),
@@ -255,7 +239,7 @@ impl Shown<'_, '_> {
                 left.next();
                 continue;
             }
-            let Some((number, _)) = item.as_ref() else {
+            let Some(number) = item.as_ref() else {
                 return self.refuse();
             };
             let dict = after.dict(Some(item))?;
@@ -264,7 +248,7 @@ impl Shown<'_, '_> {
                 None => Dict::new(),
             };
             let acts = get(&dict, "A").is_some() || get(&dict, "AA").is_some();
-            if before.object(number)?.is_some()
+            if before.object(number).is_some()
                 || !(is_signature_field(&dict) || is_signature_field(&parent))
                 || acts
                 || !is_widget(&dict)
@@ -272,7 +256,7 @@ impl Shown<'_, '_> {
             {
                 return self.refuse();
             }
-            self.follow(after, item)?;
+            self.follow(after, item);
         }
         if left.next().is_some() {
             return self.refuse();
@@ -283,9 +267,9 @@ impl Shown<'_, '_> {
 
 /// Every reference in a value. An entry of an outline names its place in the
 /// structure tree, which no page shows and which grows with a signature.
-fn links(value: &Value, out: &mut Vec<(u32, u16)>) {
+fn links(value: &Value, out: &mut Vec<u32>) {
     match value {
-        Value::Ref(number, generation) => out.push((*number, *generation)),
+        Value::Ref(number) => out.push(*number),
         Value::List(list) => list.iter().for_each(|item| links(item, out)),
         Value::Dict(dict) => {
             let is_entry = is_outline_entry(dict);
