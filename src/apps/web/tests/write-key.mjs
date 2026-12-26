@@ -95,6 +95,11 @@ const saying = (said, request) => outcomeOf({
 });
 if (!saying("done; repeat").repeat) throw new Error("a repeat was not seen");
 if (saying("done").repeat) throw new Error("a first answer was taken for a repeat");
+// What an answer calls itself is neither a repeat nor a first answer.
+for (const body of [{ id: "departments:1", repeated: true }, { id: "departments:1" }]) {
+  const { became, repeat } = outcomeOf(new Response(JSON.stringify(body)));
+  if (became !== "unknown" || repeat) throw new Error(`a field of the answer was read: ${JSON.stringify(body)}`);
+}
 if (saying("waiting", "one").request !== "one") throw new Error("the request a write waits for was lost");
 if (answerKept("auth.sign_in")) throw new Error("a sign-in can be finished from a repeat");
 if (!answerKept("customer_portal.open")) {

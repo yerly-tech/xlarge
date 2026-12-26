@@ -76,16 +76,21 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
     },
   };
   const writes: unknown[] = [];
+  const keys: (string | null)[] = [];
   await page.route("**/api/v1/action", async (route) => {
     const body = route.request().postDataJSON();
     const call = typeof body.action === "string" ? body : body.action;
     if (["agents.ask", "help.ask"].includes(call.name ?? call.action)) {
-      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step] } });
+      return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
     }
     if ((call.name ?? call.action) !== step.action) return route.continue();
     writes.push(call.context);
+    keys.push(await route.request().headerValue("idempotency-key"));
     if (writes.length === 1) return route.fulfill({ status: 422, json: { code: "action.bad_input" } });
-    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: null });
+    // An answer that does not say what became of the write is asked about once
+    // more under the same key, and the person is told what the door says then.
+    if (writes.length === 2) return route.fulfill({ json: null });
+    return route.fulfill({ headers: { "x-xl-outcome": "done; repeat" }, json: null });
   });
   await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
   const bubble = page.getByRole("dialog", { name: text("helper.title") });
@@ -118,7 +123,9 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   });
   await expect(bubble).toContainText(text("agents.outcome.taken"));
   await expect(card).toHaveCount(0);
-  expect(writes).toEqual([input, input]);
+  expect(writes).toEqual([input, input, input]);
+  expect(keys[1]).toBeTruthy();
+  expect(keys[2]).toBe(keys[1]);
 });
 
 test("a card says what will be removed, and one that cannot be shown whole has no press", { tag: "@path" }, async ({ page }) => {
@@ -130,7 +137,7 @@ test("a card says what will be removed, and one that cannot be shown whole has n
   await page.route("**/api/v1/action", async (route) => {
     const { action } = route.request().postDataJSON();
     if (["agents.ask", "help.ask"].includes(typeof action === "string" ? action : action.name)) {
-      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step] } });
+      return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
     }
     return route.continue();
   });
@@ -165,7 +172,7 @@ for (const source of ["bubble", "form"] as const) {
       const { action } = request.postDataJSON();
       const called = typeof action === "string" ? action : action.name;
       if (called === "agents.ask" || called === "help.ask") {
-        return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step] } });
+        return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
       }
       if (called !== step.action) return route.continue();
       keys.push(await request.headerValue("idempotency-key"));
@@ -248,7 +255,7 @@ test("the first waiting card keeps focus and shows each journal line", { tag: "@
   await page.route("**/api/v1/action", (route) => {
     const { action } = route.request().postDataJSON();
     if (action !== "agents.ask" && action !== "help.ask") return route.continue();
-    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step, step] } });
+    return route.fulfill({ json: { covered: true, used: [], steps: [step, step] } });
   });
   await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
   const bubble = page.getByRole("dialog", { name: text("helper.title") });
@@ -288,7 +295,7 @@ test("the first waiting card keeps focus and shows each journal line", { tag: "@
   await expect(bubble.getByText(text("agents.outcome.taken"), { exact: true }).last()).toBeFocused();
 });
 
-for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "session ended", "continue"]) {
+for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "session ended", "never said", "continue"]) {
   test(`a prepared write in the bubble — ${leave}`, { tag: "@path" }, async ({ page, context }) => {
     const token = await signIn(page);
     const text = await labels(page);
@@ -306,17 +313,20 @@ for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "
         if (call.context.resume) {
           continued++;
           expect(call.context.resume).toEqual(resume);
-          return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { steps: [{ ...step, action: "sales.add_line" }],
+          return route.fulfill({ json: { steps: [{ ...step, action: "sales.add_line" }],
             resume: { ...resume, keys: [unique()] } } });
         }
-        return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step], resume } });
+        return route.fulfill({ json: { covered: true, used: [], steps: [step], resume } });
       }
       if (!["sales.create_quote", "sales.add_line"].includes(name)) return route.continue();
       writes.push(name);
       expect(await request.headerValue("idempotency-key")).toBe(resume.keys[0]);
       if (leave === "lost answer") return route.abort();
       if (leave === "session ended") return route.fulfill({ status: 401, json: { code: "auth.required" } });
-      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { id: "made" } });
+      // The first answer does not say what became of the write; asked again
+      // under the same key, the door says it, or still does not.
+      if (writes.length === 1 || leave === "never said") return route.fulfill({ json: { id: "made" } });
+      return route.fulfill({ headers: { "x-xl-outcome": "done; repeat" }, json: { id: "made" } });
     });
     await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
     const bubble = page.getByRole("dialog", { name: text("helper.title") });
@@ -350,12 +360,15 @@ for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "
         await expect.poll(() => continued).toBe(1);
       } else if (leave === "lost answer") {
         await expect(bubble).toContainText(text("agents.outcome.uncertain"));
+      } else if (leave === "never said") {
+        await expect(bubble).toContainText(text("shell.write_unknown"));
+        await expect(bubble.getByText(text("agents.outcome.taken"), { exact: true })).toHaveCount(0);
       } else {
         await expect(card).toBeHidden();
       }
-      expect(writes).toEqual([step.action]);
     }
     expect(continued).toBe(leave === "continue" ? 1 : 0);
-    expect(writes.length).toBe(["lost answer", "session ended", "continue"].includes(leave) ? 1 : 0);
+    const sent = { "lost answer": 1, "session ended": 1, "never said": 2, continue: 2 }[leave] ?? 0;
+    expect(writes).toEqual(Array(sent).fill(step.action));
   });
 }
