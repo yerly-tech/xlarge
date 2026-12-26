@@ -1,8 +1,7 @@
-// As much of IndexedDB as the till's queue uses, for a test of two tabs over
-// one database: each `browserStore()` opens its own connection, a transaction
-// that writes has the store to itself until its last request is answered, and
-// one that fails leaves nothing behind. A call it does not have is a test that
-// fails, not one that passes.
+// As much of IndexedDB as the till's queue uses, for a test of several tabs
+// over one browser: a transaction has its database to itself until its last
+// request is answered, and one that fails leaves nothing behind. A call it does
+// not have is a test that fails, not one that passes.
 
 class Request {
   succeed(result) {
@@ -13,71 +12,91 @@ class Request {
 
 class Transaction {
   #work = [];
-  constructor(table) {
-    this.table = table;
-    table.turn = table.turn.then(() => this.#run());
+  #before;
+  constructor(database, mode) {
+    this.database = database;
+    this.mode = mode;
+    database.turn = database.turn.then(() => this.#run());
   }
 
-  objectStore() {
-    const ask = (work) => {
+  objectStore(name) {
+    const { keyPath } = this.database.stores.get(name);
+    const ask = (writes, work) => {
+      if (writes && this.mode !== "readwrite") throw new Error("ReadOnlyError");
       const request = new Request();
-      this.#work.push([request, work]);
+      this.#work.push([request, () => work(this.database.stores.get(name).rows)]);
       return request;
     };
-    const { keyPath } = this.table;
+    const keep = (rows, value, key) => void rows.set(keyPath ? value[keyPath] : key, structuredClone(value));
     return {
-      get: (key) => ask((rows) => structuredClone(rows.get(key))),
-      getAll: () => ask((rows) => [...rows.keys()].sort((a, b) => a - b).map((key) => structuredClone(rows.get(key)))),
-      put: (value, key) => ask((rows) => void rows.set(keyPath ? value[keyPath] : key, structuredClone(value))),
-      add: (value) => ask((rows) => {
-        if (rows.has(value[keyPath])) throw new Error("ConstraintError");
-        rows.set(value[keyPath], structuredClone(value));
+      get: (key) => ask(false, (rows) => structuredClone(rows.get(key))),
+      getAll: () => ask(false, (rows) => [...rows].sort(([a], [b]) => a - b).map(([, row]) => structuredClone(row))),
+      put: (value, key) => ask(true, (rows) => keep(rows, value, key)),
+      add: (value, key) => ask(true, (rows) => {
+        if (rows.has(keyPath ? value[keyPath] : key)) throw new Error("ConstraintError");
+        keep(rows, value, key);
       }),
-      delete: (key) => ask((rows) => void rows.delete(key)),
+      delete: (key) => ask(true, (rows) => void rows.delete(key)),
     };
   }
 
   async #run() {
-    const rows = new Map(this.table.rows);
+    const { stores } = this.database;
+    this.#before = new Map([...stores].map(([name, { rows }]) => [name, new Map(rows)]));
     try {
       while (this.#work.length > 0) {
         const [request, work] = this.#work.shift();
         await null;
-        const result = work(rows);
-        this.table.written?.();
+        const result = work();
+        this.database.answered?.();
         request.succeed(result);
       }
     } catch (error) {
+      for (const [name, rows] of this.#before) stores.get(name).rows = rows;
       this.error = error;
+      this.onerror?.();
       this.onabort?.();
       return;
     }
-    this.table.rows = rows;
     this.oncomplete?.();
   }
 }
 
-/** A database for `globalThis.indexedDB`, with `tables` by database name. */
+/** A browser's databases for `globalThis.indexedDB`, by name. `opening`, when a
+ *  test sets it, is waited for before a database opens, and refuses it by
+ *  throwing. */
 export function sharedDatabase() {
-  const tables = new Map();
-  return {
-    tables,
+  const databases = new Map();
+  const factory = {
+    databases,
+    opening: undefined,
     open(name) {
       const request = new Request();
-      setTimeout(() => {
-        const db = {
-          createObjectStore(_, { keyPath } = {}) {
-            tables.set(name, { keyPath, rows: new Map(), turn: Promise.resolve() });
-          },
-          objectStoreNames: { contains: () => tables.has(name) },
-          transaction: () => new Transaction(tables.get(name)),
-          close() {},
-        };
-        request.result = db;
-        if (!tables.has(name)) request.onupgradeneeded?.();
-        request.succeed(db);
-      }, 0);
+      const open = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await factory.opening?.(name);
+        if (!databases.has(name)) {
+          const made = { stores: new Map(), turn: Promise.resolve() };
+          let aborted = false;
+          request.transaction = { abort: () => { aborted = true; } };
+          request.result = {
+            createObjectStore: (store, { keyPath } = {}) => made.stores.set(store, { keyPath, rows: new Map() }),
+            objectStoreNames: { contains: (store) => made.stores.has(store) },
+          };
+          request.onupgradeneeded?.();
+          request.transaction = null;
+          if (aborted) throw new Error("AbortError");
+          databases.set(name, made);
+        }
+        const database = databases.get(name);
+        request.succeed({ transaction: (_, mode = "readonly") => new Transaction(database, mode), close() {} });
+      };
+      open().catch((error) => {
+        request.error = error;
+        request.onerror?.();
+      });
       return request;
     },
   };
+  return factory;
 }

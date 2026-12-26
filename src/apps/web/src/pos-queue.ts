@@ -116,13 +116,17 @@ export interface QueueStore {
 
 const becameOf = (made: boolean): Became => (made ? "done" : "unknown");
 
-const DB_NAME = "pos-offline";
-const STORE_NAME = "sales";
-/** The last number given out. A database of its own: a tab that still runs an
- *  older client would hold up a new version of the queue's, and would send a
- *  row of another kind as a sale. */
-const NUMBERS_DB = "pos-offline-numbers";
-const NUMBERS = "numbers";
+const DB_NAME = "pos-offline-2";
+/** The queue of a client before this one, which knows a sale by its place
+ *  alone. A tab may still run it, so its database is read here and never
+ *  written, not even to a newer version, and this client's own is another. */
+const OLDER_DB = "pos-offline";
+const SALES = "sales";
+const STATE = "state";
+
+/** The last number given out, and the keys of the older queue's sales that
+ *  were taken over. A key is kept for good: its row stays where it was. */
+type State = { last: number; taken: string[] };
 
 /** A queue that lives in memory. The walk uses this; the till uses IndexedDB. */
 export function memoryStore(): QueueStore {
@@ -149,77 +153,86 @@ export function memoryStore(): QueueStore {
   };
 }
 
-function openDb(name: string, make: (db: IDBDatabase) => void): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const factory = globalThis.indexedDB;
-    if (!factory) {
-      reject(new Error("indexedDB is missing"));
-      return;
-    }
-    const request = factory.open(name, 1);
-    request.onupgradeneeded = () => make(request.result);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("indexedDB did not open"));
+/** One transaction: over when all of it is kept, or none of it. */
+async function inOne<T>(
+  name: string,
+  make: (opening: IDBOpenDBRequest) => void,
+  stores: string[],
+  mode: IDBTransactionMode,
+  work: (tx: IDBTransaction, say: (value: T) => void) => void,
+): Promise<T> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const opening = globalThis.indexedDB.open(name, 1);
+    opening.onupgradeneeded = () => make(opening);
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
   });
-}
-
-const openSales = () => openDb(DB_NAME, (db) => db.createObjectStore(STORE_NAME, { keyPath: "seq" }));
-const openNumbers = () => openDb(NUMBERS_DB, (db) => db.createObjectStore(NUMBERS));
-
-/** One transaction that writes: over when all of it is kept, or none of it. */
-function writing(db: IDBDatabase, name: string, work: (store: IDBObjectStore) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(name, "readwrite");
-    const failed = () => reject(tx.error ?? new Error("indexedDB did not keep the change"));
-    tx.oncomplete = () => resolve();
-    tx.onerror = failed;
-    tx.onabort = failed;
-    work(tx.objectStore(name));
-  });
-}
-
-/** Set the last number given out from what it was, in one step, and say it. */
-async function lastNumber(after: (last: number) => number): Promise<number> {
-  const db = await openNumbers();
   try {
-    let last = 0;
-    await writing(db, NUMBERS, (store) => {
-      const request = store.get("last");
-      request.onsuccess = () => {
-        last = after((request.result as number | undefined) ?? 0);
-        store.put(last, "last");
-      };
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(stores, mode);
+      let said: T;
+      tx.oncomplete = () => resolve(said);
+      tx.onabort = () => reject(tx.error ?? new Error("indexedDB did not keep the change"));
+      work(tx, (value) => { said = value; });
     });
-    return last;
   } finally {
     db.close();
   }
 }
 
-/** The next number of this browser's till, above `floor` and never one given
- *  out before: it is printed as the sale's code. */
-const nextNumber = (floor: number) => lastNumber((last) => Math.max(floor, last) + 1);
+function makeQueue({ result: db }: IDBOpenDBRequest): void {
+  db.createObjectStore(SALES, { keyPath: "seq" });
+  db.createObjectStore(STATE);
+}
+
+const own = <T>(work: (tx: IDBTransaction, say: (value: T) => void) => void) =>
+  inOne(DB_NAME, makeQueue, [SALES, STATE], "readwrite", work);
+
+/** What the older queue holds. None when the browser does not give it, or when
+ *  there is none: opening it would make one, so that is taken back. */
+const olderSales = () =>
+  inOne<StoredSale[]>(OLDER_DB, (opening) => opening.transaction?.abort(), [SALES], "readonly", (tx, say) => {
+    const request = tx.objectStore(SALES).getAll();
+    request.onsuccess = () => say(request.result);
+  }).catch(() => []);
+
+/** Take over what the older queue holds and this one has not had, then go on
+ *  in the same transaction with the next number. A sale keeps the code it was
+ *  printed with, and every number after it is above that. */
+async function takingOver<T>(
+  then: (sales: IDBObjectStore, next: () => number, say: (value: T) => void) => void,
+): Promise<T> {
+  const older = await olderSales();
+  return own<T>((tx, say) => {
+    const sales = tx.objectStore(SALES);
+    const request = tx.objectStore(STATE).get(STATE);
+    request.onsuccess = () => {
+      const { last, taken }: State = request.result ?? { last: 0, taken: [] };
+      const state = { last, taken: [...taken] };
+      for (const sale of older) {
+        if (state.taken.includes(sale.key)) continue;
+        state.taken.push(sale.key);
+        state.last = Math.max(state.last + 1, Number(/^L-(\d+)$/.exec(sale.localCode)?.[1] ?? 0));
+        sales.add(withSeq(sale, state.last));
+      }
+      then(sales, () => (state.last += 1), say);
+      if (state.last !== last) tx.objectStore(STATE).put(state, STATE);
+    };
+  });
+}
 
 /** Do something to each sale that still stands where it was sent from. */
-async function toSent(
-  sent: readonly Sent[],
-  change: (store: IDBObjectStore, row: StoredSale) => void,
-): Promise<void> {
-  const db = await openSales();
-  try {
-    await writing(db, STORE_NAME, (store) => {
-      for (const { seq, key } of sent) {
-        const request = store.get(seq);
-        request.onsuccess = () => {
-          const row = request.result as StoredSale | undefined;
-          if (row?.key === key) change(store, row);
-        };
-      }
-    });
-  } finally {
-    db.close();
-  }
-}
+const toSent = (sent: readonly Sent[], change: (sales: IDBObjectStore, row: StoredSale) => void) =>
+  own<void>((tx) => {
+    const sales = tx.objectStore(SALES);
+    for (const { seq, key } of sent) {
+      const request = sales.get(seq);
+      request.onsuccess = () => {
+        const row = request.result as StoredSale | undefined;
+        if (row?.key === key) change(sales, row);
+      };
+    }
+  });
 
 function withSeq(sale: NewSale, seq: number): StoredSale {
   const stored: StoredSale = {
@@ -236,45 +249,20 @@ function withSeq(sale: NewSale, seq: number): StoredSale {
   return stored;
 }
 
-/** The till's queue: database `pos-offline`, store `sales`, key `seq`. */
+/** The till's queue, in the browser. */
 export function browserStore(): QueueStore {
-  const list = async () => {
-    const db = await openSales();
-    try {
-      const rows = await new Promise<StoredSale[]>((resolve, reject) => {
-        const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
-        request.onsuccess = () => resolve((request.result as StoredSale[]) ?? []);
-        request.onerror = () => reject(request.error ?? new Error("indexedDB did not list"));
-      });
-      return rows.sort((left, right) => left.seq - right.seq);
-    } finally {
-      db.close();
-    }
-  };
   return {
-    list,
-    async append(sale) {
-      // The number is above whatever waits, which a tab with an older client
-      // may have queued without counting it.
-      const seq = await nextNumber((await list()).reduce((max, row) => Math.max(max, row.seq), 0));
-      const stored = withSeq(sale, seq);
-      const db = await openSales();
-      try {
-        // `add` refuses a place that is taken, where `put` would replace a sale.
-        await writing(db, STORE_NAME, (store) => store.add(stored));
-      } finally {
-        db.close();
-      }
-      return stored;
-    },
-    mark: (sent, mark) => toSent(sent, (store, row) => store.put({ ...row, ...mark })),
-    async remove(sent) {
-      // A tab with an older client counts no number, and writes by place alone:
-      // a place is counted before it is free, or the next sale would take it
-      // and that tab's late answer would be about it. Not counted, not freed.
-      await lastNumber((last) => sent.reduce((max, { seq }) => Math.max(max, seq), last));
-      await toSent(sent, (store, row) => store.delete(row.seq));
-    },
+    list: () => takingOver<StoredSale[]>((sales, _, say) => {
+      const request = sales.getAll();
+      request.onsuccess = () => say(request.result);
+    }),
+    append: (sale) => takingOver<StoredSale>((sales, next, say) => {
+      const stored = withSeq(sale, next());
+      sales.add(stored);
+      say(stored);
+    }),
+    mark: (sent, mark) => toSent(sent, (sales, row) => sales.put({ ...row, ...mark })),
+    remove: (sent) => toSent(sent, (sales, row) => sales.delete(row.seq)),
   };
 }
 

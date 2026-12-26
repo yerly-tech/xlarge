@@ -146,88 +146,17 @@ for (const [where, two] of Object.entries(TWO)) {
   });
 }
 
-test("a number is above what an older client queued without counting", async () => {
-  const [one] = TWO["two tabs"]();
-  await enqueue(one, sale());
-  const { rows } = indexedDB.tables.get("pos-offline");
-  rows.set(7, { ...rows.get(1), seq: 7, key: "f".repeat(32) });
-  assert.equal((await enqueue(one, sale())).localCode, "L-8");
-});
-
-/** What a tab with an older client does to the queue, over the same database:
- *  it numbers a sale from what waits, counts no number, and writes and deletes
- *  by place alone. */
-const olderTab = () => {
-  const table = () => indexedDB.tables.get("pos-offline");
-  const change = async (work) => {
-    if (!table()) await browserStore().list();
-    table().turn = table().turn.then(() => work(table().rows));
-    await table().turn;
-  };
-  return {
-    append: async (row) => {
-      let stored;
-      await change((rows) => {
-        const seq = Math.max(0, ...rows.keys()) + 1;
-        stored = { ...row, seq, key: "a".repeat(32), localCode: `L-${seq}` };
-        rows.set(seq, stored);
-      });
-      return stored;
-    },
-    put: (row) => change((rows) => rows.set(row.seq, row)),
-    remove: (seqs) => change((rows) => { for (const seq of seqs) rows.delete(seq); }),
-  };
-};
-
-// Review of 2026-12-26, 22:39: the new tab freed a place it had never counted.
-for (const late of ["waiting", "approved"]) {
-  test(`an older tab's late ${late} does not reach the sale that came after`, async () => {
-    const [one] = TWO["two tabs"]();
-    const older = olderTab();
-    const first = await older.append(sale());
-    assert.equal(await replay(one, async () => said("approved")), 1);
-    const next = await enqueue(one, { ...sale(), cash: "9.00" });
-    if (late === "waiting") await older.put({ ...first, batch: first.key, stands: "waiting" });
-    else await older.remove([first.seq]);
-    assert.deepEqual((await one.list()).filter((row) => row.key === next.key), [next]);
-    assert.notEqual(next.seq, first.seq);
-    assert.notEqual(next.localCode, first.localCode);
-    const sent = [];
-    const send = async (body) => { sent.push(...body.sales.map((each) => each.key)); return said("done"); };
-    await replay(one, send);
-    await replay(one, send);
-    assert.equal(sent.filter((key) => key === next.key).length, 1);
-    assert.deepEqual(await one.list(), []);
-  });
-}
-
-test("a place whose number cannot be counted is not freed, and the batch keeps its key", async () => {
-  const [one] = TWO["two tabs"]();
-  const kept = await enqueue(one, sale());
-  const keys = [];
-  const done = async (_, key) => { keys.push(key); return said("done"); };
-  const numbers = indexedDB.tables.get("pos-offline-numbers");
-  numbers.written = () => { throw new Error("QuotaExceededError"); };
-  await assert.rejects(replay(one, done));
-  assert.deepEqual(await one.list(), [kept]);
-  numbers.written = undefined;
-  assert.equal(await replay(one, done), 1);
-  assert.deepEqual(await one.list(), []);
-  assert.equal(keys.length, 2);
-  assert.equal(keys[1], keys[0]);
-});
-
 test("a refusal that is interrupted marks no sale of its batch, and the batch keeps its key", async () => {
   const [one] = TWO["two tabs"]();
   await enqueue(one, sale());
   await enqueue(one, sale());
   const keys = [];
   const refused = async (_, key) => { keys.push(key); return said("refused"); };
-  const table = indexedDB.tables.get("pos-offline");
+  const table = indexedDB.databases.get("pos-offline-2");
   // The tab goes once the first row is written: two reads and a write.
   let left;
   const send = async (...sent) => { left = 3; return refused(...sent); };
-  table.written = () => { if (left > 0 && --left === 0) throw new Error("the tab was closed"); };
+  table.answered = () => { if (left > 0 && --left === 0) throw new Error("the tab was closed"); };
   await assert.rejects(replay(one, send));
   assert.deepEqual(standing(await one.list()), { waiting: 0, refused: 0 });
   assert.equal(await replay(one, refused), 0);
