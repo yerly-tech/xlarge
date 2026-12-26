@@ -8,7 +8,7 @@ const {
   intentHolder,
   intentSlot,
   isRepeated,
-  ownIntents,
+  SERVER_KEEPS_MS,
   payloadOf,
   answerKept,
   noteSessionGrants,
@@ -63,26 +63,27 @@ if (attemptOf(401, "identity.no_session") !== "uncertain") {
 if (attemptOf(401, "identity.bad_credentials", true) !== "refused") {
   throw new Error("a wrong password at the door is not refused");
 }
-const own = ownIntents();
-const lost = own.of("session 1", "ayla@example.com");
+// The keys are nobody's: the door names a retry by the person and the key, so a
+// session that ends, and whoever signs in next, change nothing about them.
+const lost = intentHolder();
 const kept = lost.key(slot, same);
 lost.settle(slot, same, "uncertain");
 lost.settle(slot, same, attemptOf(401, "identity.no_session"));
-// Signing in is a write of nobody's, and changes nothing of whose the keys are.
-const door = own.of(null, null);
-if (door.key(slot, same) === kept) throw new Error("a write at the door got a person's key");
-if (own.of("session 2", "ayla@example.com").key(slot, same) !== kept) {
-  throw new Error("the same person signed in again and the same write drew a new key");
+// A wrong password at the sign-in is an answer about the sign-in alone.
+const signIn = intentSlot("auth.sign_in", "form");
+const tried = lost.key(signIn, same);
+lost.settle(signIn, same, attemptOf(401, "identity.bad_credentials", true));
+if (lost.key(signIn, same) === tried) throw new Error("a wrong password kept the sign-in's key");
+if (lost.key(slot, same) !== kept) {
+  throw new Error("a write that may have been done drew a new key after a sign-in");
 }
-own.of(null, null);
-const theirs = own.of("session 3", "kerem@example.com").key(slot, same);
-if (theirs === kept) throw new Error("another person got the key of the one before");
-if (own.of("session 4", null).key(slot, same) === theirs) {
-  throw new Error("somebody the server did not name got the key of the one before");
+const once = readFileSync(new URL("../../../platform/src/once.rs", import.meta.url), "utf8");
+if (!once.includes('digest_of(&format!("{}\\0{key}", ctx.actor()))')) {
+  throw new Error("the door does not name a retry by its person any more: a kept key may be another's");
 }
-const unknown = own.of("session 4", null).key(slot, same);
-if (own.of("session 5", null).key(slot, same) === unknown) {
-  throw new Error("two people the server did not name shared a key");
+const days = [...once.matchAll(/time::now\(\) - (\d+)d\b/g)].map(([, count]) => Number(count));
+if (days.length !== 1 || SERVER_KEEPS_MS !== days[0] * 86_400_000) {
+  throw new Error(`the door keeps a key for ${days} days, and the client for ${SERVER_KEEPS_MS} ms`);
 }
 
 if (!isRepeated({ id: "departments:1", repeated: true })) throw new Error("a repeat was not seen");
@@ -105,7 +106,7 @@ if (!main.includes("noteSessionGrants")) {
 }
 
 const surface = readFileSync(new URL("../src/surface.tsx", import.meta.url), "utf8");
-if (!surface.includes('withRetryKey') || !surface.includes("ownIntents")) {
+if (!surface.includes('withRetryKey') || !surface.includes("intentHolder")) {
   throw new Error("a write through the surface does not carry an idempotency key");
 }
 const offline = readFileSync(new URL("../src/pos-offline.tsx", import.meta.url), "utf8");

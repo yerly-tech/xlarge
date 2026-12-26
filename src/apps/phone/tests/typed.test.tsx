@@ -456,19 +456,19 @@ describe("a session that ended while something was typed", () => {
     expect(new Set(keys()).size).toBe(1);
   });
 
-  test("after a lost answer gives nobody else its key, with the same words on the same record", async () => {
-    const { app, server, keys } = await endedAfterALostAnswer();
+  test("after a lost answer is another write when somebody else sends the same words", async () => {
+    const { app, server } = await endedAfterALostAnswer();
     server.email = OTHER;
     await signIn(app, PASSWORD, OTHER);
     await app.waitFor("text:Customer 1 of one");
     await app.press("label:Customer 2 of one");
     await app.waitFor(box);
+    expect(app.value(box) ?? "").toBe("");
     await app.type(box, "Call back on Monday");
     await app.press("id:partners.partner:talk:send");
     await app.waitUntil(() => server.did.length === 2);
-    const [first, , theirs] = keys();
-    expect(typeof theirs).toBe("string");
-    expect(theirs === first).toBe(false);
+    await app.waitUntil(() => (app.value(box) ?? "") === "");
+    expect(said(app)).not.toContain(en["write.repeated"]);
   });
 
   test("whose it was the server never said has lost it, says so, and opens nothing for whoever is next", async () => {

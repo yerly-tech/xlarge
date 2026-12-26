@@ -113,8 +113,10 @@ export class FakeServer {
     return { status, body: { code } };
   }
 
-  /** A write, once for each retry key, as src/platform/src/once.rs does it. */
-  #write(name: string, input: Row, key: string | undefined, work: () => Row): StubResponse {
+  /** A write, once for each person and retry key, as src/platform/src/once.rs
+   *  does it: a key of one person is a new one when another sends it. */
+  #write(name: string, input: Row, sent: string | undefined, work: () => Row): StubResponse {
+    const key = sent === undefined ? undefined : `${this.email}\0${sent}`;
     let body: Row;
     if (key !== undefined && this.#keys.has(key)) {
       body = { id: this.#keys.get(key), repeated: true };

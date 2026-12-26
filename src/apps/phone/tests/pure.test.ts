@@ -173,6 +173,21 @@ describe("the vault", () => {
     expect(await vault.read(at)).toBe(null);
     expect(items.size).toBe(0);
   });
+
+  test("says of a write's key that it is not kept when the app's own files refuse", async () => {
+    const full = (): Promise<never> => Promise.reject(new Error("no space left"));
+    const files = { getItem: full, setItem: full, removeItem: full, keys: full } as Files;
+    const module = new FakeSafe().modules["phone-safe"];
+    const { writes } = createVault(files, {
+      read: async (key) => module["Safe.read"](key),
+      keep: async (key, secret) => void module["Safe.keep"](key, secret),
+      remove: async (key) => void module["Safe.remove"](key),
+      clear: async () => void module["Safe.clear"](),
+    });
+    expect(await writes.all()).toEqual([]);
+    expect(await writes.read("one")).toBe("refused");
+    expect(await writes.keep("one", "[]")).toBe(false);
+  });
 });
 
 describe("the two builds", () => {

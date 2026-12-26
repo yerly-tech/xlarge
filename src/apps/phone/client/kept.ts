@@ -1,12 +1,15 @@
 /** What this phone keeps between two openings of the app: the server it was
- *  connected to, and the sessions, in the phone's safe. */
+ *  connected to, and in the phone's safe the sessions and the keys of writes
+ *  that may have been done. */
 
 import { Storage } from "nsh";
 import { Safe } from "phone-safe";
 import type { Place } from "./address";
+import { createUnresolved } from "./unresolved";
 import { createVault } from "./vault";
 
 export const vault = createVault(Storage, Safe);
+export const unresolved = createUnresolved(vault.writes);
 
 /** Once, as the app opens. */
 export async function settle(): Promise<void> {
@@ -16,6 +19,7 @@ export async function settle(): Promise<void> {
     // Nothing the person can do about it, and the token is in no plain file.
   }
   await vault.settle();
+  await unresolved.settle();
 }
 
 const PLACE = "place";

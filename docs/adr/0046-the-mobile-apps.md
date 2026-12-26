@@ -287,16 +287,41 @@ values and keeps its boxes when the server sends the same parts; a page with
 other parts, or with a list that is searched, is drawn anew, and what was typed
 elsewhere on it is lost.
 
-**A write.** Every write of somebody signed in carries the server's retry key,
-by the web client's own rule (`src/apps/web/src/write-key.ts`): the same input
-sent again is the same key, and the server does it once. A session that is over
-is said before the server looks at the key, so it settles nothing: the same
-person sends the same key after signing in again, and nobody else ever gets it.
-The web client keeps to that too. "It was not sent" is
-said only when no connection was made. Otherwise the app says that it may have
-been done. The server takes no such key at the door, before a sign-in, nor with
-what is sent without a name, and the words there do not promise that it is done
-once.
+**A write.** Every write that somebody signed in pressed for carries the server's
+retry key, by the web client's own rule (`src/apps/web/src/write-key.ts`): the
+same input sent again is the same key, and the server does it once. The server
+names a retry by the person and the key together (`src/platform/src/once.rs`), so
+a key that one person made is a new one when another sends it. The clients
+therefore ask nobody whose a key is: a session that ends, a person who changes
+and an owner the server never named change nothing about the keys. A session that
+is over is said before the server looks at the key, so it settles nothing.
+"It was not sent" is said only when no connection was made. Otherwise the app
+says that it may have been done. The server takes no such key at the door,
+before a sign-in, nor with what is sent without a name, and the words there do
+not promise that it is done once.
+
+**The key outlives the app** (`client/unresolved.ts`). It is stored before the
+write leaves, for one server and workspace, and goes when the write is answered
+and a page has shown it, or after a day, which is how long the server knows a key.
+Stored are the key, the time, and a digest of the part and what it sent; twenty at
+most, the oldest goes first. All of it lies in the phone's safe, and the app's
+plain storage says only that it is there: a short text is guessed from its digest,
+and nsh's storage file keeps what was removed readable for a while. So the digest
+needs no secret of its own. What the safe has and cannot be read as this counts as
+nothing. A safe that does not open is left as it is, and nothing is stored until
+it does.
+
+That the same sent again is not done twice is said only while the key is stored
+and less than a day old. Otherwise the person is told to look at the record
+first, and what was sent more than a day ago is not sent again before they were
+told. When the clock was set back, the key is still used, since an old key is
+never worse than a new one, and nothing is promised of it. A clock that was
+changed and is past the time of the key again is not noticed.
+
+One case is given up for asking nobody whose a key is. When one person's write was
+lost, and another person on the same phone sends the same words from the same part
+within the day and is answered, the key is settled for both. Should the first
+person then send it once more, it is a new write.
 
 **Whose page it is.** The server's host is in the app's own bar on every page,
 above what the server draws, on a surface nothing of the server's can cover or
@@ -306,7 +331,8 @@ An address is a host and a port; anything more is refused with words, and
 
 **What a screen starts by itself.** An action that came without a press is sent
 when the server describes it as a read, or when it is on the list in
-`client/pressed.ts` with its reason. One is: `talk.seen`. Anything else is not
+`client/pressed.ts` with its reason. One is: `talk.seen`, which carries no retry
+key, since doing it twice changes nothing. Anything else is not
 sent, and the person is told. The renderer calls everything it sends a press,
 but it takes the clock on which it waits for somebody to stop typing from the
 app, so the app knows what was typed and what was pressed. An action may be both

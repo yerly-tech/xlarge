@@ -1,6 +1,8 @@
 // One key for one intent (spec 032, ADR 0032).
 //
-// The door already remembers a key per caller, so the key does not name who.
+// The door already remembers a key per caller, so the key does not name who:
+// one that a person made is a new key when another sends it. Whoever holds the
+// keys has no need to know whose they are, or when a session ends.
 // It is 128 random bits, never a digest of what was typed: a digest of a
 // short request is a guess. The same key goes out only when the same intent
 // is sent again — the same control, the same payload — and the last attempt
@@ -9,6 +11,10 @@
 // create is a second record. Until that page is drawn the person still sees
 // what was there before the write, and the same press is the same intent.
 // The till's sales carry their own keys and do not come through here.
+
+/** How long the door remembers a key: the day in src/platform/src/once.rs, to
+ *  which tests/write-key.mjs holds it. */
+export const SERVER_KEEPS_MS = 24 * 60 * 60 * 1000;
 
 /** What the last attempt means for the key that was sent. */
 export type Attempt = "landed" | "refused" | "uncertain";
@@ -47,8 +53,8 @@ export function intentSlot(action: string, from?: string): string {
   return from && from.length > 0 ? `${action}\0${from}` : action;
 }
 
-/** Sixteen random bytes, as hex. The same width as the till's `newKey`. */
-function mint(): string {
+/** Sixteen random bytes, as hex. The same width as the till's. */
+export function newKey(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -68,37 +74,13 @@ export function intentHolder(): Intents {
       const at = id(slot, payload);
       const existing = held.get(at);
       if (existing) return existing;
-      const minted = mint();
+      const minted = newKey();
       held.set(at, minted);
       return minted;
     },
     settle(slot, payload, attempt) {
       if (attempt === "uncertain") return;
       held.delete(id(slot, payload));
-    },
-  };
-}
-
-export type OwnIntents = {
-  of(session: string | null, person: string | null): Intents;
-};
-
-/** The keys of whoever is signed in. They outlive a session that ended, so
- *  that the same person can send again what may have landed; another person,
- *  or one the server has not named, starts with none. With no session it is a
- *  write at the door, whose keys are apart and say nothing of a person. */
-export function ownIntents(): OwnIntents {
-  const door = intentHolder();
-  let held = intentHolder();
-  let drawnIn: string | null = null;
-  let whose: string | null = null;
-  return {
-    of(session, person) {
-      if (session === null) return door;
-      if (session !== drawnIn && (person === null || person !== whose)) held = intentHolder();
-      drawnIn = session;
-      whose = person;
-      return held;
     },
   };
 }

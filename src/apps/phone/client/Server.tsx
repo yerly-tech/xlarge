@@ -5,7 +5,7 @@ import { NavPage, NavStack } from "nsh/base";
 import { A2uiSurface } from "a2ui-nsh";
 import type { Place } from "./address";
 import { Door } from "./door";
-import { vault } from "./kept";
+import { unresolved, vault } from "./kept";
 import { asker } from "./net";
 import { Action, NoticeBar, ServerBar } from "./parts";
 import { createShell } from "./shell";
@@ -19,6 +19,7 @@ export function Server(props: {
   const place = props.place;
   const shell = createShell(
     new Door(place, asker(() => network().online), vault, language),
+    unresolved,
   );
   cleanup(() => shell.dispose());
   void shell.start();

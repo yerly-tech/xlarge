@@ -21,15 +21,10 @@ import { pulling, type Pulled } from "./paging";
 import { BY_ITSELF, byItsButton } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { answeredBy, typingClock, type Began, type Sending } from "./sending";
+import type { Taken, Unresolved } from "./unresolved";
 import { say, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
-import {
-  attemptOf,
-  intentHolder,
-  intentSlot,
-  isRepeated,
-  payloadOf,
-} from "../../web/src/write-key";
+import { attemptOf, intentSlot, isRepeated, payloadOf } from "../../web/src/write-key";
 
 const HOME = "screen:partners.list";
 const SIGN_IN = "screen:auth.sign-in";
@@ -112,6 +107,14 @@ interface Left {
   readonly pages: readonly Page[];
 }
 
+/** A write that was sent. */
+interface Wrote {
+  readonly name: string;
+  readonly seat: Seat;
+  /** Its retry key, for a write that takes one. */
+  readonly kept: Taken | undefined;
+}
+
 /** The rows key of a list on the surface that has another page. */
 function listWithMore(surface: SurfaceSignalStore, more: unknown): string | undefined {
   if (!isObject(more)) return undefined;
@@ -126,7 +129,7 @@ function listWithMore(surface: SurfaceSignalStore, more: unknown): string | unde
   return found;
 }
 
-export function createShell(door: Door): Shell {
+export function createShell(door: Door, unresolved: Unresolved): Shell {
   const nav = createNavStack<Page>([]);
   const notice = signal<Notice | null>(null);
   const running = signal(0);
@@ -181,21 +184,33 @@ export function createShell(door: Door): Shell {
     paging = false;
   }
 
-  /** What is known of a write that nobody answered. */
-  const unanswered = (name: string, unsent: boolean, seat: Seat): string => {
-    if (!isOpen(seat)) return say(unsent ? "fault.not_sent_gone" : "fault.maybe_sent_gone");
-    if (unsent) return say("fault.not_sent");
+  /** Says of a write that nobody answered what is known of it, after `why`. That
+   *  the same sent again is not done twice is said for as long as it is true. */
+  function unanswered(why: string, { name, seat, kept }: Wrote, offline = false): void {
+    const open = isOpen(seat);
+    const once = kept?.once() === true;
     // The door takes no retry key from who is not signed in yet, nor with what
     // is sent without a name.
-    const once = !name.startsWith("auth.") && !name.endsWith(UNNAMED);
-    return say(once ? "fault.maybe_sent" : "fault.maybe_sent_door");
-  };
+    const word = !open
+      ? "fault.maybe_sent_gone"
+      : name.startsWith("auth.") || kept === undefined
+        ? "fault.maybe_sent_door"
+        : once
+          ? "fault.maybe_sent"
+          : "fault.maybe_sent_look";
+    const told: Notice = { text: `${why} ${say(word)}`, offline };
+    notice.set(told);
+    if (word !== "fault.maybe_sent" || kept === undefined) return;
+    setTimeout(() => {
+      if (!gone && notice() === told) unanswered(why, { name, seat, kept }, offline);
+    }, kept.until - Date.now());
+  }
 
   /** Runs one question; a failure becomes a notice and nothing drawn is lost.
    *  `wrote` names a write, which is not offered to be asked again. */
   async function asking<T>(
     work: () => Promise<T>,
-    how: { readonly retry: () => void } | { readonly wrote: string; readonly from: Seat },
+    how: { readonly retry: () => void } | { readonly wrote: Wrote },
   ): Promise<T | undefined> {
     const mine = era;
     running.set(running() + 1);
@@ -203,12 +218,19 @@ export function createShell(door: Door): Shell {
       const got = await work();
       return gone || mine !== era ? undefined : got;
     } catch (error) {
+      // An attempt that never left the phone leaves nothing to be settled.
+      if ("wrote" in how && error instanceof NetFault && error.unsent && how.wrote.kept?.fresh) {
+        how.wrote.kept.settle("refused");
+      }
       if (gone || mine !== era) return undefined;
       if (!(error instanceof NetFault)) throw error;
       const why = say(`fault.${error.fault}`);
       const offline = error.fault === "offline";
       if ("wrote" in how) {
-        notice.set({ text: `${why} ${unanswered(how.wrote, error.unsent, how.from)}`, offline });
+        if (error.unsent) {
+          const word = isOpen(how.wrote.seat) ? "fault.not_sent" : "fault.not_sent_gone";
+          notice.set({ text: `${why} ${say(word)}`, offline });
+        } else unanswered(why, how.wrote, offline);
       } else {
         const kept = nav.routes().length > 0 ? ` ${say("fault.kept")}` : "";
         notice.set({ text: why + kept, offline, retry: how.retry });
@@ -292,14 +314,13 @@ export function createShell(door: Door): Shell {
     return page;
   }
 
-  /** The keys of writes that may still be sent again. */
-  let intents = intentHolder();
   /** Writes that were done, on a page that does not show it yet: until one is
    *  drawn after them, the same press is the same write. */
   const unshown: (() => void)[] = [];
 
   function put(page: Page, place: Place): void {
-    for (const settle of unshown.splice(0)) settle();
+    // The door's own screens show nothing of what was done.
+    if (!page.atTheDoor) for (const settle of unshown.splice(0)) settle();
     const before = untracked(nav.routes);
     let after: Page[];
     if (place === "push") after = [...before, page];
@@ -452,9 +473,6 @@ export function createShell(door: Door): Shell {
       turn += 1;
       nav.setRoutes([...before.pages]);
     } else {
-      // A key of a write that may have been done is its own person's alone.
-      intents = intentHolder();
-      unshown.length = 0;
       if (before !== null) {
         // Somebody else: nothing of the person before is there for them.
         going = null;
@@ -587,13 +605,9 @@ export function createShell(door: Door): Shell {
       if (record !== null) page.answer(record);
       return record !== null;
     }
-    const slot = intentSlot(name, source);
-    const payload = payloadOf(context);
-    const mine = intents;
     try {
-      const key = mine.key(slot, payload);
-      await door.send({ name, context, surfaceId: page.surface.surfaceId, source, key });
-      mine.settle(slot, payload, "landed");
+      // With no retry key: what is on that list may be done twice.
+      await door.send({ name, context, surfaceId: page.surface.surfaceId, source });
       return true;
     } catch (error) {
       // Nobody asked for it, so nobody is told.
@@ -653,7 +667,8 @@ export function createShell(door: Door): Shell {
   /** A write, sent once; answers whether it was done, and until then what was
    *  typed stays where it is. It is never repeated without the person, and when
    *  they send the same again before a page showed it done, it carries the same
-   *  retry key, so the server does it once. */
+   *  retry key, so the server does it once: in another session and after the app
+   *  was closed too, for the key is stored before the write leaves. */
   async function write(
     page: Page,
     name: string,
@@ -662,15 +677,22 @@ export function createShell(door: Door): Shell {
     from: { readonly type: string; readonly properties: Json } | undefined,
   ): Promise<boolean> {
     const seat = seatOf(page);
-    const slot = intentSlot(name, source);
-    const payload = payloadOf(context);
-    const mine = intents;
     const now = era;
-    const key = name.endsWith(UNNAMED) ? undefined : mine.key(slot, payload);
     const reopen = page.close(source);
     writing.set(seat, reopen);
     let answer: Answer | undefined;
+    let kept: Taken | undefined;
     try {
+      if (!page.atTheDoor && !name.endsWith(UNNAMED)) {
+        const taken = await unresolved.take(door.place, intentSlot(name, source), payloadOf(context));
+        // Pressed in a session that is over: whoever is here now did not send it.
+        if (gone || now !== era) return false;
+        if (taken === null) {
+          notice.set({ text: say("fault.maybe_sent_look"), offline: false });
+          return false;
+        }
+        kept = taken;
+      }
       answer = await asking(
         () =>
           door.send({
@@ -678,9 +700,9 @@ export function createShell(door: Door): Shell {
             context,
             surfaceId: page.surface.surfaceId,
             source,
-            ...(key !== undefined && { key }),
+            ...(kept !== undefined && { key: kept.key }),
           }),
-        { wrote: name, from: seat },
+        { wrote: { name, seat, kept } },
       );
     } finally {
       if (writing.get(seat) === reopen) {
@@ -692,14 +714,15 @@ export function createShell(door: Door): Shell {
     if (answer === undefined) return false;
     if (answer.kind === "refused") {
       const { code, params } = answer.refusal;
-      mine.settle(slot, payload, attemptOf(answer.status, code, page.atTheDoor));
+      kept?.settle(attemptOf(answer.status, code));
       if (code === "once.in_flight" && isOpen(seat)) {
-        notice.set({ text: say("fault.in_flight"), offline: false });
+        const word = kept?.once() === true ? "fault.in_flight" : "fault.maybe_sent_look";
+        notice.set({ text: say(word), offline: false });
         return false;
       }
       // 503 is the door's own "not now", said before anything is done.
       if (answer.status >= 500 && answer.status !== 503) {
-        notice.set({ text: `${words(code, params)} ${unanswered(name, false, seat)}`, offline: false });
+        unanswered(words(code, params), { name, seat, kept });
         return false;
       }
       if (code === "identity.second_step_too_many_wrong") {
@@ -710,7 +733,7 @@ export function createShell(door: Door): Shell {
       } else refuse(answer.refusal);
       return false;
     }
-    const settle = (): void => mine.settle(slot, payload, "landed");
+    const settle = (): void => kept?.settle("landed");
     if (answer.kind !== "record") {
       settle();
       return true;
@@ -875,8 +898,6 @@ export function createShell(door: Door): Shell {
       left = pending = null;
       who = null;
       reads = null;
-      intents = intentHolder();
-      unshown.length = 0;
       const token = await door.leave();
       // Then the server, with the token taken along for this one request.
       if (token !== null) void door.over(token);

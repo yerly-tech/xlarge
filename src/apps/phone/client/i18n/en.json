@@ -36,6 +36,7 @@
   "safe.anew": "Sign in again",
   "safe.not_kept": "The phone's safe did not keep your session, so you will have to sign in again when the app has been closed. Unlock the phone and try again.",
   "fault.maybe_sent": "It may have been done all the same. What you typed is still here; sending the same again does not do it twice.",
+  "fault.maybe_sent_look": "It may have been done already. What you typed is still here, but look at the record before you send it again: it could be done twice.",
   "fault.maybe_sent_door": "It may have been done all the same. What you typed is still here.",
   "fault.in_flight": "The first one is still being done. Wait a moment, then send it again: it is not done twice.",
   "write.repeated": "It had been done the first time, so it was not done again.",

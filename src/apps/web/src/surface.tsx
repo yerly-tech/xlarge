@@ -40,9 +40,9 @@ import { PosOffline } from "./pos-offline";
 import {
   answerKept,
   attemptOf,
+  intentHolder,
   intentSlot,
   isRepeated,
-  ownIntents,
   payloadOf,
   withRetryKey,
   type Attempt,
@@ -428,8 +428,9 @@ export function createSurface(
   let pending: { screen: string; about?: unknown } | null = null;
 
   /** Keys for writes this surface has not seen answered yet (spec 032). They
-   *  outlive a session that ended, for the same person and nobody else. */
-  const own = ownIntents();
+   *  outlive a session that ended: a key is the door's for one person, and a
+   *  new one when anybody else sends it. */
+  const intents = intentHolder();
 
   /** Writes that went through and whose page has not been read again yet,
    *  with the newest screen asked for when each was answered. Until a later
@@ -455,12 +456,10 @@ export function createSurface(
     lang?: string,
   ): { headers: Record<string, string>; atTheDoor: boolean; finish: (attempt: Attempt) => void } {
     const base = headers(lang);
-    const person = workspace()?.person.email ?? null;
-    const atTheDoor = person === null && action.startsWith("auth.");
+    const atTheDoor = workspace() === null && action.startsWith("auth.");
     if (isRead(action)) return { headers: base, atTheDoor, finish: () => {} };
     const slot = intentSlot(action, from);
     const payload = payloadOf(context ?? {});
-    const intents = own.of(atTheDoor ? null : token(), person);
     const key = intents.key(slot, payload);
     return {
       headers: withRetryKey(base, key),

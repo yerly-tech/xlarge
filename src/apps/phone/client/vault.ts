@@ -17,6 +17,10 @@ import type { Place } from "./address";
  *
  * What is asked of a vault is done one after the other, in the order it was
  * asked: a token that is forgotten while it is being kept is gone at the end.
+ *
+ * The retry keys of writes that may have been done (`unresolved.ts`) lie beside
+ * the tokens, in the same way and under names of their own. No session's end
+ * touches them.
  */
 export interface SessionVault {
   /** The token, `null` when there is none, "refused" when the safe did not say. */
@@ -26,7 +30,18 @@ export interface SessionVault {
   forget(place: Place): Promise<void>;
 }
 
+/** One text for each server and workspace, named by both. */
+export interface WriteStore {
+  /** Those that have one. */
+  all(): Promise<string[]>;
+  read(of: string): Promise<string | null | "refused">;
+  /** Whether the text, or with `null` that there is none, is kept. What was
+   *  there before stays when the safe refuses. */
+  keep(of: string, text: string | null): Promise<boolean>;
+}
+
 export interface Vault extends SessionVault {
+  readonly writes: WriteStore;
   /** As the app opens: tokens an earlier version wrote in the clear move into
    *  the safe, and what an earlier installation left there goes. */
   settle(): Promise<void>;
@@ -49,6 +64,7 @@ export interface PhoneSafe {
 }
 
 const SESSION = "session ";
+const WRITES = "writes ";
 const IN_SAFE = "in the safe";
 const REWRITE = "rewrite";
 const slot = (place: Place): string => `${SESSION}${place.origin} ${place.key}`;
@@ -97,8 +113,11 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
 
   async function settle(): Promise<void> {
     if (settled) return;
-    const names = (await files.keys()).filter((name) => name.startsWith(SESSION));
-    if (names.length === 0) await done(() => safe.clear());
+    const all = await files.keys();
+    const names = all.filter((name) => name.startsWith(SESSION));
+    if (names.length === 0 && !all.some((name) => name.startsWith(WRITES))) {
+      await done(() => safe.clear());
+    }
     // An app closed in the middle of a rewrite starts it again.
     let plain = (await files.getItem(REWRITE)) !== null;
     let waiting = false;
@@ -118,7 +137,51 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
     settled = !waiting;
   }
 
+  /** What the safe has under a name that the app's storage says is there. */
+  async function given(name: string): Promise<{ readonly token: string } | null | "refused"> {
+    let token: string | null = null;
+    if ((await files.getItem(name)) === IN_SAFE) {
+      const answered = await done(async () => {
+        token = await safe.read(name);
+      });
+      if (!answered) return "refused";
+    }
+    if (token !== null) return { token };
+    await drop(name);
+    return null;
+  }
+
+  async function put(name: string, secret: string): Promise<boolean> {
+    if (!(await done(() => safe.keep(name, secret)))) return false;
+    await files.setItem(name, IN_SAFE);
+    return true;
+  }
+
+  // The app's own files may refuse too, and then nothing is known or kept.
+  const writes: WriteStore = {
+    all: () =>
+      inTurn(async () =>
+        (await files.keys())
+          .filter((name) => name.startsWith(WRITES))
+          .map((name) => name.slice(WRITES.length)),
+      ).catch(() => []),
+    read: (of) =>
+      inTurn(async () => {
+        await settle();
+        const found = await given(WRITES + of);
+        return found === null || found === "refused" ? found : found.token;
+      }).catch(() => "refused"),
+    keep: (of, text) =>
+      inTurn(async () => {
+        await settle();
+        if (text !== null) return put(WRITES + of, text);
+        await drop(WRITES + of);
+        return true;
+      }).catch(() => false),
+  };
+
   return {
+    writes,
     settle: () => inTurn(settle),
     read: (place) =>
       inTurn(async () => {
@@ -126,26 +189,13 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
         const name = slot(place);
         const mark = await files.getItem(name);
         // One in the clear that the safe has not taken.
-        if (mark !== null && mark !== IN_SAFE) return "refused";
-        let token: string | null = null;
-        if (mark === IN_SAFE) {
-          const answered = await done(async () => {
-            token = await safe.read(name);
-          });
-          if (!answered) return "refused";
-        }
-        if (token !== null) return { token };
-        await drop(name);
-        return null;
+        return mark !== null && mark !== IN_SAFE ? "refused" : given(name);
       }),
     keep: (place, token) =>
       inTurn(async () => {
         await settle();
         const name = slot(place);
-        if (await done(() => safe.keep(name, token))) {
-          await files.setItem(name, IN_SAFE);
-          return true;
-        }
+        if (await put(name, token)) return true;
         // What is there under this name is a session from before this one.
         await drop(name);
         return false;

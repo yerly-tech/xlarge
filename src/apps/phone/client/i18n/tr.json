@@ -36,6 +36,7 @@
   "safe.anew": "Yeniden giriş yap",
   "safe.not_kept": "Telefonun kasası oturumunuzu saklamadı; uygulama kapanınca yeniden giriş yapmanız gerekecek. Telefonun kilidini açıp tekrar deneyin.",
   "fault.maybe_sent": "Yine de yapılmış olabilir. Yazdıklarınız duruyor; aynısını yeniden göndermek işi ikinci kez yapmaz.",
+  "fault.maybe_sent_look": "Zaten yapılmış olabilir. Yazdıklarınız duruyor, ama yeniden göndermeden önce kayda bakın: iş ikinci kez yapılabilir.",
   "fault.maybe_sent_door": "Yine de yapılmış olabilir. Yazdıklarınız duruyor.",
   "fault.in_flight": "İlki hâlâ yapılıyor. Biraz bekleyip yeniden gönderin: iş ikinci kez yapılmaz.",
   "write.repeated": "İlk seferinde yapılmıştı, bu yüzden yeniden yapılmadı.",

@@ -42,7 +42,8 @@ export function byItsButton(
 }
 
 /** The writes a screen may start by itself, each with why. Everything else
- *  that nobody pressed has to be a read. */
+ *  that nobody pressed has to be a read. They carry no retry key, so doing one
+ *  twice has to change nothing. */
 export const BY_ITSELF: Readonly<Record<string, string>> = {
   "talk.seen":
     "a person who has a record's conversation open has seen it: only their own count of unread messages changes",
