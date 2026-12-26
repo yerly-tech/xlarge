@@ -57,14 +57,17 @@ async fn taken(handle: &Handle, kind: &str, keys: &[String]) -> Result<Vec<(Stri
     let mut found = handle
         .conn()
         .query(
-            "SELECT record::id(id)[1] AS key, taken FROM appointment_slot
-                 WHERE id IN $keys.map(|$k| type::record('appointment_slot', [$kind, $k]))",
+            "LET $slots = $keys.map(|$k| type::record('appointment_slot', [$kind, $k]));
+             SELECT record::id(id)[1] AS key, taken FROM appointment_slot
+                 WHERE id IN $slots",
         )
         .bind(("kind", kind.to_string()))
         .bind(("keys", keys.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = found.take(1).map_err(AppError::from)?;
     Ok(rows
         .into_iter()
         .filter_map(|row| Some((row["key"].as_str()?.to_string(), row["taken"].as_i64()?)))
