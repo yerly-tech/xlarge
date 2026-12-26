@@ -658,10 +658,10 @@ async fn returned(ctx: &Ctx, order: &str) -> Result<()> {
             "LET $news = (UPDATE type::record('payment_try', $order) SET
                  returned_at = <datetime>$now, dealt_at = NONE, dealt_by = NONE
              WHERE returned_at = NONE RETURN VALUE payment);
-             UPDATE $news SET
+             UPDATE payment_transaction SET
                  unrecorded = $given_back, dealt_at = NONE, dealt_by = NONE,
                  version = version + 1
-             WHERE state = 'done' AND provider_ref = $order
+             WHERE id IN $news AND state = 'done' AND provider_ref = $order
                    AND (invoice_payment ?? '') = '';",
         )
         .bind("order", order)
