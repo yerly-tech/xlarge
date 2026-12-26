@@ -20,8 +20,11 @@ const MAX_LIST: usize = 24 * 1024 * 1024;
 /// The longest OCSP answer. Real ones are a few kilobytes, with the
 /// responder's certificates.
 const MAX_OCSP: usize = 128 * 1024;
-/// Certificates beside an OCSP answer.
-const MAX_RESPONDERS: usize = 8;
+/// Certificates that are read beside an OCSP answer. A real one carries its
+/// responder's and at most the one above it.
+const MAX_BESIDE: usize = 4;
+/// Those of them that may be the responder's: a renewed one has the same name.
+const MAX_RESPONDERS: usize = 2;
 
 /// 1.3.6.1.5.5.7.48.1.1, the basic OCSP response, and the nonce beside it.
 const BASIC: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x01];
@@ -57,7 +60,7 @@ impl Status {
 }
 
 /// The first and the last moment of something.
-type Span = (i64, i64);
+pub(crate) type Span = (i64, i64);
 
 /// The dates of an answer, of either kind. The rules about them are here and
 /// nowhere else. An answer that breaks one is no answer, so it says neither
@@ -156,13 +159,90 @@ pub(crate) fn question(certificate: &Certificate, issuer: &Certificate, nonce: &
 
 /// Read an OCSP answer. `nonce` is the one we sent, when we asked just now; a
 /// responder may leave it out, but may not answer with another.
+#[cfg(test)]
 pub(crate) fn ocsp(
     bytes: &[u8],
     certificate: &Certificate,
     issuer: &Certificate,
     nonce: Option<&[u8]>,
 ) -> Option<Answer> {
-    read_ocsp(bytes, certificate, issuer, nonce).ok()
+    let signer = Signers::read(bytes, issuer)?.who_signed(issuer)?;
+    ocsp_by(signer, bytes, certificate, issuer, nonce)
+}
+
+/// The same when it is known who signed the answer.
+pub(crate) fn ocsp_by(
+    signer: Span,
+    bytes: &[u8],
+    certificate: &Certificate,
+    issuer: &Certificate,
+    nonce: Option<&[u8]>,
+) -> Option<Answer> {
+    read_ocsp(signer, bytes, certificate, issuer, nonce).ok()
+}
+
+/// An OCSP answer, and those who may have signed it by what they say.
+pub(crate) struct Signers<'a> {
+    basic: Basic<'a>,
+    /// The issuer itself may be the one.
+    issuer: bool,
+    delegates: Vec<Certificate>,
+}
+
+impl<'a> Signers<'a> {
+    pub(crate) fn read(bytes: &'a [u8], issuer: &Certificate) -> Option<Self> {
+        let basic = Basic::read(bytes).ok()?;
+        let delegates = basic
+            .beside
+            .iter()
+            .take(MAX_BESIDE)
+            .filter_map(|item| Certificate::read(item.whole))
+            .filter(|found| {
+                is_responder(&basic.responder, found)
+                    && found.issuer == issuer.subject
+                    && found.purpose.answers_ocsp
+                    && found.is_valid_at(basic.produced_at)
+                    && !found.is_authority()
+                    && !found.is_unfollowed()
+                    && found.usage.is_none_or(|usage| usage.sign)
+            })
+            .take(MAX_RESPONDERS)
+            .collect();
+        Some(Self {
+            issuer: is_responder(&basic.responder, issuer),
+            basic,
+            delegates,
+        })
+    }
+
+    /// How many signatures are checked at most to find out.
+    pub(crate) fn signatures(&self) -> u64 {
+        u64::from(self.issuer) + 2 * self.delegates.len() as u64
+    }
+
+    /// From when to when the certificate of whoever signed it is valid.
+    pub(crate) fn who_signed(&self, issuer: &Certificate) -> Option<Span> {
+        let signed = |by: &Certificate| {
+            let Basic {
+                signed, signature, ..
+            } = &self.basic;
+            algorithm::verify(
+                &by.key,
+                &self.basic.algorithm,
+                None,
+                signed.whole,
+                signature,
+            )
+            .is_ok()
+        };
+        if self.issuer && signed(issuer) {
+            return Some(issuer.span());
+        }
+        self.delegates
+            .iter()
+            .find(|found| signed(found) && found.is_signed_by(issuer).is_ok())
+            .map(Certificate::span)
+    }
 }
 
 /// Whether an answer names this certificate's number at all. This is asked
@@ -240,20 +320,17 @@ impl<'a> Basic<'a> {
 }
 
 fn read_ocsp(
+    signer: Span,
     bytes: &[u8],
     certificate: &Certificate,
     issuer: &Certificate,
     nonce: Option<&[u8]>,
 ) -> Result<Answer, Malformed> {
     let Basic {
-        signed,
-        algorithm,
-        signature,
-        beside,
-        responder,
         produced_at,
         answers,
         extensions,
+        ..
     } = Basic::read(bytes)?;
     if let Some(extensions) = extensions {
         for (name, critical, value) in read_extensions(extensions.body)? {
@@ -268,29 +345,9 @@ fn read_ocsp(
         }
     }
 
-    let delegated = beside
-        .iter()
-        .take(MAX_RESPONDERS)
-        .filter_map(|item| Certificate::read(item.whole))
-        .filter(|found| {
-            is_responder(&responder, found)
-                && found.purpose.answers_ocsp
-                && found.is_valid_at(produced_at)
-                && !found.is_authority()
-                && !found.is_unfollowed()
-                && found.usage.is_none_or(|usage| usage.sign)
-                && found.is_signed_by(issuer).is_ok()
-        });
-    let signer = std::iter::once(issuer.clone())
-        .chain(delegated)
-        .filter(|found| is_responder(&responder, found))
-        .find(|found| {
-            algorithm::verify(&found.key, &algorithm, None, signed.whole, signature).is_ok()
-        })
-        .ok_or(Malformed)?;
     let mut found = None;
     for answer in answers {
-        if let Some(answer) = single(answer, certificate, issuer, produced_at, &signer)? {
+        if let Some(answer) = single(answer, certificate, issuer, produced_at, signer)? {
             // Two answers about one certificate: the worse one counts.
             if found.is_none_or(|known: Answer| known.status.is_better_than(answer.status)) {
                 found = Some(answer);
@@ -315,7 +372,7 @@ fn single(
     certificate: &Certificate,
     issuer: &Certificate,
     produced_at: i64,
-    signer: &Certificate,
+    signer: Span,
 ) -> Result<Option<Answer>, Malformed> {
     let mut fields = answer.inside();
     if !is_about(fields.take(der::SEQUENCE)?, certificate, issuer)? {
@@ -348,7 +405,7 @@ fn single(
         this_update,
         until,
         produced_at,
-        signer: signer.span(),
+        signer,
         about: certificate.span(),
     };
     Answer::new(status, dates).map(Some).ok_or(Malformed)

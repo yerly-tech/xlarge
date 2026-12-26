@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use super::file::{File, Object, Revision, View};
 use super::shown;
-use super::value::{Dict, Value, get};
+use super::value::{Dict, List, Value, get};
 use super::xmp;
 use crate::check::Refusal;
 use crate::messages;
@@ -167,9 +167,9 @@ pub(super) fn is_signature_field(field: &Dict) -> bool {
 }
 
 /// A list, whether it is written in place or behind a reference.
-pub(super) fn list(view: View<'_, '_>, value: Option<&Value>) -> Result<Vec<Value>, Refusal> {
+pub(super) fn list(view: View<'_, '_>, value: Option<&Value>) -> Result<List, Refusal> {
     match value.map(|value| view.resolve(value)).transpose()? {
-        None | Some(Value::Null) => Ok(Vec::new()),
+        None | Some(Value::Null) => Ok(List::default()),
         Some(Value::List(list)) => Ok(list),
         Some(_) => refuse(messages::UNREADABLE),
     }
@@ -656,7 +656,7 @@ impl<'f, 'a> Step<'f, 'a> {
         self.signatures.push(Signature {
             kind,
             revision: self.index,
-            contents: contents.clone(),
+            contents: contents.to_vec(),
             gap: first..second,
             end,
             pades,
@@ -759,10 +759,10 @@ impl<'f, 'a> Step<'f, 'a> {
                             .push((self.file.copied(&old.value)?, self.file.copied(&new.value)?));
                     }
                 }
-                (Value::Dict(old), Value::Dict(mut new)) => {
+                (Value::Dict(old), Value::Dict(new)) => {
                     waiting.extend(
-                        old.into_iter()
-                            .filter_map(|(name, old)| Some((old, new.remove(&name)?))),
+                        old.iter()
+                            .filter_map(|(name, old)| Some((old.clone(), new.get(name)?.clone()))),
                     );
                 }
                 // A place in a list is known by what it leads to.
@@ -947,10 +947,10 @@ impl<'f, 'a> Step<'f, 'a> {
 
     fn kids_grew(&mut self, old: &Dict, new: &Dict) -> Result<bool, Refusal> {
         let kids = |view: View<'_, '_>, dict: &Dict| match get(dict, "K") {
-            None => Ok::<_, Refusal>(Vec::new()),
+            None => Ok::<_, Refusal>(List::default()),
             Some(value) => match view.resolve(value)? {
                 Value::List(list) => Ok(list),
-                _ => Ok(vec![value.clone()]),
+                _ => Ok(vec![value.clone()].into()),
             },
         };
         let Some(added) = grown(&kids(self.before, old)?, &kids(self.after, new)?) else {
@@ -1015,8 +1015,8 @@ impl<'f, 'a> Step<'f, 'a> {
                 .transpose()?
             {
                 Some(Value::List(kids)) => kids,
-                Some(kid) => vec![kid],
-                None => Vec::new(),
+                Some(kid) => vec![kid].into(),
+                None => List::default(),
             };
             for kid in &kids {
                 let kid = self.after.dict(Some(kid))?;

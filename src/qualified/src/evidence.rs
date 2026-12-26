@@ -14,7 +14,7 @@ use crate::certificate::{Certificate, Links, Print};
 use crate::check::Refusal;
 use crate::messages;
 use crate::pdf::Evidence;
-use crate::revocation::{self, Answer, List, Status};
+use crate::revocation::{self, Answer, List, Signers, Span, Status};
 use crate::work::{SIGNATURE, Work};
 
 /// Where revocation answers come from. This crate opens no socket.
@@ -85,6 +85,8 @@ pub(crate) struct Court<'a> {
     numbers: BTreeSet<Vec<u8>>,
     about: RefCell<BTreeMap<Pair, Carried>>,
     lists: RefCell<BTreeMap<(usize, Print), Listed>>,
+    /// Who signed an answer in the file, for one issuer, or nobody.
+    signed: RefCell<BTreeMap<(usize, Print), Option<Span>>>,
     asked: RefCell<BTreeMap<Pair, Asked>>,
 }
 
@@ -106,6 +108,7 @@ impl<'a> Court<'a> {
             numbers: pool.iter().map(|found| found.serial.clone()).collect(),
             about: RefCell::default(),
             lists: RefCell::default(),
+            signed: RefCell::default(),
             asked: RefCell::default(),
         }
     }
@@ -198,12 +201,14 @@ impl<'a> Court<'a> {
             let answer = match piece.kind {
                 Evidence::Ocsp => {
                     self.work.bytes(piece.bytes.len())?;
-                    if revocation::mentions(&piece.bytes, certificate) {
-                        self.work.spend(6 * SIGNATURE)?;
-                        revocation::ocsp(&piece.bytes, certificate, issuer, None)
+                    let signer = if revocation::mentions(&piece.bytes, certificate) {
+                        self.signer_of(index, issuer)?
                     } else {
                         None
-                    }
+                    };
+                    signer.and_then(|signer| {
+                        revocation::ocsp_by(signer, &piece.bytes, certificate, issuer, None)
+                    })
                 }
                 Evidence::Crl => self
                     .list(index, certificate, issuer)?
@@ -215,6 +220,27 @@ impl<'a> Court<'a> {
         let about: Carried = about.into();
         self.about.borrow_mut().insert(pair, about.clone());
         Ok(about)
+    }
+
+    /// Who signed an answer in the file. It is found out once for all the
+    /// certificates of one issuer.
+    fn signer_of(&self, index: usize, issuer: &Certificate) -> Result<Option<Span>, Refusal> {
+        let place = (index, issuer.print);
+        if let Some(known) = self.signed.borrow().get(&place) {
+            return Ok(*known);
+        }
+        let signer = self.who_signed(&self.carried[index].bytes, issuer)?;
+        self.signed.borrow_mut().insert(place, signer);
+        Ok(signer)
+    }
+
+    /// Who signed an answer, for the price of the signatures that are checked.
+    fn who_signed(&self, bytes: &[u8], issuer: &Certificate) -> Result<Option<Span>, Refusal> {
+        let Some(signers) = Signers::read(bytes, issuer) else {
+            return Ok(None);
+        };
+        self.work.spend(signers.signatures() * SIGNATURE)?;
+        Ok(signers.who_signed(issuer))
     }
 
     /// A list in the file, when this issuer signed it.
@@ -286,8 +312,11 @@ impl<'a> Court<'a> {
             let Some(bytes) = network.ocsp(address, &question) else {
                 continue;
             };
-            self.work.spend(6 * SIGNATURE)?;
-            if let Some(answer) = revocation::ocsp(&bytes, certificate, issuer, Some(&nonce)) {
+            let signer = self.who_signed(&bytes, issuer)?;
+            let answer = signer.and_then(|signer| {
+                revocation::ocsp_by(signer, &bytes, certificate, issuer, Some(&nonce))
+            });
+            if let Some(answer) = answer {
                 asked.answers.push((answer, Evidence::Ocsp, bytes.into()));
                 if answer.is_about(moment, self.now) {
                     return Ok(());

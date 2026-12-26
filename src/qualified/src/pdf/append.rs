@@ -164,7 +164,7 @@ impl<'f, 'a> Update<'f, 'a> {
             }
             if held.len() > before {
                 let at = get(&store, name).cloned();
-                let value = self.put(at.as_ref(), Value::List(held));
+                let value = self.put(at.as_ref(), Value::List(held.into()));
                 entry(&mut store, name, value);
             }
         }
@@ -192,7 +192,11 @@ impl<'f, 'a> Update<'f, 'a> {
         entry(&mut widget, "Type", Value::name("Annot"));
         entry(&mut widget, "Subtype", Value::name("Widget"));
         entry(&mut widget, "FT", Value::name("Sig"));
-        entry(&mut widget, "Rect", Value::List(vec![Value::number(0); 4]));
+        entry(
+            &mut widget,
+            "Rect",
+            Value::List(vec![Value::number(0); 4].into()),
+        );
         entry(&mut widget, "F", Value::number(132));
         entry(&mut widget, "P", self.view.reference(page)?);
         entry(&mut widget, "V", reference(signature));
@@ -200,7 +204,7 @@ impl<'f, 'a> Update<'f, 'a> {
         entry(
             &mut widget,
             "T",
-            Value::Text(format!("{word}{field}").into_bytes()),
+            Value::Text(format!("{word}{field}").into_bytes().into()),
         );
         if let Some(key) = self.tag(page, field)? {
             entry(&mut widget, "StructParent", Value::number(key));
@@ -212,7 +216,7 @@ impl<'f, 'a> Update<'f, 'a> {
         let at = get(&dict, "Annots").cloned();
         let mut notes = self.list(at.as_ref())?;
         notes.push(reference(field));
-        let notes = self.put(at.as_ref(), Value::List(notes));
+        let notes = self.put(at.as_ref(), Value::List(notes.into()));
         if at.as_ref() != Some(&notes) {
             entry(&mut dict, "Annots", notes);
             self.put(Some(&place), Value::Dict(dict));
@@ -226,7 +230,7 @@ impl<'f, 'a> Update<'f, 'a> {
         let fields_at = get(&form, "Fields").cloned();
         let mut fields = self.list(fields_at.as_ref())?;
         fields.push(reference(field));
-        let fields = self.put(fields_at.as_ref(), Value::List(fields));
+        let fields = self.put(fields_at.as_ref(), Value::List(fields.into()));
         entry(&mut form, "Fields", fields);
         entry(&mut form, "SigFlags", Value::number(3));
         let form = self.put(at.as_ref(), Value::Dict(form));
@@ -346,7 +350,7 @@ impl<'f, 'a> Update<'f, 'a> {
         entry(&mut trailer, "Size", Value::number(size as usize));
         let runs = runs(&rows);
         if stream {
-            let index = runs
+            let index: Vec<Value> = runs
                 .iter()
                 .flat_map(|run| [Value::number(run[0].0 as usize), Value::number(run.len())])
                 .collect();
@@ -360,9 +364,9 @@ impl<'f, 'a> Update<'f, 'a> {
             entry(
                 &mut trailer,
                 "W",
-                Value::List([1, 5, 2].map(Value::number).to_vec()),
+                Value::List([1, 5, 2].map(Value::number).to_vec().into()),
             );
-            entry(&mut trailer, "Index", Value::List(index));
+            entry(&mut trailer, "Index", Value::List(index.into()));
             entry(&mut trailer, "Length", Value::number(data.len()));
             out.extend(format!("{} 0 obj\n", size - 1).into_bytes());
             Value::Dict(trailer).write(out);

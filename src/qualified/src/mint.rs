@@ -124,6 +124,16 @@ impl Key {
         Self { scheme, secret }
     }
 
+    /// An RSA key of 4096 bits, as authorities have them.
+    pub(crate) fn long() -> Self {
+        static KEY: OnceLock<RsaKeyPair> = OnceLock::new();
+        let pair = KEY.get_or_init(|| RsaKeyPair::generate(KeySize::Rsa4096).expect("an rsa key"));
+        Self {
+            scheme: Scheme::Pkcs1(Hash::Sha256),
+            secret: Secret::Rsa(pair),
+        }
+    }
+
     pub(crate) fn hash(&self) -> Hash {
         match self.scheme {
             Scheme::Pkcs1(hash) | Scheme::Pss(hash) => hash,
@@ -308,6 +318,8 @@ pub(crate) struct Draft {
     pub(crate) algorithm: Option<Vec<u8>>,
     /// Another key written into the certificate.
     pub(crate) info: Option<Vec<u8>>,
+    /// The key it is for, when it is not a new one.
+    pub(crate) key: Option<Key>,
 }
 
 impl Draft {
@@ -320,12 +332,13 @@ impl Draft {
             extensions,
             algorithm: None,
             info: None,
+            key: None,
         }
     }
 
     /// Sign with the issuer's key, or with its own when there is none.
     pub(crate) fn mint(self, scheme: Scheme, issuer: Option<&Holder>) -> Holder {
-        let key = Key::new(scheme);
+        let key = self.key.unwrap_or_else(|| Key::new(scheme));
         let signing = issuer.map_or(&key, |issuer| &issuer.key);
         let algorithm = self.algorithm.unwrap_or_else(|| signing.algorithm());
         let signed = sequence(&[
@@ -385,12 +398,25 @@ impl Said {
 
 /// An OCSP answer about `serial`, signed by `responder`.
 pub(crate) fn ocsp(said: &Said, serial: u64, issuer: &Holder, responder: &Holder) -> Vec<u8> {
-    let id = sequence(&[
-        &sequence(&[&tlv(der::OID, SHA1), &[der::NULL, 0]]),
-        &octets(&sha1_name(&issuer.subject)),
-        &octets(&sha1_name(&issuer.key.bits())),
-        &number(serial),
-    ]);
+    ocsp_beside(said, &[serial], issuer, responder, &responder.der)
+}
+
+/// The same about many numbers, with these certificates beside it.
+pub(crate) fn ocsp_beside(
+    said: &Said,
+    serials: &[u64],
+    issuer: &Holder,
+    responder: &Holder,
+    beside_it: &[u8],
+) -> Vec<u8> {
+    let id = |serial: u64| {
+        sequence(&[
+            &sequence(&[&tlv(der::OID, SHA1), &[der::NULL, 0]]),
+            &octets(&sha1_name(&issuer.subject)),
+            &octets(&sha1_name(&issuer.key.bits())),
+            &number(serial),
+        ])
+    };
     let status = match said.revoked {
         None => vec![0x80, 0],
         Some((at, reason)) => {
@@ -409,7 +435,18 @@ pub(crate) fn ocsp(said: &Said, serial: u64, issuer: &Holder, responder: &Holder
     } else {
         tlv(0xa1, &extensions(&said.beside))
     };
-    let single = sequence(&[&id, &status, &long_time(said.from), &until, &beside]);
+    let singles: Vec<u8> = serials
+        .iter()
+        .flat_map(|serial| {
+            sequence(&[
+                &id(*serial),
+                &status,
+                &long_time(said.from),
+                &until,
+                &beside,
+            ])
+        })
+        .collect();
     let nonce = said
         .nonce
         .as_ref()
@@ -422,14 +459,14 @@ pub(crate) fn ocsp(said: &Said, serial: u64, issuer: &Holder, responder: &Holder
     let signed = sequence(&[
         &tlv(0xa2, &octets(&sha1_name(&responder.key.bits()))),
         &long_time(said.produced),
-        &sequence(&[&single]),
+        &sequence(&[&singles]),
         &nonce,
     ]);
     let basic = sequence(&[
         &signed,
         &responder.key.algorithm(),
         &bits(&responder.key.sign(&signed)),
-        &tlv(0xa0, &sequence(&[&responder.der])),
+        &tlv(0xa0, &sequence(&[beside_it])),
     ]);
     let body = sequence(&[&name("1.3.6.1.5.5.7.48.1.1"), &octets(&basic)]);
     sequence(&[&tlv(der::ENUMERATED, &[0]), &tlv(0xa0, &body)])

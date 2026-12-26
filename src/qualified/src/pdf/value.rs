@@ -6,7 +6,10 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::ops::Range;
+use std::ops::{Deref, DerefMut, Range};
+use std::rc::Rc;
+
+use crate::work::VALUE;
 
 /// Lists and dictionaries inside each other. Real files stay under ten.
 const MAX_DEPTH: usize = 48;
@@ -20,7 +23,62 @@ const MAX_TEXT: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Broken;
 
-pub(crate) type Dict = BTreeMap<Vec<u8>, Value>;
+/// A part of a value that is not copied when the value is: a revision looks at
+/// what the one before had, and what stayed the same is one thing. It copies
+/// itself when somebody writes to it, and two of the same thing are equal
+/// without a look inside.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Shared<T>(Rc<T>);
+
+impl<T> Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl<T> From<T> for Shared<T> {
+    fn from(inside: T) -> Self {
+        Self(Rc::new(inside))
+    }
+}
+
+impl<T: Clone + IntoIterator> IntoIterator for Shared<T> {
+    type Item = T::Item;
+    type IntoIter = T::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Rc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Shared<T>
+where
+    &'a T: IntoIterator,
+{
+    type Item = <&'a T as IntoIterator>::Item;
+    type IntoIter = <&'a T as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.as_ref().into_iter()
+    }
+}
+
+pub(crate) type Dict = Shared<BTreeMap<Vec<u8>, Value>>;
+pub(crate) type List = Shared<Vec<Value>>;
+
+impl Dict {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}
 
 /// Where the value that has to be known by its place, the contents of a
 /// signature, sits in the file.
@@ -31,9 +89,9 @@ pub(crate) enum Value {
     Null,
     Bool(bool),
     Number(Number),
-    Text(Vec<u8>),
+    Text(Shared<Vec<u8>>),
     Name(Vec<u8>),
-    List(Vec<Value>),
+    List(List),
     Dict(Dict),
     Ref(u32, u16),
 }
@@ -93,6 +151,15 @@ impl Value {
         }
     }
 
+    /// What looking at this value alone costs, and not into what it holds.
+    pub(crate) fn width(&self) -> usize {
+        match self {
+            Self::List(list) => 1 + list.len(),
+            Self::Dict(dict) => 1 + dict.len(),
+            _ => 1,
+        }
+    }
+
     pub(crate) fn as_list(&self) -> Option<&[Value]> {
         match self {
             Self::List(list) => Some(list),
@@ -118,12 +185,13 @@ impl Value {
         matches!(self, Self::Name(name) if name == text.as_bytes())
     }
 
-    /// How much there is to copy, in values.
+    /// How much there is to look at, in values. A string costs its bytes.
     pub(crate) fn size(&self) -> usize {
         match self {
             Self::List(list) => 1 + list.iter().map(Self::size).sum::<usize>(),
             Self::Dict(dict) => 1 + dict.values().map(Self::size).sum::<usize>(),
-            Self::Text(bytes) | Self::Name(bytes) => 1 + bytes.len() / 512,
+            Self::Text(bytes) => 1 + bytes.len() / VALUE as usize,
+            Self::Name(name) => 1 + name.len() / VALUE as usize,
             _ => 1,
         }
     }
@@ -158,7 +226,7 @@ impl Value {
             }
             Self::Text(bytes) => {
                 out.push(b'<');
-                out.extend(hex::encode(bytes).into_bytes());
+                out.extend(hex::encode(bytes.as_slice()).into_bytes());
                 out.push(b'>');
             }
             Self::Name(name) => write_name(name, out),
@@ -358,14 +426,14 @@ impl<'a> Reader<'a> {
         match self.peek().ok_or(Broken)? {
             b'<' if self.starts_with(b"<<") => {
                 self.at += 2;
-                let mut dict = Dict::new();
+                let mut dict = BTreeMap::new();
                 loop {
                     self.gap();
                     if self.starts_with(b">>") {
                         self.at += 2;
                         // A null entry is the same as no entry.
                         dict.retain(|_, value| *value != Value::Null);
-                        return Ok(Value::Dict(dict));
+                        return Ok(Value::Dict(dict.into()));
                     }
                     let name = self.name()?;
                     self.gap();
@@ -392,7 +460,7 @@ impl<'a> Reader<'a> {
                     self.gap();
                     if self.peek() == Some(b']') {
                         self.at += 1;
-                        return Ok(Value::List(list));
+                        return Ok(Value::List(list.into()));
                     }
                     list.push(self.nested(depth + 1, &mut None)?);
                 }
@@ -432,9 +500,17 @@ impl<'a> Reader<'a> {
         hex_value(byte).ok_or(Broken)
     }
 
+    /// How far the next `end` is. A long string gets its room at once: one
+    /// that grows leaves as much memory again behind it.
+    fn length_to(&self, end: u8) -> usize {
+        let rest = self.bytes.get(self.at..).unwrap_or_default();
+        let rest = &rest[..rest.len().min(MAX_TEXT)];
+        rest.iter().position(|byte| *byte == end).unwrap_or(0)
+    }
+
     fn hex_text(&mut self) -> Result<Value, Broken> {
         self.at += 1;
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.length_to(b'>').div_ceil(2));
         let mut half = None;
         loop {
             let byte = self.peek().ok_or(Broken)?;
@@ -446,7 +522,7 @@ impl<'a> Reader<'a> {
                 if let Some(high) = half {
                     out.push(high << 4);
                 }
-                return Ok(Value::Text(out));
+                return Ok(Value::Text(out.into()));
             }
             if is_space(byte) {
                 continue;
@@ -461,7 +537,7 @@ impl<'a> Reader<'a> {
 
     fn text(&mut self) -> Result<Value, Broken> {
         self.at += 1;
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.length_to(b')'));
         let mut depth = 1usize;
         loop {
             let byte = self.peek().ok_or(Broken)?;
@@ -477,7 +553,7 @@ impl<'a> Reader<'a> {
                 b')' => {
                     depth -= 1;
                     if depth == 0 {
-                        return Ok(Value::Text(out));
+                        return Ok(Value::Text(out.into()));
                     }
                     out.push(byte);
                 }
@@ -488,7 +564,21 @@ impl<'a> Reader<'a> {
                     }
                     out.push(b'\n');
                 }
-                _ => out.push(byte),
+                // All that stand for themselves at once: a string is long
+                // when somebody wants it to be slow.
+                _ => {
+                    let from = self.at - 1;
+                    let rest = &self.bytes[from..];
+                    let plain = rest
+                        .iter()
+                        .position(|byte| matches!(byte, b'(' | b')' | b'\\' | b'\r'))
+                        .ok_or(Broken)?;
+                    if out.len() + plain > MAX_TEXT + 1 {
+                        return Err(Broken);
+                    }
+                    out.extend(&rest[..plain]);
+                    self.at = from + plain;
+                }
             }
         }
     }

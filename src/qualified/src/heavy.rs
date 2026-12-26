@@ -3,7 +3,7 @@
 //! Each file is as heavy as the limits allow, or a little heavier. It is
 //! written first and then judged in a process of its own, so that the memory
 //! of building it is not counted. Run it in a release build:
-//! `cargo test --release -p xlarge-qualified --lib heavy -- --ignored --nocapture`
+//! `just test-release xlarge-qualified "heavy -- --ignored --nocapture"`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -63,7 +63,12 @@ fn stamped(
     let paper = paper();
     for time in 0..times {
         world.clock.set(NOW + time);
-        let file = File::read(&paper, &pdf).expect("reads");
+        // Past the last revision that may follow a signature nothing is read,
+        // so what stands there may as well be empty.
+        let Ok(file) = File::read(&paper, &pdf) else {
+            pdf = revision(pdf, 0, b"");
+            continue;
+        };
         let prepared = append_field(&file, &[], Kind::Stamp, 4096).expect("a field");
         let digest = prepared.digest(crate::algorithm::Hash::Sha256);
         let other = by(time);
@@ -75,20 +80,24 @@ fn stamped(
 }
 
 /// One more revision with one object, or with none.
-fn revision(mut pdf: Vec<u8>, number: u32, body: &[u8]) -> Vec<u8> {
+fn revision(pdf: Vec<u8>, number: u32, body: &[u8]) -> Vec<u8> {
+    let object = [(number, body)];
+    objects(pdf, &object[usize::from(body.is_empty())..])
+}
+
+fn objects(mut pdf: Vec<u8>, bodies: &[(u32, &[u8])]) -> Vec<u8> {
     let tail = String::from_utf8_lossy(&pdf[pdf.len() - 40..]).into_owned();
     let before = tail
         .split_whitespace()
         .rev()
         .nth(1)
         .expect("the last cross-reference");
-    let at = pdf.len();
     let mut table = String::new();
-    if !body.is_empty() {
+    for (number, body) in bodies {
+        table.push_str(&format!("{number} 1\n{:010} 00000 n \n", pdf.len()));
         pdf.extend(format!("{number} 0 obj\n").into_bytes());
-        pdf.extend(body);
+        pdf.extend(*body);
         pdf.extend(b"\nendobj\n");
-        table = format!("{number} 1\n{at:010} 00000 n \n");
     }
     let end = pdf.len();
     pdf.extend(
@@ -96,6 +105,96 @@ fn revision(mut pdf: Vec<u8>, number: u32, body: &[u8]) -> Vec<u8> {
             .into_bytes(),
     );
     pdf
+}
+
+/// A form with something large in it, and revisions that all have it.
+fn in_every_revision(large: &[u8], times: usize) -> Vec<u8> {
+    let form = [
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /DR << ".to_vec(),
+        large.to_vec(),
+        b" >> >> >>".to_vec(),
+    ]
+    .concat();
+    (1..times).fold(revision(paper(), 1, &form), |pdf, _| revision(pdf, 0, b""))
+}
+
+/// The same where every revision is read: the large thing came with the
+/// signature, beside the reason for it, and evidence follows.
+fn after_a_signature(world: &World, large: &[u8], times: usize) -> Vec<u8> {
+    let mut place = [
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R] /DR << ".to_vec(),
+        large.to_vec(),
+        b" >> >> >>".to_vec(),
+    ]
+    .concat();
+    place.shrink_to_fit();
+    let paper = paper();
+    let page =
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Annots [9 0 R] >>";
+    let field = b"<< /Type /Annot /Subtype /Widget /FT /Sig /T (S) /V 8 0 R /Rect [0 0 0 0] /F 132 /P 3 0 R >>";
+    let room = 8 * 1024;
+    let waiting = format!(
+        "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 1111111111 2222222222 3333333333] /Contents <{}> >>",
+        "00".repeat(room)
+    );
+    let mut pdf = objects(
+        paper,
+        &[(1, &place), (3, page), (8, waiting.as_bytes()), (9, field)],
+    );
+    let word = b"/Contents <00";
+    let start = pdf
+        .windows(word.len())
+        .rposition(|found| found == word)
+        .expect("a place")
+        + word.len()
+        - 3;
+    let end = start + 2 * room + 2;
+    let range = format!("{start:010} {end:010} {:010}", pdf.len() - end);
+    let word = b"1111111111 2222222222 3333333333";
+    let at = pdf
+        .windows(word.len())
+        .rposition(|found| found == word)
+        .expect("a range");
+    pdf[at..at + range.len()].copy_from_slice(range.as_bytes());
+    let covered = [&pdf[..start], &pdf[end..]].concat();
+    let digits = hex::encode(world.sign(&covered, &Style::default()));
+    pdf[start + 1..start + 1 + digits.len()].copy_from_slice(digits.as_bytes());
+    (0..times).fold(pdf, |pdf, _| revision(pdf, 0, b""))
+}
+
+/// Answers about every certificate, each with eight of them beside it that
+/// could all be the responder's. The keys are as long as an authority's.
+fn with_answers(world: &World, count: i64) -> Vec<u8> {
+    let long = |common: &str, serial, extensions, issuer: Option<&Holder>| {
+        let draft = Draft {
+            key: Some(Key::long()),
+            ..Draft::new(common, serial, extensions)
+        };
+        draft.mint(Scheme::P256, issuer)
+    };
+    let serials: Vec<u64> = (100..130).chain([6]).collect();
+    let responders: Vec<u8> = (0..8)
+        .flat_map(|step| {
+            let extensions = vec![usage(SIGNS), purpose(false, &[ANSWERING])];
+            long("R", 50 + step, extensions, Some(&world.stamp_root)).der
+        })
+        .collect();
+    let responder = long(
+        "R",
+        50,
+        vec![usage(SIGNS), purpose(false, &[ANSWERING])],
+        Some(&world.stamp_root),
+    );
+    let answers = (0..count)
+        .map(|step| {
+            let said = Said::good(NOW - 60 - step);
+            (
+                Evidence::Ocsp,
+                ocsp_beside(&said, &serials, &world.stamp_root, &responder, &responders),
+            )
+        })
+        .collect();
+    kept(world, answers)
 }
 
 fn with_an_object(body: &[u8]) -> Vec<u8> {
@@ -108,7 +207,7 @@ fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
         .map(|name| (Evidence::Crl, long_list(world, 23 * MIB, name)))
         .collect();
     lists.extend((4..504).map(|name| (Evidence::Crl, long_list(world, 38 * 1024, name))));
-    let many_lists = stamped(world, kept(world, lists), 61, |_| None);
+    let many_lists = stamped(world, kept(world, lists.clone()), 61, |_| None);
 
     // A different stamping certificate each time, and a full store of short
     // lists and answers.
@@ -128,7 +227,10 @@ fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
             )
         })
         .collect();
-    let many_people = stamped(world, kept(world, small), 61, own);
+    let many_people = stamped(world, kept(world, small.clone()), 61, own);
+    // The same as far as a file may go on after its signature.
+    let few_stamps = stamped(world, kept(world, lists), 18, |_| None);
+    let few_people = stamped(world, kept(world, small), 18, own);
 
     // A form as large as it may be, which every later revision looks at again.
     let form = [
@@ -142,13 +244,54 @@ fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
         large_form = revision(large_form, 0, b"");
     }
 
+    // Eleven strings as long as one may be, and a list of numbers, in the form
+    // of the first revision.
+    let strings = [
+        b"/X [".to_vec(),
+        [b"(".to_vec(), vec![b'x'; 8 * MIB - 1], b")".to_vec()]
+            .concat()
+            .repeat(11),
+        b"]".to_vec(),
+    ]
+    .concat();
+    let references = [b"/X [".to_vec(), b"1 ".repeat(249_000), b"]".to_vec()].concat();
+
     let values = [b"[".to_vec(), b"0 ".repeat(45 * MIB), b"]".to_vec()].concat();
     let text = [b"<".to_vec(), b"41".repeat(45 * MIB), b">".to_vec()].concat();
     let comment = [b"[1 %".to_vec(), vec![b'x'; 90 * MIB], b"\n]".to_vec()].concat();
     vec![
         ("many lists under many stamps", many_lists),
         ("many stamping certificates", many_people),
+        ("the lists under as many stamps as may be", few_stamps),
+        (
+            "the certificates under as many stamps as may be",
+            few_people,
+        ),
         ("a large form in every revision", large_form),
+        (
+            "long strings in 62 revisions",
+            in_every_revision(&strings, 62),
+        ),
+        (
+            "the same after a signature",
+            after_a_signature(world, &strings, 19),
+        ),
+        (
+            "a list of 249 thousand in 62 revisions",
+            in_every_revision(&references, 62),
+        ),
+        (
+            "the same after a signature, notes of the page",
+            after_a_signature(world, &references, 19),
+        ),
+        (
+            "answers with many certificates",
+            stamped(world, with_answers(world, 500), 30, own),
+        ),
+        (
+            "the same as far as it may go on",
+            stamped(world, with_answers(world, 500), 18, own),
+        ),
         ("one object of many values", with_an_object(&values)),
         ("one long string", with_an_object(&text)),
         ("one long comment", with_an_object(&comment)),

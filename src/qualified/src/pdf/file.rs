@@ -24,6 +24,10 @@ pub(crate) const MAX_FILE: usize = 96 * 1024 * 1024;
 const MAX_OBJECTS: usize = 2_000_000;
 /// Revisions, and cross-references in the original.
 const MAX_REVISIONS: usize = 64;
+/// Revisions after the one with the signature. The evidence and the first stamp
+/// take two or three and each renewal two, so this is some fifty years. Files
+/// in use have fewer than ten.
+const MAX_LATER: usize = 20;
 /// Every cross-reference and object stream of the added revisions, opened.
 const MAX_OPENED: u64 = 64 * 1024 * 1024;
 /// Every value and every row of a cross-reference in the added revisions. A
@@ -179,8 +183,9 @@ impl<'a> File<'a> {
             is_signed: false,
         };
         let mut at = original.len();
+        let mut later = 0;
         while at < bytes.len() {
-            if file.revisions.len() >= MAX_REVISIONS {
+            if file.revisions.len() >= MAX_REVISIONS || later > MAX_LATER {
                 return Err(Refusal::new(messages::TOO_LARGE));
             }
             let mut ahead = Reader::new(bytes, at);
@@ -199,6 +204,7 @@ impl<'a> File<'a> {
                 let dict = object.value.as_dict();
                 dict.is_some_and(|dict| get(dict, "ByteRange").is_some())
             });
+            later += usize::from(file.is_signed);
             for number in revision.objects.keys().chain(&revision.scaffolding) {
                 let touched = file.touched.entry(*number).or_default();
                 touched.push(file.revisions.len());
@@ -228,10 +234,11 @@ impl<'a> File<'a> {
         before.checked_sub(1).map(|place| touched[place])
     }
 
-    /// A copy of a value. Copies are work too: a large one is taken again in
-    /// every revision.
+    /// A value to look through. What it holds is shared and not copied, so the
+    /// price is that of the look: a long list is gone through again in every
+    /// revision.
     pub(crate) fn copied(&self, value: &Value) -> Result<Value, Refusal> {
-        self.work.values(value.size())?;
+        self.work.values(value.width())?;
         Ok(value.clone())
     }
 

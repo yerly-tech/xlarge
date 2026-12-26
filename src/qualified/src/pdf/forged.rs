@@ -298,7 +298,10 @@ fn redrawn() -> Forged {
     let lasting = desk.lasting(&desk.signed());
     let catalog = desk.catalog(&lasting, |catalog| {
         let mut form = form(catalog);
-        form.insert(b"DA".to_vec(), Value::Text(b"/Evil 24 Tf 0 g".to_vec()));
+        form.insert(
+            b"DA".to_vec(),
+            Value::Text(b"/Evil 24 Tf 0 g".to_vec().into()),
+        );
         form.insert(
             b"DR".to_vec(),
             Value::Dict(dict("<< /Font << /Evil 40 0 R >> >>")),
@@ -846,14 +849,14 @@ fn the_form_gains_its_fields_and_little_else_after_the_signature() {
         };
         let font = Value::Dict(dict("<< /Font << /Helv 6 0 R >> >>"));
         assert_eq!(with("DR", font), expected, "{name}");
-        let appearance = Value::Text(b"/Helv 0 Tf 0 g ".to_vec());
+        let appearance = Value::Text(b"/Helv 0 Tf 0 g ".to_vec().into());
         assert_eq!(with("DA", appearance), expected, "{name}");
         for (entry, value) in [
             ("NeedAppearances", Value::Bool(true)),
             ("NeedAppearances", Value::Bool(false)),
             ("Q", Value::number(2)),
-            ("CO", Value::List(Vec::new())),
-            ("XFA", Value::Text(b"x".to_vec())),
+            ("CO", Value::List(Vec::new().into())),
+            ("XFA", Value::Text(b"x".to_vec().into())),
         ] {
             assert_eq!(
                 with(entry, value),
