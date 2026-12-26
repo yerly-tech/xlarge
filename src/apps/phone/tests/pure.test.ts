@@ -170,6 +170,12 @@ describe("the vault", () => {
     expect(await vault.read(at)).toEqual({ token: "token", own: "a", person: "b" });
     await Promise.all([vault.forget(at), vault.name(at, "token", { person: "c" })]);
     expect([items.size, safe.items.size]).toEqual([0, 0]);
+    // Late, when another session has the place: that one stays as it is.
+    await vault.keep(at, "next");
+    expect(await vault.name(at, "token", { person: "b" })).toBe(false);
+    expect(await vault.read(at)).toEqual({ token: "next" });
+    safe.refuses = "to read";
+    expect(await vault.name(at, "next", { person: "c" })).toBe(false);
   });
 
   test("tells a safe that refuses from one that has nothing", async () => {

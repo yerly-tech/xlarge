@@ -263,8 +263,12 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
     name: (place, token, names) =>
       inTurn(async () => {
         const name = slot(place);
-        // Forgotten since, or never taken: a name brings no token back.
+        // Forgotten since, never taken, or another session's place by now: a
+        // name brings no token back.
         if ((await files.getItem(name)) !== IN_SAFE) return false;
+        const found = await given(name);
+        if (found === null || found === "refused") return false;
+        if (sessionOf(found.token).token !== token) return false;
         return done(() => safe.keep(name, written(token, names)));
       }).catch(() => false),
     forget: (place) =>
