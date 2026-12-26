@@ -1,25 +1,30 @@
 /**
- * The retry keys of writes that may have been done and were not answered. The
- * server names a retry by the person and the key together
- * (src/platform/src/once.rs), so one that a person made is a new one when
- * another sends it, and nothing here asks who is signed in: the keys are held
+ * The retry keys of writes that may have been done and were not answered, held
  * for a server and a workspace, past the session and past the app.
  *
- * They lie in the phone's safe, each with a digest of the part and what it
- * sent, and the time. A digest of a short text is guessed by whoever can read
- * it, so it is not left in the app's plain files, where what was removed can be
- * read for a while besides.
+ * One rule: a key is let go only for the person whose write was answered. The
+ * server names a retry by the person and the key together
+ * (src/platform/src/once.rs), so two persons who send the same share a key and
+ * each waits for an answer of their own.
+ *
+ * The keys lie in the phone's safe, each with a digest of the part and what it
+ * sent, those who sent it, and the time. A digest of a short text is guessed by
+ * whoever can read it, so it is not left in the app's plain files, where what
+ * was removed can be read for a while besides. A person is only ever written as
+ * a digest with the random key, which tells nothing: so who was answered is
+ * written in the plain files, and holds when the safe takes no change.
  */
 
 import type { Place } from "./address";
 import type { WriteStore } from "./vault";
 import { SERVER_KEEPS_MS, newKey, type Attempt } from "../../web/src/write-key";
 
-/** How many are held for a workspace; the oldest goes first. */
+/** How many may wait in a workspace. None is thrown away for another. */
 const MOST = 20;
 
 interface Kept {
-  readonly id: string;
+  /** The digest of what was sent, and after it `markOf` each who sent it. */
+  id: string;
   readonly key: string;
   /** When it was made, before the first request with it left. */
   at: number;
@@ -37,22 +42,26 @@ export interface Taken {
   /** Whether sending the same again is sure not to do it twice, now and after
    *  the app was closed. */
   once(): boolean;
-  settle(attempt: Attempt): void;
+  /** Whether the phone will know of it after the app was closed. */
+  settle(attempt: Attempt): Promise<boolean>;
 }
 
 export interface Unresolved {
   /** As the app opens: what the server has forgotten goes. */
   settle(): Promise<void>;
-  /** The key to send this with, stored if the safe takes it. `null` when the
-   *  same was sent more than a day ago and never answered: the person is told
-   *  first, and what they send after that is a new write. */
-  take(place: Place, slot: string, payload: string): Promise<Taken | null>;
+  /** The key for `who` to send this with, stored if the safe takes it. "look"
+   *  when nobody can say whether the same is waiting, or it waited for more than
+   *  a day: the person is told first, and what they send after that is a new
+   *  write. A number when that many wait and there is no room for another. */
+  take(place: Place, slot: string, payload: string, who: string): Promise<Taken | "look" | number>;
 }
 
 const isKept = (each: unknown): each is Kept => {
   const { id, key, at } = (each ?? {}) as Partial<Record<keyof Kept, unknown>>;
   return (
-    /^[0-9a-f]{64}$/.test(String(id)) && /^[0-9a-f]{32}$/.test(String(key)) && Number.isFinite(at)
+    /^[0-9a-f]{64}( [0-9a-f]{64})*$/.test(String(id)) &&
+    /^[0-9a-f]{32}$/.test(String(key)) &&
+    Number.isFinite(at)
   );
 };
 
@@ -71,12 +80,21 @@ async function digest(text: string): Promise<string> {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+const markOf = (who: string, { key }: { readonly key: string }): Promise<string> =>
+  digest(`${who}\0${key}`);
+
 /** One workspace's. */
 class Held {
   readonly #store: WriteStore;
   readonly #of: string;
-  /** Those the safe has too. */
-  readonly #stored = new WeakSet<Kept>();
+  /** The `id` the safe has of each. */
+  readonly #stored = new WeakMap<Kept, string>();
+  /** The marks of those who were answered, and as the plain storage has them. */
+  #answered = new Set<string>();
+  #noted = "";
+  /** Who was told to look, and of what, with what they sent of it since: all
+   *  from before is over for them, and what they send next is a new write. */
+  readonly #told = new Map<string, Set<Kept>>();
   #all: Kept[] = [];
   #isRead = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,14 +107,15 @@ class Held {
   /** Once; a safe that refused is asked again the next time. */
   async load(): Promise<void> {
     if (this.#isRead) return;
-    const text = await this.#store.read(this.#of);
-    if (this.#isRead || text === "refused") return;
+    const got = await this.#store.read(this.#of);
+    if (this.#isRead || got === "refused") return;
     this.#isRead = true;
-    const found = read(text).filter(({ id }) => !this.#all.some((each) => each.id === id));
-    for (const each of found) this.#stored.add(each);
-    this.#all = [...found, ...this.#all];
-    this.#all = this.#all.filter((each) => this.#isLive(each)).slice(-MOST);
-    if (text !== null) await this.#keep();
+    this.#noted = got.answered;
+    for (const mark of got.answered.split(" ")) if (mark !== "") this.#answered.add(mark);
+    const found = read(got.text);
+    for (const each of found) this.#stored.set(each, each.id);
+    this.#all = [...found.filter((each) => this.#isLive(each) && !this.#isOver(each)), ...this.#all];
+    if (got.text !== null || got.answered !== "") await this.#keep();
   }
 
   #isLive(each: Kept): boolean {
@@ -108,39 +127,75 @@ class Held {
     return now - each.at < SERVER_KEEPS_MS;
   }
 
-  /** Stores what the server still knows, and again when the next one is old. */
-  async #keep(): Promise<void> {
-    // What a safe that did not open has in it is not written over.
-    if (!this.#isRead) return;
+  /** Whether everybody who sent it was answered. */
+  #isOver({ id }: Kept): boolean {
+    const [, ...senders] = id.split(" ");
+    return senders.length > 0 && senders.every((mark) => this.#answered.has(mark));
+  }
+
+  /** Stores what the server still knows, and again when the next one is old.
+   *  Whether the phone has now written down who was answered. */
+  async #keep(): Promise<boolean> {
+    // What a safe that did not open has in it is not written over, and nothing
+    // of this session is in it.
+    if (!this.#isRead) return true;
+    // First, and by itself: it holds when the safe refuses.
+    const noted = await this.#note();
     const live = this.#all.filter((each) => this.#isLive(each));
     clearTimeout(this.#timer);
     if (live.length > 0) {
       const next = Math.min(...live.map((each) => each.at)) + SERVER_KEEPS_MS - Date.now();
       this.#timer = setTimeout(() => void this.#keep(), next);
     }
-    if (await this.#store.keep(this.#of, live.length > 0 ? JSON.stringify(live) : null)) {
-      for (const each of live) this.#stored.add(each);
-    }
+    const ids = live.map((each) => each.id);
+    const text = live.length > 0 ? JSON.stringify(live) : null;
+    if (!(await this.#store.keep(this.#of, text))) return noted;
+    live.forEach((each, n) => this.#stored.set(each, ids[n]!));
+    // A mark goes once no key it is about is left.
+    const left = [...ids, ...this.#all.map((each) => each.id)].join(" ");
+    this.#answered = new Set([...this.#answered].filter((mark) => left.includes(mark)));
+    return this.#note();
   }
 
-  #drop(kept: Kept): void {
-    if (!this.#all.includes(kept)) return;
-    this.#all = this.#all.filter((each) => each !== kept);
-    void this.#keep();
+  async #note(): Promise<boolean> {
+    const marks = [...this.#answered].join(" ");
+    if (marks === this.#noted) return true;
+    const done = await this.#store.answer(this.#of, marks);
+    if (done) this.#noted = marks;
+    return done;
   }
 
-  async take(id: string): Promise<Taken | null> {
+  async take(sent: string, who: string): Promise<Taken | "look" | number> {
     await this.load();
-    let kept = this.#all.find((each) => each.id === id);
-    if (kept !== undefined && !this.#isLive(kept)) {
-      this.#drop(kept);
-      return null;
+    const ask = `${sent} ${who}`;
+    const told = this.#told.get(ask);
+    const waiting: [Kept, string][] = [];
+    for (const each of this.#all) {
+      if (!each.id.startsWith(sent) || told?.has(each) === false) continue;
+      const mark = await markOf(who, each);
+      if (!this.#answered.has(mark)) waiting.push([each, mark]);
     }
-    const fresh = kept === undefined;
-    kept ??= { id, key: newKey(), at: Date.now() };
-    if (fresh) this.#all = [...this.#all, kept].slice(-MOST);
-    if (!this.#stored.has(kept)) await this.#keep();
-    const mine = kept;
+    const own = waiting.filter(([each, mark]) => each.id.includes(mark));
+    const same = own.length > 0 ? own : waiting;
+    const fresh = same.length === 0;
+    // Nobody can say what is in a safe that does not open, which of two it was,
+    // or whether the server still knows an old one.
+    if (
+      (fresh && !this.#isRead && told === undefined) ||
+      same.length > 1 ||
+      same.some(([each]) => !this.#isLive(each))
+    ) {
+      this.#told.set(ask, new Set());
+      return "look";
+    }
+    const live = this.#all.filter((each) => this.#isLive(each)).length;
+    if (fresh && live >= MOST) return live;
+    const made: Kept = { id: sent, key: newKey(), at: Date.now() };
+    const [mine, mark] = same[0] ?? [made, await markOf(who, made)];
+    if (!mine.id.includes(mark)) mine.id += ` ${mark}`;
+    if (fresh) this.#all = [...this.#all, mine];
+    told?.add(mine);
+    if (this.#stored.get(mine) !== mine.id) await this.#keep();
     return {
       key: mine.key,
       fresh,
@@ -148,10 +203,13 @@ class Held {
       once: () =>
         this.#isLive(mine) &&
         mine.unsure !== true &&
-        this.#stored.has(mine) &&
+        this.#stored.get(mine)?.includes(mark) === true &&
         this.#all.includes(mine),
-      settle: (attempt) => {
-        if (attempt !== "uncertain") this.#drop(mine);
+      settle: async (attempt) => {
+        if (attempt === "uncertain") return true;
+        this.#answered.add(mark);
+        this.#all = this.#all.filter((each) => !this.#isOver(each));
+        return this.#keep();
       },
     };
   }
@@ -168,7 +226,7 @@ export function createUnresolved(store: WriteStore): Unresolved {
     async settle() {
       for (const of of await store.all()) await heldOf(of).load();
     },
-    take: async (place, slot, payload) =>
-      heldOf(`${place.origin} ${place.key}`).take(await digest(`${slot}\0${payload}`)),
+    take: async (place, slot, payload, who) =>
+      heldOf(`${place.origin} ${place.key}`).take(await digest(`${slot}\0${payload}`), who),
   };
 }

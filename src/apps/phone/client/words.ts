@@ -19,6 +19,9 @@ export function language(): string {
 
 export const say = (word: Word): string => (own[language()] ?? en)[word];
 
+/** One of its words with a number in it. */
+export const sayOf = (word: Word, n: number): string => say(word).replace("{n}", String(n));
+
 export type Dictionary = Readonly<Record<string, string>>;
 
 /** A code of the server in its words. A code with no word shows as it is, and

@@ -45,8 +45,8 @@ class Phone {
       this.safe.items.set(`session ${origin} ${key}`, "kept");
     }
   }
-  open(servers: readonly FakeServer[], options: Partial<OpenOptions> = {}): Promise<App> {
-    return xl(servers, { ...options, storage: this.storage, modules: this.safe.modules });
+  open(servers: readonly FakeServer[], options: Partial<OpenOptions> = {}, entry?: string): Promise<App> {
+    return xl(servers, { ...options, storage: this.storage, modules: this.safe.modules }, entry);
   }
   /** Closed: what it wrote is what the next one finds. */
   close(app: App): void {
@@ -402,7 +402,7 @@ describe("the store of unresolved writes", () => {
     expect(phone.safe.items.get(`writes ${ONE} one`)).toBe(before);
   });
 
-  test("holds a few, and the oldest goes first", async () => {
+  test("holds twenty, and throws none of them away for another", async () => {
     const one = server();
     const phone = new Phone([ONE, "one"]);
     const full = Array.from({ length: 20 }, (_, n) => ({
@@ -414,10 +414,10 @@ describe("the store of unresolved writes", () => {
     phone.safe.items.set(`writes ${ONE} one`, JSON.stringify(full));
     const app = await phone.open([one]);
     await typed(app);
-    await lost(app, one);
-    const kept = JSON.parse(phone.safe.items.get(`writes ${ONE} one`) ?? "[]") as { key: string }[];
-    expect(kept.length).toBe(20);
-    expect(kept.map((each) => each.key)).toEqual([...full.slice(1).map((each) => each.key), keys(app)[0]]);
+    await app.press(SEND);
+    await app.waitFor(`text:${en["fault.too_many_waiting"].replace("{n}", "20")}`);
+    expect(keys(app)).toEqual([]);
+    expect(JSON.parse(phone.safe.items.get(`writes ${ONE} one`) ?? "[]")).toEqual(full);
   });
 
   test("keeps nothing of a write that never left the phone", async () => {
@@ -460,5 +460,293 @@ describe("the store of unresolved writes", () => {
     expect(stored).toBe(1);
     expect(keys(app)).toEqual([]);
     expect(one.did).toEqual([]);
+  });
+});
+
+describe("a key is let go only for the person whose write was answered", () => {
+  const look = en["fault.maybe_sent_look"];
+  const WRITES = `writes ${ONE} one`;
+  const ANSWERED = `answered ${ONE} one`;
+
+  /** Sent, and answered by the server itself. */
+  async function sent(app: App, at: FakeServer, text = TEXT): Promise<void> {
+    const before = keys(app).length;
+    if (app.value(BOX) !== text) await app.type(BOX, text);
+    await app.press(SEND);
+    await app.waitUntil(() => keys(app).length === before + 1);
+    await app.waitUntil(() => (app.value(BOX) ?? "") === "");
+    await app.wait(100);
+    expect(at.did.length).toBeGreaterThan(0);
+  }
+
+  /** From when `on` is set, a safe that takes one more change and no other: the
+   *  key before it is sent, and not that it was answered. */
+  function takesOneMore(phone: Phone): { on: boolean } {
+    const last = { on: false };
+    const module: Record<string, unknown> = phone.safe.modules["phone-safe"];
+    const keep = phone.safe.modules["phone-safe"]["Safe.keep"];
+    module["Safe.keep"] = (name: string, value: string) => {
+      keep(name, value);
+      if (last.on) phone.safe.refuses = "to keep";
+    };
+    return last;
+  }
+
+  /** Another person, or the same one again, at the sign-in. */
+  async function changes(app: App, at: FakeServer, email: string): Promise<void> {
+    await app.press("id:sign-out");
+    at.email = email;
+    await signIn(app, PASSWORD, email);
+    await app.waitFor("text:Customer 2 of one");
+  }
+
+  test("a safe that does not open stops the same write until the person was told", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await phone.open([one]);
+    await typed(app);
+    await lost(app, one);
+    expect(said(app)).toContain(en["fault.maybe_sent"]);
+    await endedAtTheSignIn(app, one);
+    phone.close(app);
+
+    phone.safe.refuses = "to read";
+    const again = await phone.open([one]);
+    await signIn(again);
+    await typed(again);
+    await again.press(SEND);
+    await again.waitFor(`text:${look}`);
+    expect(again.value(BOX)).toBe(TEXT);
+    expect(keys(again)).toEqual([]);
+    expect(one.did.length).toBe(1);
+
+    // Told, and sent all the same: a second write, with a key of its own.
+    await sent(again, one);
+    expect(one.did.length).toBe(2);
+    expect(new Set(keys(app, again)).size).toBe(2);
+
+    // The safe opens, and what they were told of is over for them.
+    phone.safe.refuses = "nothing";
+    await sent(again, one);
+    expect(one.did.length).toBe(3);
+    expect(new Set(keys(app, again)).size).toBe(3);
+  });
+
+  test("what is sent after that and not answered has one key", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await phone.open([one], { clock: { time: NOON } });
+    await typed(app);
+    await lost(app, one);
+    phone.close(app);
+    phone.safe.refuses = "to read";
+    // The session is in the same safe, so the person signs in anew.
+    delete phone.storage[`session ${ONE} one`];
+    const again = await phone.open([one], { clock: { time: NOON } });
+    await signIn(again);
+    await typed(again);
+    await again.press(SEND);
+    await again.waitFor(`text:${look}`);
+    await again.press("id:dismiss");
+    await lost(again, one);
+    // Nothing is promised of what the safe did not take.
+    expect(said(again)).toContain(look);
+    phone.safe.refuses = "nothing";
+    await again.press("id:dismiss");
+    await again.press(SEND);
+    await again.waitFor(`text:${en["write.repeated"]}`);
+    expect(one.did.length).toBe(2);
+    expect(new Set(keys(app, again)).size).toBe(2);
+  });
+
+  test("a safe that refuses where nothing is said to be sends, and promises nothing", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await phone.open([one]);
+    await typed(app);
+    phone.safe.refuses = "everything";
+    await lost(app, one);
+    expect(said(app)).toContain(look);
+    expect(one.did.length).toBe(1);
+  });
+
+  test("an answered write is over when the safe does not take the change", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const last = takesOneMore(phone);
+    const app = await phone.open([one]);
+    await typed(app, "one", "Something else");
+    await lost(app, one);
+    await app.press("id:dismiss");
+    last.on = true;
+    await app.clear(BOX);
+    await sent(app, one);
+    const stale = phone.safe.items.get(WRITES) ?? "";
+    expect(stale).toContain(String(keys(app)[1]));
+    expect(app.storage()[ANSWERED]).toMatch(/^[0-9a-f]{64}$/);
+    // It says nothing of the write, its key or the person.
+    expect(stale).not.toContain(EMAIL);
+    expect(JSON.stringify(app.storage())).not.toContain(String(keys(app)[1]));
+    expect(JSON.stringify(app.storage())).not.toContain(EMAIL);
+    phone.close(app);
+
+    last.on = false;
+    phone.safe.refuses = "nothing";
+    const again = await phone.open([one]);
+    await typed(again);
+    await sent(again, one);
+    expect(said(again)).not.toContain(en["write.repeated"]);
+    expect(one.did.length).toBe(3);
+    expect(new Set(keys(app, again)).size).toBe(3);
+    // The other one still waits, and what was answered has left nothing.
+    expect(phone.safe.items.get(WRITES)).toContain(String(keys(app)[0]));
+    expect(phone.safe.items.get(WRITES)).not.toContain(String(keys(app)[1]));
+    expect(again.storage()[ANSWERED]).toBe(undefined);
+  });
+
+  test("another person's answer settles nothing of the first one's", async () => {
+    for (const owner of ["named", "not named"]) {
+      const one = server();
+      if (owner === "not named") {
+        one.fails.set("shell.describe", { status: 503, body: { code: "db.busy" } });
+      }
+      const phone = new Phone([ONE, "one"]);
+      const app = await phone.open([one]);
+      await typed(app);
+      await lost(app, one);
+      one.fails.clear();
+      await changes(app, one, OTHER);
+      await typed(app);
+      await sent(app, one);
+      expect([owner, one.did.length]).toEqual([owner, 2]);
+      // The app is closed too: what is written down says the same.
+      phone.close(app);
+      const back = await phone.open([one]);
+      await back.waitFor("text:Customer 2 of one");
+      await changes(back, one, EMAIL);
+      await typed(back);
+      await back.press(SEND);
+      await back.waitFor(`text:${en["write.repeated"]}`);
+      expect([owner, one.did.length]).toEqual([owner, 2]);
+
+      // Both were answered: what either sends now is new.
+      await sent(back, one);
+      expect([owner, one.did.length]).toEqual([owner, 3]);
+      await changes(back, one, OTHER);
+      await typed(back);
+      await sent(back, one);
+      expect([owner, one.did.length]).toEqual([owner, 4]);
+    }
+  });
+
+  test("two persons who wait on the same words each retry their own", async () => {
+    const one = server();
+    const app = await new Phone([ONE, "one"]).open([one]);
+    await typed(app);
+    await lost(app, one);
+    await changes(app, one, OTHER);
+    await typed(app);
+    await lost(app, one);
+    await changes(app, one, EMAIL);
+    await typed(app);
+    await sent(app, one);
+    expect(one.did.length).toBe(2);
+    // The first one's second message waits beside the other person's first.
+    await app.type(BOX, TEXT);
+    await lost(app, one);
+    expect(one.did.length).toBe(3);
+    await changes(app, one, OTHER);
+    await typed(app);
+    await app.press(SEND);
+    await app.waitFor(`text:${en["write.repeated"]}`);
+    await changes(app, one, EMAIL);
+    await typed(app);
+    await app.press(SEND);
+    await app.waitFor(`text:${en["write.repeated"]}`);
+    expect(one.did.length).toBe(3);
+  });
+
+  test("a retry whose owner the server does not name is still the same write", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await phone.open([one]);
+    await typed(app);
+    await lost(app, one);
+    phone.close(app);
+    one.fails.set("shell.describe", { status: 503, body: { code: "db.busy" } });
+    const again = await phone.open([one]);
+    await typed(again);
+    await again.press(SEND);
+    await again.waitFor(`text:${en["write.repeated"]}`);
+    expect(one.did.length).toBe(1);
+    await sent(again, one);
+    expect(one.did.length).toBe(2);
+  });
+
+  test("twenty that wait are kept, and the next is refused with words", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await phone.open([one]);
+    await typed(app, "one", "Message 1");
+    for (let n = 1; n <= 20; n += 1) {
+      if (n > 1) {
+        await app.clear(BOX);
+        await app.type(BOX, `Message ${n}`);
+      }
+      await lost(app, one);
+      expect([n, said(app).includes(en["fault.maybe_sent"])]).toEqual([n, true]);
+      await app.press("id:dismiss");
+    }
+    expect(new Set(keys(app)).size).toBe(20);
+    await app.clear(BOX);
+    await app.type(BOX, "One more");
+    await app.press(SEND);
+    await app.waitFor(`text:${en["fault.too_many_waiting"].replace("{n}", "20")}`);
+    expect(app.value(BOX)).toBe("One more");
+    expect(keys(app).length).toBe(20);
+    phone.close(app);
+
+    // After a restart too; and one of the twenty goes, with the key it had.
+    const again = await phone.open([one]);
+    await typed(again, "one", "One more");
+    await again.press(SEND);
+    await again.waitFor(`text:${en["fault.too_many_waiting"].replace("{n}", "20")}`);
+    expect(keys(again)).toEqual([]);
+    await again.clear(BOX);
+    await again.type(BOX, "Message 1");
+    await again.press(SEND);
+    await again.waitFor(`text:${en["write.repeated"]}`);
+    expect(keys(again)).toEqual([keys(app)[0]]);
+    expect(one.did.length).toBe(20);
+
+    // That one was answered, so there is room.
+    await again.waitUntil(() => (again.value(BOX) ?? "") === "");
+    await sent(again, one, "One more");
+    expect(one.did.length).toBe(21);
+  });
+
+  test("an answer that can be written down nowhere is told to the person", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const last = takesOneMore(phone);
+    const app = await phone.open([one], {}, "./NoMarks.tsx");
+    await typed(app, "one", "Something else");
+    await lost(app, one);
+    await app.press("id:dismiss");
+    last.on = true;
+    await app.clear(BOX);
+    await app.type(BOX, TEXT);
+    await app.press(SEND);
+    await app.waitFor(`text:${en["write.not_noted"]}`);
+    expect(one.did.length).toBe(2);
+    expect(app.value(BOX) ?? "").toBe("");
+    expect(app.storage()[ANSWERED]).toBe(undefined);
+  });
+
+  test("has its words in every language", () => {
+    for (const words of [en, tr, de]) {
+      expect(words["fault.too_many_waiting"]).toContain("{n}");
+      expect(words["write.not_noted"].length).toBeGreaterThan(20);
+    }
   });
 });

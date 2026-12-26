@@ -4,8 +4,12 @@ import { EMAIL, FakeSafe, FakeServer, PASSWORD, network } from "./fake";
 export const place = (origin: string, key: string): string => JSON.stringify({ origin, key });
 
 /** Yerly XL, opened on servers that stand in for real ones. */
-export const xl = (servers: readonly FakeServer[], options: Partial<OpenOptions> = {}): Promise<App> =>
-  open("../xl/App.tsx", {
+export const xl = (
+  servers: readonly FakeServer[],
+  options: Partial<OpenOptions> = {},
+  entry = "../xl/App.tsx",
+): Promise<App> =>
+  open(entry, {
     locale: "en-US",
     modules: new FakeSafe().modules,
     ...options,

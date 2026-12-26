@@ -22,9 +22,9 @@ import { BY_ITSELF, byItsButton } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
-import { say, tell, type Dictionary, type Word } from "./words";
+import { say, sayOf, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
-import { attemptOf, intentSlot, isRepeated, payloadOf } from "../../web/src/write-key";
+import { attemptOf, intentSlot, isRepeated, newKey, payloadOf } from "../../web/src/write-key";
 
 const HOME = "screen:partners.list";
 const SIGN_IN = "screen:auth.sign-in";
@@ -152,6 +152,9 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   let era = 0;
   /** The e-mail of whoever is signed in, once the server has said it. */
   let who: string | null = null;
+  /** Who sends in this session as long as the server has not said it: somebody,
+   *  and never the same as in another one. */
+  let somebody = newKey();
   let left: Left | null = null;
   /** The part whose write was just done, until the renderer has drawn that, and
    *  what to say of it when the renderer is to open what comes after. */
@@ -178,6 +181,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   function newEra(): void {
     era += 1;
     turn += 1;
+    somebody = newKey();
     running.set(0);
     for (const reopen of writing.values()) reopen();
     writing.clear();
@@ -220,7 +224,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     } catch (error) {
       // An attempt that never left the phone leaves nothing to be settled.
       if ("wrote" in how && error instanceof NetFault && error.unsent && how.wrote.kept?.fresh) {
-        how.wrote.kept.settle("refused");
+        void how.wrote.kept.settle("refused");
       }
       if (gone || mine !== era) return undefined;
       if (!(error instanceof NetFault)) throw error;
@@ -684,11 +688,14 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     let kept: Taken | undefined;
     try {
       if (!page.atTheDoor && !name.endsWith(UNNAMED)) {
-        const taken = await unresolved.take(door.place, intentSlot(name, source), payloadOf(context));
+        const slot = intentSlot(name, source);
+        const taken = await unresolved.take(door.place, slot, payloadOf(context), who ?? somebody);
         // Pressed in a session that is over: whoever is here now did not send it.
         if (gone || now !== era) return false;
-        if (taken === null) {
-          notice.set({ text: say("fault.maybe_sent_look"), offline: false });
+        if (taken === "look" || typeof taken === "number") {
+          const text =
+            taken === "look" ? say("fault.maybe_sent_look") : sayOf("fault.too_many_waiting", taken);
+          notice.set({ text, offline: false });
           return false;
         }
         kept = taken;
@@ -714,7 +721,8 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     if (answer === undefined) return false;
     if (answer.kind === "refused") {
       const { code, params } = answer.refusal;
-      kept?.settle(attemptOf(answer.status, code));
+      // A refused write is not remembered by the server: its key does no harm.
+      void kept?.settle(attemptOf(answer.status, code));
       if (code === "once.in_flight" && isOpen(seat)) {
         const word = kept?.once() === true ? "fault.in_flight" : "fault.maybe_sent_look";
         notice.set({ text: say(word), offline: false });
@@ -733,7 +741,10 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       } else refuse(answer.refusal);
       return false;
     }
-    const settle = (): void => kept?.settle("landed");
+    const settle = (): void =>
+      void kept?.settle("landed").then((noted) => {
+        if (!noted && !gone) notice.set({ text: say("write.not_noted"), offline: false });
+      });
     if (answer.kind !== "record") {
       settle();
       return true;

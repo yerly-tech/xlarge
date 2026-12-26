@@ -34,10 +34,15 @@ export interface SessionVault {
 export interface WriteStore {
   /** Those that have one. */
   all(): Promise<string[]>;
-  read(of: string): Promise<string | null | "refused">;
+  /** The text, and what `answer` wrote beside it. "refused" when there may be
+   *  a text and the phone does not give it. */
+  read(of: string): Promise<{ text: string | null; answered: string } | "refused">;
   /** Whether the text, or with `null` that there is none, is kept. What was
    *  there before stays when the safe refuses. */
   keep(of: string, text: string | null): Promise<boolean>;
+  /** Whether this is written in the app's plain storage, where it needs no
+   *  safe. The empty one leaves nothing there. */
+  answer(of: string, answered: string): Promise<boolean>;
 }
 
 export interface Vault extends SessionVault {
@@ -65,6 +70,7 @@ export interface PhoneSafe {
 
 const SESSION = "session ";
 const WRITES = "writes ";
+const ANSWERED = "answered ";
 const IN_SAFE = "in the safe";
 const REWRITE = "rewrite";
 const slot = (place: Place): string => `${SESSION}${place.origin} ${place.key}`;
@@ -168,14 +174,21 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
     read: (of) =>
       inTurn(async () => {
         await settle();
+        const answered = (await files.getItem(ANSWERED + of)) ?? "";
         const found = await given(WRITES + of);
-        return found === null || found === "refused" ? found : found.token;
+        return found === "refused" ? found : { text: found?.token ?? null, answered };
       }).catch(() => "refused"),
     keep: (of, text) =>
       inTurn(async () => {
         await settle();
         if (text !== null) return put(WRITES + of, text);
         await drop(WRITES + of);
+        return true;
+      }).catch(() => false),
+    answer: (of, answered) =>
+      inTurn(async () => {
+        if (answered === "") await files.removeItem(ANSWERED + of);
+        else await files.setItem(ANSWERED + of, answered);
         return true;
       }).catch(() => false),
   };
