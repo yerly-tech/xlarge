@@ -22,19 +22,27 @@ pub(crate) enum Standing {
 
 /// Where each of `waits` stands: a write's requests, as
 /// `registry::Dispatched::approval` says them. None for one whose request this
-/// reader cannot find.
+/// reader may not see: a request belongs to a company, as an inbox reads it
+/// (`waiting::of_their_companies`), and somebody outside that company is not told
+/// what was decided there, at any step of the way. Whoever shows a standing
+/// counts such a one as waiting.
 pub(crate) async fn standings(handle: &Handle, waits: &[String]) -> Result<Vec<Option<Standing>>> {
     let mut found: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut next: BTreeSet<String> = waits.iter().flat_map(|one| ids(one)).collect();
+    let (every, mine) = crate::company::bound(handle);
     // A request is asked after the one that names it, so this ends.
     while !next.is_empty() {
         let rows: Vec<serde_json::Value> = handle
             .conn()
             .query(
                 "SELECT record::id(id) AS id, state, subject, ran, written
-                 FROM array::map($ids, |$id| type::record('approval_request', $id))",
+                 FROM array::map($ids, |$id| type::record('approval_request', $id))
+                 WHERE $every
+                       OR record::id(company ?? type::record('company', 'the')) IN $mine",
             )
+            .bind(("every", every))
+            .bind(("mine", mine.clone()))
             .bind(("ids", next.iter().cloned().collect::<Vec<_>>()))
             .await
             .map_err(AppError::from)?
@@ -59,17 +67,23 @@ fn ids(requests: &str) -> impl Iterator<Item = String> {
     requests.split_whitespace().map(str::to_string)
 }
 
-/// Refused when one of them is, waiting while one of them waits, and then
-/// done, with the first record one of them wrote.
+/// Refused when one of them is, whatever the others are: the write is not made
+/// then. Unknown when this reader cannot find one of the rest. Waiting while one
+/// waits, and then done, with the first record one of them wrote. The same in
+/// whichever order they are named.
 fn together(found: &BTreeMap<String, serde_json::Value>, requests: &str) -> Option<Standing> {
-    let mut waiting = false;
+    let (mut unknown, mut waiting) = (false, false);
     let mut written = None;
     for request in requests.split_whitespace() {
-        match of_one(found, found.get(request)?)? {
-            Standing::Refused => return Some(Standing::Refused),
-            Standing::Waiting => waiting = true,
-            Standing::Done(id) => written = written.or(id),
+        match found.get(request).and_then(|row| of_one(found, row)) {
+            Some(Standing::Refused) => return Some(Standing::Refused),
+            None => unknown = true,
+            Some(Standing::Waiting) => waiting = true,
+            Some(Standing::Done(id)) => written = written.or(id),
         }
+    }
+    if unknown {
+        return None;
     }
     Some(if waiting {
         Standing::Waiting
@@ -99,4 +113,30 @@ fn of_one(
         (Some("approved"), Some(_)) => Standing::Refused,
         _ => Standing::Waiting,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_s_requests_say_the_same_in_any_order() {
+        let row = |state: &str, ran: Option<&str>| serde_json::json!({ "state": state, "subject": "action:a.b", "ran": ran, "written": null });
+        let found = BTreeMap::from([
+            ("refused".to_string(), row("rejected", None)),
+            ("waits".to_string(), row("pending", None)),
+            ("done".to_string(), row("approved", Some("done"))),
+        ]);
+        for (one, other, want) in [
+            ("refused", "unseen", Some(Standing::Refused)),
+            ("refused", "waits", Some(Standing::Refused)),
+            ("refused", "done", Some(Standing::Refused)),
+            ("waits", "unseen", None),
+            ("done", "unseen", None),
+            ("done", "waits", Some(Standing::Waiting)),
+        ] {
+            assert_eq!(together(&found, &format!("{one} {other}")), want);
+            assert_eq!(together(&found, &format!("{other} {one}")), want);
+        }
+    }
 }

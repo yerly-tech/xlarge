@@ -281,6 +281,12 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
                     Standing::Refused => job.failed += 1,
                 }
             }
+            // The file is made once nothing waits. While something still waits
+            // for this reader, it is in another company and the file says what
+            // became of it there.
+            if job.awaiting_approval > 0 {
+                job.rejected_file = None;
+            }
             job
         })
         .collect())

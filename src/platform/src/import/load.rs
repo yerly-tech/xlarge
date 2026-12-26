@@ -209,6 +209,12 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
     let Some(file) = kept.file.clone() else {
         return Ok(now);
     };
+    // A row that waits for an approval may still be refused, and its cells are
+    // then handed back too: the file stays until the load is asked for again
+    // after the last decision, or given up.
+    if kept.partial && !kept.cancelled && now.awaiting_approval > 0 {
+        return Ok(now);
+    }
     // The rows that did not go in, handed back with their reasons before the
     // file they are read from goes (spec 133).
     let now = if kept.partial && kept.rejected.is_none() && now.failed + now.unknown > 0 {
@@ -304,7 +310,7 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
         code: Option<String>,
         field_label: Option<String>,
     }
-    let refused: Vec<Refused> = handle
+    let mut refused: Vec<Refused> = handle
         .conn()
         .query(
             "SELECT n, code, field_label ?? field AS field_label FROM import_row
@@ -313,12 +319,22 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
              ORDER BY n",
         )
         .bind(("job", id.to_string()))
-        // Neither refused nor lost: one of these may still go in.
+        // What a decision made of these is read below.
         .bind(("asked", WAITS_APPROVAL))
         .await
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
+    for (_, n, standing) in asked_for(handle, &[id.to_string()]).await? {
+        if standing == Standing::Refused {
+            refused.push(Refused {
+                n,
+                code: Some(NOT_APPROVED.into()),
+                field_label: None,
+            });
+        }
+    }
+    refused.sort_by_key(|row| row.n);
     let language = kept.language.clone().unwrap_or_else(|| "tr".into());
     let words = (build()?.words)(&language)?;
     let say = |code: &str| {
@@ -528,16 +544,24 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
             .and_then(|n| n.parse().ok())
             .ok_or_else(|| AppError::new("page.bad_cursor").on_field("cursor"))?,
     };
+    // Asked for one of these and got it: it went in, so it takes no place on a
+    // page either.
+    let went_in: Vec<i64> = asked
+        .iter()
+        .filter(|(_, standing)| matches!(standing, Standing::Done(_)))
+        .map(|(n, _)| *n)
+        .collect();
     let rows: Vec<Problem> = handle
         .conn()
         .query(format!(
             "SELECT {PROBLEM_FIELDS} FROM import_row
              WHERE job = type::record('import_job', $job) AND state IN ['failed', 'unknown']
-                   AND n > $after
+                   AND n > $after AND n NOT IN $went_in
              ORDER BY n LIMIT $probe"
         ))
         .bind(("job", job))
         .bind(("after", after))
+        .bind(("went_in", went_in))
         .bind(("probe", i64::from(page.limit()) + 1))
         .await
         .map_err(AppError::from)?
@@ -546,12 +570,10 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
     let mut listing = Listing::from_probe(rows, &page, |row: &Problem| {
         Cursor::at(row.n.to_string(), row.id.clone())
     });
-    // A row that asked for an approval is what the decision made of it. After
-    // the page is cut, so the cursor stays where the rows are.
-    listing.rows.retain_mut(|row| {
+    // A row that asked for an approval is what the decision made of it.
+    for row in &mut listing.rows {
         let (state, code) = match asked.get(&row.n) {
-            None => return true,
-            Some(Standing::Done(_)) => return false,
+            None | Some(Standing::Done(_)) => continue,
             Some(Standing::Waiting) => ("approval", WAITS_APPROVAL),
             Some(Standing::Refused) => ("failed", NOT_APPROVED),
         };
@@ -559,7 +581,6 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
         row.code = Some(code.into());
         row.field = None;
         row.field_label = None;
-        true
-    });
+    }
     Ok(listing)
 }
