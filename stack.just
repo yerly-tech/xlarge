@@ -1226,7 +1226,7 @@ e2e-path grep="@path":
 
 # ─────────────────────────── phone ───────────────────────────
 
-# The phone app needs nsh 0.11.0 on the machine and the a2ui-nsh renderer at the
+# The phone app needs nsh 0.11.1 on the machine and the a2ui-nsh renderer at the
 # commit in src/apps/phone/a2ui-nsh.rev. CI installs nsh, fetches the renderer,
 # and runs phone-lint, phone-check and phone-test on every change to the app; the other
 # recipes are run by whoever changes it. Only phone-safe and phone-on-disk need
