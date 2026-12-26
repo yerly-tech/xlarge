@@ -15,6 +15,9 @@ type Unit = u64;
 
 /// Checking one signature, in units.
 pub(crate) const SIGNATURE: Unit = 250_000;
+/// Reading one byte of a signature that may be written in many small pieces,
+/// one inside the other, in units.
+pub(crate) const PIECES: Unit = 48;
 /// Copying or comparing one value of a PDF, in units.
 pub(crate) const VALUE: Unit = 50;
 /// One question about one file: about a second and a half.

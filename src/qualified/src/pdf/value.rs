@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
 
+pub(crate) use xlarge_pdf_words::{is_delimiter, is_space};
+
 use crate::work::VALUE;
 
 /// Lists and dictionaries inside each other. Real files stay under ten.
@@ -187,6 +189,14 @@ impl Value {
         }
     }
 
+    /// A number that may be a fraction, however it is written.
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Number(number) => number.text.parse().ok(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_name(&self, text: &str) -> bool {
         matches!(self, Self::Name(name) if name == text.as_bytes())
     }
@@ -254,6 +264,12 @@ impl Value {
     }
 }
 
+/// A dictionary as this crate writes it.
+#[cfg(test)]
+pub(crate) fn write_dict(dict: &Dict, out: &mut Vec<u8>) {
+    Value::Dict(dict.clone()).write(out);
+}
+
 fn write_name(name: &[u8], out: &mut Vec<u8>) {
     out.push(b'/');
     for byte in name {
@@ -267,17 +283,6 @@ fn write_name(name: &[u8], out: &mut Vec<u8>) {
 
 pub(crate) fn get<'a>(dict: &'a Dict, name: &str) -> Option<&'a Value> {
     dict.get(name.as_bytes())
-}
-
-pub(crate) fn is_space(byte: u8) -> bool {
-    matches!(byte, 0 | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
-}
-
-pub(super) fn is_delimiter(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-    )
 }
 
 /// A cursor over the bytes of a file.

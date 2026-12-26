@@ -20,7 +20,7 @@ use crate::check::Refusal;
 use crate::messages;
 use crate::revocation::{is_answer, is_list};
 use crate::stamp::is_token;
-use crate::work::SIGNATURE;
+use crate::work::{PIECES, SIGNATURE};
 
 /// Pages and page-tree nodes, and nodes of the parent tree.
 const MAX_NODES: usize = 200_000;
@@ -184,6 +184,24 @@ fn grown(before: &[Value], after: &[Value]) -> Option<Vec<Value>> {
     old.next().is_none().then_some(added)
 }
 
+/// Whether the only news is in which order the tab key goes through a page.
+/// iText says it when it gives the page an element for a signature.
+pub(super) fn is_tab_order(old: &Dict, new: &Dict, name: &[u8]) -> bool {
+    name == b"Tabs"
+        && get(old, "Tabs").is_none()
+        && get(new, "Tabs")
+            .is_some_and(|order| ["R", "C", "S"].iter().any(|word| order.is_name(word)))
+}
+
+/// Whether a trailer names our file. typst's name for a file has 24 bytes, and
+/// OpenPDF keeps the first sixteen, which is how long most are.
+fn is_the_id(ours: &Value, theirs: &Value) -> bool {
+    const SHORT: usize = 16;
+    ours == theirs
+        || matches!((ours, theirs), (Value::Text(ours), Value::Text(theirs))
+            if theirs.len() == SHORT && ours.starts_with(theirs))
+}
+
 pub(super) fn same(file: &File<'_>, one: &Object, other: &Object) -> bool {
     let bytes = |object: &Object| object.data.clone().and_then(|range| file.bytes.get(range));
     if bytes(one) != bytes(other) {
@@ -227,6 +245,8 @@ struct Step<'f, 'a> {
     new: BTreeSet<u32>,
     explained: BTreeSet<u32>,
     widgets: BTreeSet<u32>,
+    /// The places that were filled and name their element of the structure.
+    tagged: Vec<(u32, usize)>,
     /// What a signature's own widgets are drawn with.
     pictures: Vec<Value>,
     /// The streams the lists of the evidence name.
@@ -283,6 +303,7 @@ impl<'f, 'a> Step<'f, 'a> {
             new,
             explained: BTreeSet::new(),
             widgets: BTreeSet::new(),
+            tagged: Vec::new(),
             pictures: Vec::new(),
             evidence: BTreeSet::new(),
             signatures: Vec::new(),
@@ -321,6 +342,8 @@ impl<'f, 'a> Step<'f, 'a> {
         self.information()?;
         self.metadata(&before, &after)?;
         self.structure(&before)?;
+        self.leftovers()?;
+        self.places_have_an_element(&after)?;
         if self
             .changed
             .iter()
@@ -336,6 +359,31 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.added_key);
         }
         self.streams(&after)
+    }
+
+    /// iText 7 leaves two things behind that nothing uses: a font that says
+    /// nothing but that it is one, and beside a new field a note that covers
+    /// nothing and is on no page.
+    fn leftovers(&mut self) -> Result<(), Refusal> {
+        for number in self.new.difference(&self.explained.clone()) {
+            let Some(object) = self.revision.objects.get(number) else {
+                continue;
+            };
+            let Some(dict) = object.value.as_dict().filter(|_| object.data.is_none()) else {
+                continue;
+            };
+            let is_a_font =
+                dict.len() == 1 && get(dict, "Type").is_some_and(|kind| kind.is_name("Font"));
+            let is_a_note = dict
+                .keys()
+                .all(|name| matches!(name.as_slice(), b"P" | b"Rect" | b"Subtype"))
+                && get(dict, "Subtype").is_some_and(|kind| kind.is_name("Widget"))
+                && !is_drawn(self.after, dict)?;
+            if is_a_font || is_a_note {
+                self.explained.insert(*number);
+            }
+        }
+        Ok(())
     }
 
     fn trailer(&self) -> Result<(), Refusal> {
@@ -361,7 +409,7 @@ impl<'f, 'a> Step<'f, 'a> {
             None => Ok(None),
         };
         if let (Some(old), Some(new)) = (first(before)?, first(after)?)
-            && old != new
+            && !is_the_id(old, new)
         {
             return refuse(messages::NOT_OUR_FILE);
         }
@@ -519,12 +567,22 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.changed_key);
         }
         self.explained.insert(number);
-        for name in dict.keys() {
-            if !matches!(
-                name.as_slice(),
-                b"FT" | b"T" | b"TU" | b"V" | b"Ff" | b"Kids" | b"Lock" | b"SV" | b"DA"
-            ) && !is_widget_key(name)
-            {
+        // Before anything else about it: the person can choose another kind.
+        if is_drawn(self.after, &dict)? {
+            return refuse(messages::DRAWN);
+        }
+        for (name, value) in &dict {
+            let is_known = match (name.as_slice(), value) {
+                (b"FT" | b"T" | b"TU" | b"V" | b"Ff" | b"Kids" | b"Lock" | b"SV" | b"DA", _) => {
+                    true
+                }
+                // iText 5 and OpenPDF write fonts for the field, and none are in it.
+                (b"DR", Value::Dict(fonts)) => fonts.is_empty(),
+                // OpenPDF says in words that it is a signature.
+                (b"Alt", Value::Text(_)) => true,
+                _ => is_widget_key(name),
+            };
+            if !is_known {
                 return refuse(self.added_key);
             }
         }
@@ -631,6 +689,14 @@ impl<'f, 'a> Step<'f, 'a> {
             }
         }
         self.explained.insert(number);
+        self.widgets.insert(number);
+        if get(old, "StructParent") != get(new, "StructParent") {
+            let element = get(new, "StructParent").and_then(Value::as_usize);
+            self.tagged.extend(element.map(|element| (number, element)));
+        }
+        if is_field && get(old, "Lock") != get(new, "Lock") {
+            self.mark(get(new, "Lock"))?;
+        }
         self.mark(get(new, "BS"))?;
         self.picture(get(new, "AP"))?;
         self.picture(get(new, "MK"))
@@ -720,16 +786,18 @@ impl<'f, 'a> Step<'f, 'a> {
             if !self.changed.contains(&number) && !notes_changed {
                 continue;
             }
-            if differing(&old, &new).iter().any(|name| *name != b"Annots") {
+            let is_kept = |name: &&[u8]| *name == b"Annots" || is_tab_order(&old, &new, name);
+            if !differing(&old, &new).iter().all(is_kept) {
                 return refuse(self.changed_key);
             }
             let added = grown(
                 &list(self.before, old_notes)?,
                 &list(self.after, new_notes)?,
             );
+            // A place that was filled is on its page already.
             let ours = |note: &Value| {
                 note.as_ref()
-                    .is_some_and(|note| self.widgets.contains(&note))
+                    .is_some_and(|note| self.widgets.contains(&note) && self.new.contains(&note))
             };
             if !added.is_some_and(|added| added.iter().all(ours)) {
                 return refuse(self.changed_key);
@@ -927,8 +995,27 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         if let Some(new) = new {
             self.explain(new, old);
+            self.explain_length(new);
         }
         Ok(())
+    }
+
+    /// iText and PDFBox write how long a stream is as an object of its own,
+    /// behind the stream. It has a reason when it is that number and nothing
+    /// else; `file` has measured it.
+    fn explain_length(&mut self, stream: &Value) {
+        let written = |number: u32| self.revision.objects.get(&number);
+        let length = stream
+            .as_ref()
+            .and_then(written)
+            .and_then(|stream| get(stream.value.as_dict()?, "Length")?.as_ref())
+            .filter(|number| self.new.contains(number))
+            .filter(|number| {
+                written(*number).is_some_and(|length| {
+                    length.data.is_none() && length.value.as_usize().is_some()
+                })
+            });
+        self.explained.extend(length);
     }
 
     /// A tagged page gains a form element for the signature's widget.
@@ -978,6 +1065,35 @@ impl<'f, 'a> Step<'f, 'a> {
         Ok(())
     }
 
+    /// A place that says under which number the structure knows it is known
+    /// there, by an element that came with it and stands for nothing else.
+    fn places_have_an_element(&self, catalog: &Dict) -> Result<(), Refusal> {
+        for (place, key) in &self.tagged {
+            let tree = self.after.dict(get(catalog, "StructTreeRoot"))?;
+            let element = under(self.after, get(&tree, "ParentTree"), *key)?;
+            let Some(element) = element.filter(|element| self.explained.contains(element)) else {
+                return refuse(self.changed_key);
+            };
+            let element = self.after.numbered(element)?;
+            let kids = match get(&element, "K").map(|kid| self.after.resolve(kid)) {
+                Some(kids) => kids?,
+                None => Value::Null,
+            };
+            let kids = match kids {
+                Value::List(kids) => kids,
+                kid => vec![kid].into(),
+            };
+            let [kid] = &kids[..] else {
+                return refuse(self.changed_key);
+            };
+            let kid = self.after.dict(Some(kid))?;
+            if get(&kid, "Obj") != Some(&Value::Ref(*place)) {
+                return refuse(self.changed_key);
+            }
+        }
+        Ok(())
+    }
+
     fn kids_grew(&mut self, old: &Dict, new: &Dict) -> Result<bool, Refusal> {
         let kids = |view: View<'_, '_>, dict: &Dict| match get(dict, "K") {
             None => Ok::<_, Refusal>(List::default()),
@@ -1003,12 +1119,19 @@ impl<'f, 'a> Step<'f, 'a> {
         }
     }
 
+    /// The parent tree is what it was and somewhat more. iText 7 and 8 write it
+    /// as a new object each time they save.
     fn parents_grew(&mut self, old: Option<&Value>, new: Option<&Value>) -> Result<bool, Refusal> {
-        match (old, new) {
-            (Some(Value::Dict(old)), Some(Value::Dict(new))) => self.numbers_grew(old, new),
-            (None, Some(Value::Dict(new))) => self.numbers_grew(&Dict::new(), new),
-            (old, new) => Ok(old == new),
-        }
+        let (Some(new), true) = (new, old != new) else {
+            return Ok(old == new);
+        };
+        let old = match old {
+            Some(old) => self.before.dict(Some(old))?,
+            None => Dict::new(),
+        };
+        self.explain_new(new);
+        let new = self.after.dict(Some(new))?;
+        self.numbers_grew(&old, &new)
     }
 
     fn numbers_grew(&mut self, old: &Dict, new: &Dict) -> Result<bool, Refusal> {
@@ -1018,20 +1141,32 @@ impl<'f, 'a> Step<'f, 'a> {
         {
             return Ok(false);
         }
-        let Some(added) = grown(
-            &list(self.before, get(old, "Nums"))?,
-            &list(self.after, get(new, "Nums"))?,
-        ) else {
-            return Ok(false);
-        };
+        let old = list(self.before, get(old, "Nums"))?;
+        let mut old = old.chunks(2).peekable();
         let mut elements = Vec::new();
-        for pair in added.chunks(2) {
-            let [Value::Number(_), element] = pair else {
+        for pair in list(self.after, get(new, "Nums"))?.chunks(2) {
+            let [Value::Number(key), element] = pair else {
                 return Ok(false);
             };
-            elements.push(element.clone());
+            let was = old.next_if(|was| matches!(&was[0], Value::Number(was) if was == key));
+            match was {
+                Some([_, was]) if self.is_a_copy(was, element)? => self.explain_new(element),
+                Some(_) => return Ok(false),
+                None => elements.push(element.clone()),
+            }
         }
-        self.all_form_elements(&elements)
+        Ok(old.next().is_none() && self.all_form_elements(&elements)?)
+    }
+
+    /// Whether the same place leads to the same thing. iText writes the list
+    /// of a page's elements into an object of its own.
+    fn is_a_copy(&self, was: &Value, is: &Value) -> Result<bool, Refusal> {
+        if was == is {
+            return Ok(true);
+        }
+        let found = self.after.resolve(is)?;
+        let is_new = is.as_ref().is_some_and(|number| self.new.contains(&number));
+        Ok(is_new && matches!(found, Value::List(_)) && found == self.before.resolve(was)?)
     }
 
     fn all_form_elements(&mut self, added: &[Value]) -> Result<bool, Refusal> {
@@ -1069,8 +1204,9 @@ impl<'f, 'a> Step<'f, 'a> {
 
 /// Whether a signing program writes this into an empty place it fills, as it
 /// is in `widget`. iText and OpenPDF set /P and /F, PDFBox /F and, when the
-/// signature is not to be seen, an empty rectangle. The flags are "print", or
-/// that and "locked"; the border is none, or a line of one point.
+/// signature is not to be seen, an empty rectangle. The flags are "print", and
+/// with it "read only", "locked" or both: "no zoom" and "no rotate" would let a
+/// picture leave its place. The border is none, or a line of one point.
 pub(super) fn is_filled_in(
     view: View<'_, '_>,
     number: u32,
@@ -1079,11 +1215,34 @@ pub(super) fn is_filled_in(
 ) -> Result<bool, Refusal> {
     Ok(match (name, widget.get(name)) {
         (b"AP" | b"MK" | b"DA" | b"M" | b"BS", _) => true,
-        (b"F", Some(flags)) => matches!(flags.as_usize(), Some(4 | 132)),
+        (b"F", Some(flags)) => match flags.as_usize() {
+            Some(4 | 68 | 132 | 196) => true,
+            // iText 8 locks a place that was not to be printed. One that is seen
+            // on the screen and not on paper is refused.
+            Some(128) => !is_drawn(view, widget)?,
+            _ => false,
+        },
         (b"Border", Some(Value::List(sides))) => {
-            let sides: Vec<_> = sides.iter().map(Value::as_usize).collect();
-            matches!(sides[..], [Some(0), Some(0), Some(0 | 1)])
+            let is_one_of = |side: &Value, among: &[f64]| {
+                side.as_f64().is_some_and(|side| among.contains(&side))
+            };
+            matches!(&sides[..], [across, up, width] if is_one_of(across, &[0.0])
+                && is_one_of(up, &[0.0]) && is_one_of(width, &[0.0, 1.0]))
         }
+        // What it looks like while somebody presses on it.
+        (b"H", Some(Value::Name(how))) => {
+            matches!(how.as_slice(), b"N" | b"I" | b"O" | b"P" | b"T")
+        }
+        (b"C", Some(Value::List(colour))) => {
+            matches!(colour.len(), 0 | 1 | 3 | 4)
+                && colour.iter().all(|part| {
+                    part.as_f64()
+                        .is_some_and(|part| (0.0..=1.0).contains(&part))
+                })
+        }
+        // Which element that is, `changes` asks.
+        (b"StructParent", Some(element)) => element.as_usize().is_some(),
+        (b"Lock", Some(lock)) => is_signature_field(widget) && is_a_lock(&view.dict(Some(lock))?),
         (b"NM", Some(Value::Text(_))) | (b"Ff", Some(Value::Number(_))) => true,
         (b"Rect", Some(_)) => !is_drawn(view, widget)?,
         // The page that lists it, and no other.
@@ -1093,6 +1252,26 @@ pub(super) fn is_filled_in(
             .any(|note| note == number),
         _ => false,
     })
+}
+
+/// Whether this says which fields a signature locks, and nothing else
+/// (ISO 32000-2, table 236). It is a wish to other programs and shows nothing.
+fn is_a_lock(lock: &Dict) -> bool {
+    let is_known = lock
+        .iter()
+        .all(|(name, value)| match (name.as_slice(), value) {
+            (b"Type", kind) => kind.is_name("SigFieldLock"),
+            (b"Action", what) => ["All", "Include", "Exclude"]
+                .iter()
+                .any(|word| what.is_name(word)),
+            (b"Fields", Value::List(names)) => {
+                names.iter().all(|name| matches!(name, Value::Text(_)))
+            }
+            (b"P", level) => matches!(level.as_usize(), Some(1..=3)),
+            _ => false,
+        });
+    let names_all = get(lock, "Action").is_some_and(|what| what.is_name("All"));
+    is_known && get(lock, "Action").is_some() && (names_all || get(lock, "Fields").is_some())
 }
 
 /// Whether a note is the kind that stands for a field. Another kind is drawn
@@ -1210,6 +1389,24 @@ pub(crate) fn pages(view: View<'_, '_>, catalog: &Dict) -> Result<Vec<u32>, Refu
     Ok(pages)
 }
 
+/// The object a number tree has under a number, when that is its one place.
+fn under(view: View<'_, '_>, tree: Option<&Value>, key: usize) -> Result<Option<u32>, Refusal> {
+    let mut nodes = Vec::from_iter(tree.cloned());
+    nodes.extend(number_nodes(view, tree)?.into_iter().map(Value::Ref));
+    let mut found = BTreeSet::new();
+    for node in nodes {
+        let numbers = list(view, get(&view.dict(Some(&node))?, "Nums"))?;
+        let pairs = numbers.chunks(2);
+        let here = pairs.filter(|pair| pair[0].as_usize() == Some(key));
+        found.extend(here.map(|pair| pair.get(1).and_then(Value::as_ref)));
+    }
+    Ok(if found.len() == 1 {
+        found.pop_first().flatten()
+    } else {
+        None
+    })
+}
+
 /// The nodes of a number tree that are objects of their own.
 fn number_nodes(view: View<'_, '_>, tree: Option<&Value>) -> Result<BTreeSet<u32>, Refusal> {
     let mut waiting = Vec::from_iter(tree.cloned());
@@ -1286,8 +1483,10 @@ fn evidence<'a>(file: &File<'a>) -> Result<Vec<Carried<'a>>, Refusal> {
                     Some(Evidence::Certificate) => is_certificate(&bytes),
                     Some(Evidence::Ocsp) => is_answer(&bytes),
                     Some(Evidence::Crl) => is_list(&bytes),
+                    // Reading one looks at each piece of it by itself, and
+                    // a piece may be two bytes.
                     None => {
-                        file.work.spend(SIGNATURE)?;
+                        file.work.spend(SIGNATURE + PIECES * bytes.len() as u64)?;
                         is_token(&bytes)
                     }
                 };

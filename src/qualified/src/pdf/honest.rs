@@ -211,17 +211,17 @@ fn like_acrobat(before: &[u8], plain: &[(u32, String)], packed: &[(u32, String)]
 
 /// How a program saves: what it puts before its first object, its line end,
 /// the line in which it names itself, and what follows the last word.
-struct Save {
-    before: &'static str,
-    line: &'static str,
-    note: &'static str,
-    after: &'static str,
+pub(super) struct Save {
+    pub(super) before: &'static str,
+    pub(super) line: &'static str,
+    pub(super) note: &'static str,
+    pub(super) after: &'static str,
 }
 
 impl Save {
     /// One save with a classic table, as each of them writes it into a file
     /// that has one.
-    fn to(&self, before: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
+    pub(super) fn to(&self, before: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
         let Self {
             line, note, after, ..
         } = self;
@@ -261,7 +261,7 @@ fn written(dict: &Dict) -> String {
 
 /// The numbers of our catalog, its first page, the information and the
 /// metadata, and the first free one.
-fn numbers(original: &[u8]) -> [u32; 5] {
+pub(super) fn numbers(original: &[u8]) -> [u32; 5] {
     let file = File::read(original, original).expect("reads");
     let view = file.last();
     let catalog = view.catalog().expect("a catalog");
@@ -277,7 +277,7 @@ fn numbers(original: &[u8]) -> [u32; 5] {
 
 /// The dictionary under a number with these entries, or without where there
 /// is nothing.
-fn with(original: &[u8], number: u32, entries: &str) -> String {
+pub(super) fn with(original: &[u8], number: u32, entries: &str) -> String {
     let file = File::read(original, original).expect("reads");
     let mut found = file.last().numbered(number).expect("a dictionary");
     for (name, value) in &dict(entries) {
@@ -307,7 +307,7 @@ fn rewritten(original: &[u8], number: u32) -> String {
 }
 
 const EMPTY: &str = "/Type /XObject /Subtype /Form /BBox [0 0 0 0]";
-const DRAWN: &str = "/Type /XObject /Subtype /Form /BBox [0 0 60 30]";
+pub(super) const DRAWN: &str = "/Type /XObject /Subtype /Form /BBox [0 0 60 30]";
 
 /// A name, how it saves, and what it writes.
 type Program = (&'static str, Save, Vec<(u32, String)>);
@@ -502,7 +502,7 @@ fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
             &[
                 (place, widget),
                 (40, waiting(APPROVAL)),
-                (41, "<< /Annots [] >>".into()),
+                (41, "<< /Action /All >>".into()),
             ][..2 + usize::from([entries, to].concat().contains("41 0 R"))],
         )))
     };
@@ -521,9 +521,25 @@ fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
     for entries in [
         "",
         "/NM (x)",
+        "/F 68",
         "/F 132",
+        "/F 196",
         "/Border [0 0 0]",
         "/Border [0 0 1]",
+        "/Border [0.0 0.0 0.0]",
+        "/Border [0 0 1.0]",
+        "/H /N",
+        "/H /I",
+        "/H /O",
+        "/H /P",
+        "/H /T",
+        "/C []",
+        "/C [0.5]",
+        "/C [0 0.0 1.0]",
+        "/C [0 0 0 1]",
+        "/Lock << /Type /SigFieldLock /Action /All /P 1 >>",
+        "/Lock << /Action /Include /Fields [(Approver)] >>",
+        "/Lock 41 0 R",
         "/Ff 1",
         "/BS << /W 1 >>",
         "/Rect [1 1 1 1]",
@@ -537,7 +553,34 @@ fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
         "/F 6",
         "/F 36",
         "/F 4.0",
+        // Room that does not grow with the page, and a picture that does not
+        // turn with it.
+        "/F 12",
+        "/F 20",
+        "/F 28",
+        "/F 140",
+        "/F 156",
+        "/F 68.0",
+        "/H /X",
+        "/H (I)",
+        "/C [2]",
+        "/C [-0.1]",
+        "/C [0 0]",
+        "/C [/X]",
+        "/C 1",
+        "/StructParent 90000",
+        "/StructParent 0",
+        "/StructParent (0)",
+        "/Lock << >>",
+        "/Lock << /Action /Some >>",
+        "/Lock << /Action /Exclude >>",
+        "/Lock << /Action /All /P 4 >>",
+        "/Lock << /Action /All /Fields [5] >>",
+        "/Lock << /Action /All /JS (x) >>",
+        "/Lock (x)",
         "/Border [0 0 90]",
+        "/Border [0 0 1.5]",
+        "/Border [0 0.1 1]",
         "/Border [9 9 1]",
         "/Border [0 0 1 [3]]",
         "/Border 41 0 R",
@@ -550,9 +593,149 @@ fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
         "/FT /Tx",
         "/Parent 41 0 R",
     ] {
-        for verdict in filled(entries) {
-            assert_ne!(verdict, "accepted", "{entries}");
+        // Which element a place names is a matter of reasons alone.
+        let asked = 2 - usize::from(
+            entries.starts_with("/StructParent 0") || entries.starts_with("/StructParent 9"),
+        );
+        for verdict in &filled(entries)[..asked] {
+            assert_ne!(*verdict, "accepted", "{entries}");
         }
+    }
+}
+
+/// A place may say under which number the structure knows it, when an element
+/// came that stands for this place and nothing else.
+#[test]
+fn a_place_may_have_an_element_of_the_structure() {
+    let plain = super::tests::typst_page();
+    let [_, page, .., place] = numbers(&plain);
+    let original = with_signature_place(&plain, 0, [70, 10, 130, 40]).expect("a place");
+    let desk = Desk::on(original);
+    let file = File::read(&desk.sheet, &desk.sheet).expect("reads");
+    let view = file.last();
+    let catalog = view.catalog().expect("a catalog");
+    let root = get(&catalog, "StructTreeRoot").and_then(Value::as_ref);
+    let root = root.expect("a structure");
+    let tree = view.numbered(root).expect("a structure");
+    let top = get(&tree, "K").and_then(Value::as_list).expect("a list")[0].clone();
+    let top = top.as_ref().expect("an element");
+    let grown = |list: &Value, more: &str| {
+        let mut out = Vec::new();
+        list.write(&mut out);
+        let list = String::from_utf8(out).expect("text");
+        list.replacen(']', &format!(" {more}]"), 1)
+    };
+    let in_top = view.numbered(top).expect("an element");
+    let kids = grown(get(&in_top, "K").expect("its kids"), "52 0 R");
+    let numbers = view.dict(get(&tree, "ParentTree")).expect("a tree");
+    let nums = get(&numbers, "Nums").expect("numbers");
+    let save = Save {
+        before: "\n",
+        line: "\n",
+        note: "",
+        after: "\n",
+    };
+    let signed = |says: &str, known: &str, stands_for: &str| {
+        let filled = format!("<< /V 50 0 R /StructParent {says} >>");
+        let nums = grown(nums, known);
+        let objects = [
+            (place, with(&desk.sheet, place, &filled)),
+            (
+                root,
+                with(
+                    &desk.sheet,
+                    root,
+                    &format!("<< /ParentTree << /Nums {nums} >> /ParentTreeNextKey 2 >>"),
+                ),
+            ),
+            (top, with(&desk.sheet, top, &format!("<< /K {kids} >>"))),
+            (50, waiting(APPROVAL)),
+            (
+                52,
+                format!(
+                    "<< /Type /StructElem /S /Form /P {top} 0 R /Pg {page} 0 R /K {stands_for} >>"
+                ),
+            ),
+        ];
+        desk.alone(&cover(save.to(&desk.sheet, &objects)))
+    };
+    let this = format!("<< /Type /OBJR /Obj {place} 0 R >>");
+    assert_eq!(signed("1", "1 52 0 R", &this), ["accepted"; 2]);
+    assert_eq!(
+        signed("1", "1 52 0 R", &format!("[{this}]")),
+        ["accepted"; 2]
+    );
+    for (says, known, stands_for) in [
+        ("0", "1 52 0 R", this.as_str()),
+        ("2", "1 52 0 R", &this),
+        ("1.0", "1 52 0 R", &this),
+        ("(1)", "1 52 0 R", &this),
+        ("1", "1 52 0 R 1 52 0 R", "[]"),
+        ("1", "1 52 0 R", "[]"),
+        ("1", "1 52 0 R", "3"),
+        ("1", "1 52 0 R", &format!("[{this} {this}]")),
+        (
+            "1",
+            "1 52 0 R",
+            &format!("<< /Type /OBJR /Obj {page} 0 R >>"),
+        ),
+    ] {
+        assert_ne!(
+            signed(says, known, stands_for)[0],
+            "accepted",
+            "{says} {known} {stands_for}"
+        );
+    }
+}
+
+/// How long the metadata is may be an object of its own, as PDFBox writes it.
+#[test]
+fn the_length_of_the_metadata_may_be_an_object_of_its_own() {
+    let desk = Desk::on(super::tests::typst_page());
+    let [root, page, _, metadata, field] = numbers(&desk.sheet);
+    let packet = rewritten(&desk.sheet, metadata);
+    let at = packet.find("/Length ").expect("a length") + "/Length ".len();
+    let end = at + packet[at..].find(' ').expect("its end");
+    let save = Save {
+        before: "\n",
+        line: "\n",
+        note: "",
+        after: "\n",
+    };
+    let signed = |length: &str, more: &str| {
+        let form = format!("<< /AcroForm << /Fields [{field} 0 R] /SigFlags 3 >> {more} >>");
+        let objects = [
+            (root, with(&desk.sheet, root, &form)),
+            (
+                page,
+                with(&desk.sheet, page, &format!("<< /Annots [{field} 0 R] >>")),
+            ),
+            (
+                metadata,
+                format!("{}51 0 R{}", &packet[..at], &packet[end..]),
+            ),
+            (
+                field,
+                format!(
+                    "<< /Type /Annot /Subtype /Widget /FT /Sig /T (S) /Rect [0 0 0 0] /F 132 /V 50 0 R /P {page} 0 R >>"
+                ),
+            ),
+            (50, waiting(APPROVAL)),
+            (51, length.to_string()),
+        ];
+        desk.alone(&cover(save.to(&desk.sheet, &objects)))
+    };
+    let length = &packet[at..end];
+    assert_eq!(signed(length, ""), ["accepted"; 2]);
+    let other = (length.parse::<usize>().expect("a number") + 9).to_string();
+    for (length, more) in [
+        (other.as_str(), ""),
+        (&format!("[{length}]"), ""),
+        (&format!("<< /Length {length} >>"), ""),
+        (&stream("", "x"), ""),
+        (length, "/Kept 51 0 R"),
+    ] {
+        assert_ne!(signed(length, more)[0], "accepted", "{length} {more}");
     }
 }
 

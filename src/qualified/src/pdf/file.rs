@@ -258,8 +258,15 @@ impl<'a> File<'a> {
         let mut scan = Scan::default();
         let mut reader =
             Reader::limited(self.bytes, start, &self.budget.values).with_spaces(MAX_PADDING);
+        // pyHanko writes its first object right behind our last word. A viewer
+        // that rebuilds the file may take that object for a part of the word.
+        // It then shows the page as it was before.
+        let mut is_behind =
+            !matches!(self.bytes[start - 1], b'\r' | b'\n') && self.bytes[start].is_ascii_digit();
         let (section, trailer, xref_at, span) = loop {
-            next_line(&mut reader)?;
+            if !std::mem::take(&mut is_behind) {
+                next_line(&mut reader)?;
+            }
             if reader.starts_with(b"xref") {
                 let xref_at = reader.at;
                 // ISO 32000-1, 7.5.8.4: a table leads to a stream only by

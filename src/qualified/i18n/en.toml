@@ -12,6 +12,7 @@
 "qualified.too_large" = "The file is larger than we accept. The signature was not taken."
 "qualified.not_our_file" = "This is not the file that was downloaded here, or the signing program wrote it anew. Sign the downloaded file without changing it."
 "qualified.not_written_here" = "The original of this document is not a file this product prints, so nothing can be held against it. Download the document here again and sign that file. The signature was not taken."
+"qualified.cannot_go_out" = "This page cannot go out for signing. A PDF that was added to it has a part that a PDF program could take for the document itself. Print that PDF into a new PDF and add the new one, or leave it out."
 "qualified.no_signature" = "There is no signature in the file."
 "qualified.more_than_one" = "The file has more than one signature. One is expected."
 "qualified.content_changed" = "The content of the file was changed. The signature was not taken."

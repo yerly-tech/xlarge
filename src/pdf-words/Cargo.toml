@@ -1,0 +1,14 @@
+[package]
+name = "xlarge-pdf-words"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+license.workspace = true
+description = "The words in a PDF that a viewer takes for the file itself: found by the check of a signed file, never written by the printer."
+
+[dependencies]
+
+[lints]
+workspace = true

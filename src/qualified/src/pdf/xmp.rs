@@ -58,8 +58,24 @@ fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
         }
         rest = &rest[close_at + close.len()..];
     }
+    // iText 7 and 8 write the keywords a second time, one by one.
+    let keywords: Vec<String> = values(&found, "Keywords")
+        .map(|words| {
+            words
+                .split([',', ';', ' '])
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    found.retain(|(name, words)| name != "subject" || !keywords.contains(words));
     found.sort();
     Some(found)
+}
+
+fn values<'f>(found: &'f [(String, String)], name: &'f str) -> impl Iterator<Item = &'f String> {
+    let named = found.iter().filter(move |(other, _)| other == name);
+    named.map(|(_, words)| words)
 }
 
 /// Add the shown values among the attributes of a tag.

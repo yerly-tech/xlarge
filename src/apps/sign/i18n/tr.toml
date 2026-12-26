@@ -12,6 +12,7 @@
 "qualified.too_large" = "Dosya kabul edilen boyuttan büyük. İmza alınmadı."
 "qualified.not_our_file" = "Bu, buradan indirilen dosya değil ya da imza programı onu baştan yazmış. İndirilen dosyayı değiştirmeden imzalayın."
 "qualified.not_written_here" = "Bu belgenin aslı bu ürünün yazdırdığı bir dosya değil, bu yüzden karşılaştırma yapılamıyor. Belgeyi buradan yeniden indirip o dosyayı imzalayın. İmza alınmadı."
+"qualified.cannot_go_out" = "Bu sayfa imzaya gönderilemez. İçine eklenen bir PDF'de, PDF programlarının belgenin kendisi sanabileceği bir parça var. O PDF'i yeni bir PDF olarak yazdırıp yenisini ekleyin ya da eki çıkarın."
 "qualified.no_signature" = "Dosyada imza yok."
 "qualified.more_than_one" = "Dosyada birden fazla imza var. Tek imza beklenir."
 "qualified.content_changed" = "Dosyanın içeriği değiştirilmiş. İmza alınmadı."

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use crate::der;
 use crate::evidence::Answers;
 use crate::lasting::check_carried;
 use crate::loaded::{Loaded, Trust, check_loaded};
@@ -258,6 +259,87 @@ fn full_of(text: &str) -> Vec<u8> {
     with_an_object(&[b"(".to_vec(), bytes.into_bytes(), b")".to_vec()].concat())
 }
 
+/// A stamp over so many bytes that are written in pieces of a few, one inside
+/// the other. Its signature holds.
+fn in_pieces(world: &World, bytes: usize, piece: usize, deep: usize) -> Vec<u8> {
+    let content = vec![b'x'; bytes];
+    let token = cms(
+        &world.stamper,
+        &[],
+        &content,
+        true,
+        &Style::default(),
+        |_| None,
+    );
+    let held = der::tlv(der::OCTETS, &content);
+    let at = token
+        .windows(16)
+        .position(|found| found == &held[..16])
+        .expect("the content");
+    // The four values around the content are open as well.
+    let mut open = Vec::with_capacity(bytes * 3);
+    let mut from = 0;
+    for tag in [der::SEQUENCE, 0xa0, der::SEQUENCE, der::SEQUENCE, 0xa0] {
+        let head = |at: usize| token[at] == tag && matches!(token[at + 1], 0x83 | 0x84);
+        let next = (from..at).find(|at| head(*at)).expect("a long value");
+        open.extend(&token[from..next]);
+        open.extend([tag, 0x80]);
+        from = next + 2 + usize::from(token[next + 1] & 0x7f);
+    }
+    open.extend(&token[from..at]);
+    open.extend([der::OCTETS | 0x20, 0x80].repeat(deep));
+    for piece in content.chunks(piece) {
+        open.extend([der::OCTETS, piece.len() as u8]);
+        open.extend(piece);
+    }
+    open.extend([0, 0].repeat(deep + 2));
+    // What follows the content, and the ends of what was opened before it.
+    open.extend(&token[at + held.len()..]);
+    open.extend([0; 6]);
+    assert!(crate::stamp::is_token(&open));
+    open
+}
+
+/// Such a stamp beside the notes on a signature. The store has a note on ever
+/// so many signatures beside it.
+fn beside_the_notes(world: &World, bytes: usize, piece: usize, deep: usize) -> Vec<u8> {
+    let open = in_pieces(world, bytes, piece, deep);
+    let paper = paper();
+    let signed = world.load(|message| world.sign(message, &Style::default()));
+    let file = File::read(&paper, &signed).expect("reads");
+    let view = file.last();
+    let number = view.size() as u32;
+    let notes = "/A << >> "
+        .repeat(190_000)
+        .split_inclusive("A ")
+        .enumerate()
+        .fold(String::new(), |notes, (step, note)| {
+            notes + &note.replace("/A", &format!("/A{step}"))
+        });
+    let store = format!("/DSS << /VRI << {notes} /S << /TS {number} 0 R >> >> >>");
+    let mut catalog = Vec::new();
+    crate::pdf::write_dict(&view.catalog().expect("a catalog"), &mut catalog);
+    let catalog = [&catalog[..catalog.len() - 2], store.as_bytes(), b" >>"].concat();
+    let head = format!("<< /Length {} >>\nstream\n", open.len());
+    let stream = [head.as_bytes(), &open, b"\nendstream"].concat();
+    let root = view.root().expect("a root");
+    objects(signed, &[(root, &catalog), (number, &stream)])
+}
+
+/// As many such stamps over the file as fit, each as long as one may be.
+fn long_stamps(world: &World) -> Vec<u8> {
+    let token = in_pieces(world, 4 * MIB - 1024, 2, 1);
+    let paper = paper();
+    let signed = world.load(|message| world.sign(message, &Style::default()));
+    (0..5).fold(signed, |pdf, _| {
+        let file = File::read(&paper, &pdf).expect("reads");
+        let prepared = append_field(&file, &[], Kind::Stamp, token.len()).expect("a field");
+        prepared.embed(&token).expect("fits")
+    })
+}
+
+const STILL_READ: &str = "the same as large as it is still read";
+
 fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
     // Three lists of 23 MiB, five hundred of 38 KiB and 61 stamps over them.
     let mut lists: Vec<(Evidence, Vec<u8>)> = (1..=3)
@@ -317,6 +399,20 @@ fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
     let text = [b"<".to_vec(), b"41".repeat(45 * MIB), b">".to_vec()].concat();
     let comment = [b"[1 %".to_vec(), vec![b'x'; 90 * MIB], b"\n]".to_vec()].concat();
     vec![
+        (
+            "a stamp beside the notes in pieces of six",
+            beside_the_notes(world, 66 * MIB, 6, 1),
+        ),
+        (
+            "the same in pieces of two",
+            beside_the_notes(world, 44 * MIB, 2, 1),
+        ),
+        (
+            "the same in pieces of six, twelve deep",
+            beside_the_notes(world, 66 * MIB, 6, 12),
+        ),
+        (STILL_READ, beside_the_notes(world, 12 * MIB, 2, 10)),
+        ("five stamps in pieces of two", long_stamps(world)),
         ("many lists under many stamps", many_lists),
         ("many stamping certificates", many_people),
         ("the lists under as many stamps as may be", few_stamps),
@@ -455,8 +551,10 @@ fn the_heaviest_uploads_stay_within_time_and_memory() {
                 long_alone = peak;
                 continue;
             }
-            // Three times the file, or of a small one what a server spares.
-            let most = long_alone + 3 * pdf.len().max(32 * MIB);
+            // Three times the file, or of a small one what a server spares. The stamp that is still read has ever so many notes beside it, which
+            // take as much again as the file.
+            let times = if name == STILL_READ { 4 } else { 3 };
+            let most = long_alone + times * pdf.len().max(32 * MIB);
             assert!(peak < most, "{name}: {} MiB", peak / MIB);
         }
     }

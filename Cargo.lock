@@ -12881,6 +12881,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xlarge-pdf-words"
+version = "0.1.0"
+
+[[package]]
 name = "xlarge-platform"
 version = "0.1.0"
 dependencies = [
@@ -12946,6 +12950,7 @@ dependencies = [
  "ulid 3.0.0",
  "webauthn-rs",
  "webpki-roots 1.0.12",
+ "xlarge-pdf-words",
  "xlarge-platform",
  "zip",
 ]
@@ -12965,6 +12970,7 @@ dependencies = [
  "typst-layout",
  "typst-pdf",
  "x509-parser",
+ "xlarge-pdf-words",
  "xlarge-platform",
 ]
 

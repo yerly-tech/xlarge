@@ -35,8 +35,10 @@ again in ten years, with nothing but itself and the listed roots?
 
 Each of them first asks whether the original is a file of ours, by its shape.
 
-`with_signature_place` puts an empty place for the signature on a page of a
-report before it is handed out. The product does not use it yet.
+Before a page is handed out, `ready_to_sign` asks the same of it, so that
+nobody signs a page that would be refused when it comes back.
+`with_signature_place` asks it too and puts an empty place for the signature on
+a page of the report. The product uses neither yet.
 
 `Trust` holds the roots, any extra intermediates and the accepted timestamp
 policies. They are the caller's configuration. Nothing here fetches a root.
@@ -53,7 +55,20 @@ policies. They are the caller's configuration. Nothing here fetches a root.
      more than n; then the end of the file;
    - no form, no field and no annotation but links, and at most one empty place
      for a signature, exactly as `with_signature_place` writes it;
-   - nothing that a viewer which rebuilds the file would find beside that.
+   - nothing that a viewer which rebuilds the file would find beside that: no
+     `4 0 obj`, no `trailer <<` and no `/Root 1 0 R` in a title or a picture.
+
+   The printer keeps that promise and not the reader. A title such as "Lot 4 0
+   objects" is a good title, so `xlarge_platform::report` writes it in
+   hexadecimal digits, which say the same and look the same. It finds the words
+   with the code this check uses (`xlarge-pdf-words`). A JPEG with such words in
+   its comments or its record of where it was taken loses those texts and keeps
+   its colour profile and the way up. If they are still in it, or in any other
+   stream, the same bytes are written in digits behind `/ASCIIHexDecode`. A page
+   without such words is what typst wrote, byte for byte.
+   One thing cannot be said in other words: a name in somebody else's PDF whose
+   pages were added to ours, such as a drawing called `/Info`. `ready_to_sign`
+   refuses that page before it goes out (`qualified.cannot_go_out`).
 
    Everything else is `qualified.not_written_here`. A test typesets every kind
    and checks it (`pdf::ours::tests::what_typst_writes_has_the_shape_of_ours`),
@@ -68,6 +83,13 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    Metadata may be rewritten when its title, author and description stay. An
    old object gets no reason from a new reference to it: the same place led to
    it before and it is still the same kind of thing, or its number was free.
+   What programs write beside a signature is measured (below) and taken as it
+   is: the length of the metadata as a number of its own, the order of the tab
+   key on the page, the structure's list of numbers as a new object with the old
+   numbers in it, the keywords a second time one by one, a font that is only
+   called one, and a note that covers nothing and is on no page. pyHanko's first
+   object begins right behind our last word. A viewer that rebuilds the file may
+   miss it and then shows the page without it, which is the page as it was.
    After the signature the information and the metadata may still be written
    again where they were, because programs built on iText do that each time
    they save, also when they only add evidence.
@@ -105,8 +127,10 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    into every form it opens, and nothing in a report of ours listens to them.
    After the signature the form gains nothing else but its fields and its
    signature flags. The place for the signature may gain what programs write
-   into it: its page, a name, a border, a picture and the flags that make it
-   print, locked or not (4 or 132). A border is `[0 0 0]` or `[0 0 1]`. A place
+   into it: its page, a name, a border, a colour, how it looks while it is
+   pressed, which fields it locks, its element in the structure, a picture, and
+   the flags that make it print, read-only and locked or not (4, 68, 132 or 196).
+   A border is nought or one wide. A place
    that was added hidden is not shown later. A picture is seen only in the place
    of ours, and only its own description is checked, not what it draws.
 4. **The signature.** Exactly one approval signature. Its byte range covers the
@@ -164,8 +188,9 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    and link between certificates is checked once, however many stamps lean on
    it. An answer costs the signatures it makes us check, at most five, and a
    string its bytes; what one revision left as it was is not copied for the
-   next. The sum is counted, both readings and the look at the original in it,
-   and a file that needs more than about a second and a half of one core is
+   next. A signature and a stamp may be written in pieces of two bytes, one inside
+   the other, so each of their bytes costs as much as twenty-four others. The sum
+   is counted, both readings and the look at the original in it, and a file that needs more than about a second and a half of one core is
    refused, on every machine or on none. Its limits:
    96 MiB, 64 revisions, 20 of them after the signature (files in use have
    fewer than ten, and each renewal takes two), 512 pieces of evidence, 24 MiB
@@ -196,6 +221,13 @@ it, and what to do where there is something to do.
   as an algorithm outside the list.
 - A signature or a stamp that is drawn on the page, except the signature in the
   place the report has for one.
+- A place whose picture keeps its size or its direction when the page is zoomed
+  or turned (the flags "no zoom" and "no rotate"), because it then leaves its
+  place and may cover a result. The person signs in the place without changing
+  how it behaves, or signs without a picture.
+- An empty field that was added and that nobody signed. It says that one more
+  person should sign, and one report has one signer here. The person signs in
+  that field, or adds none.
 - A second person's signature. One report has one signer here.
 - A file that was saved in another shape: rewritten as a whole, or with
   comments or wide gaps between its parts. The person signs the downloaded
@@ -204,13 +236,20 @@ it, and what to do where there is something to do.
 - A file with more than 20 revisions after the signature. The person loads the
   file as it was right after signing.
 - An original that our typesetter did not write as it stands. An invoice with its
-  Factur-X data inside is one: another library writes that file again.
-- A table after a compressed cross-reference, or both at once. Our own files have
+  Factur-X data inside is one: another library writes that file again. A page
+  with somebody else's PDF behind it, in which a drawing is called `/Root` or
+  `/Info`, is another. The person prints that PDF into a new PDF
+  and adds the new one; `ready_to_sign` says so before anybody signs.
+- A table after a compressed cross-reference, or both at once (`/XRefStm`): a
+  viewer follows the one or the other, and they may name two files. Our own files have
   a classic table, and iText 5, OpenPDF and PDFBox add a classic table to such a
   file. A compressed cross-reference after our table, as Acrobat may write it, is
   taken. So the refused order comes up only when a second program saves the file
   after one that compressed. The person signs the downloaded file with one
-  program.
+  program. No program we measured writes either into a file of ours.
+- A `/Size` that leaves room for numbers nobody uses. A viewer that cannot make
+  that room rebuilds the file. No program we measured writes one. The person signs
+  the downloaded file with another program.
 - A program that adds a file, a script, a layer or any other stream of its own
   beside the signature. The person turns that off, or signs with another
   program.
@@ -229,10 +268,17 @@ Limits to know:
   hold none. The rules above follow RFC 5280 and ETSI EN 319 412.
 - A program that rewrites the PDF instead of appending to it is refused: its
   file is no longer the one we handed out. So is one that leaves unused objects
-  behind. No real signing program or provider has been tried yet: the files in
-  the tests are written as the sources of iText 5, OpenPDF and PDFBox say, and
-  for Acrobat, which has no public source, as we know its files. Kamu SM's own
-  program is built on PDFBox since 2021 and was built on iText before.
+  behind, but for the two iText 7 leaves.
+- What real programs write was measured on 2026-12-26 with PDFBox 2.0.37 and
+  3.0.8, OpenPDF 1.4.4 and 2.4.1, iText 5.5.13.7, 7.2.7 and 8.0.7, and pyHanko
+  0.38.2, on three pages of ours, each with our place for a signature and
+  without: seen in the place and not seen, signed at once and into a field that
+  was added first, and saved again with evidence, with a stamp and with both.
+  All of them are taken but for a drawing where the report has no place for one,
+  and an empty field that was left behind. Not measured is Acrobat, which has no
+  library to run: its files in the tests are written as we know them. No program
+  or provider of Turkey has been tried. Kamu SM's own is built on PDFBox since
+  2021 and was built on iText before.
 - A file `issue` signed is checked by `check_signed_pdf`, not by these calls.
 - The issuer may delegate its answers to a responder. Whether that responder's
   own certificate was revoked is not asked.
@@ -267,7 +313,13 @@ Every file, certificate, answer and stamp is minted in the tests.
 - [x] a second document hidden for a viewer that rebuilds the file, each rule
       alone and all together (`pdf::hidden`, 2026-12-26)
 - [x] the second reading finds what Poppler, pdf.js and MuPDF find
-      (`pdf::rebuilt`, 2026-12-26)
+      (`xlarge-pdf-words`, 2026-12-26)
+- [x] every page the product prints can be signed, whatever words stand in its
+      title, its names, its lines and its pictures, chosen and at random
+      (`pdf::printed`, `xlarge-pdf-words`, 2026-12-26)
+- [x] sixteen files that PDFBox, OpenPDF, iText and pyHanko wrote after a page of
+      ours are taken and made to last, and one step away from each new shape is
+      a refusal (`pdf::real`, `fixtures/programs`, 2026-12-26)
 - [x] a report of ours signed and saved as iText 5, OpenPDF, PDFBox and Acrobat
       do it is taken and made to last
       (`pdf::honest::a_page_of_ours_signed_by_any_program_is_taken_and_lasts`,

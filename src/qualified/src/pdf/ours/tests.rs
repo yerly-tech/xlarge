@@ -46,7 +46,7 @@ pub(crate) fn typst(source: &str) -> Vec<u8> {
     typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).expect("typst wrote the pdf")
 }
 
-fn report(rows: usize) -> Table {
+pub(crate) fn report(rows: usize) -> Table {
     // turkish-on-purpose: a title is printed as a string of its own kind.
     let mut text = String::from(
         "title = 'Rapor (7) \\ ığ'\ncolumns = [{ field = 'name', label = 'Name' }, { field = 'result', label = 'Result', numeric = true }]\nrows = [",
@@ -59,7 +59,7 @@ fn report(rows: usize) -> Table {
 }
 
 /// Two by two points, one of them seen through.
-fn picture() -> Vec<u8> {
+pub(crate) fn picture() -> Vec<u8> {
     let sum = |bytes: &[u8]| {
         !bytes.iter().fold(u32::MAX, |sum, byte| {
             (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
@@ -138,7 +138,7 @@ $ x^2 $";
     ]
 }
 
-fn verdict(pdf: &[u8]) -> &'static str {
+pub(crate) fn verdict(pdf: &[u8]) -> &'static str {
     Original::read(pdf, &Work::new()).map_or_else(|refusal| refusal.key(), |_| "ours")
 }
 

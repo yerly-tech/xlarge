@@ -30,6 +30,9 @@ pub const TOO_LARGE: &str = "qualified.too_large";
 pub const NOT_OUR_FILE: &str = "qualified.not_our_file";
 /// The file to hold the loaded one against does not have the shape of ours.
 pub const NOT_WRITTEN_HERE: &str = "qualified.not_written_here";
+/// A page has something of somebody else's PDF in it that would be refused
+/// once it comes back signed.
+pub const CANNOT_GO_OUT: &str = "qualified.cannot_go_out";
 /// Nothing was signed.
 pub const NO_SIGNATURE: &str = "qualified.no_signature";
 /// There is a second approval signature.

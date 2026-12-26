@@ -226,17 +226,34 @@ fn empty_place(page: u32, sides: [usize; 4]) -> Dict {
     ])
 }
 
+/// Whether a page may go out for signing: it has the shape of an original, so
+/// that a signature on it can be held against something when it comes back.
+///
+/// Every page the product prints has it. The one exception is a page with
+/// somebody else's PDF behind it (`with_extra_pdfs`): a name in that file, such
+/// as a drawing called `/Info`, cannot be written in other words. The person
+/// reads that here, and not after somebody signed.
+pub fn ready_to_sign(pdf: &[u8]) -> Result<(), Refusal> {
+    match Original::read(pdf, &Work::new()) {
+        Err(refusal) if refusal.key() == messages::NOT_WRITTEN_HERE => {
+            Err(Refusal::new(messages::CANNOT_GO_OUT))
+        }
+        read => read.map(|_| ()),
+    }
+}
+
 /// A PDF of ours with an empty place where the signature may be seen: a
 /// rectangle (left, bottom, right, top) in points on a page, counted from 0.
 ///
 /// It stays one revision: the page and the catalog are written where they
 /// were, the place comes last, and the table follows. A file that has a place
-/// or was signed is refused.
+/// or was signed is refused, and so is one that is not `ready_to_sign`.
 pub fn with_signature_place(
     pdf: &[u8],
     page: usize,
     sides: [usize; 4],
 ) -> Result<Vec<u8>, Refusal> {
+    ready_to_sign(pdf)?;
     let file = File::read(pdf, pdf)?;
     let view = file.view(0);
     let (root, mut catalog) = (view.root()?, view.catalog()?);

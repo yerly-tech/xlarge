@@ -14,7 +14,7 @@ use crate::pdf::{Carried, Evidence, File, Judged, judge};
 use crate::revocation::is_not_after;
 use crate::signed_data::{self, Content, Flaw, Signed};
 use crate::stamp::{self, Stamp};
-use crate::work::SIGNATURE;
+use crate::work::{PIECES, SIGNATURE};
 
 /// Timestamps over one signature value.
 const MAX_SIGNATURE_STAMPS: usize = 4;
@@ -111,6 +111,9 @@ impl<'a> Case<'a> {
         file.work.bytes(loaded.file.len().saturating_mul(3))?;
         file.work
             .spend(SIGNATURE * (1 + stamps.len() + MAX_SIGNATURE_STAMPS) as u64)?;
+        let signatures = std::iter::once(&approval).chain(&stamps);
+        let bytes: usize = signatures.map(|found| found.contents.len()).sum();
+        file.work.spend(PIECES * bytes as u64)?;
         let signed = signed_data::check(
             &approval.contents,
             Content::Outside(&|hash| covered.digest(0, hash)),

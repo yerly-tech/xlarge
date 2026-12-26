@@ -12,8 +12,8 @@
 use std::collections::BTreeSet;
 
 use super::changes::{
-    differing, is_drawn, is_filled_in, is_signature_field, is_widget, list, notes_of, same,
-    shows_a_widget, touched_pages,
+    differing, is_drawn, is_filled_in, is_signature_field, is_tab_order, is_widget, list, notes_of,
+    same, shows_a_widget, touched_pages,
 };
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
@@ -192,7 +192,8 @@ impl Shown<'_, '_> {
     ) -> Result<(), Refusal> {
         for number in pages {
             let (old, new) = (before.numbered(*number)?, after.numbered(*number)?);
-            if differing(&old, &new).iter().any(|name| *name != b"Annots") {
+            let is_kept = |name: &&[u8]| *name == b"Annots" || is_tab_order(&old, &new, name);
+            if !differing(&old, &new).iter().all(is_kept) {
                 return self.refuse();
             }
             let old = list(before, get(&old, "Annots"))?;

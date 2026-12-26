@@ -53,14 +53,14 @@ pub use issue::{
 pub use lasting::{Lasting, Stamper, check_carried, make_lasting, renew};
 pub use loaded::{Checked, Loaded, Trust, check_loaded};
 pub use messages::{
-    ADDED_AFTER, BAD_STAMP, BROKEN, CERTIFYING, CONTENT_CHANGED, DRAWN, EVIDENCE_MISSING, MEANING,
-    MORE_THAN_ONE, NO_CARD, NO_SIGNATURE, NO_TIMESTAMP, NO_TIMESTAMP_ACCOUNT, NOT_CHECKED_YET,
-    NOT_COVERED, NOT_FOR_SIGNING, NOT_ON_THE_LIST, NOT_OUR_FILE, NOT_QUALIFIED, NOT_SIGNER,
-    NOT_WRITTEN_HERE, OUTSIDE_DATES, REVOCATION_UNKNOWN, REVOKED, SIGNATURE_UNREADABLE,
-    SOMETHING_ADDED, STAMP_ENDED, STAMP_NOT_TRUSTED, TOO_LARGE, UNNAMED, UNREADABLE, WEAK,
-    sentence,
+    ADDED_AFTER, BAD_STAMP, BROKEN, CANNOT_GO_OUT, CERTIFYING, CONTENT_CHANGED, DRAWN,
+    EVIDENCE_MISSING, MEANING, MORE_THAN_ONE, NO_CARD, NO_SIGNATURE, NO_TIMESTAMP,
+    NO_TIMESTAMP_ACCOUNT, NOT_CHECKED_YET, NOT_COVERED, NOT_FOR_SIGNING, NOT_ON_THE_LIST,
+    NOT_OUR_FILE, NOT_QUALIFIED, NOT_SIGNER, NOT_WRITTEN_HERE, OUTSIDE_DATES, REVOCATION_UNKNOWN,
+    REVOKED, SIGNATURE_UNREADABLE, SOMETHING_ADDED, STAMP_ENDED, STAMP_NOT_TRUSTED, TOO_LARGE,
+    UNNAMED, UNREADABLE, WEAK, sentence,
 };
 pub use pades::{byte_range_digest, contents_hex, embed_signature, file_digest, prepare};
-pub use pdf::with_signature_place;
+pub use pdf::{ready_to_sign, with_signature_place};
 pub use signers::{DocumentKind, Signer, SignerList};
 pub use timestamp::{FakeTimestamp, SilentTimestamp, Timestamp, imprint};
