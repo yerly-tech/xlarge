@@ -551,7 +551,8 @@ fn the_heaviest_uploads_stay_within_time_and_memory() {
                 long_alone = peak;
                 continue;
             }
-            // Three times the file, or of a small one what a server spares. The stamp that is still read has ever so many notes beside it, which
+            // Three times the file, or of a small one what a server spares. The
+            // stamp that is still read has ever so many notes beside it, which
             // take as much again as the file.
             let times = if name == STILL_READ { 4 } else { 3 };
             let most = long_alone + times * pdf.len().max(32 * MIB);

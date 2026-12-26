@@ -130,6 +130,8 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    into it: its page, a name, a border, a colour, how it looks while it is
    pressed, which fields it locks, its element in the structure, a picture, and
    the flags that make it print, read-only and locked or not (4, 68, 132 or 196).
+   A place with nothing to see may be locked and not printed (128), as iText 8
+   writes it.
    A border is nought or one wide. A place
    that was added hidden is not shown later. A picture is seen only in the place
    of ours, and only its own description is checked, not what it draws.
@@ -188,16 +190,15 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    and link between certificates is checked once, however many stamps lean on
    it. An answer costs the signatures it makes us check, at most five, and a
    string its bytes; what one revision left as it was is not copied for the
-   next. A signature and a stamp may be written in pieces of two bytes, one inside
-   the other, so each of their bytes costs as much as twenty-four others. The sum
-   is counted, both readings and the look at the original in it, and a file that needs more than about a second and a half of one core is
-   refused, on every machine or on none. Its limits:
-   96 MiB, 64 revisions, 20 of them after the signature (files in use have
-   fewer than ten, and each renewal takes two), 512 pieces of evidence, 24 MiB
-   for one list, 128 KiB
-   for one OCSP answer (real ones are a few kilobytes), 8 MiB for one string
-   and so for one signature, 250,000 added values, and 256 KiB for the
-   metadata.
+   next. A signature and a stamp may be written in pieces of two bytes, one
+   inside the other, so each of their bytes costs as much as forty-eight that are
+   only hashed. The sum is counted, both readings and the look at the original in it, and a
+   file that needs more than about a second and a half of one core is refused, on
+   every machine or on none. Its limits: 96 MiB, 64 revisions, 20 of them after
+   the signature (files in use have fewer than ten, and each renewal takes two),
+   512 pieces of evidence, 24 MiB for one list, 128 KiB for one OCSP answer (real
+   ones are a few kilobytes), 8 MiB for one string and so for one signature,
+   250,000 added values, and 256 KiB for the metadata.
 
 Each refusal has its own key and a sentence in Turkish, English and German.
 
@@ -318,8 +319,9 @@ Every file, certificate, answer and stamp is minted in the tests.
       title, its names, its lines and its pictures, chosen and at random
       (`pdf::printed`, `xlarge-pdf-words`, 2026-12-26)
 - [x] sixteen files that PDFBox, OpenPDF, iText and pyHanko wrote after a page of
-      ours are taken and made to last, and one step away from each new shape is
-      a refusal (`pdf::real`, `fixtures/programs`, 2026-12-26)
+      ours have a shape that is taken, the twelve of them without a stamp are
+      made to last, and one step away from each new shape is a refusal
+      (`pdf::real`, `fixtures/programs`, 2026-12-26)
 - [x] a report of ours signed and saved as iText 5, OpenPDF, PDFBox and Acrobat
       do it is taken and made to last
       (`pdf::honest::a_page_of_ours_signed_by_any_program_is_taken_and_lasts`,
