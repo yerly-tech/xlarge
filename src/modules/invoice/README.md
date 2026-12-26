@@ -236,9 +236,10 @@ name it (spec 020).
   by that document's profile and on the day the line ended, and its words say
   which of the two it closes. 120, the withheld account and 391 then end at
   nought and the customer is owed nothing. Voiding that return posts the
-  opposite. Documents already issued never change. A line old documents
-  already ended is closed by the document that ends the invoice, and stays as
-  it is when nothing follows. What an older build credited and took back
+  opposite. Documents already issued never change. What old
+  documents left of a line they ended is taken by the document that ends the
+  invoice as far as its own net allows, closed beside it otherwise, and stays
+  as it is when nothing follows. What an older build credited and took back
   twice is no rounding: it stays the customer's credit. An invoice whose
   documents add up to its lines gets no such entry, so one rounded line by
   line and taken back from schema 39 on never does.
