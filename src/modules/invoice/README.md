@@ -48,6 +48,17 @@ name it (spec 020).
   purchase answers (ADR 0050). One that company already posted for another
   customer or with other amounts refuses the issue before the number. A cancel
   cancels the draft bill in its own write.
+  **What the file prints is what is kept and posted.** The file holds two
+  decimals, so in a workspace that keeps its books in lira an invoice in a
+  currency of three (a dinar) is counted at two from its draft on: 10.125 with
+  20% VAT is 10.13 and 2.03 on the screen, in the file, in the books and in
+  another company's bill. Other currencies are as they were. A card is still
+  charged in the currency's own minor units. An advance, an order's discount
+  or an old draft with a finer amount is refused before the number, an advance
+  before its money is asked for (`invoice.file_has_two_places`). A draft of an
+  earlier version takes the two places at the next boot; an invoice already
+  issued keeps its figures and its file, and so do the price notes and returns
+  on it.
   TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
   TEVKIFATIADE. A

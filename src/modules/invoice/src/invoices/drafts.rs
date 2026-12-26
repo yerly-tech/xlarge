@@ -117,7 +117,9 @@ pub(super) async fn unwritten_down_payment(
     let from = Drafted::DownPayment(&order.id, &order.salesperson, &order.company);
     let (id, values) = draft_values(ctx, &customer, &order.currency, &base, 0, None, from).await?;
     let gross = xlarge_module_sales::published::money_of(gross_minor, order.places);
-    let (net, vat) = crate::down::split_signed(gross, order.vat_rate, order.places)?;
+    let places = file_places_of(ctx.handle(), &order.currency, &base).await?;
+    fits(gross, places, &crate::down::words(ctx), &order.currency)?;
+    let (net, vat) = crate::down::split_signed(gross, order.vat_rate, places)?;
     let row: InvoiceRow = serde_json::from_value(serde_json::json!({
         "id": id, "state": "draft", "kind": "down_payment", "version": 1,
         "partner": customer.id, "salesOrder": order.id,
@@ -268,7 +270,7 @@ pub(super) async fn draft_values(
         ),
     };
     let today = ctx.today().to_string();
-    let places = places_of(ctx.handle(), currency).await?;
+    let places = file_places_of(ctx.handle(), currency, base).await?;
     // A hand-written invoice takes the company the session is working in.
     // One drafted from an order, and a down-payment invoice, take the
     // order's company (spec 189, spec 191).
@@ -586,7 +588,7 @@ async fn write_brought(
     Ok(())
 }
 
-async fn discard_draft(ctx: &Ctx, id: &str) {
+pub(super) async fn discard_draft(ctx: &Ctx, id: &str) {
     let Ok(now) = get(ctx.handle(), id).await else {
         return;
     };

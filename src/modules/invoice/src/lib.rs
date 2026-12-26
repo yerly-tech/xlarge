@@ -221,6 +221,8 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // An invoice issued before its lines kept what they came to keeps, once,
     // the amounts its screen showed.
     invoices::backfill_figures(handle).await?;
+    // Asked again at every boot: a draft counts at the places its file prints.
+    invoices::drafts_at_the_file_s_places(handle).await?;
     Ok(None)
 }
 

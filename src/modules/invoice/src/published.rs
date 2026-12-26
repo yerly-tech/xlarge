@@ -575,7 +575,11 @@ pub use crate::payee::SellerAccount;
 pub struct InvoiceToPay {
     pub id: String,
     pub currency: String,
+    /// The currency's own places: the minor units a card is charged in.
     pub places: i64,
+    /// The places the invoice counts at, never more than `places`: a part
+    /// paid or given back that is finer cannot be recorded on it.
+    pub counted: i64,
     pub open: Decimal,
     pub issued: bool,
     pub cancelled: bool,
@@ -585,10 +589,12 @@ pub struct InvoiceToPay {
 /// raises. The open amount is what a person can still record.
 pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
     let invoice = crate::invoices::get(handle, id).await?;
+    let places = crate::invoices::places_of(handle, &invoice.row.currency).await?;
     Ok(InvoiceToPay {
         id: invoice.row.id,
         currency: invoice.row.currency,
-        places: invoice.row.places,
+        places: i64::from(places),
+        counted: invoice.row.places,
         open: invoice.open,
         issued: invoice.issued,
         cancelled: invoice.row.state == "cancelled",

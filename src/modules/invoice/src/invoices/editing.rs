@@ -19,7 +19,7 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
         None => None,
     };
     let places = match &currency {
-        Some(currency) => Some(places_of(handle, currency).await?),
+        Some(currency) => Some(file_places_of(handle, currency, &found.base_currency).await?),
         None => None,
     };
     // A person who may sign in to this workspace, by the address they sign in

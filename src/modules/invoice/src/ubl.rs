@@ -344,8 +344,10 @@ struct Paper<'a> {
     lines: Vec<PaperLine<'a>>,
 }
 
-/// The totals with two decimals, which is all the rules take. A currency
-/// counted in thousandths has a third; each total is rounded on its own then,
+/// The totals with two decimals, which is all the rules take. An invoice in a
+/// currency of thousandths is counted at two from its draft on
+/// (`invoices::file_places_of`), so this changes only one that an earlier
+/// version issued with a third: its file stays as it was. There each total is rounded on its own then,
 /// and what that leaves between them is said where a rounding is
 /// (`PayableRoundingAmount`), as the European files do it.
 fn carried(mut paper: Paper<'_>) -> Paper<'_> {

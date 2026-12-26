@@ -164,10 +164,11 @@ async fn ensure_line(
     if !invoice.lines.is_empty() {
         return Ok(());
     }
-    let (net_minor, _) = xlarge_module_sales::published::split_gross(gross_minor, vat_rate);
-    let net = xlarge_module_sales::published::money_of(net_minor, places);
     let gross = xlarge_module_sales::published::money_of(gross_minor, places);
     let description = words(ctx);
+    let counted = u32::try_from(invoice.row.places).unwrap_or(2);
+    crate::invoices::fits(gross, counted, &description, &invoice.row.currency)?;
+    let (net, _) = split_signed(gross, vat_rate, counted)?;
     ctx.handle()
         .guarded(
             "CREATE invoice_line SET
@@ -269,6 +270,13 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
         line.ok_or_else(|| AppError::new("invoice.down_payment_is_one_line").on_field("lines"))?;
     let net = -line.unit_price;
     let gross = -line.signed_gross.unwrap_or(Decimal::ZERO);
+    let onto = crate::invoices::get(ctx.handle(), invoice_id).await?.row;
+    crate::invoices::fits(
+        gross.abs(),
+        u32::try_from(onto.places).unwrap_or(2),
+        &line.description,
+        &onto.currency,
+    )?;
     // In turn with an issue, as every new line of a draft is.
     let _turn = xlarge_platform::series::hold(ctx.handle()).await;
     let written = ctx

@@ -263,3 +263,104 @@ async fn an_advance_without_vat_takes_the_customers_reason() -> Result<()> {
     assert_eq!(issued.lines[0].row.exemption_code.as_deref(), Some("350"));
     Ok(())
 }
+
+/// The file prints two decimals, so an advance or a discount of a dinar's
+/// third is refused in words: the advance before the money is asked for.
+#[tokio::test]
+async fn a_third_decimal_is_refused_before_the_money_is_taken() -> Result<()> {
+    let world = rules::ready().await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE currency SET in_use = true, version = version + 1 WHERE code = 'KWD';
+             CREATE exchange_rate SET day = '2026-09-29', rate = 47.5dec,
+                 currency = (SELECT VALUE id FROM currency WHERE code = 'KWD')[0],
+                 source = 'tcmb', entered_by = 'test';",
+        )
+        .await?
+        .check()?;
+    let mut orders_of = Vec::new();
+    for _ in 0..2 {
+        let order = orders::create(
+            &world.ctx,
+            NewOrder {
+                partner: world.customer.clone(),
+                currency: Some("KWD".into()),
+                note: None,
+            },
+        )
+        .await?;
+        orders::add_line(
+            &world.ctx,
+            NewLine {
+                id: order.row.id.clone(),
+                version: None,
+                panel: None,
+                product: None,
+                variant: None,
+                description: Some("A visit".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: Some(d("10.125")),
+                discount: None,
+                vat_code: Some("KDV20".into()),
+            },
+        )
+        .await?;
+        orders_of.push(order.row.id);
+    }
+    let [advanced, discounted] = orders_of.as_slice() else {
+        unreachable!("two orders");
+    };
+    let statement =
+        xlarge_module_sales::published::loyalty_discount_statement("order").expect("an order");
+    world
+        .handle
+        .conn()
+        .query(statement)
+        .bind(("document", discounted.clone()))
+        .bind(("amount", 1005))
+        .await?
+        .check()?;
+    for id in [advanced, discounted] {
+        let found = orders::get(&world.handle, id).await?;
+        orders::confirm(
+            &world.ctx,
+            At {
+                id: id.clone(),
+                version: found.row.version,
+            },
+        )
+        .await?;
+    }
+    for refused in [
+        down::check_down_payment(&world.ctx, advanced, 5005).await,
+        down::issue_down_payment(&world.ctx, advanced, "dp5005", 5005)
+            .await
+            .map(|_| ()),
+        invoices::from_order(&world.ctx, discounted)
+            .await
+            .map(|_| ()),
+        // The order is free again, and says the same thing.
+        invoices::from_order(&world.ctx, discounted)
+            .await
+            .map(|_| ()),
+    ] {
+        let err = refused.expect_err("more than the file prints");
+        assert_eq!(err.code, "invoice.file_has_two_places");
+        assert_eq!(err.params["currency"], "KWD");
+    }
+
+    // 5.01 is written, in two places, and taken off the last invoice.
+    let id = down::issue_down_payment(&world.ctx, advanced, "dp5010", 5010).await?;
+    let advance = invoices::get(&world.handle, &id).await?;
+    assert_eq!(
+        (advance.net, advance.vat, advance.gross),
+        (d("4.18"), d("0.83"), d("5.01"))
+    );
+    let last = invoices::from_order(&world.ctx, advanced).await?;
+    assert_eq!(last.gross, d("7.15"), "12.16 less the 5.01 paid");
+    assert_eq!(stored_total(&world.handle, &last.row.id).await?, d("7.15"));
+    Ok(())
+}

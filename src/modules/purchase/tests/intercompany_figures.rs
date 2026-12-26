@@ -348,6 +348,11 @@ const THIRDS: &str = "
         description = 'Third', qty = 1dec, unit_price = 0.33dec, discount = 0dec,
         vat_code = 'KDV20', vat_rate = 20dec;";
 
+/// Two lines of 10.125, each 10.13 with 2.03 of VAT.
+const DINARS: &str = "
+    UPDATE invoice_line SET qty = 1dec, unit_price = 10.125dec, discount = 0dec
+        WHERE invoice = type::record('invoice', $id);";
+
 /// The first line is goods, the second a charge beside them.
 const GOODS_AND_FREIGHT: &str = "
     UPDATE invoice_line SET description = 'Acid', unit_price = 33.33dec,
@@ -460,6 +465,22 @@ const SETTINGS: &[Setting] = &[
         ..PLAIN
     },
     Setting {
+        name: "dinars, whose third place the file does not print",
+        currency: Some("KWD"),
+        lines: DINARS,
+        owed: "24.32",
+        ..PLAIN
+    },
+    Setting {
+        name: "dinars, a cash step",
+        step: Some("1.00"),
+        code_555: true,
+        currency: Some("KWD"),
+        lines: DINARS,
+        owed: "24.00",
+        ..PLAIN
+    },
+    Setting {
         name: "euros",
         currency: Some("EUR"),
         ..PLAIN
@@ -475,6 +496,21 @@ const SETTINGS: &[Setting] = &[
         ..PLAIN
     },
 ];
+
+/// Dinars in use, at the rate both companies read.
+async fn dinar_rate(world: &World, day: &str) -> Result<()> {
+    run(
+        &world.handle,
+        &format!(
+            "UPDATE currency SET in_use = true, version = version + 1 WHERE code = 'KWD';
+             CREATE exchange_rate SET day = '{day}', rate = 40dec,
+                 currency = (SELECT VALUE id FROM currency WHERE code = 'KWD')[0],
+                 source = 'manual', entered_by = 'test';"
+        ),
+        "",
+    )
+    .await
+}
 
 /// An exchange rate the buyer's books read.
 async fn euro_rate(world: &World, day: &str, rate: &str) -> Result<()> {
@@ -507,6 +543,7 @@ async fn whatever_worked_it_out_both_companies_post_the_same() -> Result<()> {
     let world = ready().await?;
     acid(&world).await?;
     euro_rate(&world, "2026-11-16", "40").await?;
+    dinar_rate(&world, "2026-11-16").await?;
     let asset = position(&world, "555").await?;
     let mut wrong = Vec::new();
     for setting in SETTINGS {

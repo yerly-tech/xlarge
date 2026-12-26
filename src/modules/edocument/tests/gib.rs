@@ -1905,6 +1905,21 @@ async fn a_555_rounded_to_cash_says_so_in_its_totals() -> Result<()> {
                 },
             d(payable)
         );
+        // The books take what the file says, in lira.
+        let in_lira = |amount: Decimal| {
+            let rate = d(currency.map_or("1", |_| "47.5"));
+            xlarge_platform::money::Rounding::HalfUp.apply(amount * rate, 2)
+        };
+        let posted = published::to_post(&world.handle, "Europe/Istanbul").await?;
+        let of = |kind: &str| {
+            let document = format!("{kind}:{}", sold.row.id);
+            posted.iter().find(|one| one.document == document)
+        };
+        let books = of("invoice").expect("the invoice is posted");
+        assert_eq!(books.gross, in_lira(d(gross)), "{what}");
+        assert_eq!(books.vat, in_lira(d(gross) - d(net)), "{what}");
+        let off = of("rounding").map_or(Decimal::ZERO, |one| one.gross);
+        assert_eq!(books.gross - off, in_lira(d(payable)), "{what}");
     }
     Ok(())
 }

@@ -387,6 +387,15 @@ async fn ready(
     let places = u32::try_from(found.row.places).unwrap_or(2);
     let (plug, plug_account) =
         crate::rounding::plug_for(handle, &found.row.kind, found.gross, places).await?;
+    // What the file prints is what is kept and posted. A draft of an earlier
+    // version may count in thousandths the file cannot say.
+    if places > 2 && (profile != "earsiv" || found.row.base_currency == "TRY") {
+        for line in &found.lines {
+            for amount in [line.net, line.vat, line.withheld, plug] {
+                fits(amount, 2, &line.row.description, &found.row.currency)?;
+            }
+        }
+    }
     let parties = crate::identity::now_of(handle, &found.row.partner, &identity).await?;
     // The invoice as `issue_on` writes it, but for the number: this one is of
     // its series and nobody's.

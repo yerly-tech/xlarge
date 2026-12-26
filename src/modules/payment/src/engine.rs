@@ -361,6 +361,12 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 .with("currency", &invoice.currency)
                 .on_field("currency"));
         }
+        // Before the provider is asked: a refund the invoice cannot record
+        // would leave the money given back and the invoice still paid.
+        let asked = decimal_of(asked_kurus, invoice.places)?;
+        if i64::from(asked.normalize().scale()) > invoice.counted {
+            return Err(AppError::new("payment.amount_places").on_field("amount"));
+        }
         Some(invoice)
     } else {
         None

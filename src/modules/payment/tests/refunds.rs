@@ -1687,3 +1687,39 @@ async fn upgraded_payment_resumes_beside_another_writer() -> Result<()> {
     assert_eq!(cash, [4300, 13919, 13919]);
     Ok(())
 }
+
+/// A dinar card is charged in fils, and the invoice counts at the two places
+/// its file prints. A refund finer than that is refused before the provider is
+/// asked; one that fits is recorded.
+#[tokio::test]
+async fn a_refund_in_dinars_is_one_the_invoice_can_record() -> Result<()> {
+    let db = november().await?;
+    let world = crate::fx::with_base(&db, "10", "41.50", "KWD", "TRY").await?;
+    crate::fx::rate_today(&world, "KWD", "41.50").await?;
+    let attempt = engine::begin(
+        &world.owner,
+        "transfer",
+        "invoice",
+        &world.invoice,
+        10_000,
+        "KWD",
+    )
+    .await?;
+    engine::confirm(&world.owner, &attempt.id).await?;
+    let open = async || -> Result<Decimal> {
+        Ok(
+            xlarge_module_invoice::published::invoice_to_pay(&world.handle, &world.invoice)
+                .await?
+                .open,
+        )
+    };
+    assert_eq!(open().await?, d("0"), "10000 fils are ten dinars");
+    let err = engine::refund(&world.owner, &attempt.id, 1005)
+        .await
+        .expect_err("a third decimal");
+    assert_eq!(err.code, "payment.amount_places");
+    let after = engine::refund(&world.owner, &attempt.id, 1010).await?;
+    assert_eq!(after.refunded_kurus, 1010, "the refused one gave nothing");
+    assert_eq!(open().await?, d("1.01"));
+    Ok(())
+}

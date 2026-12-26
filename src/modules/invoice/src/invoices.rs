@@ -80,6 +80,13 @@ pub(crate) async fn set_line_loyalty(
     invoice: &str,
     loyalty: i64,
 ) -> Result<()> {
+    let found = get(ctx.handle(), invoice).await?;
+    let said = found
+        .lines
+        .iter()
+        .find(|one| one.row.id == line)
+        .map_or("", |one| one.row.description.as_str());
+    let loyalty = loyalty_at(ctx.handle(), &found.row, loyalty, said).await?;
     ctx.handle()
         .guarded(
             "UPDATE type::record('invoice_line', $line) SET loyalty_discount = $loyalty
@@ -104,6 +111,54 @@ pub(crate) async fn places_of(handle: &Handle, currency: &str) -> Result<u32> {
         .await?
         .and_then(|found| u32::try_from(found.places).ok())
         .unwrap_or(2))
+}
+
+/// The places the tax authority's file prints an amount at.
+const FILE_PLACES: u32 = 2;
+
+/// How many places a new invoice's amounts are rounded to. A workspace that
+/// keeps its books in lira files its invoices, and the file prints two
+/// decimals, so a currency of three (a dinar) is counted at two from the first
+/// line on: what the draft shows is what the file says, what the invoice keeps
+/// and what the books post. Another workspace's keep their currency's own.
+pub(crate) async fn file_places_of(handle: &Handle, currency: &str, base: &str) -> Result<u32> {
+    let own = places_of(handle, currency).await?;
+    Ok(if base == "TRY" {
+        own.min(FILE_PLACES)
+    } else {
+        own
+    })
+}
+
+/// An amount that comes from elsewhere (a payment, an order's discount) and is
+/// finer than the invoice counts cannot be written on it rightly, so it is
+/// refused with the line it is on.
+pub(crate) fn fits(amount: Decimal, places: u32, line: &str, currency: &str) -> Result<()> {
+    if amount.normalize().scale() <= places {
+        return Ok(());
+    }
+    Err(AppError::new("invoice.file_has_two_places")
+        .with("line", line)
+        .with("amount", amount.normalize().to_string())
+        .with("currency", currency)
+        .on_field("lines"))
+}
+
+/// A discount in the currency's own minor units, in the invoice's.
+pub(crate) async fn loyalty_at(
+    handle: &Handle,
+    invoice: &InvoiceRow,
+    loyalty: i64,
+    line: &str,
+) -> Result<i64> {
+    let own = places_of(handle, &invoice.currency).await?;
+    let places = u32::try_from(invoice.places).unwrap_or(2);
+    if own == places || loyalty == 0 {
+        return Ok(loyalty);
+    }
+    let amount = xlarge_module_sales::published::money_of(loyalty, own);
+    fits(amount, places, line, &invoice.currency)?;
+    crate::allocation::minor(amount, places)
 }
 
 pub(crate) fn day_after(day: &str, days: i64) -> Result<String> {
@@ -231,8 +286,8 @@ mod reading;
 
 pub use drafts::*;
 pub use editing::*;
-pub use figures::backfill_figures;
 pub(crate) use figures::{KEEP_FIGURES, figures_of};
+pub use figures::{backfill_figures, drafts_at_the_file_s_places};
 pub use issuing::*;
 pub use orders::*;
 pub use rates::*;

@@ -6,5 +6,6 @@ mod confirm;
 mod despatch;
 mod gib;
 mod peppol;
+mod places;
 mod provider;
 mod rules;

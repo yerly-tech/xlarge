@@ -29,6 +29,31 @@ pub(crate) const KEEP_FIGURES: &str = "
         WHERE invoice = type::record('invoice', $id);
     };";
 
+/// Drafts an earlier version counts in thousandths take the two places the tax
+/// authority's file prints ([`file_places_of`]). One with a discount or an
+/// advance finer than that is left as it is, and its issue says so. Asked at
+/// every boot; a draft that has moved is not found again. Issued invoices stay.
+pub async fn drafts_at_the_file_s_places(handle: &Handle) -> Result<()> {
+    handle
+        .guarded(
+            "FOR $draft IN (SELECT id, places FROM invoice
+                 WHERE state = 'draft' AND base_currency = 'TRY' AND places > 2) {
+                 LET $unit = IF $draft.places = 3 THEN 10 ELSE 100 END;
+                 LET $finer = (SELECT VALUE id FROM invoice_line WHERE invoice = $draft.id
+                     AND ((loyalty_discount ?? 0) % $unit != 0
+                         OR (signed_gross ?? 0dec) * 100 != math::floor((signed_gross ?? 0dec) * 100)));
+                 IF array::len($finer) = 0 {
+                     UPDATE invoice_line SET loyalty_discount = loyalty_discount / $unit
+                         WHERE invoice = $draft.id AND (loyalty_discount ?? 0) > 0;
+                     UPDATE $draft.id SET places = 2, version = version + 1;
+                 };
+             };",
+        )
+        .run()
+        .await
+        .map(|_| ())
+}
+
 #[derive(Deserialize, SurrealValue)]
 struct BackfillMark {
     done: bool,
