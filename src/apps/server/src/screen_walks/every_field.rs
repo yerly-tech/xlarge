@@ -2421,7 +2421,7 @@ async fn walk_every_field_of_every_form() {
                         .properties
                         .get("from")
                         .and_then(|v| v.as_str())
-                        .is_some_and(&a_vertical_s)
+                        .is_some_and(a_vertical_s)
             });
             if reads_a_vertical {
                 continue;
