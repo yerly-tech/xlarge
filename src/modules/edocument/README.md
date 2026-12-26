@@ -9,11 +9,11 @@ Enterprise modules run only in the hosted service (ADR 0005). The e-document con
 | Edition | community |
 | Group | commercial |
 | Depends on | purchase |
-| Uses | invoice, stock |
-| Schema version | 2 |
+| Uses | invoice, stock, partners, currency |
+| Schema version | 5 |
 
 ## The rules the database keeps
 
-A draft needs a supplier name, a number and a UUID, each non-blank. Net and VAT are whole kuruş and cannot be negative. The same UUID cannot be kept twice. A line needs a name, and its amounts cannot be negative. A write that does not move `version` by one is refused. Archiving sets `archived`; there is no delete. Confirming without a named order does not insert `purchase_invoice`.
+A draft needs a supplier name, a number and a UUID, each non-blank. Net and VAT cannot be negative. New UBL-TR drafts store header and line amounts in whole minor units of the invoice currency. The header keeps the number of places for both. Confirmation and the draft list use that saved scale. A missing scale means hundredths for older drafts and Peppol amounts under EN 16931. The upgrade leaves those rows untouched. The same UUID cannot be kept twice. A line needs a name, and its amounts cannot be negative. A write that does not move `version` by one is refused. Archiving sets `archived`; there is no delete. Confirming without a named order does not insert `purchase_invoice`.
 
 A delivery's e-despatch number is stored once, with the plate the file was written with. The number is three letters, the year and nine digits. A second download is the same file. Sending stays enterprise.

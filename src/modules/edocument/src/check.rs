@@ -61,6 +61,7 @@ pub struct Incoming {
     pub supplier_name: String,
     pub supplier_tax: Option<String>,
     pub currency: String,
+    pub places: u32,
     pub net_kurus: i64,
     pub vat_kurus: i64,
     pub lines: Vec<IncomingLine>,
@@ -95,13 +96,14 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
     let before_lines = slice_before(xml, "<cac:InvoiceLine").unwrap_or(xml);
     let (currency, net_text) = tagged(before_lines, "TaxExclusiveAmount")
         .ok_or_else(|| AppError::new("edocument.bad_money").on_field("net"))?;
+    let places = xlarge_module_currency::published::iso_places(&currency);
     let (_, vat_text) = tagged(before_lines, "TaxAmount")
         .ok_or_else(|| AppError::new("edocument.bad_money").on_field("vat"))?;
-    let net_kurus =
-        kurus(&net_text).map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
-    let vat_kurus =
-        kurus(&vat_text).map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?;
-    let lines = lines_of(xml)?;
+    let net_kurus = minor(&net_text, places)
+        .map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
+    let vat_kurus = minor(&vat_text, places)
+        .map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?;
+    let lines = lines_of(xml, places)?;
     if lines.is_empty() {
         return Err(AppError::new("edocument.bad_file").on_field("lines"));
     }
@@ -110,6 +112,7 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
         supplier_name,
         supplier_tax,
         currency,
+        places,
         net_kurus,
         vat_kurus,
         lines,
@@ -154,7 +157,7 @@ fn required(xml: &str, tag: &str) -> Result<String> {
         .ok_or_else(|| AppError::new("edocument.bad_file").on_field(tag))
 }
 
-fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
+fn lines_of(xml: &str, places: u32) -> Result<Vec<IncomingLine>> {
     let mut rest = xml;
     let mut lines = Vec::new();
     let mut index = 0i64;
@@ -181,12 +184,11 @@ fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
         }
         let (_, net_text) = tagged(body, "LineExtensionAmount")
             .ok_or_else(|| AppError::new("edocument.bad_money").on_field("net"))?;
-        let net_kurus =
-            kurus(&net_text).map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
+        let net_kurus = minor(&net_text, places)
+            .map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
         let vat_kurus = match tagged(body, "TaxAmount") {
-            Some((_, text)) => {
-                kurus(&text).map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?
-            }
+            Some((_, text)) => minor(&text, places)
+                .map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?,
             None => 0,
         };
         lines.push(IncomingLine {
@@ -201,14 +203,16 @@ fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
     Ok(lines)
 }
 
-/// Whole kuruş, half up at two places. A negative amount is refused.
-fn kurus(text: &str) -> std::result::Result<i64, ()> {
+/// Whole minor units of the invoice currency. A negative amount is refused.
+fn minor(text: &str, places: u32) -> std::result::Result<i64, ()> {
     let amount = Decimal::from_str(text.trim()).map_err(|_| ())?;
     if amount.is_sign_negative() {
         return Err(());
     }
-    let rounded = amount.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    let minor = rounded * Decimal::from(100);
+    let rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
+    let minor = rounded
+        .checked_mul(Decimal::from(10_i64.pow(places)))
+        .ok_or(())?;
     minor.to_i64().ok_or(())
 }
 
