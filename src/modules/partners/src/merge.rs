@@ -134,6 +134,9 @@ struct Card {
     zip: Option<String>,
     country: Option<String>,
     province: Option<String>,
+    district: Option<String>,
+    first_name: Option<String>,
+    family_name: Option<String>,
     gln: Option<String>,
     leitweg_id: Option<String>,
     endpoint_scheme: Option<String>,
@@ -147,7 +150,8 @@ struct Card {
 }
 
 const CARD: &str = "record::id(id) AS id, name, tax_number, email, phone, \
-     address, city, street, street_number, unit, zip, country, province, gln, \
+     address, city, street, street_number, unit, zip, country, province, district, \
+     first_name, family_name, gln, \
      leitweg_id, endpoint_scheme, endpoint_id, latitude, longitude, auto_post, created_at, \
      archived, IF merged_into = NONE THEN NONE ELSE record::id(merged_into) END AS merged_into";
 
@@ -287,6 +291,9 @@ pub async fn merge(handle: &Handle, by: &str, id: &str, other: &str) -> Result<M
                  zip = $zip ?? zip,
                  country = $country ?? country,
                  province = $province ?? province,
+                 district = $district ?? district,
+                 first_name = $first_name ?? first_name,
+                 family_name = $family_name ?? family_name,
                  gln = $gln ?? gln,
                  leitweg_id = $leitweg_id ?? leitweg_id,
                  endpoint_scheme = $endpoint_scheme ?? endpoint_scheme,
@@ -340,6 +347,9 @@ pub async fn merge(handle: &Handle, by: &str, id: &str, other: &str) -> Result<M
         .bind("zip", fill(&kept.zip, &gone.zip))
         .bind("country", fill(&kept.country, &gone.country))
         .bind("province", fill(&kept.province, &gone.province))
+        .bind("district", fill(&kept.district, &gone.district))
+        .bind("first_name", fill(&kept.first_name, &gone.first_name))
+        .bind("family_name", fill(&kept.family_name, &gone.family_name))
         .bind("gln", fill(&kept.gln, &gone.gln))
         .bind("leitweg_id", fill(&kept.leitweg_id, &gone.leitweg_id))
         .bind("endpoint_scheme", endpoint_scheme)

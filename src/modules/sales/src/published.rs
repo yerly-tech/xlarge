@@ -96,6 +96,20 @@ struct Head {
     company: String,
 }
 
+/// The read that says, inside a caller's own transaction, whether the order
+/// `$order` is still confirmed: `$order_confirmed`, true or false. A module
+/// that writes for an order puts it first, so an order cancelled since it was
+/// read by [`order_to_deliver`] is seen in the write itself. The caller binds
+/// `xl_open` and `xl_companies`, as for that read.
+pub fn order_confirmed_statement() -> String {
+    format!(
+        "LET $order_confirmed = array::len(
+             SELECT VALUE id FROM type::record('sales_order', $order)
+             WHERE state = 'confirmed' AND {READ_IN}
+         ) = 1;"
+    )
+}
+
 /// One order and its lines, in their order; none when there is no such order.
 pub async fn order_to_deliver(handle: &Handle, id: &str) -> Result<Option<OrderToDeliver>> {
     let (open, companies) = company::bound(handle);

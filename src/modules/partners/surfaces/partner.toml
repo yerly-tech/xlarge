@@ -132,6 +132,9 @@ rows = [
   { field = "zip", label = "partners.field.zip", edit = { input = "text" } },
   { field = "country", label = "partners.field.country", edit = { input = "text" } },
   { field = "province", label = "partners.field.province", edit = { input = "text" } },
+  { field = "district", label = "partners.field.district", edit = { input = "text" } },
+  { field = "first_name", label = "partners.field.first_name", edit = { input = "text" } },
+  { field = "family_name", label = "partners.field.family_name", edit = { input = "text" } },
   { field = "gln", label = "partners.field.gln", edit = { input = "text" } },
 ]
 

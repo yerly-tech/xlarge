@@ -90,13 +90,28 @@ async fn post_bills(ctx: &Ctx) -> Result<u32> {
     }
 }
 
-/// Journal drafts, then invoices, then vendor bills.
+/// Journal drafts, then invoices, then vendor bills. An invoice that is
+/// refused stays a draft and says why itself. A journal draft or a bill has no
+/// screen to say it on, so its refusal is this run's own answer, once
+/// everything else has been posted. A failure that is about no document, a
+/// database that is down among them, stops the run where it is.
 pub async fn run(ctx: &Ctx) -> Result<Posted> {
+    let drafts = refusal(post_drafts(ctx).await)?;
+    let invoices = xlarge_module_invoice::published::autopost_due(ctx).await?;
+    let bills = post_bills(ctx).await;
     Ok(Posted {
-        drafts: post_drafts(ctx).await?,
-        invoices: xlarge_module_invoice::published::autopost_due(ctx).await?,
-        bills: post_bills(ctx).await?,
+        drafts: drafts?,
+        invoices,
+        bills: bills?,
     })
+}
+
+/// A refusal about one document, to be said at the end; any other failure now.
+fn refusal(posted: Result<u32>) -> Result<Result<u32>> {
+    match posted {
+        Err(err) if err.status >= 500 => Err(err),
+        posted => Ok(posted),
+    }
 }
 
 fn partner_account(code: &str) -> bool {
@@ -231,7 +246,8 @@ async fn entry_for_posting(handle: &Handle, posting: &str) -> Result<Option<Stri
 }
 
 /// Post drafts whose day has arrived. A named partner who has not opted in
-/// waits. A draft with no partner posts on the document's opt-in.
+/// waits. A draft with no partner posts on the document's opt-in. One that is
+/// refused is left, the rest are posted, and the first refusal is the answer.
 pub async fn post_drafts(ctx: &Ctx) -> Result<u32> {
     let handle = ctx.handle();
     let today = ctx.today().to_string();
@@ -254,6 +270,7 @@ pub async fn post_drafts(ctx: &Ctx) -> Result<u32> {
         .map_err(AppError::from)?;
     let waiting: Vec<Waiting> = response.take(0).map_err(AppError::from)?;
     let mut posted = 0u32;
+    let mut first = None;
     for row in waiting {
         if let Some(partner) = &row.partner
             && !xlarge_module_partners::published::auto_post(handle, partner).await?
@@ -293,7 +310,11 @@ pub async fn post_drafts(ctx: &Ctx) -> Result<u32> {
             Err(err) if err.code == "db.duplicate" => {
                 entry_for_posting(handle, &posting).await?.ok_or(err)?
             }
-            Err(err) => return Err(err),
+            Err(err) if err.status >= 500 => return Err(err),
+            Err(err) => {
+                first.get_or_insert(err);
+                continue;
+            }
         };
         let (open, companies) = company::bound(handle);
         let written = handle
@@ -314,5 +335,5 @@ pub async fn post_drafts(ctx: &Ctx) -> Result<u32> {
         written.check().map_err(AppError::from)?;
         posted += 1;
     }
-    Ok(posted)
+    first.map_or(Ok(posted), Err)
 }

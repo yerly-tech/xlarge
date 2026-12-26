@@ -675,6 +675,14 @@ async fn an_invoice_from_a_sale_is_a_paid_e_archive_draft_posted_once() -> Resul
 
     let cash = posted(&world, &format!("pos_sale:{}:cash", sold.row.id)).await?;
     assert!(!cash.is_empty(), "the sale is in the journal");
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(
+            serde_json::json!({ "legalName": "Acme", "taxNumber": "1234567890" }),
+        )
+        .expect("an identity"),
+    )
+    .await?;
     let issued = xlarge_module_invoice::invoices::issue(
         &owner,
         xlarge_module_invoice::model::Issuing {

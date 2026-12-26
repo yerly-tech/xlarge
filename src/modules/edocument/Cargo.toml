@@ -33,13 +33,15 @@ xlarge-module-purchase = { path = "../purchase" }
 # the seller (spec 178). Both are `uses`, not `depends_on`.
 xlarge-module-invoice = { path = "../invoice" }
 xlarge-module-stock = { path = "../stock" }
+# A carrier's tax number is checked as a partner's is, and the customer is
+# named as the partner is now. Reached already through invoice.
+xlarge-module-partners = { path = "../partners" }
 
 [dev-dependencies]
 tokio = { workspace = true }
 rust_decimal = { workspace = true }
 chrono = { workspace = true }
 xlarge-catalog = { workspace = true }
-xlarge-module-partners = { path = "../partners" }
 xlarge-module-uom = { path = "../uom" }
 xlarge-module-tax = { path = "../tax" }
 xlarge-module-products = { path = "../products" }

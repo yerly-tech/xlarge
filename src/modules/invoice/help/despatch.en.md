@@ -14,6 +14,6 @@ The fiscal identity holds the series a delivery's files are numbered from, and a
 3. On a partner's card, **e-Despatch user** is off. Check the tax authority's list before ticking it. Who changed it, and when, is kept in the log. This build does not look the partner up.
 
 ## Good to know
-- The note's own file uses this product's names. The advice uses the UBL-TR 1.2 names spec 184 names: profile TEMELIRSALIYE, type SEVK, and the trailer plate.
+- The note's own file uses this product's names. The advice uses the UBL-TR 1.2 names spec 184 names: profile TEMELIRSALIYE, type SEVK, the driver or the carrier, and the plate. Before a number is taken it asks for what is missing: the customer's tax number, district, city and postcode, and who carries the goods.
 - The delivery note keeps its IRS number and its PDF. Those do not wait for the switch.
 - No published upload path is in this repository, so nothing is sent and no bill line is drawn.

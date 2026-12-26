@@ -21,17 +21,48 @@ pub struct DespatchSource {
     pub code: String,
     pub shipped_on: String,
     pub partner_name: String,
+    /// The customer of the order it was shipped for, while that order is there.
+    pub partner: Option<String>,
+    /// The carrier chosen for it, by name.
+    pub carrier: Option<String>,
+    /// When the note was written, for the hour of the despatch.
+    pub written_at: Option<chrono::DateTime<chrono::Utc>>,
     pub lines: Vec<DespatchLine>,
 }
 
 /// One delivery note, for the module that writes the UBL-TR despatch file.
 pub async fn despatch_source(handle: &Handle, id: &str) -> Result<DespatchSource> {
     let note = crate::delivery::delivery(handle, id).await?;
+    #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+    struct Of {
+        sales_order: String,
+        carrier: Option<String>,
+        at: Option<chrono::DateTime<chrono::Utc>>,
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(sales_order) AS sales_order, carrier.name AS carrier, at
+             FROM type::record('stock_delivery', $id)",
+        )
+        .bind(("id", note.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let of: Option<Of> = response.take(0).map_err(AppError::from)?;
+    let partner = match &of {
+        Some(of) => xlarge_module_sales::published::order_to_deliver(handle, &of.sales_order)
+            .await?
+            .map(|order| order.partner),
+        None => None,
+    };
     Ok(DespatchSource {
         id: note.id,
         code: note.code,
         shipped_on: note.shipped_on,
         partner_name: note.partner_name,
+        partner,
+        carrier: of.as_ref().and_then(|of| of.carrier.clone()),
+        written_at: of.and_then(|of| of.at),
         lines: note
             .lines
             .into_iter()

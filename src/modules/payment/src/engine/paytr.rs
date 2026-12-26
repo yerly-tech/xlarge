@@ -17,7 +17,10 @@ use xlarge_platform::ids;
 use crate::providers::{self, Hosted, Order, PayTr, PayTrTold};
 
 use super::rows::{enabled, settled};
-use super::{Attempt, decimal_of, document_company, finish, invoice_payment_for, load, overlap};
+use super::{
+    Attempt, can_be_recorded, decimal_of, document_company, finish, invoice_payment_for, load,
+    overlap,
+};
 
 /// How long PayTR's page stays open: `timeout_limit`, thirty minutes when it is
 /// not sent (https://dev.paytr.com/en/iframe-api/iframe-api-1-adim, read
@@ -401,6 +404,7 @@ pub async fn pay_start(
     if !document(ctx, &row).await?.1 {
         return Err(AppError::new("payment.nothing_due"));
     }
+    can_be_recorded(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     match claim(ctx, &row, &order.reference, !paytr.is_live()).await {
         Ok(()) => {}
         // Another request opened one in between: its page is this payer's too.

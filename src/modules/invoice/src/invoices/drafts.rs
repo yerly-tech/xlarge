@@ -105,6 +105,79 @@ pub(crate) async fn draft_down_payment(
     .await
 }
 
+/// The down-payment invoice as it would be drafted, in memory only: what the
+/// money is asked for is checked on it before anybody is charged.
+pub(super) async fn unwritten_down_payment(
+    ctx: &Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    gross_minor: i64,
+) -> Result<Invoice> {
+    let customer = customer_named(ctx.handle(), &order.partner).await?;
+    let base = base_of(ctx).await?;
+    let from = Drafted::DownPayment(&order.id, &order.salesperson, &order.company);
+    let (id, values) = draft_values(ctx, &customer, &order.currency, &base, 0, None, from).await?;
+    let gross = xlarge_module_sales::published::money_of(gross_minor, order.places);
+    let places = file_places_of(ctx.handle(), &order.currency, &base).await?;
+    fits(gross, places, &crate::down::words(ctx), &order.currency)?;
+    let (net, vat) = crate::down::split_signed(gross, order.vat_rate, places)?;
+    let row: InvoiceRow = serde_json::from_value(serde_json::json!({
+        "id": id, "state": "draft", "kind": "down_payment", "version": 1,
+        "partner": customer.id, "salesOrder": order.id,
+        "currency": order.currency, "baseCurrency": base, "places": values["places"],
+        "writtenOn": values["today"], "dueOn": values["due"], "paymentDays": 0,
+        "customerName": customer.name, "customerTaxNumber": customer.tax_number,
+        "customerTaxOffice": customer.tax_office, "customerAddress": customer.address,
+        "customerCity": customer.city, "customerDistrict": customer.district,
+        "customerFirstName": customer.first_name,
+        "customerFamilyName": customer.family_name,
+        "customerCountry": customer.country,
+        "customerEInvoice": customer.e_invoice,
+    }))
+    .map_err(|_| AppError::internal("invoice.bad_draft"))?;
+    let line: LineRow = serde_json::from_value(serde_json::json!({
+        "id": id, "position": 1, "lineKind": "down_payment",
+        "description": crate::down::words(ctx), "qty": "1", "unitPrice": net,
+        "discount": "0", "vatCode": order.vat_code, "vatRate": order.vat_rate,
+        "signedGross": gross,
+    }))
+    .map_err(|_| AppError::internal("invoice.bad_draft"))?;
+    let withheld = Decimal::ZERO;
+    Ok(Invoice {
+        lines: vec![Line {
+            row: line,
+            currency: row.currency.clone(),
+            net,
+            vat,
+            withheld,
+            gross,
+        }],
+        net,
+        vat,
+        withheld,
+        gross,
+        vat_by_rate: vec![VatShare {
+            code: order.vat_code.clone(),
+            rate: order.vat_rate,
+            base: net,
+            vat,
+        }],
+        draft: true,
+        editable: false,
+        issued: false,
+        paid: Decimal::ZERO,
+        returned: Decimal::ZERO,
+        open: gross,
+        credit: Decimal::ZERO,
+        payment_state: "open".into(),
+        payable: false,
+        payments: Vec::new(),
+        returns: Vec::new(),
+        terms: None,
+        intercompany_warning: None,
+        row,
+    })
+}
+
 /// The statement that writes a draft, its values read from the one bound
 /// `$invoice_draft` that [`draft_values`] makes.
 pub(super) const DRAFT_WRITTEN: &str =
@@ -128,6 +201,9 @@ pub(super) const DRAFT_WRITTEN: &str =
          customer_tax_office = $invoice_draft.tax_office ?? NONE,
          customer_address = $invoice_draft.address ?? NONE,
          customer_city = $invoice_draft.city ?? NONE,
+         customer_district = $invoice_draft.district ?? NONE,
+         customer_first_name = $invoice_draft.first_name ?? NONE,
+         customer_family_name = $invoice_draft.family_name ?? NONE,
          customer_country = $invoice_draft.country,
          customer_e_invoice = $invoice_draft.e_invoice,
          created_by = type::record('app_user', $invoice_draft.by),
@@ -194,7 +270,7 @@ pub(super) async fn draft_values(
         ),
     };
     let today = ctx.today().to_string();
-    let places = places_of(ctx.handle(), currency).await?;
+    let places = file_places_of(ctx.handle(), currency, base).await?;
     // A hand-written invoice takes the company the session is working in.
     // One drafted from an order, and a down-payment invoice, take the
     // order's company (spec 189, spec 191).
@@ -218,6 +294,9 @@ pub(super) async fn draft_values(
         "tax_office": customer.tax_office,
         "address": customer.address,
         "city": customer.city,
+        "district": customer.district,
+        "first_name": customer.first_name,
+        "family_name": customer.family_name,
         "country": customer.country,
         "e_invoice": customer.e_invoice,
         "by": ctx.principal().user,
@@ -354,6 +433,7 @@ async fn brought_gross(
             vat_code: vat.code,
             vat_rate: vat.rate,
             exemption_code: None,
+            exemption_reason: None,
             customs_code: None,
             withholding_code: None,
             withholding_fraction: None,
@@ -508,7 +588,7 @@ async fn write_brought(
     Ok(())
 }
 
-async fn discard_draft(ctx: &Ctx, id: &str) {
+pub(super) async fn discard_draft(ctx: &Ctx, id: &str) {
     let Ok(now) = get(ctx.handle(), id).await else {
         return;
     };

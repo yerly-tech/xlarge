@@ -2,7 +2,7 @@ key = "partners"
 name = "Partners"
 group = "master_data"
 edition = "community"
-schema_version = 13
+schema_version = 14
 depends_on = []
 answers_by_name = ["partners.list"]
 
@@ -59,7 +59,7 @@ id = "id"
 # and from the last document another module keeps it for (`[[keeps]]`).
 [[personal]]
 table = "partner"
-fields = ["name", "email", "phone", "address", "city", "tax_number", "street", "street_number", "unit", "zip", "country", "province", "gln", "leitweg_id", "endpoint_scheme", "endpoint_id"]
+fields = ["name", "email", "phone", "address", "city", "tax_number", "street", "street_number", "unit", "zip", "country", "province", "district", "first_name", "family_name", "gln", "leitweg_id", "endpoint_scheme", "endpoint_id"]
 kept_from = "updated_at"
 
 [[personal]]

@@ -36,7 +36,17 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
     )
     .await?;
     let mut lines = Vec::new();
+    let drafted = row(handle, &id).await?;
     for (at, line) in found.lines.iter().enumerate() {
+        let loyalty_discount =
+            match loyalty_at(handle, &drafted, line.loyalty_discount, &line.description).await {
+                Ok(loyalty) => loyalty,
+                Err(err) => {
+                    // The order is free again: nothing of it was invoiced.
+                    drafts::discard_draft(ctx, &id).await;
+                    return Err(err);
+                }
+            };
         let (set_tag, tag) = tag_copied(handle, &line.vat_code).await?;
         let (set_formula, formula) = formula_column(
             xlarge_module_tax::published::by_code(handle, &line.vat_code)
@@ -49,7 +59,7 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
             "qty": line.qty.to_string(), "unit": line.unit,
             "unit_price": line.unit_price.to_string(), "discount": line.discount.to_string(),
             "vat_code": line.vat_code, "vat_rate": line.vat_rate.to_string(),
-            "loyalty_discount": line.loyalty_discount,
+            "loyalty_discount": loyalty_discount,
             "set_tag": set_tag, "declaration_tag": tag,
             "set_formula": set_formula, "vat_formula": formula,
         }));
@@ -78,7 +88,11 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
         .await?;
     let drafted = get(handle, &id).await?;
     crate::fiscal::apply_draft(handle, &drafted).await?;
-    crate::down::deduct_down_payments(ctx, &id, &found.id).await?;
+    // A draft without its advances would ask for them twice.
+    if let Err(err) = crate::down::deduct_down_payments(ctx, &id, &found.id).await {
+        drafts::discard_draft(ctx, &id).await;
+        return Err(err);
+    }
     get(handle, &id).await
 }
 
@@ -147,6 +161,9 @@ async fn supplier_named(handle: &Handle, id: &str) -> Result<Customer> {
         tax_office: own.tax_office,
         address: fiscal.address,
         city: fiscal.city,
+        district: fiscal.district,
+        first_name: fiscal.first_name,
+        family_name: fiscal.family_name,
         country: own.country,
         e_invoice: own.e_invoice,
     })

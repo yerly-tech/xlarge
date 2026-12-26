@@ -102,6 +102,7 @@ async fn setup(legacy: bool) -> Result<World> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
     Ok(World { ctx, customer })
 }
 
@@ -150,7 +151,7 @@ fn party<'a>(xml: &'a str, tag: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn a_partners_gln_is_written_after_the_tax_number() -> Result<()> {
+async fn a_partners_gln_is_the_partys_address_before_the_tax_number() -> Result<()> {
     let world = ready().await?;
     fiscal::set(
         &world.ctx,
@@ -183,16 +184,18 @@ async fn a_partners_gln_is_written_after_the_tax_number() -> Result<()> {
         .find("schemeID=\"VKN\">1111111114<")
         .expect("the seller's tax number");
     let supplier_gln = supplier
-        .find("schemeID=\"GLN\">4000000000006<")
+        .find("<cbc:EndpointID schemeID=\"GLN\">4000000000006<")
         .expect("the seller's GLN");
-    assert!(supplier_tax < supplier_gln);
+    // PartyIdentificationSchemeIDCheck knows no GLN: it is the party's
+    // endpoint, which the XSD puts first.
+    assert!(supplier_gln < supplier_tax);
     let customer_tax = customer
         .find("schemeID=\"VKN\">1234567890<")
         .expect("the customer's tax number");
     let customer_gln = customer
-        .find("schemeID=\"GLN\">1234567890128<")
+        .find("<cbc:EndpointID schemeID=\"GLN\">1234567890128<")
         .expect("the customer's GLN");
-    assert!(customer_tax < customer_gln);
+    assert!(customer_gln < customer_tax);
     Ok(())
 }
 
@@ -560,7 +563,10 @@ async fn a_version_32_count_survives_but_grants_no_permission() -> Result<()> {
     use xlarge_platform::schema;
     let world = setup(true).await?;
     let handle = world.ctx.handle();
-    assert_eq!(schema::current_version(handle, "invoice").await?, Some(38));
+    assert_eq!(
+        schema::current_version(handle, "invoice").await?,
+        Some(xlarge_module_invoice::manifest()?.schema_version)
+    );
     let mut rows = handle
         .conn()
         .query("SELECT VALUE lines FROM tax_tag_rewrite:legacy WHERE moved = NONE;")

@@ -468,6 +468,7 @@ DEFINE FIELD OVERWRITE document ON posting_intake TYPE string READONLY;
 DEFINE FIELD OVERWRITE profile ON posting_intake TYPE string READONLY
     ASSERT $value IN ['delivery.cost', 'return.cost', 'receipt.stock',
                       'supplier.vat', 'supplier.dearer', 'supplier.cheaper', 'supplier.debit',
+                      'supplier.rounding.up', 'supplier.rounding.down',
                       'counter.cash', 'counter.card', 'counter.transfer',
                       'counter.cash_back', 'counter.card_back', 'counter.transfer_back',
                       'counter.over', 'counter.short', 'service.cost', 'service.cost_back',
@@ -486,6 +487,7 @@ DEFINE FIELD OVERWRITE profile ON posting_intake TYPE string READONLY
                       'supplier.payment.refused',
                       'intercompany.payment.out', 'intercompany.payment.bill',
                       'stocktake.surplus', 'stocktake.shortage', 'stock.scrap'];
+-- schema version 40 (spec 189): the cash rounding on a supplier's invoice.
 -- schema version 25 (spec 189): both sides of an intercompany supplier payment.
 -- The list only grows, so a row already kept still names a profile it may name.
 -- schema version 4 (spec 090): a service job's parts, charged or not, and put back.

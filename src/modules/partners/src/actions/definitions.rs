@@ -107,6 +107,9 @@ const PERSONAL: &[&str] = &[
     "zip",
     "country",
     "province",
+    "district",
+    "firstName",
+    "familyName",
     "gln",
     "leitwegId",
     "endpointScheme",
@@ -374,6 +377,9 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let args: AutoPostArgs = xlarge_platform::wire::read(input)?;
                     ctx.remember(&get(ctx.handle(), &args.id).await?);
+                    if args.auto_post {
+                        crate::autopost::whole(&ctx, &args.id).await?;
+                    }
                     let partner =
                         set_auto_post(ctx.handle(), &args.id, args.version, args.auto_post).await?;
                     to_output(&partner)

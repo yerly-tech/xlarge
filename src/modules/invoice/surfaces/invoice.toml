@@ -54,6 +54,33 @@ parent = "root"
 title = "invoice.title.pay"
 slot = "pay"
 
+# The file of an invoice from before the tax authority's rules is given as it
+# was, and this says what it lacks, as the e-despatch's own screen does.
+[[components]]
+id = "file_state"
+type = "Detail"
+parent = "root"
+record = "/invoice"
+when = "/invoice/fileState"
+rows = [
+  { field = "file_state", label = "invoice.field.file_state", enum_prefix = "invoice.file_state." },
+]
+
+[[components]]
+id = "file_missing"
+type = "Table"
+parent = "root"
+title = "invoice.title.file_missing"
+rows = "/invoice/fileMissing"
+when = "/invoice/fileMissing"
+
+[[components.columns]]
+field = "code"
+label = "invoice.field.file_missing"
+enum_prefix = ""
+params_field = "params"
+grow = true
+
 # The analytic share of this invoice (spec 178). Accounting hangs its card here.
 [[components]]
 id = "analytic_card"
@@ -279,6 +306,17 @@ when = "/invoice/editable"
 after = "screen:invoice.invoices"
 icon = "trash"
 
+# Why the daily job left this draft, in the words the refusal has on a form.
+[[components]]
+id = "left"
+type = "Detail"
+parent = "root"
+record = "/invoice"
+when = "/invoice/postRefused"
+rows = [
+  { field = "post_refused", label = "invoice.field.post_refused", enum_prefix = "", params_field = "postRefusedParams" },
+]
+
 [[components]]
 id = "details"
 type = "Detail"
@@ -433,6 +471,40 @@ label = "invoice.field.post_on"
 input = "date"
 example = "2026-12-01"
 default = "/invoice/postOn"
+
+# What a customs file asks of an export: the delivery terms, and how the goods
+# travel. A sale at home may name the terms too.
+[[components]]
+id = "delivery"
+type = "Form"
+parent = "root"
+submit = "invoice.set_incoterm"
+submit_label = "invoice.action.set_delivery"
+version = "/invoice/version"
+when = "/invoice/draft"
+after = "screen:invoice.invoice"
+
+[[components]]
+id = "delivery_incoterm"
+type = "Field"
+parent = "delivery"
+field = "incoterm"
+label = "invoice.field.incoterm"
+input = "choice"
+options = ["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"]
+option_prefix = "invoice.incoterm."
+default = "/invoice/incoterm"
+
+[[components]]
+id = "delivery_mode"
+type = "Field"
+parent = "delivery"
+field = "transportMode"
+label = "invoice.field.transport_mode"
+input = "choice"
+options = ["1", "2", "3", "4", "5", "6", "7", "8"]
+option_prefix = "invoice.transport_mode."
+default = "/invoice/transportMode"
 
 [[components]]
 id = "issue"

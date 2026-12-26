@@ -19,17 +19,17 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self as people, NewUser, Role};
 use xlarge_platform::tenant;
 
-struct World {
-    handle: Handle,
-    ctx: Ctx,
-    customer: String,
+pub(super) struct World {
+    pub(super) handle: Handle,
+    pub(super) ctx: Ctx,
+    pub(super) customer: String,
 }
 
-fn d(text: &str) -> Decimal {
+pub(super) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-async fn ready() -> Result<World> {
+pub(super) async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -85,6 +85,7 @@ async fn ready() -> Result<World> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
     Ok(World {
         handle,
         ctx,
@@ -93,7 +94,10 @@ async fn ready() -> Result<World> {
 }
 
 /// A draft of lines of (product, qty, price, VAT code).
-async fn draft(world: &World, lines: &[(Option<&str>, &str, &str, &str)]) -> Result<Invoice> {
+pub(super) async fn draft(
+    world: &World,
+    lines: &[(Option<&str>, &str, &str, &str)],
+) -> Result<Invoice> {
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
@@ -124,7 +128,7 @@ async fn draft(world: &World, lines: &[(Option<&str>, &str, &str, &str)]) -> Res
     invoices::get(&world.handle, &draft.row.id).await
 }
 
-async fn issue(world: &World, draft: &Invoice) -> Result<Invoice> {
+pub(super) async fn issue(world: &World, draft: &Invoice) -> Result<Invoice> {
     invoices::issue(
         &world.ctx,
         Issuing {
@@ -356,5 +360,119 @@ async fn an_issued_invoice_keeps_its_amounts_when_the_product_changes() -> Resul
     assert_eq!(seen(&world, &sold.row.id, "olcu").await?, before);
     let follows = draft(&world, &lines).await?;
     assert_eq!(follows.vat, d("8.00"), "a draft reads today's product");
+    Ok(())
+}
+
+/// An invoice issued before the file followed the tax authority's rules of
+/// December 2026 has no `file_rules`: it keeps the file it was issued with. One
+/// issued now says which rules, and nobody changes that afterwards.
+#[tokio::test]
+async fn an_invoice_issued_before_the_new_rules_keeps_its_file() -> Result<()> {
+    let world = ready().await?;
+    let sold = issue(&world, &draft(&world, &[(None, "2", "10", "KDV20")]).await?).await?;
+    assert_eq!(sold.row.file_rules.as_deref(), Some("2026-12"));
+    let seller = identity::get(&world.handle).await?;
+    let now = ubl::document(&sold, &seller);
+    assert!(
+        now.contains("<cac:Country><cbc:IdentificationCode>TR<"),
+        "{now}"
+    );
+    assert!(now.contains("</cbc:IdentificationCode><cbc:Name>"), "{now}");
+    assert!(now.contains("<cbc:CitySubdivisionName>"), "{now}");
+
+    let mut older = sold.clone();
+    older.row.file_rules = None;
+    let kept = ubl::document(&older, &seller);
+    assert!(
+        kept.contains(
+            "<cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode></cac:Country>"
+        ),
+        "{kept}"
+    );
+    assert!(!kept.contains("CitySubdivisionName"), "{kept}");
+    // What a partner learns later is not in it either.
+    older.row.customer_district = Some("Konak".into());
+    assert_eq!(ubl::document(&older, &seller), kept);
+
+    let err = world
+        .handle
+        .conn()
+        .query("UPDATE type::record('invoice', $id) SET file_rules = NONE, version = version + 1")
+        .bind(("id", sold.row.id.clone()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)
+        .expect_err("an issued invoice's rules");
+    assert_eq!(err.code, "invoice.frozen");
+
+    // The schema applied again changes nothing.
+    assert!(!xlarge_module_invoice::migrate(&world.handle).await?);
+    let again = invoices::get(&world.handle, &sold.row.id).await?;
+    assert_eq!(ubl::document(&again, &seller), now);
+    Ok(())
+}
+
+/// The file of an invoice from before the rules is given as it was. When the
+/// authority would refuse it, the file's answer and the invoice's own screen
+/// say so, with what it lacks.
+#[tokio::test]
+async fn an_old_invoice_whose_file_is_not_whole_is_said_to_be() -> Result<()> {
+    let world = ready().await?;
+    let sold = issue(&world, &draft(&world, &[(None, "2", "10", "KDV20")]).await?).await?;
+    let id = sold.row.id.clone();
+    let ubl = async |id: &str| {
+        let action = xlarge_module_invoice::actions::definitions()
+            .into_iter()
+            .find(|action| action.name == "invoice.ubl")
+            .expect("the action");
+        (action.handler)(world.ctx.clone(), serde_json::json!({ "id": id })).await
+    };
+    let as_older = async |more: &str| {
+        world
+            .handle
+            .conn()
+            .query(format!(
+                "REMOVE EVENT IF EXISTS invoice_is_frozen_once_issued ON TABLE invoice;
+                 UPDATE type::record('invoice', $id) SET file_rules = NONE{more},
+                     version = version + 1;"
+            ))
+            .bind(("id", id.clone()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    // One issued under them was held to them, and nothing is said.
+    let screen = invoices::presented(&world.handle, &id).await?;
+    assert!(screen.get("fileState").is_none(), "{screen}");
+    assert_eq!(ubl(&id).await?["state"], "kept");
+    // An old one that lacks nothing is as good.
+    as_older("").await?;
+    let screen = invoices::presented(&world.handle, &id).await?;
+    assert!(screen.get("fileState").is_none(), "{screen}");
+    assert_eq!(ubl(&id).await?["state"], "kept");
+
+    as_older(", customer_tax_number = NONE").await?;
+    let answer = ubl(&id).await?;
+    assert_eq!(answer["state"], "incomplete");
+    assert_eq!(
+        answer["missing"][0]["code"],
+        "invoice.file_needs_number_or_names"
+    );
+    let screen = invoices::presented(&world.handle, &id).await?;
+    assert_eq!(screen["fileState"], "incomplete");
+    assert_eq!(screen["fileMissing"], answer["missing"]);
+    let (_, surface) = xlarge_module_invoice::SURFACES
+        .iter()
+        .find(|(name, _)| *name == "invoice.invoice")
+        .expect("the screen");
+    for part in [
+        r#"rows = "/invoice/fileMissing""#,
+        r#"field = "file_state""#,
+    ] {
+        assert!(surface.contains(part), "the screen has no {part}");
+    }
     Ok(())
 }

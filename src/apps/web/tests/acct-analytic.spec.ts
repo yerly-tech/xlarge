@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { namesTheSeller, saysWhyThereIsNoVat, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // turkish-on-purpose: the lira's hundredth, the unit these amounts are written in, is named in Turkish.
@@ -29,7 +30,9 @@ test("an invoice line is distributed to an analytic account and the report shows
   const account = `A${stamp}`.slice(0, 16).toUpperCase();
   const customer = `Analytic ${stamp}`;
   const sku = `AN-${stamp}`.slice(0, 24);
-  const partner = await call("partners.create", { name: customer, kind: "customer" });
+  await namesTheSeller(call);
+  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: taxNumber() });
+  await saysWhyThereIsNoVat(call, partner.id);
   await call("products.create", { sku, name: "Analytic goods", unit: "PCS" });
   const draft = await call("invoice.create", { partner: partner.id, paymentDays: "30" });
   await call("invoice.add_line", {

@@ -164,6 +164,8 @@
 "accounting.profile.supplier.dearer" = "A supplier's invoice above what was received"
 "accounting.profile.supplier.cheaper" = "A supplier's invoice below what was received"
 "accounting.profile.supplier.debit" = "A supplier's debit note: its net and input VAT"
+"accounting.profile.supplier.rounding.up" = "A supplier's invoice: its cash rounding, up"
+"accounting.profile.supplier.rounding.down" = "A supplier's invoice: its cash rounding, down"
 "accounting.intake_is_kept" = "What the books are owed for moved goods is kept as it came."
 "accounting.title.profitability" = "Profitability"
 "accounting.profitability.books_from" = "Totals are the ledger's; the rows by product and by customer are read from the invoices and the deliveries, and meet the totals once the night's posting has run. The cost of what was sold is in the books from the day this version reached the workspace; deliveries before it are not posted after the fact, and the opening entry is your accountant's."

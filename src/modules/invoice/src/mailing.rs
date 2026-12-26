@@ -60,7 +60,7 @@ pub async fn send(ctx: &Ctx, id: &str) -> Result<Sent> {
     }
 
     let number = invoice.row.number.clone().unwrap_or_default();
-    let seller = crate::identity::get(handle).await?;
+    let seller = crate::identity::of_invoice(handle, &invoice.row.id).await?;
     let xml = crate::ubl::file(handle, &invoice, &seller).await?;
     let mut table = page(ctx, &invoice, &number);
     if let Some(text) = crate::epc::for_invoice(handle, &invoice).await? {

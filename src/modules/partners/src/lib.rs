@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod addin;
 pub mod approvals;
+pub mod autopost;
 pub mod company_data;
 pub mod credits;
 pub mod depth;

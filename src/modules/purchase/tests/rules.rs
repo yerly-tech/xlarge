@@ -90,8 +90,10 @@ pub(super) async fn ready_in(currency: &str) -> Result<World> {
     }
     let supplier = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(serde_json::json!({ "name": "Reagent Co", "kind": "supplier" }))
-            .expect("a supplier"),
+        serde_json::from_value(serde_json::json!({
+            "name": "Reagent Co", "kind": "supplier", "taxNumber": "1111111114",
+        }))
+        .expect("a supplier"),
     )
     .await?
     .id;
@@ -3546,6 +3548,76 @@ async fn a_future_bill_is_entered_on_its_day() -> Result<()> {
     Ok(())
 }
 
+/// A bill that is refused on its day is left, and the others are entered. The
+/// refusal is still what the run answers.
+#[tokio::test]
+async fn a_refused_bill_does_not_hold_the_others() -> Result<()> {
+    use xlarge_module_purchase::bill_hold;
+    use xlarge_module_purchase::model::NewSupplierInvoice;
+    use xlarge_platform::clock::Clock;
+    let world = ready().await?;
+    world
+        .db
+        .set_clock(Clock::fixed("2026-11-01T09:00:00Z").expect("a day"));
+    let supplier = xlarge_module_partners::actions::get(&world.handle, &world.supplier).await?;
+    xlarge_module_partners::actions::set_auto_post(
+        &world.handle,
+        &supplier.id,
+        supplier.version,
+        true,
+    )
+    .await?;
+    let mut held = Vec::new();
+    for number in ["FUTURE-1", "FUTURE-2"] {
+        let order = an_order(&world, "1", "KG", "100").await?;
+        orders::submit(&world.buyer, at(&order)).await?;
+        decide(&world, &world.manager, &order.row.id).await?;
+        bill_hold::hold(
+            &world.buyer,
+            NewSupplierInvoice {
+                id: order.row.id.clone(),
+                number: number.into(),
+                day: "2026-12-01".into(),
+                net: Some(Some(d("100"))),
+                vat: Some(Some(d("20"))),
+            },
+        )
+        .await?;
+        held.push(order);
+    }
+    let receive = async |order: &Order| {
+        orders::receive(
+            &world.buyer,
+            Receiving {
+                id: order.lines[0].id.clone(),
+                qty: d("1"),
+                place: "STOCK".into(),
+                lot: None,
+                produced_on: None,
+                expires_on: None,
+            },
+        )
+        .await
+        .map(|_| ())
+    };
+    // Only one of the two was delivered, whichever the run meets first.
+    receive(&held[1]).await?;
+    world
+        .db
+        .set_clock(Clock::fixed("2026-12-01T09:00:00Z").expect("the bills' day"));
+    let left = bill_hold::post_due(&world.buyer)
+        .await
+        .expect_err("one was never delivered");
+    assert_eq!(left.code, "purchase.nothing_to_bill");
+    let entered = orders::get(&world.handle, &held[1].row.id).await?;
+    assert!(!entered.billable, "the delivered one was entered");
+
+    receive(&held[0]).await?;
+    assert_eq!(bill_hold::post_due(&world.buyer).await?, 1);
+    assert_eq!(bill_hold::post_due(&world.buyer).await?, 0);
+    Ok(())
+}
+
 /// A debit note on a supplier's invoice takes the day the person chose and
 /// a number from its own series. What is still open rises by the note
 /// (spec 196).
@@ -4116,6 +4188,14 @@ async fn with_the_books(world: &mut World) -> Result<()> {
     world.buyer = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
     world.manager = acting_as(&world.db, &world.handle, "manager@example.com").await?;
     world.boss = acting_as(&world.db, &world.handle, "boss@example.com").await?;
+    xlarge_module_invoice::identity::set(
+        &world.boss,
+        serde_json::from_value(
+            serde_json::json!({ "legalName": "Acme", "taxNumber": "1234567890" }),
+        )
+        .expect("a seller"),
+    )
+    .await?;
     Ok(())
 }
 

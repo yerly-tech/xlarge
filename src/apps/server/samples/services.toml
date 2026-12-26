@@ -5,16 +5,16 @@
 # turkish-on-purpose: sample data a visitor reads in Turkish, beside its English and its German.
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Marmara Danışmanlık", en = "Marmara Consulting", de = "Marmara Beratung" }, kind = "customer" }
+context = { name = { tr = "Marmara Danışmanlık", en = "Marmara Consulting", de = "Marmara Beratung" }, kind = "customer", firstName = "Ela", familyName = "Tekin" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Bosphorus Teknoloji", en = "Bosphorus Technology", de = "Bosporus Technologie" }, kind = "customer" }
+context = { name = { tr = "Bosphorus Teknoloji", en = "Bosphorus Technology", de = "Bosporus Technologie" }, kind = "customer", firstName = "Mert", familyName = "Sezer" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Karadeniz Otelcilik", en = "Black Sea Hotels", de = "Schwarzmeer Hotels" }, kind = "customer" }
+context = { name = { tr = "Karadeniz Otelcilik", en = "Black Sea Hotels", de = "Schwarzmeer Hotels" }, kind = "customer", firstName = "Nil", familyName = "Dogan" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer" }
+context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", firstName = "Ahmet", familyName = "Yılmaz" }
 [[step]]
 action = "partners.create"
 context = { name = { tr = "Anadolu Tedarik Ltd.", en = "Anatolia Supply Ltd", de = "Anatolien Lieferungen GmbH" }, kind = "supplier" }

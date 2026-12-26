@@ -113,6 +113,12 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
     .await?;
     xlarge_module_sales::prepay::wire(&BEGIN);
     let customer = books(&db, &handle).await?;
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("an identity"),
+    )
+    .await?;
 
     let quote = actions::create(
         &owner,
@@ -240,6 +246,173 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
         again.expect_err("deducted once").code,
         "invoice.down_payment_deducted"
     );
+    Ok(())
+}
+
+#[test]
+fn money_is_not_taken_for_an_invoice_that_cannot_be_issued() -> Result<()> {
+    let _hold = crate::pay::hold_demo_script();
+    engine::clear_script();
+    let ran = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(asked_before_the_charge());
+    engine::clear_script();
+    ran
+}
+
+/// An order of one line for a customer who receives e-invoices.
+async fn e_invoice_order(owner: &Ctx, handle: &Handle, customer: &str) -> Result<String> {
+    xlarge_module_invoice::identity::set(
+        owner,
+        serde_json::from_value(json!({
+            "legalName": "Acme Lab", "taxNumber": "1234567890", "taxOffice": "Kozyatagi",
+            "address": "Ataturk Cad. 12", "city": "Istanbul", "district": "Kadikoy",
+        }))
+        .expect("an identity"),
+    )
+    .await?;
+    xlarge_module_invoice::identity::set_partner_fiscal(
+        owner,
+        serde_json::from_value(json!({ "id": customer, "version": 0, "eInvoice": true }))
+            .expect("a change"),
+    )
+    .await?;
+    let order = orders::create(
+        owner,
+        orders::NewOrder {
+            partner: customer.into(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        owner,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: Some("VISIT".into()),
+            variant: None,
+            description: None,
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    Ok(orders::get(handle, &order.row.id).await?.row.id)
+}
+
+async fn district(handle: &Handle, customer: &str, district: Option<&str>) -> Result<()> {
+    let now = xlarge_module_partners::actions::get(handle, customer).await?;
+    xlarge_module_partners::actions::update(
+        handle,
+        customer,
+        serde_json::from_value(json!({ "version": now.version, "district": district }))
+            .expect("a change"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Each payment of an order: its state and what it still waits for.
+async fn attempts(handle: &Handle) -> Result<Vec<(String, Option<String>)>> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE [state, unrecorded ?? ''] FROM payment_transaction WHERE document_kind = 'order'")
+        .await?;
+    let rows: Vec<Vec<String>> = response.take(0)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let waits = Some(row[1].clone()).filter(|code| !code.is_empty());
+            (row[0].clone(), waits)
+        })
+        .collect())
+}
+
+async fn asked_before_the_charge() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (handle, owner) = workspace(&db, "acme").await?;
+    plan::keep(&db, "acme", trial()).await?;
+    settings::save(
+        &owner,
+        Save {
+            kind: "demo".into(),
+            enabled: true,
+            live: false,
+            api_key: None,
+            secret: None,
+            store_number: None,
+            merchant_salt: None,
+            fee_profile: None,
+            iban: None,
+            currency: None,
+            version: 0,
+        },
+    )
+    .await?;
+    let customer = books(&db, &handle).await?;
+    let order = e_invoice_order(&owner, &handle, &customer).await?;
+
+    // The card has no district: refused, naming it, with no payment opened.
+    let refused = engine::take_order(&owner, &order, 6000, "TRY")
+        .await
+        .expect_err("no district");
+    assert_eq!(refused.code, "invoice.file_needs_district");
+    assert_eq!(refused.params["partner"], "Deniz Su");
+    assert!(attempts(&handle).await?.is_empty());
+
+    // Opened while the card was whole, and not collected once it is not.
+    district(&handle, &customer, Some("Konak")).await?;
+    let opened = engine::begin(&owner, "demo", "order", &order, 6000, "TRY").await?;
+    district(&handle, &customer, None).await?;
+    let refused = engine::collect(&owner, &opened.id)
+        .await
+        .expect_err("no district any more");
+    assert_eq!(refused.code, "invoice.file_needs_district");
+    assert_eq!(attempts(&handle).await?, [("pending".into(), None)]);
+
+    // The provider had taken it already: the money is kept and says what it
+    // waits for, and the order stays a draft.
+    handle
+        .conn()
+        .query("UPDATE payment_transaction SET state = 'done', version += 1")
+        .await?
+        .check()?;
+    let waiting = engine::collect(&owner, &opened.id).await?;
+    assert_eq!(waiting.state, "done");
+    assert_eq!(
+        waiting.unrecorded.as_deref(),
+        Some("invoice.file_needs_district")
+    );
+    assert_eq!(orders::get(&handle, &order).await?.row.state, "draft");
+    // Whoever asks again is told why, by name.
+    let said = engine::take_order(&owner, &order, 6000, "TRY")
+        .await
+        .expect_err("still no district");
+    assert_eq!(said.code, "invoice.file_needs_district");
+    assert_eq!(said.params["partner"], "Deniz Su");
+
+    // The card is filled in, and asking again finishes it: one payment, one
+    // issued invoice, the order confirmed.
+    district(&handle, &customer, Some("Konak")).await?;
+    let finished = engine::take_order(&owner, &order, 6000, "TRY").await?;
+    assert_eq!(finished.id, opened.id);
+    assert_eq!(finished.unrecorded, None);
+    assert_eq!(attempts(&handle).await?, [("done".into(), None)]);
+    assert_eq!(orders::get(&handle, &order).await?.row.state, "confirmed");
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE state FROM invoice WHERE kind = 'down_payment'")
+        .await?;
+    let states: Vec<String> = response.take(0)?;
+    assert_eq!(states, ["issued"]);
     Ok(())
 }
 

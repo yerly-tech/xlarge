@@ -1,4 +1,4 @@
-# Write an e-İrsaliye from a delivery (spec 178). The stock note keeps its own
+# Write an e-despatch file from a delivery (spec 178). The stock note keeps its own
 # file. This screen writes the UBL-TR 1.2 advice, plate included.
 
 surface = "edocument.despatch"
@@ -35,3 +35,62 @@ field = "plate"
 label = "edocument.field.plate"
 input = "text"
 example = "34 ABC 34"
+
+[[components]]
+id = "foreign_plate"
+type = "Field"
+parent = "write"
+field = "foreign_plate"
+label = "edocument.field.foreign_plate"
+input = "flag"
+
+[[components]]
+id = "time"
+type = "Field"
+parent = "write"
+field = "time"
+label = "edocument.field.time"
+input = "text"
+example = "09:30"
+
+# A driver with the plate, or a carrier: the file needs one of the two.
+[[components]]
+id = "driver_first_name"
+type = "Field"
+parent = "write"
+field = "driver_first_name"
+label = "edocument.field.driver_first_name"
+input = "text"
+
+[[components]]
+id = "driver_family_name"
+type = "Field"
+parent = "write"
+field = "driver_family_name"
+label = "edocument.field.driver_family_name"
+input = "text"
+
+[[components]]
+id = "driver_number"
+type = "Field"
+parent = "write"
+field = "driver_number"
+label = "edocument.field.driver_number"
+input = "text"
+
+[[components]]
+id = "carrier_name"
+type = "Field"
+parent = "write"
+field = "carrier_name"
+label = "edocument.field.carrier_name"
+input = "text"
+
+[[components]]
+id = "carrier_tax_number"
+type = "Field"
+parent = "write"
+field = "carrier_tax_number"
+label = "edocument.field.carrier_tax_number"
+input = "text"
+example = "1234567890"

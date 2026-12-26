@@ -1,6 +1,7 @@
 //! invoice (spec 020): invoices, their profiles and numbers, the UBL-TR file,
 //! and the workspace's fiscal identity.
 
+pub(crate) mod abroad;
 pub mod actions;
 pub(crate) mod allocation;
 pub mod approvals;
@@ -10,6 +11,7 @@ pub mod down;
 pub mod emv;
 pub mod epc;
 pub mod events;
+pub mod exemption;
 pub mod files;
 pub mod fiscal;
 pub mod grids;
@@ -22,12 +24,14 @@ pub mod mailing;
 pub mod margins;
 pub(crate) mod meet;
 pub mod model;
+pub mod needs;
 pub mod notes;
 pub mod payee;
 pub mod posting;
 pub mod published;
 pub mod purchases;
 pub mod rounding;
+pub mod rules;
 pub mod tags;
 pub mod tax_engine;
 pub mod terms;
@@ -217,6 +221,8 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // An invoice issued before its lines kept what they came to keeps, once,
     // the amounts its screen showed.
     invoices::backfill_figures(handle).await?;
+    // Asked again at every boot: a draft counts at the places its file prints.
+    invoices::drafts_at_the_file_s_places(handle).await?;
     Ok(None)
 }
 

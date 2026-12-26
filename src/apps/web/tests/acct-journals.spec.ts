@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { namesTheSeller, saysWhyThereIsNoVat, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // Journals (spec 178). A sale, a purchase and a bank payment are posted, and
@@ -22,7 +23,9 @@ test("a sale, a purchase and a bank payment each post in their own journal", asy
   const call = await caller(page, token);
   const tag = unique();
   const sku = `JRN-${tag}`.slice(0, 24);
-  const customer = await call("partners.create", { name: `Buyer ${tag}`, kind: "customer" });
+  await namesTheSeller(call);
+  const customer = await call("partners.create", { name: `Buyer ${tag}`, kind: "customer", taxNumber: taxNumber() });
+  await saysWhyThereIsNoVat(call, customer.id);
   const supplier = await call("partners.create", { name: `Seller ${tag}`, kind: "supplier" });
   await call("products.create", { sku, name: "Journal goods", unit: "PCS" });
 

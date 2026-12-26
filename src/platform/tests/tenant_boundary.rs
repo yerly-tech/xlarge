@@ -434,6 +434,21 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          bound `$id`",
     ),
     (
+        "modules/invoice/src/intercompany.rs",
+        "write.statement",
+        "`published::Written::statement`, a `&'static str`: the purchase module's \
+         `CANCELLED_WITH_THE_INVOICE`; the bill's id travels in the bound \
+         `$cancelled_bill` (spec 189, ADR 0050)",
+    ),
+    (
+        "modules/invoice/src/invoices/issuing.rs",
+        "bill",
+        "empty, or `published::Written::statement`, a `&'static str` of the purchase \
+         module: `WRITTEN_WITH_THE_ISSUE` after this module's own const `AS_ISSUED` \
+         for an issue, `CANCELLED_WITH_THE_INVOICE` for a cancel. A statement cannot \
+         be bound; its values are, in `$company_bill` and `$cancelled_bill` (ADR 0050)",
+    ),
+    (
         "modules/invoice/src/invoices/issuing.rs",
         "outbox",
         "`event::statement()`: the platform's own `&'static str`, a fixed \

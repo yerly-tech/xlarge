@@ -34,6 +34,14 @@ pub(crate) fn split_signed(
     Ok((net, vat))
 }
 
+/// Ask for what the invoice of this prepayment will need, before the money is
+/// taken: afterwards the customer has paid and there is nothing to give them.
+/// Writes nothing.
+pub async fn check_down_payment(ctx: &Ctx, order_id: &str, gross_minor: i64) -> Result<()> {
+    let order = xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
+    crate::invoices::check_down_payment(ctx, &order, gross_minor).await
+}
+
 /// Issue the down-payment invoice for one paid prepayment. A second call for
 /// the same payment returns the invoice already written.
 pub async fn issue_down_payment(
@@ -134,6 +142,16 @@ async fn orphan(handle: &Handle, order_id: &str) -> Result<Option<String>> {
     Ok(found.into_iter().next())
 }
 
+/// What the one line of a down-payment invoice says.
+pub(crate) fn words(ctx: &Ctx) -> String {
+    xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "invoice.line.down_payment",
+        &[],
+    )
+}
+
 async fn ensure_line(
     ctx: &Ctx,
     invoice_id: &str,
@@ -146,15 +164,11 @@ async fn ensure_line(
     if !invoice.lines.is_empty() {
         return Ok(());
     }
-    let (net_minor, _) = xlarge_module_sales::published::split_gross(gross_minor, vat_rate);
-    let net = xlarge_module_sales::published::money_of(net_minor, places);
     let gross = xlarge_module_sales::published::money_of(gross_minor, places);
-    let description = xlarge_platform::i18n::say_from(
-        crate::dictionary,
-        ctx.language(),
-        "invoice.line.down_payment",
-        &[],
-    );
+    let description = words(ctx);
+    let counted = u32::try_from(invoice.row.places).unwrap_or(2);
+    crate::invoices::fits(gross, counted, &description, &invoice.row.currency)?;
+    let (net, _) = split_signed(gross, vat_rate, counted)?;
     ctx.handle()
         .guarded(
             "CREATE invoice_line SET
@@ -256,10 +270,21 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
         line.ok_or_else(|| AppError::new("invoice.down_payment_is_one_line").on_field("lines"))?;
     let net = -line.unit_price;
     let gross = -line.signed_gross.unwrap_or(Decimal::ZERO);
+    let onto = crate::invoices::get(ctx.handle(), invoice_id).await?.row;
+    crate::invoices::fits(
+        gross.abs(),
+        u32::try_from(onto.places).unwrap_or(2),
+        &line.description,
+        &onto.currency,
+    )?;
+    // In turn with an issue, as every new line of a draft is.
+    let _turn = xlarge_platform::series::hold(ctx.handle()).await;
     let written = ctx
         .handle()
         .guarded(
-            "IF record::exists(type::record('invoice_down_deduction', $down)) {
+            "LET $taken_by = (SELECT VALUE invoice
+                 FROM type::record('invoice_down_deduction', $down))[0];
+             IF $taken_by != NONE AND record::exists($taken_by) {
                  THROW '{\"code\":\"invoice.down_payment_deducted\",\"field\":\"downPayment\"}';
              };
              LET $taken = SELECT VALUE position FROM invoice_line
@@ -274,6 +299,8 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
                  signed_gross = type::decimal($gross),
                  down_payment = type::record('invoice', $down),
                  withholding_code = NONE, withholding_fraction = NONE;
+             -- One an earlier version left for a draft that is gone.
+             DELETE type::record('invoice_down_deduction', $down);
              CREATE type::record('invoice_down_deduction', $down) SET
                  invoice = type::record('invoice', $invoice),
                  down_payment = type::record('invoice', $down);",
@@ -296,13 +323,18 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
     }
 }
 
+/// Whether an invoice that is there has taken this advance off.
 async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
     let mut response = handle
         .conn()
-        .query("RETURN record::exists(type::record('invoice_down_deduction', $down))")
+        .query(
+            "LET $taken_by = (SELECT VALUE invoice
+                 FROM type::record('invoice_down_deduction', $down))[0];
+             RETURN $taken_by != NONE AND record::exists($taken_by);",
+        )
         .bind(("down", down_id.to_string()))
         .await
         .map_err(AppError::from)?;
-    let found: Option<bool> = response.take(0).map_err(AppError::from)?;
+    let found: Option<bool> = response.take(1).map_err(AppError::from)?;
     Ok(found.unwrap_or(false))
 }

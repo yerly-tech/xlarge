@@ -375,6 +375,14 @@ async fn an_open_invoice_is_kept_and_a_second_load_leaves_it() -> Result<()> {
         1
     );
 
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(
+            serde_json::json!({ "legalName": "Acme", "taxNumber": "1234567890" }),
+        )
+        .expect("an identity"),
+    )
+    .await?;
     let partner = record_id(&world.handle, "partner", "partner_acme").await?;
     let drafted = invoices::create(
         &owner,

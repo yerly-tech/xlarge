@@ -44,7 +44,7 @@ parent = "change"
 field = "id"
 label = "accounting.field.profile"
 input = "choice"
-options = ["sale.home", "sale.abroad", "payment.cash", "payment.transfer", "payment.card", "payment.cheque", "payment.other", "return.invoice", "return.slip", "return.supplier", "delivery.cost", "return.cost", "receipt.stock", "supplier.vat", "supplier.dearer", "supplier.cheaper", "supplier.debit", "supplier.payment.cash", "supplier.payment.transfer", "supplier.payment.card", "supplier.payment.cheque", "supplier.payment.other", "supplier.payment.cash_back", "supplier.payment.transfer_back", "supplier.payment.card_back", "supplier.payment.cheque_back", "supplier.payment.other_back"]
+options = ["sale.home", "sale.abroad", "payment.cash", "payment.transfer", "payment.card", "payment.cheque", "payment.other", "return.invoice", "return.slip", "return.supplier", "delivery.cost", "return.cost", "receipt.stock", "supplier.vat", "supplier.dearer", "supplier.cheaper", "supplier.debit", "supplier.rounding.up", "supplier.rounding.down", "supplier.payment.cash", "supplier.payment.transfer", "supplier.payment.card", "supplier.payment.cheque", "supplier.payment.other", "supplier.payment.cash_back", "supplier.payment.transfer_back", "supplier.payment.card_back", "supplier.payment.cheque_back", "supplier.payment.other_back"]
 option_prefix = "accounting.profile."
 checks = ["required"]
 

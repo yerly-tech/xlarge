@@ -6,6 +6,8 @@
 mod blankets;
 mod company;
 mod intercompany;
+mod intercompany_figures;
+mod intercompany_issued;
 mod mailing;
 mod matrix;
 mod rules;

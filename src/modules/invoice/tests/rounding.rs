@@ -78,6 +78,8 @@ async fn ready() -> Result<World> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
+    crate::filing::untaxed(&ctx, &customer).await?;
     Ok(World {
         handle,
         ctx,
@@ -246,6 +248,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
             id: down_draft.row.id.clone(),
             version: down_draft.row.version,
             incoterm: Some("FOBBER".into()),
+            transport_mode: None,
         },
     )
     .await
@@ -257,6 +260,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
             id: down_draft.row.id.clone(),
             version: down_draft.row.version,
             incoterm: Some("exw".into()),
+            transport_mode: None,
         },
     )
     .await?;
@@ -267,6 +271,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
             id: down_draft.row.id.clone(),
             version: down_draft.row.version,
             incoterm: Some("  ".into()),
+            transport_mode: None,
         },
     )
     .await?;
@@ -277,6 +282,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
             id: down_draft.row.id.clone(),
             version: down_draft.row.version,
             incoterm: Some("EXW".into()),
+            transport_mode: None,
         },
     )
     .await?;
@@ -331,7 +337,9 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
         "{xml}"
     );
     assert!(
-        xml.contains("<cac:DeliveryTerms><cbc:ID>EXW</cbc:ID></cac:DeliveryTerms>"),
+        xml.contains(
+            "<cac:DeliveryTerms><cbc:ID schemeID=\"INCOTERMS\">EXW</cbc:ID></cac:DeliveryTerms>"
+        ),
         "{xml}"
     );
     let sheet = invoices::sheet(&world.handle, &down.row.id, None).await?;
@@ -365,6 +373,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
             id: down.row.id.clone(),
             version: now.row.version,
             incoterm: Some("FOB".into()),
+            transport_mode: None,
         },
     )
     .await

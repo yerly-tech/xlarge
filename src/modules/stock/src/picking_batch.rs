@@ -281,7 +281,7 @@ pub async fn open(ctx: &Ctx, input: Opening) -> Result<Batch> {
         }
     }
     let company = company.ok_or_else(|| AppError::new("stock.pick_empty").on_field("pickings"))?;
-    let id = write_batch(ctx, kind, &responsible, &drafts, &company).await?;
+    let id = write_batch(ctx, kind, &responsible, &pickings, &drafts, &company).await?;
     get(handle, &id).await
 }
 
@@ -321,6 +321,7 @@ async fn write_batch(
     ctx: &Ctx,
     kind: &str,
     responsible: &str,
+    pickings: &[String],
     drafts: &[Draft],
     company: &str,
 ) -> Result<String> {
@@ -347,7 +348,19 @@ async fn write_batch(
     let _one_at_a_time = series::hold(handle).await;
     handle
         .guarded(format!(
-            "{take}
+            "-- The transfers as they were read, still open and on no other list.
+             LET $open = SELECT VALUE id FROM stock_pick_batch WHERE state = 'open';
+             FOR $picking IN $pickings {{
+                 LET $transfer = type::record('stock_picking', $picking);
+                 IF $transfer.state != 'draft' {{
+                     THROW '{{\"code\":\"stock.pick_closed\",\"field\":\"pickings\"}}'
+                 }};
+                 IF array::len(SELECT VALUE id FROM stock_pick_batch_line
+                         WHERE batch IN $open AND pickings CONTAINS $picking) > 0 {{
+                     THROW '{{\"code\":\"stock.pick_grouped\",\"field\":\"pickings\"}}'
+                 }};
+             }};
+             {take}
              CREATE type::record('stock_pick_batch', $id) SET
                  company = type::record('company', $company),
                  code = $code, kind = $kind,
@@ -367,6 +380,7 @@ async fn write_batch(
         .bind("kind", kind.to_string())
         .bind("who", responsible.to_string())
         .bind("lines", lines)
+        .bind("pickings", pickings.to_vec())
         .run()
         .await?;
     drop(_one_at_a_time);

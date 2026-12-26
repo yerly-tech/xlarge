@@ -167,3 +167,310 @@ async fn stored_total(handle: &xlarge_platform::db::Handle, id: &str) -> Result<
     let total: Option<Decimal> = response.take(0)?;
     Ok(total.unwrap_or(Decimal::ZERO))
 }
+
+/// An advance on an order without VAT says why, from the customer's position.
+/// Its rate is the order's: only the reason comes from there. What is missing
+/// is asked for while nobody has paid yet.
+#[tokio::test]
+async fn an_advance_without_vat_takes_the_customers_reason() -> Result<()> {
+    use serde_json::json;
+    use xlarge_module_invoice::{fiscal, identity};
+
+    let world = rules::ready().await?;
+    identity::set(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "legalName": "Acme Lab", "taxNumber": "1234567890",
+            "city": "Istanbul", "district": "Kadikoy",
+        }))
+        .expect("an identity"),
+    )
+    .await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE type::record('partner', $id) SET city = 'Izmir', district = 'Konak',
+                 version += 1",
+        )
+        .bind(("id", world.customer.clone()))
+        .await?
+        .check()?;
+    let customer = async |change: serde_json::Value| {
+        let mut change = change;
+        let now = identity::partner_fiscal(&world.handle, &world.customer).await?;
+        change["id"] = json!(world.customer);
+        change["version"] = json!(now.version);
+        identity::set_partner_fiscal(
+            &world.ctx,
+            serde_json::from_value(change).expect("a change"),
+        )
+        .await
+        .map(|_| ())
+    };
+    customer(json!({ "eInvoice": true })).await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("A visit".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV0".into()),
+        },
+    )
+    .await?;
+
+    let refused = down::check_down_payment(&world.ctx, &order.row.id, 3000)
+        .await
+        .expect_err("no reason for the missing VAT");
+    assert_eq!(refused.code, "invoice.file_needs_exemption");
+    let mut written = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice")
+        .await?;
+    let written: Vec<String> = written.take(0)?;
+    assert!(written.is_empty(), "asking writes nothing: {written:?}");
+
+    let position = fiscal::save(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Exempt", "exemptionCode": "350" })).expect("one"),
+    )
+    .await?;
+    customer(json!({ "fiscalPosition": position.id })).await?;
+    down::check_down_payment(&world.ctx, &order.row.id, 3000).await?;
+    let id = down::issue_down_payment(&world.ctx, &order.row.id, "dp3000", 3000).await?;
+    let issued = invoices::get(&world.handle, &id).await?;
+    assert_eq!(issued.row.state, "issued");
+    assert_eq!(issued.gross, d("30.00"));
+    assert_eq!(issued.lines[0].row.vat_code, "KDV0");
+    assert_eq!(issued.lines[0].row.exemption_code.as_deref(), Some("350"));
+    Ok(())
+}
+
+/// The file prints two decimals, so an advance or a discount of a dinar's
+/// third is refused in words: the advance before the money is asked for.
+#[tokio::test]
+async fn a_third_decimal_is_refused_before_the_money_is_taken() -> Result<()> {
+    let world = rules::ready().await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE currency SET in_use = true, version = version + 1 WHERE code = 'KWD';
+             CREATE exchange_rate SET day = '2026-09-29', rate = 47.5dec,
+                 currency = (SELECT VALUE id FROM currency WHERE code = 'KWD')[0],
+                 source = 'tcmb', entered_by = 'test';",
+        )
+        .await?
+        .check()?;
+    let mut orders_of = Vec::new();
+    for _ in 0..2 {
+        let order = orders::create(
+            &world.ctx,
+            NewOrder {
+                partner: world.customer.clone(),
+                currency: Some("KWD".into()),
+                note: None,
+            },
+        )
+        .await?;
+        orders::add_line(
+            &world.ctx,
+            NewLine {
+                id: order.row.id.clone(),
+                version: None,
+                panel: None,
+                product: None,
+                variant: None,
+                description: Some("A visit".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: Some(d("10.125")),
+                discount: None,
+                vat_code: Some("KDV20".into()),
+            },
+        )
+        .await?;
+        orders_of.push(order.row.id);
+    }
+    let [advanced, discounted] = orders_of.as_slice() else {
+        unreachable!("two orders");
+    };
+    let statement =
+        xlarge_module_sales::published::loyalty_discount_statement("order").expect("an order");
+    world
+        .handle
+        .conn()
+        .query(statement)
+        .bind(("document", discounted.clone()))
+        .bind(("amount", 1005))
+        .await?
+        .check()?;
+    for id in [advanced, discounted] {
+        let found = orders::get(&world.handle, id).await?;
+        orders::confirm(
+            &world.ctx,
+            At {
+                id: id.clone(),
+                version: found.row.version,
+            },
+        )
+        .await?;
+    }
+    for refused in [
+        down::check_down_payment(&world.ctx, advanced, 5005).await,
+        down::issue_down_payment(&world.ctx, advanced, "dp5005", 5005)
+            .await
+            .map(|_| ()),
+        invoices::from_order(&world.ctx, discounted)
+            .await
+            .map(|_| ()),
+        // The order is free again, and says the same thing.
+        invoices::from_order(&world.ctx, discounted)
+            .await
+            .map(|_| ()),
+    ] {
+        let err = refused.expect_err("more than the file prints");
+        assert_eq!(err.code, "invoice.file_has_two_places");
+        assert_eq!(err.params["currency"], "KWD");
+    }
+
+    // 5.01 is written, in two places, and taken off the last invoice.
+    let id = down::issue_down_payment(&world.ctx, advanced, "dp5010", 5010).await?;
+    let advance = invoices::get(&world.handle, &id).await?;
+    assert_eq!(
+        (advance.net, advance.vat, advance.gross),
+        (d("4.18"), d("0.83"), d("5.01"))
+    );
+    let last = invoices::from_order(&world.ctx, advanced).await?;
+    assert_eq!(last.gross, d("7.15"), "12.16 less the 5.01 paid");
+    assert_eq!(stored_total(&world.handle, &last.row.id).await?, d("7.15"));
+    Ok(())
+}
+
+/// How many advances are marked as taken off.
+async fn taken_off(world: &rules::World) -> Result<usize> {
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice_down_deduction")
+        .await?;
+    let found: Vec<String> = response.take(0)?;
+    Ok(found.len())
+}
+
+/// A draft thrown away gives back the advances it had taken off, by hand or
+/// because one of them could not be: the order is invoiced once the cause is
+/// gone. A mark an earlier version left behind stops nobody either.
+#[tokio::test]
+async fn a_draft_thrown_away_gives_its_advances_back() -> Result<()> {
+    let world = rules::ready().await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("A visit".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let found = orders::get(&world.handle, &order.row.id).await?;
+    orders::confirm(
+        &world.ctx,
+        At {
+            id: order.row.id.clone(),
+            version: found.row.version,
+        },
+    )
+    .await?;
+    let first = down::issue_down_payment(&world.ctx, &order.row.id, "one", 201).await?;
+    let second = down::issue_down_payment(&world.ctx, &order.row.id, "two", 302).await?;
+    let finer = async |id: &str, gross: &str| -> Result<()> {
+        world
+            .handle
+            .conn()
+            .query(format!(
+                "OPTION IMPORT; UPDATE invoice_line SET signed_gross = {gross}dec
+                     WHERE invoice = type::record('invoice', $id);"
+            ))
+            .bind(("id", id.to_string()))
+            .await?
+            .check()?;
+        Ok(())
+    };
+    // Whichever is taken off first, the other is refused after it.
+    for (id, gross) in [(&first, "2.01"), (&second, "3.02")] {
+        finer(id, "2.015").await?;
+        for _ in 0..2 {
+            let err = invoices::from_order(&world.ctx, &order.row.id)
+                .await
+                .expect_err("a third decimal");
+            assert_eq!(err.code, "invoice.file_has_two_places");
+            assert_eq!(taken_off(&world).await?, 0);
+        }
+        finer(id, gross).await?;
+    }
+
+    let last = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert_eq!((last.gross, taken_off(&world).await?), (d("114.97"), 2));
+    invoices::delete_draft(
+        &world.ctx,
+        xlarge_module_invoice::model::At {
+            id: last.row.id.clone(),
+            version: last.row.version,
+        },
+    )
+    .await?;
+    assert_eq!(taken_off(&world).await?, 0);
+
+    // As an earlier version left it: marked for a draft that is gone.
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT; CREATE type::record('invoice_down_deduction', $down) SET
+                 invoice = type::record('invoice', $gone),
+                 down_payment = type::record('invoice', $down);",
+        )
+        .bind(("down", first.clone()))
+        .bind(("gone", last.row.id.clone()))
+        .await?
+        .check()?;
+    let last = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert_eq!((last.gross, taken_off(&world).await?), (d("114.97"), 2));
+    Ok(())
+}

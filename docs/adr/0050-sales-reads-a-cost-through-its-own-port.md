@@ -48,3 +48,43 @@ decision does not add one.
   zero, and the two are not the same number.
 - A host that mounts sales without stock compiles, and every margin there is
   unknown.
+
+## Added 2026-12-26: a port that writes hands its statement back
+
+The same shape carries a write. An invoice to another company of the workspace
+gives that company a bill. The bill is purchase's table, and purchase depends
+on invoice, so invoice owns the port (`Bills`) and purchase implements it.
+
+The port first wrote the bill itself, before the invoice took its number. When
+the number was then refused, the bill stayed with what the draft had said, the
+buyer could post it, and the next issue found it and left it.
+
+**The implementation now writes nothing. It answers with the statement, and
+the issue runs it in the transaction that takes the number.** The bill is
+read from the invoice in that transaction, once the invoice has its figures.
+There is a bill when there is
+a number, and neither without the other.
+
+Two other ways were set aside. Writing the draft bill anew on each try keeps a
+window in which a bill has no issued invoice, and needs a rule for every way
+out of it: another customer, a deleted draft, two tries at once. Writing it
+after the issue with a job that repeats leaves an issued invoice without its
+bill until the job has run.
+
+A draft bill the first way left behind is replaced by the issue of its
+invoice, and is not posted before that. A posted bill is never changed: when
+it is the bill this invoice would write, the issue goes on and says so, and
+when it is not, the issue is refused before the number.
+
+**The bill carries figures and calculates none.** It first copied quantity,
+price, discount and rate, and purchase worked the net and the VAT out again,
+without the seller's settings: a price with its VAT inside was taxed twice and
+a cash rounding was lost. A second calculation would have to follow every
+setting the first one reads. The bill now stores what each line and the whole
+invoice came to, and posting uses only that. A bill without those figures is not
+posted. In the workspace currency the buyer converts the total and the VAT as
+the seller does, and the goods and the cost share what is left.
+
+**A cancel goes the same way.** The port hands back the statement that cancels
+the draft bill, and the cancel runs it in its own transaction, so a refused
+cancel leaves both the invoice and its bill.

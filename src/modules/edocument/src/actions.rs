@@ -461,10 +461,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: false,
             summary: "Check an e-invoice file",
             personal: &[],
-            handler: |_ctx, input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
                     let file: FileIn = xlarge_platform::wire::read(input)?;
                     let checked = crate::check::check(&file.file)?;
+                    crate::rules::keeps_on(&file.file, ctx.today().date)?;
                     serde_json::to_value(checked)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })
@@ -630,12 +631,22 @@ pub fn definitions() -> Vec<ActionDef> {
             confirm: false,
             script_safe: false,
             summary: "Write the UBL-TR 1.2 despatch advice for a delivery. Sending stays enterprise",
-            personal: &[],
+            personal: &[
+                "driverFirstName",
+                "driverFamilyName",
+                "driverNumber",
+                "carrierName",
+                "carrierTaxNumber",
+            ],
             handler: |ctx, input| {
                 Box::pin(async move {
                     let ask: crate::despatch::Ask = xlarge_platform::wire::read(input)?;
                     let file = crate::despatch::file(&ctx, ask).await?;
-                    ctx.remember(&file);
+                    // The file itself names the driver and the carrier, so the
+                    // chain says which file it was and not what is in it.
+                    ctx.remember(&serde_json::json!({
+                        "id": file.id, "number": file.number, "filename": file.filename,
+                    }));
                     let mut answer = serde_json::to_value(&file)
                         .map_err(|_| AppError::internal("action.bad_output"))?;
                     answer["printed"] = serde_json::json!({

@@ -15,6 +15,7 @@ pub mod model;
 pub mod network;
 pub mod peppol;
 pub mod provider;
+pub mod rules;
 
 use xlarge_platform::error::Result;
 use xlarge_platform::manifest::ModuleManifest;
@@ -113,15 +114,15 @@ mod tests {
         assert_eq!(shipped.len(), manifest.extends.surfaces.len());
     }
 
-    /// Draft precision is schema version 5. The header says the same number
-    /// the module declares.
+    /// The file kept as it was written is schema version 8. The header says the same
+    /// number the module declares.
     #[test]
-    fn the_schema_header_says_version_5() {
+    fn the_schema_header_says_version_8() {
         let manifest = manifest().expect("module.toml");
-        assert_eq!(manifest.schema_version, 5);
+        assert_eq!(manifest.schema_version, 8);
         let header = SCHEMA.lines().next().unwrap_or("");
         assert!(
-            header.contains("schema version 5"),
+            header.contains("schema version 8"),
             "schema header: {header}"
         );
     }

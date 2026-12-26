@@ -128,12 +128,120 @@ What the laboratory buys, and what people ask for (spec 019).
   half up to the workspace currency's whole minor units. Posting again adds
   nothing, and the maximum payment stays the open amount.
 - **Intercompany bills** (`intercompany_bill`, spec 189): the draft the other
-  company gets when one company of the workspace invoices it. Its lines copy
-  the invoice's, with the withholding code and fraction, and the bill shows
-  the VAT withheld. Posting it writes the supplier invoice's books events in
-  the bill's company. A bill that withholds VAT is refused
-  (`purchase.intercompany_withholding`) and stays a draft, because the
-  withheld part has no account yet.
+  company gets when one company of the workspace invoices it. The transaction
+  that gives the invoice its number writes it (ADR 0050), so its lines,
+  withholding, dates and currency are the issued invoice's, and an invoice
+  that was refused, or whose customer is no company any more, has none. A
+  draft an earlier version wrote ahead of the number is written anew by the
+  issue, under the same id and the next version; until then posting it is
+  refused (`purchase.intercompany_not_issued`).
+  - **It does not calculate.** Each line stores the net, the VAT and the
+    withheld part the invoice's line was issued with; the bill stores their
+    sums, the signed cash rounding with its account, and the payable. So prices
+    with VAT inside, rounding by line or by document, a document discount,
+    extra charges and an advance taken off come out as on the invoice, and
+    the seller's receivable is the buyer's payable in the invoice's currency.
+    A special base (801, 802, 805) is refused by the invoice before its
+    number, so it never comes to a bill. The database keeps the figures: they
+    add up and are never written over (`purchase.intercompany_figures`).
+  - **Posting** writes the supplier invoice's books events in the bill's
+    company, from those figures alone: stock, cost, VAT, and the rounding as
+    `supplier.rounding.up` or `supplier.rounding.down`, on the account the
+    seller's books keep it on and against 320. A bill that withholds VAT is
+    refused (`purchase.intercompany_withholding`) and stays a draft, because
+    the withheld part has no account yet. A bill whose invoice was issued to
+    another customer is refused (`purchase.intercompany_other_customer`).
+  - **In the workspace currency** both sides post one amount at one rate: 320
+    here is 120 there, to the kuruş, and so are the VAT and the rounding. Each
+    side converts the total, the VAT and the rounding once, and the net is what
+    the VAT leaves. The buyer splits that net into stock and cost, each
+    converted once; what their roundings leave over is on the larger, and is
+    one kuruş at most. The buyer takes the listed
+    rate of the issue day; when the seller's invoice has another rate, the
+    difference is the amount times the difference between the two rates.
+  - **A posted bill is never changed.** One posted ahead of its invoice by an
+    earlier version, when it is the bill this invoice would write, lets the
+    issue go on with `purchase.intercompany_posted`. Another company's, or
+    one with other lines or figures, refuses the issue before the number
+    (`purchase.intercompany_posted_otherwise`, which names the company); the
+    automatic issue leaves such a draft with that reason. The days are not
+    compared.
+  - **A cancel** cancels the draft bill in the invoice's own transaction: a
+    refused cancel leaves both as they were. A posted bill stays, with the
+    warning.
+  - **A draft an earlier version wrote** has no figures. At the next boot it
+    is written from its issued invoice, under the same id and the next
+    version. An invoice that kept no figures either keeps first what its
+    screen shows. When that is not what its own books took at issue (the tax
+    policy has changed since), or the invoice cannot be read, nothing is
+    guessed: posting is refused and the draft says why
+    (`purchase.intercompany_no_figures`). A bill posted without figures by an
+    earlier version still shows the ones worked out from its lines
+    (`warning`: `purchase.intercompany_calculated`).
+
+  Bills an earlier version left different from their issued invoice are not
+  corrected. This lists them, and those whose invoice has no number:
+
+  ```surql
+  SELECT record::id(id) AS bill, source, record::id(company) AS company, state
+  FROM intercompany_bill
+  WHERE state != 'cancelled' AND (
+      currency != type::record('invoice', source).currency
+      OR issued_on != type::record('invoice', source).issued_on
+      OR due_on != type::record('invoice', source).due_on
+      OR company.partner != type::record('invoice', source).partner
+      OR (SELECT position, product, qty, unit_price, vat_rate, discount,
+              withholding_code, withholding_fraction
+          FROM intercompany_bill_line WHERE bill = $parent.id ORDER BY position)
+         != (SELECT position, product, qty, unit_price, vat_rate, discount,
+              withholding_code, withholding_fraction
+          FROM invoice_line
+          WHERE invoice = type::record('invoice', $parent.source) ORDER BY position)
+  );
+  ```
+
+  This lists the posted ones whose sums differ from their invoice, with both.
+  A bill that stores no figures is worked out as it was posted, at two decimal
+  places; one whose invoice kept no figures cannot be compared and is not
+  listed. Nothing corrects them: the accountant of the company does, in its
+  books.
+
+  ```surql
+  SELECT * FROM (
+      SELECT bill, source, company, currency, net, vat, withheld, rounding,
+          net + vat + rounding - withheld AS payable,
+          invoice_net, invoice_vat, invoice_withheld, invoice_rounding,
+          invoice_net + invoice_vat + invoice_rounding - invoice_withheld AS invoice_payable
+      FROM (
+          SELECT bill, source, company, currency, rounding, invoice_rounding,
+              <decimal> math::sum(lines.net) AS net,
+              <decimal> math::sum(lines.vat) AS vat,
+              <decimal> math::sum(lines.withheld) AS withheld,
+              <decimal> math::sum(issued.issued_net) AS invoice_net,
+              <decimal> math::sum(issued.issued_vat) AS invoice_vat,
+              <decimal> math::sum(issued.issued_withheld) AS invoice_withheld
+          FROM (
+              SELECT record::id(id) AS bill, source, record::id(company) AS company, currency,
+                  rounding ?? 0dec AS rounding,
+                  type::record('invoice', source).rounding ?? 0dec AS invoice_rounding,
+                  (SELECT net, vat, withheld ?? math::floor(
+                          vat * (withholding_fraction ?? 0dec) * 100 + 0.5dec) / 100 AS withheld
+                      FROM (SELECT net, withheld, withholding_fraction,
+                          vat ?? math::floor(net * vat_rate + 0.5dec) / 100 AS vat
+                          FROM (SELECT vat, withheld, vat_rate, withholding_fraction,
+                              net ?? math::floor(
+                                  qty * unit_price * (100 - discount) + 0.5dec) / 100 AS net
+                              FROM intercompany_bill_line WHERE bill = $parent.id))) AS lines,
+                  (SELECT issued_net, issued_vat, issued_withheld FROM invoice_line
+                      WHERE invoice = type::record('invoice', $parent.source)) AS issued
+              FROM intercompany_bill WHERE state = 'posted'
+          )
+          WHERE array::len(issued) > 0 AND array::len(issued[WHERE issued_net = NONE]) = 0
+      )
+  )
+  WHERE net != invoice_net OR vat != invoice_vat OR withheld != invoice_withheld
+      OR rounding != invoice_rounding;
+  ```
 - **Accrued-order preview** (spec 203, round 1): the selected approved orders
   read receipts, supplier-bill links and returns only through the chosen cutoff.
   The order's discounted price and the rate at that cutoff go to accounting's

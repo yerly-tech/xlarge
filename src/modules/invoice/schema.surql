@@ -1,3 +1,24 @@
+-- invoice, schema version 42: the seller and either party's GLN are kept on the
+-- invoice, and the customer's whole address and the seller on a price note, so
+-- that an issued file is the same bytes for ever. Only fields are added; an
+-- invoice from before has none of them and reads them where they are.
+-- Versions 1 to 41 stay.
+--
+-- invoice, schema version 41: why the daily job left a draft (`post_refused`).
+-- Only fields are added.
+-- Versions 1 to 40 stay.
+--
+-- invoice, schema version 40: what an invoice to a customer abroad sold
+-- (`sold_abroad`). Goods keep the export profile; a service or an advance does
+-- not take it. Only a field is added.
+-- Versions 1 to 39 stay.
+--
+-- invoice, schema version 39: what the tax authority's file names apart: the
+-- district, a person's two names, the way an export travels and an exemption
+-- in words. `file_rules` marks a document issued since; one without it keeps
+-- the file it had. Only fields are added.
+-- Versions 1 to 38 stay.
+--
 -- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
 -- person entered at issue. Issued invoices keep the kind they have.
 -- Versions 1 to 37 stay.
@@ -72,6 +93,11 @@ DEFINE FIELD OVERWRITE tax_number ON invoice_identity TYPE option<string>
 DEFINE FIELD OVERWRITE tax_office ON invoice_identity TYPE option<string>;
 DEFINE FIELD OVERWRITE address ON invoice_identity TYPE option<string>;
 DEFINE FIELD OVERWRITE city ON invoice_identity TYPE option<string>;
+-- Schema 39: the district, and the two names of an owner whose tax number is
+-- a person's.
+DEFINE FIELD OVERWRITE district ON invoice_identity TYPE option<string>;
+DEFINE FIELD OVERWRITE first_name ON invoice_identity TYPE option<string>;
+DEFINE FIELD OVERWRITE family_name ON invoice_identity TYPE option<string>;
 DEFINE FIELD OVERWRITE efatura_letters ON invoice_identity TYPE string DEFAULT 'EFT'
     ASSERT string::matches($value, '^[A-Z0-9]{3}$');
 DEFINE FIELD OVERWRITE earsiv_letters ON invoice_identity TYPE string DEFAULT 'EAR'
@@ -565,6 +591,11 @@ DEFINE FIELD OVERWRITE auto_post ON invoice TYPE option<string> DEFAULT 'no'
     ASSERT $value = NONE OR $value IN ['no', 'at_date'];
 DEFINE FIELD OVERWRITE post_on ON invoice TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+-- Schema 41. Why the daily job left this draft: the refusal's code and its
+-- parameters, for the screen to say. Written while it is a draft, and gone when
+-- it is issued or its automatic posting is set again.
+DEFINE FIELD OVERWRITE post_refused ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE post_refused_params ON invoice TYPE option<object> FLEXIBLE;
 -- The customer as it was when the invoice was written (385), and kept: a
 -- later change to the partner changes no invoice. An export invoice's buyer
 -- is abroad (406).
@@ -577,6 +608,28 @@ DEFINE FIELD OVERWRITE customer_tax_number ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_tax_office ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_address ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_city ON invoice TYPE option<string>;
+-- Schema 39: copied from the partner when it is issued, beside the rest.
+DEFINE FIELD OVERWRITE customer_district ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE customer_first_name ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE customer_family_name ON invoice TYPE option<string>;
+-- Schema 42. Everything else its file names, copied when it is issued: the
+-- seller as the workspace's identity was that day, and the GLN of either. NONE
+-- on an invoice issued before, whose file still reads them where they are.
+DEFINE FIELD OVERWRITE seller_party ON invoice TYPE option<object> FLEXIBLE;
+DEFINE FIELD OVERWRITE seller_gln ON invoice TYPE option<string>;
+DEFINE FIELD OVERWRITE customer_gln ON invoice TYPE option<string>;
+-- How an export travels (UNECE Recommendation 19), for the customs file.
+DEFINE FIELD OVERWRITE transport_mode ON invoice TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['1', '2', '3', '4', '5', '6', '7', '8'];
+-- What an invoice to a customer abroad sold, stored at issue. Goods pass
+-- customs and take the export profile; a service and an advance do not. None
+-- at home, for a return, and on an invoice issued before schema 40, which was
+-- an export whatever it sold.
+DEFINE FIELD OVERWRITE sold_abroad ON invoice TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['goods', 'service', 'advance'];
+-- Which rules its e-invoice file is written to, stored at issue. None on an
+-- invoice issued before schema 39, whose file stays as it was.
+DEFINE FIELD OVERWRITE file_rules ON invoice TYPE option<string>;
 DEFINE FIELD OVERWRITE customer_country ON invoice TYPE string DEFAULT 'TR'
     ASSERT string::matches($value, '^[A-Z]{2}$');
 DEFINE FIELD OVERWRITE customer_e_invoice ON invoice TYPE bool DEFAULT false;
@@ -626,6 +679,15 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR $after.customer_tax_office != $before.customer_tax_office
               OR $after.customer_address != $before.customer_address
               OR $after.customer_city != $before.customer_city
+              OR $after.customer_district != $before.customer_district
+              OR $after.customer_first_name != $before.customer_first_name
+              OR $after.customer_family_name != $before.customer_family_name
+              OR $after.seller_party != $before.seller_party
+              OR $after.seller_gln != $before.seller_gln
+              OR $after.customer_gln != $before.customer_gln
+              OR $after.transport_mode != $before.transport_mode
+              OR $after.sold_abroad != $before.sold_abroad
+              OR $after.file_rules != $before.file_rules
               OR $after.customer_country != $before.customer_country
               OR $after.customer_e_invoice != $before.customer_e_invoice
               OR $after.rate_kind != $before.rate_kind
@@ -643,7 +705,8 @@ DEFINE EVENT OVERWRITE invoice_is_frozen_once_issued ON TABLE invoice
               OR ($before.state = 'cancelled' AND $after.cancelled_on != $before.cancelled_on))
     THEN { THROW '{"code":"invoice.frozen","field":"state"}' };
 -- What an issued invoice must carry: a number and a profile, a rate for
--- another currency (405), a buyer abroad for an export (406). A brought
+-- another currency (405), a buyer abroad for an export (406), and an export
+-- profile for goods sold abroad. A brought
 -- invoice (spec 164) keeps the number it arrived with and no profile: it is
 -- not an e-invoice of this product, and no series number is taken for it.
 -- A row created past the draft is asked the same (schema version 32). A
@@ -666,7 +729,9 @@ DEFINE EVENT OVERWRITE invoice_is_whole_when_issued ON TABLE invoice
             IF $after.currency != $after.base_currency AND $after.rate = NONE {
                 THROW '{"code":"invoice.needs_a_rate","field":"rate"}'
             };
-            IF ($after.profile = 'export') != ($after.customer_country != 'TR') {
+            IF ($after.profile = 'export') != ($after.customer_country != 'TR'
+                    AND ($after.sold_abroad ?? 'goods') = 'goods')
+                OR ($after.sold_abroad != NONE AND $after.customer_country = 'TR') {
                 THROW '{"code":"invoice.export_is_abroad","field":"profile"}'
             };
         };
@@ -719,6 +784,8 @@ DEFINE FIELD OVERWRITE discount ON invoice_line TYPE decimal DEFAULT 0dec
 DEFINE FIELD OVERWRITE vat_code ON invoice_line TYPE string;
 DEFINE FIELD OVERWRITE vat_rate ON invoice_line TYPE decimal;
 DEFINE FIELD OVERWRITE exemption_code ON invoice_line TYPE option<string>;
+-- Schema 39: that exemption in the dated list's words, copied at issue.
+DEFINE FIELD OVERWRITE exemption_reason ON invoice_line TYPE option<string>;
 DEFINE FIELD OVERWRITE customs_code ON invoice_line TYPE option<string>;
 -- A withholding code and the fraction of this line's VAT the customer
 -- withholds, copied from the table when the line is written so a later edit
@@ -1221,6 +1288,20 @@ DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::no
 DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
+-- Schema 39: the customer's district and a person's two names when the note
+-- was issued, and which rules its file is written to. A note from before has
+-- none, and its file stays as it was.
+DEFINE FIELD OVERWRITE customer_district ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_first_name ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_family_name ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE file_rules ON invoice_note TYPE option<string> READONLY;
+-- Schema 42: the rest of the customer's address and number, so that the note
+-- names one whole address, and the seller as it was. NONE on a note from
+-- before, which reads them from its invoice and from the identity.
+DEFINE FIELD OVERWRITE customer_address ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_city ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE customer_tax_number ON invoice_note TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE seller_party ON invoice_note TYPE option<object> FLEXIBLE READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;
@@ -1435,6 +1516,13 @@ DEFINE EVENT OVERWRITE fiscal_position_one_country ON TABLE fiscal_position
         AND array::len(SELECT id FROM fiscal_position
             WHERE country = $after.country AND archived = false AND id != $after.id) > 0
     THEN { THROW '{"code":"invoice.fiscal_country_taken","field":"country"}' };
+-- 308 and 339 are for an invoice under an investment incentive certificate, a
+-- scenario of its own that this product does not write (schema version 39). A
+-- position that already names one keeps it.
+DEFINE EVENT OVERWRITE fiscal_position_not_an_incentive ON TABLE fiscal_position
+    WHEN $event != "DELETE" AND ($after.exemption_code ?? NONE) IN ["308", "339"]
+        AND ($before.exemption_code ?? NONE) != $after.exemption_code
+    THEN { THROW '{"code":"invoice.only_for_incentive","field":"exemptionCode"}' };
 
 -- A selling rate replaced by another, with the exemption the line keeps.
 DEFINE TABLE OVERWRITE fiscal_position_tax SCHEMAFULL PERMISSIONS FOR select FULL;
@@ -1448,6 +1536,10 @@ DEFINE FIELD OVERWRITE to_rate ON fiscal_position_tax TYPE decimal
     ASSERT $value >= 0dec AND $value <= 100dec;
 DEFINE FIELD OVERWRITE exemption_code ON fiscal_position_tax TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{3}$');
+DEFINE EVENT OVERWRITE fiscal_position_tax_not_an_incentive ON TABLE fiscal_position_tax
+    WHEN $event != "DELETE" AND ($after.exemption_code ?? NONE) IN ["308", "339"]
+        AND ($before.exemption_code ?? NONE) != $after.exemption_code
+    THEN { THROW '{"code":"invoice.only_for_incentive","field":"exemptionCode"}' };
 DEFINE INDEX OVERWRITE fiscal_position_tax_once ON fiscal_position_tax FIELDS position, from_code UNIQUE;
 
 -- A ledger account replaced by another when this partner's documents post.

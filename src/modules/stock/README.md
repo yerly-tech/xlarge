@@ -82,7 +82,8 @@ arrive here as a move.
 - **Delivery notes** (`stock_delivery`, `stock_delivery_line`): what left the
   shelves for an order's customer on a day, numbered `IRS-2026-0001` from a
   gapless yearly series, batch by batch; written once with their moves, never
-  changed. A note tells the books what it cost (spec 079): in the same
+  changed. An order cancelled while its note is being written gets no note, and
+  no number is taken. A note tells the books what it cost (spec 079): in the same
   transaction it writes the platform's `books.entry_due` (`delivery.cost`,
   document `delivery:<id>`) with what its shelf lines cost at the moving
   average of their moment. Goods moved by hand to a customer's place, or back

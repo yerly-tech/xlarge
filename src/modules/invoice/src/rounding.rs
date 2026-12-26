@@ -47,6 +47,10 @@ pub struct RoundingChange {
     pub account: Option<String>,
 }
 
+/// How goods travel, as UNECE Recommendation 19 numbers it: sea, rail, road,
+/// air, post, several, fixed installation, inland water.
+pub const TRANSPORT_MODES: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+
 /// An incoterm on a draft. An empty one clears it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +59,9 @@ pub struct IncotermChange {
     pub version: i64,
     #[serde(default)]
     pub incoterm: Option<String>,
+    /// How an export travels. Missing leaves it; present and empty clears it.
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub transport_mode: Option<Option<String>>,
 }
 
 fn account_shaped(code: &str) -> bool {
@@ -156,7 +163,7 @@ pub async fn plug_for(
     Ok((gap, account))
 }
 
-/// Set or clear the incoterm on a draft.
+/// Set or clear the incoterm, and the way an export travels, on a draft.
 pub async fn set_incoterm(ctx: &Ctx, input: IncotermChange) -> Result<crate::model::Invoice> {
     let handle = ctx.handle();
     let found = crate::invoices::get(handle, &input.id).await?;
@@ -175,17 +182,27 @@ pub async fn set_incoterm(ctx: &Ctx, input: IncotermChange) -> Result<crate::mod
     {
         return Err(AppError::new("invoice.no_such_incoterm").on_field("incoterm"));
     }
+    let mode = input.transport_mode.map(crate::invoices::tidy);
+    if let Some(Some(mode)) = &mode
+        && !TRANSPORT_MODES.contains(&mode.as_str())
+    {
+        return Err(AppError::new("invoice.no_such_transport_mode").on_field("transport_mode"));
+    }
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
             "UPDATE type::record('invoice', $id) SET
-                 incoterm = $incoterm ?? NONE, version = version + 1
+                 incoterm = $incoterm ?? NONE,
+                 transport_mode = IF $set_mode THEN $mode ?? NONE ELSE transport_mode END,
+                 version = version + 1
              WHERE {READ_IN};",
         ))
         .bind("id", found.row.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("incoterm", code)
+        .bind("set_mode", mode.is_some())
+        .bind("mode", mode.flatten())
         .run()
         .await?;
     crate::invoices::get(handle, &found.row.id).await

@@ -88,7 +88,7 @@ async fn a_partner_from_before_the_key_is_found_and_a_second_run_changes_nothing
     assert!(!actions::migrate(&handle).await?);
     // The whole file once more, as a build with another text would send it.
     let again = format!("{SCHEMA}\n-- the same rules\n");
-    assert!(schema::one_shot(schema::apply(&handle, "partners", 13, &again)).await?);
+    assert!(schema::one_shot(schema::apply(&handle, "partners", 14, &again)).await?);
     assert_eq!(rows().await?, once);
     Ok(())
 }

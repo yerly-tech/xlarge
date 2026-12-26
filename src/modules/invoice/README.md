@@ -12,6 +12,12 @@ name it (spec 020).
   tax number, tax office, address, country — so a later change to the partner
   changes no invoice. A draft counts payment days from the day it was
   written. Manual and automatic posting count them from the issue day.
+  A draft the daily job cannot issue stays a draft with the refusal on it
+  (`post_refused`), an alert tells the managers, and the run goes on to the
+  other drafts, the journal drafts and the suppliers' bills; it is tried again
+  the next day. Only a failure that is about no document, a database that is
+  down among them, stops the run. Switching automatic posting on, for a draft
+  or for a partner, asks at once for what the partner's card lacks.
   Issued invoices keep their dates. A named term — net 30, 2/10 net 30, or installments by
   percentage and days — sets that day to the latest installment and keeps
   the schedule on the invoice. Each installment is a whole number of the
@@ -30,10 +36,32 @@ name it (spec 020).
   of the gross.
 - **Issuing** picks the profile — e-Fatura for a customer marked as an
   e-invoice user (TEMELFATURA, or TICARIFATURA / KAMU when the partner's
-  e-Fatura profile says so, spec 178), export for a customer abroad, e-Arşiv
-  for anybody else — and takes the next number of that profile's series: three
+  e-Fatura profile says so, spec 178), export for goods sold to a customer
+  abroad, e-Arşiv for anybody else — and takes the next number of that profile's series: three
   letters, the year and nine digits, `EAR2026000000001`, gapless and starting
-  again each year. TICARI and KAMU share the e-Fatura series. A draft marked
+  again each year. The number is taken only for the draft that was checked: in
+  the write that takes it, its state, its version and its lines are held to what
+  the checks saw. One changed, issued or thrown away meanwhile takes no number
+  and answers `invoice.stale` or `invoice.no_such_invoice`.
+  An invoice to another company of the workspace writes that company's bill in
+  the same write, from the figures it was issued with, through the port
+  purchase answers (ADR 0050). One that company already posted for another
+  customer or with other amounts refuses the issue before the number. A cancel
+  cancels the draft bill in its own write.
+  **What the file prints is what is kept and posted.** The file holds two
+  decimals, so in a workspace that keeps its books in lira an invoice in a
+  currency of three (a dinar) is counted at two from its draft on: 10.125 with
+  20% VAT is 10.13 and 2.03 on the screen, in the file, in the books and in
+  another company's bill. Other currencies are as they were. A card is still
+  charged in the currency's own minor units. An advance, an order's discount
+  or an old draft with a finer amount is refused before the number, an advance
+  before its money is asked for (`invoice.file_has_two_places`). A draft of an
+  earlier version takes the two places at the next boot; an invoice already
+  issued keeps its figures and its file, and so do the price notes and returns
+  on it. A draft moved to another currency keeps a discount or an advance taken
+  off as the same amount, or the change is refused before anything is written
+  (`invoice.currency_does_not_fit`); the same currency sent again moves nothing.
+  TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
   TEVKIFATIADE. A
   customer invoice brought from another program (spec 164) keeps the number
@@ -42,7 +70,16 @@ name it (spec 020).
   invoice in another currency is issued only with the Central Bank's buying
   rate of the day typed in (spec 023 fetches it), kept at six places with its
   day and its kind: `tcmb_forex_buying` for the rate the bank published,
-  `typed` for one a person entered at issue. An export invoice carries no VAT. The export fiscal
+  `typed` for one a person entered at issue. A service sold abroad does not pass customs and is not an
+  export invoice: it is an e-Arşiv one with exemption 302, or a basic or
+  commercial e-Fatura when the customer, in a free zone, receives e-invoices
+  (the tax authority's questions and answers on communique 509, question 6;
+  code lists 1.44). So is an advance. The invoice keeps which it was
+  (`sold_abroad`, schema version 40). The line's product says it; a line
+  without one is asked about. A position's exemption
+  code also goes on a line that is already at the zero rate, at home too,
+  and on the lines of a rate whose VAT comes to nought (a free sample, a
+  full discount). An invoice to a customer abroad carries no VAT. The export fiscal
   position (spec 178) writes the zero rate and exemption 301 onto the lines
   as they are added. A position the partner names wins; otherwise one for
   the partner's country; otherwise the export position when the country is
@@ -57,10 +94,35 @@ name it (spec 020).
   database's, so a write straight to the database meets it too.
 - **The UBL-TR 1.2 file** of an issued invoice — the seller and the customer,
   the lines, VAT by rate and the totals, its UUID the invoice's own id — and
-  the printed PDF. A partner's GLN is written then, as a second
-  `cac:PartyIdentification` with `schemeID` GLN, after the tax number: the
-  customer's own, and a partner who carries the seller's tax number. It is
-  not stored on the invoice. Sending the file to the tax authority is the
+  the printed PDF. A partner's GLN is the party's
+  `cbc:EndpointID` with `schemeID` GLN: the customer's own, and a partner who
+  carries the seller's tax number. Both, the seller's identity, and the
+  customer's number, names and address are kept on the invoice when it is
+  issued (schema version 42), and a price note keeps its own, so the file is
+  the same bytes whatever changes on a card later. The customer is copied when
+  the draft is written; at issue an address that lacks a part its file names is
+  replaced by the partner's whole address, never filled in part by part, and a
+  person's two names come together with the number they belong to. An invoice
+  issued before that version reads the GLNs and the seller as they are. The file
+  keeps GİB's rules of the package dated 2026-12-23. What it cannot go without
+  is asked for at issue, before a number is taken, for every profile and for a
+  credit and a debit note: `needs.rs` writes the file the invoice is about to
+  become and holds it to `rules.rs`, the same rules `edocument` checks a file
+  with, so there is one list and no number is taken for a file our own checker
+  refuses. A workspace whose books are not in lira does not file its e-Arşiv
+  invoices with the authority and is not asked. An e-Arşiv invoice is asked for
+  the seller's name and number, and the customer's number or a person's two
+  names; a person without a number is written with 11111111111. An export is asked for the seller's tax office, the
+  delivery terms, how the goods travel, the customer's city and each line's
+  customs code; an e-Fatura for the tax number,
+  city and district of both parties, the first and family name of a person, the
+  exemption of a line without VAT, the sixteen-character number of the invoice
+  a return names, and the seller's Turkish account for a public body. A draft
+  is never refused for it. The invoice keeps the rules it was issued under
+  (`file_rules`, schema version 39): one issued before them keeps its file as
+  it was (`ubl/before.rs`), and when that file is not whole the invoice's
+  screen and the file's answer (`state`, `missing`) say so, in words, with what
+  it lacks and the screen to put it right on. Sending the file to the tax authority is the
   enterprise sending module's (P5).
 - **A euro invoice's EPC QR** (spec 178, A45). When the invoice is in euro,
   something is still open, the workspace has a legal name, and the invoice's
@@ -100,7 +162,8 @@ name it (spec 020).
   page is unchanged. The PDF is `invoice.facturx_pdf`; the download button
   hands over the CII file, which is what the export route can pass through.
 - **The workspace's fiscal identity** (`invoice_identity`): its legal name,
-  tax number (checked by its check digits), tax office and address, and the
+  tax number (checked by its check digits), tax office, address, city and
+  district, the first and family name when the seller is a person, and the
   three letters each profile's series begins with (`EFT`, `EAR`, `EXP`). A
   fourth series, `EIR`, numbers both the note's own file and the e-despatch
   advice. The workspace switch ships off. A partner may be marked as an
@@ -200,9 +263,13 @@ name it (spec 020).
   a sale's total is rounded to the step, half up, in the invoice's own
   currency, and the difference is stored on the invoice. Posting writes
   that difference on its own, to the account copied at issue, and leaves
-  the revenue lines as the lines add up. It cannot be turned on without an
+  the revenue lines as the lines add up. In the UBL file it is a line of its
+  own. On an export, where a line needs a customs code, and beside exemption
+  555, where GİB takes no line at 0% VAT, it is the totals'
+  `PayableRoundingAmount`. It cannot be turned on without an
   account. A draft may also carry one of the eleven Incoterms 2020 codes,
-  which the UBL file writes as DeliveryTerms.
+  which the UBL file writes as DeliveryTerms, and how the goods travel
+  (`transport_mode`, the eight UNECE codes).
 - **E-mail** (`invoice_sent`, spec 178): an issued invoice is handed to the
   platform's outbox, with its PDF and its UBL file attached. The mark records
   when, and the address. A customer with no e-mail is refused. Sending the
@@ -244,7 +311,13 @@ name it (spec 020).
   An export line keeps exemption 301 and cannot also carry withholding. The
   UBL file is type TEVKIFAT when a line withholds, and carries
   `WithholdingTaxTotal` from the line's code and fraction. PayableAmount is
-  the gross less the withheld VAT.
+  the gross less the withheld VAT. A withheld return (TEVKIFATIADE) carries no
+  `WithholdingTaxTotal`: GİB refuses it there.
+- **Exemption codes**: 555 goes on a line that has VAT, never beside another
+  code or a line without VAT. 308 and 339 are only for
+  an invoice under an investment incentive certificate, which this module does
+  not write, so a fiscal position is not given one
+  (`invoice.only_for_incentive`); a position that already names one keeps it.
 - **What is owed**, worked out and never stored: an invoice's `owed` is a
   `COMPUTED` field — its lines' gross less the withheld VAT, less what was
   paid, what came back net of the withholding on the returned quantity,
@@ -303,6 +376,9 @@ portal, with what is still open on each (`customer_portal.invoices`).
 
 ## Not here yet
 
+- An invoice with a special tax base: the exemption codes 801 to 812 and the
+  type OZELMATRAH they need. Such an invoice is refused before a number is
+  taken (`invoice.file_refuses_special_base`).
 - Paying back a customer's credit or setting it against a later invoice, an
   exchange-difference invoice, advance payments and the partner statement:
   P6, with the ledger.

@@ -39,15 +39,18 @@ const FIELDS: &str = "record::id(id) AS id, number, profile, state, brought ?? f
      due_on, payment_term_name, payment_discount_percent, payment_discount_days, \
      IF payment_term = NONE THEN NONE ELSE record::id(payment_term) END AS payment_term, \
      note, rounding ?? 0dec AS rounding, rounding_account, incoterm, \
+     transport_mode, sold_abroad, file_rules, \
      auto_post ?? 'no' AS auto_post, post_on, \
+     post_refused, post_refused_params, \
      customer_name, customer_tax_number, customer_tax_office, customer_address, \
-     customer_city, customer_country, customer_e_invoice, cancelled_on, kind, refers_to_number, \
+     customer_city, customer_district, customer_first_name, customer_family_name, \
+     customer_country, customer_e_invoice, cancelled_on, kind, refers_to_number, \
      refers_to_date, registered_export ?? false AS registered_export, \
      seller_account.iban AS seller_iban, seller_account.bic AS seller_bic, version";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, position, \
      IF product = NONE THEN NONE ELSE product.sku END AS product, description, qty, unit, \
-     unit_price, discount, vat_code, vat_rate, exemption_code, customs_code, \
+     unit_price, discount, vat_code, vat_rate, exemption_code, exemption_reason, customs_code, \
      withholding_code, withholding_fraction, declaration_tag, vat_formula, \
      line_kind ?? 'product' AS line_kind, signed_gross, loyalty_discount ?? 0 AS loyalty_discount, \
      IF down_payment = NONE THEN NONE ELSE record::id(down_payment) END AS down_payment";
@@ -77,6 +80,13 @@ pub(crate) async fn set_line_loyalty(
     invoice: &str,
     loyalty: i64,
 ) -> Result<()> {
+    let found = get(ctx.handle(), invoice).await?;
+    let said = found
+        .lines
+        .iter()
+        .find(|one| one.row.id == line)
+        .map_or("", |one| one.row.description.as_str());
+    let loyalty = loyalty_at(ctx.handle(), &found.row, loyalty, said).await?;
     ctx.handle()
         .guarded(
             "UPDATE type::record('invoice_line', $line) SET loyalty_discount = $loyalty
@@ -101,6 +111,82 @@ pub(crate) async fn places_of(handle: &Handle, currency: &str) -> Result<u32> {
         .await?
         .and_then(|found| u32::try_from(found.places).ok())
         .unwrap_or(2))
+}
+
+/// The places the tax authority's file prints an amount at.
+const FILE_PLACES: u32 = 2;
+
+/// How many places a new invoice's amounts are rounded to. A workspace that
+/// keeps its books in lira files its invoices, and the file prints two
+/// decimals, so a currency of three (a dinar) is counted at two from the first
+/// line on: what the draft shows is what the file says, what the invoice keeps
+/// and what the books post. Another workspace's keep their currency's own.
+pub(crate) async fn file_places_of(handle: &Handle, currency: &str, base: &str) -> Result<u32> {
+    let own = places_of(handle, currency).await?;
+    Ok(if base == "TRY" {
+        own.min(FILE_PLACES)
+    } else {
+        own
+    })
+}
+
+/// An amount that comes from elsewhere (a payment, an order's discount) and is
+/// finer than the invoice counts cannot be written on it rightly, so it is
+/// refused with the line it is on.
+pub(crate) fn fits(amount: Decimal, places: u32, line: &str, currency: &str) -> Result<()> {
+    if amount.normalize().scale() <= places {
+        return Ok(());
+    }
+    Err(AppError::new("invoice.file_has_two_places")
+        .with("line", line)
+        .with("amount", amount.normalize().to_string())
+        .with("currency", currency)
+        .on_field("lines"))
+}
+
+/// What each discount kept in minor units is in another currency of `places`:
+/// the same amount. One that has no such amount refuses the change before
+/// anything is written, and so does an advance taken off, whose gross is typed
+/// and never rounded.
+fn rescaled(found: &Invoice, currency: &str, places: u32) -> Result<Vec<serde_json::Value>> {
+    let from = u32::try_from(found.row.places).unwrap_or(2);
+    let mut out = Vec::new();
+    for line in &found.lines {
+        let row = &line.row;
+        let off = xlarge_module_sales::published::money_of(row.loyalty_discount, from);
+        for amount in [off, row.signed_gross.unwrap_or(Decimal::ZERO).abs()] {
+            if amount.normalize().scale() > places {
+                return Err(AppError::new("invoice.currency_does_not_fit")
+                    .with("line", &row.description)
+                    .with("amount", amount.normalize().to_string())
+                    .with("currency", currency)
+                    .on_field("currency"));
+            }
+        }
+        if row.loyalty_discount != 0 {
+            out.push(serde_json::json!({
+                "id": row.id, "loyalty": crate::allocation::minor(off, places)?,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+/// A discount in the currency's own minor units, in the invoice's.
+pub(crate) async fn loyalty_at(
+    handle: &Handle,
+    invoice: &InvoiceRow,
+    loyalty: i64,
+    line: &str,
+) -> Result<i64> {
+    let own = places_of(handle, &invoice.currency).await?;
+    let places = u32::try_from(invoice.places).unwrap_or(2);
+    if own == places || loyalty == 0 {
+        return Ok(loyalty);
+    }
+    let amount = xlarge_module_sales::published::money_of(loyalty, own);
+    fits(amount, places, line, &invoice.currency)?;
+    crate::allocation::minor(amount, places)
 }
 
 pub(crate) fn day_after(day: &str, days: i64) -> Result<String> {
@@ -134,6 +220,9 @@ pub(crate) struct Customer {
     tax_office: Option<String>,
     address: Option<String>,
     city: Option<String>,
+    district: Option<String>,
+    first_name: Option<String>,
+    family_name: Option<String>,
     country: String,
     e_invoice: bool,
 }
@@ -161,6 +250,9 @@ pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer
         tax_office: own.tax_office,
         address: fiscal.address,
         city: fiscal.city,
+        district: fiscal.district,
+        first_name: fiscal.first_name,
+        family_name: fiscal.family_name,
         country: own.country,
         e_invoice: own.e_invoice,
     })
@@ -222,8 +314,8 @@ mod reading;
 
 pub use drafts::*;
 pub use editing::*;
-pub use figures::backfill_figures;
 pub(crate) use figures::{KEEP_FIGURES, figures_of};
+pub use figures::{backfill_figures, drafts_at_the_file_s_places, keep_figures};
 pub use issuing::*;
 pub use orders::*;
 pub use rates::*;

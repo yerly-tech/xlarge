@@ -19,18 +19,18 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
-fn d(text: &str) -> Decimal {
+pub(crate) fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
-struct World {
-    db: Db,
+pub(crate) struct World {
+    pub(crate) db: Db,
     files: Store,
-    handle: Handle,
-    owner: Ctx,
+    pub(crate) handle: Handle,
+    pub(crate) owner: Ctx,
 }
 
-async fn ready() -> Result<World> {
+pub(crate) async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-16T09:00:00Z").expect("an instant"));
@@ -62,7 +62,7 @@ async fn ready() -> Result<World> {
     xlarge_module_invoice::extend(&handle).await?;
     xlarge_module_purchase::migrate(&handle).await?;
     xlarge_module_purchase::seed(&handle).await?;
-    invoice_side::wire(&intercompany::BILLS);
+    invoice_side::wire(&crate::intercompany_issued::Meanwhile);
     xlarge_platform::company_partner::wire(&xlarge_module_invoice::company_partner::MAKER);
 
     let files = Store::in_memory();
@@ -90,6 +90,23 @@ async fn ready() -> Result<World> {
     )
     .await?;
     let owner = Ctx::open(&db, &files, "acme", &grant.token).await?;
+    // Every file names both sides by their tax numbers.
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
+    handle
+        .conn()
+        .query(
+            "UPDATE partner SET tax_number = '1111111114', version = version + 1
+             WHERE name = 'South';
+             UPDATE partner SET tax_number = '2222222224', version = version + 1
+             WHERE tax_number = NONE;",
+        )
+        .await?
+        .check()?;
     Ok(World {
         db,
         files,
@@ -133,8 +150,6 @@ async fn issue_to(world: &World, partner: &str) -> Result<xlarge_module_invoice:
     )
     .await?;
     let draft = invoices::get(world.owner.handle(), &draft.row.id).await?;
-    // Once before the issue, and the issue writes it again. One bill.
-    invoice_side::mirror_if_company(world.owner.handle(), &draft.row.id, "2026-11-16").await?;
     invoices::issue(
         &world.owner,
         Issuing {
@@ -237,7 +252,16 @@ async fn an_invoice_to_the_other_company_creates_its_bill_once() -> Result<()> {
     assert_eq!(issued.row.state, "issued");
     assert_eq!(bill_rows(&world.handle).await?.len(), 1);
 
-    invoice_side::mirror_if_company(world.owner.handle(), &issued.row.id, "2026-11-16").await?;
+    let again = invoices::issue(
+        &world.owner,
+        Issuing {
+            id: issued.row.id.clone(),
+            version: issued.row.version,
+            rate: None,
+        },
+    )
+    .await;
+    assert_eq!(again.expect_err("it is issued").code, "invoice.not_a_draft");
     assert_eq!(bill_rows(&world.handle).await?.len(), 1);
 
     let rows = bill_rows(&world.handle).await?;
@@ -507,7 +531,7 @@ async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
     xlarge_module_invoice::published::load_withholding_codes(
         &world.handle,
         &[xlarge_module_invoice::published::WithholdingToLoad {
-            code: "T50".into(),
+            code: "604".into(),
             name: "Half of the VAT".into(),
             fraction: d("0.5"),
         }],
@@ -540,7 +564,7 @@ async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
     )
     .await?;
     // One line withholds and one does not: the whole bill waits.
-    for withholding_code in [Some("T50".to_string()), None] {
+    for withholding_code in [Some("604".to_string()), None] {
         invoices::add_line(
             &world.owner,
             NewLine {
@@ -575,7 +599,7 @@ async fn a_bill_whose_invoice_withheld_vat_is_not_posted() -> Result<()> {
     assert_eq!(mirrored.state, "draft");
     assert_eq!(mirrored.withheld, issued.withheld);
     assert_eq!(mirrored.lines.len(), 2);
-    assert_eq!(mirrored.lines[0].withholding_code.as_deref(), Some("T50"));
+    assert_eq!(mirrored.lines[0].withholding_code.as_deref(), Some("604"));
     assert_eq!(mirrored.lines[0].withholding_fraction, Some(d("0.5")));
     assert_eq!(mirrored.lines[1].withholding_code, None);
     assert_eq!(mirrored.lines[1].withholding_fraction, None);
@@ -663,7 +687,7 @@ async fn bill_for(handle: &Handle, source: &str) -> Result<String> {
         .ok_or_else(|| AppError::not_found("purchase.no_such_intercompany"))
 }
 
-async fn post_due(world: &World) -> Result<()> {
+pub(crate) async fn post_due(world: &World) -> Result<()> {
     let mut response = world
         .handle
         .conn()
@@ -696,7 +720,7 @@ async fn journal_of(handle: &Handle, document: &str) -> Result<(String, String)>
     ))
 }
 
-async fn lines_of(
+pub(crate) async fn lines_of(
     handle: &Handle,
     document: &str,
 ) -> Result<Vec<(String, Decimal, Decimal, Option<String>)>> {
