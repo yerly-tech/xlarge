@@ -3,6 +3,14 @@ import { EMAIL, FakeSafe, FakeServer, PASSWORD, network } from "./fake";
 
 export const place = (origin: string, key: string): string => JSON.stringify({ origin, key });
 
+/** What the safe has of a session once the server said that it is of `EMAIL`:
+ *  the token, and the SHA-256 of the e-mail. */
+export const sessionOf = (token: string | undefined): string =>
+  JSON.stringify({
+    token,
+    person: "e497a940652c7c11020761b448afc9b2fb7f1d16a38b7fe0e36312f38e942b59",
+  });
+
 /** Yerly XL, opened on servers that stand in for real ones. */
 export const xl = (
   servers: readonly FakeServer[],

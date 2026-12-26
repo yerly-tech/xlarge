@@ -16,7 +16,7 @@
  */
 
 import type { Place } from "./address";
-import type { WriteStore } from "./vault";
+import { turns, type WriteStore } from "./vault";
 import { SERVER_KEEPS_MS, newKey, type Attempt } from "../../web/src/write-key";
 
 /** How many may wait in a workspace. None is thrown away for another. */
@@ -54,6 +54,9 @@ export interface Unresolved {
    *  a day: the person is told first, and what they send after that is a new
    *  write. A number when that many wait and there is no room for another. */
   take(place: Place, slot: string, payload: string, who: string): Promise<Taken | "look" | number>;
+  /** The session that sent as `own` is this person's: what it sent, and what of
+   *  it was answered, is theirs from now on. */
+  named(place: Place, own: string, person: string): Promise<void>;
 }
 
 const isKept = (each: unknown): each is Kept => {
@@ -75,7 +78,7 @@ function read(text: string | null): Kept[] {
   }
 }
 
-async function digest(text: string): Promise<string> {
+export async function digest(text: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -95,6 +98,12 @@ class Held {
   /** Who was told to look, and of what, with what they sent of it since: all
    *  from before is over for them, and what they send next is a new write. */
   readonly #told = new Map<string, Set<Kept>>();
+  /** The person of each session that was named late, and the mark of the person
+   *  for the session's own on each key. */
+  readonly #persons = new Map<string, string>();
+  readonly #marks = new Map<string, string>();
+  /** What waits for the safe is not overtaken by what changes who sent it. */
+  readonly #inTurn = turns();
   #all: Kept[] = [];
   #isRead = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -104,8 +113,45 @@ class Held {
     this.#of = of;
   }
 
+  load(): Promise<void> {
+    return this.#inTurn(() => this.#load());
+  }
+
+  named(own: string, person: string): Promise<void> {
+    return this.#inTurn(async () => {
+      this.#persons.set(own, person);
+      for (const [ask, since] of [...this.#told]) {
+        if (!ask.endsWith(` ${own}`)) continue;
+        const theirs = `${ask.slice(0, -own.length)}${person}`;
+        this.#told.delete(ask);
+        this.#told.set(theirs, new Set([...(this.#told.get(theirs) ?? []), ...since]));
+      }
+      await this.#load();
+      if (await this.#rename()) await this.#keep();
+    });
+  }
+
+  /** Puts the person where a session wrote its own name. Whether any was there. */
+  async #rename(): Promise<boolean> {
+    let found = false;
+    for (const [own, person] of this.#persons) {
+      for (const each of this.#all) {
+        const mark = await markOf(own, each);
+        const theirs = await markOf(person, each);
+        if (!each.id.includes(mark)) continue;
+        found = true;
+        this.#marks.set(mark, theirs);
+        const parts = each.id.split(" ").map((part) => (part === mark ? theirs : part));
+        each.id = [...new Set(parts)].join(" ");
+        if (this.#answered.has(mark)) this.#answered.add(theirs);
+      }
+    }
+    if (found) this.#all = this.#all.filter((each) => !this.#isOver(each));
+    return found;
+  }
+
   /** Once; a safe that refused is asked again the next time. */
-  async load(): Promise<void> {
+  async #load(): Promise<void> {
     if (this.#isRead) return;
     const got = await this.#store.read(this.#of);
     if (this.#isRead || got === "refused") return;
@@ -115,6 +161,7 @@ class Held {
     const found = read(got.text);
     for (const each of found) this.#stored.set(each, each.id);
     this.#all = [...found.filter((each) => this.#isLive(each) && !this.#isOver(each)), ...this.#all];
+    await this.#rename();
     if (got.text !== null || got.answered !== "") await this.#keep();
   }
 
@@ -165,8 +212,12 @@ class Held {
     return done;
   }
 
-  async take(sent: string, who: string): Promise<Taken | "look" | number> {
-    await this.load();
+  take(sent: string, who: string): Promise<Taken | "look" | number> {
+    return this.#inTurn(() => this.#take(sent, this.#persons.get(who) ?? who));
+  }
+
+  async #take(sent: string, who: string): Promise<Taken | "look" | number> {
+    await this.#load();
     const ask = `${sent} ${who}`;
     const told = this.#told.get(ask);
     const waiting: [Kept, string][] = [];
@@ -196,6 +247,8 @@ class Held {
     if (fresh) this.#all = [...this.#all, mine];
     told?.add(mine);
     if (this.#stored.get(mine) !== mine.id) await this.#keep();
+    // The server may name the session while this is on its way.
+    const marks = (): string[] => [mark, this.#marks.get(mark) ?? mark];
     return {
       key: mine.key,
       fresh,
@@ -203,11 +256,11 @@ class Held {
       once: () =>
         this.#isLive(mine) &&
         mine.unsure !== true &&
-        this.#stored.get(mine)?.includes(mark) === true &&
+        marks().some((each) => this.#stored.get(mine)?.includes(each) === true) &&
         this.#all.includes(mine),
       settle: async (attempt) => {
         if (attempt === "uncertain") return true;
-        this.#answered.add(mark);
+        for (const each of marks()) this.#answered.add(each);
         this.#all = this.#all.filter((each) => !this.#isOver(each));
         return this.#keep();
       },
@@ -228,5 +281,6 @@ export function createUnresolved(store: WriteStore): Unresolved {
     },
     take: async (place, slot, payload, who) =>
       heldOf(`${place.origin} ${place.key}`).take(await digest(`${slot}\0${payload}`), who),
+    named: (place, own, person) => heldOf(`${place.origin} ${place.key}`).named(own, person),
   };
 }

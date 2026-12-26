@@ -159,6 +159,19 @@ describe("the vault", () => {
     expect(await vault.read(at)).toEqual({ token: "third" });
   });
 
+  test("keeps who sends with the token, and brings none back with it", async () => {
+    const { items, safe, vault } = slow();
+    await vault.keep(at, "token");
+    expect(await vault.name(at, "token", { own: "a", person: "b" })).toBe(true);
+    expect(await vault.read(at)).toEqual({ token: "token", own: "a", person: "b" });
+    safe.refuses = "to keep";
+    expect(await vault.name(at, "token", { person: "c" })).toBe(false);
+    safe.refuses = "nothing";
+    expect(await vault.read(at)).toEqual({ token: "token", own: "a", person: "b" });
+    await Promise.all([vault.forget(at), vault.name(at, "token", { person: "c" })]);
+    expect([items.size, safe.items.size]).toEqual([0, 0]);
+  });
+
   test("tells a safe that refuses from one that has nothing", async () => {
     const { items, safe, vault } = slow();
     expect(await vault.read(at)).toBe(null);

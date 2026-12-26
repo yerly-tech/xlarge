@@ -24,7 +24,7 @@ import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
 import { say, sayOf, tell, type Dictionary, type Word } from "./words";
 // The web client's own rule of when a write is the same one sent again.
-import { attemptOf, intentSlot, isRepeated, newKey, payloadOf } from "../../web/src/write-key";
+import { attemptOf, intentSlot, isRepeated, payloadOf } from "../../web/src/write-key";
 
 const HOME = "screen:partners.list";
 const SIGN_IN = "screen:auth.sign-in";
@@ -150,11 +150,11 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   /** Which session this is, counted. What was asked in one that is over changes
    *  nothing after it, a refusal of its token included. */
   let era = 0;
-  /** The e-mail of whoever is signed in, once the server has said it. */
+  /** The e-mail of whoever is signed in, once the server has said it since the
+   *  app was opened. Pages and typed text are kept for this person alone. Whom
+   *  the phone only remembers is never here: that is `door.sender()`, which names
+   *  the sender of a write for its retry key and nothing else. */
   let who: string | null = null;
-  /** Who sends in this session as long as the server has not said it: somebody,
-   *  and never the same as in another one. */
-  let somebody = newKey();
   let left: Left | null = null;
   /** The part whose write was just done, until the renderer has drawn that, and
    *  what to say of it when the renderer is to open what comes after. */
@@ -181,7 +181,6 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   function newEra(): void {
     era += 1;
     turn += 1;
-    somebody = newKey();
     running.set(0);
     for (const reopen of writing.values()) reopen();
     writing.clear();
@@ -468,8 +467,10 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     reads = null;
     const kept = await door.keep(token);
     if (gone) return;
-    signedIn.set(true);
     who = emailOf(user);
+    if (who !== null) await sendsAs(who);
+    if (gone) return;
+    signedIn.set(true);
     const before = left;
     let going = pending;
     left = pending = null;
@@ -512,13 +513,28 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       return;
     }
     signedIn.set(session === "in");
+    // The app may have been closed before this was written down.
+    void counted();
     await open(signedIn() ? HOME : SIGN_IN, {}, "root");
     if (signedIn() && who === null) await meet();
+  }
+
+  /** What a session that is named by now sent under its own name is the person's. */
+  async function counted(): Promise<void> {
+    const { own, person } = door.names;
+    if (own !== undefined && person !== undefined) await unresolved.named(door.place, own, person);
+  }
+
+  /** The server has said who sends in this session. */
+  async function sendsAs(email: string): Promise<void> {
+    await door.named(email);
+    await counted();
   }
 
   /** What the shell says of the person and of the actions that only read. */
   function met(described: Json): void {
     who = emailOf(described["person"]) ?? who;
+    if (who !== null) void sendsAs(who);
     const names = described["reads"];
     if (Array.isArray(names)) reads = new Set(names);
   }
@@ -689,7 +705,9 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     try {
       if (!page.atTheDoor && !name.endsWith(UNNAMED)) {
         const slot = intentSlot(name, source);
-        const taken = await unresolved.take(door.place, slot, payloadOf(context), who ?? somebody);
+        const sender = await door.sender();
+        if (gone || now !== era) return false;
+        const taken = await unresolved.take(door.place, slot, payloadOf(context), sender);
         // Pressed in a session that is over: whoever is here now did not send it.
         if (gone || now !== era) return false;
         if (taken === "look" || typeof taken === "number") {

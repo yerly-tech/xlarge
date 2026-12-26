@@ -3,7 +3,7 @@
 import { describe, expect, test } from "nsh/test";
 import en from "../client/i18n/en.json";
 import { CODE, FakeSafe, FakeServer } from "./fake";
-import { place, signIn, xl } from "./steps";
+import { place, sessionOf, signIn, xl } from "./steps";
 
 const ONE = "https://one.example.com";
 const TWO = "https://two.example.com";
@@ -33,7 +33,7 @@ describe("a session", () => {
     await app.type("id:auth.second-step:code", CODE);
     await app.press("id:auth.second-step:enter:submit");
     await app.waitFor("id:partners.list:table");
-    expect(safe.items.get(`session ${ONE} one`)).toBe([...server.sessions][0]);
+    expect(safe.items.get(`session ${ONE} one`)).toBe(sessionOf([...server.sessions][0]));
   });
 
   test("is still there when the app opens again", async () => {

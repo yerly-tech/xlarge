@@ -318,8 +318,12 @@ that person sends next is a new write with a new key; for another person the key
 is still there, and the server tells the two apart. A person is the e-mail the
 session is of. As long as the server has not named it, who sends is somebody, a
 different one in each session, whose key stays for its day unless that same
-session is answered. When neither the plain storage nor the safe takes it that a
-write was answered, the person is told to look before entering the same again.
+session is answered. Who sends is kept with the session's token and goes with it,
+the person as a digest and somebody as a random name, so it is the same after the
+app was closed; what somebody sent and was answered counts for the person once the
+server names them, and a person who is only remembered opens no page. When
+neither the plain storage nor the safe takes it that a write was answered, the
+person is told to look before entering the same again.
 
 That the same sent again is not done twice is said only while the key is stored
 and less than a day old. The person is told to look at the record first, and

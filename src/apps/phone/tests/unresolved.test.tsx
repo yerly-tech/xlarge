@@ -75,6 +75,25 @@ async function endedAtTheSignIn(app: App, at: FakeServer): Promise<void> {
   await app.waitFor("id:auth.sign-in:root:submit");
 }
 
+/** Sent, and answered by the server itself. */
+async function sent(app: App, at: FakeServer, text = TEXT): Promise<void> {
+  const before = keys(app).length;
+  if (app.value(BOX) !== text) await app.type(BOX, text);
+  await app.press(SEND);
+  await app.waitUntil(() => keys(app).length === before + 1);
+  await app.waitUntil(() => (app.value(BOX) ?? "") === "");
+  await app.wait(100);
+  expect(at.did.length).toBeGreaterThan(0);
+}
+
+/** Another person, or the same one again, at the sign-in. */
+async function changes(app: App, at: FakeServer, email: string): Promise<void> {
+  await app.press("id:sign-out");
+  at.email = email;
+  await signIn(app, PASSWORD, email);
+  await app.waitFor("text:Customer 2 of one");
+}
+
 describe("a write whose answer was lost", () => {
   test("is done once when the app was closed at the sign-in and the same person sends the same", async () => {
     const one = server();
@@ -468,17 +487,6 @@ describe("a key is let go only for the person whose write was answered", () => {
   const WRITES = `writes ${ONE} one`;
   const ANSWERED = `answered ${ONE} one`;
 
-  /** Sent, and answered by the server itself. */
-  async function sent(app: App, at: FakeServer, text = TEXT): Promise<void> {
-    const before = keys(app).length;
-    if (app.value(BOX) !== text) await app.type(BOX, text);
-    await app.press(SEND);
-    await app.waitUntil(() => keys(app).length === before + 1);
-    await app.waitUntil(() => (app.value(BOX) ?? "") === "");
-    await app.wait(100);
-    expect(at.did.length).toBeGreaterThan(0);
-  }
-
   /** From when `on` is set, a safe that takes one more change and no other: the
    *  key before it is sent, and not that it was answered. */
   function takesOneMore(phone: Phone): { on: boolean } {
@@ -490,14 +498,6 @@ describe("a key is let go only for the person whose write was answered", () => {
       if (last.on) phone.safe.refuses = "to keep";
     };
     return last;
-  }
-
-  /** Another person, or the same one again, at the sign-in. */
-  async function changes(app: App, at: FakeServer, email: string): Promise<void> {
-    await app.press("id:sign-out");
-    at.email = email;
-    await signIn(app, PASSWORD, email);
-    await app.waitFor("text:Customer 2 of one");
   }
 
   test("a safe that does not open stops the same write until the person was told", async () => {
@@ -748,5 +748,236 @@ describe("a key is let go only for the person whose write was answered", () => {
       expect(words["fault.too_many_waiting"]).toContain("{n}");
       expect(words["write.not_noted"].length).toBeGreaterThan(20);
     }
+  });
+});
+
+describe("one session is one person, from its sign-in to its end", () => {
+  const SESSION = `session ${ONE} one`;
+  const WRITES = `writes ${ONE} one`;
+
+  /** Whether the server says who is signed in. */
+  function names(at: FakeServer, does: boolean): void {
+    at.fails.clear();
+    if (!does) at.fails.set("shell.describe", { status: 503, body: { code: "db.busy" } });
+  }
+
+  /** The app closed and opened again, on the record. */
+  async function reopened(phone: Phone, at: FakeServer, named: boolean, before?: App): Promise<App> {
+    if (before !== undefined) phone.close(before);
+    names(at, named);
+    const app = await phone.open([at]);
+    await typed(app);
+    return app;
+  }
+
+  /** The same again: the server had done it, and says so. */
+  async function repeated(app: App): Promise<void> {
+    if (app.value(BOX) !== TEXT) await app.type(BOX, TEXT);
+    await app.press(SEND);
+    await app.waitFor(`text:${en["write.repeated"]}`);
+    await app.wait(100);
+  }
+
+  const inTheSafe = (phone: Phone): Record<string, unknown> =>
+    JSON.parse(phone.safe.items.get(SESSION) ?? "{}") as Record<string, unknown>;
+
+  for (const [when, first, second, third] of [
+    ["does not name it in the second step", true, false, true],
+    ["names it only in the third step", false, false, true],
+    ["names it only in the second step", false, true, false],
+    ["names it only in the first step", true, false, false],
+    ["never names it", false, false, false],
+  ] as const) {
+    test(`lost, retried and sent on purpose is two writes when the server ${when}`, async () => {
+      const one = server();
+      const phone = new Phone([ONE, "one"]);
+      const app = await reopened(phone, one, first);
+      await lost(app, one);
+      const again = await reopened(phone, one, second, app);
+      await repeated(again);
+      expect(one.did.length).toBe(1);
+      const last = await reopened(phone, one, third, again);
+      await sent(last, one);
+      expect(said(last)).not.toContain(en["write.repeated"]);
+      const [k1, k2, k3, ...more] = keys(app, again, last);
+      expect([k2 === k1, k3 === k1, more.length]).toEqual([true, false, 0]);
+      expect(one.did.length).toBe(2);
+    });
+  }
+
+  test("lost, retried and sent on purpose is two writes when the same person signed in again before the retry", async () => {
+    for (const named of [true, false]) {
+      const one = server();
+      const phone = new Phone([ONE, "one"]);
+      const app = await reopened(phone, one, named);
+      await lost(app, one);
+      await changes(app, one, EMAIL);
+      await typed(app);
+      await repeated(app);
+      const last = await reopened(phone, one, false, app);
+      await sent(last, one);
+      const [k1, k2, k3, ...more] = keys(app, last);
+      expect([named, k2 === k1, k3 === k1, more.length]).toEqual([named, true, false, 0]);
+      expect(one.did.length).toBe(2);
+    }
+  });
+
+  test("lost, retried and sent on purpose is two writes when the same person signed in again after the retry", async () => {
+    for (const named of [true, false]) {
+      const one = server();
+      const phone = new Phone([ONE, "one"]);
+      const app = await reopened(phone, one, named);
+      await lost(app, one);
+      const again = await reopened(phone, one, false, app);
+      await repeated(again);
+      await changes(again, one, EMAIL);
+      await typed(again);
+      await sent(again, one);
+      const [k1, k2, k3, ...more] = keys(app, again);
+      expect([named, k2 === k1, k3 === k1, more.length]).toEqual([named, true, false, 0]);
+      expect(one.did.length).toBe(2);
+    }
+  });
+
+  test("another person who signed in between has a write of their own, and takes none", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await reopened(phone, one, true);
+    await lost(app, one);
+    await changes(app, one, OTHER);
+    await typed(app);
+    await sent(app, one);
+    expect(one.did.length).toBe(2);
+    await changes(app, one, EMAIL);
+    const again = await reopened(phone, one, false, app);
+    await repeated(again);
+    expect(one.did.length).toBe(2);
+    const last = await reopened(phone, one, true, again);
+    await sent(last, one);
+    const [k1, k2, k3, k4, ...more] = keys(app, again, last);
+    expect([k2 === k1, k3 === k1, k4 === k1, more.length]).toEqual([true, true, false, 0]);
+    expect(one.did.length).toBe(3);
+  });
+
+  /** Another person waits on the same words, so their key stays whatever is
+   *  answered here, and the session after theirs is of nobody known. */
+  async function besideAnother(): Promise<{ one: FakeServer; phone: Phone; before: App }> {
+    const one = server();
+    one.email = OTHER;
+    const phone = new Phone([ONE, "one"]);
+    const before = await reopened(phone, one, true);
+    await lost(before, one);
+    phone.close(before);
+    one.email = EMAIL;
+    phone.safe.items.set(SESSION, "kept");
+    return { one, phone, before };
+  }
+
+  test("what a session sent before it was named counts for the person", async () => {
+    const { one, phone, before } = await besideAnother();
+    const app = await reopened(phone, one, false);
+    await sent(app, one);
+    expect(one.did.length).toBe(2);
+    const named = await reopened(phone, one, true, app);
+    await named.wait(100);
+    // For the person, and not for that session alone.
+    await changes(named, one, EMAIL);
+    await typed(named);
+    await sent(named, one);
+    expect(said(named)).not.toContain(en["write.repeated"]);
+    expect(one.did.length).toBe(3);
+    // The other one's is still theirs.
+    await changes(named, one, OTHER);
+    await typed(named);
+    await repeated(named);
+    expect(one.did.length).toBe(3);
+    const [k1, k2, k3, k4] = keys(before, app, named);
+    expect([k2 === k1, k3 === k1, k4 === k1]).toEqual([true, false, true]);
+  });
+
+  test("so does what is on its way while the server names it", async () => {
+    const { one, phone } = await besideAnother();
+    names(one, true);
+    one.slow.set("shell.describe", 1_500);
+    one.slow.set("talk.write", 3_000);
+    const app = await phone.open([one]);
+    await typed(app);
+    await app.press(SEND);
+    await app.waitUntil(() => keys(app).length === 1);
+    expect(inTheSafe(phone)["person"]).toBe(undefined);
+    await app.waitUntil(() => typeof inTheSafe(phone)["person"] === "string");
+    expect(app.value(BOX)).toBe(TEXT);
+    await app.waitUntil(() => (app.value(BOX) ?? "") === "");
+    await app.wait(100);
+    one.slow.clear();
+    await sent(app, one);
+    expect(one.did.length).toBe(3);
+    expect(new Set(keys(app)).size).toBe(2);
+  });
+
+  test("a session has one random name, kept with its token, until the server says a person", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await reopened(phone, one, false);
+    await lost(app, one);
+    const kept = inTheSafe(phone);
+    expect(kept["token"]).toBe("kept");
+    expect(kept["own"]).toMatch(/^[0-9a-f]{32}$/);
+    expect(kept["person"]).toBe(undefined);
+    const again = await reopened(phone, one, false, app);
+    await lost(again, one);
+    expect(inTheSafe(phone)).toEqual(kept);
+    // One sender, however often the app was opened.
+    const [entry] = JSON.parse(phone.safe.items.get(WRITES) ?? "[]") as { id: string }[];
+    expect(entry?.id.split(" ").length).toBe(2);
+    // The plain storage says nothing of it.
+    expect(JSON.stringify(again.storage())).not.toContain(String(kept["own"]));
+
+    const named = await reopened(phone, one, true, again);
+    await named.waitUntil(() => typeof inTheSafe(phone)["person"] === "string");
+    expect(phone.safe.items.get(SESSION)).not.toContain(EMAIL);
+    await named.press("id:sign-out");
+    await named.waitFor("id:auth.sign-in:root:submit");
+    expect(phone.safe.items.has(SESSION)).toBe(false);
+  });
+
+  test("the server is right when it names somebody else than the phone kept", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await reopened(phone, one, true);
+    await app.waitUntil(() => typeof inTheSafe(phone)["person"] === "string");
+    const before = inTheSafe(phone)["person"];
+    one.email = OTHER;
+    const again = await reopened(phone, one, true, app);
+    await again.waitUntil(() => inTheSafe(phone)["person"] !== before);
+    expect(JSON.stringify(inTheSafe(phone))).not.toContain(String(before));
+    expect(inTheSafe(phone)["token"]).toBe("kept");
+  });
+
+  test("a person who is only remembered opens no page and no typed text", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    const app = await reopened(phone, one, true);
+    await app.waitUntil(() => typeof inTheSafe(phone)["person"] === "string");
+    const again = await reopened(phone, one, false, app);
+    await endedAtTheSignIn(again, one);
+    expect(said(again)).toContain(en["screen.signed_out_lost"]);
+    await signIn(again);
+    await again.waitFor("text:Customer 2 of one");
+    await again.wait(100);
+    expect(again.shows(BOX)).toBe(false);
+  });
+
+  test("a safe that does not take the name leaves the token, and takes it later", async () => {
+    const one = server();
+    const phone = new Phone([ONE, "one"]);
+    phone.safe.refuses = "to keep";
+    const app = await reopened(phone, one, true);
+    await app.wait(100);
+    expect(phone.safe.items.get(SESSION)).toBe("kept");
+    phone.safe.refuses = "nothing";
+    await lost(app, one);
+    expect(inTheSafe(phone)["token"]).toBe("kept");
+    expect(typeof inTheSafe(phone)["person"]).toBe("string");
   });
 });

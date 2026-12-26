@@ -18,16 +18,36 @@ import type { Place } from "./address";
  * What is asked of a vault is done one after the other, in the order it was
  * asked: a token that is forgotten while it is being kept is gone at the end.
  *
+ * Who sends in a session is kept with its token, in the same item, and so goes
+ * with it. A session nobody has named yet, and one an older build kept, is the
+ * token alone.
+ *
  * The retry keys of writes that may have been done (`unresolved.ts`) lie beside
  * the tokens, in the same way and under names of their own. No session's end
  * touches them.
  */
 export interface SessionVault {
-  /** The token, `null` when there is none, "refused" when the safe did not say. */
-  read(place: Place): Promise<{ readonly token: string } | null | "refused">;
-  /** Whether the token will be there the next time the app opens. */
-  keep(place: Place, token: string): Promise<boolean>;
+  /** The session, `null` when there is none, "refused" when the safe did not say. */
+  read(place: Place): Promise<Session | null | "refused">;
+  /** Whether the session will be there the next time the app opens. */
+  keep(place: Place, token: string, names?: Names): Promise<boolean>;
+  /** Whether these names are kept with the token that is there. Without one
+   *  nothing is, and a safe that refuses still has the token as it was. */
+  name(place: Place, token: string, names: Names): Promise<boolean>;
   forget(place: Place): Promise<void>;
+}
+
+/** Who sends in a session. It is for retry keys alone (`unresolved.ts`): a digest
+ *  is no e-mail, and nobody's pages or typed text are opened for one. */
+export interface Names {
+  /** The session's own name, random, for when the server had not said a person. */
+  readonly own?: string;
+  /** A digest of the person the server said last. */
+  readonly person?: string;
+}
+
+export interface Session extends Names {
+  readonly token: string;
 }
 
 /** One text for each server and workspace, named by both. */
@@ -75,6 +95,36 @@ const IN_SAFE = "in the safe";
 const REWRITE = "rewrite";
 const slot = (place: Place): string => `${SESSION}${place.origin} ${place.key}`;
 
+const written = (token: string, names: Names): string =>
+  names.own === undefined && names.person === undefined ? token : JSON.stringify({ token, ...names });
+
+/** What `written` wrote. Anything else is a token. */
+function sessionOf(text: string): Session {
+  let all: Partial<Record<keyof Session, unknown>> | null;
+  try {
+    all = JSON.parse(text) as typeof all;
+  } catch {
+    return { token: text };
+  }
+  const { token, own, person } = all ?? {};
+  if (typeof token !== "string") return { token: text };
+  return {
+    token,
+    ...(typeof own === "string" && { own }),
+    ...(typeof person === "string" && { person }),
+  };
+}
+
+/** Does what it is given one after the other, in the order it was given. */
+export function turns(): <T>(work: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (work) => {
+    const mine = last.then(work, work);
+    last = mine;
+    return mine;
+  };
+}
+
 /** Whether the safe did it. Why it did not is not said anywhere, since what a
  *  safe says of a refusal is not ours to vouch for. */
 async function done(work: () => Promise<void>): Promise<boolean> {
@@ -87,12 +137,7 @@ async function done(work: () => Promise<void>): Promise<boolean> {
 }
 
 export function createVault(files: Files, safe: PhoneSafe): Vault {
-  let last: Promise<unknown> = Promise.resolve();
-  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
-    const mine = last.then(work, work);
-    last = mine;
-    return mine;
-  };
+  const inTurn = turns();
 
   /**
    * Makes nsh write its storage file anew. nsh 0.10.1 appends each change to
@@ -202,17 +247,26 @@ export function createVault(files: Files, safe: PhoneSafe): Vault {
         const name = slot(place);
         const mark = await files.getItem(name);
         // One in the clear that the safe has not taken.
-        return mark !== null && mark !== IN_SAFE ? "refused" : given(name);
+        if (mark !== null && mark !== IN_SAFE) return "refused";
+        const found = await given(name);
+        return found === null || found === "refused" ? found : sessionOf(found.token);
       }),
-    keep: (place, token) =>
+    keep: (place, token, names = {}) =>
       inTurn(async () => {
         await settle();
         const name = slot(place);
-        if (await put(name, token)) return true;
+        if (await put(name, written(token, names))) return true;
         // What is there under this name is a session from before this one.
         await drop(name);
         return false;
       }),
+    name: (place, token, names) =>
+      inTurn(async () => {
+        const name = slot(place);
+        // Forgotten since, or never taken: a name brings no token back.
+        if ((await files.getItem(name)) !== IN_SAFE) return false;
+        return done(() => safe.keep(name, written(token, names)));
+      }).catch(() => false),
     forget: (place) =>
       inTurn(async () => {
         await settle();

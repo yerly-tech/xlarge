@@ -3,7 +3,7 @@
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
 import { FakeSafe, FakeServer } from "./fake";
-import { place, signIn, xl } from "./steps";
+import { place, sessionOf, signIn, xl } from "./steps";
 
 const ONE = "https://one.example.com";
 const TWO = "https://two.example.com";
@@ -23,7 +23,7 @@ describe("a token", () => {
     await signIn(app);
     await app.waitFor("id:partners.list:table");
     const token = [...server.sessions][0] ?? "";
-    expect(Object.fromEntries(safe.items)).toEqual({ [SLOT]: token });
+    expect(Object.fromEntries(safe.items)).toEqual({ [SLOT]: sessionOf(token) });
     expect(written(app)).not.toContain(token);
   });
 
@@ -36,7 +36,7 @@ describe("a token", () => {
     await app.waitFor("text:Customer 1 of one");
     expect(askedToSignIn(app)).toBe(false);
     expect(Object.fromEntries(safe.items)).toEqual({
-      [SLOT]: "token-of-one",
+      [SLOT]: sessionOf("token-of-one"),
       [`session ${TWO} two`]: "token-of-two",
     });
     expect(written(app)).not.toContain("token-of");
@@ -45,7 +45,8 @@ describe("a token", () => {
 
     const again = await xl([one], { storage: app.storage(), modules: safe.modules });
     await again.waitFor("text:Customer 1 of one");
-    expect(safe.kept).toBe(2);
+    // Each token as it moved, and once more with whose the first one is.
+    expect(safe.kept).toBe(3);
   });
 
   test("in the plain file waits there while the safe refuses, and moves when it opens", async () => {
@@ -63,7 +64,7 @@ describe("a token", () => {
     safe.refuses = "nothing";
     await app.press("id:retry");
     await app.waitFor("text:Customer 1 of one");
-    expect(Object.fromEntries(safe.items)).toEqual({ [SLOT]: "token-of-one" });
+    expect(Object.fromEntries(safe.items)).toEqual({ [SLOT]: sessionOf("token-of-one") });
     expect(written(app)).not.toContain("token-of");
   });
 
@@ -121,7 +122,7 @@ describe("a token", () => {
     safe.refuses = "nothing";
     await app.press("id:retry");
     await app.waitFor("id:notice", { state: "gone" });
-    expect(safe.items.get(SLOT)).toBe([...server.sessions][0]);
+    expect(safe.items.get(SLOT)).toBe(sessionOf([...server.sessions][0]));
     expect(app.storage()).toEqual({ ...HERE, [SLOT]: "in the safe" });
   });
 

@@ -1,8 +1,9 @@
 import type { Place } from "./address";
 import { NetFault, type Ask } from "./net";
 import { MEDIA_TYPE, PROTOCOL_VERSION, isObject, refusalOf, type Json, type Refusal } from "./protocol";
-import type { SessionVault } from "./vault";
-import { withRetryKey } from "../../web/src/write-key";
+import { digest } from "./unresolved";
+import type { Names, SessionVault } from "./vault";
+import { newKey, withRetryKey } from "../../web/src/write-key";
 
 /** A file of the server's by its id, which is what a record holds. */
 const FILE_ID = /^[\w-]+$/;
@@ -79,6 +80,9 @@ export class Door {
   readonly #vault: SessionVault;
   readonly #language: () => string;
   #token: string | null = null;
+  /** Who sends in this session, and whether the safe has it so. */
+  #names: Names = {};
+  #isNoted = true;
   #pictures = 0;
   readonly #next: (() => void)[] = [];
 
@@ -97,40 +101,81 @@ export class Door {
   async resume(): Promise<"in" | "out" | "refused"> {
     const kept = await this.#vault.read(this.place);
     if (kept === "refused") return "refused";
-    this.#token = kept?.token ?? null;
+    const { token = null, ...names } = kept ?? {};
+    this.#begin(token, names);
     return this.signedIn ? "in" : "out";
+  }
+
+  #begin(token: string | null, names: Names = {}): void {
+    this.#token = token;
+    this.#names = names;
+    this.#isNoted = true;
   }
 
   /** A session: whether it is kept for the next time the app opens. */
   async keep(token: string): Promise<boolean> {
-    this.#token = token;
+    this.#begin(token);
     return this.#vault.keep(this.place, token);
   }
 
   /** The session this door has, offered to the safe again. */
   async keepAgain(): Promise<boolean> {
-    return this.#token === null || this.#vault.keep(this.place, this.#token);
+    return this.#token === null || this.#vault.keep(this.place, this.#token, this.#names);
+  }
+
+  get names(): Names {
+    return this.#names;
+  }
+
+  /** The server has said whose the session is. Kept with it, as a digest. */
+  async named(email: string): Promise<void> {
+    const token = this.#token;
+    const person = await digest(email);
+    if (token === null || token !== this.#token || person === this.#names.person) return;
+    this.#names = { ...this.#names, person };
+    this.#isNoted = false;
+    // Nobody waits for the safe; what it refuses is offered with the next write.
+    void this.#note();
+  }
+
+  /** Who sends in this session, after the app was closed too: the person the
+   *  server said last, and before it said one, the session by its own name. */
+  async sender(): Promise<string> {
+    if (this.#names.person === undefined && this.#names.own === undefined) {
+      this.#names = { own: newKey() };
+      this.#isNoted = false;
+    }
+    const { person, own } = this.#names;
+    if (!this.#isNoted) await this.#note();
+    return person ?? own!;
+  }
+
+  async #note(): Promise<void> {
+    const names = this.#names;
+    if (this.#token === null) return;
+    const noted = await this.#vault.name(this.place, this.#token, names);
+    if (names === this.#names) this.#isNoted = noted;
   }
 
   /** A sign-in that waits for its second step: held, never written down. */
   hold(token: string): void {
-    this.#token = token;
+    this.#begin(token);
   }
 
   /** Lets go of what `hold` was given. What the safe has stays there. */
   letGo(): void {
-    this.#token = null;
+    this.#begin(null);
   }
 
   async forget(): Promise<void> {
-    this.#token = null;
+    this.#begin(null);
     await this.#vault.forget(this.place);
   }
 
   /** Forgets the session here, and gives it once more, to tell the server. */
   async leave(): Promise<string | null> {
     let token = this.#token;
-    this.#token = null;
+    this.#begin(null);
     if (token === null) {
       const kept = await this.#vault.read(this.place);
       token = kept === "refused" ? null : (kept?.token ?? null);
