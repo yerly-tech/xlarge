@@ -301,7 +301,10 @@ jobs:
     if: github.event_name != 'schedule'
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 24 to 39 minutes in the last eight runs, by the machine it lands on
+    # (2026-12-26). Run 51894169169 was cut at 45 with 1132 of 1133 tests
+    # passed and the last one running.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -445,8 +448,8 @@ jobs:
         env:
           # The version the app is written for (stack.just, safe/Cargo.toml).
           # The two move together.
-          NSH_VERSION: "0.10.1"
-          NSH_SHA256: 2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6
+          NSH_VERSION: "0.11.0"
+          NSH_SHA256: 518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287
         run: |
           archive="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
           curl -sSfL --retry 3 -o "$archive" \
