@@ -566,6 +566,12 @@ pub struct ReturnRow {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct ReturnLineRow {
+    #[serde(skip_serializing)]
+    pub(crate) allocated_net: Option<Decimal>,
+    #[serde(skip_serializing)]
+    pub(crate) allocated_vat: Option<Decimal>,
+    #[serde(skip_serializing)]
+    pub(crate) allocated_withheld: Option<Decimal>,
     pub id: String,
     /// The invoice's id.
     pub invoice: String,

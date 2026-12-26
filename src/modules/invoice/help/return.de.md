@@ -18,6 +18,8 @@ Schickt ein Kunde einen Teil des Berechneten zurück, erfassen Sie die Rückgabe
 ## Gut zu wissen
 - Von einer Position kann nicht mehr zurückkommen, als berechnet wurde, abzüglich des bereits Zurückgekommenen. Die Seite zeigt je Position **Abgerechnet**, **Zurückgekommen** und **Kann noch zurückkommen**.
 - Eine Rückgabe gibt den zurückgegebenen Teil einer Position so zurück, wie er berechnet wurde, einschließlich MwSt. und etwaigem Treuerabatt; eine Position zum Preis von 120.00 mit enthaltener MwSt. gibt also 120.00 zurück.
+- Kommt eine Position in Teilen zurück, geben Rückgaben und Preisgutschriften zusammen die MwSt. auf alles bisher Zurückgenommene zurück, einmal gerundet. Zwei gleiche Rückgaben können sich daher um einen Kuruş unterscheiden; zusammen ergeben sie genau die MwSt. der Position.
+- Rückgaben und Preisgutschriften aus der Zeit vor dieser Regel wurden einzeln gerundet. Kommt der letzte Teil einer solchen Position zurück, wird der Rest als eigene Buchung im Journal gebucht, mit dem Hinweis, dass sie eine alte Differenz ausgleicht. Die alten Belege ändern sich nicht, und das Konto des Kunden endet bei null.
 - Dieselbe Rückgaberechnungsnummer eines Kunden kann nicht zweimal erfasst werden.
 - Eine Rückgabe wird nie in der Zukunft datiert.
 - Eine Rückgabe wird nie geändert oder gelöscht. Ist sie falsch, storniert der Inhaber oder ein Manager sie mit **Rückgabe stornieren** und einem Grund.

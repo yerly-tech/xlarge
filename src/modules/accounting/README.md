@@ -81,11 +81,14 @@ the ledger's card on the management overview.
 - **Months** (`fiscal_period`, `fiscal_period_key`): closed by the owner,
   reopened with a reason; nothing is written into a closed month.
 - **Posting profiles** (`posting_profile`): which accounts each kind of
-  document moves, as rows the owner changes, never codes in code. A sale and
-  a return post what is owed (the gross less the VAT the customer withholds)
-  and the withheld VAT on its own line. That line ships with no account. A
-  document that withholds nothing posts as before, and the empty line is
-  skipped. A withheld amount with no account is refused, and the ledger check
+  document moves, as rows the owner changes, never codes in code. Sales, returns
+  and price notes post what is owed (the gross less the VAT the customer withholds)
+  and the withheld VAT on its own line. Seeding appends a missing
+  `withheld` line to `credit.price`, `debit.note` and their `.abroad`
+  profiles, preserving existing accounts and line positions. In posting
+  profiles, assign the same withholding account as on the sale. The line
+  ships with no account. A document that withholds nothing skips the empty
+  line. A withheld amount with no account is refused, and the ledger check
   names that line. This build names no account for it (spec 163). The night's
   run (`accounting.post`) posts every issued invoice, payment and return from
   invoice, and every entry the books are owed for goods (below), once each.
@@ -99,6 +102,9 @@ the ledger's card on the management overview.
   closed leaves that month as it was. Refunds and both exchange differences
   follow the cash account debited by the posted payment, even if the profile
   changes. A closing difference follows the invoice's receivable account.
+  What returns and price credits from before invoice schema 39 left of a line
+  is an entry of its own (`closing:<document>:<line number>`), once, when a
+  later note or return ends the line, by that document's profile.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on

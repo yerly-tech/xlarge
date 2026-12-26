@@ -149,7 +149,8 @@ name it (spec 020).
   of what the invoice put there, worked out in integers from all the invoice
   has settled so far (B·C1/F half up, less what the others took), so the
   document that settles the last cent takes the last kuruş and 120 ends at
-  exactly nought. A debit note stores its gross and VAT, each converted. A
+  exactly nought. A debit note stores its gross. Both kinds of price
+  note store VAT and withholding, each converted separately. A
   payment also stores the rate of its day (`cash_rate`, the latest typed on
   or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
   naming the currency and the day) and the cash that arrived (`base_cash`):
@@ -180,21 +181,65 @@ name it (spec 020).
 - **Price credit notes** (`invoice_note`, `invoice_note_line`, spec 178): a
   discount or a price difference against an issued sale, linked to that
   invoice. Each line is a net amount plus VAT at the original line's rate.
-  There is no quantity, so stock does not move. The note's total may not
-  pass the original invoice's rounded total less earlier credit notes. Issued,
+  There is no quantity, so stock does not move. Each credit line is limited to
+  its original net less earlier credits and live returns on that line.
+  The rounded invoice total less earlier credits also limits the gross. Issued,
   it takes the next number of the original invoice's series. Nothing on it
   changes and it is never deleted. Posting reverses the revenue (600, or
-  601 on an export) and the output VAT (391); the customer's open balance
-  falls by the same amount. The UBL-TR file is type IADE and names the
-  original invoice in BillingReference. The file writes quantity 1 because
+  601 on an export), output VAT (391) and any VAT withheld. Each line
+  takes the original withholding code and fraction. The balance falls by
+  net plus VAT less withholding. The UBL file shows the withholding on
+  each affected line and in the totals, and deducts it from the payable
+  amount. Notes issued before schema 39 keep their original amounts.
+  From schema 39 the credits and live returns of a line share one
+  running total. Each takes the VAT the line's rate gives for the net taken
+  back so far, rounded once, less the VAT taken before it, and the
+  withholding on that VAT the same way. So a document's VAT stays within one
+  smallest amount of the currency (0.01 in lira, 1 in yen) of its own net
+  times the rate, and its withholding is never more than its VAT. The
+  document that ends the line takes exactly what is left of it. None takes
+  more than the line and the invoice have left.
+  With each line rounded on its own, every running total is the rate on the
+  net taken back so far, rounded once. Taxes rounded on the total can put a
+  line further from its rate, and then not every running total meets it. It
+  lies between the rate and the line's own difference from it, never further
+  off than the invoice's line is. It is off only where meeting the rate would
+  put this document, or the rest of the line taken back in one piece, more
+  than one smallest amount from its own net's tax. Which documents follow is
+  not known when one is written, so another order could have met the rate
+  throughout: of lines of 0.02, 0.02 and 3 x 0.02 at 20%, a first 0.02 of the
+  last line takes 0.01 of VAT and not 0.00. The document that ends the line
+  takes the rest of the difference, as the invoice did. Where that
+  rounding left a line with a VAT below nought or a withholding above its
+  VAT, those smallest amounts come back with the invoice's other lines.
+  Base amounts use the same difference
+  on converted totals, as the invoice converts each tax once.
+- **Lines older builds reversed in part** (`reversal_closings`, schema 39).
+  Before schema 39 each return rounded its own share and a price credit gave
+  back no withholding, so what they left of a line can be more withholding
+  than VAT, or less than nothing. Nothing old is changed. The note or return
+  that ends such a line takes what it can and keeps its withholding within its
+  VAT. What stays of the net, the VAT and the withholding is kept on the
+  invoice beside that document, and the posting run posts it once as
+  `closing:<document>:<line number>`, by that document's profile and on the
+  day the line ended, with words that say it closes an old difference. 120,
+  the withheld account and 391 then end at nought and the customer is owed
+  nothing. Voiding that return posts the opposite. A line old documents
+  already ended is closed by the one that ends the invoice, and stays as it is
+  when nothing follows. What an older build credited and took back twice is
+  no rounding: it stays the customer's credit. An invoice whose notes and
+  returns are all from schema 39 on never gets such an entry.
+  The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
+  It names the original invoice in BillingReference and writes quantity 1 because
   UBL requires a quantity; the stored line has none.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a
   price difference or late interest that raises an issued sale. The lines
   are amounts, as on a credit note, so stock does not move. There is no
   cap, and a debit does not raise the credit cap. Posting adds the revenue
-  (600, or 601 on an export) and the output VAT (391); the customer's open
-  balance rises by the same amount. Turkey has no debit-note invoice type,
-  so the UBL-TR file is a SATIS invoice with a note that names the original.
+  (600, or 601 on an export) and the output VAT (391). Each debit
+  calculates its own VAT and withholding. The balance rises by net plus
+  VAT less withholding. The UBL-TR file names the original in a note
+  and uses TEVKIFAT with withholding and SATIS otherwise.
 - **Cash rounding** (`invoice_rounding`, spec 178): off until a manager turns
   it on, with a step of 0.01, 0.05, 0.10, 0.50 or 1.00 and an account. On,
   a sale's total is rounded to the step, half up, in the invoice's own
@@ -229,6 +274,18 @@ name it (spec 020).
   the invoice, never more than was invoiced less what came back; a mistake is
   voided with a reason. The seller never takes back its own sale with a return
   invoice of its own (2026-10-02).
+  From schema 39 a return line stores net, VAT and withholding. Older
+  rows keep their quantity-based amounts where a field is absent.
+  A return's net is its part of the line, rounded. Its VAT and withholding
+  come from the running total the line shares with its price credits, above.
+  The last live quantity or the return that exhausts the line alongside
+  price credits takes the remainder. Each amount is limited to what is
+  left on both the line and invoice, and the withholding that stays is
+  never more than the VAT that stays. Older credits that exceeded their
+  line keep their entries. A return cannot be voided while a later live
+  return or price credit depends on any of its lines. The invoice version
+  when each line was added determines the order. For two older rows the
+  document creation times determine it.
 - **Withholding** (`invoice_withholding`, spec 163): a line may name a code
   from the table, and the fraction of that line's VAT the customer withholds.
   The fraction is copied onto the line, so a later change to the table does
@@ -256,8 +313,8 @@ name it (spec 020).
   a fraction of the VAT left after that discount. `owed`, `total`, the
   receivables, the aging, the credits, the bank's suggestions and a
   salesperson's month read those amounts, and a later change of the policy,
-  a rate or a product does not move an issued invoice. A return is that part
-  of the line it reverses; a price note on a formula line charges the line's
+  a rate or a product does not move an issued invoice. A return's net is
+  that part of the line it reverses, with the VAT its rate gives; a price note on a formula line charges the line's
   own share of VAT. A draft, or a line an older build issued before its
   upgrade's one-time backfill, is worked out with the platform's
   `fn::money_line_gross` and `fn::money_line_withheld`, as before.

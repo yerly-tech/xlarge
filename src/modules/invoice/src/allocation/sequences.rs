@@ -66,12 +66,14 @@ fn exercise(
     let base = converted(amount(total, places), Some(rate), 2)?;
     let mut invoice = Standing {
         version: 1,
+        credits: Credits::default(),
         rate: Some(rate),
         base_places: 2,
         owed: total,
         base,
         settled: 0,
         taken: 0,
+        closed: Vec::new(),
     };
     let mut movements = vec![Movement {
         receivable: base,
@@ -238,12 +240,14 @@ fn balances(refunds: &[(i64, Decimal)], places: u32, paid_at: Decimal) -> Result
     let brought = converted(amount(total, places), Some(paid_at), 2)?;
     let mut invoice = Standing {
         version: 1,
+        credits: Credits::default(),
         rate: Some(paid_at),
         base_places: 2,
         owed: total,
         base: brought,
         settled: total,
         taken: brought,
+        closed: Vec::new(),
     };
     let mut receipt = Receipt {
         amount: total,

@@ -1,3 +1,10 @@
+-- invoice, schema version 39: keep allocated net and taxes on return lines,
+-- VAT and withholding on price note lines and base withholding on notes.
+-- The invoice version orders reversals even when a return was opened
+-- before its lines were added. Missing amounts retain the previous rules.
+-- What such older rows leave of a line is kept in `reversal_closings` when a
+-- later note or return ends it.
+--
 -- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
 -- person entered at issue. Issued invoices keep the kind they have.
 -- Versions 1 to 37 stay.
@@ -196,7 +203,7 @@ DEFINE FIELD OVERWRITE salesperson ON invoice TYPE option<record<app_user>>;
 -- given back, less what came back net of the withholding on the returned quantity, less a
 -- price credit note, plus a price debit note that raises it, plus the cash
 -- rounding plug stored on the invoice. A price note
--- is an amount (net, plus VAT at the original line's rate), never a
+-- settles net plus VAT less the withholding on that amount, never a
 -- quantity, so it is not a return. Worked
 -- out each time it is read and never stored (docs/invariants.md 375). An empty
 -- tax policy is the platform's `fn::money_line_gross` and
@@ -334,16 +341,17 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
         -- What was given back of them (schema version 36). A payment with a
         -- refund is never voided, so every refund is of a payment counted.
         - <decimal> math::sum(SELECT VALUE amount FROM invoice_refund WHERE invoice = $invoice);
-    -- A return is that part of the line it reverses, the share divided first,
-    -- as `collections::part_of` takes it.
+    -- Older returns lack stored amounts. Divide first as collections::part_of does.
     LET $returned = <decimal> math::sum(
             SELECT VALUE IF line.issued_net != NONE AND line.issued_vat != NONE THEN
-                    fn::money_half_up(line.issued_net * (qty / line.qty), $places)
-                    + fn::money_half_up(line.issued_vat * (qty / line.qty), $places)
+                    (net ?? fn::money_half_up(line.issued_net * (qty / line.qty), $places))
+                    + (vat ?? fn::money_half_up(line.issued_vat * (qty / line.qty), $places))
+                ELSE IF net != NONE THEN net + vat
                 ELSE fn::money_line_gross(qty, line.unit_price, line.discount, line.vat_rate, $places) END
             FROM invoice_return_line WHERE invoice = $invoice AND document.voided_at = NONE);
     LET $returned_withheld = <decimal> math::sum(
-            SELECT VALUE IF line.issued_withheld != NONE THEN
+            SELECT VALUE IF withheld != NONE THEN withheld
+                ELSE IF line.issued_withheld != NONE THEN
                     fn::money_half_up(line.issued_withheld * (qty / line.qty), $places)
                 ELSE fn::money_line_withheld(
                     qty, line.unit_price, line.discount, line.vat_rate,
@@ -352,20 +360,24 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
     -- A price credit (spec 178): net plus VAT at the original line's rate.
     -- Quantity 1 is the function's shape; the note stores no quantity.
     LET $credited = <decimal> math::sum(
-            SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+            SELECT VALUE (IF vat != NONE THEN net + vat
+                ELSE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                     AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                     fn::money_half_up(net, $places)
                     + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
-                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END
+                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END)
+                - (withheld ?? 0dec)
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'credit');
     -- A price debit (spec 178) raises what is owed: the same amount shape.
     LET $debited = <decimal> math::sum(
-            SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+            SELECT VALUE (IF vat != NONE THEN net + vat
+                ELSE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                     AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                     fn::money_half_up(net, $places)
                     + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
-                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END
+                ELSE fn::money_line_gross(1dec, net, 0dec, line.vat_rate, $places) END)
+                - (withheld ?? 0dec)
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'debit');
     -- Cash rounding (spec 178): the plug stored when the invoice was issued.
@@ -376,7 +388,11 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
         <decimal> math::sum(SELECT VALUE issued_withheld FROM invoice_line
             WHERE invoice = $invoice AND issued_withheld != NONE)
     ELSE $withheld END;
-    LET $open = $charged + $plug - $held - $paid - ($returned - $returned_withheld) - $credited + $debited;
+    -- What older reversals left of a line that has ended since (schema 39).
+    LET $closings = $this.reversal_closings ?? [];
+    LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat)
+        - math::sum($closings.withheld)) / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
+    LET $open = $charged + $plug - $held - $paid - ($returned - $returned_withheld) - $credited + $debited - $closed;
     -- A counter sale already collected what the customer paid (spec 088):
     -- the rounded gross less any withholding. `pos_sale` is added by that
     -- module where it is on. Where the field is absent the read is NONE, and
@@ -466,16 +482,17 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
                 - qty * unit_price * ((100dec - discount) / 100dec) / (1dec + vat_rate / 100dec) END
             FROM invoice_line WHERE invoice = $invoice AND (line_kind ?? 'product') != 'down_payment'), $places)
     END;
-    -- A return is that part of the line it reverses, the share divided first,
-    -- as `collections::part_of` takes it.
+    -- Older returns lack stored amounts. Divide first as collections::part_of does.
     LET $returned = <decimal> math::sum(
             SELECT VALUE IF line.issued_net != NONE AND line.issued_vat != NONE THEN
-                    fn::money_half_up(line.issued_net * (qty / line.qty), $places)
-                    + fn::money_half_up(line.issued_vat * (qty / line.qty), $places)
+                    (net ?? fn::money_half_up(line.issued_net * (qty / line.qty), $places))
+                    + (vat ?? fn::money_half_up(line.issued_vat * (qty / line.qty), $places))
+                ELSE IF net != NONE THEN net + vat
                 ELSE fn::money_line_gross(qty, line.unit_price, line.discount, line.vat_rate, $places) END
             FROM invoice_return_line WHERE invoice = $invoice AND document.voided_at = NONE);
     LET $credited = <decimal> math::sum(
-            SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+            SELECT VALUE IF vat != NONE THEN net + vat
+                ELSE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                     AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                     fn::money_half_up(net, $places)
                     + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
@@ -483,7 +500,8 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'credit');
     LET $debited = <decimal> math::sum(
-            SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+            SELECT VALUE IF vat != NONE THEN net + vat
+                ELSE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                     AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                     fn::money_half_up(net, $places)
                     + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
@@ -491,7 +509,10 @@ DEFINE FIELD OVERWRITE total ON invoice TYPE decimal COMPUTED {
             FROM invoice_note_line
             WHERE invoice = $invoice AND document.direction = 'debit');
     LET $charged = IF $kept THEN $kept_gross ELSE $gross - $loyalty END;
-    RETURN $charged + ($this.rounding ?? 0dec) - $returned - $credited + $debited;
+    LET $closings = $this.reversal_closings ?? [];
+    LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat))
+        / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
+    RETURN $charged + ($this.rounding ?? 0dec) - $returned - $credited + $debited - $closed;
 };
 -- The workspace's own currency when it was written, which a rate turns into.
 DEFINE FIELD OVERWRITE base_currency ON invoice TYPE string READONLY;
@@ -550,6 +571,29 @@ DEFINE FIELD OVERWRITE settlement_fx.*.amount ON invoice TYPE int ASSERT $value 
 DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON invoice
     WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
         AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
+    THEN { THROW '{"code":"invoice.kept","field":"state"}' };
+-- Schema 39. Reversals from before it rounded each document alone. When a note
+-- or a return ends such a line, what they left of its net, VAT and withholding
+-- is kept here beside that document, never written into an old one: signed, in
+-- whole minor units, in the invoice's currency and (`base_`) the workspace's.
+-- The posting run posts each as an entry of its own. Voiding that return
+-- appends the opposite. An invoice with no older reversal never has the field.
+DEFINE FIELD OVERWRITE reversal_closings ON invoice TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE reversal_closings.*.document ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.line ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.position ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.day ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.profile ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.words ON invoice TYPE string;
+DEFINE FIELD OVERWRITE reversal_closings.*.net ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.vat ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.withheld ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.base_settled ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.base_vat ON invoice TYPE int;
+DEFINE FIELD OVERWRITE reversal_closings.*.base_withheld ON invoice TYPE int;
+DEFINE EVENT OVERWRITE invoice_keeps_reversal_closings ON invoice
+    WHEN $event = "UPDATE" AND $before.reversal_closings != NONE
+        AND array::slice($after.reversal_closings ?? [], 0, array::len($before.reversal_closings)) != $before.reversal_closings
     THEN { THROW '{"code":"invoice.kept","field":"state"}' };
 -- One of the eleven Incoterms 2020 codes, or none. Written to UBL DeliveryTerms.
 DEFINE FIELD OVERWRITE incoterm ON invoice TYPE option<string>
@@ -1122,6 +1166,25 @@ DEFINE EVENT OVERWRITE invoice_return_is_only_voided ON TABLE invoice_return
                OR $after.base_withheld != $before.base_withheld {
                 THROW '{"code":"invoice.return_kept"}'
             };
+            -- A later reversal used this row's amounts. Older rows predate
+            -- version stamps, so compare their document creation times.
+            LET $parts = SELECT line, allocation_version FROM invoice_return_line
+                WHERE document = $before.id;
+            FOR $part IN $parts {
+                LET $later_returns = SELECT VALUE id FROM invoice_return_line
+                    WHERE line = $part.line AND document != $before.id AND document.voided_at = NONE
+                      AND ((allocation_version ?? -1) > ($part.allocation_version ?? -1)
+                        OR (allocation_version = NONE AND $part.allocation_version = NONE
+                            AND document.created_at > $before.created_at)) LIMIT 1;
+                LET $later_credits = SELECT VALUE id FROM invoice_note_line
+                    WHERE line = $part.line AND document.direction = 'credit'
+                      AND ((allocation_version ?? -1) > ($part.allocation_version ?? -1)
+                        OR (allocation_version = NONE AND $part.allocation_version = NONE
+                            AND document.created_at > $before.created_at)) LIMIT 1;
+                IF array::len($later_returns) > 0 OR array::len($later_credits) > 0 {
+                    THROW '{"code":"invoice.return_has_later_reversal","field":"id"}'
+                };
+            };
         };
     };
 
@@ -1133,7 +1196,14 @@ DEFINE FIELD OVERWRITE document ON invoice_return_line TYPE record<invoice_retur
 DEFINE FIELD OVERWRITE invoice ON invoice_return_line TYPE record<invoice> READONLY;
 DEFINE FIELD OVERWRITE line ON invoice_return_line TYPE record<invoice_line> READONLY
     ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE allocation_version ON invoice_return_line TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE qty ON invoice_return_line TYPE decimal READONLY ASSERT $value > 0dec;
+DEFINE FIELD OVERWRITE net ON invoice_return_line TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
+DEFINE FIELD OVERWRITE vat ON invoice_return_line TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
+DEFINE FIELD OVERWRITE withheld ON invoice_return_line TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
 DEFINE INDEX OVERWRITE invoice_return_line_of ON invoice_return_line FIELDS document, line UNIQUE;
 DEFINE INDEX OVERWRITE invoice_return_line_on ON invoice_return_line FIELDS invoice;
 DEFINE EVENT OVERWRITE invoice_return_line_never_more_than_invoiced ON TABLE invoice_return_line
@@ -1221,6 +1291,7 @@ DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::no
 DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
+DEFINE FIELD OVERWRITE base_withheld ON invoice_note TYPE option<int> READONLY;
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;
@@ -1254,7 +1325,14 @@ DEFINE FIELD OVERWRITE document ON invoice_note_line TYPE record<invoice_note>
 DEFINE FIELD OVERWRITE invoice ON invoice_note_line TYPE record<invoice>;
 DEFINE FIELD OVERWRITE line ON invoice_note_line TYPE record<invoice_line>
     ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE allocation_version ON invoice_note_line TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE net ON invoice_note_line TYPE decimal ASSERT $value > 0dec;
+-- NONE on notes issued before version 39. The code and fraction live on
+-- the immutable invoice line. Only new notes carry them.
+DEFINE FIELD OVERWRITE withheld ON invoice_note_line TYPE option<decimal>
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec) READONLY;
+DEFINE FIELD OVERWRITE vat ON invoice_note_line TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec);
 DEFINE INDEX OVERWRITE invoice_note_line_of ON invoice_note_line FIELDS document, line UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_line_on ON invoice_note_line FIELDS invoice;
 DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_note_line
@@ -1263,10 +1341,7 @@ DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_not
         IF $after.line.invoice != $after.invoice OR $after.invoice != $after.document.invoice {
             THROW '{"code":"invoice.no_such_line","field":"line"}'
         };
-        -- The cap is the original lines' gross plus the cash-rounding plug,
-        -- not what is still open and not what a goods return already took
-        -- off. Earlier credit notes count; a debit note does not raise the
-        -- cap. A negative plug shrinks the cap.
+        -- Keep the cash-rounding limit as well as the line's remaining net.
         IF $after.document.direction = 'credit' {
             LET $invoice = $after.invoice;
             LET $places = $invoice.places ?? 2;
@@ -1333,7 +1408,8 @@ DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_not
             LET $gross = IF array::len($unkept) = 0 AND $invoice.state != 'draft' THEN $kept_gross
                 ELSE $lines END + ($invoice.rounding ?? 0dec);
             LET $credited = <decimal> math::sum(
-                SELECT VALUE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
+                SELECT VALUE IF vat != NONE THEN net + vat
+                    ELSE IF (line.vat_formula ?? '') != '' AND line.issued_net != NONE
                         AND line.issued_vat != NONE AND line.issued_net != 0dec THEN
                         fn::money_half_up(net, $places)
                         + fn::money_half_up(net * (line.issued_vat / line.issued_net), $places)
@@ -1342,6 +1418,17 @@ DEFINE EVENT OVERWRITE invoice_note_line_within_the_invoice ON TABLE invoice_not
                 WHERE invoice = $after.invoice AND document.direction = 'credit');
             IF $credited > $gross {
                 THROW '{"code":"invoice.credit_exceeds_invoice","field":"net"}'
+            };
+            -- The action also checks older invoices without frozen line amounts.
+            IF $after.line.issued_net != NONE {
+                LET $price_net = <decimal> math::sum(SELECT VALUE net FROM invoice_note_line
+                    WHERE line = $after.line AND document.direction = 'credit');
+                LET $returned_net = <decimal> math::sum(SELECT VALUE
+                    net ?? fn::money_half_up(line.issued_net * (qty / line.qty), $places)
+                    FROM invoice_return_line WHERE line = $after.line AND document.voided_at = NONE);
+                IF $price_net + $returned_net > $after.line.issued_net {
+                    THROW '{"code":"invoice.credit_exceeds_line","field":"net"}'
+                };
             };
         };
     };

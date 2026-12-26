@@ -25,11 +25,15 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
+use crate::allocation::Closing;
+
 /// One document, as the ledger posts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToPost {
     /// `invoice:<id>`, `payment:<id>`, `refund:<id>`, `fx:<id>` (of a payment
-    /// or a refund), `return:<id>`, `note:<id>` or `rounding:<id>`.
+    /// or a refund), `return:<id>`, `note:<id>`, `rounding:<id>`, or
+    /// `closing:<document>:<line>`, what older reversals left of a line that
+    /// document ended.
     pub document: String,
     /// Which posting profile: `sale.home`, `sale.abroad`, `return.supplier`,
     /// `payment.<method>`, `return.invoice`, `return.slip`, `credit.price`,
@@ -120,7 +124,7 @@ async fn stored(handle: &Handle, table: &str, id: &str) -> Result<Stored> {
             handle
                 .conn()
                 .query(
-                    "SELECT base_settled, base_gross, base_vat
+                    "SELECT base_settled, base_gross, base_vat, base_withheld
                      FROM type::record('invoice_note', $id)",
                 )
                 .bind(("id", id.to_string()))
@@ -171,29 +175,27 @@ async fn return_stored(
     )
 }
 
-/// A price note's net, VAT and gross as it stored them: a credit's gross is
-/// what it takes off 120, a debit's is its own conversion; the VAT is its
-/// own, and revenue takes the rest.
+/// A credit stores its share of 120, a debit its gross. Notes before
+/// schema 39 withheld nothing, even when their sale did.
 async fn note_stored(
     handle: &Handle,
     id: &str,
     direction: &str,
     places: u32,
-) -> Result<Option<(Decimal, Decimal, Decimal)>> {
+) -> Result<Option<(Decimal, Decimal, Decimal, Decimal)>> {
     let found = stored(handle, "invoice_note", id).await?;
+    let held = amount(found.base_withheld.unwrap_or_default(), places);
     let gross = if direction == "debit" {
-        found.base_gross
+        found.base_gross.map(|gross| amount(gross, places))
     } else {
-        found.base_settled
+        found
+            .base_settled
+            .map(|settled| amount(settled, places) + held)
     };
-    Ok(match (gross, found.base_vat) {
-        (Some(gross), Some(vat)) => Some((
-            amount(gross, places) - amount(vat, places),
-            amount(vat, places),
-            amount(gross, places),
-        )),
-        _ => None,
-    })
+    Ok(gross.zip(found.base_vat).map(|(gross, vat)| {
+        let vat = amount(vat, places);
+        (gross - vat, vat, held, gross)
+    }))
 }
 
 fn amount(minor: i64, places: u32) -> Decimal {
@@ -253,6 +255,32 @@ fn exchange_difference(of: &ToPost, id: &str, difference: Decimal) -> ToPost {
         other: Decimal::ZERO,
         withheld: Decimal::ZERO,
         ..of.clone()
+    }
+}
+
+/// What older reversals left of a line, as its own document: a price credit's
+/// amounts, signed, on the day the line ended.
+fn closing_entry(of: Closing, partner: &str, company: &str, places: u32) -> ToPost {
+    let withheld = amount(of.base_withheld, places);
+    let gross = amount(of.base_settled, places) + withheld;
+    let vat = amount(of.base_vat, places);
+    ToPost {
+        document: format!("closing:{}:{}", of.document, of.position),
+        profile: of.profile,
+        day: of.day,
+        partner: partner.to_string(),
+        reference: of.words,
+        live: true,
+        undone_on: None,
+        net: gross - vat,
+        vat,
+        other: Decimal::ZERO,
+        gross,
+        withheld,
+        account: None,
+        debit_of: None,
+        contra: None,
+        company: Some(company.to_string()),
     }
 }
 
@@ -331,14 +359,19 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     #[derive(Deserialize, SurrealValue)]
     struct Issued {
         id: String,
+        partner: String,
+        base_currency: String,
         differences: Vec<Difference>,
+        closings: Vec<Closing>,
     }
     // Invoices that were issued: those standing, and those cancelled since.
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, settlement_fx ?? [] AS differences, number FROM invoice
+            "SELECT record::id(id) AS id, record::id(partner) AS partner, base_currency, number,
+                    settlement_fx ?? [] AS differences, reversal_closings ?? [] AS closings
+             FROM invoice
              WHERE number != NONE AND brought != true {READ_AND} ORDER BY number"
         ))
         .bind(("xl_open", open))
@@ -349,7 +382,23 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     // What the goods of our returns took off the stock, asked of purchase
     // once, at the first return that needs it.
     let mut sent_back: Option<std::collections::HashMap<String, Decimal>> = None;
-    for Issued { id, differences } in issued {
+    for Issued {
+        id,
+        partner,
+        base_currency,
+        differences,
+        closings,
+    } in issued
+    {
+        // Posted by the profile of the note or the return that ended the line,
+        // which a counter sale's invoice has too.
+        if !closings.is_empty() {
+            let company = crate::invoices::company_of(handle, &id).await?;
+            let places = places_of(&base_currency).await?;
+            for closing in closings {
+                out.push(closing_entry(closing, &partner, &company, places));
+            }
+        }
         // A counter sale already posted the revenue, the VAT and the money
         // (spec 088). Issuing the draft must not post them again.
         if crate::invoices::paid_by_counter_sale(handle, &id).await? {
@@ -648,14 +697,15 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let places = places_of(&note.base_currency).await?;
         // Stored when it was issued; a note an older build issued converts
         // its net and its VAT each.
-        let (net, vat, gross) = match note_stored(handle, &id, &note.direction, places).await? {
-            Some(found) => found,
-            None => {
-                let net = in_base(note.net, note.rate, places);
-                let vat = in_base(note.vat, note.rate, places);
-                (net, vat, net + vat)
-            }
-        };
+        let (net, vat, withheld, gross) =
+            match note_stored(handle, &id, &note.direction, places).await? {
+                Some(found) => found,
+                None => {
+                    let net = in_base(note.net, note.rate, places);
+                    let vat = in_base(note.vat, note.rate, places);
+                    (net, vat, Decimal::ZERO, net + vat)
+                }
+            };
         let abroad = note.profile == "export";
         let profile = match (note.direction.as_str(), abroad) {
             ("debit", true) => "debit.note.abroad",
@@ -675,7 +725,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             vat,
             other: Decimal::ZERO,
             gross,
-            withheld: Decimal::ZERO,
+            withheld,
             account: None,
             debit_of: None,
             contra: None,
@@ -739,7 +789,9 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
              ORDER BY number;
              SELECT VALUE record::id(id) FROM invoice_return
              WHERE document_on >= $from AND document_on <= $to AND {THROUGH_INVOICE}
-             ORDER BY id;",
+             ORDER BY id;
+             SELECT VALUE record::id(id) FROM invoice
+             WHERE reversal_closings != NONE AND brought != true {READ_AND} ORDER BY number;",
         ))
         .bind(("from", from.to_string()))
         .bind(("to", to.to_string()))
@@ -749,6 +801,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         .map_err(AppError::from)?;
     let issued: Vec<String> = response.take(0).map_err(AppError::from)?;
     let returned: Vec<String> = response.take(1).map_err(AppError::from)?;
+    let closed: Vec<String> = response.take(2).map_err(AppError::from)?;
     let noted = crate::notes::issued_between(handle, from, to).await?;
     for id in issued {
         let invoice = crate::invoices::get(handle, &id).await?;
@@ -804,6 +857,32 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
             });
         }
     }
+    // What older reversals left of a line's net, on the day the line ended.
+    for id in closed {
+        let invoice = crate::invoices::get(handle, &id).await?;
+        let places = crate::invoices::places_of(handle, &invoice.row.base_currency).await?;
+        for closing in crate::allocation::closings_of(handle, &id).await? {
+            if closing.day.as_str() < from || closing.day.as_str() > to {
+                continue;
+            }
+            let line = invoice
+                .lines
+                .iter()
+                .find(|line| line.row.id == closing.line);
+            let entry = closing_entry(closing, &invoice.row.partner, "", places);
+            if entry.net.is_zero() {
+                continue;
+            }
+            out.push(Sold {
+                product: line.and_then(|line| line.row.product.clone()),
+                description: line.map_or_else(String::new, |line| line.row.description.clone()),
+                partner: entry.partner,
+                partner_name: invoice.row.customer_name.clone(),
+                net: -entry.net,
+                qty: Decimal::ZERO,
+            });
+        }
+    }
     // A price credit reduces what the product earned, by the note's net.
     // A price debit adds it, so a profit by product meets the books.
     for id in noted {
@@ -823,7 +902,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         };
         let posted = note_stored(handle, &id, &note.direction, places)
             .await?
-            .map(|(net, _, _)| net);
+            .map(|(net, _, _, _)| net);
         for (line, net) in note
             .lines
             .iter()

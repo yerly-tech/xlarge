@@ -107,9 +107,10 @@ pub(crate) struct Settled {
     pub returned_withheld: Decimal,
     pub payments: Vec<Payment>,
     pub returns: Vec<ReturnRow>,
-    /// Price credit notes, a gross: net plus VAT at the original rate.
+    /// Price credit notes, net of withholding, and what older reversals left
+    /// of a line that has ended since.
     pub credited: Decimal,
-    /// Price debit notes, a gross. They raise what is owed.
+    /// Price debit notes, net of withholding. They raise what is owed.
     pub debited: Decimal,
 }
 
@@ -124,6 +125,9 @@ pub(crate) async fn settled(
 ) -> Result<Settled> {
     #[derive(Deserialize, SurrealValue)]
     struct Back {
+        net: Option<Decimal>,
+        vat: Option<Decimal>,
+        withheld: Option<Decimal>,
         line: String,
         qty: Decimal,
     }
@@ -134,7 +138,7 @@ pub(crate) async fn settled(
                  WHERE invoice = type::record('invoice', $id) ORDER BY created_at;
              SELECT {RETURN_FIELDS} FROM invoice_return
                  WHERE invoice = type::record('invoice', $id) ORDER BY created_at;
-             SELECT record::id(line) AS line, qty FROM invoice_return_line
+             SELECT record::id(line) AS line, qty, net, vat, withheld FROM invoice_return_line
                  WHERE invoice = type::record('invoice', $id) AND document.voided_at = NONE;"
         ))
         .bind(("id", invoice.to_string()))
@@ -143,8 +147,21 @@ pub(crate) async fn settled(
     let payments: Vec<Payment> = response.take(0).map_err(AppError::from)?;
     let returns: Vec<ReturnRow> = response.take(1).map_err(AppError::from)?;
     let back: Vec<Back> = response.take(2).map_err(AppError::from)?;
-    let credited = crate::notes::credited(handle, invoice, places, lines).await?;
-    let debited = crate::notes::debited(handle, invoice, places, lines).await?;
+    let (mut credited, mut debited) = (Decimal::ZERO, Decimal::ZERO);
+    let notes = crate::notes::of_invoice(handle, invoice, places, lines).await?;
+    if !notes.is_empty() || !back.is_empty() {
+        for closing in crate::allocation::closings_of(handle, invoice).await? {
+            credited += crate::allocation::amount(closing.payable()?, places);
+        }
+    }
+    for note in notes {
+        let payable = note.net + note.vat - note.withheld;
+        if note.direction == "debit" {
+            debited += payable;
+        } else {
+            credited += payable;
+        }
+    }
     let paid = payments
         .iter()
         .filter(|payment| payment.live)
@@ -158,8 +175,8 @@ pub(crate) async fn settled(
             .find(|line| line.row.id == came.line)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (net, vat, held) = returned_part(line, came.qty, places)?;
-        returned += net + vat;
-        returned_withheld += held;
+        returned += came.net.unwrap_or(net) + came.vat.unwrap_or(vat);
+        returned_withheld += came.withheld.unwrap_or(held);
     }
     Ok(Settled {
         paid,
@@ -264,4 +281,6 @@ pub(crate) use payments::{
     PAYMENT_RECORDED, PAYMENT_VOIDED, REFUND_RECORDED, payment_write, refund_write, void_write,
 };
 pub use payments::{payment, record_payment, void_payment};
+#[cfg(test)]
+pub(crate) use returns::return_taxes;
 pub use returns::{add_return_line, get_return, return_sheet, start_return, void_return};

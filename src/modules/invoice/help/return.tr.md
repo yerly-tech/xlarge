@@ -18,6 +18,8 @@ Müşteri faturaladığınız malın bir kısmını geri gönderdiğinde iadeyi 
 ## Bilmeniz gerekenler
 - Bir satırdan, faturalanandan daha önce geri gelenler düşüldükten sonra kalandan fazlası iade edilemez. Ekran her satır için **Faturalanan**, **Geri gelen** ve **Daha gelebilecek** miktarları gösterir.
 - İade, bir satırın geri gelen kısmını faturalandığı gibi, KDV ve varsa sadakat indirimi dahil, geri verir; KDV dahil 120.00 fiyatlı bir ürün iade edilirse 120.00 geri verir.
+- Bir satır parça parça geri gelirse iadeler ve fiyat alacak notları, o ana kadar geri alınan tutarın KDV'sini birlikte, tek yuvarlamayla geri verir. Bu yüzden iki eşit iade arasında bir kuruş fark olabilir; hepsinin toplamı satırın KDV'sine tam eşittir.
+- Bu kuraldan önce kaydedilen iadeler ve fiyat alacak notları tek tek yuvarlanmıştı. Böyle bir satırın son kısmı geri gelince onlardan kalan fark, yevmiyeye eski bir farkı kapattığını söyleyen ayrı bir kayıt olarak yazılır. Eski belgeler değişmez, müşterinin hesabı sıfırda kapanır.
 - Bir müşterinin aynı numaralı iade faturası ikinci kez kaydedilemez.
 - İade ileri bir tarihe yazılamaz.
 - İade değiştirilmez ve silinmez. Yanlışsa sahip ya da yönetici gerekçesini yazarak **İadeyi iptal et** ile iptal eder.

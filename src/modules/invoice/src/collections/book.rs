@@ -44,7 +44,8 @@ async fn read_book_searched(
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, number, record::id(partner) AS partner, customer_name,
-                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on
+                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on,
+                    reversal_closings ?? [] AS closings
                  FROM invoice WITH INDEX invoice_state
                  WHERE {RECEIVABLES_SEARCH}{READ_AND} ORDER BY id LIMIT $limit;
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
@@ -57,10 +58,10 @@ async fn read_book_searched(
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
-                    line.issued_withheld AS issued_withheld
+                    line.issued_withheld AS issued_withheld, net, vat, withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, net, line.vat_rate AS vat_rate,
+             SELECT record::id(invoice) AS invoice, net, vat, withheld, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
@@ -98,7 +99,8 @@ async fn read_book_all(
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, number, record::id(partner) AS partner, customer_name,
-                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on
+                    currency, places, rounding ?? 0dec AS rounding, issued_on, due_on,
+                    reversal_closings ?? [] AS closings
                  FROM invoice WHERE state = 'issued' AND kind != 'return'{READ_AND} ORDER BY id DESC;
              SELECT record::id(invoice) AS invoice, qty, unit_price, discount, vat_rate,
                     withholding_fraction, line_kind ?? 'product' AS line_kind, signed_gross, position,
@@ -110,10 +112,10 @@ async fn read_book_all(
                     line.unit_price AS unit_price, line.discount AS discount,
                     line.vat_rate AS vat_rate, line.withholding_fraction AS withholding_fraction,
                     line.issued_net AS issued_net, line.issued_vat AS issued_vat,
-                    line.issued_withheld AS issued_withheld
+                    line.issued_withheld AS issued_withheld, net, vat, withheld
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued' AND invoice.kind != 'return' AND {THROUGH_INVOICE};
-             SELECT record::id(invoice) AS invoice, net, line.vat_rate AS vat_rate,
+             SELECT record::id(invoice) AS invoice, net, vat, withheld, line.vat_rate AS vat_rate,
                     line.vat_formula AS vat_formula, line.issued_net AS issued_net,
                     line.issued_vat AS issued_vat, document.direction AS direction
                  FROM invoice_note_line
@@ -143,6 +145,7 @@ struct BookHead {
     rounding: Decimal,
     issued_on: Option<String>,
     due_on: String,
+    closings: Vec<crate::allocation::Closing>,
 }
 #[derive(Deserialize, SurrealValue)]
 struct BookCharge {
@@ -169,6 +172,9 @@ impl BookCharge {
 /// A returned quantity, with the line it came back from.
 #[derive(Deserialize, SurrealValue)]
 struct BookBack {
+    net: Option<Decimal>,
+    vat: Option<Decimal>,
+    withheld: Option<Decimal>,
     invoice: String,
     qty: Decimal,
     line_qty: Decimal,
@@ -188,6 +194,8 @@ struct BookPaid {
 }
 #[derive(Deserialize, SurrealValue)]
 struct BookCredit {
+    vat: Option<Decimal>,
+    withheld: Option<Decimal>,
     invoice: String,
     net: Decimal,
     vat_rate: Decimal,
@@ -308,8 +316,8 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
             }
         };
         let sum = sums.entry(line.invoice.as_str()).or_default();
-        sum.returned += net + vat;
-        sum.returned_withheld += held;
+        sum.returned += line.net.unwrap_or(net) + line.vat.unwrap_or(vat);
+        sum.returned_withheld += line.withheld.unwrap_or(held);
     }
     // An issued invoice reads what its lines kept when it was issued: the
     // screen's arithmetic, with the tax policy, a formula tax and a loyalty
@@ -394,10 +402,11 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
             *at,
         )?;
         let sum = sums.entry(line.invoice.as_str()).or_default();
+        let payable = net + line.vat.unwrap_or(vat) - line.withheld.unwrap_or_default();
         if line.direction == "debit" {
-            sum.debited += net + vat;
+            sum.debited += payable;
         } else {
-            sum.credited += net + vat;
+            sum.credited += payable;
         }
     }
     let today = ctx.today().to_string();
@@ -408,6 +417,9 @@ async fn book(ctx: &Ctx, search: Option<(&str, Option<u32>)>) -> Result<Vec<Rece
         let at = places.get(head.id.as_str()).copied().unwrap_or(2);
         let mut sums = sums.get(head.id.as_str()).copied().unwrap_or_default();
         sums.gross += head.rounding;
+        for closing in &head.closings {
+            sums.credited += crate::allocation::amount(closing.payable()?, at);
+        }
         sums.gross.rescale(at);
         sums.withheld.rescale(at);
         sums.credited.rescale(at);
@@ -580,7 +592,8 @@ mod book_company {
             NewReturnLine {
                 id: back.row.id,
                 position: 1,
-                qty: d("1"),
+                // Leave room for the price credit on the same line below.
+                qty: d("0.5"),
             },
         )
         .await?;
