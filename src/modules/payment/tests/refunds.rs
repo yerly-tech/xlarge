@@ -1723,3 +1723,35 @@ async fn a_refund_in_dinars_is_one_the_invoice_can_record() -> Result<()> {
     assert_eq!(open().await?, d("1.01"));
     Ok(())
 }
+
+/// 1.005 dinars taken for an invoice that counts at two places, as an earlier
+/// version let them be: the invoice never records them, and they are given
+/// back to the last fils. No new payment is taken so.
+#[tokio::test]
+async fn a_payment_in_fils_is_given_back_to_its_last_one() -> Result<()> {
+    let db = november().await?;
+    let w = crate::fx::with_base(&db, "10", "41.50", "KWD", "TRY").await?;
+    crate::fx::rate_today(&w, "KWD", "41.50").await?;
+    let err = engine::begin(&w.owner, "transfer", "invoice", &w.invoice, 1005, "KWD")
+        .await
+        .expect_err("a third decimal");
+    assert_eq!(err.code, "payment.amount_places");
+    let taken = engine::begin(&w.owner, "transfer", "invoice", &w.invoice, 1010, "KWD").await?;
+    w.handle
+        .conn()
+        .query("OPTION IMPORT; UPDATE payment_transaction SET amount_kurus = 1005")
+        .await?
+        .check()?;
+    engine::confirm(&w.owner, &taken.id).await?;
+    for (given, back, state) in [
+        (2, 2, "partly_refunded"),
+        (1002, 1004, "partly_refunded"),
+        (1, 1005, "refunded"),
+    ] {
+        let now = engine::refund(&w.owner, &taken.id, given).await?;
+        assert_eq!((now.refunded_kurus, now.state.as_str()), (back, state));
+    }
+    let invoice = invoices::get(&w.handle, &w.invoice).await?;
+    assert_eq!((invoice.open, invoice.paid), (d("10.00"), d("0")));
+    Ok(())
+}

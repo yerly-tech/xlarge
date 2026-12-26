@@ -153,6 +153,7 @@ async fn begin_with_key(
         return Err(AppError::new("payment.demo_live"));
     }
     invoice_needs(ctx, document_kind, document_id, amount_kurus).await?;
+    invoice_counts(ctx, document_kind, document_id, amount_kurus).await?;
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
     let link = ids::new_id();
     // A transfer has nothing to show until the document's company named an
@@ -217,6 +218,32 @@ async fn invoice_needs(ctx: &Ctx, kind: &str, id: &str, amount_kurus: i64) -> Re
         return Ok(());
     }
     xlarge_module_invoice::published::check_down_payment(ctx, id, amount_kurus).await
+}
+
+/// Money an invoice cannot record is not asked for. Asked when a payment is
+/// opened and not when it lands: what has been paid is taken in, and can be
+/// given back whole.
+async fn invoice_counts(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    if kind != "invoice" {
+        return Ok(());
+    }
+    // An invoice that cannot be read is not judged here, as it never was.
+    match xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), id).await {
+        Ok(invoice) if !counts(&invoice, minor_units)? => {
+            Err(AppError::new("payment.amount_places").on_field("amountKurus"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether the invoice can record this many of its currency's minor units: it
+/// may count at fewer places than the currency has.
+fn counts(
+    invoice: &xlarge_module_invoice::published::InvoiceToPay,
+    minor_units: i64,
+) -> Result<bool> {
+    let amount = decimal_of(minor_units, invoice.places)?;
+    Ok(i64::from(amount.normalize().scale()) <= invoice.counted)
 }
 
 /// The company a payment for this document is made to: the company of the
@@ -363,8 +390,9 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         }
         // Before the provider is asked: a refund the invoice cannot record
         // would leave the money given back and the invoice still paid.
-        let asked = decimal_of(asked_kurus, invoice.places)?;
-        if i64::from(asked.normalize().scale()) > invoice.counted {
+        // A payment taken finer than that was never recorded on it, so it is
+        // given back to its last minor unit, beside the invoice.
+        if counts(&invoice, attempt.amount_kurus)? && !counts(&invoice, asked_kurus)? {
             return Err(AppError::new("payment.amount_places").on_field("amount"));
         }
         Some(invoice)
@@ -384,14 +412,17 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 // Only continue an unlinked refund with a known refusal.
                 // A later correction must never attach the gross payment.
                 refused = match attempt.unrecorded.as_deref() {
-                    Some(code @ ("invoice.not_issued" | "invoice.pays_more_than_open")) => {
-                        Some(code)
-                    }
+                    Some(
+                        code @ ("invoice.not_issued"
+                        | "invoice.pays_more_than_open"
+                        | "invoice.amount_places"),
+                    ) => Some(code),
                     _ => return Err(unrecorded()),
                 };
                 None
             }
             None if invoice.cancelled
+                || !counts(&invoice, attempt.amount_kurus)?
                 || (invoice.issued
                     && decimal_of(attempt.amount_kurus, invoice.places)? > invoice.open) =>
             {
@@ -399,6 +430,8 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 // across partial refunds even if the invoice later reopens.
                 refused = Some(if invoice.cancelled {
                     "invoice.not_issued"
+                } else if !counts(&invoice, attempt.amount_kurus)? {
+                    "invoice.amount_places"
                 } else {
                     "invoice.pays_more_than_open"
                 });
