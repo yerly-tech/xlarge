@@ -16,10 +16,12 @@ all-features = false
 # The RustSec advisories in today's build that do not reach this product.
 # docs/advisories.toml is the source: it holds the full reason, the version with
 # the fix and the day to look again. This list repeats its ids, and
-# src/platform/tests/advisories.rs fails when the two differ.
+# src/platform/tests/advisories.rs fails when the two differ. It is the
+# workspace's: the phone app is built from a lock of its own, which has another
+# rsa in it, and its list is src/apps/phone/safe/deny.toml.
 [advisories]
 ignore = [
-    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 is only in surrealdb's WebAssembly JWT backend, which no build here compiles" },
+    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 is only in surrealdb's WebAssembly JWT backend, which no build of this workspace compiles" },
     { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 reads only typst bibliography styles, which this product does not accept from users" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 reads only typst bibliography styles, which this product does not accept from users" },
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 is only in surrealdb's WebAssembly JWT backend, which no build here compiles" },
