@@ -44,7 +44,7 @@ async fn pressed(
 
 /// The same, with both things the door says beside an answer: the request it
 /// waits for, and what became of the write.
-async fn said_of(
+pub(crate) async fn said_of(
     fixture: &Fixture,
     token: &str,
     action: &str,
