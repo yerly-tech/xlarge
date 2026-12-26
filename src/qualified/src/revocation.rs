@@ -12,7 +12,7 @@ use crate::certificate::{Certificate, full_names};
 use crate::der::{self, Item, Malformed, Reader};
 
 /// How far two clocks may be apart.
-pub(crate) const SKEW: i64 = 5 * 60;
+const SKEW: i64 = 5 * 60;
 /// How long an answer that names no next one is in date.
 const DEFAULT_LIFE: i64 = 24 * 3600;
 /// The longest list that is read. National CRLs run to several megabytes.
@@ -56,20 +56,76 @@ impl Status {
     }
 }
 
+/// The first and the last moment of something.
+type Span = (i64, i64);
+
+/// The dates of an answer, of either kind. The rules about them are here and
+/// nowhere else. An answer that breaks one is no answer, so it says neither
+/// "good" nor anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Dates {
+    this_update: i64,
+    until: i64,
+    /// When it was signed. For a list that is the day it is of.
+    produced_at: i64,
+    /// The certificate that signed it.
+    signer: Span,
+    /// The certificate it is about.
+    about: Span,
+}
+
+/// Whether two clocks may agree on this order.
+pub(crate) fn is_not_after(earlier: i64, later: i64) -> bool {
+    earlier <= later.saturating_add(SKEW)
+}
+
+impl Dates {
+    /// Whether an honest answer can have these dates, whenever it is read. The
+    /// two ends are of one clock, so there is nothing to forgive.
+    fn are_in_order(&self, status: Status) -> bool {
+        self.this_update <= self.until
+            && is_not_after(self.this_update, self.produced_at)
+            // Before a certificate began, nobody could say what became of it.
+            && is_not_after(self.about.0, self.this_update)
+            && self.signer.0 <= self.produced_at
+            && self.produced_at <= self.signer.1
+            // Once it has ended its issuer may forget it.
+            && (status != Status::Good || is_not_after(self.this_update, self.about.1))
+    }
+
+    /// Whether the answer says something about `moment` and was there at
+    /// `known`: it was in date at the moment, or was given after it. Who
+    /// signed it has to be in date at `used`.
+    fn fit(&self, moment: i64, known: i64, used: i64) -> bool {
+        is_not_after(self.this_update, known)
+            && is_not_after(self.produced_at, known)
+            && (self.this_update >= moment || self.until >= moment)
+            && is_not_after(self.signer.0, used)
+            && is_not_after(used, self.signer.1)
+    }
+}
+
 /// A usable answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Answer {
     pub(crate) status: Status,
-    this_update: i64,
-    until: i64,
+    dates: Dates,
 }
 
 impl Answer {
-    /// Whether the answer says something about `moment` and was there at
-    /// `known`: it was in date at the moment, or was given after it.
+    fn new(status: Status, dates: Dates) -> Option<Self> {
+        dates.are_in_order(status).then_some(Self { status, dates })
+    }
+
+    /// Whether it can be heard about `moment` by somebody who has it since
+    /// `known` and uses it then.
     pub(crate) fn is_about(&self, moment: i64, known: i64) -> bool {
-        self.this_update <= known.saturating_add(SKEW)
-            && (self.this_update >= moment || self.until >= moment)
+        self.is_about_for(moment, known, known)
+    }
+
+    /// The same when it is used for another time than it was known at.
+    pub(crate) fn is_about_for(&self, moment: i64, known: i64, used: i64) -> bool {
+        self.dates.fit(moment, known, used)
     }
 }
 
@@ -225,18 +281,16 @@ fn read_ocsp(
                 && found.usage.is_none_or(|usage| usage.sign)
                 && found.is_signed_by(issuer).is_ok()
         });
-    let is_signed = std::iter::once(issuer.clone())
+    let signer = std::iter::once(issuer.clone())
         .chain(delegated)
         .filter(|found| is_responder(&responder, found))
-        .any(|found| {
+        .find(|found| {
             algorithm::verify(&found.key, &algorithm, None, signed.whole, signature).is_ok()
-        });
-    if !is_signed {
-        return Err(Malformed);
-    }
+        })
+        .ok_or(Malformed)?;
     let mut found = None;
     for answer in answers {
-        if let Some(answer) = single(answer, certificate, issuer, produced_at)? {
+        if let Some(answer) = single(answer, certificate, issuer, produced_at, &signer)? {
             // Two answers about one certificate: the worse one counts.
             if found.is_none_or(|known: Answer| known.status.is_better_than(answer.status)) {
                 found = Some(answer);
@@ -261,6 +315,7 @@ fn single(
     certificate: &Certificate,
     issuer: &Certificate,
     produced_at: i64,
+    signer: &Certificate,
 ) -> Result<Option<Answer>, Malformed> {
     let mut fields = answer.inside();
     if !is_about(fields.take(der::SEQUENCE)?, certificate, issuer)? {
@@ -289,10 +344,14 @@ fn single(
         _ => return Err(Malformed),
     };
     let status = with_beside(status, beside);
-    if this_update > produced_at.saturating_add(SKEW) || until < this_update {
-        return Err(Malformed);
-    }
-    Ok(usable(status, this_update, until, certificate))
+    let dates = Dates {
+        this_update,
+        until,
+        produced_at,
+        signer: signer.span(),
+        about: certificate.span(),
+    };
+    Answer::new(status, dates).map(Some).ok_or(Malformed)
 }
 
 /// The status, with what the extensions beside it add.
@@ -320,24 +379,6 @@ fn with_beside(status: Status, extensions: Option<&[u8]>) -> Status {
         Ok(status)
     };
     read().unwrap_or(Status::Unclear)
-}
-
-/// Once a certificate has ended its issuer may forget it, so a later "good"
-/// says nothing.
-fn usable(
-    status: Status,
-    this_update: i64,
-    until: i64,
-    certificate: &Certificate,
-) -> Option<Answer> {
-    if status == Status::Good && this_update > certificate.not_after.saturating_add(SKEW) {
-        return None;
-    }
-    Some(Answer {
-        status,
-        this_update,
-        until,
-    })
 }
 
 /// Whether a CertID names this certificate, by whichever hash it uses.
@@ -447,6 +488,7 @@ impl<'a> ListParts<'a> {
 pub(crate) struct List {
     this_update: i64,
     until: i64,
+    issuer: Span,
     /// The part of the issuer's certificates it is about.
     part: Option<Vec<u8>>,
     revoked: BTreeMap<Vec<u8>, Status>,
@@ -505,6 +547,7 @@ impl List {
         let mut list = Self {
             this_update,
             until,
+            issuer: issuer.span(),
             part,
             revoked: BTreeMap::new(),
             is_followed: true,
@@ -558,7 +601,14 @@ impl List {
             (false, Some(_)) => Status::Unclear,
             (false, None) => return None,
         };
-        usable(status, self.this_update, self.until, certificate)
+        let dates = Dates {
+            this_update: self.this_update,
+            until: self.until,
+            produced_at: self.this_update,
+            signer: self.issuer,
+            about: certificate.span(),
+        };
+        Answer::new(status, dates)
     }
 }
 

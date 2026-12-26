@@ -7,10 +7,11 @@
 
 use crate::algorithm::Hash;
 use crate::check::Refusal;
-use crate::evidence::{Answers, Found, is_not_after, random};
+use crate::evidence::{Answers, Found, random};
 use crate::loaded::{Case, Checked, Loaded, bad_stamp, ends, policies};
 use crate::messages;
 use crate::pdf::{File, Kind, append_evidence, append_field};
+use crate::revocation::is_not_after;
 use crate::stamp;
 
 /// Room for one timestamp with its certificates, in bytes.

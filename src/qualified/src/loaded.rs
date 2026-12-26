@@ -8,9 +8,10 @@ use crate::algorithm::Hash;
 use crate::certificate::Certificate;
 use crate::check::Refusal;
 use crate::der;
-use crate::evidence::{Answers, Court, Found, Piece, Role, is_not_after};
+use crate::evidence::{Answers, Court, Found, Piece, Role};
 use crate::messages;
 use crate::pdf::{Carried, Evidence, File, Judged, judge};
+use crate::revocation::is_not_after;
 use crate::signed_data::{self, Content, Flaw, Signed};
 use crate::stamp::{self, Stamp};
 use crate::work::SIGNATURE;
@@ -262,11 +263,15 @@ impl<'a> Case<'a> {
         proven: Option<i64>,
     ) -> Result<(Checked, Found), Refusal> {
         let at = proven.unwrap_or(self.loaded.now);
+        let role = match proven {
+            Some(_) => Role::Signer,
+            None => Role::Unproven,
+        };
         let signer = &self.signed.signer;
         let refuse = |key| Err(Refusal::new(key));
         // What the certificate is comes before what became of it, so nobody
         // is told "not revoked" about a certificate that could never sign.
-        court.chain(signer, &self.signer_roots, at, Role::Signer)?;
+        court.chain(signer, &self.signer_roots, at, role)?;
         if signer.is_authority()
             || signer.is_unfollowed()
             || !signer.usage.is_some_and(|usage| usage.sign)
@@ -277,7 +282,7 @@ impl<'a> Case<'a> {
         if !signer.qualified {
             return refuse(messages::NOT_QUALIFIED);
         }
-        let (path, mut found) = court.try_chain(signer, &self.signer_roots, at, Role::Signer)?;
+        let (path, mut found) = court.try_chain(signer, &self.signer_roots, at, role)?;
         found.extend(certificates(&path));
         let Some(national_id) = signer
             .national_id

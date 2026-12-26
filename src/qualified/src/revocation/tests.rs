@@ -297,3 +297,139 @@ fn what_is_said_beside_a_revocation_is_read() {
     );
     assert_eq!(listed(9, vec![because(1)]), Some(Status::Good));
 }
+
+/// Every order of these moments, a day apart, as the day each falls on.
+fn orders(count: usize) -> Vec<Vec<i64>> {
+    let mut orders = vec![Vec::new()];
+    for _ in 0..count {
+        orders = orders
+            .iter()
+            .flat_map(|order: &Vec<i64>| {
+                (0..count as i64)
+                    .filter(|day| !order.contains(day))
+                    .map(|day| [&order[..], &[day]].concat())
+            })
+            .collect();
+    }
+    orders
+}
+
+/// The certificate begins, the answer is of a time after that, is signed, is
+/// used, and is out of date later. No other order of the five is an answer.
+#[test]
+fn of_all_orders_of_the_dates_one_is_an_answer() {
+    let office = office();
+    let issuer = read(&office.issuer);
+    let ada = |from| {
+        let draft = Draft {
+            from,
+            ..person("Ada", NAMED, 3)
+        };
+        read(&draft.mint(Scheme::P256, Some(&office.issuer)))
+    };
+    let right: Vec<i64> = (0..5).collect();
+    let mut heard = 0;
+    for order in orders(5) {
+        let at: Vec<i64> = order.iter().map(|day| NOW + day * DAY).collect();
+        let [begins, this, produced, used, next] = at[..] else {
+            panic!("five moments");
+        };
+        let said = Said {
+            from: this,
+            produced,
+            until: Some(next),
+            ..Said::good(this)
+        };
+        for signer in [&office.issuer, &office.responder] {
+            let bytes = mint_ocsp(&said, 3, &office.issuer, signer);
+            let answer = ocsp(&bytes, &ada(begins), &issuer, None);
+            let is_heard = answer.is_some_and(|answer| answer.is_about(used, used));
+            assert_eq!(is_heard, order == right, "{order:?}");
+            heard += 1;
+        }
+    }
+    assert_eq!(heard, 240);
+    // A list has no other hour than the one it is of.
+    let right: Vec<i64> = (0..4).collect();
+    for order in orders(4) {
+        let at: Vec<i64> = order.iter().map(|day| NOW + day * DAY).collect();
+        let [begins, this, used, next] = at[..] else {
+            panic!("four moments");
+        };
+        let bytes = mint_crl(&office.issuer, &[], this, next, &[]);
+        let answer = crl(&bytes, &ada(begins), &issuer);
+        let is_heard = answer.is_some_and(|answer| answer.is_about(used, used));
+        assert_eq!(is_heard, order == right, "a list, {order:?}");
+    }
+}
+
+/// The responder's certificate begins, it signs, the answer is used, the
+/// certificate ends. An answer in any other order is nobody's.
+#[test]
+fn a_responder_is_in_date_when_it_signs_and_when_its_answer_is_used() {
+    let office = office();
+    let right: Vec<i64> = (0..4).collect();
+    for order in orders(4) {
+        let at: Vec<i64> = order.iter().map(|day| NOW + day * DAY).collect();
+        let [from, produced, used, to] = at[..] else {
+            panic!("four moments");
+        };
+        let responder = Draft {
+            from,
+            to,
+            ..Draft::new("R", 4, vec![usage(SIGNS), purpose(false, &[ANSWERING])])
+        }
+        .mint(Scheme::P256, Some(&office.issuer));
+        let said = Said {
+            until: Some(NOW + 9 * DAY),
+            ..Said::good(produced)
+        };
+        let bytes = mint_ocsp(&said, 3, &office.issuer, &responder);
+        let heard = office
+            .ask(&bytes)
+            .is_some_and(|answer| answer.is_about(used, used));
+        assert_eq!(heard, order == right, "{order:?}");
+    }
+}
+
+/// Two clocks may be five minutes apart, and the two ends of one answer not.
+#[test]
+fn the_dates_are_forgiven_five_minutes_and_no_more() {
+    let office = office();
+    let begins = NOW - YEAR;
+    const MOST: i64 = 5 * 60;
+    let ask = |this: i64, produced: i64, until: i64| {
+        let said = Said {
+            from: this,
+            produced,
+            until: Some(until),
+            ..Said::good(this)
+        };
+        let answer = office.ask(&mint_ocsp(&said, 3, &office.issuer, &office.responder));
+        answer.is_some_and(|answer| answer.is_about(NOW, NOW))
+    };
+    let look = |this: i64, until: i64| {
+        let list = mint_crl(&office.issuer, &[], this, until, &[]);
+        office
+            .look(&list)
+            .is_some_and(|answer| answer.is_about(NOW, NOW))
+    };
+    let later = NOW + DAY;
+    assert!(
+        ask(NOW + MOST, NOW + MOST, later),
+        "an answer from a fast clock"
+    );
+    assert!(!ask(NOW, NOW + MOST + 1, later), "signed tomorrow");
+    assert!(!ask(NOW + MOST + 1, NOW + MOST, later), "of tomorrow");
+    assert!(ask(NOW + 1, NOW, NOW + 1), "one moment long");
+    assert!(!ask(NOW + 1, NOW + 1, NOW), "ends before it begins");
+    assert!(look(NOW + MOST, later) && !look(NOW + MOST + 1, later));
+    assert!(look(NOW + 1, NOW + 1) && !look(NOW + 1, NOW));
+    // The issuer here began on the same day as the certificate.
+    assert!(ask(begins, begins, later) && look(begins, later));
+    assert!(
+        !ask(begins - MOST - 1, begins, later),
+        "before the certificate"
+    );
+    assert!(!look(begins - MOST - 1, later), "before the certificate");
+}

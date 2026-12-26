@@ -490,3 +490,82 @@ fn a_key_for_one_hash_does_not_sign_with_another() {
         "a shorter salt"
     );
 }
+
+/// The network with another answer about the signer's certificate.
+struct Instead<'w>(&'w World, Vec<u8>);
+
+impl Answers for Instead<'_> {
+    fn ocsp(&self, address: &str, question: &[u8]) -> Option<Vec<u8>> {
+        // The number 3, and then the extensions of the question.
+        let is_signer = question.windows(4).any(|part| part == [2, 1, 3, 0xa2]);
+        if is_signer {
+            Some(self.1.clone())
+        } else {
+            self.0.ocsp(address, question)
+        }
+    }
+    fn crl(&self, address: &str) -> Option<Vec<u8>> {
+        self.0.crl(address).filter(|_| !address.ends_with("issuer"))
+    }
+}
+
+/// An answer whose dates cannot be is no answer. The file is not taken, and
+/// nobody is told that the certificate was revoked either.
+#[test]
+fn an_answer_with_impossible_dates_leaves_the_standing_unknown() {
+    let world = World::new(Scheme::P256);
+    let file = signed(&world);
+    let responder = |from: i64, to: i64| {
+        Draft {
+            from,
+            to,
+            ..Draft::new("R", 4, vec![usage(SIGNS), purpose(false, &[ANSWERING])])
+        }
+        .mint(Scheme::P256, Some(&world.middle))
+    };
+    let far = NOW + 100 * DAY;
+    let said = |from: i64, produced: i64, until: i64| Said {
+        from,
+        produced,
+        until: Some(until),
+        ..Said::good(NOW)
+    };
+    let usual = responder(NOW - YEAR, NOW + YEAR);
+    let begins = NOW - YEAR;
+    for (what, said, by, expected) in [
+        ("as it should be", said(NOW, NOW, far), &usual, None),
+        (
+            "from before the certificate",
+            said(begins - 10 * DAY, begins, NOW + 10 * DAY),
+            &usual,
+            Some(messages::REVOCATION_UNKNOWN),
+        ),
+        (
+            "by a responder of the future",
+            said(NOW, NOW + 150 * DAY, far),
+            &responder(far, NOW + 200 * DAY),
+            Some(messages::REVOCATION_UNKNOWN),
+        ),
+        (
+            "by a responder that has ended",
+            said(NOW - 150 * DAY, NOW - 150 * DAY, far),
+            &responder(begins, NOW - 100 * DAY),
+            Some(messages::REVOCATION_UNKNOWN),
+        ),
+        (
+            "that ends before it begins",
+            said(NOW, NOW, NOW - DAY),
+            &usual,
+            Some(messages::REVOCATION_UNKNOWN),
+        ),
+    ] {
+        let network = Instead(&world, ocsp(&said, 3, &world.middle, by));
+        assert_eq!(
+            world
+                .about(&file, NOW, |loaded| check_loaded(loaded, &network))
+                .err(),
+            expected,
+            "{what}"
+        );
+    }
+}

@@ -79,7 +79,7 @@ impl Purpose {
     fn lets_issue_for(&self, role: Role) -> bool {
         !self.is_named
             || match role {
-                Role::Signer => self.documents,
+                Role::Signer | Role::Unproven => self.documents,
                 Role::Stamp => self.stamps,
             }
     }
@@ -181,6 +181,11 @@ impl Certificate {
             _ => self.unfollowed |= critical,
         }
         Ok(())
+    }
+
+    /// From when to when it is valid.
+    pub(crate) fn span(&self) -> (i64, i64) {
+        (self.not_before, self.not_after)
     }
 
     pub(crate) fn is_valid_at(&self, moment: i64) -> bool {

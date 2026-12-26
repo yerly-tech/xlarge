@@ -14,7 +14,7 @@ use crate::certificate::{Certificate, Links, Print};
 use crate::check::Refusal;
 use crate::messages;
 use crate::pdf::Evidence;
-use crate::revocation::{self, Answer, List, SKEW, Status};
+use crate::revocation::{self, Answer, List, Status};
 use crate::work::{SIGNATURE, Work};
 
 /// Where revocation answers come from. This crate opens no socket.
@@ -45,6 +45,8 @@ pub(crate) type Found = Vec<(Evidence, Rc<[u8]>)>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Signer,
+    /// The signer, when no trusted time says how old the signature is.
+    Unproven,
     /// A stamp loses its worth when its key may have been stolen, even if
     /// that came to light after the stamp (RFC 3161, 4).
     Stamp,
@@ -155,14 +157,17 @@ impl<'a> Court<'a> {
             found.push((kind, bytes));
         }
         for (answer, stamped) in self.carried_about(certificate, issuer)?.iter() {
-            let known = match (stamped, role) {
-                (Some(at), _) => *at,
+            // Whoever gave an answer has to be in date when it is used: when
+            // it was stamped, or, for the evidence of the last stamp, which
+            // nothing covers yet, at the moment it is about.
+            let (known, used) = match (stamped, role) {
+                (Some(at), _) => (*at, *at),
                 // Evidence no stamp covers proves nothing about the signer
                 // once the network is gone.
-                (None, Role::Signer) if self.network.is_none() => continue,
-                (None, _) => self.now,
+                (None, Role::Signer | Role::Unproven) if self.network.is_none() => continue,
+                (None, _) => (self.now, moment),
             };
-            if answer.is_about(moment, known) {
+            if answer.is_about_for(moment, known, used) {
                 heard.push(*answer);
             }
         }
@@ -305,6 +310,12 @@ impl<'a> Court<'a> {
     }
 }
 
+/// Whether a revocation spoils what was done at `moment`.
+///
+/// ETSI EN 319 102-1 V1.3.1, 5.5.4, step 4 a: a signature outlives a revocation
+/// only when a trusted time before it says the signature was there. Without one
+/// the best time known is now, so a key that was stolen counts as stolen from
+/// the start, also when the answer names a later hour.
 fn is_against(answer: &Answer, moment: i64, role: Role) -> bool {
     // The time is the earlier one of the revocation and of the day the key
     // is thought to have been stolen.
@@ -314,7 +325,7 @@ fn is_against(answer: &Answer, moment: i64, role: Role) -> bool {
     // Affiliation changed, superseded, out of use, privilege withdrawn: the
     // key was in good hands until then.
     let harmless = matches!(reason, Some(3 | 4 | 5 | 9));
-    at <= moment || role == Role::Stamp && !harmless
+    at <= moment || role != Role::Signer && !harmless
 }
 
 /// Sixteen random bytes that are a positive number of that length.
@@ -325,9 +336,4 @@ pub(crate) fn random() -> Result<[u8; 16], Refusal> {
         .map_err(|_| Refusal::new(messages::REVOCATION_UNKNOWN))?;
     bytes[0] = bytes[0] & 0x7f | 0x40;
     Ok(bytes)
-}
-
-/// Whether two clocks may agree on this order.
-pub(crate) fn is_not_after(earlier: i64, later: i64) -> bool {
-    earlier <= later.saturating_add(SKEW)
 }
