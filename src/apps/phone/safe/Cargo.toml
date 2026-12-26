@@ -18,8 +18,8 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-security = { version = "0.3.2", default-features = false, features = ["std", "SecBase", "SecItem"] }
 
 # The Keystore, reached through the JNI nsh hands on. The features are those nsh
-# 0.11.1 itself builds this app with (measured on `nsh package --target
-# android`): its defaults would put an editor, a terminal, a WebSocket client and
+# 0.11.0 itself builds this app with (measured on `nsh package --target
+# android`; 0.11.1 is a fix release and was not measured again): its defaults would put an editor, a terminal, a WebSocket client and
 # an updater in the app that nothing in it uses, and naming fewer would hide
 # crates that are in the app from `just licences` and `just advisories`.
 [target.'cfg(target_os = "android")'.dependencies]
