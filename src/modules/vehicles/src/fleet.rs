@@ -50,7 +50,7 @@ pub const FUELS: [&str; 9] = [
 pub const GEARS: [&str; 2] = ["manual", "automatic"];
 
 const FIELDS: &str = "record::id(id) AS id, plate, make, model, year, state, driver, asset, \
-     IF manager = NONE THEN NONE ELSE manager.email END AS manager, odometer, \
+     fn::named(manager) AS manager, odometer, \
      capacity_kg ?? NONE AS capacity_kg, capacity_m3 ?? NONE AS capacity_m3, \
      next_inspection, note, chassis ?? NONE AS chassis, \
      fuel ?? NONE AS fuel, transmission ?? NONE AS transmission, \

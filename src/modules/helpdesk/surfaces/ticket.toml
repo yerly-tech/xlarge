@@ -178,6 +178,7 @@ format = "datetime"
 [[components.columns]]
 field = "author"
 label = "helpdesk.field.author"
+enum_prefix = ""
 
 [[components.columns]]
 field = "body"

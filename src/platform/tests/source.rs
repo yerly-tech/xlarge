@@ -417,6 +417,138 @@ fn nobody_is_recorded_by_their_address() {
     );
 }
 
+/// Who acted on a row may be nobody with an account: the machine, a script, a
+/// dealer's or a customer's own door. `created_by.email` is then nothing, and
+/// one such row stops every read of it into a text that may not be empty. A
+/// PayTR notice did that to a workspace's invoices. So a read of who acted
+/// goes through `fn::named`, or `fn::who` where the row keeps a text.
+///
+/// The files below are of before, and each was read: only a signed-in person
+/// can write those rows, or the text may be empty. Their number only goes down.
+#[test]
+fn who_acted_is_read_by_a_name_even_when_no_person_did() {
+    const ONLY_A_PERSON: [(&str, usize); 43] = [
+        ("modules/assets/src/register.rs", 1),
+        ("modules/attendance/src/accrual.rs", 2),
+        ("modules/attendance/src/leave.rs", 2),
+        ("modules/attendance/src/roster.rs", 2),
+        ("modules/communication/src/addin.rs", 1),
+        ("modules/customer_portal/src/actions.rs", 1),
+        ("modules/documents/src/documents.rs", 3),
+        ("modules/documents/src/post.rs", 1),
+        ("modules/emergency/src/plans.rs", 1),
+        ("modules/equipment/src/bookings.rs", 1),
+        ("modules/expense/src/reinvoice.rs", 1),
+        ("modules/feedback/src/suggestions.rs", 1),
+        ("modules/manufacturing/src/floor.rs", 2),
+        ("modules/ohs/src/incidents.rs", 1),
+        ("modules/ohs/src/risks.rs", 1),
+        ("modules/payment/src/cards.rs", 2),
+        ("modules/payroll/src/rates.rs", 1),
+        ("modules/pos/src/counter.rs", 2),
+        ("modules/pos/src/counter/sessions.rs", 1),
+        ("modules/project/src/work.rs", 1),
+        ("modules/purchase/src/intercompany_pay.rs", 1),
+        ("modules/purchase/src/orders.rs", 1),
+        ("modules/purchase/src/payments.rs", 2),
+        ("modules/purchase/src/requests.rs", 1),
+        ("modules/purchase/src/returns.rs", 1),
+        ("modules/purchase/src/scorecards.rs", 1),
+        ("modules/qms/src/annual.rs", 1),
+        ("modules/qms/src/audits.rs", 3),
+        ("modules/qms/src/capa.rs", 1),
+        ("modules/qms/src/objectives.rs", 2),
+        ("modules/qms/src/reviews.rs", 1),
+        ("modules/qms/src/risks.rs", 2),
+        ("modules/qms/src/satisfaction.rs", 2),
+        ("modules/quality/src/checklists.rs", 3),
+        ("modules/quality/src/complaints.rs", 1),
+        ("modules/trainings/src/courses.rs", 1),
+        ("modules/vehicles/src/fleet.rs", 2),
+        ("modules/workplace/src/cleaning.rs", 1),
+        ("platform/src/agents/memory.rs", 2),
+        ("platform/src/erasure/actions.rs", 3),
+        ("platform/src/import/job.rs", 1),
+        ("platform/src/report_requests.rs", 2),
+        ("platform/src/report_schedules.rs", 1),
+    ];
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = std::collections::BTreeMap::new();
+    for path in product_sources() {
+        let text = std::fs::read_to_string(&path).expect("a source file");
+        let at = path
+            .strip_prefix(&src)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let reads = acted_by_an_account(&text);
+        if reads > 0 {
+            found.insert(at, reads);
+        }
+    }
+    let known: std::collections::BTreeMap<String, usize> = ONLY_A_PERSON
+        .iter()
+        .map(|(file, reads)| ((*file).to_string(), *reads))
+        .collect();
+    let wrong: Vec<String> = found
+        .keys()
+        .chain(known.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|file| found.get(*file) != known.get(*file))
+        .map(|file| {
+            format!(
+                "{file}: {} reads, {} known",
+                found.get(file).unwrap_or(&0),
+                known.get(file).unwrap_or(&0)
+            )
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "a row the machine wrote has nobody's address: read who acted with \
+         `fn::named(created_by) AS …` and give the screen's field `enum_prefix = \"\"`; \
+         a file that has fewer is to be counted down:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// How often `text` reads `by.email AS` or `…_by.name AS`, with or without the
+/// `END` of an `IF` between.
+fn acted_by_an_account(text: &str) -> usize {
+    let mut reads = 0;
+    for column in ["by.email", "by.name"] {
+        for (at, _) in text.match_indices(column) {
+            let word = text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(|before| before == '_' || !(before.is_alphanumeric() || before == '$'));
+            let mut after = text[at + column.len()..].split_whitespace();
+            let next = after.next().unwrap_or("");
+            let whole = text[at + column.len()..].starts_with(char::is_whitespace);
+            if word && whole && (next == "AS" || (next == "END" && after.next() == Some("AS"))) {
+                reads += 1;
+            }
+        }
+    }
+    reads
+}
+
+#[test]
+fn a_read_of_who_acted_is_found_in_each_of_its_shapes() {
+    for (text, reads) in [
+        ("created_by.email AS recorded_by", 1),
+        ("by.name\n   AS by, voided_by.email END AS voided_by", 2),
+        (
+            "fn::named(created_by) AS by, standby.email AS x, $by.email AS y",
+            0,
+        ),
+        ("created_by.email ?? '' AS by, created_by.emails AS z", 0),
+    ] {
+        assert_eq!(acted_by_an_account(text), reads, "{text}");
+    }
+}
+
 /// The same rule for the log, read from every field a log line is given.
 ///
 /// The scan above looks for `principal().email`, and a sign-in names its

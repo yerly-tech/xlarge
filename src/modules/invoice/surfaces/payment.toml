@@ -35,9 +35,9 @@ rows = [
   { field = "currency", label = "invoice.field.currency" },
   { field = "method", label = "invoice.field.method", enum_prefix = "invoice.method." },
   { field = "reference", label = "invoice.field.reference" },
-  { field = "recorded_by", label = "invoice.field.recorded_by" },
+  { field = "recorded_by", label = "invoice.field.recorded_by", enum_prefix = "" },
   { field = "voided_at", label = "invoice.field.voided_at", format = "datetime" },
-  { field = "voided_by", label = "invoice.field.voided_by" },
+  { field = "voided_by", label = "invoice.field.voided_by", enum_prefix = "" },
   { field = "void_reason", label = "invoice.field.void_reason" },
 ]
 

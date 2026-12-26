@@ -107,3 +107,4 @@ label = "quality.field.nonconformity"
 [[components.columns]]
 field = "checked_by"
 label = "quality.field.checked_by"
+enum_prefix = ""
