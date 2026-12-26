@@ -45,7 +45,7 @@ pub async fn drafts_at_the_file_s_places(handle: &Handle) -> Result<()> {
                  IF array::len($finer) = 0 {
                      UPDATE invoice_line SET loyalty_discount = loyalty_discount / $unit
                          WHERE invoice = $draft.id AND (loyalty_discount ?? 0) > 0;
-                     UPDATE $draft.id SET places = 2, version = version + 1;
+                     UPDATE invoice SET places = 2, version = version + 1 WHERE id = $draft.id;
                  };
              };",
         )
