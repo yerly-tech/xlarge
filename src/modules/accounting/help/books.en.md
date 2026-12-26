@@ -2,11 +2,13 @@
 id = "accounting.books"
 module = "accounting"
 lang = "en"
-title = "e-Defter, the VAT return and Ba-Bs are made outside XL"
+title = "The e-Defter file and VAT return are prepared outside XL"
 screens = ["accounting.trial_balance"]
 asks = ["download the berat", "e-ledger for a closed month", "sign the berat"]
 +++
-XL does not make the e-Defter (e-ledger) file, the VAT return (KDV-1) or the Ba-Bs forms, and it sends none of them. An approved provider makes the e-Defter file and its berat. XL keeps the journal, and for a month this screen gives the trial balance.
+XL does not prepare or submit the e-Defter (e-ledger) file or the VAT return (KDV-1). An approved provider makes the e-Defter file and its berat. XL keeps the journal, and for a month this screen gives the trial balance.
+
+Ba-Bs forms are no longer filed for September 2024 or later periods.
 
 ## How to do it
 1. Open **Trial balance**.

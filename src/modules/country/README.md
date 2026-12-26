@@ -4,4 +4,4 @@ A country is a data package a workspace chooses when it opens (spec 186). Commun
 
 `de` is a package id and nothing else. Germany (SKR03, SKR04, USt, XRechnung) is refused until somebody asks. No German account, rate or XML name is stored here.
 
-KDV-1, Ba-Bs and e-Defter are not this package. They are the module `filing`, which is not built yet; by spec 207 amendment 1 it comes to the core when it is. See `src/enterprise/README.md`.
+KDV-1 and e-Defter are not this package. They are the module `filing`, which is not built yet; by spec 207 amendment 1 it comes to the core when it is. See `src/enterprise/README.md`.

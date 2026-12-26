@@ -234,7 +234,7 @@ ledger the same way. The net-style figures are that one ledger's; a TFRS-only
 reclassification or a VUK-only reversal shows on its own screen and never on
 the other, and both stay in the audit chain.
 
-The trial balance says that XL makes no e-Defter file, VAT return or Ba-Bs form
+The trial balance says that XL makes no e-Defter file or VAT return
 (spec 186), and that an approved provider makes the e-Defter file. No module
 here writes a berat or sends one. The journal stays, and the download on that
 screen stays the trial balance. Nothing is signed, and this build holds no

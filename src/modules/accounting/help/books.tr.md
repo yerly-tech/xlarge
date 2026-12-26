@@ -2,11 +2,13 @@
 id = "accounting.books"
 module = "accounting"
 lang = "tr"
-title = "e-Defter, KDV beyannamesi ve Ba-Bs XL dışında hazırlanır"
+title = "e-Defter dosyası ve KDV beyannamesi XL dışında hazırlanır"
 screens = ["accounting.trial_balance"]
 asks = ["berat indir", "kapalı ayın e-defteri", "beratı imzala"]
 +++
-XL e-Defter dosyasını, KDV beyannamesini (KDV-1) ve Ba-Bs formlarını hazırlamaz ve göndermez. e-Defter dosyasını ve beratını onaylı bir sağlayıcı üretir. XL yevmiyeyi tutar; bir ay için bu ekran mizanı verir.
+XL e-Defter dosyasını veya KDV beyannamesini (KDV-1) hazırlamaz ve göndermez. e-Defter dosyasını ve beratını onaylı bir sağlayıcı üretir. XL yevmiyeyi tutar; bir ay için bu ekran mizanı verir.
+
+Eylül 2024 dönemi ve sonraki dönemler için Ba-Bs formları verilmez.
 
 ## Nasıl yapılır
 1. **Mizan**'ı açın.

@@ -217,7 +217,7 @@
 "accounting.nav.profitability" = "Profitability"
 "accounting.nav.kpis" = "Our figures"
 "accounting.title.trial_balance" = "Trial balance"
-"accounting.edefter_is_enterprise" = "XL does not make the e-Defter (e-ledger) file, the VAT return (KDV-1) or the Ba-Bs forms, and it sends none of them. An approved provider makes the e-Defter file and its berat. XL keeps the journal, and the download on this screen is the trial balance."
+"accounting.edefter_is_enterprise" = "XL keeps the journal and lets you download the trial balance here, but it does not prepare or submit the VAT return (KDV-1) or the e-Defter (e-ledger) file, which an approved provider prepares along with its berat."
 "accounting.title.balance_sheet" = "Balance sheet"
 "accounting.title.income_statement" = "Income statement"
 "accounting.title.partner_statement" = "Partner statement"

@@ -31,7 +31,7 @@ The trait lives in community `edocument`; the adapter, `einvoice`, is
 `xlarge-cloud`'s. `einvoice_credential` stays `PERMISSIONS NONE` and is not
 copied into a community table.
 
-Filing is not built (spec 186). KDV-1, Ba-Bs and e-Defter belong to the module
+Filing is not built (spec 186). KDV-1 and e-Defter belong to the module
 `filing`, which depends on `accounting` and `country`; by amendment 1 it comes
 to the core when it is built. This repository does not contain that crate, a
 form box, or a berat byte, and it does not claim to file or to send. The trial
