@@ -361,10 +361,10 @@ Every file, certificate, answer and stamp is minted in the tests.
       none takes 0.01 s, and Poppler shows nothing new for the 14,364 that are
       taken (`pdf::forged::random_changes_are_refused_or_change_nothing`,
       ignored, release build, 2026-12-26)
-- [x] the heaviest uploads take less than half a second on an Apple laptop, the
-      second reading in it
+- [x] the heaviest files take less than 0.8 seconds on a busy Apple laptop and
+      about twice their size in memory, and what we wrote is written again in it
       (`heavy::the_heaviest_uploads_stay_within_time_and_memory`, ignored,
-      release build, 2026-12-26)
+      release build, 2026-12-27)
 - [x] OpenSSL 4.1.1 agrees on the extracted signature, timestamps and answers, and
       this crate takes what OpenSSL signs, answers and stamps
       (`just test-lib xlarge-qualified "openssl_tests -- --ignored --nocapture"`,

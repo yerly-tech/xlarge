@@ -126,15 +126,15 @@ fn added(
     update.finish(waiting)
 }
 
-enum Body {
+enum Body<'p> {
     Value(Value),
-    Stream(Vec<u8>),
+    Stream(&'p [u8]),
 }
 
-struct Update<'f, 'a> {
+struct Update<'f, 'a, 'p> {
     view: View<'f, 'a>,
     next: u32,
-    bodies: BTreeMap<u32, Body>,
+    bodies: BTreeMap<u32, Body<'p>>,
     catalog: Dict,
 }
 
@@ -146,7 +146,7 @@ fn entry(dict: &mut Dict, name: &str, value: Value) {
     dict.insert(name.as_bytes().to_vec(), value);
 }
 
-impl<'f, 'a> Update<'f, 'a> {
+impl<'f, 'a, 'p> Update<'f, 'a, 'p> {
     fn new(file: &'f File<'a>) -> Result<Self, Refusal> {
         let view = file.last();
         Ok(Self {
@@ -193,7 +193,7 @@ impl<'f, 'a> Update<'f, 'a> {
         })
     }
 
-    fn evidence(&mut self, evidence: &[(Evidence, &[u8])]) -> Result<(), Refusal> {
+    fn evidence(&mut self, evidence: &[(Evidence, &'p [u8])]) -> Result<(), Refusal> {
         if evidence.is_empty() {
             return Ok(());
         }
@@ -208,7 +208,7 @@ impl<'f, 'a> Update<'f, 'a> {
             let before = held.len();
             for (_, bytes) in evidence.iter().filter(|(found, _)| *found == kind) {
                 let number = self.number();
-                self.bodies.insert(number, Body::Stream(bytes.to_vec()));
+                self.bodies.insert(number, Body::Stream(bytes));
                 held.push(reference(number));
             }
             if held.len() > before {
@@ -344,7 +344,13 @@ impl<'f, 'a> Update<'f, 'a> {
         self.bodies.insert(root, Body::Value(Value::Dict(catalog)));
         let file = self.view.file;
         let before = &file.bytes[..file.end()];
-        let mut out = Vec::new();
+        // Lists may be long, so there is one copy of them and not a second one
+        // from growing.
+        let pieces = self.bodies.values().map(|body| match body {
+            Body::Value(_) => 0,
+            Body::Stream(data) => data.len(),
+        });
+        let mut out = Vec::with_capacity(pieces.sum::<usize>() + 4 * STAMP_ROOM);
         if before.last() != Some(&b'\n') {
             out.push(b'\n');
         }
@@ -359,7 +365,7 @@ impl<'f, 'a> Update<'f, 'a> {
                     entry(&mut dict, "Length", Value::number(data.len()));
                     Value::Dict(dict).write(&mut out);
                     out.extend(b"\nstream\n");
-                    out.extend(data);
+                    out.extend_from_slice(data);
                     out.extend(b"\nendstream");
                 }
             }
