@@ -12881,6 +12881,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "xlarge-pdf-words"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+]
+
+[[package]]
 name = "xlarge-platform"
 version = "0.1.0"
 dependencies = [
@@ -12946,6 +12953,7 @@ dependencies = [
  "ulid 3.0.0",
  "webauthn-rs",
  "webpki-roots 1.0.12",
+ "xlarge-pdf-words",
  "xlarge-platform",
  "zip",
 ]
@@ -12955,6 +12963,7 @@ name = "xlarge-qualified"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "flate2",
  "hex",
  "rcgen",
  "sha2 0.11.3",
@@ -12964,6 +12973,7 @@ dependencies = [
  "typst-layout",
  "typst-pdf",
  "x509-parser",
+ "xlarge-pdf-words",
  "xlarge-platform",
 ]
 

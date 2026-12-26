@@ -1,0 +1,190 @@
+//! Files that real programs wrote after a page of ours.
+//!
+//! `fixtures/programs` holds the smallest of them. Each program ran once, on
+//! 2026-12-26, with a throwaway key; the name of a file says which. The value
+//! of the signature is blanked, and the tests put one of their own there, so
+//! that the whole check is asked and not only the shape.
+//!
+//! The ignored test asks the same of a folder of any size: `target/programs`
+//! gets the pages, a program signs them into `target/programs/signed` under a
+//! name that begins with that of the page, and the test says what it makes of
+//! each.
+
+use std::path::{Path, PathBuf};
+
+use super::forged::Desk;
+use super::ours::tests::printed;
+use super::tests::{read, refusal, typst_page};
+use super::*;
+use crate::mint::*;
+
+fn folder(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
+}
+
+/// The files of a folder, in the order of their names.
+fn files(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, Vec<u8>)> = entries
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|kind| kind == "pdf"))
+        .map(|path| {
+            let name = path.file_stem().expect("a name").to_string_lossy();
+            (name.into_owned(), std::fs::read(&path).expect("reads"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The file with a signature of ours where the program put its own.
+fn signed_again(desk: &Desk, file: &[u8]) -> Option<Vec<u8>> {
+    let found = read(&desk.sheet, file).ok()?.approval;
+    let covered = [&file[..found.gap.start], &file[found.gap.end..found.end]].concat();
+    let digits = hex::encode(desk.world.sign(&covered, &Style::default()));
+    let room = found.gap.start + 1..found.gap.end - 1;
+    let from = if file[found.gap.start] == b'<' {
+        room.start
+    } else {
+        found.gap.start
+    };
+    let mut file = file.to_vec();
+    file[room].fill(b'0');
+    file[from..from + digits.len()].copy_from_slice(digits.as_bytes());
+    Some(file)
+}
+
+/// What a real program wrote is taken, with a signature in the place where the
+/// program put its own, and it is made to last. A name that ends in `stamp` has
+/// a stamp of nobody on it, so there only the shape is asked.
+#[test]
+fn what_a_real_program_wrote_is_taken() {
+    let found = files(&folder("fixtures/programs"));
+    assert!(found.len() >= 16);
+    for (name, file) in found {
+        let end = b"%%EOF";
+        let ours = file.windows(end.len()).position(|word| word == end);
+        let desk = Desk::on(file[..ours.expect("our end") + end.len()].to_vec());
+        assert_eq!(desk.alone(&file), ["accepted"; 2], "{name}");
+        assert_eq!(refusal(&desk.sheet, &file), "accepted", "{name}");
+        if name.ends_with("stamp") {
+            continue;
+        }
+        let signed = signed_again(&desk, &file).expect("a signature");
+        assert_eq!(desk.verdicts(&signed)[0], "accepted", "{name}");
+        let lasting = desk.lasting(&signed);
+        assert_eq!(desk.verdicts(&lasting), ["accepted"; 2], "{name}");
+    }
+}
+
+/// One step from what a program wrote there is a refusal again. Each step
+/// leaves every address where it was.
+#[test]
+fn a_step_away_from_what_a_program_wrote_is_refused() {
+    let steps = [
+        ("plain-itext7-unseen", "/Tabs/S", "/Tabs/X"),
+        ("plain-itext7-unseen", "/Tabs/S", "/Tabz/S"),
+        // The list of a page's elements was copied, and says something else.
+        (
+            "plain-itext7-unseen",
+            "\n[6 0 R]\nendobj\n4 0",
+            "\n[7 0 R]\nendobj\n4 0",
+        ),
+        (
+            "plain-itext7-unseen",
+            "[0 28 0 R 1 27 0 R]",
+            "[0 27 0 R 1 28 0 R]",
+        ),
+        (
+            "plain-itext7-unseen",
+            "[0 28 0 R 1 27 0 R]",
+            "[2 28 0 R 1 27 0 R]",
+        ),
+        (
+            "plain-itext7-unseen",
+            "[0 28 0 R 1 27 0 R]",
+            "[1 27 0 R]         ",
+        ),
+        ("plain-itext7-unseen", "<</Type/Font>>", "<</Type/Page>>"),
+        ("plain-itext7-unseen", "<</Type/Font>>", "<</Name/Font>>"),
+        ("plain-itext7-unseen", "<rdf:li>pH<", "<rdf:li>pX<"),
+        (
+            "plain-itext7-unseen",
+            "/Keywords(waste, pH)",
+            "/Keywords(waste, pX)",
+        ),
+        ("plain-itext5-unseen", "/DR<<>>>>", "/DX<<>>>>"),
+        ("plain-openpdf1-unseen", "/ID [<52", "/ID [<53"),
+        ("plain-openpdf1-unseen", "72>", "7 >"),
+        ("plain-itext8-field-first-dss-stamp", "/F 128", "/F 160"),
+        ("place-itext8-seen", "/F 132", "/F 128"),
+        ("place-itext7-seen", "/F 132", "/F 156"),
+        ("place-itext5-seen", "/F 132", "/F 148"),
+        // An object right behind our last word begins there.
+        ("plain-pyhanko-unseen", "%%EOF14 0 obj", "%%EOF 4 0 obj"),
+        ("plain-pyhanko-unseen", "%%EOF14 0 obj\n", "%%EOFx4 0 obj\n"),
+    ];
+    let found = files(&folder("fixtures/programs"));
+    for (name, from, to) in steps {
+        let (_, file) = found.iter().find(|(file, _)| file == name).expect(name);
+        let end = b"%%EOF";
+        let ours = file.windows(end.len()).position(|word| word == end);
+        let (ours, theirs) = file.split_at(ours.expect("our end") + end.len());
+        // The words may begin with our own last one.
+        let (from, to) = (
+            from.trim_start_matches("%%EOF"),
+            to.trim_start_matches("%%EOF"),
+        );
+        assert_eq!(from.len(), to.len(), "{name}: {to}");
+        let mut changed = file.clone();
+        let places = theirs.windows(from.len()).enumerate();
+        let places: Vec<usize> = places
+            .filter(|(_, found)| *found == from.as_bytes())
+            .map(|(at, _)| ours.len() + at)
+            .collect();
+        assert!(!places.is_empty(), "{name}: {from}");
+        for at in places {
+            changed[at..at + to.len()].copy_from_slice(to.as_bytes());
+        }
+        assert_ne!(refusal(ours, &changed), "accepted", "{name}: {to}");
+    }
+}
+
+#[test]
+#[ignore = "writes the pages for a program to sign, or judges what is there"]
+fn what_programs_wrote() {
+    let place = folder("../../target/programs");
+    std::fs::create_dir_all(place.join("signed")).expect("a folder");
+    let mut pages: Vec<(String, Vec<u8>)> = printed()
+        .into_iter()
+        .filter(|(name, _)| ["a report", "links"].contains(name))
+        .map(|(name, page)| (name.replace("a ", ""), page))
+        .collect();
+    pages.push(("titled".into(), typst_page()));
+    for (name, page) in pages {
+        let path = |name: &str| place.join(format!("{name}.pdf"));
+        if !path(&name).exists() {
+            let with_a_place = with_signature_place(&page, 0, [70, 10, 130, 40]).expect("a place");
+            std::fs::write(path(&format!("{name}_place")), with_a_place).expect("written");
+            std::fs::write(path(&name), &page).expect("written");
+        }
+    }
+    let signed = files(&place.join("signed"));
+    for (page, sheet) in files(&place) {
+        let desk = Desk::on(sheet);
+        for (name, file) in &signed {
+            if name.split('-').next() != Some(&page) {
+                continue;
+            }
+            let shape = refusal(&desk.sheet, file);
+            let whole = signed_again(&desk, file).map_or("", |file| desk.verdicts(&file)[0]);
+            let own = desk.verdicts(file)[0];
+            println!(
+                "{name}: {shape} {:?} {whole}, its own: {own}",
+                desk.alone(file)
+            );
+        }
+    }
+}

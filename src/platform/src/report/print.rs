@@ -140,7 +140,7 @@ pub(super) fn laid_out(table: &Table) -> Result<typst_layout::PagedDocument> {
         "logo".into(),
         match &table.logo {
             Some(bytes) => {
-                typst::foundations::Value::Bytes(typst::foundations::Bytes::new(bytes.clone()))
+                typst::foundations::Value::Bytes(typst::foundations::Bytes::new(quiet(bytes)))
             }
             None => typst::foundations::Value::None,
         },
@@ -263,11 +263,31 @@ fn typeset(
 }
 
 /// A laid-out document, as a PDF.
+///
+/// A title such as `Lot 4 0 objects` holds what a viewer looks for that lost
+/// its way in the file, and a check of a signature refuses such a page. So the
+/// title says the same in other bytes, and so does everything else on the page.
 fn written(document: &typst_layout::PagedDocument) -> Result<Vec<u8>> {
-    typst_pdf::pdf(document, &typst_pdf::PdfOptions::default()).map_err(|err| {
-        tracing::error!(error = ?err, "the typeset report could not be written as a pdf");
-        AppError::internal("report.pdf_failed")
-    })
+    typst_pdf::pdf(document, &typst_pdf::PdfOptions::default())
+        .map(xlarge_pdf_words::without_words)
+        .map_err(|err| {
+            tracing::error!(error = ?err, "the typeset report could not be written as a pdf");
+            AppError::internal("report.pdf_failed")
+        })
+}
+
+/// A picture as it goes on the page. A JPEG stands in the file byte for byte,
+/// its comments and its record of where it was taken with it. Where such a text
+/// holds what a viewer takes for a part of the file, those texts are left out;
+/// the colours and the way up stay. Any other picture is not touched.
+fn quiet(picture: &[u8]) -> Vec<u8> {
+    let has_words =
+        picture.starts_with(&[0xff, 0xd8]) && xlarge_pdf_words::Rebuilt::finds_any(picture);
+    let without = has_words.then(|| crate::pictures::without_metadata(picture));
+    match without {
+        Some(Ok(Some(without))) => without,
+        _ => picture.to_vec(),
+    }
 }
 
 /// One string, as Typst holds strings.

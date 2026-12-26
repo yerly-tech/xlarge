@@ -79,7 +79,7 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn new(key: &'static str) -> Self {
+    pub(crate) fn new(key: &'static str) -> Self {
         Self { key }
     }
 
@@ -156,13 +156,29 @@ fn is_qualified(cert: &X509Certificate<'_>) -> bool {
     })
 }
 
-fn national_id(cert: &X509Certificate<'_>) -> Option<String> {
+pub(crate) fn national_id(cert: &X509Certificate<'_>) -> Option<String> {
     let oid = Oid::from(SERIAL_NUMBER).ok()?;
     cert.subject()
         .iter_by_oid(&oid)
         .next()
         .and_then(|attr| attr.as_str().ok())
-        .map(str::to_string)
+        .map(|written| person_number(written).to_string())
+}
+
+/// A person's number as the laboratory writes it.
+///
+/// ETSI EN 319 412-1, 5.1.3, puts what kind of number it is and whose country
+/// in front: PNO for a personal number, IDC for an identity card, then TR. The
+/// eleven digits of a Turkish number are the same with and without that.
+/// Another country's number keeps its front, because the same digits may be
+/// somebody else there.
+pub(crate) fn person_number(written: &str) -> &str {
+    let digits = ["PNOTR-", "IDCTR-"]
+        .iter()
+        .find_map(|front| written.strip_prefix(front));
+    digits
+        .filter(|digits| digits.len() == 11 && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .unwrap_or(written)
 }
 
 fn revocation_status(cert_der: &[u8], revocation: &dyn Revocation) -> Result<(), &'static str> {
