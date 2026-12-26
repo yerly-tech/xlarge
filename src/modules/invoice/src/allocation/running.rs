@@ -112,22 +112,19 @@ impl Credits {
         // A down payment taken off the invoice ends it before its lines do.
         let ends = self.total.net + net >= invoice.net;
         if last || total >= line.net || ends {
-            // The invoice's own rest counts only then: until it ends, a line
-            // that has not may have given back more tax than it has.
+            // The one that ends the invoice is asked for all the invoice has
+            // left: what old documents left on another line may fit in it.
             let left = if ends {
-                self.left(invoice, line)
+                invoice.less(&self.total)
             } else {
-                let rest = Returned::of_line(line).less(&before);
-                Returned {
-                    net: rest.net,
-                    vat: rest.vat.max(Decimal::ZERO),
-                    withheld: rest.withheld.max(Decimal::ZERO),
-                }
+                Returned::of_line(line).less(&before)
             };
+            let asked = left.vat.max(Decimal::ZERO);
             let alone = [net, Decimal::ZERO];
-            let vat = share_of(left.vat, left.vat, alone, rate, false, places)?;
+            let vat = share_of(asked, asked, alone, rate, false, places)?;
+            let asked = left.withheld.max(Decimal::ZERO);
             let alone = [vat, Decimal::ZERO];
-            let held = share_of(left.withheld, left.withheld, alone, share, true, places)?;
+            let held = share_of(asked, asked, alone, share, true, places)?;
             return Ok((vat, held));
         }
         let left = (line.vat - before.vat).max(Decimal::ZERO);

@@ -717,8 +717,12 @@ impl Order<'_> {
                 continue;
             }
             let leaning = exact + own;
+            // A document whose own tax is rounded towards the line can say no
+            // less, or no more, whatever the ones before it took.
+            let away = tax[2] - base[2] * rate;
             assert!(
-                tax[1] >= wanted.min(leaning) - room && tax[1] <= wanted.max(leaning) + room,
+                (tax[1] >= wanted.min(leaning) - room || away >= Decimal::ZERO)
+                    && (tax[1] <= wanted.max(leaning) + room || away <= Decimal::ZERO),
                 "{} is further from {exact} than the line: {}",
                 tax[1],
                 told()

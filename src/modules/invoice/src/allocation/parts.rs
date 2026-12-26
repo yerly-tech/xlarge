@@ -355,8 +355,18 @@ impl Reversals {
         if tax[1] == wanted {
             return Ok(false);
         }
-        let leaning = exact + tax[0] - base[0] * rate;
-        if tax[1] < wanted.min(leaning) || tax[1] > wanted.max(leaning) {
+        // Past the line's own VAT its withholding is all there is to lean to.
+        let leaning = if base[1] > base[0] {
+            tax[0]
+        } else {
+            exact + tax[0] - base[0] * rate
+        };
+        // A document whose own tax is rounded towards the line can say no less,
+        // or no more, whatever the ones before it took.
+        let away = tax[2] - base[2] * rate;
+        if tax[1] < wanted.min(leaning) && away < Decimal::ZERO
+            || tax[1] > wanted.max(leaning) && away > Decimal::ZERO
+        {
             return Err("further off than the line itself");
         }
         let reaches = |base: Decimal, tax: Decimal| {

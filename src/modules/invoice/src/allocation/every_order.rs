@@ -71,6 +71,8 @@ struct Way {
     goods: Vec<Decimal>,
     /// Differences closed so far, one for a line at most.
     closed: usize,
+    /// The last document was an older build's.
+    by_older: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +129,7 @@ impl Sale {
             },
             goods: self.lines.iter().map(|line| line.row.qty).collect(),
             closed: 0,
+            by_older: false,
         })
     }
 
@@ -196,14 +199,35 @@ impl Sale {
             places,
         )?;
 
-        // Never one where the line's own rest is what the document may say.
-        let ends = took.net == before.net;
+        // One entry, and only where what the document is asked for is not what
+        // its file may say: the rest of the invoice when it ends that, or else
+        // the rest of its line.
+        let whole = self.whole.less(&way.now.credits.total);
+        let ends = took.net >= before.net;
+        let last = (0..self.lines.len()).all(|other| {
+            if other == at {
+                ends
+            } else {
+                self.left(way, other).net <= Decimal::ZERO
+            }
+        });
+        let asked = if last || whole.net == took.net {
+            Some(&whole)
+        } else {
+            ends.then_some(&before)
+        };
+        let needed = match asked {
+            Some(asked) => {
+                let (tax, withheld) = (minor(asked.vat, places)?, minor(asked.withheld, places)?);
+                asked.net != took.net
+                    || !fits(tax, net, percent, 100)
+                    || withheld > tax
+                    || !fits(withheld, tax, tenths, 10)
+            }
+            None => false,
+        };
+        assert_eq!(closings.len(), usize::from(needed), "{}", told());
         if way.now.credits.older.is_empty() {
-            let rest = [minor(before.vat, places)?, minor(before.withheld, places)?];
-            let adds_up = fits(rest[0], net, percent, 100)
-                && rest[1] <= rest[0]
-                && fits(rest[1], rest[0], tenths, 10);
-            assert_eq!(closings.len(), usize::from(ends && !adds_up), "{}", told());
             assert!(
                 closings.is_empty() || self.round_at == RoundAt::Total,
                 "{}",
@@ -211,6 +235,7 @@ impl Sale {
             );
         }
 
+        next.by_older = false;
         next.now.credits = credits;
         next.now.credits.add_base(base.0, base.1)?;
         next.now.settled += payable(&took, places)?;
@@ -300,6 +325,7 @@ impl Sale {
         credits.add(&line.row.id, &took);
         credits.add_base(converted(vat, rate, 2)?, converted(withheld, rate, 2)?)?;
         credits.older.insert(line.row.id.clone(), rows);
+        next.by_older = true;
         Ok(Some(next))
     }
 
@@ -310,10 +336,9 @@ impl Sale {
             .filter(|&at| self.left(way, at).net > Decimal::ZERO)
             .collect();
         if open.is_empty() {
-            let upgraded = !way.now.credits.older.is_empty();
             let told = || format!("{:?} {:?}", self.drawn, self.round_at);
-            // Old documents that ended every line leave no new one to close with.
-            if upgraded && way.closed == 0 && !self.at_nought(way)? {
+            // Nothing new ended it, so there is nothing to close it with.
+            if way.by_older {
                 return Ok(());
             }
             assert!(self.at_nought(way)?, "{:?}: {}", way.now, told());
