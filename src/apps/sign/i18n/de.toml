@@ -24,6 +24,7 @@
 "qualified.broken" = "Die Signatur gehört nicht zu dieser Datei oder ist beschädigt. Sie wurde nicht angenommen."
 "qualified.unnamed" = "Die Signatur nennt das verwendete Zertifikat nicht. Wählen Sie eine PAdES-Signatur und signieren Sie erneut."
 "qualified.not_for_signing" = "Dieses Zertifikat ist nicht zum Signieren von Dokumenten bestimmt. Die Signatur wurde nicht angenommen."
+"qualified.not_checked_yet" = "Dieses Zertifikat oder eines, von dem es abhängt, hat eine Regel oder eine Art von Schlüssel, die dieses Produkt noch nicht prüfen kann. Das heißt nicht, dass es falsch ist. Die Signatur wurde nicht angenommen."
 "qualified.bad_stamp" = "Der Zeitstempel ist ungültig. Die Signatur wurde nicht angenommen."
 "qualified.stamp_not_trusted" = "Der Zeitstempel stammt nicht von einem zugelassenen Anbieter. Die Signatur wurde nicht angenommen."
 "qualified.stamp_ended" = "Der letzte Zeitstempel ist abgelaufen, die Datei beweist sich nicht mehr selbst."

@@ -24,6 +24,7 @@
 "qualified.broken" = "The signature does not belong to this file, or it is damaged. It was not taken."
 "qualified.unnamed" = "The signature does not say which certificate made it. Choose a PAdES signature and sign again."
 "qualified.not_for_signing" = "This certificate is not for signing documents. The signature was not taken."
+"qualified.not_checked_yet" = "This certificate, or one it depends on, has a rule or a kind of key that this product cannot check yet. That does not mean it is wrong. The signature was not taken."
 "qualified.bad_stamp" = "The timestamp is not valid. The signature was not taken."
 "qualified.stamp_not_trusted" = "The timestamp is not from an authorised provider. The signature was not taken."
 "qualified.stamp_ended" = "The last timestamp has ended, so the file no longer proves itself."

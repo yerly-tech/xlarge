@@ -24,6 +24,7 @@
 "qualified.broken" = "İmza bu dosyaya ait değil ya da bozulmuş. İmza alınmadı."
 "qualified.unnamed" = "İmza hangi sertifikayla atıldığını söylemiyor. PAdES imzası seçip yeniden imzalayın."
 "qualified.not_for_signing" = "Bu sertifika belge imzalamak için değil. İmza alınmadı."
+"qualified.not_checked_yet" = "Bu sertifikada ya da bağlı olduğu bir sertifikada, bu ürünün henüz denetleyemediği bir kural ya da anahtar türü var. Bu, sertifikanın yanlış olduğu anlamına gelmez. İmza alınmadı."
 "qualified.bad_stamp" = "Zaman damgası geçersiz. İmza alınmadı."
 "qualified.stamp_not_trusted" = "Zaman damgası yetkili bir sağlayıcıdan değil. İmza alınmadı."
 "qualified.stamp_ended" = "Son zaman damgasının süresi dolmuş, dosya artık kendini kanıtlamıyor."
