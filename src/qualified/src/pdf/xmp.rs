@@ -143,7 +143,18 @@ fn end_of_tag(rest: &str) -> Option<usize> {
     None
 }
 
-/// The text between the tags, with single spaces and plain letters.
+fn is_a_language(attributes: &str) -> bool {
+    let value = attributes.trim_start().strip_prefix("xml:lang=");
+    let inside = |quote| value.and_then(|value| value.strip_prefix(quote)?.strip_suffix(quote));
+    inside('"').or_else(|| inside('\'')).is_some_and(|name| {
+        name.bytes()
+            .all(|sign| sign == b'-' || sign.is_ascii_alphanumeric())
+    })
+}
+
+/// The text between the tags, with single spaces and plain letters. A tag in
+/// there says at most which language it is in: whatever else stands beside its
+/// name, one reader shows it and another does not.
 fn words(inner: &str) -> Option<String> {
     let mut plain = String::new();
     let mut left = inner;
@@ -151,7 +162,15 @@ fn words(inner: &str) -> Option<String> {
         plain.push_str(&left[..at]);
         plain.push(' ');
         left = &left[at + 1..];
-        left = &left[end_of_tag(left)? + 1..];
+        let end = end_of_tag(left)?;
+        let tag = left[..end].trim_end_matches('/').trim_end();
+        if tag
+            .find(char::is_whitespace)
+            .is_some_and(|at| !is_a_language(&tag[at..]))
+        {
+            return None;
+        }
+        left = &left[end + 1..];
     }
     plain.push_str(left);
     let mut out = String::new();
@@ -216,6 +235,27 @@ mod tests {
             ("<x:y a=\">\"/><dc:title>Report 7</dc:title>", true),
             (
                 "<dc:title><rdf:li a=\">Report 8\">Report 7</rdf:li></dc:title>",
+                false,
+            ),
+            // What one reader finds in a shown element and another does not.
+            (
+                "<dc:title><rdf:Alt dc:rights=\"Paid\"><rdf:li>Report 7</rdf:li></rdf:Alt></dc:title>",
+                false,
+            ),
+            (
+                "<dc:title><rdf:li xml:lang=\"en\"dc:rights=\"Paid\">Report 7</rdf:li></dc:title>",
+                false,
+            ),
+            (
+                "<dc:title><rdf:li xml:lang=\"en\" dc:rights=\"Paid\">Report 7</rdf:li></dc:title>",
+                false,
+            ),
+            (
+                "<dc:title><rdf:li rdf:value=\"Report 8\"/>Report 7</dc:title>",
+                false,
+            ),
+            (
+                "<dc:title><rdf:li xml:lang='tr-TR'>Report 7</rdf:li></dc:title>",
                 true,
             ),
             ("<x:y a=\">", false),

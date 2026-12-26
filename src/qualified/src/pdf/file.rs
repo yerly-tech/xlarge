@@ -1,9 +1,19 @@
-//! A PDF as the file we handed out plus whole revisions after it.
+//! A signed PDF: the file we handed out and what was added up to its signature.
+//!
+//! **What stands behind the signature is not read.** A loaded file is our
+//! bytes, then the revision that holds the signature, and the signature's byte
+//! range ends where that revision ends. Everything after that is cut off before
+//! anything is judged: it is not parsed, not explained, not kept and not an
+//! error. The signature stays valid, because it never covered the rest. What we
+//! put there ourselves is `tail`'s.
+//!
+//! The cut is found by reading forward from our last byte. What that says is
+//! not believed: the bytes in front of the cut are then read again alone, as a
+//! file that ends there, and only that reading counts.
 //!
 //! `ours` reads what we handed out. What was added is read here, from its
 //! first byte on: each byte belongs to an object, a cross-reference, a trailer
 //! or a gap, and the cross-reference names exactly the objects that are there.
-//!
 //! All of it is then read a second time as `rebuilt` says, without the
 //! cross-reference. Both readings have to give one document: the same root,
 //! and under each number the same object. Whatever makes a viewer stumble and
@@ -31,12 +41,9 @@ pub(crate) const MAX_FILE: usize = 96 * 1024 * 1024;
 /// Objects in one file, and one more than their highest number: a viewer keeps
 /// room for each number there could be.
 const MAX_OBJECTS: usize = 2_000_000;
-/// Revisions after our bytes.
-const MAX_REVISIONS: usize = 64;
-/// Revisions after the one with the signature. The evidence and the first stamp
-/// take two or three and each renewal two, so this is some fifty years. Files
-/// in use have fewer than ten.
-const MAX_LATER: usize = 20;
+/// Revisions from our last byte to the end of the signature: the signed one,
+/// and before it the one in which iText 8 saves an empty field.
+const MAX_REVISIONS: usize = 2;
 /// Every cross-reference and object stream of the added revisions, opened.
 const MAX_OPENED: u64 = 64 * 1024 * 1024;
 /// Every value and every row of a cross-reference in the added revisions. A
@@ -115,6 +122,7 @@ impl Budget {
 
 /// One update somebody appended.
 pub(crate) struct Revision {
+    pub(crate) start: usize,
     pub(crate) objects: BTreeMap<u32, Rc<Object>>,
     /// Objects that only hold the file together.
     pub(crate) scaffolding: BTreeSet<u32>,
@@ -122,7 +130,7 @@ pub(crate) struct Revision {
     pub(crate) xref_at: usize,
     pub(crate) xref_is_stream: bool,
     /// Just after `%%EOF`.
-    pub(crate) eof_at: usize,
+    eof_at: usize,
     /// After the spaces that follow it.
     pub(crate) end: usize,
 }
@@ -137,13 +145,13 @@ impl From<Broken> for Refusal {
     }
 }
 
-/// The original and every revision after it.
+/// The original and the revisions after it.
 pub(crate) struct File<'a> {
+    /// The file to the end of its signature, and behind it at most what we
+    /// wrote there.
     pub(crate) bytes: &'a [u8],
     pub(crate) original: Original,
     pub(crate) revisions: Vec<Revision>,
-    /// The revisions that have an object under a number, in their order.
-    touched: BTreeMap<u32, Vec<usize>>,
     budget: Budget,
     pages: OnceCell<BTreeSet<u32>>,
     /// What the whole check of this file may still cost.
@@ -158,56 +166,51 @@ pub(crate) struct View<'f, 'a> {
 }
 
 impl<'a> File<'a> {
-    /// Read `bytes` as `original` and what was appended to it.
-    pub(crate) fn read(original: &[u8], bytes: &'a [u8]) -> Result<Self, Refusal> {
+    /// Read `loaded` as `original` and what was added up to the signature. The
+    /// rest of it is cut off.
+    pub(crate) fn read(original: &[u8], loaded: &'a [u8]) -> Result<Self, Refusal> {
         let work = Work::new();
         let ours = Original::read(original, &work)?;
-        if bytes.len() > MAX_FILE {
-            return Err(Refusal::new(messages::TOO_LARGE));
-        }
-        if !bytes.starts_with(original) {
+        if !loaded.starts_with(original) {
             return Err(Refusal::new(messages::NOT_OUR_FILE));
         }
         let mut file = Self {
-            bytes,
+            bytes: &loaded[..loaded.len().min(MAX_FILE)],
             original: ours,
             revisions: Vec::new(),
             budget: Budget::new(),
             work,
-            touched: BTreeMap::new(),
             pages: OnceCell::new(),
         };
-        let mut at = original.len();
-        let mut is_signed = false;
-        let mut later = 0;
-        while at < bytes.len() {
-            if file.revisions.len() >= MAX_REVISIONS || later > MAX_LATER {
-                return Err(Refusal::new(messages::TOO_LARGE));
-            }
-            let mut ahead = Reader::new(bytes, at);
-            ahead.spaces();
-            if ahead.at == bytes.len() {
-                if file.revisions.is_empty() {
-                    break;
-                }
-                // Spaces nobody signed. Enough of them push the end out of
-                // the place where a viewer looks for it.
-                return Err(Refusal::new(messages::NOT_COVERED));
-            }
-            let revision = file.revision(at)?;
-            at = revision.end;
-            is_signed |= revision.objects.values().any(|object| {
-                let dict = object.value.as_dict();
-                dict.is_some_and(|dict| get(dict, "ByteRange").is_some())
-            });
-            later += usize::from(is_signed);
-            for number in revision.objects.keys().chain(&revision.scaffolding) {
-                let touched = file.touched.entry(*number).or_default();
-                touched.push(file.revisions.len());
-            }
-            file.revisions.push(revision);
-        }
+        let Some(end) = file.read_on(original.len())? else {
+            return Ok(file);
+        };
+        file.bytes = &loaded[..end];
+        file.revisions.clear();
+        file.budget = Budget::new();
+        file.read_on(original.len())?;
         Ok(file)
+    }
+
+    /// Read forward to the signature. Returns where its byte range ends, or
+    /// nothing when no revision that may hold one does.
+    fn read_on(&mut self, start: usize) -> Result<Option<usize>, Refusal> {
+        let mut at = start;
+        while self.revisions.len() < MAX_REVISIONS {
+            let mut ahead = Reader::new(self.bytes, at);
+            ahead.spaces();
+            if ahead.at == self.bytes.len() {
+                break;
+            }
+            let revision = self.revision(at)?;
+            at = revision.end;
+            let signed_to = revision.signed_to()?;
+            self.revisions.push(revision);
+            if signed_to.is_some() {
+                return Ok(signed_to);
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn view(&self, revisions: usize) -> View<'_, 'a> {
@@ -234,26 +237,24 @@ impl<'a> File<'a> {
         open(self.bytes, object, &self.budget)
     }
 
-    /// The last of the first `revisions` that has an object under a number.
-    pub(crate) fn last_touch(&self, number: u32, revisions: usize) -> Option<usize> {
-        let touched = self.touched.get(&number)?;
-        let before = touched.partition_point(|index| *index < revisions);
-        before.checked_sub(1).map(|place| touched[place])
-    }
-
     /// A value to look through. What it holds is shared and not copied, so the
-    /// price is that of the look: a long list is gone through again in every
-    /// revision.
+    /// price is that of the look.
     pub(crate) fn copied(&self, value: &Value) -> Result<Value, Refusal> {
         self.work.values(value.width())?;
         Ok(value.clone())
+    }
+
+    /// Where the last revision that was read ends.
+    pub(super) fn end(&self) -> usize {
+        let last = self.revisions.last();
+        last.map_or(self.original.length, |revision| revision.end)
     }
 
     pub(crate) fn last(&self) -> View<'_, 'a> {
         self.view(self.revisions.len())
     }
 
-    fn revision(&self, start: usize) -> Result<Revision, Refusal> {
+    pub(super) fn revision(&self, start: usize) -> Result<Revision, Refusal> {
         let before = self.last();
         let mut scan = Scan::default();
         let mut reader =
@@ -353,6 +354,7 @@ impl<'a> File<'a> {
             return Err(unreadable());
         }
         Ok(Revision {
+            start,
             objects,
             scaffolding: scan.scaffolding,
             trailer,
@@ -361,6 +363,28 @@ impl<'a> File<'a> {
             eof_at,
             end,
         })
+    }
+}
+
+impl Revision {
+    /// Where the byte range of its signature ends, when it holds one. That is
+    /// the end of the revision, with or without the line ends behind it.
+    fn signed_to(&self) -> Result<Option<usize>, Refusal> {
+        let mut objects = self.objects.values();
+        let range = objects.find_map(|object| get(object.value.as_dict()?, "ByteRange").cloned());
+        let Some(range) = range else {
+            return Ok(None);
+        };
+        let end = match range.as_list() {
+            Some([_, _, second, length]) => second
+                .as_usize()
+                .zip(length.as_usize())
+                .and_then(|(second, length)| second.checked_add(length)),
+            _ => None,
+        };
+        end.filter(|end| (self.eof_at..=self.end).contains(end))
+            .map(Some)
+            .ok_or_else(|| Refusal::new(messages::NOT_COVERED))
     }
 }
 
@@ -974,24 +998,23 @@ impl<'f> View<'f, '_> {
 
     /// The object under this number, or nothing when the number is not used.
     pub(crate) fn object(&self, number: u32) -> Option<Rc<Object>> {
-        let Some(index) = self.file.last_touch(number, self.revisions) else {
-            return self.file.original.object(number).cloned();
-        };
-        let object = self.file.revisions[index].objects.get(&number);
-        // Without one the number is what holds the file together.
-        Some(
-            object
-                .cloned()
-                .unwrap_or_else(|| Rc::new(Object::packed(Value::Null))),
-        )
+        for revision in self.added().iter().rev() {
+            if let Some(object) = revision.objects.get(&number) {
+                return Some(object.clone());
+            }
+            // The number is what holds the file together.
+            if revision.scaffolding.contains(&number) {
+                return Some(Rc::new(Object::packed(Value::Null)));
+            }
+        }
+        self.file.original.object(number).cloned()
     }
 
     /// Where an object of ours begins that nobody wrote again.
     fn place(&self, number: u32) -> Option<usize> {
-        match self.file.last_touch(number, self.revisions) {
-            Some(_) => None,
-            None => self.file.original.place(number),
-        }
+        let mut added = self.added().iter();
+        let is_ours = added.all(|revision| !revision.objects.contains_key(&number));
+        self.file.original.place(number).filter(|_| is_ours)
     }
 
     /// The dictionary under this number.

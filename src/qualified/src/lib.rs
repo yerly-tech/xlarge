@@ -51,7 +51,7 @@ pub use issue::{
     still_the_file,
 };
 pub use lasting::{Lasting, Stamper, check_carried, make_lasting, renew};
-pub use loaded::{Checked, Loaded, Trust, check_loaded};
+pub use loaded::{Checked, Kept, Loaded, Trust, check_loaded};
 pub use messages::{
     ADDED_AFTER, BAD_STAMP, BROKEN, CANNOT_GO_OUT, CERTIFYING, CONTENT_CHANGED, DRAWN,
     EVIDENCE_MISSING, MEANING, MORE_THAN_ONE, NO_CARD, NO_SIGNATURE, NO_TIMESTAMP,

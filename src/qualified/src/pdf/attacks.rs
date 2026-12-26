@@ -1,13 +1,14 @@
 //! Files somebody forged, each built here.
 //!
-//! Whoever attacks this crate writes any bytes after the signature. Every
-//! test builds one such file and expects a refusal. The checks on what a page
-//! shows are also asked alone, so that neither leans on the other.
+//! What stands behind the signature is cut off, whatever it is. What came with
+//! the signature or before it is refused, and the checks on what a page shows
+//! are also asked alone, so that neither leans on the other.
 
 use super::forged::stream;
 use super::ours::tests::typeset;
 use super::tests::{
-    by_hand, certificate, cover, deflate, paper, paper_with, read, refusal, update,
+    by_hand, certificate, cover, deflate, is_cut_off, paper, paper_with, read, reads_on, refusal,
+    update,
 };
 use super::*;
 use crate::messages;
@@ -34,9 +35,8 @@ fn other_information(mut pdf: Vec<u8>, number: u32) -> Vec<u8> {
 }
 
 /// Only the check of what a page shows, with the reasons left out.
-fn shown_alone(original: &[u8], signed_in: usize, forged: &[u8]) -> &'static str {
-    let read =
-        File::read(original, forged).and_then(|file| super::shown::unchanged(&file, signed_in));
+fn shown_alone(original: &[u8], forged: &[u8]) -> &'static str {
+    let read = File::read(original, forged).and_then(|file| super::shown::unchanged(&file));
     read.map_or_else(|refusal| refusal.key(), |()| "accepted")
 }
 
@@ -96,7 +96,7 @@ fn an_old_object_gets_no_reason_from_a_new_reference_to_it() {
             "{name}"
         );
         assert_eq!(
-            shown_alone(&original, 0, &forged),
+            shown_alone(&original, &forged),
             messages::CONTENT_CHANGED,
             "{name}, alone"
         );
@@ -104,10 +104,7 @@ fn an_old_object_gets_no_reason_from_a_new_reference_to_it() {
     let wiped = (4, "<< /Title (Report 7) /Producer (theirs) >>");
     let forged = other_information(by_hand(&original, &[wiped]), 4);
     assert_eq!(refusal(&original, &forged), messages::CONTENT_CHANGED);
-    assert_eq!(
-        shown_alone(&original, 0, &forged),
-        messages::CONTENT_CHANGED
-    );
+    assert_eq!(shown_alone(&original, &forged), messages::CONTENT_CHANGED);
 }
 
 /// The same without a key: a further revision after a good signature.
@@ -131,18 +128,11 @@ fn nobody_replaces_a_page_after_the_signature() {
         ("the annotations", vec![(3, &page), (4, "[6 0 R 21 0 R]")]),
     ];
     for (name, changes) in cases {
-        let forged = update(&signed, &changes, "");
-        assert_eq!(refusal(&original, &forged), messages::ADDED_AFTER, "{name}");
-        assert_eq!(
-            shown_alone(&original, 0, &forged),
-            messages::ADDED_AFTER,
-            "{name}, alone"
-        );
+        is_cut_off(name, &original, &update(&signed, &changes, ""));
     }
     let wiped = (4, "<< /Title (Report 7) /Producer (theirs) >>");
     let forged = other_information(update(&signed, &[wiped], ""), 4);
-    assert_eq!(refusal(&original, &forged), messages::ADDED_AFTER);
-    assert_eq!(shown_alone(&original, 0, &forged), messages::ADDED_AFTER);
+    is_cut_off("the information", &original, &forged);
 }
 
 /// A list of annotations that came with the signature is a page's list too.
@@ -152,11 +142,10 @@ fn a_list_that_came_with_the_signature_takes_no_note_later() {
     let page = format!("<< {PAGE} /Annots 26 0 R >>");
     let signed = by_hand(&original, &[(3, &page), (26, "[6 0 R 21 0 R]")]);
     read(&original, &signed).expect("signed");
-    assert_eq!(shown_alone(&original, 0, &signed), "accepted");
+    assert_eq!(shown_alone(&original, &signed), "accepted");
     let note = "<< /Type /Annot /Subtype /Stamp /Rect [0 0 200 200] >>";
     let forged = update(&signed, &[(26, "[6 0 R 21 0 R 27 0 R]"), (27, note)], "");
-    assert_eq!(refusal(&original, &forged), messages::ADDED_AFTER);
-    assert_eq!(shown_alone(&original, 0, &forged), messages::ADDED_AFTER);
+    is_cut_off("a note", &original, &forged);
 }
 
 /// Everything a page takes from somewhere else, changed in its own place.
@@ -220,7 +209,7 @@ fn what_a_page_shows_is_followed_wherever_it_leads() {
     };
     let good = sign(&[]);
     read(&original, &good).expect("a signature and nothing else");
-    assert_eq!(shown_alone(&original, 0, &good), "accepted");
+    assert_eq!(shown_alone(&original, &good), "accepted");
     let changes = [
         (
             2,
@@ -264,54 +253,46 @@ fn what_a_page_shows_is_followed_wherever_it_leads() {
             "{number}: {body}"
         );
         assert_ne!(
-            shown_alone(&original, 0, &sign(&[(number, body)])),
+            shown_alone(&original, &sign(&[(number, body)])),
             "accepted",
             "{number}: {body}, alone"
         );
-        let after = update(&good, &[(number, body)], "");
-        assert_ne!(
-            refusal(&original, &after),
-            "accepted",
-            "{number}: {body}, after"
-        );
-        assert_ne!(
-            shown_alone(&original, 0, &after),
-            "accepted",
-            "{number}: {body}, after, alone"
-        );
+        is_cut_off(body, &original, &update(&good, &[(number, body)], ""));
     }
 }
 
-/// Stamping programs note their name and the hour where it stood before.
+/// Programs note their name and the hour where it stood before.
 #[test]
-fn a_later_save_may_note_the_program_where_it_was_noted() {
+fn a_save_may_note_the_program_where_it_was_noted() {
     let original = paper();
     let signed = by_hand(&original, &[]);
     let information = "<< /Title (Report 7) /Producer (theirs again) /ModDate (D:2027) >>";
     let packet = "<< /Type /Metadata /Subtype /XML /Length 52 >>\nstream\n<x:x><y>later</y><dc:title>Report 7</dc:title></x:x>\nendstream";
-    let later = update(&signed, &[(5, information), (8, packet)], "");
-    read(&original, &later).expect("the same words in the same place");
-    assert_eq!(shown_alone(&original, 0, &later), "accepted");
     let other_kind = packet.replace("/Subtype /XML", "/Subtype /Form");
     let elsewhere = "<< /Pages 2 0 R /Type/Catalog /AcroForm 20 0 R /Metadata 30 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >> >>";
     let not_a_stream = "<< /Type /Metadata /Subtype /XML >>";
+    // With the signature a program may, and only so.
+    let with = |changes: &[(u32, &str)]| refusal(&original, &by_hand(&original, changes));
+    assert_eq!(with(&[(5, information), (8, packet)]), "accepted");
     for (name, changes) in [
         ("another kind of stream", vec![(8, other_kind.as_str())]),
         ("no stream", vec![(8, not_a_stream)]),
-        ("another place", vec![(1, elsewhere), (30, packet)]),
         ("information that is a list", vec![(5, "[]")]),
     ] {
-        assert_ne!(
-            refusal(&original, &update(&signed, &changes, "")),
-            "accepted",
-            "{name}"
-        );
+        assert_ne!(with(&changes), "accepted", "{name}");
+        is_cut_off(name, &original, &update(&signed, &changes, ""));
+    }
+    for (name, changes) in [
+        ("the program", vec![(5, information), (8, packet)]),
+        ("another place", vec![(1, elsewhere), (30, packet)]),
+    ] {
+        is_cut_off(name, &original, &update(&signed, &changes, ""));
     }
 }
 
-/// Evidence that is there stays as it is. Its lists may grow.
+/// Evidence of a program is cut off with the rest, good or written again.
 #[test]
-fn a_piece_of_evidence_is_not_written_again() {
+fn a_piece_of_evidence_is_not_kept() {
     let original = paper();
     let signed = by_hand(&original, &[]);
     let with = |store: &str| {
@@ -331,13 +312,10 @@ fn a_piece_of_evidence_is_not_written_again() {
         ],
         "",
     );
-    read(&original, &kept).expect("evidence");
+    is_cut_off("evidence", &original, &kept);
     let new = (33, two.as_str());
-    read(
-        &original,
-        &update(&kept, &[(31, "[32 0 R 33 0 R]"), new], ""),
-    )
-    .expect("a longer list");
+    let longer = update(&kept, &[(31, "[32 0 R 33 0 R]"), new], "");
+    is_cut_off("a longer list", &original, &longer);
     for (name, changes) in [
         ("another certificate", vec![(32, other.as_str())]),
         (
@@ -345,11 +323,7 @@ fn a_piece_of_evidence_is_not_written_again() {
             vec![(30, "<< /Certs [31 0 R] >>"), (31, other.as_str())],
         ),
     ] {
-        assert_eq!(
-            refusal(&original, &update(&kept, &changes, "")),
-            messages::ADDED_AFTER,
-            "{name}"
-        );
+        is_cut_off(name, &original, &update(&kept, &changes, ""));
     }
 }
 
@@ -493,11 +467,7 @@ fn a_stream_that_reads_two_ways_is_refused() {
         };
         let forged = two.write(&original);
         assert_ne!(refusal(&original, &forged), "accepted", "{name}");
-        assert_ne!(
-            shown_alone(&original, 0, &forged),
-            "accepted",
-            "{name}, alone"
-        );
+        assert_ne!(shown_alone(&original, &forged), "accepted", "{name}, alone");
     }
 }
 
@@ -750,12 +720,25 @@ fn a_value_that_is_not_what_it_should_be_is_not_skipped() {
         ("an id that is a word", "/ID /None"),
         ("a stream beside the table", "/XRefStm /None"),
     ] {
-        assert_ne!(
-            refusal(&original, &update(&signed, &[], trailer)),
-            "accepted",
-            "{name}"
-        );
+        is_cut_off(name, &original, &update(&signed, &[], trailer));
+        // The same in the revision with the signature.
+        let word = b"/Prev ";
+        let at = signed.windows(word.len()).rposition(|found| found == word);
+        let mut pdf = signed.clone();
+        let at = at.expect("a trailer");
+        pdf.splice(at..at, format!("{trailer} ").bytes());
+        assert_ne!(refusal(&original, &cover_again(pdf)), "accepted", "{name}");
     }
+}
+
+/// Write the byte range anew, as long as it was.
+fn cover_again(mut pdf: Vec<u8>) -> Vec<u8> {
+    let word = b"/ByteRange [0 ";
+    let at = pdf.windows(word.len()).rposition(|found| found == word);
+    let at = at.expect("a range") + word.len();
+    let range = b"1111111111 2222222222 3333333333";
+    pdf[at..at + range.len()].copy_from_slice(range);
+    cover(pdf)
 }
 
 /// A table after a stream is a mixture the standard has no room for: one
@@ -765,10 +748,9 @@ fn a_table_does_not_follow_a_stream() {
     let original = paper();
     let signed = honest().write(&original);
     read(&original, &signed).expect("a compressed one after our table");
-    assert_eq!(
-        refusal(&original, &update(&signed, &[], "")),
-        messages::UNREADABLE
-    );
+    let later = update(&signed, &[], "");
+    assert_eq!(reads_on(&original, &signed, &later), messages::UNREADABLE);
+    is_cut_off("a table", &original, &later);
 }
 
 /// `22 1 obj` is not what `22 0 R` leads to.
@@ -802,8 +784,7 @@ fn a_reference_leads_to_the_object_with_both_its_numbers() {
 }
 
 /// Every object of a signed file, written again in many shapes behind every
-/// reference a further revision may bring. Only the program's own notes, the
-/// information and the metadata, are taken, and only in their own shape.
+/// reference a further revision may bring. None of it is kept.
 #[test]
 fn no_object_of_a_signed_file_is_written_again_for_any_reason() {
     let original = paper();
@@ -840,13 +821,8 @@ fn no_object_of_a_signed_file_is_written_again_for_any_reason() {
             for body in bodies {
                 let forged = update(&signed, &[(1, &catalog), (number, body)], "");
                 for forged in [other_information(forged.clone(), number % 10), forged] {
-                    let own_place =
-                        number == 5 && body.contains("/Title") || number == 8 && body == PACKET;
-                    let got = refusal(&original, &forged);
-                    assert!(
-                        got != "accepted" || own_place,
-                        "{number}: {body} by {pointer}"
-                    );
+                    let read = File::read(&original, &forged).expect("reads");
+                    assert!(read.bytes == signed, "{number}: {body} by {pointer}");
                     tried += 1;
                 }
             }
@@ -887,7 +863,7 @@ fn only_an_outline_may_point_at_what_grows() {
         ));
         let grown = "<< /S /Document /P 1 0 R /K [] >>";
         let forged = by_hand(&original, &[(1, &same), (7, grown)]);
-        shown_alone(&original, 0, &forged)
+        shown_alone(&original, &forged)
     };
     assert_eq!(
         with("<< /Title (One) /Parent 6 0 R /SE 7 0 R >>"),

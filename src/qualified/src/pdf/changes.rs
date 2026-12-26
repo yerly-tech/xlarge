@@ -1,149 +1,77 @@
-//! What the revisions after our bytes changed.
+//! What the revision with the signature changed in our bytes.
 //!
-//! Every object of every added revision needs a reason to be there. The
-//! reasons are few: a signature field and its signature, a document timestamp,
-//! the evidence, and the handful of old objects a signature has to touch, each
-//! only in the way a signature touches it. An object without a reason is a
-//! refusal, so a new trick has to look like a signature to get past here.
+//! `file` has cut off whatever follows it, so there is one change to explain,
+//! against the file we handed out. Every object of it needs a reason to be
+//! there. The reasons are few: a signature field and its signature, how its
+//! place is drawn and tagged, and the handful of old objects a signature has to
+//! touch, each only in the way a signature touches it. An object without a
+//! reason is a refusal, so a new trick has to look like a signature to get past
+//! here.
+//!
+//! One program writes a revision before the one it signs: iText 8, told to add
+//! the field first, saves the empty field by itself. That revision is explained
+//! alone, and then both together, each time against our own file.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::file::{File, Object, Revision, View};
+use super::file::{File, Object, View};
 use super::shown;
 use super::value::{Dict, List, Value, get};
 use super::xmp;
-use crate::certificate::is_certificate;
 use crate::check::Refusal;
 use crate::messages;
-use crate::revocation::{is_answer, is_list};
-use crate::stamp::is_token;
-use crate::work::{PIECES, SIGNATURE};
 
 /// Pages and page-tree nodes, and nodes of the parent tree.
 const MAX_NODES: usize = 200_000;
-/// Certificates, answers and lists in one file. A signature with its stamps
-/// needs some dozens after many years.
-const MAX_EVIDENCE: usize = 512;
 /// The metadata of a report is a few kilobytes, padding and all.
 const MAX_PACKET: usize = 256 * 1024;
 
-/// The two kinds of signature a loaded file may carry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Approval,
-    Stamp,
-}
-
-/// One signature dictionary whose byte range covers its whole revision.
+/// The signature. Its byte range covers the file to its last byte.
 #[derive(Debug, Clone)]
 pub(crate) struct Signature {
-    pub(crate) kind: Kind,
-    /// The revision it is in, counted from the first one after our bytes.
-    pub(crate) revision: usize,
     /// The value of `/Contents`, with its padding.
     pub(crate) contents: Vec<u8>,
     /// The bytes that are not covered.
     pub(crate) gap: Range<usize>,
-    /// Where the covered bytes end.
-    pub(crate) end: usize,
     /// The PAdES profile, and not the older one Acrobat defined.
     pub(crate) pades: bool,
-}
-
-/// What kind of evidence a stream in the DSS is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Evidence {
-    Certificate,
-    Ocsp,
-    Crl,
-}
-
-/// One piece of evidence and the revision that brought it.
-#[derive(Debug, Clone)]
-pub(crate) struct Carried<'a> {
-    pub(crate) kind: Evidence,
-    pub(crate) revision: usize,
-    pub(crate) bytes: Cow<'a, [u8]>,
-}
-
-/// What a loaded file turned out to be.
-#[derive(Debug)]
-pub(crate) struct Judged<'a> {
-    pub(crate) approval: Signature,
-    /// Document timestamps, oldest first.
-    pub(crate) stamps: Vec<Signature>,
-    pub(crate) evidence: Vec<Carried<'a>>,
 }
 
 fn refuse<T>(key: &'static str) -> Result<T, Refusal> {
     Err(Refusal::new(key))
 }
 
-/// Every revision is a signature, a stamp or evidence, and nothing else.
-pub(crate) fn judge<'a>(file: &File<'a>) -> Result<Judged<'a>, Refusal> {
-    let (approval, stamps) = reasons(file)?;
+/// The signature, when it is all that came and every page shows what it did.
+pub(crate) fn judge(file: &File<'_>) -> Result<Signature, Refusal> {
+    let signature = reasons(file)?;
     // The last word is not about reasons: whatever a page shows is the same.
-    shown::unchanged(file, approval.revision)?;
-    Ok(Judged {
-        approval,
-        stamps,
-        evidence: evidence(file)?,
-    })
+    shown::unchanged(file)?;
+    Ok(signature)
 }
 
-/// Every object of every revision has a reason to be there. Returns the
-/// signature and the stamps.
-pub(super) fn reasons(file: &File<'_>) -> Result<(Signature, Vec<Signature>), Refusal> {
-    let mut approval: Option<Signature> = None;
-    let mut stamps = Vec::new();
-    let mut open: BTreeSet<u32> = BTreeSet::new();
-    let mut dangling: BTreeSet<u32> = BTreeSet::new();
-    for (index, revision) in file.revisions.iter().enumerate() {
-        let mut step = Step::new(file, index, revision, approval.is_some(), &dangling)?;
-        step.run()?;
-        for number in &step.filled {
-            open.remove(number);
-        }
-        open.extend(&step.left_open);
-        // Each covers its whole revision, so there is no room for two.
-        if step.signatures.len() > 1 {
-            return refuse(messages::MORE_THAN_ONE);
-        }
-        for signature in step.signatures {
-            match signature.kind {
-                Kind::Approval if approval.is_some() => return refuse(messages::MORE_THAN_ONE),
-                Kind::Approval => approval = Some(signature),
-                Kind::Stamp if approval.is_none() => return refuse(messages::SOMETHING_ADDED),
-                Kind::Stamp => stamps.push(signature),
-            }
-        }
-        let after = file.view(index + 1);
-        let mut refs = Vec::new();
-        for object in revision.objects.values() {
-            object.value.refs(&mut refs);
-        }
-        for number in refs {
-            if after.object(number).is_none() {
-                dangling.insert(number);
-            }
+/// Every object that came has a reason to be there. Returns the signature.
+pub(super) fn reasons(file: &File<'_>) -> Result<Signature, Refusal> {
+    let last = file.revisions.len();
+    if last == 0 {
+        return refuse(messages::NO_SIGNATURE);
+    }
+    for revisions in 1..last {
+        let step = Step::run(file.view(revisions))?;
+        if step.empty != 1 || !step.signatures.is_empty() {
+            return refuse(messages::SOMETHING_ADDED);
         }
     }
-    let Some(approval) = approval else {
-        return refuse(messages::NO_SIGNATURE);
-    };
-    if !open.is_empty() {
+    let mut step = Step::run(file.last())?;
+    if step.empty > 0 {
         return refuse(messages::SOMETHING_ADDED);
     }
-    let last = file.revisions.len() - 1;
-    for signature in std::iter::once(&approval).chain(&stamps) {
-        if signature.revision == last && signature.end != file.bytes.len() {
-            return refuse(messages::NOT_COVERED);
-        }
+    let signature = step.signatures.pop();
+    if !step.signatures.is_empty() {
+        return refuse(messages::MORE_THAN_ONE);
     }
-    Ok((approval, stamps))
+    signature.ok_or_else(|| Refusal::new(messages::NO_SIGNATURE))
 }
 
 pub(super) fn is_signature_field(field: &Dict) -> bool {
@@ -228,150 +156,123 @@ fn is_still(old: &Object, new: &Object) -> bool {
         }
 }
 
+/// Our own file and the same with what came.
 struct Step<'f, 'a> {
     file: &'f File<'a>,
-    index: usize,
-    revision: &'f Revision,
     before: View<'f, 'a>,
     after: View<'f, 'a>,
-    /// The first number the original does not use.
-    ours: usize,
-    /// Whether an earlier revision has the signature.
-    signed: bool,
-    /// The key for a changed object: something else once the file is signed.
-    changed_key: &'static str,
-    added_key: &'static str,
+    /// Every object that came, as it is in the end.
+    objects: BTreeMap<u32, Rc<Object>>,
     changed: BTreeSet<u32>,
     new: BTreeSet<u32>,
     explained: BTreeSet<u32>,
     widgets: BTreeSet<u32>,
-    /// The places that were filled and name their element of the structure.
-    tagged: Vec<(u32, usize)>,
+    /// The place that was filled, when it names its element of the structure.
+    tagged: Option<(u32, usize)>,
     /// Every element that came, under what it was found at: the element that
     /// has it among its kids, or none while only a number leads to it.
     came: BTreeMap<u32, Option<u32>>,
     /// The widgets each of them stands for, once it is looked at.
     elements: BTreeMap<u32, Vec<u32>>,
-    /// The new objects a field leads to that have no text in them.
-    wordless: BTreeSet<u32>,
     /// The notes of the pages that were asked for.
     notes: BTreeMap<u32, BTreeSet<u32>>,
-    /// What a signature's own widgets are drawn with.
+    /// What the signature's own widgets are drawn with.
     pictures: Vec<Value>,
-    /// The streams the lists of the evidence name.
-    evidence: BTreeSet<u32>,
     signatures: Vec<Signature>,
-    filled: Vec<u32>,
-    left_open: Vec<u32>,
+    /// How many fields came that nobody signed.
+    empty: usize,
 }
 
 impl<'f, 'a> Step<'f, 'a> {
-    fn new(
-        file: &'f File<'a>,
-        index: usize,
-        revision: &'f Revision,
-        signed: bool,
-        dangling: &BTreeSet<u32>,
-    ) -> Result<Self, Refusal> {
-        let before = file.view(index);
-        let ours = file.view(0).size();
-        let (changed_key, added_key) = if signed {
-            (messages::ADDED_AFTER, messages::ADDED_AFTER)
-        } else {
-            (messages::CONTENT_CHANGED, messages::SOMETHING_ADDED)
-        };
+    fn run(after: View<'f, 'a>) -> Result<Self, Refusal> {
+        let before = after.file.view(0);
+        let mut objects = BTreeMap::new();
         let mut changed = BTreeSet::new();
         let mut new = BTreeSet::new();
-        for (number, object) in &revision.objects {
-            match before.object(*number) {
-                Some(old) if same(file, &old, object) => {}
-                Some(_) => {
-                    changed.insert(*number);
-                }
-                // A number that an earlier object already points at would give
-                // that object a new meaning.
-                None if dangling.contains(number) => {
-                    return refuse(changed_key);
-                }
-                None => {
-                    new.insert(*number);
-                }
+        for number in after.edited() {
+            let Some(object) = after.object(number) else {
+                continue;
+            };
+            match before.object(number) {
+                Some(old) if same(after.file, &old, &object) => {}
+                Some(_) => drop(changed.insert(number)),
+                None => drop(new.insert(number)),
             }
+            objects.insert(number, object);
         }
-        Ok(Self {
-            file,
-            index,
-            revision,
+        let mut step = Self {
+            file: after.file,
             before,
-            after: file.view(index + 1),
-            ours,
-            signed,
-            changed_key,
-            added_key,
+            after,
+            objects,
             changed,
             new,
             explained: BTreeSet::new(),
             widgets: BTreeSet::new(),
-            tagged: Vec::new(),
+            tagged: None,
             came: BTreeMap::new(),
             elements: BTreeMap::new(),
-            wordless: BTreeSet::new(),
             notes: BTreeMap::new(),
             pictures: Vec::new(),
-            evidence: BTreeSet::new(),
             signatures: Vec::new(),
-            filled: Vec::new(),
-            left_open: Vec::new(),
-        })
+            empty: 0,
+        };
+        step.explain_all()?;
+        Ok(step)
     }
 
-    fn run(&mut self) -> Result<(), Refusal> {
+    fn explain_all(&mut self) -> Result<(), Refusal> {
         self.trailer()?;
+        self.references()?;
         let root = self.after.root()?;
         let before = self.before.catalog()?;
         let after = self.after.catalog()?;
         for name in differing(&before, &after) {
             match name {
-                b"AcroForm" | b"DSS" | b"Extensions" | b"Metadata" => {}
+                b"AcroForm" | b"Extensions" | b"Metadata" => {}
                 b"Version" if matches!(get(&after, "Version"), Some(Value::Name(_))) => {}
                 b"Perms" => return refuse(messages::CERTIFYING),
-                _ => return refuse(self.changed_key),
+                _ => return refuse(messages::CONTENT_CHANGED),
             }
         }
         self.explained.insert(root);
         // Names and levels of the standards in use. It has no room for objects.
         let mut led = Vec::new();
-        if get(&before, "Extensions") != get(&after, "Extensions")
-            && let Some(extensions) = get(&after, "Extensions")
-        {
+        if let Some(extensions) = get(&after, "Extensions") {
             extensions.refs(&mut led);
         }
         if !led.is_empty() {
-            return refuse(self.added_key);
+            return refuse(messages::SOMETHING_ADDED);
         }
         self.form(&before, &after)?;
         self.pages()?;
-        self.evidence(&before, &after)?;
         self.information()?;
         self.metadata(&before, &after)?;
         self.structure(&before)?;
         self.leftovers()?;
-        self.places_have_an_element(&after)?;
-        if self
-            .changed
-            .iter()
-            .any(|number| !self.explained.contains(number))
-        {
-            return refuse(self.changed_key);
+        self.place_has_an_element(&after)?;
+        if !self.changed.is_subset(&self.explained) {
+            return refuse(messages::CONTENT_CHANGED);
         }
-        if self
-            .new
-            .iter()
-            .any(|number| !self.explained.contains(number))
-        {
-            return refuse(self.added_key);
+        if !self.new.is_subset(&self.explained) {
+            return refuse(messages::SOMETHING_ADDED);
         }
         self.streams(&after)
+    }
+
+    /// No object leads to a number past the last one. The evidence we write
+    /// behind the signature gets those numbers, and would be what it leads to.
+    fn references(&self) -> Result<(), Refusal> {
+        let mut led = Vec::new();
+        for object in self.objects.values() {
+            object.value.refs(&mut led);
+        }
+        self.file.work.values(led.len())?;
+        let size = self.after.size();
+        if led.iter().any(|number| *number as usize >= size) {
+            return refuse(messages::SOMETHING_ADDED);
+        }
+        Ok(())
     }
 
     /// iText 7 leaves two things behind that nothing uses: a font that says
@@ -379,7 +280,7 @@ impl<'f, 'a> Step<'f, 'a> {
     /// nothing and is on no page.
     fn leftovers(&mut self) -> Result<(), Refusal> {
         for number in self.new.difference(&self.explained.clone()) {
-            let Some(object) = self.revision.objects.get(number) else {
+            let Some(object) = self.objects.get(number) else {
                 continue;
             };
             let Some(dict) = object.value.as_dict().filter(|_| object.data.is_none()) else {
@@ -402,18 +303,7 @@ impl<'f, 'a> Step<'f, 'a> {
     fn trailer(&self) -> Result<(), Refusal> {
         let (before, after) = (self.before.trailer(), self.after.trailer());
         if get(before, "Root") != get(after, "Root") {
-            return refuse(self.changed_key);
-        }
-        // After the signature a trailer says what all of them say, and no more.
-        let is_usual = |name: &&[u8]| {
-            matches!(
-                *name,
-                b"Size" | b"Root" | b"Info" | b"ID" | b"Prev" | b"Type" | b"W" | b"Index"
-            ) || matches!(*name, b"Filter" | b"DecodeParms" | b"Length")
-        };
-        let mut said = differing(before, after).into_iter();
-        if self.signed && !said.all(|name| is_usual(&name) || !after.contains_key(name)) {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         }
         // A trailer may leave the id out. One that has it has ours.
         let first = |trailer| match get(trailer, "ID") {
@@ -447,7 +337,7 @@ impl<'f, 'a> Step<'f, 'a> {
         while let Some(number) = waiting.pop() {
             if self.new.contains(&number)
                 && known.insert(number)
-                && let Some(object) = self.revision.objects.get(&number)
+                && let Some(object) = self.objects.get(&number)
             {
                 object.value.refs(&mut waiting);
             }
@@ -461,11 +351,11 @@ impl<'f, 'a> Step<'f, 'a> {
         self.mark(value)
     }
 
-    /// Every stream that came is one of three things, and says nothing else of
-    /// itself: evidence, the metadata, or what a signature is drawn with. The
-    /// streams that hold the file together are matched with it in `file`. A
-    /// stream anywhere else could be anything, and somebody would have to find
-    /// out what each viewer takes it for.
+    /// Every stream that came is the metadata or what the signature is drawn
+    /// with, and says nothing else of itself. The streams that hold the file
+    /// together are matched with it in `file`. A stream anywhere else could be
+    /// anything, and somebody would have to find out what each viewer takes it
+    /// for.
     fn streams(&self, catalog: &Dict) -> Result<(), Refusal> {
         let mut drawn = BTreeSet::new();
         for picture in &self.pictures {
@@ -473,25 +363,20 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         let metadata = get(catalog, "Metadata").and_then(Value::as_ref);
         for number in self.changed.union(&self.new) {
-            let Some(object) = self.revision.objects.get(number) else {
+            let Some(object) = self.objects.get(number).filter(|one| one.data.is_some()) else {
                 continue;
             };
-            if object.data.is_none() {
-                continue;
-            }
             let kind = object.value.as_dict().and_then(|dict| get(dict, "Type"));
             let is_one_of = |names: &[&str]| {
                 kind.is_none_or(|kind| names.iter().any(|name| kind.is_name(name)))
             };
-            let fits = if self.evidence.contains(number) {
-                kind.is_none()
-            } else if metadata == Some(*number) {
+            let fits = if metadata == Some(*number) {
                 is_one_of(&["Metadata"])
             } else {
                 drawn.contains(number) && is_one_of(&["XObject", "Pattern", "CMap"])
             };
             if !fits {
-                return refuse(self.added_key);
+                return refuse(messages::SOMETHING_ADDED);
             }
         }
         Ok(())
@@ -502,10 +387,10 @@ impl<'f, 'a> Step<'f, 'a> {
             .as_ref()
             .filter(|number| self.new.contains(number))
             .and_then(|number| {
-                let object = self.revision.objects.get(&number)?;
+                let object = self.objects.get(&number)?;
                 Some((number, object.clone(), object.value.as_dict()?.clone()))
             });
-        found.ok_or_else(|| Refusal::new(self.added_key))
+        found.ok_or_else(|| Refusal::new(messages::SOMETHING_ADDED))
     }
 
     /// The form gained signature fields, or an empty one was signed.
@@ -513,7 +398,7 @@ impl<'f, 'a> Step<'f, 'a> {
         let old = get(before, "AcroForm");
         let Some(new) = get(after, "AcroForm") else {
             return match old {
-                Some(_) => refuse(self.changed_key),
+                Some(_) => refuse(messages::CONTENT_CHANGED),
                 None => Ok(()),
             };
         };
@@ -530,21 +415,19 @@ impl<'f, 'a> Step<'f, 'a> {
                 // (`AcroFormDefaultsProcessor`). No field of ours is drawn by
                 // the form, and no note of ours is free text.
                 (b"DA", Some(Value::Text(_))) | (b"DR", Some(_)) if fresh => {}
-                (b"NeedAppearances", Some(Value::Bool(false))) if fresh && !self.signed => {}
-                _ => return refuse(self.changed_key),
+                (b"NeedAppearances", Some(Value::Bool(false))) if fresh => {}
+                _ => return refuse(messages::CONTENT_CHANGED),
             }
         }
-        self.explain(new, old);
-        if !old_form.contains_key(b"DR".as_slice()) {
-            self.mark(get(&new_form, "DR"))?;
-        }
+        self.explain_new(new);
+        self.mark(get(&new_form, "DR"))?;
         if let Some(fields) = get(&new_form, "Fields") {
-            self.explain(fields, get(&old_form, "Fields"));
+            self.explain_new(fields);
         }
         let old_fields = list(self.before, get(&old_form, "Fields"))?;
         let new_fields = list(self.after, get(&new_form, "Fields"))?;
         let Some(added) = grown(&old_fields, &new_fields) else {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         };
         for field in &added {
             self.new_field(field)?;
@@ -577,7 +460,7 @@ impl<'f, 'a> Step<'f, 'a> {
     fn new_field(&mut self, field: &Value) -> Result<(), Refusal> {
         let (number, _, dict) = self.new_dict(field)?;
         if !is_signature_field(&dict) {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         }
         self.explained.insert(number);
         // Before anything else about it: the person can choose another kind.
@@ -595,8 +478,8 @@ impl<'f, 'a> Step<'f, 'a> {
                 (b"Alt", Value::Text(_)) => true,
                 _ => is_widget_key(name),
             };
-            if !is_known || !self.is_wordless(name, value) {
-                return refuse(self.added_key);
+            if !is_known {
+                return refuse(messages::SOMETHING_ADDED);
             }
         }
         self.mark(get(&dict, "Lock"))?;
@@ -609,23 +492,18 @@ impl<'f, 'a> Step<'f, 'a> {
                 .all(|name| is_widget_key(name) || name == b"Parent")
                 || get(&widget, "Parent").and_then(Value::as_ref) != Some(number)
             {
-                return refuse(self.added_key);
-            }
-            for (name, value) in &widget {
-                if !self.is_wordless(name, value) {
-                    return refuse(self.added_key);
-                }
+                return refuse(messages::SOMETHING_ADDED);
             }
             self.explained.insert(kid);
             self.new_widget(kid, &widget)?;
         }
         if let Some(kids) = get(&dict, "Kids") {
-            self.explain(kids, None);
+            self.explain_new(kids);
         }
         match get(&dict, "V") {
             Some(value) => self.signature(value),
             None => {
-                self.left_open.push(number);
+                self.empty += 1;
                 Ok(())
             }
         }
@@ -635,8 +513,12 @@ impl<'f, 'a> Step<'f, 'a> {
         if is_drawn(self.after, widget)? {
             return refuse(messages::DRAWN);
         }
-        if !is_widget(widget) {
-            return refuse(self.added_key);
+        // Hidden, printed, read only and locked. Nothing else is said of a place
+        // with nothing to see.
+        const FLAGS: usize = 2 | 4 | 64 | 128;
+        let flags = get(widget, "F").and_then(Value::as_usize).unwrap_or(0);
+        if !is_widget(widget) || flags & !FLAGS != 0 {
+            return refuse(messages::SOMETHING_ADDED);
         }
         self.widgets.insert(number);
         for name in ["BS", "OC"] {
@@ -646,118 +528,33 @@ impl<'f, 'a> Step<'f, 'a> {
         self.picture(get(widget, "MK"))
     }
 
-    /// Whether an entry of a field brings no words for a person. What the signer
-    /// says of the field is signed with the page. A stamp comes later and
-    /// anybody can buy one, so its field has the name every field needs and the
-    /// one word pyHanko describes it with, and no other text.
-    fn is_wordless(&mut self, name: &[u8], value: &Value) -> bool {
-        if !self.signed {
-            return true;
-        }
-        match name {
-            // Its name, a name for programs, a date and how a text would be
-            // set; the signature and the drawing are looked at by themselves.
-            b"T" | b"NM" | b"M" | b"DA" | b"V" | b"AP" => true,
-            b"TU" => matches!(value, Value::Text(words) if words.as_slice() == b"Timestamp"),
-            _ => !self.has_words(value),
-        }
-    }
-
-    /// Whether there is a text in a value or in a new object it leads to. One
-    /// text is a refusal of the whole, so no object is looked at twice.
-    fn has_words(&mut self, value: &Value) -> bool {
-        let mut waiting = Vec::new();
-        value.refs(&mut waiting);
-        let mut is_found = has_text(value);
-        while let Some(number) = waiting.pop().filter(|_| !is_found) {
-            if self.new.contains(&number)
-                && self.wordless.insert(number)
-                && let Some(object) = self.revision.objects.get(&number)
-            {
-                is_found = has_text(&object.value);
-                object.value.refs(&mut waiting);
-            }
-        }
-        is_found
-    }
-
-    /// An empty signature field that was there is signed in this revision.
+    /// The empty place we drew is signed. It may show the one signature there
+    /// is, and has no kids.
     fn old_field(&mut self, field: &Value) -> Result<(), Refusal> {
-        let Some(number) = field.as_ref() else {
+        let Some(number) = field.as_ref().filter(|field| self.changed.contains(field)) else {
             return Ok(());
         };
-        let (Some(old), Some(new)) = (self.before.object(number), self.after.object(number)) else {
-            return Ok(());
+        let old = self.before.numbered(number)?;
+        let new = self.after.numbered(number)?;
+        for name in differing(&old, &new) {
+            if name != b"V" && !is_filled_in(self.after, number, &new, name)? {
+                return refuse(messages::CONTENT_CHANGED);
+            }
+        }
+        let Some(value) = get(&new, "V") else {
+            return refuse(messages::CONTENT_CHANGED);
         };
-        let (Some(old), Some(new)) = (old.value.as_dict(), new.value.as_dict()) else {
-            return Ok(());
-        };
-        if !self.changed.contains(&number) || !is_signature_field(old) || get(old, "V").is_some() {
-            return Ok(());
-        }
-        let Some(value) = get(new, "V") else {
-            return refuse(self.changed_key);
-        };
-        self.appearance(number, old, new, true)?;
-        // A widget that was drawn all along would show the new signature.
-        if self.signed && shows_a_widget(self.after, new)? {
-            return refuse(self.changed_key);
-        }
-        for kid in list(self.before, get(old, "Kids"))? {
-            let Some(kid) = kid.as_ref().filter(|kid| self.changed.contains(kid)) else {
-                continue;
-            };
-            if let (Some(old), Some(new)) = (self.before.object(kid), self.after.object(kid))
-                && let (Some(old), Some(new)) = (old.value.as_dict(), new.value.as_dict())
-            {
-                self.appearance(kid, old, new, false)?;
-            }
-        }
-        self.signature(value)?;
-        self.filled.push(number);
-        Ok(())
-    }
-
-    fn appearance(
-        &mut self,
-        number: u32,
-        old: &Dict,
-        new: &Dict,
-        is_field: bool,
-    ) -> Result<(), Refusal> {
-        for name in differing(old, new) {
-            if !(name == b"V" && is_field || is_filled_in(self.after, number, new, name)?) {
-                return refuse(self.changed_key);
-            }
-            if let Some(value) = new.get(name)
-                && !self.is_wordless(name, value)
-            {
-                return refuse(self.changed_key);
-            }
-        }
-        // A place we drew for a signature may show the one signature there
-        // is. A field somebody added may not, and nothing that is filled
-        // after the signature may, least of all a stamp: anybody can buy one.
-        if is_drawn(self.after, new)? {
-            if self.signed {
-                return refuse(self.changed_key);
-            }
-            if number as usize >= self.ours {
-                return refuse(messages::DRAWN);
-            }
-        }
         self.explained.insert(number);
         self.widgets.insert(number);
-        if get(old, "StructParent") != get(new, "StructParent") {
-            let element = get(new, "StructParent").and_then(Value::as_usize);
-            self.tagged.extend(element.map(|element| (number, element)));
+        let element = get(&new, "StructParent").and_then(Value::as_usize);
+        self.tagged = element.map(|element| (number, element));
+        for name in ["Lock", "BS"] {
+            self.mark(get(&new, name))?;
         }
-        if is_field && get(old, "Lock") != get(new, "Lock") {
-            self.mark(get(new, "Lock"))?;
+        for name in ["AP", "MK"] {
+            self.picture(get(&new, name))?;
         }
-        self.mark(get(new, "BS"))?;
-        self.picture(get(new, "AP"))?;
-        self.picture(get(new, "MK"))
+        self.signature(value)
     }
 
     fn signature(&mut self, value: &Value) -> Result<(), Refusal> {
@@ -765,29 +562,13 @@ impl<'f, 'a> Step<'f, 'a> {
         self.explained.insert(number);
         let named =
             |name: &str, wanted: &str| get(&dict, name).is_some_and(|found| found.is_name(wanted));
-        let kind = match get(&dict, "Type") {
-            _ if named("Type", "DocTimeStamp") => Kind::Stamp,
-            None => Kind::Approval,
-            _ if named("Type", "Sig") => Kind::Approval,
-            _ => return refuse(self.added_key),
-        };
-        let pades = named("SubFilter", "ETSI.CAdES.detached");
-        let known = match kind {
-            Kind::Stamp => named("SubFilter", "ETSI.RFC3161"),
-            Kind::Approval => pades || named("SubFilter", "adbe.pkcs7.detached"),
-        };
-        if !known {
-            return refuse(messages::SIGNATURE_UNREADABLE);
+        // A stamp over the document is no signature, and has nothing to stamp yet.
+        if get(&dict, "Type").is_some() && !named("Type", "Sig") {
+            return refuse(messages::SOMETHING_ADDED);
         }
-        // A person may say why they sign. A stamp says when, and a viewer
-        // would show the rest beside the signature.
-        let says = |name: &&str| get(&dict, name).is_some();
-        if kind == Kind::Stamp
-            && ["Name", "Reason", "Location", "ContactInfo"]
-                .iter()
-                .any(says)
-        {
-            return refuse(self.added_key);
+        let pades = named("SubFilter", "ETSI.CAdES.detached");
+        if !pades && !named("SubFilter", "adbe.pkcs7.detached") {
+            return refuse(messages::SIGNATURE_UNREADABLE);
         }
         for reference in list(self.after, get(&dict, "Reference"))? {
             let reference = self.after.dict(Some(&reference))?;
@@ -821,15 +602,12 @@ impl<'f, 'a> Step<'f, 'a> {
         // nothing but the digits can change.
         let whole = first == place.start && second == place.end;
         let digits = first == place.start + 1 && second + 1 == place.end;
-        if !(whole || digits) || end < self.revision.eof_at || end > self.revision.end {
+        if !(whole || digits) || end != self.file.bytes.len() {
             return refuse(messages::NOT_COVERED);
         }
         self.signatures.push(Signature {
-            kind,
-            revision: self.index,
             contents: contents.to_vec(),
             gap: first..second,
-            end,
             pades,
         });
         Ok(())
@@ -837,145 +615,33 @@ impl<'f, 'a> Step<'f, 'a> {
 
     /// Pages may list the new widgets. Nothing else about a page may change.
     fn pages(&mut self) -> Result<(), Refusal> {
-        if self
-            .changed
-            .iter()
-            .all(|number| self.explained.contains(number))
-        {
-            return Ok(());
-        }
-        for number in touched_pages(self.before, &self.changed)? {
+        let ours = self.file.pages()?;
+        let touched: Vec<u32> = self.changed.intersection(ours).copied().collect();
+        for number in touched {
             let old = self.before.numbered(number)?;
             let new = self.after.numbered(number)?;
-            let (old_notes, new_notes) = (get(&old, "Annots"), get(&new, "Annots"));
-            let notes_changed = old_notes
-                .and_then(Value::as_ref)
-                .is_some_and(|notes| self.changed.contains(&notes));
-            if !self.changed.contains(&number) && !notes_changed {
-                continue;
-            }
             let is_kept = |name: &&[u8]| *name == b"Annots" || is_tab_order(&old, &new, name);
             if !differing(&old, &new).iter().all(is_kept) {
-                return refuse(self.changed_key);
+                return refuse(messages::CONTENT_CHANGED);
             }
             let added = grown(
-                &list(self.before, old_notes)?,
-                &list(self.after, new_notes)?,
+                &list(self.before, get(&old, "Annots"))?,
+                &list(self.after, get(&new, "Annots"))?,
             );
             // A place that was filled is on its page already.
-            let ours = |note: &Value| {
+            let is_new = |note: &Value| {
                 note.as_ref()
                     .is_some_and(|note| self.widgets.contains(&note) && self.new.contains(&note))
             };
-            if !added.is_some_and(|added| added.iter().all(ours)) {
-                return refuse(self.changed_key);
+            if !added.is_some_and(|added| added.iter().all(is_new)) {
+                return refuse(messages::CONTENT_CHANGED);
             }
             self.explained.insert(number);
-            if let Some(notes) = new_notes {
-                self.explain(notes, old_notes);
+            if let Some(notes) = get(&new, "Annots") {
+                self.explain_new(notes);
             }
         }
         Ok(())
-    }
-
-    fn evidence(&mut self, before: &Dict, after: &Dict) -> Result<(), Refusal> {
-        let Some(store) = get(after, "DSS") else {
-            return match get(before, "DSS") {
-                Some(_) => refuse(self.changed_key),
-                None => Ok(()),
-            };
-        };
-        let dict = self.after.dict(Some(store))?;
-        if !dict.keys().all(|name| {
-            matches!(
-                name.as_slice(),
-                b"Type" | b"VRI" | b"Certs" | b"OCSPs" | b"CRLs"
-            )
-        }) {
-            return refuse(self.added_key);
-        }
-        let named = stored(self.after, &dict)?;
-        let named = named.iter().filter_map(|(_, value)| value.as_ref());
-        self.evidence.extend(named);
-        self.mark(Some(store))?;
-        self.mark(Some(&Value::Dict(dict)))?;
-        // The store and its lists may be written again where they were,
-        // unless a signature's drawing uses the same object. A certificate,
-        // an answer or a list of an issuer stays as it came.
-        let kept = self.kept(get(before, "DSS"), store)?;
-        let drawn = self.reach(get(before, "AcroForm"))?;
-        for number in kept {
-            if self.changed.contains(&number)
-                && number as usize >= self.ours
-                && !drawn.contains(&number)
-                && let (Some(old), Some(new)) =
-                    (self.before.object(number), self.after.object(number))
-                && new.data.is_none()
-                && is_still(&old, &new)
-            {
-                self.explained.insert(number);
-                self.mark(Some(&new.value))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The objects the same place led to before and leads to now.
-    fn kept(&self, before: Option<&Value>, after: &Value) -> Result<BTreeSet<u32>, Refusal> {
-        let mut kept = BTreeSet::new();
-        let mut waiting = Vec::from_iter(before.map(|before| (before.clone(), after.clone())));
-        while let Some(pair) = waiting.pop() {
-            match pair {
-                (Value::Ref(old), Value::Ref(new)) if old == new => {
-                    if kept.insert(new)
-                        && let (Some(old), Some(new)) =
-                            (self.before.object(old), self.after.object(new))
-                    {
-                        waiting
-                            .push((self.file.copied(&old.value)?, self.file.copied(&new.value)?));
-                    }
-                }
-                (Value::Dict(old), Value::Dict(new)) => {
-                    waiting.extend(
-                        old.iter()
-                            .filter_map(|(name, old)| Some((old.clone(), new.get(name)?.clone()))),
-                    );
-                }
-                // A place in a list is known by what it leads to.
-                (Value::List(old), Value::List(new)) => {
-                    let new: BTreeSet<u32> = new.iter().filter_map(Value::as_ref).collect();
-                    waiting.extend(
-                        old.into_iter()
-                            .filter(|item| {
-                                item.as_ref().is_some_and(|number| new.contains(&number))
-                            })
-                            .map(|item| (item.clone(), item)),
-                    );
-                }
-                _ => {}
-            }
-        }
-        Ok(kept)
-    }
-
-    /// The added and changed objects a value led to before this revision.
-    fn reach(&self, value: Option<&Value>) -> Result<BTreeSet<u32>, Refusal> {
-        let mut waiting = Vec::new();
-        if let Some(value) = value {
-            value.refs(&mut waiting);
-        }
-        let mut seen = BTreeSet::new();
-        while let Some(number) = waiting.pop() {
-            let added = self.file.last_touch(number, self.index).is_some();
-            if added
-                && seen.insert(number)
-                && let Some(object) = self.before.object(number)
-            {
-                self.file.work.values(object.value.size())?;
-                object.value.refs(&mut waiting);
-            }
-        }
-        Ok(seen)
     }
 
     /// The document information: when it was changed and by what program.
@@ -1000,7 +666,7 @@ impl<'f, 'a> Step<'f, 'a> {
                 && matches!(after.get(*name), Some(Value::Text(_)))
         };
         if !differing(&before, &after).iter().all(allowed) {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         }
         if let Some(new) = new {
             self.explain(new, old);
@@ -1009,11 +675,7 @@ impl<'f, 'a> Step<'f, 'a> {
     }
 
     /// The metadata may be written again with the same title and author.
-    ///
-    /// Signing programs built on iText note their name and the hour in the
-    /// information and the metadata each time they save, and so again when
-    /// they add evidence. Once the file is signed that is only for the packet
-    /// that is there: a further revision brings no other one.
+    /// Signing programs note their name and the hour there.
     fn metadata(&mut self, before: &Dict, after: &Dict) -> Result<(), Refusal> {
         let (old, new) = (get(before, "Metadata"), get(after, "Metadata"));
         let touched = old
@@ -1021,9 +683,6 @@ impl<'f, 'a> Step<'f, 'a> {
             .is_some_and(|number| self.changed.contains(&number));
         if old == new && !touched {
             return Ok(());
-        }
-        if self.signed && old != new {
-            return refuse(self.changed_key);
         }
         let read =
             |view: View<'_, '_>, value: Option<&Value>| -> Result<Option<Vec<u8>>, Refusal> {
@@ -1056,10 +715,10 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(messages::UNREADABLE);
         };
         let Some(new_text) = read(self.after, new)? else {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         };
         if xmp::described(&old_text) != xmp::described(&new_text) {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         }
         if let Some(new) = new {
             self.explain(new, old);
@@ -1072,7 +731,7 @@ impl<'f, 'a> Step<'f, 'a> {
     /// behind the stream. It has a reason when it is that number and nothing
     /// else; `file` has measured it.
     fn explain_length(&mut self, stream: &Value) {
-        let written = |number: u32| self.revision.objects.get(&number);
+        let written = |number: u32| self.objects.get(&number);
         let length = stream
             .as_ref()
             .and_then(written)
@@ -1129,17 +788,17 @@ impl<'f, 'a> Step<'f, 'a> {
                     && self.kids_grew(number, &old, &new)?
             };
             if !fits {
-                return refuse(self.changed_key);
+                return refuse(messages::CONTENT_CHANGED);
             }
             self.explained.insert(number);
         }
         let numbers = get(&self.after.numbered(root)?, "ParentTree").cloned();
         if is_counted && !numbers_rise(self.after, numbers.as_ref())? {
-            return refuse(self.changed_key);
+            return refuse(messages::CONTENT_CHANGED);
         }
         for (element, holder) in std::mem::take(&mut self.came) {
             let Some(widgets) = self.stands_for(element, holder)? else {
-                return refuse(self.changed_key);
+                return refuse(messages::CONTENT_CHANGED);
             };
             self.explained.insert(element);
             self.elements.insert(element, widgets);
@@ -1150,14 +809,15 @@ impl<'f, 'a> Step<'f, 'a> {
     /// A place that says under which number the structure knows it is known
     /// there, by an element that came with it and stands for nothing else.
     /// What such an element may say was asked when it came.
-    fn places_have_an_element(&self, catalog: &Dict) -> Result<(), Refusal> {
-        for (place, key) in &self.tagged {
-            let tree = self.after.dict(get(catalog, "StructTreeRoot"))?;
-            let element = under(self.after, get(&tree, "ParentTree"), *key)?;
-            let widgets = element.and_then(|element| self.elements.get(&element));
-            if widgets.is_none_or(|widgets| widgets[..] != [*place]) {
-                return refuse(self.changed_key);
-            }
+    fn place_has_an_element(&self, catalog: &Dict) -> Result<(), Refusal> {
+        let Some((place, key)) = self.tagged else {
+            return Ok(());
+        };
+        let tree = self.after.dict(get(catalog, "StructTreeRoot"))?;
+        let element = under(self.after, get(&tree, "ParentTree"), key)?;
+        let widgets = element.and_then(|element| self.elements.get(&element));
+        if widgets.is_none_or(|widgets| widgets[..] != [place]) {
+            return refuse(messages::CONTENT_CHANGED);
         }
         Ok(())
     }
@@ -1323,16 +983,6 @@ impl<'f, 'a> Step<'f, 'a> {
     }
 }
 
-/// Whether there is a text anywhere in a value.
-fn has_text(value: &Value) -> bool {
-    match value {
-        Value::Text(_) => true,
-        Value::List(list) => list.iter().any(has_text),
-        Value::Dict(dict) => dict.values().any(has_text),
-        _ => false,
-    }
-}
-
 /// Whether a signing program writes this into an empty place it fills, as it
 /// is in `widget`. iText and OpenPDF set /P and /F, PDFBox /F and, when the
 /// signature is not to be seen, an empty rectangle. The flags are "print", and
@@ -1410,16 +1060,6 @@ pub(super) fn is_widget(note: &Dict) -> bool {
     get(note, "Subtype").is_none_or(|kind| kind.is_name("Widget"))
 }
 
-/// Whether one of a field's widgets covers any of its page.
-pub(super) fn shows_a_widget(view: View<'_, '_>, field: &Dict) -> Result<bool, Refusal> {
-    for kid in list(view, get(field, "Kids"))? {
-        if is_drawn(view, &view.dict(Some(&kid))?)? {
-            return Ok(true);
-        }
-    }
-    is_drawn(view, field)
-}
-
 /// Whether the widget covers any of the page.
 pub(super) fn is_drawn(view: View<'_, '_>, widget: &Dict) -> Result<bool, Refusal> {
     const HIDDEN: usize = 2;
@@ -1468,28 +1108,6 @@ fn is_widget_key(name: &[u8]) -> bool {
             | b"Q"
             | b"StructParent"
     )
-}
-
-/// The pages among `numbers`, and those whose list of annotations is among
-/// them. In our own bytes the list is written in the page.
-pub(super) fn touched_pages(
-    view: View<'_, '_>,
-    numbers: &BTreeSet<u32>,
-) -> Result<BTreeSet<u32>, Refusal> {
-    let ours = view.file.pages()?;
-    let mut touched: BTreeSet<u32> = numbers.intersection(ours).copied().collect();
-    for page in view.edited().filter(|number| ours.contains(number)) {
-        if notes_of(view, page)?.is_some_and(|notes| numbers.contains(&notes)) {
-            touched.insert(page);
-        }
-    }
-    Ok(touched)
-}
-
-/// The object that is a page's list of annotations, when it is one.
-pub(super) fn notes_of(view: View<'_, '_>, page: u32) -> Result<Option<u32>, Refusal> {
-    let page = view.numbered(page)?;
-    Ok(get(&page, "Annots").and_then(Value::as_ref))
 }
 
 /// The page objects, in order.
@@ -1608,80 +1226,4 @@ fn numbers_rise(view: View<'_, '_>, tree: Option<&Value>) -> Result<bool, Refusa
         waiting.extend(kids.iter().rev().cloned().map(Next::Node));
     }
     Ok(true)
-}
-
-/// The lists of a store and what each is made of.
-const EVIDENCE: [(&str, Evidence); 3] = [
-    ("Certs", Evidence::Certificate),
-    ("OCSPs", Evidence::Ocsp),
-    ("CRLs", Evidence::Crl),
-];
-
-/// Every stream a store may name: what its lists hold, and the timestamps
-/// beside the notes on each signature (ISO 32000-2, table 255), which have no
-/// kind here. Nothing is asked of such a stamp but that it is one.
-fn stored(view: View<'_, '_>, store: &Dict) -> Result<Vec<(Option<Evidence>, Value)>, Refusal> {
-    let mut found = Vec::new();
-    for (name, kind) in EVIDENCE {
-        let held = list(view, get(store, name))?;
-        found.extend(held.into_iter().map(|item| (Some(kind), item)));
-    }
-    if let Some(notes) = get(store, "VRI") {
-        for note in view.dict(Some(notes))?.values() {
-            if let Value::Dict(note) = view.resolve(note)? {
-                found.extend(get(&note, "TS").map(|stamp| (None, stamp.clone())));
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// Every certificate, OCSP answer and CRL the file carries, each of them that
-/// to its last byte.
-fn evidence<'a>(file: &File<'a>) -> Result<Vec<Carried<'a>>, Refusal> {
-    let mut seen = BTreeSet::new();
-    let mut carried = Vec::new();
-    for revision in 0..file.revisions.len() {
-        let view = file.view(revision + 1);
-        let Some(store) = get(&view.catalog()?, "DSS").cloned() else {
-            continue;
-        };
-        let store = view.dict(Some(&store))?;
-        for (kind, item) in stored(view, &store)? {
-            let number = item.as_ref();
-            let Some((number, object)) =
-                number.and_then(|number| Some((number, view.object(number)?)))
-            else {
-                return refuse(messages::UNREADABLE);
-            };
-            // An object rewritten later counts from that revision.
-            let since = file.last_touch(number, revision + 1).unwrap_or(revision);
-            if seen.insert((number, since, kind)) {
-                if seen.len() > MAX_EVIDENCE {
-                    return refuse(messages::TOO_LARGE);
-                }
-                let bytes = file.stream(&object)?;
-                let is_whole = match kind {
-                    Some(Evidence::Certificate) => is_certificate(&bytes),
-                    Some(Evidence::Ocsp) => is_answer(&bytes),
-                    Some(Evidence::Crl) => is_list(&bytes),
-                    // Reading one looks at each piece of it by itself, and
-                    // a piece may be two bytes.
-                    None => {
-                        file.work.spend(SIGNATURE + PIECES * bytes.len() as u64)?;
-                        is_token(&bytes)
-                    }
-                };
-                if !is_whole {
-                    return refuse(messages::UNREADABLE);
-                }
-                carried.extend(kind.map(|kind| Carried {
-                    kind,
-                    revision: since,
-                    bytes,
-                }));
-            }
-        }
-    }
-    Ok(carried)
 }

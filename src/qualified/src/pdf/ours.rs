@@ -44,6 +44,7 @@ pub(crate) struct Original {
     objects: Vec<(usize, Rc<Object>)>,
     pub(crate) trailer: Dict,
     pub(crate) xref_at: usize,
+    pub(super) length: usize,
 }
 
 impl Original {
@@ -101,6 +102,7 @@ impl Original {
             objects,
             trailer,
             xref_at,
+            length: end,
         })
     }
 

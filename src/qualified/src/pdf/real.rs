@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use super::forged::Desk;
 use super::ours::tests::printed;
-use super::tests::{read, refusal, typst_page};
+use super::tests::{is_cut_off, refusal, typst_page};
 use super::*;
 use crate::mint::*;
 
@@ -39,10 +39,18 @@ fn files(folder: &Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// A file and the page of ours it begins with.
+fn on_its_page(file: &[u8]) -> Desk {
+    let end = b"%%EOF";
+    let ours = file.windows(end.len()).position(|word| word == end);
+    Desk::on(file[..ours.expect("our end") + end.len()].to_vec())
+}
+
 /// The file with a signature of ours where the program put its own.
 fn signed_again(desk: &Desk, file: &[u8]) -> Option<Vec<u8>> {
-    let found = read(&desk.sheet, file).ok()?.approval;
-    let covered = [&file[..found.gap.start], &file[found.gap.end..found.end]].concat();
+    let read = File::read(&desk.sheet, file).ok()?;
+    let found = judge(&read).ok()?;
+    let covered = [&read.bytes[..found.gap.start], &read.bytes[found.gap.end..]].concat();
     let digits = hex::encode(desk.world.sign(&covered, &Style::default()));
     let room = found.gap.start + 1..found.gap.end - 1;
     let from = if file[found.gap.start] == b'<' {
@@ -57,25 +65,75 @@ fn signed_again(desk: &Desk, file: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// What a real program wrote is taken, with a signature in the place where the
-/// program put its own, and it is made to last. A name that ends in `stamp` has
-/// a stamp of nobody on it, so there only the shape is asked.
+/// program put its own, and it is made to last and renewed. Where the program
+/// added evidence and a stamp behind the signature (the name ends in `stamp`),
+/// they are cut off and the file lasts by ours.
 #[test]
 fn what_a_real_program_wrote_is_taken() {
     let found = files(&folder("fixtures/programs"));
     assert!(found.len() >= 16);
     for (name, file) in found {
-        let end = b"%%EOF";
-        let ours = file.windows(end.len()).position(|word| word == end);
-        let desk = Desk::on(file[..ours.expect("our end") + end.len()].to_vec());
+        let desk = on_its_page(&file);
         assert_eq!(desk.alone(&file), ["accepted"; 2], "{name}");
         assert_eq!(refusal(&desk.sheet, &file), "accepted", "{name}");
+        // iText 8 saves the empty field first, when it is told to add one.
+        let read = File::read(&desk.sheet, &file).expect("reads");
+        let revisions = 1 + usize::from(name.contains("field-first"));
+        assert_eq!(read.revisions.len(), revisions, "{name}");
+        let signed = signed_again(&desk, &file).expect("a signature");
         if name.ends_with("stamp") {
+            desk.is_cut_off(&name, &signed);
+        } else {
+            assert_eq!(read.bytes.len(), file.len(), "{name}");
+            desk.lasts(&name, &signed);
+        }
+    }
+}
+
+/// Files that were forged with other tools and went through once. A name says
+/// where the forgery stands: behind the signature, and it is cut off, or inside
+/// what was signed.
+#[test]
+fn what_somebody_forged_with_other_tools_is_cut_off_or_refused() {
+    let found = files(&folder("fixtures/forged"));
+    assert!(found.len() >= 6);
+    for (name, file) in found {
+        let desk = on_its_page(&file);
+        if name.starts_with("inside") {
+            assert_ne!(refusal(&desk.sheet, &file), "accepted", "{name}");
             continue;
         }
-        let signed = signed_again(&desk, &file).expect("a signature");
-        assert_eq!(desk.verdicts(&signed)[0], "accepted", "{name}");
-        let lasting = desk.lasting(&signed);
-        assert_eq!(desk.verdicts(&lasting), ["accepted"; 2], "{name}");
+        is_cut_off(&name, &desk.sheet, &file);
+        desk.is_cut_off(&name, &signed_again(&desk, &file).expect("a signature"));
+    }
+}
+
+/// The same seen by a viewer, words and pictures and what is read aloud.
+#[test]
+#[ignore = "needs pdftotext, pdftoppm and pdfinfo; prints what is read in each file"]
+fn what_a_viewer_reads_in_the_files_that_were_forged() {
+    let aloud = |pdf: &[u8]| {
+        super::forged::viewed("aloud", pdf);
+        let read = std::process::Command::new("pdfinfo")
+            .arg("-struct-text")
+            .arg(folder("../../target/forged/aloud.pdf"))
+            .output();
+        String::from_utf8_lossy(&read.expect("pdfinfo is not installed").stdout).into_owned()
+    };
+    for (name, file) in files(&folder("fixtures/forged")) {
+        if name.starts_with("inside") {
+            continue;
+        }
+        let desk = on_its_page(&file);
+        let file = signed_again(&desk, &file).expect("a signature");
+        let kept = desk.kept(&file).expect("taken");
+        let good = desk.signed();
+        super::forged::is_shown_as_signed(&name, &desk, &file, &good);
+        assert_eq!(aloud(&kept), aloud(&good), "{name}");
+        let lasting = desk.lasts(&name, &file);
+        assert!(aloud(&lasting).contains("100.00 EUR"), "{name}");
+        assert!(!aloud(&lasting).contains("999,999"), "{name}");
+        assert!(aloud(&file).contains("999,999"), "{name} as it was loaded");
     }
 }
 
@@ -129,9 +187,8 @@ fn a_step_away_from_what_a_program_wrote_is_refused() {
     let found = files(&folder("fixtures/programs"));
     for (name, from, to) in steps {
         let (_, file) = found.iter().find(|(file, _)| file == name).expect(name);
-        let end = b"%%EOF";
-        let ours = file.windows(end.len()).position(|word| word == end);
-        let (ours, theirs) = file.split_at(ours.expect("our end") + end.len());
+        let desk = on_its_page(file);
+        let (ours, theirs) = file.split_at(desk.sheet.len());
         // The words may begin with our own last one.
         let (from, to) = (
             from.trim_start_matches("%%EOF"),
@@ -179,10 +236,11 @@ fn what_programs_wrote() {
                 continue;
             }
             let shape = refusal(&desk.sheet, file);
+            let revisions = File::read(&desk.sheet, file).map_or(0, |file| file.revisions.len());
             let whole = signed_again(&desk, file).map_or("", |file| desk.verdicts(&file)[0]);
             let own = desk.verdicts(file)[0];
             println!(
-                "{name}: {shape} {:?} {whole}, its own: {own}",
+                "{name}: {shape} {:?} {whole}, {revisions} to its signature, its own: {own}",
                 desk.alone(file)
             );
         }

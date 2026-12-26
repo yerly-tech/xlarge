@@ -14,7 +14,7 @@ use crate::evidence::Answers;
 use crate::lasting::{Stamper, check_carried, make_lasting};
 use crate::loaded::check_loaded;
 use crate::mint::*;
-use crate::pdf::{Evidence, File, judge};
+use crate::pdf::{Evidence, File, judge, read_tail};
 use crate::world::{World, paper};
 
 /// A folder of its own, removed when the test ends.
@@ -96,32 +96,31 @@ fn openssl_agrees_on_every_good_file() {
         bench.certificate("signer", &world.signer.der);
         bench.certificate("stamps", &world.stamp_root.der);
         let original = paper();
-        let read = File::read(&original, &file).expect("reads");
-        let judged = judge(&read).expect("one signature");
-        let covered = |signature: &crate::pdf::Signature| {
-            [
-                &file[..signature.gap.start],
-                &file[signature.gap.end..signature.end],
-            ]
-            .concat()
+        let mut read = File::read(&original, &file).expect("reads");
+        let approval = judge(&read).expect("one signature");
+        let signed_to = read.bytes.len();
+        let tail = read_tail(&mut read, &file).expect("ours");
+        let around = |gap: &std::ops::Range<usize>, end: usize| {
+            [&file[..gap.start], &file[gap.end..end]].concat()
         };
-        bench.put("signature.der", &first_value(&judged.approval.contents));
-        bench.put("covered.bin", &covered(&judged.approval));
+        let covered = around(&approval.gap, signed_to);
+        bench.put("signature.der", &first_value(&approval.contents));
+        bench.put("covered.bin", &covered);
         let said = bench.openssl(&format!(
             "cms -verify -cades -binary -inform DER -in signature.der -content covered.bin -CAfile root.pem -purpose any -attime {NOW} -out out.bin"
         ));
         assert!(said.to_lowercase().contains("successful"), "{said}");
-        assert_eq!(bench.get("out.bin"), covered(&judged.approval));
+        assert_eq!(bench.get("out.bin"), covered);
 
         let signed = crate::signed_data::check(
-            &judged.approval.contents,
-            crate::signed_data::Content::Outside(&|hash| hash.of(&covered(&judged.approval))),
+            &approval.contents,
+            crate::signed_data::Content::Outside(&|hash| hash.of(&covered)),
         )
         .expect("a signature");
-        let stamp = &judged.stamps[0];
+        let stamp = &tail.stamps[0];
         for (token, over) in [
             (signed.stamps[0].clone(), signed.value.clone()),
-            (first_value(&stamp.contents), covered(stamp)),
+            (first_value(&stamp.token), around(&stamp.gap, stamp.end)),
         ] {
             bench.put("token.der", &token);
             bench.put("over.bin", &over);
@@ -132,12 +131,12 @@ fn openssl_agrees_on_every_good_file() {
         }
 
         let mut answers = 0;
-        for piece in judged
+        for piece in tail
             .evidence
             .iter()
             .filter(|piece| piece.kind == Evidence::Ocsp)
         {
-            bench.put("answer.der", &piece.bytes);
+            bench.put("answer.der", piece.bytes);
             let said = bench.openssl("ocsp -respin answer.der -noverify -resp_text");
             if said.contains("Serial Number: 03") {
                 let said = bench.openssl(&format!(

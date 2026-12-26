@@ -3,12 +3,15 @@
 //! Somebody writes something our reading takes and a viewer does not. The
 //! viewer then rebuilds the file from the objects it finds, and finds some we
 //! never looked at. Each file here is built from a good one by appending
-//! bytes. The rules that refuse it are asked together and one by one.
+//! bytes. Behind the signature they are cut off, and before it refused; the
+//! rules for one revision are also asked one by one.
 
-use super::forged::{APPROVAL, Desk, dict, is_refused, seal, stream, viewed, waiting};
-use super::tests::{certificate, cover, deflate, last_xref, refusal, update};
+use super::forged::{APPROVAL, Desk, dict, is_refused, is_shown_as_signed, seal, stream, waiting};
+use super::tests::{
+    by_hand, certificate, cover, deflate, is_cut_off, last_xref, paper, reads_on, refusal, update,
+    whole,
+};
 use super::value::Value;
-use super::*;
 use crate::messages;
 use crate::mint::*;
 
@@ -107,7 +110,7 @@ fn another_drawing() -> Vec<u8> {
 /// A store that also leads to the hidden page.
 fn store_with(desk: &Desk, good: &[u8]) -> Vec<u8> {
     desk.catalog(good, |catalog| {
-        let file = File::read(&desk.sheet, good).expect("reads");
+        let file = whole(&desk.sheet, good);
         let mut store = file
             .last()
             .dict(super::value::get(catalog, "DSS"))
@@ -171,19 +174,15 @@ fn in_the_signed_revision() -> Hidden {
     ("beside the signature", desk, forged, good)
 }
 
-/// Each file as it was sent, and made to last where it was only signed.
-pub(super) fn all() -> Vec<Hidden> {
-    let mut all = after_the_signature();
-    all.push(in_the_signed_revision());
-    all
-}
-
 #[test]
-fn a_document_hidden_for_a_viewer_that_stumbles_is_refused() {
-    for (name, desk, forged, good) in all() {
-        is_refused(name, &desk, &forged);
-        assert_eq!(desk.verdicts(&good)[0], "accepted", "{name}");
+fn a_document_hidden_for_a_viewer_that_stumbles_is_refused_or_cut_off() {
+    for (name, desk, forged, good) in after_the_signature() {
+        desk.is_cut_off(name, &forged);
+        assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
     }
+    let (name, desk, forged, good) = in_the_signed_revision();
+    is_refused(name, &desk, &forged);
+    assert_eq!(desk.verdicts(&good)[0], "accepted", "{name}");
 }
 
 /// A name, and what it does to a revision.
@@ -198,7 +197,9 @@ fn a_cross_reference_a_viewer_may_not_read_is_refused() {
     let with = |change: &dyn Fn(&mut Appended)| {
         let mut appended = Appended::new(vec![(1, catalog.clone())]);
         change(&mut appended);
-        refusal(&desk.sheet, &appended.after(&good))
+        let later = appended.after(&good);
+        is_cut_off("a cross-reference", &desk.sheet, &later);
+        reads_on(&desk.sheet, &good, &later)
     };
     let flate = "/Filter /FlateDecode";
     let taken: [Way; 7] = [
@@ -276,7 +277,8 @@ fn an_object_that_poses_as_what_holds_a_file_together_is_refused() {
             (81, b"(nothing)".to_vec()),
         ];
         let forged = Appended::new(objects).after(&good);
-        refusal(&desk.sheet, &forged)
+        is_cut_off("an object", &desk.sheet, &forged);
+        reads_on(&desk.sheet, &good, &forged)
     };
     assert_eq!(with(b"<< /N 1 /First 4 >>".to_vec()), "accepted");
     for body in [
@@ -303,23 +305,19 @@ fn a_stream_is_what_its_place_says() {
     let desk = Desk::new();
     let good = desk.lasting(&desk.signed());
     let whole = certificate("x");
-    let with = |store: &str, body: &str| {
-        let catalog = desk.catalog(&good, |catalog| {
-            catalog.insert(b"DSS".to_vec(), Value::Dict(dict(store)));
-        });
-        refusal(
-            &desk.sheet,
-            &update(&good, &[(1, &catalog), (80, body)], ""),
-        )
-    };
     let plain = stream("", &whole);
-    for store in [
-        "<< /Certs [80 0 R] >>",
-        "<< /Certs [80 0 R] /VRI << /A << /Cert [80 0 R] >> >> >>",
-    ] {
-        assert_eq!(with(store, &plain), "accepted", "{store}");
-    }
-    for (store, body) in [
+    let store = |store: &str| {
+        desk.catalog(&good, |catalog| {
+            catalog.insert(b"DSS".to_vec(), Value::Dict(dict(store)));
+        })
+    };
+    // Behind the signature it is all the same.
+    for (stored, body) in [
+        ("<< /Certs [80 0 R] >>", plain.clone()),
+        (
+            "<< /Certs [80 0 R] /VRI << /A << /Cert [80 0 R] >> >> >>",
+            plain.clone(),
+        ),
         ("<< /VRI << /A 80 0 R >> >>", plain.clone()),
         ("<< /VRI << /A << /TS 80 0 R >> >> >>", plain.clone()),
         ("<< /VRI << /A << /Cert [80 0 R] >> >> >>", plain.clone()),
@@ -333,26 +331,29 @@ fn a_stream_is_what_its_place_says() {
         ("<< /Certs [80 0 R] >>", stream("/Type /XObject", &whole)),
         ("<< /Certs [80 0 R] >>", stream("/Type /Metadata", &whole)),
     ] {
-        assert_ne!(with(store, &body), "accepted", "{store} {body:?}");
+        let later = update(&good, &[(1, &store(stored)), (80, &body)], "");
+        is_cut_off(stored, &desk.sheet, &later);
     }
-    // A timestamp beside the notes on a signature is read, whatever it is over.
-    let stamped = |body: &[u8]| {
-        let catalog = desk.catalog(&good, |catalog| {
-            let store = dict("<< /VRI << /A << /TS 80 0 R >> >> >>");
-            catalog.insert(b"DSS".to_vec(), Value::Dict(store));
-        });
-        let mut stream = format!("<< /Length {} >>\nstream\n", body.len()).into_bytes();
-        stream.extend(body);
-        stream.extend(b"\nendstream");
-        let objects = vec![(1, catalog.into_bytes()), (80, stream)];
-        refusal(&desk.sheet, &Appended::new(objects).after(&good))
-    };
+    // A timestamp beside the notes on a signature, whole and damaged.
     let mut token = desk.world.token(b"some signature", &[1; 16]);
-    assert_eq!(stamped(&token), "accepted");
-    assert_eq!(stamped(&token[..token.len() - 1]), messages::UNREADABLE);
-    let last = token.len() - 1;
-    token[last] ^= 1;
-    assert_eq!(stamped(&token), messages::UNREADABLE);
+    for _ in 0..2 {
+        let mut stream = format!("<< /Length {} >>\nstream\n", token.len()).into_bytes();
+        stream.extend(&token);
+        stream.extend(b"\nendstream");
+        let catalog = store("<< /VRI << /A << /TS 80 0 R >> >> >>");
+        let objects = vec![(1, catalog.into_bytes()), (80, stream)];
+        let later = Appended::new(objects).after(&good);
+        is_cut_off("a stamp beside the notes", &desk.sheet, &later);
+        *token.last_mut().expect("a byte") ^= 1;
+    }
+    // With the signature no store comes, not even an empty one.
+    for stored in ["/DSS << >>", "/DSS << /Certs [30 0 R] >>"] {
+        let catalog =
+            format!("<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm 20 0 R {stored} >>");
+        let objects = [(1, &*catalog), (30, &*plain)];
+        let objects = &objects[..1 + usize::from(stored.contains("30"))];
+        assert_ne!(refusal(&paper(), &by_hand(&paper(), objects)), "accepted");
+    }
     // The same beside the signature, under a key nobody knows, and in a form.
     let sign = |more: &str, in_form: &str, body: &str| {
         let objects = [
@@ -401,17 +402,7 @@ fn a_stream_is_what_its_place_says() {
 #[test]
 #[ignore = "needs pdftotext and pdftoppm; prints what a viewer shows for each file"]
 fn what_a_viewer_shows_for_the_hidden_documents() {
-    for (name, desk, forged, good) in all() {
-        let (text, picture) = viewed(name, &forged);
-        let (honest, honest_picture) = viewed("good", &good);
-        println!(
-            "{name}: {:?}, alone {:?}",
-            desk.verdicts(&forged),
-            desk.alone(&forged)
-        );
-        println!(
-            "  {text:?} for {honest:?}, picture the same: {}",
-            picture == honest_picture
-        );
+    for (name, desk, forged, good) in after_the_signature() {
+        is_shown_as_signed(name, &desk, &forged, &good);
     }
 }

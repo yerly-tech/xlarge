@@ -4,16 +4,14 @@
 //! question and takes no reason for an answer: starting from the page tree of
 //! the file we handed out, every object a page shows or runs is followed
 //! through its contents, its resources, what it inherits and its annotations,
-//! and each of them has to be the same bytes with the same meaning in every
-//! later revision. What a signature adds to a page is followed from then on
-//! too. The one thing that may change is an empty place for a signature, and
-//! once the file is signed only a place nobody sees.
+//! and each of them has to be the same bytes with the same meaning in the
+//! signed file. The one thing that may change is our own empty place for a
+//! signature.
 
 use std::collections::BTreeSet;
 
 use super::changes::{
-    differing, is_drawn, is_filled_in, is_signature_field, is_tab_order, is_widget, list, notes_of,
-    same, shows_a_widget, touched_pages,
+    differing, is_drawn, is_filled_in, is_signature_field, is_tab_order, is_widget, list, same,
 };
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
@@ -23,247 +21,128 @@ use crate::messages;
 /// What a document has beside its pages and never shows on one.
 const BESIDE: &[&[u8]] = &[
     b"AcroForm",
-    b"DSS",
     b"Extensions",
     b"Metadata",
     b"StructTreeRoot",
     b"Version",
 ];
 
-struct Shown<'f, 'a> {
-    file: &'f File<'a>,
-    /// The first number the original does not use.
-    ours: usize,
-    root: u32,
-    /// Every object followed so far.
-    objects: BTreeSet<u32>,
-    /// Whether an earlier revision has the signature.
-    signed: bool,
-    /// The key for a refusal in the revision that is looked at.
-    key: &'static str,
+fn refuse<T>() -> Result<T, Refusal> {
+    Err(Refusal::new(messages::CONTENT_CHANGED))
 }
 
-/// Every revision leaves what the pages show as it was. `signed_in` is the
-/// revision with the signature.
-pub(super) fn unchanged(file: &File<'_>, signed_in: usize) -> Result<(), Refusal> {
-    let original = file.view(0);
-    let catalog = original.catalog()?;
-    let mut shown = Shown {
-        file,
-        ours: original.size(),
-        root: original.root()?,
-        objects: BTreeSet::new(),
-        signed: false,
-        key: messages::CONTENT_CHANGED,
-    };
-    for (name, value) in &catalog {
+/// What came leaves what the pages show as it was.
+pub(super) fn unchanged(file: &File<'_>) -> Result<(), Refusal> {
+    let (before, after) = (file.view(0), file.last());
+    let root = before.root()?;
+    let (old, new) = (before.catalog()?, after.catalog()?);
+    let is_beside = |name: &&[u8]| BESIDE.contains(name) && *name != b"StructTreeRoot";
+    if after.root()? != root || !differing(&old, &new).iter().all(is_beside) {
+        return refuse();
+    }
+    let mut shown = BTreeSet::from([root]);
+    for (name, value) in &old {
         if !BESIDE.contains(&name.as_slice()) {
-            shown.follow(original, value);
+            follow(before, value, &mut shown);
         }
     }
-    for index in 0..file.revisions.len() {
-        if index > signed_in {
-            shown.signed = true;
-            shown.key = messages::ADDED_AFTER;
+    let (old_form, new_form) = (form(before, &old)?, form(after, &new)?);
+    let fields = list(before, get(&old_form, "Fields"))?;
+    let pages = file.pages()?;
+    let edited: BTreeSet<u32> = after.edited().filter(|number| *number != root).collect();
+    for number in edited {
+        let (Some(old), Some(new)) = (before.object(number), after.object(number)) else {
+            continue;
+        };
+        if !shown.contains(&number) || same(file, &old, &new) {
+            continue;
         }
-        shown.step(index)?;
+        let is_page = pages.contains(&number);
+        let may_change = is_page || fields.contains(&Value::Ref(number));
+        if !may_change || old.data.is_some() || new.data.is_some() {
+            return refuse();
+        }
+        let (Some(old), Some(new)) = (old.value.as_dict(), new.value.as_dict()) else {
+            return refuse();
+        };
+        for name in differing(old, new) {
+            let is_kept = if is_page {
+                name == b"Annots" || is_tab_order(old, new, name)
+            } else {
+                name == b"V" || is_filled_in(after, number, new, name)?
+            };
+            if !is_kept {
+                return refuse();
+            }
+        }
+        if is_page {
+            gained(file, get(old, "Annots"), get(new, "Annots"))?;
+        }
     }
-    Ok(())
+    for name in differing(&old_form, &new_form) {
+        let is_known = match (name, new_form.get(name)) {
+            (b"Fields" | b"SigFlags", _) => true,
+            (b"DA" | b"DR", Some(_)) => !old_form.contains_key(name),
+            (b"NeedAppearances", Some(Value::Bool(false))) => true,
+            _ => false,
+        };
+        if !is_known {
+            return refuse();
+        }
+    }
+    gained(file, get(&old_form, "Fields"), get(&new_form, "Fields"))
 }
 
 fn form(view: View<'_, '_>, catalog: &Dict) -> Result<Dict, Refusal> {
     get(catalog, "AcroForm").map_or_else(|| Ok(Dict::new()), |form| view.dict(Some(form)))
 }
 
-impl Shown<'_, '_> {
-    fn refuse<T>(&self) -> Result<T, Refusal> {
-        Err(Refusal::new(self.key))
-    }
-
-    /// Note every object `value` leads to. The catalog is looked at by itself.
-    fn follow(&mut self, view: View<'_, '_>, value: &Value) {
-        let mut waiting = Vec::new();
-        links(value, &mut waiting);
-        while let Some(number) = waiting.pop() {
-            if number != self.root
-                && self.objects.insert(number)
-                && let Some(object) = view.object(number)
-            {
-                links(&object.value, &mut waiting);
-            }
-        }
-    }
-
-    fn step(&mut self, index: usize) -> Result<(), Refusal> {
-        let (before, after) = (self.file.view(index), self.file.view(index + 1));
-        if after.root()? != self.root {
-            return self.refuse();
-        }
-        let (old, new) = (before.catalog()?, after.catalog()?);
-        if differing(&old, &new)
-            .iter()
-            .any(|name| !BESIDE.contains(name) || *name == b"StructTreeRoot")
+/// Note every object `value` leads to.
+fn follow(view: View<'_, '_>, value: &Value, shown: &mut BTreeSet<u32>) {
+    let mut waiting = Vec::new();
+    links(value, &mut waiting);
+    while let Some(number) = waiting.pop() {
+        if shown.insert(number)
+            && let Some(object) = view.object(number)
         {
-            return self.refuse();
+            links(&object.value, &mut waiting);
         }
-        let (old_form, new_form) = (form(before, &old)?, form(after, &new)?);
-        let places = self.places(before, &old_form)?;
-        let revision = &self.file.revisions[index];
-        let numbers: BTreeSet<u32> = revision
-            .objects
-            .keys()
-            .chain(&revision.scaffolding)
-            .copied()
-            .collect();
-        let pages = touched_pages(before, &numbers)?;
-        // The pages, and the lists of annotations that are objects of their own.
-        let mut listed = pages.clone();
-        for page in &pages {
-            listed.extend(notes_of(before, *page)?);
-        }
-        // Before anything this revision brought is followed.
-        let touched: Vec<u32> = numbers
-            .into_iter()
-            .filter(|number| self.objects.contains(number) && !listed.contains(number))
-            .collect();
-        for number in &touched {
-            match (before.object(*number), after.object(*number)) {
-                (Some(old), Some(new)) if same(self.file, &old, &new) => {}
-                (Some(old), Some(new)) if places.contains(number) => {
-                    let (Some(old), Some(new)) = (old.value.as_dict(), new.value.as_dict()) else {
-                        return self.refuse();
-                    };
-                    self.filled(after, *number, old, new)?;
-                }
-                _ => return self.refuse(),
-            }
-        }
-        self.annotations(before, after, &pages)?;
-        self.fields(before, after, &old_form, &new_form)
     }
+}
 
-    /// The empty places for a signature: the fields and their widgets.
-    fn places(&self, view: View<'_, '_>, form: &Dict) -> Result<BTreeSet<u32>, Refusal> {
-        let mut places = BTreeSet::new();
-        for field in list(view, get(form, "Fields"))? {
-            let dict = view.dict(Some(&field))?;
-            if is_signature_field(&dict) && get(&dict, "V").is_none() {
-                places.extend(field.as_ref());
-                let kids = list(view, get(&dict, "Kids"))?;
-                places.extend(kids.iter().filter_map(Value::as_ref));
-            }
+/// Everything old is still there in its order, and what came is a place for a
+/// signature that covers nothing.
+fn gained(file: &File<'_>, old: Option<&Value>, new: Option<&Value>) -> Result<(), Refusal> {
+    let (before, after) = (file.view(0), file.last());
+    let (old, new) = (list(before, old)?, list(after, new)?);
+    let mut left = old.iter().peekable();
+    for item in &new {
+        if left.peek() == Some(&item) {
+            left.next();
+            continue;
         }
-        Ok(places)
-    }
-
-    fn filled(
-        &mut self,
-        after: View<'_, '_>,
-        number: u32,
-        old: &Dict,
-        new: &Dict,
-    ) -> Result<(), Refusal> {
-        for name in differing(old, new) {
-            if name != b"V" && !is_filled_in(after, number, new, name)? {
-                return self.refuse();
-            }
-            if let Some(value) = new.get(name) {
-                self.follow(after, value);
-            }
-        }
-        let is_seen = if self.signed {
-            shows_a_widget(after, new)?
-        } else {
-            number as usize >= self.ours && is_drawn(after, new)?
+        let Some(number) = item.as_ref() else {
+            return refuse();
         };
-        if is_seen {
-            return self.refuse();
+        let dict = after.dict(Some(item))?;
+        let parent = match get(&dict, "Parent") {
+            Some(parent) => after.dict(Some(parent))?,
+            None => Dict::new(),
+        };
+        let acts = get(&dict, "A").is_some() || get(&dict, "AA").is_some();
+        if before.object(number).is_some()
+            || !(is_signature_field(&dict) || is_signature_field(&parent))
+            || acts
+            || !is_widget(&dict)
+            || is_drawn(after, &dict)?
+        {
+            return refuse();
         }
-        Ok(())
     }
-
-    /// Each page that was touched is what it was, and its list of annotations only gained
-    /// places nobody sees.
-    fn annotations(
-        &mut self,
-        before: View<'_, '_>,
-        after: View<'_, '_>,
-        pages: &BTreeSet<u32>,
-    ) -> Result<(), Refusal> {
-        for number in pages {
-            let (old, new) = (before.numbered(*number)?, after.numbered(*number)?);
-            let is_kept = |name: &&[u8]| *name == b"Annots" || is_tab_order(&old, &new, name);
-            if !differing(&old, &new).iter().all(is_kept) {
-                return self.refuse();
-            }
-            let old = list(before, get(&old, "Annots"))?;
-            let new = list(after, get(&new, "Annots"))?;
-            self.gained(before, after, &old, &new)?;
-        }
-        Ok(())
+    if left.next().is_some() {
+        return refuse();
     }
-
-    fn fields(
-        &mut self,
-        before: View<'_, '_>,
-        after: View<'_, '_>,
-        old: &Dict,
-        new: &Dict,
-    ) -> Result<(), Refusal> {
-        for name in differing(old, new) {
-            match (name, new.get(name)) {
-                (b"Fields" | b"SigFlags", _) => {}
-                (b"DA" | b"DR", Some(value)) if !old.contains_key(name) => {
-                    self.follow(after, value);
-                }
-                (b"NeedAppearances", Some(Value::Bool(false))) if !self.signed => {}
-                _ => return self.refuse(),
-            }
-        }
-        let old = list(before, get(old, "Fields"))?;
-        let new = list(after, get(new, "Fields"))?;
-        self.gained(before, after, &old, &new)
-    }
-
-    /// Everything old is still there in its order, and what came is a place
-    /// for a signature that covers nothing.
-    fn gained(
-        &mut self,
-        before: View<'_, '_>,
-        after: View<'_, '_>,
-        old: &[Value],
-        new: &[Value],
-    ) -> Result<(), Refusal> {
-        let mut left = old.iter().peekable();
-        for item in new {
-            if left.peek() == Some(&item) {
-                left.next();
-                continue;
-            }
-            let Some(number) = item.as_ref() else {
-                return self.refuse();
-            };
-            let dict = after.dict(Some(item))?;
-            let parent = match get(&dict, "Parent") {
-                Some(parent) => after.dict(Some(parent))?,
-                None => Dict::new(),
-            };
-            let acts = get(&dict, "A").is_some() || get(&dict, "AA").is_some();
-            if before.object(number).is_some()
-                || !(is_signature_field(&dict) || is_signature_field(&parent))
-                || acts
-                || !is_widget(&dict)
-                || is_drawn(after, &dict)?
-            {
-                return self.refuse();
-            }
-            self.follow(after, item);
-        }
-        if left.next().is_some() {
-            return self.refuse();
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 /// Every reference in a value. An entry of an outline names its place in the

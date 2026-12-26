@@ -11,8 +11,6 @@ use std::rc::Rc;
 
 pub(crate) use xlarge_pdf_words::{is_delimiter, is_space};
 
-use crate::work::VALUE;
-
 /// Lists and dictionaries inside each other. Real files stay under ten.
 const MAX_DEPTH: usize = 48;
 /// Values in one object.
@@ -207,17 +205,6 @@ impl Value {
         matches!(self, Self::Name(name) if name == text.as_bytes())
     }
 
-    /// How much there is to look at, in values. A string costs its bytes.
-    pub(crate) fn size(&self) -> usize {
-        match self {
-            Self::List(list) => 1 + list.iter().map(Self::size).sum::<usize>(),
-            Self::Dict(dict) => 1 + dict.values().map(Self::size).sum::<usize>(),
-            Self::Text(bytes) => 1 + bytes.len() / VALUE as usize,
-            Self::Name(name) => 1 + name.len() / VALUE as usize,
-            _ => 1,
-        }
-    }
-
     /// The number of every object this value refers to, however deep.
     pub(crate) fn refs(&self, out: &mut Vec<u32>) {
         match self {
@@ -268,12 +255,6 @@ impl Value {
             Self::Ref(number) => out.extend(format!("{number} 0 R").into_bytes()),
         }
     }
-}
-
-/// A dictionary as this crate writes it.
-#[cfg(test)]
-pub(crate) fn write_dict(dict: &Dict, out: &mut Vec<u8>) {
-    Value::Dict(dict.clone()).write(out);
 }
 
 fn write_name(name: &[u8], out: &mut Vec<u8>) {

@@ -10,7 +10,7 @@ use super::changes::reasons;
 use super::forged::{APPROVAL, Desk, dict, seal, stream, waiting};
 use super::ours::tests::typeset;
 use super::shown;
-use super::tests::{certificate, cover, deflate, last_size, last_xref, refusal};
+use super::tests::{certificate, cover, deflate, is_cut_off, last_size, last_xref, refusal};
 use super::value::{Dict, Value, get};
 use super::*;
 use crate::mint::*;
@@ -484,9 +484,7 @@ fn a_page_of_ours_signed_by_any_program_is_taken_and_lasts() {
                 desk.world.sign(message, &Style::default())
             });
             accepted_twice(&desk.sheet, &signed);
-            assert_eq!(desk.verdicts(&signed)[0], "accepted", "{name} {place:?}");
-            let lasting = desk.lasting(&signed);
-            assert_eq!(desk.verdicts(&lasting), ["accepted"; 2], "{name} {place:?}");
+            desk.lasts(&format!("{name} {place:?}"), &signed);
         }
     }
 }
@@ -757,7 +755,7 @@ fn accepted_twice(original: &[u8], file: &[u8]) {
     assert_eq!(refusal(original, file), "accepted");
     let file = File::read(original, file).expect("reads");
     reasons(&file).expect("a reason for each");
-    shown::unchanged(&file, 0).expect("nothing a page shows is changed");
+    shown::unchanged(&file).expect("nothing a page shows is changed");
 }
 
 #[test]
@@ -768,8 +766,7 @@ fn a_long_report_signed_by_either_program_is_taken_and_lasts() {
 
     let itext = sign(like_itext(&desk.sheet, &objects));
     accepted_twice(&desk.sheet, &itext);
-    let lasting = desk.lasting(&itext);
-    assert_eq!(desk.verdicts(&lasting), ["accepted"; 2]);
+    desk.lasts("iText", &itext);
     // Evidence the way iText saves it: the same two notes, and the store.
     let store = objects[0].1.replace("/Metadata", "/DSS 616 0 R/Metadata");
     let later = like_itext(
@@ -782,7 +779,7 @@ fn a_long_report_signed_by_either_program_is_taken_and_lasts() {
             (617, stream("", &certificate("x"))),
         ],
     );
-    accepted_twice(&desk.sheet, &later);
+    is_cut_off("evidence of iText", &desk.sheet, &later);
 
     let acrobat = sign(like_acrobat(
         &desk.sheet,
@@ -790,6 +787,5 @@ fn a_long_report_signed_by_either_program_is_taken_and_lasts() {
         &[objects[0].clone(), objects[1].clone(), objects[4].clone()],
     ));
     accepted_twice(&desk.sheet, &acrobat);
-    let lasting = desk.lasting(&acrobat);
-    assert_eq!(desk.verdicts(&lasting), ["accepted"; 2]);
+    desk.lasts("Acrobat", &acrobat);
 }

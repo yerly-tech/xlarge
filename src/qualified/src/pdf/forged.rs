@@ -1,9 +1,10 @@
-//! Whole files somebody without a key forged from a good lasting one.
+//! Whole files somebody without a key forged from a good one.
 //!
-//! Each begins as a report with a line of text, signed and made to last, and
-//! is then changed by appending bytes. All of them went through once. Each is
-//! held against both calls a server makes, and what a viewer shows for it is
-//! printed by the ignored test at the end.
+//! Each begins as a report with a line of text, signed and mostly made to last,
+//! and is then changed by appending bytes. All of them went through once. What
+//! stands behind the signature is cut off: such a file is taken, and nothing of
+//! the forgery is in what is kept. What stands before or inside the signed
+//! revision is refused. What a viewer shows is asked by the ignored tests.
 
 use std::path::Path;
 use std::process::Command;
@@ -11,10 +12,10 @@ use std::process::Command;
 use super::changes::reasons;
 use super::ours::tests::typeset;
 use super::shown;
-use super::tests::{certificate, cover, update};
+use super::tests::{by_hand, certificate, cover, is_cut_off, paper, reads_on, update, whole};
 use super::value::{Dict, Value};
 use super::*;
-use crate::lasting::{check_carried, make_lasting};
+use crate::lasting::{check_carried, make_lasting, renew};
 use crate::loaded::check_loaded;
 use crate::messages;
 use crate::mint::*;
@@ -93,6 +94,80 @@ impl Desk {
             .expect("made to last")
     }
 
+    /// What is kept of a file somebody loaded.
+    pub(super) fn kept(&self, file: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let asked = self.world.about_on(&self.sheet, file, NOW, |loaded| {
+            check_loaded(loaded, &self.world)
+        });
+        asked.map(|kept| kept.file)
+    }
+
+    /// A signed file is taken, made to last, and made to last once more.
+    #[track_caller]
+    pub(super) fn lasts(&self, name: &str, signed: &[u8]) -> Vec<u8> {
+        let kept = self
+            .kept(signed)
+            .unwrap_or_else(|key| panic!("{name}: {key}"));
+        let lasting = self.lasting(signed);
+        assert!(lasting.starts_with(&kept), "{name}");
+        assert_eq!(self.verdicts(&lasting), ["accepted"; 2], "{name}");
+        let asked = self
+            .world
+            .about_on(&self.sheet, &lasting, NOW + YEAR, |loaded| {
+                renew(loaded, &self.world, &self.world)
+            });
+        let again = asked.unwrap_or_else(|key| panic!("{name}, again: {key}"));
+        assert!(again.starts_with(&lasting), "{name}");
+        assert_eq!(self.verdicts(&again), ["accepted"; 2], "{name}, again");
+        again
+    }
+
+    /// Somebody put something behind the signature of a file with real keys.
+    /// All that `tests::is_cut_off` asks, and of the calls a server makes: what
+    /// is kept is what was signed, it lasts, and no piece of what makes it last
+    /// was taken from the forgery. Stored as it was loaded it does not last.
+    #[track_caller]
+    pub(super) fn is_cut_off(&self, name: &str, forged: &[u8]) {
+        is_cut_off(name, &self.sheet, forged);
+        let kept = self
+            .kept(forged)
+            .unwrap_or_else(|key| panic!("{name}: {key}"));
+        assert!(forged.starts_with(&kept), "{name}");
+        let behind = &forged[kept.len()..];
+        let again = self.lasts(name, forged);
+        assert!(again.starts_with(&kept), "{name}");
+        let mut file = File::read(&self.sheet, &again).expect("reads");
+        let tail = read_tail(&mut file, &again).expect("ours");
+        assert!(
+            !tail.evidence.is_empty() && tail.stamps.len() == 2,
+            "{name}"
+        );
+        let is_from_there = |piece: &[u8]| {
+            let mut places = behind.windows(piece.len());
+            // The issuers' own certificates are the same in every file.
+            places.any(|found| found == piece) && !self.is_known(piece)
+        };
+        assert!(
+            !tail.evidence.iter().any(|piece| is_from_there(piece.bytes)),
+            "{name}"
+        );
+        assert_eq!(self.verdicts(forged)[0], "accepted", "{name}");
+        assert_ne!(self.verdicts(forged)[1], "accepted", "{name}, as stored");
+    }
+
+    fn is_known(&self, piece: &[u8]) -> bool {
+        let world = &self.world;
+        [
+            &world.root,
+            &world.middle,
+            &world.signer,
+            &world.stamp_root,
+            &world.stamper,
+        ]
+        .iter()
+        .any(|holder| holder.der == piece)
+    }
+
     /// What the two calls say: on the day after, and two years later without
     /// a network.
     pub(super) fn verdicts(&self, file: &[u8]) -> [&'static str; 2] {
@@ -109,8 +184,7 @@ impl Desk {
         [ask(NOW + DAY, false), ask(NOW + 2 * YEAR, true)]
     }
 
-    /// The two checks on what was added, each asked alone. The signature is
-    /// in the first revision of all files here.
+    /// The two checks on what was added, each asked alone.
     pub(super) fn alone(&self, file: &[u8]) -> [&'static str; 2] {
         let read = File::read(&self.sheet, file);
         let key = |asked: Result<(), crate::check::Refusal>| {
@@ -120,15 +194,14 @@ impl Desk {
             Err(refusal) => [refusal.key(); 2],
             Ok(file) => [
                 key(reasons(&file).map(|_| ())),
-                key(shown::unchanged(&file, 0)),
+                key(shown::unchanged(&file)),
             ],
         }
     }
 
     /// The catalog of the last revision with one more change.
     pub(super) fn catalog(&self, file: &[u8], change: impl FnOnce(&mut Dict)) -> String {
-        let file = File::read(&self.sheet, file).expect("reads");
-        let mut catalog = file.last().catalog().expect("a catalog").clone();
+        let mut catalog = whole_or_signed(&self.sheet, file);
         change(&mut catalog);
         let mut out = Vec::new();
         Value::Dict(catalog).write(&mut out);
@@ -146,6 +219,14 @@ impl Desk {
     }
 }
 
+/// The catalog of a good file, with what makes it last or without.
+fn whole_or_signed(sheet: &[u8], file: &[u8]) -> Dict {
+    let read = File::read(sheet, file).expect("reads");
+    let is_signed = read.bytes.len() == file.len();
+    let read = if is_signed { read } else { whole(sheet, file) };
+    read.last().catalog().expect("a catalog")
+}
+
 pub(super) fn dict(text: &str) -> Dict {
     let read = super::value::Reader::new(text.as_bytes(), 0).value();
     read.expect("reads")
@@ -155,8 +236,8 @@ pub(super) fn dict(text: &str) -> Dict {
 }
 
 pub(super) fn form(catalog: &mut Dict) -> Dict {
-    let form = super::value::get(catalog, "AcroForm").expect("a form");
-    form.as_dict().expect("in place").clone()
+    let form = super::value::get(catalog, "AcroForm");
+    form.map_or_else(Dict::new, |form| form.as_dict().expect("in place").clone())
 }
 
 /// The dictionary of a signature or a stamp with an empty place.
@@ -203,8 +284,37 @@ fn information(producer: &str) -> String {
     format!("<< /Title (Report 7) /Producer (v7{producer}) >>")
 }
 
+const IN_THE_SIGNED: &str = "a gap in the signed revision";
+
 /// A name, the file, and the good file it was made from.
 type Forged = (&'static str, Desk, Vec<u8>, Vec<u8>);
+
+/// The revision with the signature and all it needs, before the byte range is
+/// written.
+fn signing(information: &str) -> Vec<(u32, String)> {
+    vec![
+        (
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >> >>".into(),
+        ),
+        (3, PAGE.replace("/Contents", "/Annots [21 0 R] /Contents")),
+        (5, information.into()),
+        (
+            21,
+            "<< /FT /Sig /T (S) /V 22 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 3 0 R >>".into(),
+        ),
+        (22, waiting(APPROVAL)),
+    ]
+}
+
+fn signing_on(sheet: &[u8], information: &str) -> Vec<u8> {
+    let objects = signing(information);
+    let objects: Vec<(u32, &str)> = objects
+        .iter()
+        .map(|(number, body)| (*number, body.as_str()))
+        .collect();
+    update(sheet, &objects, "")
+}
 
 fn repaired() -> Vec<Forged> {
     let mut found: Vec<Forged> = Vec::new();
@@ -226,29 +336,8 @@ fn repaired() -> Vec<Forged> {
             pdf
         },
     );
-    add("a gap in the signed revision", &|desk, _| {
-        let objects = [
-            (
-                1,
-                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >> >>"
-                    .to_string(),
-            ),
-            (
-                3,
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [21 0 R] >>".to_string(),
-            ),
-            (5, information(&hidden())),
-            (
-                21,
-                "<< /FT /Sig /T (S) /V 22 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 3 0 R >>".to_string(),
-            ),
-            (22, waiting(APPROVAL)),
-        ];
-        let objects: Vec<(u32, &str)> = objects
-            .iter()
-            .map(|(number, body)| (*number, body.as_str()))
-            .collect();
-        let pdf = with_a_gap(update(&desk.sheet, &objects, ""), 16 * 1024);
+    add(IN_THE_SIGNED, &|desk, _| {
+        let pdf = with_a_gap(signing_on(&desk.sheet, &information(&hidden())), 16 * 1024);
         seal(pdf, |message| desk.world.sign(message, &Style::default()))
     });
     found
@@ -309,25 +398,36 @@ fn all() -> Vec<Forged> {
     all
 }
 
+/// What a viewer shows for what is kept of a forged file, and for what is made
+/// of it, is what it shows for the good one.
+pub(super) fn is_shown_as_signed(name: &str, desk: &Desk, forged: &[u8], good: &[u8]) {
+    let honest = viewed("good", good);
+    assert!(
+        honest == viewed("kept", &desk.kept(forged).expect(name)),
+        "{name}"
+    );
+    let lasting = desk.lasts(name, forged);
+    assert!(honest == viewed("lasting", &lasting), "{name}, lasting");
+    let loaded = viewed(name, forged);
+    println!(
+        "{name}: pdftotext reads {:?} in what was loaded, {:?} in what is kept; the picture is {}",
+        loaded.0,
+        honest.0,
+        if loaded.1 == honest.1 {
+            "the same"
+        } else {
+            "another"
+        }
+    );
+}
+
 #[test]
 #[ignore = "needs pdftotext and pdftoppm; prints what a viewer shows for each file"]
 fn what_a_viewer_shows_for_the_forged_files() {
     for (name, desk, forged, good) in all() {
-        let (honest, honest_picture) = viewed("good", &good);
-        let (text, picture) = viewed(name, &forged);
-        let other = picture
-            .iter()
-            .zip(&honest_picture)
-            .filter(|(one, other)| one != other)
-            .count();
-        println!("{name}");
-        println!("  the two calls: {:?}", desk.verdicts(&forged));
-        println!("  the two checks alone: {:?}", desk.alone(&forged));
-        println!("  pdftotext: {text:?}, and of the good file {honest:?}");
-        println!(
-            "  pdftoppm: {other} of {} bytes of the picture are others",
-            honest_picture.len()
-        );
+        if name != IN_THE_SIGNED {
+            is_shown_as_signed(name, &desk, &forged, &good);
+        }
     }
 }
 
@@ -342,10 +442,12 @@ pub(super) fn is_refused(name: &str, desk: &Desk, forged: &[u8]) {
 }
 
 #[test]
-fn a_file_that_a_viewer_would_rebuild_is_refused() {
+fn a_file_that_a_viewer_would_rebuild_is_refused_or_cut_off() {
     for (name, desk, forged, good) in repaired() {
-        is_refused(name, &desk, &forged);
-        if name != "a gap in the signed revision" {
+        if name == IN_THE_SIGNED {
+            is_refused(name, &desk, &forged);
+        } else {
+            desk.is_cut_off(name, &forged);
             assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
         }
     }
@@ -360,6 +462,7 @@ fn an_update_ends_exactly() {
     let later = update(&signed, &[], "");
     let end = last(&later, b"startxref");
     let number = String::from_utf8(later[end + 10..later.len() - 7].to_vec()).expect("digits");
+    // A revision of its own, and the one with the signature.
     let ending = |before: &str, text: &str| {
         let whole = [
             &later[..end],
@@ -367,7 +470,20 @@ fn an_update_ends_exactly() {
             text.replace('N', &number).as_bytes(),
         ]
         .concat();
-        super::tests::refusal(&desk.sheet, &whole)
+        let alone = reads_on(&desk.sheet, &signed, &whole);
+        let mut pdf = signing_on(&desk.sheet, &information(""));
+        let end = last(&pdf, b"startxref");
+        let number = String::from_utf8(pdf[end + 10..pdf.len() - 7].to_vec()).expect("digits");
+        pdf.truncate(end);
+        pdf.extend(before.bytes());
+        pdf.extend(text.replace('N', &number).bytes());
+        let signs = super::tests::refusal(&desk.sheet, &cover(pdf));
+        assert_eq!(
+            alone == "accepted",
+            signs == "accepted",
+            "{before:?} {text:?}"
+        );
+        signs
     };
     for text in [
         "startxref\nN\n%%EOF",
@@ -425,7 +541,7 @@ fn an_update_has_no_room_between_its_parts() {
     let signed = desk.signed();
     let note = information("");
     let good = update(&signed, &[(5, &note)], "");
-    assert_eq!(super::tests::refusal(&desk.sheet, &good), "accepted");
+    assert_eq!(reads_on(&desk.sheet, &signed, &good), "accepted");
     let text = String::from_utf8_lossy(&good[signed.len()..]).into_owned();
     let at = good.len() - text.len();
     let gap = " ".repeat(20);
@@ -453,18 +569,19 @@ fn an_update_has_no_room_between_its_parts() {
         let moved = moved.replace(&old, &format!("startxref\n{table}"));
         let whole = [&good[..at], moved.as_bytes()].concat();
         assert_ne!(
-            super::tests::refusal(&desk.sheet, &whole),
+            reads_on(&desk.sheet, &signed, &whole),
             "accepted",
             "{from:?} as {to:?}"
         );
+        is_cut_off(from, &desk.sheet, &whole);
     }
 }
 
-/// Every place where bytes are free after the signature, with the usual end.
+/// Every place where bytes are free in a revision, with the usual end.
 /// An object or a trailer may stand in none of them. A word that makes
 /// neither may: an address ends in "/stream.crl".
 #[test]
-fn nothing_a_viewer_would_find_is_hidden_after_the_signature() {
+fn nothing_a_viewer_would_find_is_hidden_in_a_revision() {
     let desk = Desk::new();
     let signed = desk.signed();
     let catalog = |store: &str| {
@@ -536,8 +653,9 @@ fn nothing_a_viewer_would_find_is_hidden_after_the_signature() {
         "endobj",
     ] {
         for (place, file) in files(word) {
-            let got = super::tests::refusal(&desk.sheet, &file);
+            let got = reads_on(&desk.sheet, &signed, &file);
             assert_eq!(got, "accepted", "{word:?} in {place}");
+            is_cut_off(word, &desk.sheet, &file);
         }
     }
     for word in [
@@ -553,10 +671,11 @@ fn nothing_a_viewer_would_find_is_hidden_after_the_signature() {
     ] {
         for (place, file) in files(word) {
             assert_eq!(
-                super::tests::refusal(&desk.sheet, &file),
+                reads_on(&desk.sheet, &signed, &file),
                 messages::UNREADABLE,
                 "{word:?} in {place}"
             );
+            is_cut_off(word, &desk.sheet, &file);
         }
     }
 }
@@ -599,16 +718,21 @@ fn a_signer_may_write_about_a_stream() {
     assert_eq!(sign("x << /Root 4 0 R"), messages::UNREADABLE);
 }
 
-/// After the signature a trailer names the parts of the file and nothing else.
 #[test]
-fn a_later_trailer_says_nothing_new() {
+fn a_later_trailer_is_cut_off() {
     let desk = Desk::new();
     let signed = desk.signed();
-    let with = |more: &str| super::tests::refusal(&desk.sheet, &update(&signed, &[], more));
-    assert_eq!(with("/ID [(a) (b)]"), "accepted");
-    assert_eq!(with("/ID [(b) (a)]"), messages::NOT_OUR_FILE);
-    assert_eq!(with("/Other 4 0 R"), messages::ADDED_AFTER);
-    assert_eq!(with("/XRefStm 9"), messages::UNREADABLE);
+    for more in [
+        "/ID [(a) (b)]",
+        "/ID [(b) (a)]",
+        "/Other 4 0 R",
+        "/XRefStm 9",
+    ] {
+        let later = update(&signed, &[], more);
+        is_cut_off(more, &desk.sheet, &later);
+        let read = reads_on(&desk.sheet, &signed, &later);
+        assert_eq!(read != "accepted", more.contains("XRefStm"), "{more}");
+    }
 }
 
 /// A viewer that is told of more numbers than it has room for, or of fewer than
@@ -626,7 +750,7 @@ fn the_size_is_one_more_than_the_highest_number() {
         let at = last(good, word.as_bytes());
         let mut pdf = good.to_vec();
         pdf.splice(at..at + word.len(), format!("/Size {size}").bytes());
-        super::tests::refusal(&desk.sheet, &pdf)
+        reads_on(&desk.sheet, &signed, &pdf)
     };
     for good in [as_table(5), as_stream] {
         let size = super::tests::last_size(&good);
@@ -646,7 +770,7 @@ fn the_size_is_one_more_than_the_highest_number() {
     for number in [2_000_000, 2_147_483_646, u32::MAX - 1] {
         let far = as_table(number);
         assert_eq!(
-            super::tests::refusal(&desk.sheet, &far),
+            reads_on(&desk.sheet, &signed, &far),
             messages::TOO_LARGE,
             "{number}"
         );
@@ -659,11 +783,7 @@ fn the_size_is_one_more_than_the_highest_number() {
         let free = format!("xref\n{number} 1\n0000000000 65535 f\r\n5 1\n");
         let mut pdf = good.clone();
         pdf.splice(at..at + row.len(), free.bytes());
-        assert_eq!(
-            super::tests::refusal(&desk.sheet, &pdf),
-            expected,
-            "{number}"
-        );
+        assert_eq!(reads_on(&desk.sheet, &signed, &pdf), expected, "{number}");
     }
 }
 
@@ -672,35 +792,32 @@ fn the_size_is_one_more_than_the_highest_number() {
 fn a_stamp_draws_nothing_in_a_place_that_was_empty() {
     for own in [true, false] {
         let (name, desk, forged, good) = stamped(own);
-        is_refused(name, &desk, &forged);
+        desk.is_cut_off(name, &forged);
         assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
-        // The two checks each say it, so neither leans on the other.
-        assert_eq!(desk.alone(&forged), [messages::ADDED_AFTER; 2], "{name}");
     }
 }
 
-/// A place that came before the signature and stayed empty may hold a stamp
-/// when nobody sees it. A place that is seen holds nothing new after the
-/// signature, by whatever road it is filled.
+/// A place that came with the signature and stayed empty waits for somebody
+/// else, whether it is seen or not. No file with one is taken, and in the
+/// place of ours nothing is filled behind the signature.
 #[test]
-fn only_a_hidden_place_is_filled_after_the_signature() {
+fn a_place_is_not_filled_after_the_signature() {
     let hidden = PLACE.replace("/F 4", "/F 6");
     let flat = PLACE.replace("[10 100 190 190]", "[0 0 0 0]");
     let parent = "<< /FT /Sig /T (Approver) /Kids [9 0 R] >>";
     let hidden_kid = hidden.replace("/FT /Sig /T (Approver)", "/Parent 7 0 R");
     let filled = |place: &str| place.replacen(" >>", " /V 40 0 R >>", 1);
     let seen = |place: &str| place.replace("/F 6", "/F 4");
-    // The place, what is under it, what changes and whether that is taken.
-    for (place, kid, changes, is_taken) in [
-        (&*hidden, None, vec![(7, filled(&hidden))], true),
-        (&flat, None, vec![(7, filled(&flat))], true),
-        (&hidden, None, vec![(7, filled(&seen(&hidden)))], false),
-        (parent, Some(&hidden_kid), vec![(7, filled(parent))], true),
+    // The place, what is under it and what changes.
+    for (place, kid, changes) in [
+        (&*hidden, None, vec![(7, filled(&hidden))]),
+        (&flat, None, vec![(7, filled(&flat))]),
+        (&hidden, None, vec![(7, filled(&seen(&hidden)))]),
+        (parent, Some(&hidden_kid), vec![(7, filled(parent))]),
         (
             parent,
             Some(&hidden_kid),
             vec![(7, filled(parent)), (9, seen(&hidden_kid))],
-            false,
         ),
     ] {
         for kind in [STAMP, APPROVAL] {
@@ -724,28 +841,23 @@ fn only_a_hidden_place_is_filled_after_the_signature() {
                 .map(|(number, body)| (*number, body.as_str()))
                 .collect();
             changes.push((40, &sig));
-            let pdf = cover(update(&signed, &changes, ""));
-            let file = File::read(&desk.sheet, &pdf).expect("reads");
-            let shown = shown::unchanged(&file, 1).map_err(|refusal| refusal.key());
-            assert_eq!(shown.is_ok(), is_taken, "{changes:?}");
-            let given = reasons(&file).map_or_else(|refusal| refusal.key(), |_| "accepted");
-            let expected = match (is_taken, kind) {
-                (false, _) => messages::ADDED_AFTER,
-                (true, STAMP) => "accepted",
-                (true, _) => messages::MORE_THAN_ONE,
-            };
-            assert_eq!(given, expected, "{kind} {changes:?}");
+            let later = cover(update(&signed, &changes, ""));
+            for pdf in [&signed, &later] {
+                let read = File::read(&desk.sheet, pdf).expect("reads");
+                assert!(read.bytes == signed, "{changes:?}");
+                let given = reasons(&read).expect_err("an empty place").key();
+                assert_eq!(given, messages::SOMETHING_ADDED, "{kind} {changes:?}");
+            }
         }
     }
-    // Our own place is seen, so once the file is signed it stays empty.
     let desk = Desk::with_a_place();
+    let signed = desk.signed();
     for kind in [STAMP, APPROVAL] {
         for flags in ["/F 4", "/F 6", "/F 132"] {
             let place = filled(PLACE).replace("/F 4", flags);
             let objects = [(7, place.as_str()), (40, &waiting(kind))];
-            let pdf = cover(update(&desk.signed(), &objects, ""));
-            assert_eq!(desk.alone(&pdf)[0], messages::ADDED_AFTER, "{kind} {flags}");
-            assert_ne!(desk.alone(&pdf)[1], "accepted", "{kind} {flags}");
+            let pdf = cover(update(&signed, &objects, ""));
+            is_cut_off(flags, &desk.sheet, &pdf);
         }
     }
 }
@@ -755,11 +867,8 @@ fn only_a_hidden_place_is_filled_after_the_signature() {
 #[test]
 fn a_field_is_no_other_kind_of_note() {
     let desk = Desk::new();
-    let lasting = desk.lasting(&desk.signed());
     let with = |kind: &str| {
-        let file = File::read(&desk.sheet, &lasting).expect("reads");
-        let prepared = append_field(&file, &[], Kind::Stamp, 64).expect("a field");
-        let pdf = prepared.embed(b"a stamp").expect("fits");
+        let pdf = super::tests::sign(&desk.sheet, &desk.sheet, Kind::Approval);
         let word = b"/Subtype /Widget";
         let at = last(&pdf, word);
         let mut pdf = pdf;
@@ -767,8 +876,9 @@ fn a_field_is_no_other_kind_of_note() {
         desk.alone(&pdf)
     };
     assert_eq!(with("/Widget"), ["accepted"; 2]);
-    assert_eq!(with("/Link  "), [messages::ADDED_AFTER; 2]);
-    assert_eq!(with("/Stamp "), [messages::ADDED_AFTER; 2]);
+    let refused = [messages::SOMETHING_ADDED, messages::CONTENT_CHANGED];
+    assert_eq!(with("/Link  "), refused);
+    assert_eq!(with("/Stamp "), refused);
 }
 
 /// A place is hidden when every viewer says so. A flag written as a fraction
@@ -806,32 +916,40 @@ fn a_hidden_place_is_hidden_for_everybody() {
 /// PDFBox writes how fields are drawn into any form it opens. No field of ours
 /// listens to it, and nothing else about a form changes.
 #[test]
-fn the_form_gains_its_fields_and_little_else_after_the_signature() {
+fn the_form_gains_its_fields_and_little_else() {
+    let original = paper();
+    let with = |entry: &str| {
+        let form = format!("<< /Fields [21 0 R] {entry} >>");
+        let pdf = by_hand(&original, &[(20, &form), (23, "")]);
+        let file = File::read(&original, &pdf).expect("reads");
+        [
+            reasons(&file).map_or_else(|refusal| refusal.key(), |_| "accepted"),
+            shown::unchanged(&file).map_or_else(|refusal| refusal.key(), |()| "accepted"),
+        ]
+    };
+    for entry in [
+        "/DR << /Font << /Helv 6 0 R >> >>",
+        "/DA (/Helv 0 Tf 0 g )",
+        "/SigFlags 1",
+        "/NeedAppearances false",
+    ] {
+        assert_eq!(with(entry), ["accepted"; 2], "{entry}");
+    }
+    for entry in ["/NeedAppearances true", "/Q 2", "/CO []", "/XFA (x)"] {
+        assert_eq!(with(entry), [messages::CONTENT_CHANGED; 2], "{entry}");
+    }
+    // Behind the signature none of it is looked at.
     for desk in [Desk::new(), Desk::with_a_place()] {
         let signed = desk.signed();
-        let with = |entry: &str, value: Value| {
+        for entry in ["/NeedAppearances true", "/DA (/Helv 0 Tf 0 g )", "/XFA (x)"] {
             let catalog = desk.catalog(&signed, |catalog| {
                 let mut form = form(catalog);
-                form.insert(entry.as_bytes().to_vec(), value);
+                for (name, value) in &dict(&format!("<< {entry} >>")) {
+                    form.insert(name.clone(), value.clone());
+                }
                 catalog.insert(b"AcroForm".to_vec(), Value::Dict(form));
             });
-            desk.alone(&update(&signed, &[(1, &catalog)], ""))
-        };
-        for (entry, value) in [
-            ("DR", Value::Dict(dict("<< /Font << /Helv 6 0 R >> >>"))),
-            ("DA", Value::Text(b"/Helv 0 Tf 0 g ".to_vec().into())),
-            ("SigFlags", Value::number(1)),
-        ] {
-            assert_eq!(with(entry, value), ["accepted"; 2], "{entry}");
-        }
-        for (entry, value) in [
-            ("NeedAppearances", Value::Bool(true)),
-            ("NeedAppearances", Value::Bool(false)),
-            ("Q", Value::number(2)),
-            ("CO", Value::List(Vec::new().into())),
-            ("XFA", Value::Text(b"x".to_vec().into())),
-        ] {
-            assert_eq!(with(entry, value), [messages::ADDED_AFTER; 2], "{entry}");
+            is_cut_off(entry, &desk.sheet, &update(&signed, &[(1, &catalog)], ""));
         }
     }
 }
@@ -972,9 +1090,39 @@ fn changed(noise: &mut Noise, good: &[u8], from: usize) -> Vec<u8> {
     pdf
 }
 
-/// A revision of whole objects, each under some number and for some reason.
-fn made_up(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
-    let numbers = [3, 4, 5, 6, 7, 8, 40, 41, 42];
+/// The objects of the signed revision, with the signature still to come.
+fn signed_objects(desk: &Desk, signed: &[u8]) -> Vec<(u32, String)> {
+    let file = File::read(&desk.sheet, signed).expect("reads");
+    let objects = file.revisions[0].objects.iter();
+    objects
+        .map(|(number, object)| {
+            let dict = object.value.as_dict().expect("a dictionary");
+            let is_signature = super::value::get(dict, "ByteRange").is_some();
+            let body = if is_signature {
+                waiting(APPROVAL)
+            } else {
+                super::honest::written(dict)
+            };
+            (*number, body)
+        })
+        .collect()
+}
+
+/// These objects and those that were there, but for the ones they replace.
+fn among(objects: Vec<(u32, String)>, others: &[(u32, String)]) -> Vec<(u32, String)> {
+    let mut all = objects;
+    for (number, body) in others {
+        if all.iter().all(|(known, _)| known != number) {
+            all.push((*number, body.clone()));
+        }
+    }
+    all
+}
+
+/// The signed revision with whole objects among its own, each under some
+/// number and for some reason.
+fn made_up(noise: &mut Noise, desk: &Desk, signed: &[u8]) -> Vec<u8> {
+    let numbers = [3, 4, 5, 6, 7, 8, 9, 10, 40, 41, 42];
     let mut objects: Vec<(u32, String)> = Vec::new();
     for _ in 0..=noise.below(3) {
         let number = *noise.one_of(&numbers);
@@ -1001,7 +1149,7 @@ fn made_up(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
         ];
         let said = dict(&format!("<< {} >>", noise.one_of(&in_form)));
         let which = noise.below(3);
-        let catalog = desk.catalog(good, |catalog| {
+        let catalog = desk.catalog(signed, |catalog| {
             if which > 0 {
                 more.iter().for_each(|(name, value)| {
                     catalog.insert(name.clone(), value.clone());
@@ -1017,16 +1165,17 @@ fn made_up(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
         });
         objects.push((1, catalog));
     }
+    let objects = among(objects, &signed_objects(desk, signed));
     let objects: Vec<(u32, &str)> = objects
         .iter()
         .map(|(number, body)| (*number, body.as_str()))
         .collect();
-    cover(update(good, &objects, ""))
+    cover(update(&desk.sheet, &objects, ""))
 }
 
-/// A revision with a compressed cross-reference, its rows and the streams it
-/// leads to: mostly written well, and then sometimes damaged.
-fn streamed(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
+/// The signed revision with a compressed cross-reference, its rows and the
+/// streams it leads to: mostly written well, and then sometimes damaged.
+fn streamed(noise: &mut Noise, desk: &Desk, signed: &[u8]) -> Vec<u8> {
     let types = [
         "",
         "",
@@ -1053,13 +1202,13 @@ fn streamed(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
         format!("3 0 {page}"),
         "BT /F1 14 Tf 10 150 Td (FORGED) Tj ET".to_owned(),
     ];
-    let mut objects: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut objects: Vec<(u32, String)> = Vec::new();
     for number in [80, 81] {
         let entries = format!("{} {}", noise.one_of(&types), noise.one_of(&entries));
         // Half of them are what a store may hold.
         let known = if noise.below(2) == 0 { 2 } else { bodies.len() };
         let body = &bodies[noise.below(known)];
-        objects.push((number, stream(&entries, body).into_bytes()));
+        objects.push((number, stream(&entries, body)));
     }
     let stores = [
         "<< /Certs [80 0 R 81 0 R] >>",
@@ -1069,11 +1218,22 @@ fn streamed(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
         "<< /VRI << /A << /Cert [80 0 R 81 0 R] >> >> >>",
     ];
     let store = Value::Dict(dict(noise.one_of(&stores)));
-    let catalog = desk.catalog(good, |catalog| {
-        catalog.insert(b"DSS".to_vec(), store);
+    let catalog = desk.catalog(signed, |catalog| {
+        // The drawing of the signature is the other place for a stream.
+        if noise.below(2) == 0 {
+            catalog.insert(b"DSS".to_vec(), store);
+        }
     });
-    objects.push((1, catalog.into_bytes()));
-    let mut appended = super::hidden::Appended::new(objects);
+    objects.push((1, catalog));
+    let mut objects = among(objects, &signed_objects(desk, signed));
+    let field = objects.iter_mut().find(|(_, body)| body.contains("/FT"));
+    if let Some((_, field)) = field.filter(|_| noise.below(2) == 0) {
+        *field = field.replacen("/F ", "/AP << /N 80 0 R /D 81 0 R >> /F ", 1);
+    }
+    let objects = objects
+        .into_iter()
+        .map(|(number, body)| (number, body.into_bytes()));
+    let mut appended = super::hidden::Appended::new(objects.collect());
     appended.widths = *noise.one_of(&[[1, 4, 0], [1, 4, 0], [1, 4, 2], [1, 5, 2], [1, 8, 0]]);
     if noise.below(4) == 0 {
         let most = *noise.one_of(&[0, 1, 65_535, u64::MAX]);
@@ -1088,11 +1248,11 @@ fn streamed(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
     if noise.below(6) == 0 {
         appended.more.push_str(noise.one_of(PIECES));
     }
-    let file = appended.after(good);
+    let file = cover(appended.after(&desk.sheet));
     if noise.below(2) == 0 {
         return file;
     }
-    changed(noise, &file, good.len())
+    changed(noise, &file, desk.sheet.len())
 }
 
 /// A page typst wrote, with an empty place.
@@ -1104,10 +1264,11 @@ fn printed() -> Desk {
 const MINUTES: u64 = 15;
 
 /// Fifteen minutes of files that are nearly right. None panics or takes long,
-/// and none is taken that a viewer shows otherwise than the signed one.
+/// and none is taken of which a viewer shows otherwise than the signed one what
+/// is kept.
 ///
-/// What comes after the signature is judged here without its stamps' keys:
-/// more is taken than a server would take, and it still has to look the same.
+/// What comes with the signature is judged here without its key: more is taken
+/// than a server would take, and it still has to look the same.
 #[test]
 #[ignore = "runs for fifteen minutes; needs pdftotext and pdftoppm"]
 fn random_changes_are_refused_or_change_nothing() {
@@ -1123,42 +1284,50 @@ fn random_changes_are_refused_or_change_nothing() {
         })
         .collect();
     let mut noise = Noise(0x2545_f491_4f6c_dd1d);
-    let (mut tried, mut taken, mut longest) = ([0u32; 4], [0u32; 4], 0);
+    let (mut tried, mut taken, mut longest) = ([0u32; 5], [0u32; 5], 0);
     while start.elapsed().as_secs() < MINUTES * 60 {
         let which = noise.below(desks.len());
         let (desk, signed, lasting, shown) = &desks[which];
-        let good = if noise.below(3) == 0 { signed } else { lasting };
         // The last way gets as much time as the others together.
         // Whole revisions are written for the numbers of the first two.
-        let ways = if which == 2 { 2 } else { 6 };
-        let way = noise.below(ways).min(3);
+        let ways = if which == 2 { 3 } else { 8 };
+        let way = noise.below(ways).min(4);
         let file = match way {
-            0 => changed(&mut noise, good, 0),
+            0 => changed(&mut noise, signed, 0),
             1 => changed(&mut noise, lasting, signed.len()),
-            2 => made_up(&mut noise, desk, good),
-            _ => streamed(&mut noise, desk, good),
+            2 => changed(&mut noise, signed, desk.sheet.len()),
+            3 => made_up(&mut noise, desk, signed),
+            _ => streamed(&mut noise, desk, signed),
         };
-        if file == *good {
+        if file == *signed || file == *lasting {
             continue;
         }
         let began = std::time::Instant::now();
-        let is_taken = if way == 0 {
-            desk.verdicts(&file).contains(&"accepted")
-        } else {
-            super::tests::refusal(&desk.sheet, &file) == "accepted"
+        let kept = match way {
+            0 => desk.kept(&file).ok(),
+            1 => {
+                assert_ne!(desk.verdicts(&file)[1], "accepted", "as stored");
+                desk.kept(&file).ok()
+            }
+            _ => File::read(&desk.sheet, &file)
+                .and_then(|file| judge(&file).map(|_| file.bytes.to_vec()))
+                .ok(),
         };
         longest = longest.max(began.elapsed().as_millis());
         assert!(longest < 2000, "{longest} ms");
         tried[way] += 1;
-        if is_taken {
+        if way == 1 {
+            assert!(kept.as_ref() == Some(signed), "what follows is cut off");
+        }
+        if let Some(kept) = kept {
             taken[way] += 1;
             assert!(
-                *shown == viewed("fuzz", &file),
+                kept == *signed || *shown == viewed("fuzz", &kept),
                 "see target/forged/fuzz.pdf"
             );
         }
     }
     println!(
-        "anywhere, after the signature, whole revisions, compressed ones: {tried:?} tried, {taken:?} taken, longest {longest} ms"
+        "anywhere, after the signature, in the signed revision, whole objects in it, compressed ones: {tried:?} tried, {taken:?} taken, longest {longest} ms"
     );
 }

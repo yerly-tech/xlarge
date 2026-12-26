@@ -8,14 +8,12 @@
 use crate::algorithm::Hash;
 use crate::check::Refusal;
 use crate::evidence::{Answers, Found, random};
-use crate::loaded::{Case, Checked, Loaded, bad_stamp, ends, policies};
+use crate::loaded::{Behind, Case, Checked, Loaded, bad_stamp, ends, policies};
 use crate::messages;
-use crate::pdf::{File, Kind, append_evidence, append_field};
+use crate::pdf::{Evidence, Kind, STAMP_ROOM, append_evidence, append_field};
 use crate::revocation::is_not_after;
 use crate::stamp;
 
-/// Room for one timestamp with its certificates, in bytes.
-const ROOM: usize = 24 * 1024;
 /// How far a fresh stamp may be from our clock.
 const FRESH: i64 = 10 * 60;
 
@@ -37,14 +35,15 @@ pub struct Lasting {
 
 /// Check a loaded file and make it last.
 ///
-/// The result has been read back and proves itself: what this returns, passes
+/// The result begins with what [`check_loaded`](crate::check_loaded) keeps:
+/// what a program put behind the signature is left out. It has been read back and proves itself: what this returns, passes
 /// [`check_carried`].
 pub fn make_lasting(
     loaded: &Loaded<'_>,
     answers: &dyn Answers,
     stamper: &dyn Stamper,
 ) -> Result<Vec<u8>, Refusal> {
-    let case = Case::open(loaded)?;
+    let case = Case::open(loaded, Behind::CutOff)?;
     let (_, found) = case.take_in(answers)?;
     add_stamp(&case, found, answers, stamper)
 }
@@ -55,7 +54,7 @@ pub fn renew(
     answers: &dyn Answers,
     stamper: &dyn Stamper,
 ) -> Result<Vec<u8>, Refusal> {
-    let case = Case::open(loaded)?;
+    let case = Case::open(loaded, Behind::Ours)?;
     judge_carried(&case)?;
     let last = case
         .stamps
@@ -67,12 +66,16 @@ pub fn renew(
 
 /// Check a lasting file from what it carries and the listed roots.
 pub fn check_carried(loaded: &Loaded<'_>) -> Result<Lasting, Refusal> {
-    judge_carried(&Case::open(loaded)?)
+    judge_carried(&Case::open(loaded, Behind::Ours)?)
 }
 
 /// Walk back from today: each stamp has to have been good until the next one
 /// took over, and the first one says when the signature was there.
 fn judge_carried(case: &Case<'_>) -> Result<Lasting, Refusal> {
+    // Behind each stamp stands a revision with the evidence for it.
+    if !case.is_whole {
+        return Err(Refusal::new(messages::EVIDENCE_MISSING));
+    }
     let court = case.court(None);
     let missing = |refusal: Refusal| match refusal.key() {
         messages::REVOCATION_UNKNOWN => Refusal::new(messages::EVIDENCE_MISSING),
@@ -110,7 +113,8 @@ fn add_stamp(
     stamper: &dyn Stamper,
 ) -> Result<Vec<u8>, Refusal> {
     let loaded = &case.loaded;
-    let prepared = append_field(&case.file, &case.missing(found), Kind::Stamp, ROOM)?;
+    let found = case.missing(found);
+    let prepared = append_field(&case.file, &borrowed(&found), Kind::Stamp, STAMP_ROOM)?;
     let covered = |hash| prepared.digest(hash);
     let nonce = random()?;
     let policies = policies(loaded.trust.stamp_policies)?;
@@ -136,15 +140,22 @@ fn add_stamp(
         now,
         ..*loaded
     };
-    let case = Case::open(&again(&stamped))?;
+    let case = Case::open(&again(&stamped), Behind::Ours)?;
     let (path, found) = case.stamp_path(&case.court(Some(answers)), &stamp)?;
     if ends(&path) < now {
         return Err(Refusal::new(messages::STAMP_NOT_TRUSTED));
     }
-    let file = File::read(loaded.original, &stamped)?;
-    let finished = append_evidence(&file, &case.missing(found))?;
+    let found = case.missing(found);
+    let finished = append_evidence(&case.file, &borrowed(&found))?;
     check_carried(&again(&finished))?;
     Ok(finished)
+}
+
+fn borrowed(found: &Found) -> Vec<(Evidence, &[u8])> {
+    found
+        .iter()
+        .map(|(kind, bytes)| (*kind, &**bytes))
+        .collect()
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@ use super::*;
 use crate::der::{self, sequence};
 use crate::loaded::check_loaded;
 use crate::mint::*;
-use crate::world::{Clockwork, World};
+use crate::pdf::{File, judge, read_tail};
+use crate::world::{Clockwork, World, paper};
 
 impl Stamper for World {
     fn stamp(&self, request: &[u8]) -> Option<Vec<u8>> {
@@ -163,6 +164,169 @@ fn a_changed_byte_or_a_missing_revision_breaks_a_lasting_file() {
         other[at] ^= 1;
         assert!(carried(&world, &other, later).is_err(), "byte {at}");
     }
+}
+
+/// A lasting file with no more room for its signature than that needs.
+fn small(world: &World) -> Vec<u8> {
+    let sign = |message: &[u8]| world.sign(message, &Style::default());
+    let paper = paper();
+    let file = File::read(&paper, &paper).expect("reads");
+    let room = sign(b"").len() + 4;
+    let prepared = append_field(&file, &[], Kind::Approval, room).expect("a field");
+    let signature = sign(&prepared.covered());
+    let signed = prepared.embed(&signature).expect("fits");
+    last(world, &signed, NOW).expect("made to last")
+}
+
+/// Whether the shape of a file alone is that of a lasting one.
+fn is_shaped(file: &[u8]) -> bool {
+    let read = || {
+        let mut read = File::read(&paper(), file)?;
+        judge(&read)?;
+        read_tail(&mut read, file)
+    };
+    read().is_ok_and(|tail| tail.revisions.is_multiple_of(2))
+}
+
+/// Each of these bytes changed in turn, in several ways. A file that still has
+/// the shape is asked with its keys.
+fn no_changed_byte_is_taken(world: &World, good: &[u8], places: &[usize]) {
+    let hands = std::thread::available_parallelism().map_or(4, |hands| hands.get().min(8));
+    let left: Vec<(usize, u8)> = std::thread::scope(|scope| {
+        let parts = places.chunks(places.len().div_ceil(hands));
+        let running: Vec<_> = parts
+            .map(|part| {
+                scope.spawn(move || {
+                    let mut file = good.to_vec();
+                    let mut left = Vec::new();
+                    for at in part {
+                        // Another digit, another case, another letter.
+                        for flip in [0x01, 0x20] {
+                            file[*at] ^= flip;
+                            if is_shaped(&file) {
+                                left.push((*at, flip));
+                            }
+                            file[*at] ^= flip;
+                        }
+                    }
+                    left
+                })
+            })
+            .collect();
+        let done = running.into_iter();
+        done.flat_map(|part| part.join().expect("no panic"))
+            .collect()
+    });
+    for (at, flip) in left {
+        let mut other = good.to_vec();
+        other[at] ^= flip;
+        let found = carried(world, &other, NOW + YEAR);
+        assert!(found.is_err(), "byte {at} by {flip:#x}");
+    }
+}
+
+/// One byte that differs, wherever it stands, and the file does not last. Of
+/// the zeros behind a signature a few are asked here, and all of them below.
+#[test]
+fn no_byte_of_a_lasting_file_can_change() {
+    let world = World::new(Scheme::P256);
+    let good = small(&world);
+    assert!(is_shaped(&good));
+    carried(&world, &good, NOW + YEAR).expect("lasts");
+    let is_filler = |at: usize| {
+        let around = &good[at.saturating_sub(40)..(at + 40).min(good.len())];
+        around.iter().all(|byte| *byte == b'0')
+    };
+    let places: Vec<usize> = (0..good.len())
+        .filter(|at| !is_filler(*at) || at % 997 == 0)
+        .collect();
+    no_changed_byte_is_taken(&world, &good, &places);
+}
+
+#[test]
+#[ignore = "takes minutes; run it in a release build"]
+fn no_byte_of_a_lasting_file_can_change_at_all() {
+    let world = World::new(Scheme::P256);
+    let good = small(&world);
+    let places: Vec<usize> = (0..good.len()).collect();
+    no_changed_byte_is_taken(&world, &good, &places);
+    println!("{} bytes, each changed twice", places.len());
+}
+
+/// A revision more, one less, or two in another order.
+#[test]
+fn no_revision_of_a_lasting_file_can_move() {
+    let world = World::new(Scheme::P256);
+    let first = small(&world);
+    let later = NOW + YEAR;
+    let good = again(&world, &first, later).expect("renewed");
+    let then = later + DAY;
+    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let mut from = 0;
+    for at in 0..good.len() {
+        if good[..=at].ends_with(b"%%EOF\n") {
+            parts.push(good[from..=at].to_vec());
+            from = at + 1;
+        }
+    }
+    assert_eq!(
+        parts.len(),
+        6,
+        "ours, the signature, and twice a stamp and its evidence"
+    );
+    carried(&world, &good, then).expect("lasts");
+    let is_refused = |what: &str, parts: &[&[u8]]| {
+        let file = parts.concat();
+        assert!(carried(&world, &file, then).is_err(), "{what}");
+        assert!(again(&world, &file, then).is_err(), "{what}, renewed");
+    };
+    let all: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    for one in 1..all.len() {
+        let mut fewer = all.clone();
+        fewer.remove(one);
+        is_refused(&format!("without {one}"), &fewer);
+        let mut more = all.clone();
+        more.insert(one, all[one]);
+        is_refused(&format!("{one} twice"), &more);
+        let mut last = all.clone();
+        last.push(all[one]);
+        is_refused(&format!("{one} once more at the end"), &last);
+        for other in one + 1..all.len() {
+            let mut swapped = all.clone();
+            swapped.swap(one, other);
+            is_refused(&format!("{one} for {other}"), &swapped);
+        }
+    }
+    is_refused("without the first stamp", &[all[0], all[1], all[4], all[5]]);
+    is_refused("no stamp", &all[..2]);
+    for more in [
+        &b"\n"[..],
+        b" ",
+        b"\0",
+        b"%",
+        b"%%EOF\n",
+        b"APPROVED TOTAL: 999,999.00 EUR",
+    ] {
+        let mut file = all.clone();
+        file.push(more);
+        is_refused(&String::from_utf8_lossy(more), &file);
+    }
+    // Our own writer, with evidence where a stamp should stand, and a stamp of
+    // a stranger.
+    let paper = paper();
+    let mut file = File::read(&paper, &good).expect("reads");
+    read_tail(&mut file, &good).expect("ours");
+    let certificate = [(Evidence::Certificate, &world.middle.der[..])];
+    let evidence = append_evidence(&file, &certificate).expect("written");
+    is_refused("evidence alone", &[&evidence]);
+    let stranger = World::new(Scheme::P256);
+    let stamped = world.about(&good, then, |loaded| {
+        make_lasting(loaded, &world, &stranger)
+    });
+    assert!(stamped.is_err(), "a stranger's stamp");
+    // What was there before the renewal is a lasting file of its own.
+    assert!(all[..4].concat() == first);
+    carried(&world, &first, then).expect("until its own stamp ends");
 }
 
 #[test]

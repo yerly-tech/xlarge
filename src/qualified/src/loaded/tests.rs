@@ -5,7 +5,9 @@ use crate::pdf::{Kind, append_field};
 use crate::world::{Clockwork, World, paper};
 
 fn check(world: &World, file: &[u8], now: i64) -> Result<Checked, &'static str> {
-    world.about(file, now, |loaded| check_loaded(loaded, world))
+    world
+        .about(file, now, |loaded| check_loaded(loaded, world))
+        .map(|kept| kept.checked)
 }
 
 fn signed(world: &World) -> Vec<u8> {
@@ -201,8 +203,10 @@ fn a_stale_answer_and_a_strangers_answer_are_not_good() {
         ),
     ] {
         assert_eq!(
-            world.about(&file, NOW, |loaded| check_loaded(loaded, &Says(answer))),
-            Err(messages::REVOCATION_UNKNOWN),
+            world
+                .about(&file, NOW, |loaded| check_loaded(loaded, &Says(answer)))
+                .err(),
+            Some(messages::REVOCATION_UNKNOWN),
             "{what}"
         );
     }
@@ -342,8 +346,10 @@ fn the_flaws_of_a_signature_have_their_own_sentences() {
     );
 }
 
+/// What is given back to store is the file up to the end of its signature: a
+/// second person's signature behind it, a stamp or anything else is not in it.
 #[test]
-fn a_second_signature_is_refused() {
+fn what_is_kept_ends_where_the_signature_ends() {
     let world = World::new(Scheme::P256);
     let once = signed(&world);
     let paper = paper();
@@ -351,7 +357,14 @@ fn a_second_signature_is_refused() {
     let prepared = append_field(&file, &[], Kind::Approval, 12 * 1024).expect("a field");
     let signature = world.sign(&prepared.covered(), &Style::default());
     let twice = prepared.embed(&signature).expect("fits");
-    assert_eq!(check(&world, &twice, NOW), Err(messages::MORE_THAN_ONE));
+    let words = [&once[..], b"APPROVED TOTAL: 999,999.00 EUR"].concat();
+    for loaded in [&once, &twice, &words] {
+        let kept = world
+            .about(loaded, NOW, |loaded| check_loaded(loaded, &world))
+            .expect("taken");
+        assert!(kept.file == once);
+        assert_eq!(kept.checked.national_id, NAMED);
+    }
 }
 
 /// The hour a key was stolen is often known only after a signature with it.
@@ -721,7 +734,7 @@ fn a_persons_number_is_read_with_and_without_its_country() {
                 },
                 &world,
             )
-            .map(|checked| checked.national_id)
+            .map(|kept| kept.checked.national_id)
         })
     };
     for written in ["10000000146", "PNOTR-10000000146", "IDCTR-10000000146"] {

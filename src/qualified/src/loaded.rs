@@ -1,4 +1,7 @@
 //! A PDF of ours, signed with another program and loaded back.
+//!
+//! What is checked is the file up to the end of its signature. What a program
+//! put behind that is cut off, and the bytes to keep are given back.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -10,7 +13,7 @@ use crate::check::{Refusal, person_number};
 use crate::der;
 use crate::evidence::{Answers, Court, Found, Piece, Role};
 use crate::messages;
-use crate::pdf::{Carried, Evidence, File, Judged, judge};
+use crate::pdf::{Carried, Evidence, File, Tail, judge, read_tail};
 use crate::revocation::is_not_after;
 use crate::signed_data::{self, Content, Flaw, Signed};
 use crate::stamp::{self, Stamp};
@@ -38,7 +41,9 @@ pub struct Trust<'a> {
 pub struct Loaded<'a> {
     /// The bytes we handed out.
     pub original: &'a [u8],
-    /// The bytes that came back.
+    /// The bytes that came back. For [`renew`](crate::renew) and
+    /// [`check_carried`](crate::check_carried): what
+    /// [`make_lasting`](crate::make_lasting) or `renew` gave.
     pub file: &'a [u8],
     /// The national ids that may sign this document.
     pub named: &'a [&'a str],
@@ -64,11 +69,31 @@ pub struct Checked {
     pub pades: bool,
 }
 
+/// A loaded file that was taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub checked: Checked,
+    /// The bytes to store, and the only ones that were checked: ours and the
+    /// signed revision. What a program put behind the signature is not in them.
+    pub file: Vec<u8>,
+}
+
 /// Check a loaded file: ours, whole, and signed by a named person with a
 /// certificate that was good.
-pub fn check_loaded(loaded: &Loaded<'_>, answers: &dyn Answers) -> Result<Checked, Refusal> {
-    let case = Case::open(loaded)?;
-    Ok(case.take_in(answers)?.0)
+pub fn check_loaded(loaded: &Loaded<'_>, answers: &dyn Answers) -> Result<Kept, Refusal> {
+    let case = Case::open(loaded, Behind::CutOff)?;
+    let (checked, _) = case.take_in(answers)?;
+    let file = case.loaded.file.to_vec();
+    Ok(Kept { checked, file })
+}
+
+/// What becomes of the bytes behind the signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Behind {
+    /// Somebody loaded the file: they are not looked at.
+    CutOff,
+    /// We stored it: they are what we write there, or it is refused.
+    Ours,
 }
 
 /// A stamp in the file and the revision that holds it.
@@ -87,6 +112,8 @@ pub(crate) struct Case<'a> {
     signature_stamps: Vec<Stamp>,
     /// Stamps over the whole file, oldest first.
     pub(crate) stamps: Vec<Proof>,
+    /// Whether the last stamp has its evidence behind it.
+    pub(crate) is_whole: bool,
     pub(crate) carried: Vec<Piece<'a>>,
     pub(crate) pool: Vec<Certificate>,
     signer_roots: Vec<Certificate>,
@@ -94,26 +121,32 @@ pub(crate) struct Case<'a> {
 }
 
 impl<'a> Case<'a> {
-    pub(crate) fn open(loaded: &Loaded<'a>) -> Result<Self, Refusal> {
-        let file = File::read(loaded.original, loaded.file)?;
-        let Judged {
-            approval,
+    pub(crate) fn open(loaded: &Loaded<'a>, behind: Behind) -> Result<Self, Refusal> {
+        let mut loaded = *loaded;
+        let mut file = File::read(loaded.original, loaded.file)?;
+        let approval = judge(&file)?;
+        let signed_to = file.bytes.len();
+        let Tail {
+            revisions,
             stamps,
             evidence,
-        } = judge(&file)?;
+        } = match behind {
+            Behind::CutOff => Tail::default(),
+            Behind::Ours => read_tail(&mut file, loaded.file)?,
+        };
+        loaded.file = file.bytes;
         let covered = Covered::new(
             loaded.file,
-            std::iter::once(&approval)
-                .chain(&stamps)
-                .map(|found| (found.gap.clone(), found.end)),
+            std::iter::once((approval.gap.clone(), signed_to))
+                .chain(stamps.iter().map(|found| (found.gap.clone(), found.end))),
         );
         // Three algorithms may be named, and each takes one pass.
         file.work.bytes(loaded.file.len().saturating_mul(3))?;
         file.work
             .spend(SIGNATURE * (1 + stamps.len() + MAX_SIGNATURE_STAMPS) as u64)?;
-        let signatures = std::iter::once(&approval).chain(&stamps);
-        let bytes: usize = signatures.map(|found| found.contents.len()).sum();
-        file.work.spend(PIECES * bytes as u64)?;
+        let tokens: usize = stamps.iter().map(|found| found.token.len()).sum();
+        file.work
+            .spend(PIECES * (approval.contents.len() + tokens) as u64)?;
         let signed = signed_data::check(
             &approval.contents,
             Content::Outside(&|hash| covered.digest(0, hash)),
@@ -139,7 +172,7 @@ impl<'a> Case<'a> {
             .iter()
             .enumerate()
             .map(|(index, found)| {
-                stamp::read_over(&found.contents, &|hash| covered.digest(index + 1, hash))
+                stamp::read_over(&found.token, &|hash| covered.digest(index + 1, hash))
                     .map(|stamp| Proof {
                         stamp,
                         revision: found.revision,
@@ -157,7 +190,7 @@ impl<'a> Case<'a> {
         let stored = evidence
             .iter()
             .filter(|piece| piece.kind == Evidence::Certificate)
-            .map(|piece| &*piece.bytes);
+            .map(|piece| piece.bytes);
         pool.extend(
             stored
                 .chain(loaded.trust.intermediates.iter().copied())
@@ -175,12 +208,13 @@ impl<'a> Case<'a> {
             })
             .collect();
         Ok(Self {
-            loaded: *loaded,
+            loaded,
             file,
             signed,
             pades: approval.pades,
             signature_stamps,
             stamps,
+            is_whole: revisions.is_multiple_of(2),
             carried,
             pool: distinct(pool),
             signer_roots: read_roots(loaded.trust.signer_roots)?,
@@ -308,7 +342,7 @@ impl<'a> Case<'a> {
     }
 
     /// What was found and the file does not hold yet, once each.
-    pub(crate) fn missing(&self, found: Found) -> Vec<(Evidence, Vec<u8>)> {
+    pub(crate) fn missing(&self, found: Found) -> Found {
         let mut missing = Found::new();
         for (kind, bytes) in found {
             let held = match kind {
@@ -324,9 +358,6 @@ impl<'a> Case<'a> {
             }
         }
         missing
-            .into_iter()
-            .map(|(kind, bytes)| (kind, bytes.to_vec()))
-            .collect()
     }
 }
 
@@ -386,7 +417,7 @@ fn once_each<'a>(file: &File<'a>, evidence: Vec<Carried<'a>>) -> Result<Vec<Carr
     let mut once: Vec<Carried<'a>> = Vec::new();
     for piece in evidence {
         file.work.bytes(piece.bytes.len())?;
-        let print = (piece.kind, Hash::Sha256.of(&piece.bytes));
+        let print = (piece.kind, Hash::Sha256.of(piece.bytes));
         match places
             .get(&print)
             .and_then(|place: &usize| once.get_mut(*place))

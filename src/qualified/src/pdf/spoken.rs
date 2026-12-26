@@ -2,12 +2,13 @@
 //!
 //! A screen reader, and a program that takes the text out of a page, follow the
 //! structure of the document and not its drawing. A signature may tell them
-//! where its place is. Whoever adds one, or a stamp behind it, says nothing
-//! else there, whatever key the words stand under.
+//! where its place is, and says nothing else there, whatever key the words stand
+//! under. Whatever somebody says behind the signature is cut off.
 
 use super::forged::{APPROVAL, Desk, STAMP, form, seal, stream, waiting};
 use super::honest::{Save, numbers, written};
 use super::ours::tests::{typeset, typst};
+use super::tests::is_cut_off;
 use super::value::{Dict, Value, get};
 use super::*;
 use crate::mint::*;
@@ -217,6 +218,17 @@ fn ways() -> [Way; 3] {
     ]
 }
 
+/// What comes with the signature is taken or refused. What comes with a stamp
+/// behind it is cut off, right or wrong.
+#[track_caller]
+fn is_judged(name: &str, desk: &Desk, file: &[u8], kind: &str, is_right: bool) {
+    if kind == STAMP {
+        is_cut_off(name, &desk.sheet, file);
+    } else {
+        assert_eq!(is_taken(name, desk, file), is_right, "{name}");
+    }
+}
+
 /// The report is taken, or it is refused by the reasons as well as by the
 /// whole check.
 fn is_taken(name: &str, desk: &Desk, file: &[u8]) -> bool {
@@ -331,7 +343,7 @@ fn an_element_brings_no_words() {
         }
     }
     for (way, desk, before, kind, place) in ways() {
-        let with = |element: &str, kid: &str, inside| {
+        let with = |element: &str, kid: &str, inside, is_right| {
             let added = Added {
                 kind,
                 place,
@@ -341,23 +353,19 @@ fn an_element_brings_no_words() {
                 ..Added::default()
             };
             let name = format!("{way}, in {inside}: {element} {kid}");
-            let taken = is_taken(&name, &desk, &added.to(&desk, &before));
-            (taken, name)
+            is_judged(&name, &desk, &added.to(&desk, &before), kind, is_right);
         };
         for (element, kid) in &good {
             for inside in ["Document", "TD"] {
-                let (taken, name) = with(element, kid, inside);
-                assert!(taken, "{name}");
+                with(element, kid, inside, true);
             }
         }
         for (element, kid) in &bad {
-            let (taken, name) = with(element, kid, "Document");
-            assert!(!taken, "{name}");
+            with(element, kid, "Document", false);
         }
         // The same words in the cell of the amount.
         let span = format!("<< /Type /StructElem /S /Span /Obj FIELD 0 R /ActualText {WORDS} >>");
-        let (taken, name) = with(&element(&span), "", "TD");
-        assert!(!taken, "{name}");
+        with(&element(&span), "", "TD", false);
     }
 }
 
@@ -366,19 +374,16 @@ fn an_element_brings_no_words() {
 #[test]
 fn an_element_is_where_it_says() {
     for (way, desk, before, kind, place) in ways() {
-        let with = |inside, also: Vec<(&'static str, String)>, tree: &str| {
+        let with = |also: Vec<(&'static str, String)>, is_right| {
             let added = Added {
                 kind,
                 place,
-                inside,
                 also,
-                tree: tree.into(),
                 ..Added::default()
             };
-            is_taken(way, &desk, &added.to(&desk, &before))
+            is_judged(way, &desk, &added.to(&desk, &before), kind, is_right);
         };
-        let tree = Added::default().tree;
-        assert!(with("Document", Vec::new(), &tree), "{way}");
+        with(Vec::new(), true);
         let file = File::read(&desk.sheet, &before).expect("reads");
         let catalog = file.last().catalog().expect("a catalog");
         let structure = file.last().dict(get(&catalog, "StructTreeRoot"));
@@ -390,19 +395,20 @@ fn an_element_is_where_it_says() {
             .expect("one");
         let in_top = inside(get(&file.last().numbered(top).expect("one"), "K"));
         let twice = format!("<< /K [ELEMENT 0 R {in_top} ELEMENT 0 R] >>");
-        assert!(!with("Document", vec![("TOP", twice)], &tree), "{way}");
-        for (kids, name) in [
-            (format!("<< /K [{kids} ELEMENT 0 R] >>"), "in two places"),
-            (format!("<< /K [{kids}] >>"), "the same with no news"),
-        ] {
-            let taken = with("Document", vec![("TREE", kids)], &tree);
-            assert_eq!(taken, name == "the same with no news", "{way}: {name}");
+        with(vec![("TOP", twice)], false);
+        // In two places, and the same with no news.
+        with(
+            vec![("TREE", format!("<< /K [{kids} ELEMENT 0 R] >>"))],
+            false,
+        );
+        with(vec![("TREE", format!("<< /K [{kids}] >>"))], true);
+        if kind == STAMP {
+            continue;
         }
         // It is known by its number, and nobody has it.
         let added = Added {
             kind,
             place,
-            tree: tree.clone(),
             ..Added::default()
         };
         let signed = added.to(&desk, &before);
@@ -452,8 +458,8 @@ fn the_numbers_of_the_structure_rise() {
                 },
                 ..Added::default()
             };
-            let taken = is_taken(tree, &desk, &added.to(&desk, &before));
-            assert_eq!(taken, is_right, "{way}: {tree}");
+            let name = format!("{way}: {tree}");
+            is_judged(&name, &desk, &added.to(&desk, &before), kind, is_right);
         }
     }
 }
@@ -523,18 +529,21 @@ fn the_numbers_rise_from_node_to_node() {
             false,
         ),
     ] {
-        let added = Added {
-            tree: String::new(),
-            also: vec![(node, says.into())],
-            ..Added::default()
-        };
-        let file = added.to(&desk, &desk.signed());
-        assert_eq!(is_taken(says, &desk, &file), is_right, "{node}: {says}");
+        for (kind, before) in [(APPROVAL, desk.sheet.clone()), (STAMP, desk.signed())] {
+            let added = Added {
+                kind,
+                tree: String::new(),
+                also: vec![(node, says.into())],
+                ..Added::default()
+            };
+            let name = format!("{node}: {says}");
+            is_judged(&name, &desk, &added.to(&desk, &before), kind, is_right);
+        }
     }
 }
 
-/// A stamp's own field and the stamp itself say nothing to a person, but for
-/// the name every field has to have.
+/// Whatever a stamp of somebody else says, in its field or beside its time, is
+/// cut off with it.
 #[test]
 fn a_stamp_brings_no_words() {
     let desk = Desk::on(typst(INVOICE));
@@ -546,7 +555,7 @@ fn a_stamp_brings_no_words() {
             kid: kid.into(),
             ..Added::default()
         };
-        is_taken(field, &desk, &added.to(&desk, &signed))
+        is_cut_off(field, &desk.sheet, &added.to(&desk, &signed));
     };
     for field in [
         // The one word pyHanko writes there.
@@ -555,7 +564,7 @@ fn a_stamp_brings_no_words() {
         "/MK << >> /BS << /W 0 >> /H /N",
         "/MK << /BC [0] >> /DA (/Helv 0 Tf 0 g)",
     ] {
-        assert!(with(field, "/M (D:20270115080000+03'00')", ""), "{field}");
+        with(field, "/M (D:20270115080000+03'00')", "");
     }
     for (field, kid) in [
         ("/TU (WORDS)", ""),
@@ -574,7 +583,7 @@ fn a_stamp_brings_no_words() {
         ("/Lock KID 0 R", "<< /Action /All /Alt (WORDS) >>"),
         ("/BS << /W 0 /Alt (WORDS) >>", ""),
     ] {
-        assert!(!with(field, "", kid), "{field} {kid}");
+        with(field, "", kid);
     }
     for signature in [
         "/Reason (WORDS)",
@@ -582,7 +591,7 @@ fn a_stamp_brings_no_words() {
         "/Location (WORDS)",
         "/ContactInfo (WORDS)",
     ] {
-        assert!(!with("", signature, ""), "{signature}");
+        with("", signature, "");
     }
     // Who signs may say why, and may name the field.
     let desk = Desk::on(typst(INVOICE));
@@ -595,9 +604,10 @@ fn a_stamp_brings_no_words() {
     assert!(is_taken("signed", &desk, &added.to(&desk, &desk.sheet)));
 }
 
-/// A hidden place that is filled after the signature brings none either.
+/// A hidden place that waits to be filled after the signature is refused, filled
+/// or not.
 #[test]
-fn a_place_that_is_filled_later_brings_no_words() {
+fn a_place_that_is_filled_later_is_not_taken() {
     let desk = Desk::on(typst(INVOICE));
     let later = File::read(&desk.sheet, &desk.sheet)
         .expect("reads")
@@ -619,38 +629,43 @@ fn a_place_that_is_filled_later_brings_no_words() {
         ..Added::default()
     };
     let signed = first.to(&desk, &desk.sheet);
-    for (field, is_right) in [
-        ("/F 132 /MK << /BC [0] >>", true),
-        ("/F 132 /MK << /CA (WORDS) >>", false),
-        ("/F 132 /BS << /W 0 /Alt (WORDS) >>", false),
-        ("/F 132 /TU (WORDS)", false),
+    assert!(!is_taken("signed", &desk, &signed));
+    for field in [
+        "/F 132 /MK << /BC [0] >>",
+        "/F 132 /MK << /CA (WORDS) >>",
+        "/F 132 /BS << /W 0 /Alt (WORDS) >>",
+        "/F 132 /TU (WORDS)",
     ] {
         let again = Added {
             place: Some(later),
             field: field.into(),
             ..Added::default()
         };
-        let taken = is_taken(field, &desk, &again.to(&desk, &signed));
-        assert_eq!(taken, is_right, "{field}");
+        assert!(
+            !is_taken(field, &desk, &again.to(&desk, &signed)),
+            "{field}"
+        );
     }
 }
 
 /// What the document says of itself stays, under every key it has for that.
 #[test]
-fn no_words_of_the_document_change_after_the_signature() {
+fn no_words_of_the_document_change() {
     let desk = Desk::on(typst(INVOICE));
     let signed = desk.signed();
-    let with = |word: &'static str, entries: &str| {
-        let added = Added {
-            also: vec![(word, format!("<< {entries} >>"))],
-            ..Added::default()
-        };
-        is_taken(entries, &desk, &added.to(&desk, &signed))
+    let with = |word: &'static str, entries: &str, is_right| {
+        for (kind, before) in [(APPROVAL, &desk.sheet), (STAMP, &signed)] {
+            let added = Added {
+                kind,
+                also: vec![(word, format!("<< {entries} >>"))],
+                ..Added::default()
+            };
+            let file = added.to(&desk, before);
+            is_judged(entries, &desk, &file, kind, is_right);
+        }
     };
-    assert!(with(
-        "INFO",
-        "/Producer (theirs) /ModDate (D:20270115080000+03'00')"
-    ));
+    let program = "/Producer (theirs) /ModDate (D:20270115080000+03'00')";
+    with("INFO", program, true);
     for (word, entries) in [
         ("CATALOG", "/Lang (tr)"),
         ("CATALOG", "/PageLabels << /Nums [0 << /P (WORDS) >>] >>"),
@@ -678,7 +693,7 @@ fn no_words_of_the_document_change_after_the_signature() {
         ("INFO", "/Creator (WORDS)"),
         ("INFO", "/Company (WORDS)"),
     ] {
-        assert!(!with(word, entries), "{word} {entries}");
+        with(word, entries, false);
     }
 }
 
@@ -687,7 +702,6 @@ fn no_words_of_the_document_change_after_the_signature() {
 #[ignore = "needs pdfinfo and pdftotext; prints what they read in each file"]
 fn what_a_viewer_reads_beside_a_place() {
     let desk = Desk::on(typst(INVOICE));
-    let signed = desk.signed();
     let words = format!("<< /S /P /Obj FIELD 0 R /ActualText {WORDS} >>");
     let drawing = stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 0 0] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>",
@@ -704,12 +718,13 @@ fn what_a_viewer_reads_beside_a_place() {
         ),
     ] {
         let added = Added {
+            kind: APPROVAL,
             element,
             field: field.into(),
             kid: kid.into(),
             ..Added::default()
         };
-        let file = added.to(&desk, &signed);
+        let file = added.to(&desk, &desk.sheet);
         let (text, _) = super::forged::viewed("spoken", &file);
         let place =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/forged/spoken.pdf");

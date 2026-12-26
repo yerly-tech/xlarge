@@ -3,7 +3,6 @@
 //! The answers come from the network while a file is being taken in, and from
 //! the file itself ever after. The judgement is the same.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -33,7 +32,7 @@ pub trait Answers {
 #[derive(Debug, Clone)]
 pub(crate) struct Piece<'a> {
     pub(crate) kind: Evidence,
-    pub(crate) bytes: Cow<'a, [u8]>,
+    pub(crate) bytes: &'a [u8],
     /// The time of the first stamp over it.
     pub(crate) stamped: Option<i64>,
 }
@@ -201,13 +200,13 @@ impl<'a> Court<'a> {
             let answer = match piece.kind {
                 Evidence::Ocsp => {
                     self.work.bytes(piece.bytes.len())?;
-                    let signer = if revocation::mentions(&piece.bytes, certificate) {
+                    let signer = if revocation::mentions(piece.bytes, certificate) {
                         self.signer_of(index, issuer)?
                     } else {
                         None
                     };
                     signer.and_then(|signer| {
-                        revocation::ocsp_by(signer, &piece.bytes, certificate, issuer, None)
+                        revocation::ocsp_by(signer, piece.bytes, certificate, issuer, None)
                     })
                 }
                 Evidence::Crl => self
@@ -229,7 +228,7 @@ impl<'a> Court<'a> {
         if let Some(known) = self.signed.borrow().get(&place) {
             return Ok(*known);
         }
-        let signer = self.who_signed(&self.carried[index].bytes, issuer)?;
+        let signer = self.who_signed(self.carried[index].bytes, issuer)?;
         self.signed.borrow_mut().insert(place, signer);
         Ok(signer)
     }

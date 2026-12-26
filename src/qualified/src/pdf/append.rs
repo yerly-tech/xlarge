@@ -1,17 +1,38 @@
-//! One more revision at the end of a file: evidence, a signature field, or both.
+//! One more revision at the end of a file: evidence, a stamp, or both.
 //!
 //! The bytes that are there stay a prefix. The cross-reference has the form
 //! the file already uses, because a reader may refuse a mixture.
+//!
+//! What is written follows from the bytes before it and the pieces, and from
+//! nothing else: no hour, no name of a program and nothing at random. So
+//! `tail` can write a revision again and compare. The second half of the
+//! file's `/ID`, which changes with each save (ISO 32000-2, 14.4), is a hash of
+//! the revision before and of the objects of this one. A byte that is damaged
+//! in a piece therefore shows too.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use super::changes::{Evidence, Kind, pages};
 use super::file::{File, View};
+use super::tail::Evidence;
 use super::value::{Dict, Value, get};
 use crate::algorithm::Hash;
 use crate::check::Refusal;
 use crate::messages;
+
+/// Room for one timestamp with its certificates, in bytes.
+pub(crate) const STAMP_ROOM: usize = 24 * 1024;
+/// How deep the first page may lie in the page tree.
+const MAX_DEPTH: usize = 64;
+
+/// What the revision waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A signature, as another program adds one.
+    #[cfg(test)]
+    Approval,
+    Stamp,
+}
 
 /// A file whose last revision waits for the signature over it.
 pub(crate) struct Prepared {
@@ -36,45 +57,78 @@ impl Prepared {
 
     /// Put the signature in its place.
     pub(crate) fn embed(mut self, contents: &[u8]) -> Result<Vec<u8>, Refusal> {
-        let digits = hex::encode(contents);
-        let start = self.gap.start + 1;
-        if digits.len() > self.gap.len() - 2 {
-            return Err(Refusal::new(messages::TOO_LARGE));
-        }
-        self.pdf[start..start + digits.len()].copy_from_slice(digits.as_bytes());
+        fill(&mut self.pdf[self.gap], contents)?;
         Ok(self.pdf)
     }
+}
+
+/// Write a signature between the brackets. Zeros follow it.
+fn fill(gap: &mut [u8], contents: &[u8]) -> Result<(), Refusal> {
+    let digits = hex::encode(contents);
+    let room = gap.len() - 2;
+    if digits.len() > room {
+        return Err(Refusal::new(messages::TOO_LARGE));
+    }
+    gap[1..1 + digits.len()].copy_from_slice(digits.as_bytes());
+    Ok(())
 }
 
 /// Add evidence in a revision of its own.
 pub(crate) fn append_evidence(
     file: &File<'_>,
-    evidence: &[(Evidence, Vec<u8>)],
+    evidence: &[(Evidence, &[u8])],
 ) -> Result<Vec<u8>, Refusal> {
-    let mut update = Update::new(file)?;
-    update.evidence(evidence)?;
-    Ok(update.finish(None)?.0)
+    let (added, _) = added(file, evidence, None)?;
+    Ok([&file.bytes[..file.end()], &added].concat())
 }
 
 /// Add evidence and a signature field whose signature is not there yet.
 /// `room` is the longest signature that will fit, in bytes.
 pub(crate) fn append_field(
     file: &File<'_>,
-    evidence: &[(Evidence, Vec<u8>)],
+    evidence: &[(Evidence, &[u8])],
     kind: Kind,
     room: usize,
 ) -> Result<Prepared, Refusal> {
+    let (added, gap) = added(file, evidence, Some((kind, room)))?;
+    let pdf = [&file.bytes[..file.end()], &added].concat();
+    Ok(Prepared { pdf, gap })
+}
+
+/// The bytes of one revision of ours behind a file, made of these pieces, and
+/// the bytes of the file its stamp leaves out.
+pub(super) fn written_again(
+    file: &File<'_>,
+    evidence: &[(Evidence, &[u8])],
+    token: Option<&[u8]>,
+) -> Result<(Vec<u8>, Range<usize>), Refusal> {
+    let (mut added, gap) = added(file, evidence, token.map(|_| (Kind::Stamp, STAMP_ROOM)))?;
+    if let Some(token) = token {
+        fill(
+            &mut added[gap.start - file.end()..gap.end - file.end()],
+            token,
+        )?;
+    }
+    Ok((added, gap))
+}
+
+fn added(
+    file: &File<'_>,
+    evidence: &[(Evidence, &[u8])],
+    signature: Option<(Kind, usize)>,
+) -> Result<(Vec<u8>, Range<usize>), Refusal> {
     let mut update = Update::new(file)?;
     update.evidence(evidence)?;
-    let signature = update.field(kind)?;
-    let (pdf, gap) = update.finish(Some((signature, kind, room)))?;
-    let gap = gap.ok_or_else(|| Refusal::new(messages::UNREADABLE))?;
-    Ok(Prepared { pdf, gap })
+    let waiting = match signature {
+        Some((kind, room)) => Some((update.field(kind)?, kind, room)),
+        None => None,
+    };
+    update.finish(waiting)
 }
 
 enum Body {
     Value(Value),
-    Stream(Dict, Vec<u8>),
+    Stream(Vec<u8>),
 }
 
 struct Update<'f, 'a> {
@@ -139,7 +193,7 @@ impl<'f, 'a> Update<'f, 'a> {
         })
     }
 
-    fn evidence(&mut self, evidence: &[(Evidence, Vec<u8>)]) -> Result<(), Refusal> {
+    fn evidence(&mut self, evidence: &[(Evidence, &[u8])]) -> Result<(), Refusal> {
         if evidence.is_empty() {
             return Ok(());
         }
@@ -149,17 +203,12 @@ impl<'f, 'a> Update<'f, 'a> {
             None => Dict::new(),
         };
         entry(&mut store, "Type", Value::name("DSS"));
-        for (kind, name) in [
-            (Evidence::Certificate, "Certs"),
-            (Evidence::Ocsp, "OCSPs"),
-            (Evidence::Crl, "CRLs"),
-        ] {
+        for (name, kind) in Evidence::LISTS {
             let mut held = self.list(get(&store, name))?;
             let before = held.len();
             for (_, bytes) in evidence.iter().filter(|(found, _)| *found == kind) {
                 let number = self.number();
-                self.bodies
-                    .insert(number, Body::Stream(Dict::new(), bytes.clone()));
+                self.bodies.insert(number, Body::Stream(bytes.to_vec()));
                 held.push(reference(number));
             }
             if held.len() > before {
@@ -179,12 +228,11 @@ impl<'f, 'a> Update<'f, 'a> {
     /// The field, its widget on the first page, and its place in the
     /// structure tree. Returns the number the signature will have.
     fn field(&mut self, kind: Kind) -> Result<u32, Refusal> {
-        let page = *pages(self.view, &self.catalog)?
-            .first()
-            .ok_or_else(|| Refusal::new(messages::UNREADABLE))?;
+        let page = first_page(self.view, &self.catalog)?;
         let signature = self.number();
         let field = self.number();
         let word = match kind {
+            #[cfg(test)]
             Kind::Approval => "Signature",
             Kind::Stamp => "Timestamp",
         };
@@ -285,25 +333,29 @@ impl<'f, 'a> Update<'f, 'a> {
         Ok(Some(key))
     }
 
+    /// The bytes this adds, and those of the whole file that wait for the
+    /// signature.
     fn finish(
         mut self,
         signature: Option<(u32, Kind, usize)>,
-    ) -> Result<(Vec<u8>, Option<Range<usize>>), Refusal> {
+    ) -> Result<(Vec<u8>, Range<usize>), Refusal> {
         let root = self.view.root()?;
         let catalog = std::mem::take(&mut self.catalog);
         self.bodies.insert(root, Body::Value(Value::Dict(catalog)));
-        let mut out = self.view.file.bytes.to_vec();
-        if out.last() != Some(&b'\n') {
+        let file = self.view.file;
+        let before = &file.bytes[..file.end()];
+        let mut out = Vec::new();
+        if before.last() != Some(&b'\n') {
             out.push(b'\n');
         }
         let mut places = BTreeMap::new();
         for (number, body) in &self.bodies {
-            places.insert(*number, out.len());
+            places.insert(*number, before.len() + out.len());
             out.extend(format!("{number} 0 obj\n").into_bytes());
             match body {
                 Body::Value(value) => value.write(&mut out),
-                Body::Stream(dict, data) => {
-                    let mut dict = dict.clone();
+                Body::Stream(data) => {
+                    let mut dict = Dict::new();
                     entry(&mut dict, "Length", Value::number(data.len()));
                     Value::Dict(dict).write(&mut out);
                     out.extend(b"\nstream\n");
@@ -313,28 +365,42 @@ impl<'f, 'a> Update<'f, 'a> {
             }
             out.extend(b"\nendobj\n");
         }
+        let last = file.revisions.last().map_or(0, |revision| revision.start);
+        file.work.bytes(before.len() - last + out.len())?;
+        let mut print = Hash::Sha256.running();
+        print.update(&before[last..]);
+        print.update(&out);
+        let print = print.finish().as_ref()[..16].to_vec();
+
         let mut waiting = None;
         if let Some((number, kind, room)) = signature {
-            places.insert(number, out.len());
+            places.insert(number, before.len() + out.len());
             waiting = Some(placeholder(&mut out, number, kind, room));
         }
-        self.cross_reference(&mut out, &places);
-        let gap = waiting.map(|(range_at, gap)| {
-            let numbers = format!("0 {} {} {}", gap.start, gap.end, out.len() - gap.end);
-            out[range_at..range_at + numbers.len()].copy_from_slice(numbers.as_bytes());
-            gap
-        });
-        Ok((out, gap))
+        self.cross_reference(&mut out, &places, print);
+        let Some((range_at, gap)) = waiting else {
+            return Ok((out, 0..0));
+        };
+        let whole = before.len() + gap.start..before.len() + gap.end;
+        let numbers = format!("0 {} {} {}", whole.start, whole.end, out.len() - gap.end);
+        out[range_at..range_at + numbers.len()].copy_from_slice(numbers.as_bytes());
+        Ok((out, whole))
     }
 
-    fn cross_reference(&self, out: &mut Vec<u8>, places: &BTreeMap<u32, usize>) {
-        let at = out.len();
+    fn cross_reference(&self, out: &mut Vec<u8>, places: &BTreeMap<u32, usize>, print: Vec<u8>) {
+        let at = self.view.file.end() + out.len();
         let stream = self.view.xref_is_stream();
         let mut trailer = Dict::new();
-        for name in ["Root", "Info", "ID"] {
+        for name in ["Root", "Info"] {
             if let Some(value) = get(self.view.trailer(), name) {
                 entry(&mut trailer, name, value.clone());
             }
+        }
+        // A program may leave the id out or shorten it. Ours has it whole.
+        let ours = get(&self.view.file.original.trailer, "ID").and_then(Value::as_list);
+        if let Some(first) = ours.and_then(<[Value]>::first) {
+            let id = vec![first.clone(), Value::Text(print.into())];
+            entry(&mut trailer, "ID", Value::List(id.into()));
         }
         entry(&mut trailer, "Prev", Value::number(self.view.xref_at()));
         let mut rows: Vec<(u32, usize)> =
@@ -385,10 +451,28 @@ impl<'f, 'a> Update<'f, 'a> {
     }
 }
 
+fn first_page(view: View<'_, '_>, catalog: &Dict) -> Result<u32, Refusal> {
+    let unreadable = || Refusal::new(messages::UNREADABLE);
+    let mut next = get(catalog, "Pages").and_then(Value::as_ref);
+    for _ in 0..MAX_DEPTH {
+        let number = next.ok_or_else(unreadable)?;
+        let node = view.numbered(number)?;
+        let Some(kids) = get(&node, "Kids") else {
+            return Ok(number);
+        };
+        next = view
+            .resolve(kids)?
+            .as_list()
+            .and_then(|kids| kids.first()?.as_ref());
+    }
+    Err(unreadable())
+}
+
 /// The signature with zeros for its bytes. Returns where the byte range is
 /// written and the bytes it leaves out.
 fn placeholder(out: &mut Vec<u8>, number: u32, kind: Kind, room: usize) -> (usize, Range<usize>) {
     let (name, filter) = match kind {
+        #[cfg(test)]
         Kind::Approval => ("Sig", "ETSI.CAdES.detached"),
         Kind::Stamp => ("DocTimeStamp", "ETSI.RFC3161"),
     };

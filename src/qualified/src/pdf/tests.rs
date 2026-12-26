@@ -1,5 +1,6 @@
 use std::io::Write;
 
+use super::changes::Signature;
 use super::ours::tests::{typeset, typst};
 use super::*;
 use crate::check::Refusal;
@@ -187,8 +188,71 @@ pub(super) fn sign(original: &[u8], before: &[u8], kind: Kind) -> Vec<u8> {
         .expect("fits")
 }
 
-pub(super) fn read<'a>(original: &[u8], signed: &'a [u8]) -> Result<Judged<'a>, Refusal> {
+pub(super) fn read(original: &[u8], signed: &[u8]) -> Result<Signature, Refusal> {
     judge(&File::read(original, signed)?)
+}
+
+/// A good file of ours with all that stands behind its signature.
+pub(super) fn whole<'a>(original: &[u8], lasting: &'a [u8]) -> File<'a> {
+    let mut file = File::read(original, lasting).expect("reads");
+    read_tail(&mut file, lasting).expect("ours");
+    file
+}
+
+/// What the reader of one revision says to each that stands behind `before`,
+/// whoever wrote it and whatever it says.
+pub(super) fn reads_on(original: &[u8], before: &[u8], more: &[u8]) -> &'static str {
+    let read = || {
+        let mut file = File::read(original, before)?;
+        file.bytes = more;
+        while file.end() < more.len() {
+            let revision = file.revision(file.end())?;
+            file.revisions.push(revision);
+        }
+        Ok(())
+    };
+    read().map_or_else(|refusal: Refusal| refusal.key(), |()| "accepted")
+}
+
+/// Where the byte range of the first signature after our bytes ends, found
+/// without this crate.
+fn covered_to(original: &[u8], file: &[u8]) -> usize {
+    let word = b"/ByteRange";
+    let mut words = file[original.len()..].windows(word.len());
+    let at = original.len() + words.position(|found| found == word).expect("a range");
+    let text = String::from_utf8_lossy(&file[at + word.len()..at + 120]).into_owned();
+    let inside = text.split(['[', ']']).nth(1).expect("a list");
+    let numbers: Vec<usize> = inside
+        .split_whitespace()
+        .map(|number| number.parse().expect("a number"))
+        .collect();
+    numbers[2] + numbers[3]
+}
+
+/// Somebody put something behind the signature. The file is taken, what is
+/// kept of it are the bytes the signature covers and not one more, and what we
+/// write behind them is what we write for a file that never had it. A stored
+/// file that has it does not last.
+#[track_caller]
+pub(super) fn is_cut_off(name: &str, original: &[u8], forged: &[u8]) {
+    let kept = &forged[..covered_to(original, forged)];
+    assert!(kept.len() < forged.len(), "{name}: nothing is behind it");
+    let read = File::read(original, forged).unwrap_or_else(|refusal| {
+        panic!("{name}: {}", refusal.key());
+    });
+    assert_eq!(judge(&read).err(), None, "{name}");
+    assert!(read.bytes == kept, "{name}: other bytes are kept");
+    let alone = File::read(original, kept).expect("reads");
+    let certificate = certificate("ours");
+    let evidence = [(Evidence::Certificate, certificate.as_bytes())];
+    let [one, other] = [&read, &alone].map(|file| {
+        let prepared = append_field(file, &evidence, Kind::Stamp, STAMP_ROOM).expect("a field");
+        prepared.embed(b"a stamp").expect("fits")
+    });
+    assert!(one == other && one.starts_with(kept), "{name}");
+    // It is ours up to the first byte that is not.
+    let mut read = read;
+    assert!(read_tail(&mut read, forged).is_err(), "{name}, as ours");
 }
 
 pub(super) fn refusal(original: &[u8], signed: &[u8]) -> &'static str {
@@ -274,49 +338,66 @@ fn a_signature_is_read_from_every_form_of_file() {
     for original in [paper(), paper_with_a_place(), typst_page()] {
         let signed = sign(&original, &original, Kind::Approval);
         assert!(signed.starts_with(&original));
-        let judged = read(&original, &signed).expect("a signature and nothing else");
-        assert!(judged.approval.contents.starts_with(b"a signature"));
-        assert!(judged.approval.pades);
-        assert_eq!(judged.approval.end, signed.len());
-        assert!(judged.stamps.is_empty() && judged.evidence.is_empty());
+        let approval = read(&original, &signed).expect("a signature and nothing else");
+        assert!(approval.contents.starts_with(b"a signature"));
+        assert!(approval.pades);
 
-        let file = File::read(&original, &signed).expect("reads");
+        let mut file = File::read(&original, &signed).expect("reads");
+        assert_eq!(file.bytes.len(), signed.len());
         let [answer, list, certificate] =
             [Evidence::Ocsp, Evidence::Crl, Evidence::Certificate].map(|kind| piece(kind, "x"));
-        let evidence = [
-            (Evidence::Ocsp, answer.clone()),
-            (Evidence::Crl, list.clone()),
-        ];
-        let kept = append_evidence(&file, &evidence).expect("evidence");
-        let stamped = sign(&original, &kept, Kind::Stamp);
-        let file = File::read(&original, &stamped).expect("reads");
-        let more = append_evidence(&file, &[(Evidence::Certificate, certificate.clone())])
+        let evidence = [(Evidence::Ocsp, &answer[..]), (Evidence::Crl, &list)];
+        let stamped = append_field(&file, &evidence, Kind::Stamp, STAMP_ROOM)
+            .and_then(|prepared| prepared.embed(b"a stamp"))
+            .expect("evidence and a stamp");
+        read_tail(&mut file, &stamped).expect("ours");
+        let more = append_evidence(&file, &[(Evidence::Certificate, &certificate)])
             .expect("more evidence");
-        let judged = read(&original, &more).expect("evidence and a stamp");
-        assert_eq!(judged.stamps.len(), 1);
-        assert_eq!(judged.stamps[0].revision, 2);
-        let found: Vec<_> = judged
+        let mut file = File::read(&original, &more).expect("reads");
+        let tail = read_tail(&mut file, &more).expect("ours");
+        assert_eq!((tail.revisions, tail.stamps.len()), (2, 1));
+        assert!(tail.stamps[0].token.starts_with(b"a stamp"));
+        assert_eq!(tail.stamps[0].end, stamped.len());
+        let found: Vec<_> = tail
             .evidence
             .iter()
-            .map(|item| (item.kind, item.revision, &*item.bytes))
+            .map(|item| (item.kind, item.revision, item.bytes))
             .collect();
         assert_eq!(
             found,
             [
-                (Evidence::Ocsp, 1, &answer[..]),
-                (Evidence::Crl, 1, &list),
-                (Evidence::Certificate, 3, &certificate),
+                (Evidence::Ocsp, 0, &answer[..]),
+                (Evidence::Crl, 0, &list),
+                (Evidence::Certificate, 1, &certificate),
             ]
         );
     }
+}
+
+/// The writer knows the bytes before it and the pieces, and nothing else.
+#[test]
+fn the_same_pieces_give_the_same_bytes() {
+    let original = typst_page();
+    let signed = sign(&original, &original, Kind::Approval);
+    let list = piece(Evidence::Crl, "x");
+    let write = |list: &[u8]| {
+        let file = File::read(&original, &signed).expect("reads");
+        append_evidence(&file, &[(Evidence::Crl, list)]).expect("evidence")
+    };
+    assert!(write(&list) == write(&list));
+    // Another piece shows in more than its own place.
+    let other = piece(Evidence::Crl, "y");
+    let (one, two) = (write(&list), write(&other));
+    let differing = one.iter().zip(&two).filter(|(one, two)| one != two).count();
+    assert!(differing > 1, "{differing}");
 }
 
 #[test]
 fn a_program_that_writes_everything_its_own_way_is_read() {
     let original = paper();
     let signed = by_hand(&original, &[]);
-    let judged = read(&original, &signed).expect("a signature and nothing else");
-    assert_eq!(judged.approval.contents, b"abc\0\0\0");
+    let approval = read(&original, &signed).expect("a signature and nothing else");
+    assert_eq!(approval.contents, b"abc\0\0\0");
 }
 
 #[test]
@@ -397,7 +478,7 @@ fn an_update_that_hides_or_replaces_content_is_refused() {
 }
 
 #[test]
-fn nothing_but_evidence_may_follow_the_signature() {
+fn what_follows_the_signature_is_cut_off() {
     let original = paper();
     let signed = by_hand(&original, &[]);
     read(&original, &signed).expect("signed");
@@ -411,28 +492,20 @@ fn nothing_but_evidence_may_follow_the_signature() {
         ("the field drawn", vec![(21, "<< /FT /Sig /T (Signature1) /V 22 0 R /Type /Annot /Subtype /Widget /Rect [0 0 200 200] /F 132 /P 3 0 R /AP << /N 24 0 R >> >>".into())]),
     ] {
         let objects: Vec<(u32, &str)> = objects.iter().map(|(n, body)| (*n, body.as_str())).collect();
-        assert_eq!(
-            refusal(&original, &update(&signed, &objects, "")),
-            messages::ADDED_AFTER,
-            "{name}"
-        );
+        is_cut_off(name, &original, &update(&signed, &objects, ""));
     }
     let catalog = |more: &str| {
         format!(
             "<< /Pages 2 0 R /Type/Catalog /AcroForm 20 0 R /Metadata 8 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >> {more} >>"
         )
     };
-    // Evidence is a store of streams, not a door to anything else.
     let loose = catalog("/DSS << /Certs [30 0 R] /Names 31 0 R >>");
     let objects = [
         (1, loose.as_str()),
         (30, "<< /Length 1 >>\nstream\nx\nendstream"),
         (31, "(x)"),
     ];
-    assert_eq!(
-        refusal(&original, &update(&signed, &objects, "")),
-        messages::ADDED_AFTER
-    );
+    is_cut_off("a store", &original, &update(&signed, &objects, ""));
 }
 
 #[test]
@@ -458,9 +531,9 @@ fn an_object_the_signature_shows_cannot_be_swapped_as_evidence() {
             ],
         )
     };
-    // A drawing is no certificate, and does not become one.
+    // No evidence stands before the signature.
     let both = sign(&shared, drawing);
-    assert_eq!(refusal(&original, &both), messages::SOMETHING_ADDED);
+    assert_eq!(refusal(&original, &both), messages::CONTENT_CHANGED);
     let signed = sign(&format!("{form} >>"), drawing);
     read(&original, &signed).expect("a drawing");
     for swapped in [
@@ -468,30 +541,181 @@ fn an_object_the_signature_shows_cannot_be_swapped_as_evidence() {
         super::forged::stream("", &certificate("x")),
     ] {
         let swapped = update(&signed, &[(1, &shared), (24, &swapped)], "");
-        assert_eq!(refusal(&original, &swapped), messages::ADDED_AFTER);
+        is_cut_off("a drawing", &original, &swapped);
     }
 
-    // Neither can an object that was left out on purpose arrive later.
+    // Our own evidence does not become what was left out on purpose.
     let hole = drawing.replace("/Length", "/Resources 40 0 R /Length");
     let signed = sign(&format!("{form} >>"), &hole);
-    let later = format!("{form} /DSS << /Certs [40 0 R] >> >>");
-    let objects = [(1, later.as_str()), (40, drawing)];
-    assert_eq!(
-        refusal(&original, &update(&signed, &objects, "")),
-        messages::ADDED_AFTER
-    );
+    assert_eq!(refusal(&original, &signed), messages::SOMETHING_ADDED);
 }
 
 #[test]
-fn a_second_signature_or_none_is_refused() {
+fn one_signature_is_asked_for() {
     let original = paper();
     let once = sign(&original, &original, Kind::Approval);
     let twice = sign(&original, &once, Kind::Approval);
-    assert_eq!(refusal(&original, &twice), messages::MORE_THAN_ONE);
+    is_cut_off("another signature behind it", &original, &twice);
     assert_eq!(refusal(&once, &twice), messages::NOT_WRITTEN_HERE);
     assert_eq!(refusal(&original, &original), messages::NO_SIGNATURE);
     let stamp = sign(&original, &original, Kind::Stamp);
     assert_eq!(refusal(&original, &stamp), messages::SOMETHING_ADDED);
+    // Two that each cover all but themselves.
+    let catalog =
+        "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm << /Fields [21 0 R 25 0 R] >> >>";
+    let page = PAGE.replace("[6 0 R]", "[6 0 R 21 0 R 25 0 R]");
+    let field =
+        "<< /FT /Sig /T (Two) /V 26 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /P 3 0 R >>";
+    let first = by_hand(
+        &original,
+        &[
+            (1, catalog),
+            (3, &page),
+            (20, ""),
+            (23, ""),
+            (25, field),
+            (
+                26,
+                "<< /Type /Sig /SubFilter /ETSI.CAdES.detached /ByteRange [0 0000000001 0000000002 0000000003] /Contents <616263> >>",
+            ),
+        ],
+    );
+    let at = |word: &[u8]| first.windows(word.len()).rposition(|found| found == word);
+    let start = at(b"/Contents <616263>").expect("the second") + 10;
+    let range = at(b"0000000001 0000000002").expect("its range");
+    let mut both = first.clone();
+    let numbers = format!(
+        "{start:010} {:010} {:010}",
+        start + 8,
+        both.len() - start - 8
+    );
+    both[range..range + numbers.len()].copy_from_slice(numbers.as_bytes());
+    // Which of them is by hand and which by `cover` is the same to the reader.
+    let both = cover_first(both);
+    assert_eq!(refusal(&original, &both), messages::MORE_THAN_ONE);
+}
+
+/// Write the byte range of the first of two signatures.
+fn cover_first(mut pdf: Vec<u8>) -> Vec<u8> {
+    let at = |word: &[u8]| pdf.windows(word.len()).position(|found| found == word);
+    let start = at(b"/Contents <616263000000>").expect("the first") + 10;
+    let range = at(b"/ByteRange [0 ").expect("its range") + 14;
+    let end = start + 14;
+    let numbers = format!("{start:010} {end:010} {:010}", pdf.len() - end);
+    pdf[range..range + numbers.len()].copy_from_slice(numbers.as_bytes());
+    pdf
+}
+
+/// iText 8 saves an empty field before it signs in it. That is the one thing
+/// that may come before the signed revision.
+#[test]
+fn an_empty_field_may_be_saved_before_it_is_signed() {
+    let original = paper();
+    let catalog = "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AcroForm 20 0 R >>";
+    let page = PAGE.replace("[6 0 R]", "[6 0 R 21 0 R]");
+    let field = "<< /FT /Sig /T (S) /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /P 3 0 R >>";
+    let form = "<< /Fields [21 0 R] >>";
+    let signed_field = field.replace("/FT", "/V 22 0 R /FT");
+    let signature = "<< /Type /Sig /SubFilter /ETSI.CAdES.detached /ByteRange [0 1111111111 2222222222 3333333333] /Contents <616263000000> >>";
+    let first: Vec<(u32, &str)> = vec![(1, catalog), (3, &page), (20, form), (21, field)];
+    let then: Vec<(u32, &str)> = vec![(21, &signed_field), (22, signature)];
+    let with = |first: &[(u32, &str)], more: &[(u32, &str)], then: &[(u32, &str)]| {
+        let mut objects = first.to_vec();
+        for (number, body) in more {
+            objects.retain(|(known, _)| known != number);
+            objects.push((*number, body));
+        }
+        let before = update(&original, &objects, "");
+        refusal(&original, &cover(update(&before, then, "")))
+    };
+    assert_eq!(with(&first, &[], &then), "accepted");
+    let seen = field.replace("[0 0 0 0]", "[0 0 90 90]");
+    let two = "<< /Fields [21 0 R 24 0 R] >>";
+    let both = PAGE.replace("[6 0 R]", "[6 0 R 21 0 R 24 0 R]");
+    let stored = catalog.replace(" >>", " /DSS << /Certs [24 0 R] >> >>");
+    let whole = certificate("x");
+    let kept = super::forged::stream("", &whole);
+    let title = "<< /Title (Report 8) /Producer (ours) >>";
+    let right = "<< /Title (Report 7) /Producer (ours) >>";
+    let back = (5, right);
+    let mut restored = then.clone();
+    restored.push(back);
+    for (name, more, then) in [
+        ("a field that is seen", vec![(21, &*seen)], &then),
+        (
+            "two fields",
+            vec![(3, &*both), (20, two), (24, field)],
+            &then,
+        ),
+        ("evidence", vec![(1, &*stored), (24, &*kept)], &then),
+        ("a loose object", vec![(24, "(hidden)")], &then),
+        ("another title", vec![(5, title)], &then),
+        ("another title for a while", vec![(5, title)], &restored),
+        ("a drawing for a while", vec![(4, "<< >>")], &then),
+    ] {
+        assert_ne!(with(&first, &more, then), "accepted", "{name}");
+    }
+    // Nothing but a field, and the field that is signed.
+    assert_ne!(
+        with(
+            &[],
+            &[back],
+            &[
+                (1, catalog),
+                (3, &page),
+                (20, form),
+                (21, &signed_field),
+                (22, signature)
+            ]
+        ),
+        "accepted"
+    );
+    let other = [
+        (20, two),
+        (3, &*both),
+        (24, &*signed_field),
+        (22, signature),
+    ];
+    assert_ne!(with(&first, &[], &other), "accepted", "in another field");
+    // One revision before the signed one, and not two.
+    let before = update(&update(&original, &first, ""), &[(21, field)], "");
+    let late = cover(update(&before, &then, ""));
+    assert_eq!(refusal(&original, &late), messages::SOMETHING_ADDED);
+}
+
+/// What stands behind the signature of a stored file is what we write there:
+/// a stamp first, in our room for one, and each piece what its list says.
+#[test]
+fn evidence_we_would_not_write_is_not_ours() {
+    let original = paper();
+    let signed = by_hand(&original, &[]);
+    let file = File::read(&original, &signed).expect("reads");
+    let good = piece(Evidence::Certificate, "x");
+    let stamped = |kind, bytes: &[u8]| {
+        let prepared = append_field(&file, &[(kind, bytes)], Kind::Stamp, STAMP_ROOM);
+        let pdf = prepared.and_then(|prepared| prepared.embed(b"a stamp"));
+        let pdf = pdf.expect("a stamp");
+        let mut file = File::read(&original, &pdf).expect("reads");
+        read_tail(&mut file, &pdf).map_or_else(|refusal| refusal.key(), |_| "accepted")
+    };
+    assert_eq!(stamped(Evidence::Certificate, &good), "accepted");
+    for (kind, bytes) in [
+        (Evidence::Crl, good.clone()),
+        (Evidence::Ocsp, good.clone()),
+        (Evidence::Certificate, [&good[..], b" "].concat()),
+        (Evidence::Certificate, good[..good.len() - 1].to_vec()),
+        (Evidence::Certificate, b"0 0 50 50 re f".to_vec()),
+    ] {
+        assert_eq!(stamped(kind, &bytes), messages::ADDED_AFTER, "{kind:?}");
+    }
+    // Evidence alone, and a stamp with less room than ours has.
+    let alone = append_evidence(&file, &[(Evidence::Certificate, &good)]).expect("evidence");
+    let small = sign(&original, &signed, Kind::Stamp);
+    for pdf in [alone, small] {
+        let mut file = File::read(&original, &pdf).expect("reads");
+        let key = read_tail(&mut file, &pdf).expect_err("not ours").key();
+        assert_eq!(key, messages::ADDED_AFTER);
+    }
 }
 
 #[test]
@@ -508,31 +732,35 @@ fn another_file_or_a_rewritten_one_is_refused() {
 }
 
 #[test]
-fn bytes_that_belong_to_nothing_are_refused() {
+fn bytes_that_belong_to_nothing_are_refused_or_cut_off() {
     let original = paper();
     let signed = by_hand(&original, &[]);
-    for (name, bytes) in [
-        ("words at the end", [&signed[..], b"hello"].concat()),
-        ("another file at the end", [&signed[..], &original].concat()),
-        ("another end", [&signed[..], b"%%EOF\n"].concat()),
-        (
-            "an object the table does not name",
-            cover_hidden(&original, "31 0 obj\n(hidden)\nendobj\n"),
-        ),
-        (
-            "a second copy the table does not name",
-            cover_hidden(&original, &format!("4 0 obj\n{DRAWING}\nendobj\n")),
-        ),
-    ] {
-        assert_eq!(refusal(&original, &bytes), messages::UNREADABLE, "{name}");
-    }
-    let spaces = [&signed[..], b" "].concat();
-    assert_eq!(refusal(&original, &spaces), messages::NOT_COVERED);
     let freed = update(&signed, &[], "");
     let freed = String::from_utf8_lossy(&freed[signed.len()..])
         .replace("xref\ntrailer", "xref\n6 1\n0000000000 00001 f \ntrailer");
-    let freed = [&signed[..], freed.as_bytes()].concat();
-    assert_eq!(refusal(&original, &freed), messages::CONTENT_CHANGED);
+    for (name, bytes) in [
+        ("words", &b"hello"[..]),
+        ("another file", &original),
+        ("another end", b"%%EOF\n"),
+        ("a space", b" "),
+        ("many", &[b' '; 9000]),
+        ("a number that is freed", freed.as_bytes()),
+    ] {
+        is_cut_off(name, &original, &[&signed[..], bytes].concat());
+    }
+    for (name, bytes) in [
+        (
+            "an object the table does not name",
+            "31 0 obj\n(hidden)\nendobj\n".to_string(),
+        ),
+        (
+            "a second copy the table does not name",
+            format!("4 0 obj\n{DRAWING}\nendobj\n"),
+        ),
+    ] {
+        let hidden = cover_hidden(&original, &bytes);
+        assert_eq!(refusal(&original, &hidden), messages::UNREADABLE, "{name}");
+    }
 }
 
 /// A signed update with bytes in front that its table keeps quiet about.
