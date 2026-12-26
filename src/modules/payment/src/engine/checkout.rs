@@ -6,10 +6,9 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::model::NoticeIn;
-use crate::providers::Hosted;
 
 use super::rows::held;
-use super::{Attempt, finish, load};
+use super::{Attempt, finish};
 
 /// Who pays. Not stored on the transaction. The caller supplies `ip`.
 #[derive(Clone)]
@@ -150,43 +149,6 @@ pub async fn webhook(ctx: &Ctx, notice: NoticeIn) -> Result<Attempt> {
         .run()
         .await?;
     finish(ctx, &row.id).await
-}
-
-/// PayTR's notice for one payment, the form it posts as it came. Its order
-/// number is our transaction's id. A wrong signature, another amount or
-/// currency than the payment's, and a test's notice on a live store write
-/// nothing. A failure leaves the payment pending, as another try may still
-/// pay it. PayTR repeats a notice until it is answered: a payment that is no
-/// longer pending is answered as it stands, and never paid a second time.
-pub async fn paytr_notice(ctx: &Ctx, body: &[u8]) -> Result<Attempt> {
-    let event = crate::providers::paytr(ctx.handle(), xlarge_platform::egress::current())
-        .await?
-        .webhook(&[], body)?;
-    let attempt = load(ctx.handle(), &event.reference).await?;
-    if attempt.provider != "paytr" {
-        return Err(AppError::new("payment.cannot_move").on_field("provider"));
-    }
-    if attempt.state == "done" {
-        return finish(ctx, &attempt.id).await;
-    }
-    if attempt.state != "pending" || event.state != "done" {
-        return Ok(attempt);
-    }
-    let places = xlarge_module_sales::published::places_of(ctx.handle(), &attempt.currency).await?;
-    if event.currency != attempt.currency || event.minor_at(places)? != attempt.amount_kurus {
-        return Err(AppError::new("payment.not_settled").on_field("amountKurus"));
-    }
-    ctx.handle()
-        .guarded(
-            "UPDATE type::record('payment_transaction', $id) SET
-                 state = 'done', done_on = $day, version = version + 1
-             WHERE state = 'pending'",
-        )
-        .bind("id", attempt.id.clone())
-        .bind("day", ctx.today().to_string())
-        .run()
-        .await?;
-    finish(ctx, &attempt.id).await
 }
 
 fn payer_complete(payer: &Payer) -> bool {

@@ -43,9 +43,9 @@ rows = [
   { field = "vat", label = "invoice.field.vat", format = "money", currency_field = "currency" },
   { field = "gross", label = "invoice.field.gross", format = "money", currency_field = "currency" },
   { field = "currency", label = "invoice.field.currency" },
-  { field = "recorded_by", label = "invoice.field.recorded_by" },
+  { field = "recorded_by", label = "invoice.field.recorded_by", enum_prefix = "" },
   { field = "voided_at", label = "invoice.field.voided_at", format = "datetime" },
-  { field = "voided_by", label = "invoice.field.voided_by" },
+  { field = "voided_by", label = "invoice.field.voided_by", enum_prefix = "" },
   { field = "void_reason", label = "invoice.field.void_reason" },
 ]
 

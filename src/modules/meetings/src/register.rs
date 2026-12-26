@@ -24,7 +24,7 @@ use crate::model::{
 pub const SERIES: &str = "meetings.meeting";
 
 const FIELDS: &str = "record::id(id) AS id, code, title, starts_at, ends_at, day, place, agenda, \
-     minutes, record::id(organiser) AS organiser, organiser.email AS organiser_email, deal, state, \
+     minutes, record::id(organiser) AS organiser, fn::named(organiser) AS organiser_email, deal, state, \
      reason, { LET $meeting = $this.id; \
          count(SELECT VALUE id FROM meeting_action WHERE meeting = $meeting AND state = 'open') } \
      AS open_actions, version";

@@ -20,7 +20,7 @@ use xlarge_platform::wire::tidy;
 use crate::model::{Clock, Correcting, Line, LineFilter};
 
 const FIELDS: &str = "record::id(id) AS id, record::id(person) AS person, person.email AS email, \
-     kind, at, day, by.email AS by, \
+     kind, at, day, fn::named(by) AS by, \
      IF corrects = NONE THEN NONE ELSE record::id(corrects) END AS corrects, reason, \
      { LET $line = $this.id; \
          count(SELECT VALUE id FROM clock_line WHERE corrects = $line) > 0 } AS corrected";

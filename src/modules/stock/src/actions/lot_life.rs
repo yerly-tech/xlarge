@@ -17,7 +17,7 @@ pub async fn record_lot_event(handle: &Handle, by: &str, input: NewLotEvent) -> 
                  note = $note ?? NONE,
                  by = type::record('app_user', $by)
              RETURN record::id(id) AS id, record::id(lot) AS lot, what, note, at,
-                    by.email AS by",
+                    fn::named(by) AS by",
         )
         .bind(("lot", input.lot))
         .bind(("what", input.what))
@@ -36,7 +36,7 @@ pub async fn lot_events(handle: &Handle, lot: &str, page: Page) -> Result<Listin
         handle,
         Source {
             table: "stock_lot_event",
-            fields: "record::id(id) AS id, record::id(lot) AS lot, what, note, at, by.email AS by",
+            fields: "record::id(id) AS id, record::id(lot) AS lot, what, note, at, fn::named(by) AS by",
             order_by: "at",
             sort_key: SortKey::Time,
             newest_first: false,

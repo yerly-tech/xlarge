@@ -33,9 +33,31 @@ pub fn new_id() -> String {
         .to_string()
 }
 
+/// A name nobody can work out: 128 bits from the operating system's random
+/// source, in lower-case hex, so it is at home in an address and in a column.
+///
+/// For an address that opens something to whoever has it, such as a pay link.
+/// [`new_id`] is not that: inside one millisecond it counts up, so one
+/// identifier says what the next one is.
+pub fn unguessable() -> String {
+    let mut bytes = [0u8; 16];
+    // Nothing safe can be handed out without it.
+    getrandom::fill(&mut bytes).expect("the operating system has a random source");
+    hex::encode(bytes)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::new_id;
+    use super::{new_id, unguessable};
+
+    #[test]
+    fn an_unguessable_name_does_not_count_on_from_the_last() {
+        let names: Vec<String> = (0..1000).map(|_| unguessable()).collect();
+        for pair in names.windows(2) {
+            assert_eq!(pair[0].len(), 32);
+            assert_ne!(pair[0][..12], pair[1][..12], "{pair:?}");
+        }
+    }
 
     #[test]
     fn identifiers_sort_in_creation_order_even_within_one_millisecond() {
