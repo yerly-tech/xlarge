@@ -178,24 +178,27 @@ function writing(db: IDBDatabase, name: string, work: (store: IDBObjectStore) =>
   });
 }
 
-/** The next number of this browser's till, above `floor` and never one given
- *  out before: it is printed as the sale's code. */
-async function nextNumber(floor: number): Promise<number> {
+/** Set the last number given out from what it was, in one step, and say it. */
+async function lastNumber(after: (last: number) => number): Promise<number> {
   const db = await openNumbers();
   try {
-    let next = 0;
+    let last = 0;
     await writing(db, NUMBERS, (store) => {
       const request = store.get("last");
       request.onsuccess = () => {
-        next = Math.max(floor, (request.result as number | undefined) ?? 0) + 1;
-        store.put(next, "last");
+        last = after((request.result as number | undefined) ?? 0);
+        store.put(last, "last");
       };
     });
-    return next;
+    return last;
   } finally {
     db.close();
   }
 }
+
+/** The next number of this browser's till, above `floor` and never one given
+ *  out before: it is printed as the sale's code. */
+const nextNumber = (floor: number) => lastNumber((last) => Math.max(floor, last) + 1);
 
 /** Do something to each sale that still stands where it was sent from. */
 async function toSent(
@@ -265,7 +268,13 @@ export function browserStore(): QueueStore {
       return stored;
     },
     mark: (sent, mark) => toSent(sent, (store, row) => store.put({ ...row, ...mark })),
-    remove: (sent) => toSent(sent, (store, row) => store.delete(row.seq)),
+    async remove(sent) {
+      // A tab with an older client counts no number, and writes by place alone:
+      // a place is counted before it is free, or the next sale would take it
+      // and that tab's late answer would be about it. Not counted, not freed.
+      await lastNumber((last) => sent.reduce((max, { seq }) => Math.max(max, seq), last));
+      await toSent(sent, (store, row) => store.delete(row.seq));
+    },
   };
 }
 
