@@ -167,16 +167,19 @@ async fn reactions_in(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(message) AS message, record::id(person) AS person, emoji
+            "LET $messages = array::map($ids, |$id| type::record($message_table, $id));
+             SELECT record::id(message) AS message, record::id(person) AS person, emoji
              FROM type::table($table)
-             WHERE message IN array::map($ids, |$id| type::record($message_table, $id))",
+             WHERE message IN $messages",
         )
         .bind(("table", table.to_string()))
         .bind(("message_table", message_table.to_string()))
         .bind(("ids", messages.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<ReactionRow> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<ReactionRow> = response.take(1).map_err(AppError::from)?;
     let mut grouped: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
     for row in rows {
         *grouped

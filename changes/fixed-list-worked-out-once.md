@@ -1,0 +1,1 @@
+- Reading many records at once (employee cards, contracts, quote and order lines, project hours, message counts) no longer slows down with the square of how many there are: the list of records is worked out once, not again for every row.

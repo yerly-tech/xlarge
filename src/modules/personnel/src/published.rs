@@ -23,14 +23,17 @@ pub async fn annual_leave_birth_days(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(employee) AS employee, birth_day FROM personnel_card
-             WHERE employee IN $employees.map(|$id| type::record('employees', $id))
+            "LET $cards = $employees.map(|$id| type::record('employees', $id));
+             SELECT record::id(employee) AS employee, birth_day FROM personnel_card
+             WHERE employee IN $cards
                AND birth_day != NONE",
         )
         .bind(("employees", employees.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<BirthDay> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<BirthDay> = response.take(1).map_err(AppError::from)?;
     Ok(rows
         .into_iter()
         .map(|row| (row.employee, row.birth_day))
