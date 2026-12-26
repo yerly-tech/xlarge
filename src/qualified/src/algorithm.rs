@@ -17,6 +17,13 @@ const ECDSA_SHA2: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03];
 const EC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
 const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 const P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
+/// The curves of cards in other countries: P-521, and the brainpool curves of
+/// 256 bits and up (RFC 5639).
+const P521: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x23];
+const BRAINPOOL: &[u8] = &[0x2b, 0x24, 0x03, 0x03, 0x02, 0x08, 0x01, 0x01];
+const BRAINPOOL_LONG: std::ops::RangeInclusive<u8> = 7..=14;
+/// Ed25519 and Ed448 (RFC 8410), as a key and as an algorithm.
+const EDWARDS: [&[u8]; 2] = [&[0x2b, 0x65, 0x70], &[0x2b, 0x65, 0x71]];
 
 // What follows the PKCS#1 prefix.
 const RSA_KEY: u8 = 1;
@@ -28,6 +35,8 @@ const RSA_PSS: u8 = 10;
 pub(crate) enum Fault {
     /// The algorithm or the key is not one we accept.
     Weak,
+    /// Nothing is wrong with the kind of key, and we cannot check it yet.
+    Unknown,
     /// The signature is not this key's over these bytes.
     Wrong,
 }
@@ -116,17 +125,22 @@ pub(crate) fn verify(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), Fault> {
+    // The key first: what is said about it does not depend on what somebody
+    // wrote beside the signature.
+    let mut fields = der::whole(key, der::SEQUENCE)?.inside();
+    let mut key_algorithm = fields.take(der::SEQUENCE)?.inside();
+    let bits = fields.take(der::BITS)?.bits()?;
+    fields.end()?;
+    let kind = key_algorithm.take(der::OID)?.body;
+    if EDWARDS.contains(&kind) || kind == EC_KEY && is_another_curve(key_algorithm) {
+        return Err(Fault::Unknown);
+    }
     let (scheme, named) = scheme(algorithm)?;
     let hash = match (named, digest) {
         (Some(named), Some(digest)) if named != digest => return Err(Fault::Weak),
         (Some(hash), _) | (None, Some(hash)) => hash,
         (None, None) => return Err(Fault::Weak),
     };
-    let mut fields = der::whole(key, der::SEQUENCE)?.inside();
-    let mut key_algorithm = fields.take(der::SEQUENCE)?.inside();
-    let bits = fields.take(der::BITS)?.bits()?;
-    fields.end()?;
-    let kind = key_algorithm.take(der::OID)?.body;
     let method = if kind == EC_KEY {
         ecdsa(scheme, key_algorithm.take(der::OID)?.body, hash)?
     } else {
@@ -145,6 +159,14 @@ pub(crate) fn verify(
     UnparsedPublicKey::new(method, bits)
         .verify(message, signature)
         .map_err(|_| Fault::Wrong)
+}
+
+/// Whether a key is on a sound curve that is not among ours.
+fn is_another_curve(mut parameters: Reader<'_>) -> bool {
+    parameters.take(der::OID).is_ok_and(|curve| {
+        let brainpool = curve.body.strip_prefix(BRAINPOOL);
+        curve.body == P521 || matches!(brainpool, Some([last]) if BRAINPOOL_LONG.contains(last))
+    })
 }
 
 fn ecdsa(

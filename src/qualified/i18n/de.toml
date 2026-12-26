@@ -28,3 +28,4 @@
 "qualified.stamp_not_trusted" = "Der Zeitstempel stammt nicht von einem zugelassenen Anbieter. Die Signatur wurde nicht angenommen."
 "qualified.stamp_ended" = "Der letzte Zeitstempel ist abgelaufen, die Datei beweist sich nicht mehr selbst."
 "qualified.evidence_missing" = "Die Datei enthält die Nachweise für ihre Signatur nicht."
+"qualified.not_checked_yet" = "Dieses Zertifikat oder eines, von dem es abhängt, hat eine Regel oder eine Art von Schlüssel, die dieses Produkt noch nicht prüfen kann. Das heißt nicht, dass es falsch ist. Die Signatur wurde nicht angenommen."

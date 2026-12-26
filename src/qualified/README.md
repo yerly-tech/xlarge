@@ -43,9 +43,23 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    A second check asks for no reasons. It follows everything a page shows or
    runs from the page tree of the original, and refuses when any of it is not
    the same bytes with the same meaning in a later revision.
+   A viewer that cannot follow the cross-reference rebuilds the file from
+   every `4 0 obj` and `trailer` it finds. So what is appended is written one
+   way: each part begins a line, a table has no room in it, and the end is
+   `startxref`, a line end, the number, a line end, `%%EOF` and at most one
+   more line end. And the words such a viewer looks for stand only where our
+   own reading found that object, table or end. In what the signer signed they
+   count where a viewer would take them for one, so a reason may speak of a
+   waste stream. After the signature they count anywhere: in a string, a name
+   or a stream.
 2. **What a reader sees.** A signature drawn on the page is refused, because a
    drawing can cover a result. It is allowed only in an empty signature field
-   the original already had.
+   the original already had, and only for the one signature. Nothing that is
+   filled or added after it may be seen, and a timestamp never: anybody can buy
+   one. The form may say how fields are drawn (`/DA`, `/DR`) only when no field
+   and no free text listens to it. PDFBox writes both into every form it opens.
+   After the signature the form gains nothing else but its fields and its
+   signature flags.
 3. **The signature.** Exactly one approval signature. Its byte range covers the
    whole revision except its own contents. After it only evidence and document
    timestamps may come. A certifying signature is refused.
@@ -58,20 +72,33 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    signer's certificate is for signing, says it is qualified, is not a seal's,
    and carries the national id of a named person. If it insists on extended
    purposes (critical), one of them has to be signing documents, e-mail or
-   anything. An authority below the root has to say that its key signs
-   certificates, and the purposes it names hold for everybody under it. What
-   a listed root leaves out is the caller's decision.
+   anything. If it only mentions them, one has to be a person's: a certificate
+   for a web server and nothing else signs no report. An authority below the
+   root has to say that its key signs certificates, and the purposes it names
+   hold for everybody under it, whether it insists on them or not: signing
+   documents, e-mail, logging on or anything. What a listed root leaves out is
+   the caller's decision.
+   The person's number may be written alone or as ETSI EN 319 412-1 does,
+   `PNOTR-` or `IDCTR-` before the eleven digits. A number of another country
+   is compared with its front, as it is written.
 6. **Revocation.** An OCSP answer or a CRL counts when the issuer signed it, or
    a responder the issuer delegated, when it is about this certificate, and
    when it is in date for the moment it is asked about. No usable answer means
    "could not be checked". Every certificate below the root is asked about.
+   One rule holds for the dates of both kinds: the certificate began, then
+   comes the time the answer is of, then it was signed, then it is used, and
+   then it ends. Whoever signed it was in date when signing and when it is
+   used. Two clocks may be five minutes apart. An answer in any other order is
+   no answer.
    When an answer says since when the key is thought to have been stolen, the
    earlier one of that day and the day of the revocation counts. An answer
    with a part that has to be understood and is not is no "good" from
    anybody. A list of changes only is not a list.
 7. **Time.** Without a stamp we trust, the moment is now. With one, it is the
    time the stamp proves: a certificate revoked after that time still signed
-   validly, one revoked before did not.
+   validly, one revoked before did not. This is ETSI EN 319 102-1 V1.3.1,
+   5.5.4, step 4 a: without a trusted time the best time known is now, so a
+   key that was stolen counts as stolen from the start.
 8. **Stamps.** An RFC 3161 request with a nonce. The reply must carry the same
    nonce and imprint, an accepted policy, a certificate that is for time
    stamping only, and a chain to a listed root.
@@ -82,9 +109,13 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    numbers, and a classic table does not follow a stream.
 10. **Work.** The file is hashed once for each algorithm and each answer, list
    and link between certificates is checked once, however many stamps lean on
-   it. The sum is counted, and a file that needs more than about a second and
+   it. An answer costs the signatures it makes us check, at most five, and a
+   string its bytes; what one revision left as it was is not copied for the
+   next. The sum is counted, and a file that needs more than about a second and
    a half of one core is refused, on every machine or on none. Its limits:
-   96 MiB, 64 revisions, 512 pieces of evidence, 24 MiB for one list, 128 KiB
+   96 MiB, 64 revisions, 20 of them after the signature (files in use have
+   fewer than ten, and each renewal takes two), 512 pieces of evidence, 24 MiB
+   for one list, 128 KiB
    for one OCSP answer (real ones are a few kilobytes), 8 MiB for one string
    and so for one signature, 250,000 added values, and 256 KiB for the
    metadata.
@@ -95,6 +126,34 @@ Each refusal has its own key and a sentence in Turkish, English and German.
 
 Screens, a provider's name or account, e-seals, mobile signatures, keys on a
 server and the program that signs.
+
+## What is still refused
+
+Each of these may be a good signature. The product says that it could not take
+it, and what to do where there is something to do.
+
+- A certificate chain with a rule we do not follow yet: names an authority may
+  not certify (name constraints, critical or not), policies that have to match
+  (policy constraints, inhibit any policy), or any other extension marked as
+  one that must be understood. The person reads that the product cannot check
+  it yet, and not that the signature is wrong.
+- Keys on other curves: P-521, the brainpool curves, Ed25519 and Ed448. The
+  same sentence. RSA-PSS with a salt that is not as long as its hash is refused
+  as an algorithm outside the list.
+- A signature or a stamp that is drawn on the page, except the signature in the
+  place the report has for one.
+- A second person's signature. One report has one signer here.
+- A file that was saved in another shape: rewritten as a whole, with comments
+  or wide gaps between its parts, with a table after a compressed
+  cross-reference, or with more than 20 revisions after the signature.
+- A file that another program stamped later, when it wrote the title again and
+  the title has the word "stream" or "trailer" in it. `make_lasting` and
+  `renew` do not write the title.
+- A signature checked in the first hours of a certificate, while the newest
+  revocation list is older than the certificate. It is taken as soon as there
+  is a newer list or an OCSP answer.
+- A revocation answer from somebody whose own certificate has ended by the time
+  the answer is used.
 
 Limits to know:
 

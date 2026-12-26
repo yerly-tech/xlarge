@@ -272,7 +272,7 @@ fn a_link_that_may_not_issue_breaks_the_chain() {
     let unknown = ("1.2.3.4", true, vec![5, 0]);
     assert_eq!(
         with(&|parts| parts.1.extensions.push(unknown.clone())),
-        missing,
+        Err(messages::NOT_CHECKED_YET),
         "an unknown rule"
     );
     assert_eq!(

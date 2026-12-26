@@ -642,3 +642,98 @@ fn an_issuers_purposes_are_read_one_way() {
         }
     }
 }
+
+/// Names an issuer may not write certificates for.
+fn no_names(critical: bool, field: u8) -> Extension {
+    let name = der::tlv(0x82, b"example.test");
+    let subtrees = der::tlv(field, &der::sequence(&[&name]));
+    ("2.5.29.30", critical, der::sequence(&[&subtrees]))
+}
+
+/// A rule we do not follow is said to be that, critical or not. The person
+/// reads that the product cannot check it, and not that the issuer is unknown.
+#[test]
+fn a_chain_with_a_rule_we_cannot_check_says_so() {
+    for critical in [true, false] {
+        for field in [0xa0, 0xa1] {
+            let world = with_middle(|extensions| extensions.push(no_names(critical, field)));
+            assert_eq!(
+                refused(&world),
+                messages::NOT_CHECKED_YET,
+                "{critical} {field}"
+            );
+        }
+    }
+    let policy = ("2.5.29.54", true, number(0));
+    let world = with_middle(|extensions| extensions.push(policy));
+    assert_eq!(refused(&world), messages::NOT_CHECKED_YET);
+    let world = with_signer(|draft| draft.extensions.push(strange()));
+    assert_eq!(refused(&world), messages::NOT_CHECKED_YET);
+}
+
+/// A key as other countries' cards have it: on another curve.
+fn other_key(dotted: &str) -> Vec<u8> {
+    let algorithm = if dotted.starts_with("1.3.101") {
+        der::sequence(&[&name(dotted)])
+    } else {
+        der::sequence(&[&name("1.2.840.10045.2.1"), &name(dotted)])
+    };
+    der::sequence(&[&algorithm, &der::tlv(der::BITS, &[0; 67])])
+}
+
+#[test]
+fn a_curve_we_do_not_know_is_not_called_unsafe() {
+    // P-521, brainpoolP256r1, brainpoolP384r1, Ed25519.
+    for curve in [
+        "1.3.132.0.35",
+        "1.3.36.3.3.2.8.1.1.7",
+        "1.3.36.3.3.2.8.1.1.11",
+        "1.3.101.112",
+    ] {
+        let signer = with_signer(|draft| draft.info = Some(other_key(curve)));
+        assert_eq!(refused(&signer), messages::NOT_CHECKED_YET, "{curve}");
+        let mut issuer = with_middle(|_| ());
+        let draft = Draft {
+            info: Some(other_key(curve)),
+            ..Draft::new(
+                "Test issuer",
+                2,
+                vec![authority(Some(0)), usage(ISSUES), asks_ocsp()],
+            )
+        };
+        issuer.middle = draft.mint(Scheme::P256, Some(&issuer.root));
+        issuer.signer = person("Ada", NAMED, 3).mint(Scheme::P256, Some(&issuer.middle));
+        assert_eq!(refused(&issuer), messages::NOT_CHECKED_YET, "{curve} above");
+    }
+}
+
+/// ETSI EN 319 412-1 writes whose number it is in front of it.
+#[test]
+fn a_persons_number_is_read_with_and_without_its_country() {
+    let with = |written: &str, named: &str| {
+        let world = with_signer(|draft| draft.subject = subject("Ada", Some(written)));
+        let file = signed(&world);
+        world.about(&file, NOW, |loaded| {
+            check_loaded(
+                &Loaded {
+                    named: &[named],
+                    ..*loaded
+                },
+                &world,
+            )
+            .map(|checked| checked.national_id)
+        })
+    };
+    for written in ["10000000146", "PNOTR-10000000146", "IDCTR-10000000146"] {
+        for named in ["10000000146", "PNOTR-10000000146"] {
+            assert_eq!(with(written, named), Ok(NAMED.to_string()), "{written}");
+        }
+    }
+    for other in ["PNOEE-38001085718", "IDCDE-L01X00T47", "PNODE-10000000146"] {
+        assert_eq!(with(other, other), Ok(other.to_string()));
+        assert_eq!(with(other, NAMED), Err(messages::NOT_SIGNER), "{other}");
+    }
+    for wrong in ["PNOTR-100", "PASTR-10000000146", "pnotr-10000000146"] {
+        assert_eq!(with(wrong, NAMED), Err(messages::NOT_SIGNER), "{wrong}");
+    }
+}

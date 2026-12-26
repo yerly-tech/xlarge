@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::algorithm::Hash;
 use crate::certificate::Certificate;
-use crate::check::Refusal;
+use crate::check::{Refusal, person_number};
 use crate::der;
 use crate::evidence::{Answers, Court, Found, Piece, Role};
 use crate::messages;
@@ -120,6 +120,7 @@ impl<'a> Case<'a> {
                 Flaw::Unreadable => messages::SIGNATURE_UNREADABLE,
                 Flaw::Wrong => messages::BROKEN,
                 Flaw::Weak => messages::WEAK,
+                Flaw::Unknown => messages::NOT_CHECKED_YET,
                 Flaw::Unnamed => messages::UNNAMED,
             })
         })?;
@@ -272,8 +273,10 @@ impl<'a> Case<'a> {
         // What the certificate is comes before what became of it, so nobody
         // is told "not revoked" about a certificate that could never sign.
         court.chain(signer, &self.signer_roots, at, role)?;
+        if signer.is_unfollowed() {
+            return refuse(messages::NOT_CHECKED_YET);
+        }
         if signer.is_authority()
-            || signer.is_unfollowed()
             || !signer.usage.is_some_and(|usage| usage.sign)
             || !signer.purpose.lets_a_person_sign()
         {
@@ -284,11 +287,10 @@ impl<'a> Case<'a> {
         }
         let (path, mut found) = court.try_chain(signer, &self.signer_roots, at, role)?;
         found.extend(certificates(&path));
-        let Some(national_id) = signer
-            .national_id
-            .clone()
-            .filter(|id| self.loaded.named.contains(&id.as_str()))
-        else {
+        let Some(national_id) = signer.national_id.clone().filter(|id| {
+            let mut named = self.loaded.named.iter();
+            named.any(|named| person_number(named) == id)
+        }) else {
             return refuse(messages::NOT_SIGNER);
         };
         let checked = Checked {
@@ -399,6 +401,7 @@ fn once_each<'a>(file: &File<'a>, evidence: Vec<Carried<'a>>) -> Result<Vec<Carr
 pub(crate) fn bad_stamp(flaw: Flaw) -> Refusal {
     Refusal::new(match flaw {
         Flaw::Weak => messages::WEAK,
+        Flaw::Unknown => messages::NOT_CHECKED_YET,
         _ => messages::BAD_STAMP,
     })
 }

@@ -28,3 +28,4 @@
 "qualified.stamp_not_trusted" = "Zaman damgası yetkili bir sağlayıcıdan değil. İmza alınmadı."
 "qualified.stamp_ended" = "Son zaman damgasının süresi dolmuş, dosya artık kendini kanıtlamıyor."
 "qualified.evidence_missing" = "Dosya imzayı kanıtlayan bilgileri taşımıyor."
+"qualified.not_checked_yet" = "Bu sertifikada ya da bağlı olduğu bir sertifikada, bu ürünün henüz denetleyemediği bir kural ya da anahtar türü var. Bu, sertifikanın yanlış olduğu anlamına gelmez. İmza alınmadı."

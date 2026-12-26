@@ -54,6 +54,8 @@ pub const BROKEN: &str = "qualified.broken";
 pub const UNNAMED: &str = "qualified.unnamed";
 /// The key usage does not allow signing documents.
 pub const NOT_FOR_SIGNING: &str = "qualified.not_for_signing";
+/// The chain has a rule, or a key on a curve, that is not checked yet.
+pub const NOT_CHECKED_YET: &str = "qualified.not_checked_yet";
 /// A timestamp does not hold, or answers another question.
 pub const BAD_STAMP: &str = "qualified.bad_stamp";
 /// A stamp whose certificate does not chain to a listed root, or whose policy is not accepted.

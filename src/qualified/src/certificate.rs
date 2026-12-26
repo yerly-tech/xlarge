@@ -115,7 +115,8 @@ pub(crate) struct Certificate {
     pub(crate) purpose: Purpose,
     /// Whether it is an authority, and how many may stand below it.
     authority: Option<Option<u64>>,
-    /// It has a critical extension this does not follow.
+    /// It has a rule this does not follow: a critical extension, or names its
+    /// holder may not write certificates for.
     unfollowed: bool,
     /// It says it is qualified for signatures, and not only for seals.
     pub(crate) qualified: bool,
@@ -178,6 +179,9 @@ impl Certificate {
                 14 => self.key_id = Some(der::whole(value, der::OCTETS)?.body.to_vec()),
                 15 => self.usage = Some(usage(value)?),
                 19 => self.authority = authority(value)?,
+                // Which names an authority may certify (RFC 5280, 4.2.1.10).
+                // It should be critical. One that is not is still a rule.
+                30 => self.unfollowed = true,
                 31 => self.crl_addresses = crl_addresses(value)?,
                 37 => self.purpose = purpose(value, critical)?,
                 // Names, policies and the issuer's key change nothing here.
@@ -227,10 +231,9 @@ impl Certificate {
             .is_some_and(|limit| limit.is_none_or(|limit| below <= limit))
             && signs
             && (is_root || self.purpose.lets_issue_for(role))
-            && !self.unfollowed
     }
 
-    /// Whether it has a critical extension this crate does not follow.
+    /// Whether it has a rule this crate does not follow.
     pub(crate) fn is_unfollowed(&self) -> bool {
         self.unfollowed
     }
@@ -482,7 +485,17 @@ impl Search<'_> {
                     self.miss = messages::WEAK;
                     continue;
                 }
+                Err(Fault::Unknown) => {
+                    self.miss = messages::NOT_CHECKED_YET;
+                    continue;
+                }
                 Err(Fault::Wrong) => continue,
+            }
+            // It is the issuer, and it has a rule for what is below it that
+            // we would have to pass over.
+            if issuer.is_unfollowed() {
+                self.miss = messages::NOT_CHECKED_YET;
+                continue;
             }
             path.push(issuer.clone());
             if is_root {

@@ -28,3 +28,4 @@
 "qualified.stamp_not_trusted" = "The timestamp is not from an authorised provider. The signature was not taken."
 "qualified.stamp_ended" = "The last timestamp has ended, so the file no longer proves itself."
 "qualified.evidence_missing" = "The file does not carry the evidence for its signature."
+"qualified.not_checked_yet" = "This certificate, or one it depends on, has a rule or a kind of key that this product cannot check yet. That does not mean it is wrong. The signature was not taken."

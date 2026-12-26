@@ -37,6 +37,8 @@ pub(crate) enum Flaw {
     Wrong,
     /// An algorithm or a key we do not accept.
     Weak,
+    /// A kind of key we cannot check yet.
+    Unknown,
     /// No signed attribute names the signing certificate.
     Unnamed,
 }
@@ -51,6 +53,7 @@ impl From<Fault> for Flaw {
     fn from(fault: Fault) -> Self {
         match fault {
             Fault::Weak => Self::Weak,
+            Fault::Unknown => Self::Unknown,
             Fault::Wrong => Self::Wrong,
         }
     }
