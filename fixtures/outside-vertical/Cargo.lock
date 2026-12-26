@@ -11286,6 +11286,7 @@ dependencies = [
  "serde_json",
  "surrealdb",
  "ulid 3.0.0",
+ "xlarge-module-currency",
  "xlarge-module-invoice",
  "xlarge-module-partners",
  "xlarge-module-purchase",
