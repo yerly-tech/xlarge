@@ -1034,3 +1034,223 @@ async fn a_record_that_waits_is_a_finished_write_and_its_retry_says_repeated() {
         assert!(again.get("$approval").is_none(), "{action}");
     }
 }
+
+/// **The note on the card is the note that is stored** (review of 2026-12-26):
+/// the customer's reference given as the customer and as the note. The
+/// customer is shown by name. The note is the reference's id, on the card, on
+/// a refreshed card and on the quote, and the model is sent neither. An id a
+/// person typed into a note is not looked up either.
+#[tokio::test]
+async fn the_note_on_a_quote_s_card_is_the_note_that_is_stored() {
+    use serde_json::json;
+    const RIGHTS: &str = "sales.drafting_quotes";
+    let desk = desk(RIGHTS).await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Delta Labs", "kind": "customer" }),
+        )
+        .await;
+    let customer = customer["id"].as_str().expect("an id").to_string();
+    for typed in [false, true] {
+        let id = customer.clone();
+        let provider = Scripted::answering(vec![
+            calling("partners.list", |_| json!({ "query": "Delta" })),
+            calling("sales.create_quote", move |asked| {
+                let partner = reference(asked, 1);
+                let note = if typed { id.clone() } else { partner.clone() };
+                json!({ "partner": partner, "note": note })
+            }),
+        ]);
+        let answer = turn::ask(&desk.registry, &desk.ctx, &provider, "a quote", RIGHTS)
+            .await
+            .expect("asked");
+        let step = answer.steps.last().expect("a card");
+        assert_eq!(step.blocked, None);
+        assert_eq!(step.preview["partner"]["value"], "Delta Labs");
+        assert_eq!(step.preview["note"]["value"], customer);
+        let sent = provider.sent().concat();
+        assert!(!sent.contains("Delta Labs") && !sent.contains(&customer));
+
+        let fresh = desk
+            .call(
+                "agents.review_again",
+                json!({ "key": key_of(step), "action": step.action, "input": step.input }),
+            )
+            .await;
+        for field in ["partner", "note"] {
+            assert_eq!(
+                fresh["preview"][field]["value"], step.preview[field]["value"],
+                "{field}"
+            );
+        }
+        let made = desk
+            .press(&step.action, &step.input, &key_of(step))
+            .await
+            .expect("pressed");
+        let quote = desk.call("sales.quote", json!({ "id": made["id"] })).await;
+        assert_eq!(quote["partner"], customer);
+        assert_eq!(quote["note"], step.preview["note"]["value"]);
+    }
+}
+
+/// **Every write the assistant may prepare, in the wired product**: a known
+/// customer's id in each field stands on the card as it will be stored, unless
+/// the field holds a record, and then by the customer's name. The fields are
+/// those the product's screens send, and one no screen knows, alone and in a
+/// row. The first card and a refreshed one are both read.
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name() {
+    use serde_json::{Map, Value, json};
+    use std::collections::{BTreeMap, BTreeSet};
+    let fixture = ready().await;
+    for manifest in crate::modules::manifests().expect("manifests") {
+        if manifest.key != "platform" {
+            xlarge_platform::entitlement::grant(
+                &fixture.db,
+                fixture.tenant.as_str(),
+                &manifest.key,
+                None,
+                None,
+            )
+            .await
+            .expect("granted");
+        }
+    }
+    let owner = fixture.owner().await;
+    let customer = call(
+        &fixture,
+        &owner,
+        "partners.create",
+        json!({ "name": "Delta Labs", "kind": "customer" }),
+    )
+    .await;
+    let customer = customer["id"].as_str().expect("an id");
+    call(
+        &fixture,
+        &owner,
+        "agents.set_model",
+        json!({ "place": "local", "endpoint": "in-the-building", "model": "qwen" }),
+    )
+    .await;
+    let registry = crate::modules::registry().expect("a registry");
+    let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
+        .await
+        .expect("the owner's session");
+
+    // What each screen says a field of a write holds, by its path.
+    let mut kinds: BTreeMap<&str, BTreeMap<&str, BTreeSet<bool>>> = BTreeMap::new();
+    for ((action, path), field) in registry.screens().flat_map(|screen| &screen.review_fields) {
+        let record = field.lookup.is_some() || ["record", "records"].contains(&&*field.format);
+        kinds
+            .entry(action)
+            .or_default()
+            .entry(path)
+            .or_default()
+            .insert(record);
+    }
+    // Every set that lends a write: the product's own, and each module's.
+    let sets: BTreeSet<String> = registry
+        .iter()
+        .map(|def| xlarge_platform::entitlement::module_of(def.name))
+        .map(xlarge_platform::lending::agent_writes_of)
+        .chain(xlarge_platform::lending::catalog().into_keys())
+        .filter(|name| registry.rights(name).is_some())
+        .collect();
+    let mut seen = BTreeSet::new();
+    let (mut words, mut records) = (0, 0);
+    for set in &sets {
+        let writes: Vec<_> = registry
+            .rights(set)
+            .expect("a set")
+            .actions
+            .iter()
+            .filter_map(|name| registry.authorize(&ctx, name).ok())
+            .filter(|def| turn::waits(def) && seen.insert(def.name))
+            .collect();
+        if writes.is_empty() {
+            continue;
+        }
+        call(&fixture, &owner, "agents.lend", json!({ "rights": set })).await;
+        for batch in writes.chunks(turn::max_steps()) {
+            // What each card shows, and the same of its words alone.
+            let mut wanted: Vec<(Value, Value)> = Vec::new();
+            let mut calls = Vec::new();
+            for def in batch {
+                let fields = kinds.get(def.name).cloned().unwrap_or_default();
+                let subject = registry.subject_of(def.name).map(|subject| subject.id);
+                let mut want = Map::new();
+                let mut said = Map::new();
+                let mut given = Map::new();
+                let mut paths: BTreeSet<&str> = fields.keys().copied().collect();
+                paths.extend(subject);
+                paths.extend(["a_field_no_screen_knows", "some_rows.a_word"]);
+                for path in paths {
+                    let record = match fields.get(path) {
+                        Some(kinds) => kinds.iter().all(|record| *record),
+                        None => subject == Some(path),
+                    };
+                    *if record { &mut records } else { &mut words } += 1;
+                    let shown = if record { "Delta Labs" } else { customer };
+                    let words = (!record).then_some((&mut said, shown));
+                    for (into, value) in [(&mut want, shown), (&mut given, "@n1")]
+                        .into_iter()
+                        .chain(words)
+                    {
+                        match path.split_once('.') {
+                            Some((rows, key)) => {
+                                let rows = into.entry(rows).or_insert_with(|| json!([{}]));
+                                rows[0][key] = value.into();
+                            }
+                            None => {
+                                into.insert(path.into(), value.into());
+                            }
+                        }
+                    }
+                }
+                // A secret is on no card, whatever it says.
+                let on_a_card =
+                    |fields: Map<_, _>| xlarge_platform::registry::redact(fields.into());
+                wanted.push((on_a_card(want), on_a_card(said)));
+                calls.extend(Reply::calling(def.name, given.into()).calls);
+            }
+            let mut reply = Reply::calling("none", json!({}));
+            reply.calls = calls;
+            let provider = Scripted::new(vec![reply]);
+            let answer = turn::ask(&registry, &ctx, &provider, "for Delta Labs", set)
+                .await
+                .expect("asked");
+            assert_eq!(answer.steps.len(), batch.len(), "{set}");
+            assert!(!provider.sent().concat().contains("Delta Labs"), "{set}");
+            for (step, (want, said)) in answer.steps.iter().zip(&wanted) {
+                assert!(matches!(step.outcome, Outcome::Waiting), "{step:?}");
+                // The words alone, stored as they are shown: a record's name
+                // is looked up through every module, and one card of a
+                // quote's proves that a refreshed one has it.
+                let again = turn::review_again(
+                    &registry,
+                    &ctx,
+                    json!({
+                        "key": format!("review.{}.the.sweep", ctx.now().timestamp()),
+                        "action": step.action, "input": said,
+                    }),
+                )
+                .await
+                .expect("a fresh card");
+                let first = serde_json::to_value(&step.preview).expect("a preview");
+                for (card, want) in [(&first, want), (&again["preview"], said)] {
+                    for (key, value) in want.as_object().expect("fields") {
+                        assert_eq!(&card[key]["value"], value, "{} {key}", step.action);
+                    }
+                }
+            }
+        }
+    }
+    assert!(!kinds["sales.create_quote"]["note"].contains(&true));
+    assert!(seen.contains("sales.create_quote"));
+    assert!(
+        seen.len() > 500 && words > 1000 && records > 500,
+        "{} writes, {words} fields of words, {records} records",
+        seen.len()
+    );
+}

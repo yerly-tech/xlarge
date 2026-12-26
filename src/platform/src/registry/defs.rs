@@ -202,6 +202,14 @@ pub struct ReviewField {
     pub lookup: Option<String>,
 }
 
+impl ReviewField {
+    /// Whether the field holds a record: a picker of one or of several, or a
+    /// column whose name is read by the code the write accepts.
+    pub fn is_record(&self) -> bool {
+        self.lookup.is_some() || matches!(self.format.as_str(), "record" | "records")
+    }
+}
+
 /// One screen, as `screen.open` needs it (spec 150). The permission is the
 /// query action's, when the screen reads rows. `open_fields` are the filters
 /// an open may set; the menu sets none of them. `draft_fields` are the fields

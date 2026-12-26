@@ -133,9 +133,17 @@ Amended 2026-12-25. What a person approves is what is written:
 - The card is for the person who presses, so what they may read is on it in
   full, a phone number and the words of a message included. The model, its
   record, the chain and the log get those masked, as before.
+- A field that holds a record keeps the id and is shown by the record's name.
+  The build says which fields do (`Registry::holds_record`): a form's record
+  picker, a row's record column, or, where no screen has the field, the one the
+  write's subject is in. Every other field is on the card exactly as it will be
+  stored, in rows too, and so is one nobody describes. A reference the model
+  gives where words go is stored and shown as the id it stands for: the model
+  never had the name, and putting the name into the text would write a value
+  nobody typed (amended 2026-12-26).
 - A card has no press when a field is hidden from this person, when the
-  module's read was refused, or when a record on it has no name this person can
-  read. It says which in words.
+  module's read was refused, or when a field that holds a record names one this
+  person can read no name of. It says which in words.
 - A write waits for an approval only when the approvals door put its mark
   (`$approval`) on the answer. A record's own `waiting` field says nothing
   about it.

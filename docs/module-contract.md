@@ -963,6 +963,13 @@ format = "decimal"            # optional: a price keeps every place it has
 currency = "currency"         # optional: the answer's field with the currency
 ```
 
+A field no read answers for is shown by a record's name only when a screen says
+it holds one: `input = "record"` or `"records"` on the form's field, or a
+column bound with `review_field` that has no `format` or names a
+`review_lookup`. The field a write's subject is in counts too, unless a form
+says otherwise. Any other field is shown exactly as it will be stored, so a
+record sent in a field no screen has is shown as its id.
+
 The read runs as the person, with their role and company. Its answer goes to
 the card alone: the model is not told it and the write's input does not change.
 What the person may read is shown in full, also a field named in `personal`;

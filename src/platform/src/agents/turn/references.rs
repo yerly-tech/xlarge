@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::ReferenceLabel;
 use super::told::{id_of, records_in};
 use crate::error::{AppError, Result};
+use crate::registry::{ActionDef, Registry};
 
 /// What one answer of a run left for its reference: the action that answered,
 /// and the one record it answered, if it was one.
@@ -159,49 +160,40 @@ impl References {
             .map(|kept| kept.action)
     }
 
-    /// Every record id in an input that has no name yet: one a reference of
-    /// this run stands for, or anything written as the server writes an id.
-    pub(super) fn unnamed(&self, value: &serde_json::Value, ids: &mut BTreeSet<String>) {
-        use serde_json::Value;
-        match value {
-            Value::Array(items) => items.iter().for_each(|item| self.unnamed(item, ids)),
-            Value::Object(fields) => fields.values().for_each(|field| self.unnamed(field, ids)),
-            Value::String(id) => {
-                let known = self.answered_by(id).is_some() || crate::ids::is_id(id);
-                if known && self.name(id).is_none() {
-                    ids.insert(id.clone());
-                }
+    /// Every record id in a write's record fields that has no name yet: one a
+    /// reference of this run stands for, or anything written as the server
+    /// writes an id.
+    pub(super) fn unnamed(
+        &self,
+        registry: &Registry,
+        def: &ActionDef,
+        mut input: serde_json::Value,
+    ) -> BTreeSet<String> {
+        let mut ids = BTreeSet::new();
+        each_record(registry, def, "", &mut input, &mut |id| {
+            let known = self.answered_by(id).is_some() || crate::ids::is_id(id);
+            if known && self.name(id).is_none() {
+                ids.insert(id.clone());
             }
-            _ => {}
-        }
+        });
+        ids
     }
 
-    fn name_records(&self, value: &mut serde_json::Value) {
-        use serde_json::Value;
-        match value {
-            Value::Array(rows) => rows.iter_mut().for_each(|row| self.name_records(row)),
-            Value::Object(fields) => fields
-                .values_mut()
-                .for_each(|field| self.name_records(field)),
-            Value::String(id) => {
-                if let Some(name) = self.name(id) {
-                    id.clone_from(name);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The fields of a prepared write as the person reads them: each record
-    /// by its name, and each field with its form's label. `safe` is the input
+    /// The fields of a prepared write as the person reads them: a field that
+    /// holds a record by its name, any other exactly as it will be stored
+    /// (`Registry::holds_record`), and each with its form's label. `safe` is the input
     /// with what this person may not read already hidden (`card::prepare`).
     pub(super) fn preview(
         &self,
-        registry: &crate::registry::Registry,
-        def: &crate::registry::ActionDef,
+        registry: &Registry,
+        def: &ActionDef,
         mut safe: serde_json::Value,
     ) -> BTreeMap<String, serde_json::Value> {
-        self.name_records(&mut safe);
+        each_record(registry, def, "", &mut safe, &mut |id| {
+            if let Some(name) = self.name(id) {
+                id.clone_from(name);
+            }
+        });
         let mut fields = BTreeMap::new();
         let serde_json::Value::Object(values) = safe else {
             return fields;
@@ -384,6 +376,37 @@ impl References {
             .and_then(|at| self.sets.get(at))
             .map(|set| set.rows.clone())
             .ok_or_else(|| AppError::new("agent.unclear_reference").with("reference", text))
+    }
+}
+
+/// Each string of a write's input in a field that holds a record. `path` is
+/// where `value` stands: a list stands where its field does, so a field of
+/// each row is `rows.field`.
+fn each_record(
+    registry: &Registry,
+    def: &ActionDef,
+    path: &str,
+    value: &mut serde_json::Value,
+    visit: &mut dyn FnMut(&mut String),
+) {
+    use serde_json::Value;
+    match value {
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| each_record(registry, def, path, item, visit)),
+        // No field is spelled with a dot: one that is would pass for a row's.
+        Value::Object(fields) => fields
+            .iter_mut()
+            .filter(|(key, _)| !key.contains('.'))
+            .for_each(|(key, field)| {
+                let path = match path {
+                    "" => key.clone(),
+                    rows => format!("{rows}.{key}"),
+                };
+                each_record(registry, def, &path, field, visit);
+            }),
+        Value::String(text) if registry.holds_record(def.name, path) => visit(text),
+        _ => {}
     }
 }
 

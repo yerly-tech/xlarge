@@ -5,6 +5,10 @@
 //! What the model is told, what is kept of its run and what is logged are made
 //! elsewhere and stay masked. Where a part of the write cannot be put in front
 //! of this person in words, the card says so and has no press.
+//!
+//! What the person confirms is what is stored. A field the build says holds a
+//! record (`Registry::holds_record`) is shown by the record's name; every other
+//! field is shown as it will be stored, an id in it included.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +24,7 @@ use crate::registry::{ActionDef, ActionKind, PERSONAL, Registry, redact};
 const HIDDEN: &str = "agents.card_hidden";
 /// The module's own read of the details was refused.
 const UNREAD: &str = "agents.card_unread";
-/// A record the write names has no name this person can read.
+/// A field that holds a record names one this person can read no name of.
 const UNNAMED: &str = "agents.card_unnamed";
 
 /// What stands on the card in place of an id nobody could name.
@@ -59,14 +63,12 @@ pub(super) async fn prepare(
     hidden |= fields.values().any(|field| holds_a_mark(&field["value"]));
 
     // A field the module put in words needs no name looked up.
-    let mut ids = BTreeSet::new();
-    if let Value::Object(given) = &safe {
-        for (_, value) in given.iter().filter(|(key, _)| !fields.contains_key(*key)) {
-            references.unnamed(value, &mut ids);
-        }
+    let mut given = safe.clone();
+    if let Value::Object(given) = &mut given {
+        given.retain(|key, _| !fields.contains_key(key));
     }
     let mut unnamed = false;
-    for id in ids {
+    for id in references.unnamed(registry, def, given) {
         let from = references.answered_by(&id);
         let name = name_of(registry, person, &id, from).await;
         unnamed |= name.is_none();
@@ -88,10 +90,12 @@ pub(super) async fn prepare(
 }
 
 /// Whether a value holds one of the marks that stand for something withheld.
-/// A model shown `[masked]` may hand it back, and the write would save it.
+/// A model shown `[masked]` may hand it back, and the write would save it. The
+/// client puts each in words, so as somebody's text it would not be shown as it
+/// is stored.
 fn holds_a_mark(value: &Value) -> bool {
     match value {
-        Value::String(text) => [MASKED, PERSONAL, "[redacted]"].contains(&text.as_str()),
+        Value::String(text) => [MASKED, PERSONAL, "[redacted]", NO_NAME].contains(&text.as_str()),
         Value::Array(items) => items.iter().any(holds_a_mark),
         Value::Object(fields) => fields.values().any(holds_a_mark),
         _ => false,

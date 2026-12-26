@@ -18,7 +18,9 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::lending::{self, Lent};
 use xlarge_platform::manifest::{LendsDecl, ReadPolicyDecl};
-use xlarge_platform::registry::{ActionDef, ActionKind, Registry};
+use xlarge_platform::registry::{
+    ActionDef, ActionKind, Registry, ReviewField, ScreenFact, SubjectDef,
+};
 use xlarge_platform::second_step::Key;
 use xlarge_platform::tenant::{self, NewTenant};
 
@@ -156,6 +158,36 @@ fn logged() -> String {
     String::from_utf8(LOGGED.lock().expect("logs").clone()).expect("text")
 }
 
+/// A screen whose forms say what each field of a write holds.
+fn the_form(id: &str, fields: &[(&str, &str, &str)]) -> ScreenFact {
+    ScreenFact {
+        id: id.into(),
+        title: "book.title".into(),
+        module: "book".into(),
+        permission: None,
+        has_query: false,
+        record: None,
+        reads: false,
+        only_writes: true,
+        submits: Vec::new(),
+        needs_record: false,
+        open_fields: Vec::new(),
+        draft_fields: Vec::new(),
+        review_fields: fields
+            .iter()
+            .map(|(action, field, format)| {
+                let review = ReviewField {
+                    label: format!("book.field.{field}"),
+                    format: (*format).into(),
+                    lookup: None,
+                };
+                ((action.to_string(), field.to_string()), review)
+            })
+            .collect(),
+        components: Vec::new(),
+    }
+}
+
 struct Ready {
     handle: Handle,
     owner: Ctx,
@@ -253,6 +285,17 @@ async fn ready() -> Result<Ready> {
             },
         ],
     )?;
+    registry.declare_screens(vec![the_form(
+        "book.form",
+        &[
+            ("book.note", "person", "record"),
+            ("book.note", "text", "note"),
+            ("book.burn", "person", "record"),
+            ("book.burn", "text", "note"),
+            ("book.burn", "lines.person", "record"),
+            ("book.burn", "lines.text", "text"),
+        ],
+    )])?;
     registry.guard_reads(&ReadPolicyDecl {
         name: "book.salary".into(),
         actions: vec!["book.get".into(), "book.find".into()],
@@ -864,7 +907,10 @@ async fn an_action_to_be_confirmed_is_left_for_the_person() -> Result<()> {
     assert_eq!(waiting.input["text"], "call back");
     assert_eq!(waiting.input["lines"][0]["person"], ID);
     assert_eq!(waiting.preview["lines"]["value"][0]["person"], NAME);
-    assert_eq!(waiting.preview["lines"]["value"][0]["text"], NAME);
+    assert_eq!(
+        waiting.preview["lines"]["value"][0]["text"], ID,
+        "a row's words are shown as they will be stored"
+    );
     assert!(
         provider
             .sent()
@@ -1916,6 +1962,10 @@ async fn a_record_on_a_card_is_named_or_the_card_has_no_press() -> Result<()> {
         .await?
         .and(vec![find, lost, a_write("book.file", &[])])
         .await?;
+    ready.registry.declare_screens(vec![the_form(
+        "book.filing",
+        &[("book.file", "person", "record")],
+    )])?;
     ready.registry.lendable(
         "book",
         &[],
@@ -1951,5 +2001,117 @@ async fn a_record_on_a_card_is_named_or_the_card_has_no_press() -> Result<()> {
         assert_eq!(step.blocked.as_deref(), blocked, "{read}");
         assert!(!provider.sent().join(" ").contains(NAME));
     }
+    Ok(())
+}
+
+/// **What a person confirms is what is stored**: only a field the build says
+/// holds a record is shown by a name. Words are shown as they are, a record's
+/// id among them, whoever put it there; so is a field no screen describes, and
+/// one two screens describe differently. The same on a refreshed card.
+#[tokio::test]
+async fn only_a_field_that_holds_a_record_is_shown_by_its_name() -> Result<()> {
+    // An id nobody in this run was told, as a person would paste it.
+    const TYPED: &str = "01JF8Z3V6Q7M2K4N5P9R0S1T2W";
+    let mut ready = ready()
+        .await?
+        .and(vec![
+            a_write("book.jot", &[]),
+            a_write("book.amend", &[]),
+            a_write("book.rename", &[]),
+        ])
+        .await?;
+    ready.registry.declare_screens(vec![
+        the_form(
+            "book.jotting",
+            &[
+                ("book.jot", "person", "record"),
+                ("book.jot", "people", "records"),
+                ("book.jot", "text", "note"),
+                ("book.jot", "either", "record"),
+                ("book.jot", "lines.person", "record"),
+                ("book.jot", "lines.text", "text"),
+                ("book.rename", "id", "text"),
+            ],
+        ),
+        the_form("book.jotting_again", &[("book.jot", "either", "text")]),
+    ])?;
+    // What a write is about is a record too, unless its form says otherwise.
+    ready
+        .registry
+        .about(&["book.amend", "book.rename"].map(|action| SubjectDef {
+            action,
+            kind: "book",
+            id: "id",
+        }))?;
+    let find = || {
+        fixed(Reply::calling(
+            "book.find",
+            serde_json::json!({ "words": "Mira" }),
+        ))
+    };
+    let jot: Line = Box::new(|asked| {
+        let person = the_reference(asked);
+        let mut batch = Reply::calling(
+            "book.jot",
+            serde_json::json!({
+                "person": person, "people": [person], "text": person, "either": person,
+                "unknown": person, "typed": TYPED,
+                "lines": [{ "person": person, "text": person, "unknown": [person] }],
+            }),
+        );
+        for action in ["book.amend", "book.rename"] {
+            batch.calls.extend(
+                Reply::calling(action, serde_json::json!({ "id": person, "name": person })).calls,
+            );
+        }
+        batch
+    });
+    let (answer, sent) = ready.asked(&ready.owner, vec![find(), jot]).await?;
+    let [_, jotted, amended, renamed] = &answer.steps[..] else {
+        panic!("three cards: {:?}", answer.steps)
+    };
+    let shown = |step: &turn::Step| -> serde_json::Value {
+        step.preview
+            .iter()
+            .map(|(key, field)| (key.clone(), field["value"].clone()))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    assert_eq!(
+        shown(jotted),
+        serde_json::json!({
+            "person": NAME, "people": [NAME], "text": ID, "either": ID,
+            "unknown": ID, "typed": TYPED,
+            "lines": [{ "person": NAME, "text": ID, "unknown": [ID] }],
+        })
+    );
+    assert_eq!(jotted.blocked, None, "words need no name");
+    assert_eq!(jotted.input["person"], ID);
+    assert_eq!(jotted.input["text"], ID);
+    assert_eq!(
+        shown(amended),
+        serde_json::json!({ "id": NAME, "name": ID })
+    );
+    assert_eq!(shown(renamed), serde_json::json!({ "id": ID, "name": ID }));
+    assert!(!sent.join(" ").contains(NAME) && !sent.join(" ").contains(ID));
+
+    let again = |input: serde_json::Value| {
+        let context = serde_json::json!({
+            "key": the_key(jotted), "action": "book.jot", "input": input,
+        });
+        turn::review_again(&ready.registry, &ready.owner, context)
+    };
+    let fresh = again(serde_json::json!({ "text": TYPED, "lines": [{ "text": TYPED }] })).await?;
+    assert_eq!(fresh["preview"]["text"]["value"], TYPED);
+    assert_eq!(fresh["preview"]["lines"]["value"][0]["text"], TYPED);
+    assert!(fresh.get("blocked").is_none(), "{fresh}");
+    // The card's own mark for a record nobody can name is no text to confirm.
+    let fresh = again(serde_json::json!({ "text": "[unnamed]" })).await?;
+    assert_eq!(fresh["blocked"], "agents.card_hidden");
+    // The same id where a record goes is one nobody can name.
+    let fresh = again(serde_json::json!({ "person": TYPED, "text": TYPED })).await?;
+    assert_eq!(fresh["preview"]["person"]["value"], "[unnamed]");
+    assert_eq!(fresh["preview"]["text"]["value"], TYPED);
+    assert_eq!(fresh["blocked"], "agents.card_unnamed");
     Ok(())
 }

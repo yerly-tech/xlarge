@@ -323,6 +323,24 @@ impl Registry {
         self.tables.screens.values()
     }
 
+    /// Whether this build says a field of a write holds a record, so that a card
+    /// may show it by the record's name (ADR 0033). `path` is the field, or
+    /// `rows.field` for a field of each row. The screens' forms decide. Where
+    /// none has the field, it is the one the write's subject is in. A field
+    /// nobody describes, or two screens describe differently, holds words.
+    pub fn holds_record(&self, action: &str, path: &str) -> bool {
+        let at = (action.to_string(), path.to_string());
+        let mut said = self
+            .screens()
+            .filter_map(|screen| screen.review_fields.get(&at))
+            .peekable();
+        if said.peek().is_some() {
+            return said.all(super::ReviewField::is_record);
+        }
+        self.subject_of(action)
+            .is_some_and(|subject| subject.id == path)
+    }
+
     /// Remember the written guides (spec 150, part D). A screen the build
     /// does not have, a highlight that is not a component on that screen, or
     /// a dialog that is not a dialog form stops the boot. A step's action is
