@@ -69,6 +69,9 @@ export function answeredBy(
         : "pressed";
     const result = await dispatch(node, payload, options);
     if (result.kind !== "event") return result;
-    return (await act(result.envelope.action, began)) ? result : { kind: "failed" };
+    // The renderer has no listener of its own here: the server's answer is what
+    // says that the action was taken.
+    const taken = await act(result.envelope.action, began);
+    return taken ? { ...result, delivered: true } : { kind: "failed" };
   };
 }
