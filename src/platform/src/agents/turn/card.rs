@@ -88,20 +88,23 @@ pub(super) async fn prepare(
         }
         if references.named(&id).is_none() {
             let from = references.answered_by(&id);
+            let of_this_run = from.is_some();
             match name_of(registry, person, &id, from).await {
                 Some(name) => references.learn(&id, &name),
+                // Shown as it was given: it is no record's id.
+                None if holds.contains(&Holds::Record)
+                    && !of_this_run
+                    && !is_one(person, &id).await =>
+                {
+                    unrecognised = true;
+                    continue;
+                }
                 None => references.cannot_name(&id),
             }
         }
         match references.named(&id) {
             // Somebody may be called by one of the marks below.
             Some(name) => hidden |= is_a_mark(name),
-            None if holds.contains(&Holds::Record)
-                && references.answered_by(&id).is_none()
-                && !is_one(person, &id).await =>
-            {
-                unrecognised = true;
-            }
             None => unnamed |= holds.iter().any(|holds| *holds != Holds::Words),
         }
     }

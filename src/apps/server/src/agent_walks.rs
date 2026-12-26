@@ -1934,13 +1934,6 @@ async fn the_door_says_what_became_of_a_write_and_not_its_answer() {
     );
     let list = || json!({ "query": "Delta" });
     assert_eq!(of("partners.list", list(), None).await, [None, None]);
-    // A till's offline sales can wait too, and its queue has to be told.
-    let tier = json!({ "subject": "action:pos.flush_offline", "firstStep": "manager" });
-    desk.call("approvals.add_policy", tier).await;
-    let sales = json!({ "till": "one", "sales": [] });
-    let [request, outcome] = of("pos.flush_offline", sales, Some("a-batch")).await;
-    assert!(request.is_some());
-    assert_eq!(outcome, said("waiting"));
     let keyed = of("partners.list", list(), Some("a-read")).await;
     assert_eq!(keyed, [None, said("done")]);
 
@@ -1962,6 +1955,13 @@ async fn the_door_says_what_became_of_a_write_and_not_its_answer() {
         let decided = said(&format!("{became}; repeat"));
         assert_eq!(press(key).await.0, [request, decided]);
     }
+    // A till's offline sales can wait too, and its queue has to be told.
+    let tier = json!({ "subject": "action:pos.flush_offline", "firstStep": "manager" });
+    desk.call("approvals.add_policy", tier).await;
+    let sales = json!({ "till": "one", "sales": [] });
+    let [request, outcome] = of("pos.flush_offline", sales, Some("a-batch")).await;
+    assert!(request.is_some());
+    assert_eq!(outcome, said("waiting"));
 }
 
 /// **A write that asked twice waits for both**: a handler whose two children
