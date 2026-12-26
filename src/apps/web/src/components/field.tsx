@@ -556,7 +556,8 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
                     {missing()
                       ? props.ctx.t("field.row_is_missing_what_the_picker_names")
                       : prefix() === undefined
-                        ? String(label())
+                        ? // Who asked may be the machine, which is a word's code.
+                          props.ctx.t(String(label()))
                         : props.ctx.t(`${String(prefix())}${String(label())}`)}
                   </option>
                 );

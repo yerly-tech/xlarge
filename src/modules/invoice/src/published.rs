@@ -535,6 +535,8 @@ pub use crate::payee::SellerAccount;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvoiceToPay {
     pub id: String,
+    /// What the payer knows it by, once issued.
+    pub number: Option<String>,
     pub currency: String,
     pub places: i64,
     pub open: Decimal,
@@ -548,6 +550,7 @@ pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
     let invoice = crate::invoices::get(handle, id).await?;
     Ok(InvoiceToPay {
         id: invoice.row.id,
+        number: invoice.row.number,
         currency: invoice.row.currency,
         places: invoice.row.places,
         open: invoice.open,
