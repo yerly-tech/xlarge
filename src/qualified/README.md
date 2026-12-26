@@ -192,13 +192,13 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    string its bytes; what one revision left as it was is not copied for the
    next. A signature and a stamp may be written in pieces of two bytes, one
    inside the other, so each of their bytes costs as much as forty-eight that are
-   only hashed. The sum is counted, both readings and the look at the original in it, and a
-   file that needs more than about a second and a half of one core is refused, on
-   every machine or on none. Its limits: 96 MiB, 64 revisions, 20 of them after
-   the signature (files in use have fewer than ten, and each renewal takes two),
-   512 pieces of evidence, 24 MiB for one list, 128 KiB for one OCSP answer (real
-   ones are a few kilobytes), 8 MiB for one string and so for one signature,
-   250,000 added values, and 256 KiB for the metadata.
+   only hashed. The sum is counted, both readings and the look at the original in
+   it, and a file that needs more than about a second and a half of one core is
+   refused, on every machine or on none. Its limits: 96 MiB, 64 revisions, 20 of
+   them after the signature (files in use have fewer than ten, and each renewal
+   takes two), 512 pieces of evidence, 24 MiB for one list, 128 KiB for one OCSP
+   answer (real ones are a few kilobytes), 8 MiB for one string and so for one
+   signature, 250,000 added values, and 256 KiB for the metadata.
 
 Each refusal has its own key and a sentence in Turkish, English and German.
 
@@ -227,8 +227,10 @@ it, and what to do where there is something to do.
   place and may cover a result. The person signs in the place without changing
   how it behaves, or signs without a picture.
 - An empty field that was added and that nobody signed. It says that one more
-  person should sign, and one report has one signer here. The person signs in
-  that field, or adds none.
+  person should sign, and one report has one signer here. OpenPDF leaves one
+  behind when it is told to sign in a field without a size: it adds a second
+  field instead. The person signs in a field that has a size and is ours, or
+  adds none.
 - A second person's signature. One report has one signer here.
 - A file that was saved in another shape: rewritten as a whole, or with
   comments or wide gaps between its parts. The person signs the downloaded
@@ -275,8 +277,9 @@ Limits to know:
   0.38.2, on three pages of ours, each with our place for a signature and
   without: seen in the place and not seen, signed at once and into a field that
   was added first, and saved again with evidence, with a stamp and with both.
-  All of them are taken but for a drawing where the report has no place for one,
-  and an empty field that was left behind. Not measured is Acrobat, which has no
+  Of 576 files 474 are taken. The others are 48 with a drawing where the report
+  has no place for one, 24 with an empty field and no signature yet, and 30 in
+  which OpenPDF left an empty field behind. Not measured is Acrobat, which has no
   library to run: its files in the tests are written as we know them. No program
   or provider of Turkey has been tried. Kamu SM's own is built on PDFBox since
   2021 and was built on iText before.
