@@ -592,6 +592,7 @@ pub async fn discount(ctx: &Ctx, change: Discounting) -> Result<serde_json::Valu
         )
         .await?;
         return Ok(approval::waiting_answer(
+            ctx,
             &request,
             serde_json::json!({ "said": { "code": "pos.discount_waiting" } }),
         ));

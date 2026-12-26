@@ -144,9 +144,11 @@ Amended 2026-12-25. What a person approves is what is written:
 - A card has no press when a field is hidden from this person, when the
   module's read was refused, or when a field that holds a record names one this
   person can read no name of. It says which in words.
-- A write waits for an approval only when the approvals door put its mark
-  (`$approval`) on the answer. A record's own `waiting` field says nothing
-  about it.
+- A write waits for an approval only when its call asked for one
+  (`approval::waiting_answer`). The dispatch gives that as an outcome of its own
+  (`registry::Dispatched`), the retry record keeps it, and the browser is told in
+  a header, `x-xl-approval`. No field a module answers with says it, whatever it
+  is called (amended 2026-12-26).
 - A field the write empties is on the card as removed.
 
 We rejected a background job because it would keep going after the person

@@ -25,6 +25,25 @@ pub enum ActionKind {
     Write,
 }
 
+/// How a call that was not refused ended: its answer, and the approval request
+/// it left when it asked for one instead of writing. Only
+/// `approval::waiting_answer` leaves one. Nothing in `answer` says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dispatched {
+    pub answer: serde_json::Value,
+    pub approval: Option<String>,
+}
+
+impl Dispatched {
+    /// A call that did what it was asked.
+    pub(crate) fn done(answer: serde_json::Value) -> Self {
+        Self {
+            answer,
+            approval: None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ActionDef {
     /// `module.verb`, the name a screen, an agent and a URL all use.

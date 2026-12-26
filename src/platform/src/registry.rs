@@ -74,8 +74,9 @@ mod unchanged;
 pub use crate::gate::Gate;
 pub use answers::Answers;
 pub use defs::{
-    ActionDef, ActionHandler, ActionKind, ActionResult, ComponentFact, DraftField, HookDef,
-    HookHandler, HookResult, PolicyGate, ReadPolicy, ReviewField, ScreenFact, SubjectDef, When,
+    ActionDef, ActionHandler, ActionKind, ActionResult, ComponentFact, Dispatched, DraftField,
+    HookDef, HookHandler, HookResult, PolicyGate, ReadPolicy, ReviewField, ScreenFact, SubjectDef,
+    When,
 };
 pub use redact::{PERSONAL, PERSONAL_UNCHANGED, conceal, folded, redact};
 pub use unchanged::{CHANGE_AGAIN, PREFERENCE, UNCHANGED, is_unnamed, preference, unchanged};

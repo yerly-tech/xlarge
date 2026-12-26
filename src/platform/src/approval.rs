@@ -108,6 +108,7 @@ pub async fn asked_for_many(
     )
     .await?;
     Ok(Some(waiting_answer(
+        ctx,
         &request,
         serde_json::json!({
             "count": count,
@@ -119,25 +120,20 @@ pub async fn asked_for_many(
     )))
 }
 
-/// The key that says an answer is a request waiting for its decision, with the
-/// request's id. No module's own field is spelled like it, so a record that
-/// happens to have a `waiting` field is never taken for one. The client reads
-/// the same key (`assistant-step.ts`).
-pub const PENDING: &str = "$approval";
-
 /// The answer of a write that asked for an approval instead of being made:
-/// `answer` with the request on it. The only way to make one.
-pub fn waiting_answer(request: &str, mut answer: serde_json::Value) -> serde_json::Value {
+/// `answer` with the request on it. It also tells the call (`ctx`) so, and that
+/// is what makes the write a pending one (`registry::Dispatched`): the fields
+/// are for whoever reads the answer, and a record may have its own of the same
+/// name.
+pub fn waiting_answer(
+    ctx: &Ctx,
+    request: &str,
+    mut answer: serde_json::Value,
+) -> serde_json::Value {
+    ctx.waits_for(request);
     answer["request"] = request.into();
     answer["waiting"] = true.into();
-    answer[PENDING] = request.into();
     answer
-}
-
-/// The request an answer waits for, when it is a pending approval
-/// ([`waiting_answer`]) and not a write that was made.
-pub fn pending(answer: &serde_json::Value) -> Option<&str> {
-    answer.get(PENDING)?.as_str()
 }
 
 /// [`ask`], by a module that knows whose company the work lands in: a stock

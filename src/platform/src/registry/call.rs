@@ -2,9 +2,9 @@ use crate::context::Ctx;
 use crate::error::{AppError, Result};
 
 use super::{
-    ActionKind, CALLING, DECIDE, DECLARED, Gate, Registry, When, complain_if_it_remembered,
-    conceal, is_unnamed, record, record_a_read, redact, said_it_changed_nothing,
-    said_it_is_a_preference, the_guest_s_record,
+    ActionKind, CALLING, DECIDE, DECLARED, Dispatched, Gate, Registry, When,
+    complain_if_it_remembered, conceal, is_unnamed, record, record_a_read, redact,
+    said_it_changed_nothing, said_it_is_a_preference, the_guest_s_record,
 };
 
 impl Registry {
@@ -15,6 +15,16 @@ impl Registry {
         name: &str,
         input: serde_json::Value,
     ) -> Result<serde_json::Value> {
+        self.dispatch(ctx, name, input).await.map(|did| did.answer)
+    }
+    /// [`Registry::call`], saying whether the write was made or waits for an
+    /// approval it asked for.
+    pub async fn dispatch(
+        &self,
+        ctx: &Ctx,
+        name: &str,
+        input: serde_json::Value,
+    ) -> Result<Dispatched> {
         // A collision a write did not retry, or retried past its time, is
         // nobody's mistake and changed nothing: busy, try again (spec 141).
         self.call_once(ctx, name, input, false)
@@ -29,7 +39,7 @@ impl Registry {
         name: &str,
         input: serde_json::Value,
         approved: bool,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<Dispatched> {
         // The door streams the list this call returns. A list this call asks
         // for itself stays a value, so the caller can read its rows (spec 176).
         let _entered = crate::page::enter_call();
@@ -115,7 +125,9 @@ impl Registry {
                 Gate::None => "confirm",
                 class => class.as_str(),
             };
-            return crate::proposal::propose(ctx, def, gate, input).await;
+            return crate::proposal::propose(ctx, def, gate, input)
+                .await
+                .map(Dispatched::done);
         }
         // A script never answers the question a confirm is. The person who
         // approved the script is not sitting at that call.
@@ -135,7 +147,7 @@ impl Registry {
             && let Some(shown) = crate::review::seen(def.name)
         {
             let now = Box::pin(self.call_once(ctx, &review.reads, input.clone(), false)).await?;
-            if crate::review::digest(&now) != shown {
+            if crate::review::digest(&now.answer) != shown {
                 return Err(crate::review::moved());
             }
         }
@@ -155,7 +167,7 @@ impl Registry {
         def: &super::ActionDef,
         input: serde_json::Value,
         approved: bool,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<Dispatched> {
         let input = the_guest_s_record(ctx, input)?;
 
         // One sent without a name (spec 129) says nobody's, here too.
@@ -256,7 +268,12 @@ impl Registry {
         approved: bool,
         shown: serde_json::Value,
         opened: Option<&crate::audit::Opened>,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<Dispatched> {
+        // What was asked for, by this call and no other: `ctx` is this call's.
+        let asked = |answer| Dispatched {
+            answer,
+            approval: ctx.waiting_for(),
+        };
         // A write of many records at once waits for a second person's yes
         // where the owner gave `platform.bulk` a tier (spec 133): asked here,
         // once every guard and before-hook agreed, so what is asked is what
@@ -268,7 +285,7 @@ impl Registry {
             && let Some(waiting) = crate::approval::asked_for_many(ctx, def.name, &input).await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
-            return Ok(waiting);
+            return Ok(asked(waiting));
         }
         // Any write the owner put behind a second person's yes (spec 134):
         // asked here, after the guards and the before-hooks, as a write of
@@ -284,7 +301,7 @@ impl Registry {
             && let Some(waiting) = crate::approval::asked_for_any(ctx, def.name, &input).await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
-            return Ok(waiting);
+            return Ok(asked(waiting));
         }
 
         // A read that runs past its deadline is cut off and says so. A write is
@@ -380,12 +397,18 @@ impl Registry {
             record_a_read(ctx, def, input, &result).await;
         }
         if def.name == DECIDE && result["outcome"] == "approved" {
-            return self.run_the_approved_write(ctx, result).await;
+            return self
+                .run_the_approved_write(ctx, result)
+                .await
+                .map(Dispatched::done);
         }
         if def.name == crate::proposal::APPROVE {
-            return self.run_the_proposal(ctx, result).await;
+            return self
+                .run_the_proposal(ctx, result)
+                .await
+                .map(Dispatched::done);
         }
-        Ok(result)
+        Ok(asked(result))
     }
 
     /// The action an agent proposed, run once a person approved it (spec 211
@@ -409,7 +432,7 @@ impl Registry {
         };
         let ran = Box::pin(self.call_once(ctx, &action, input, false)).await;
         let how = match &ran {
-            Ok(answer) if crate::approval::pending(answer).is_some() => "waiting".to_string(),
+            Ok(did) if did.approval.is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
@@ -422,7 +445,7 @@ impl Registry {
         }
         approved["ran"] = serde_json::Value::String(how.clone());
         match ran {
-            Ok(answer) => approved["answer"] = answer,
+            Ok(did) => approved["answer"] = did.answer,
             Err(_) => {
                 approved["said"] = serde_json::json!({
                     "code": "agents.proposal_run_refused",
@@ -465,7 +488,7 @@ impl Registry {
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
-        let written = ran.as_ref().ok().and_then(|answer| answer["id"].as_str());
+        let written = ran.as_ref().ok().and_then(|did| did.answer["id"].as_str());
         if let Err(err) =
             crate::approval::ran_with_record(ctx.handle(), &request, &how, written).await
         {

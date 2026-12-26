@@ -38,6 +38,7 @@ pub(super) async fn asked_first(
     )
     .await?;
     Ok(Some(crate::approval::waiting_answer(
+        ctx,
         &request,
         serde_json::json!({ "id": person.id, "email": person.email }),
     )))

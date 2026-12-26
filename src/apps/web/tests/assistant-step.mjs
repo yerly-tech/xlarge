@@ -119,7 +119,8 @@ for (const repeated of [false, true]) {
     const batch = reviewBatch({ steps: [step, other], resume: { keys: ["first", "second"] } },
       async (action, _, __, ___, ____, review) => {
         calls.push(action);
-        review.receive(review.key === "first" ? { $approval: "one", waiting: true, request: "one", repeated } : {});
+        if (review.key === "first") review.receive({ waiting: true, request: "one", repeated }, "one");
+        else review.receive({});
         return true;
       }, () => true, () => assert.fail("continued"));
     await batch.card(step).take();
@@ -132,7 +133,7 @@ for (const repeated of [false, true]) {
 
 test("a standalone card also reads the approval answer", async () => {
   const card = confirmation(step, async (_, __, ___, ____, _____, result) => {
-    result.receive({ $approval: "one", waiting: true });
+    result.receive({ waiting: true }, "one");
     return true;
   });
   await card.take();
@@ -154,7 +155,8 @@ for (const decision of ["approved", "refused"]) {
       } else if (action === "agents.ask") {
         assert.deepEqual(input, { resume });
         review.receive(decision === "refused" ? { stopped: "agents.approval_refused" } : {});
-      } else review.receive(review.key === "pending" ? { $approval: "one", waiting: true } : {});
+      } else if (review.key === "pending") review.receive({ waiting: true }, "one");
+      else review.receive({});
       return true;
     }, () => true, (body) => { answer = body; });
     await batch.card(pending).take();
@@ -171,7 +173,8 @@ test("a repeated pending press may check the decision but never starts another c
   const calls = [];
   const batch = reviewBatch({ steps: [step], resume: { keys: ["same"] } }, async (action, _, __, ___, ____, review) => {
     calls.push(action);
-    review.receive(action === step.action ? { $approval: "one", waiting: true, repeated: true } : { approved: true });
+    if (action === step.action) review.receive({ waiting: true, repeated: true }, "one");
+    else review.receive({ approved: true });
     return true;
   }, () => true, () => assert.fail("continued twice"));
   const card = batch.card(step);
@@ -225,6 +228,28 @@ test("a module's own waiting field is a finished write", async () => {
     });
     assert.equal(await card.take(), true);
     assert.equal(card.state(), "taken");
+  }
+});
+
+test("nothing an answer carries makes a finished write a pending one", async () => {
+  // Only the door says an approval is waited for, and it says so beside the answer.
+  const answer = { id: "note:first", waiting: false, $approval: "ordinary" };
+  for (const body of [answer, { ...answer, waiting: true, request: "ordinary" }]) {
+    const alone = confirmation(step, async (_, __, ___, ____, _____, result) => {
+      result.receive(body);
+      return true;
+    });
+    assert.equal(await alone.take(), true);
+    assert.equal(alone.state(), "taken");
+    const asked = [];
+    const batch = reviewBatch({ steps: [step], resume: { keys: ["one"] } }, async (action, _, __, ___, ____, review) => {
+      asked.push(action);
+      review.receive(body);
+      return true;
+    }, () => true, () => {});
+    await batch.card(step).take();
+    assert.equal(batch.card(step).state(), "taken");
+    assert.deepEqual(asked, [step.action, "agents.ask"]);
   }
 });
 

@@ -19,7 +19,7 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::lending::{self, Lent};
 use xlarge_platform::manifest::{LendsDecl, ReadPolicyDecl};
 use xlarge_platform::registry::{
-    ActionDef, ActionKind, Registry, ReviewField, ScreenFact, SubjectDef,
+    ActionDef, ActionKind, Dispatched, Registry, ReviewField, ScreenFact, SubjectDef,
 };
 use xlarge_platform::second_step::Key;
 use xlarge_platform::tenant::{self, NewTenant};
@@ -1732,7 +1732,12 @@ impl Ready {
     }
 
     async fn press(&self, step: &turn::Step, key: &str) -> Result<serde_json::Value> {
-        xlarge_platform::once::call(
+        self.dispatch(step, key).await.map(|did| did.answer)
+    }
+
+    /// The same press, with whether it waits for an approval.
+    async fn dispatch(&self, step: &turn::Step, key: &str) -> Result<Dispatched> {
+        xlarge_platform::once::dispatch(
             &self.registry,
             &self.owner,
             &step.action,
@@ -2113,5 +2118,47 @@ async fn only_a_field_that_holds_a_record_is_shown_by_its_name() -> Result<()> {
     assert_eq!(fresh["preview"]["person"]["value"], "[unnamed]");
     assert_eq!(fresh["preview"]["text"]["value"], TYPED);
     assert_eq!(fresh["blocked"], "agents.card_unnamed");
+    Ok(())
+}
+
+/// **Only the approvals door makes a write a pending one**: a module that
+/// answers with a field spelled like its old mark has finished its write, on
+/// the first press and on a retry with the same key. The write ran once.
+#[tokio::test]
+async fn nothing_a_module_answers_makes_its_finished_write_a_pending_one() -> Result<()> {
+    static WRITTEN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let mut marked = a_write("book.marked", &[]);
+    marked.handler = |_, _| {
+        Box::pin(async {
+            WRITTEN.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::json!({
+                "id": "note:first", "waiting": false, "$approval": "ordinary",
+            }))
+        })
+    };
+    let ready = ready().await?.and(vec![marked]).await?;
+    let call = fixed(Reply::calling("book.marked", serde_json::json!({ "n": 1 })));
+    let (answer, _) = ready.asked(&ready.owner, vec![call]).await?;
+    let step = &answer.steps[0];
+    for (press, key) in ["an-ordinary-key", &the_key(step)].into_iter().enumerate() {
+        let first = ready.dispatch(step, key).await?;
+        assert_eq!(first.approval, None);
+        assert_eq!(first.answer["id"], "note:first");
+        assert!(first.answer.get("repeated").is_none());
+        let again = ready.dispatch(step, key).await?;
+        assert_eq!(again.approval, None);
+        assert_eq!(
+            again.answer,
+            serde_json::json!({ "id": "note:first", "repeated": true })
+        );
+        assert_eq!(WRITTEN.load(Ordering::SeqCst), press as i64 + 1);
+    }
+    let status = xlarge_platform::once::review_status(
+        &ready.registry,
+        &ready.owner,
+        serde_json::json!({ "key": the_key(step), "action": "book.marked" }),
+    )
+    .await?;
+    assert_eq!(status["approved"], true, "{status}");
     Ok(())
 }

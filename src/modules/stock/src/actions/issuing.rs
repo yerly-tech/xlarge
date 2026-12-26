@@ -154,6 +154,7 @@ pub async fn issue(ctx: &Ctx, input: Moving) -> Result<serde_json::Value> {
     )
     .await?;
     Ok(approval::waiting_answer(
+        ctx,
         &request,
         serde_json::json!({ "said": { "code": "stock.issue_waiting" } }),
     ))

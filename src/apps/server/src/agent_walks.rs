@@ -28,6 +28,53 @@ async fn call(
     answer
 }
 
+/// A press as the browser sends it: from the assistant's steps, with the key
+/// it has, if any. The status, the approval the door says it waits for, and
+/// the answer.
+async fn pressed(
+    fixture: &Fixture,
+    token: &str,
+    action: &str,
+    input: &serde_json::Value,
+    key: Option<&str>,
+) -> (u16, Option<String>, serde_json::Value) {
+    use tower::ServiceExt;
+    let mut request = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/v1/action")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {token}"));
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
+    let body = serde_json::json!({ "version": "1.0", "action": {
+        "name": action, "surfaceId": "", "sourceComponentId": "steps", "context": input,
+    }});
+    let response = fixture
+        .router
+        .clone()
+        .oneshot(
+            request
+                .body(axum::body::Body::from(body.to_string()))
+                .expect("a request"),
+        )
+        .await
+        .expect("an answer");
+    let status = response.status().as_u16();
+    let approval = response
+        .headers()
+        .get(xlarge_door::http::APPROVAL)
+        .map(|request| request.to_str().expect("text").to_string());
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .expect("a body");
+    (
+        status,
+        approval,
+        serde_json::from_slice(&bytes).expect("json"),
+    )
+}
+
 /// The reference the model was told for the n-th tool it called (from 1),
 /// read back out of the conversation as a model would.
 fn reference(asked: &Asked, n: usize) -> String {
@@ -563,7 +610,7 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
             .await
             .unwrap();
         let press = || {
-            once::call(
+            once::dispatch(
                 &registry,
                 &ctx,
                 &step.action,
@@ -573,8 +620,9 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
         };
         let status = json!({"action":step.action, "key":resume.keys[0]});
         let first = press().await.unwrap();
-        assert_eq!(first["waiting"], true);
-        assert_eq!(first["$approval"], first["request"]);
+        assert_eq!(first.answer["waiting"], true);
+        assert_eq!(first.approval.as_deref(), first.answer["request"].as_str());
+        assert!(first.approval.is_some());
         let model = Scripted::new(vec![Reply::calling("sales.create_quote", json!({}))]);
         let pending = memory::resume(&registry, &ctx, &model, &resume)
             .await
@@ -592,8 +640,20 @@ async fn reviewed_quote_waits_for_the_actual_decision() {
             true
         );
         let again = press().await.unwrap();
-        assert_eq!(again["waiting"], true);
-        assert_eq!(again["request"], first["request"]);
+        assert_eq!(again.answer["waiting"], true);
+        assert_eq!(again.answer["request"], first.answer["request"]);
+        assert_eq!(again.approval, first.approval);
+        // The browser is told beside the answer, not in it.
+        let (status_code, approval, answer) = pressed(
+            &fixture,
+            &owner,
+            &step.action,
+            &step.input,
+            Some(&resume.keys[0]),
+        )
+        .await;
+        assert_eq!((status_code, approval), (200, first.approval.clone()));
+        assert_eq!(answer["repeated"], true);
         let saved = serde_json::to_vec(&resume).unwrap();
         drop(ctx);
         drop(registry);
@@ -714,7 +774,19 @@ impl Desk {
         input: &serde_json::Value,
         key: &str,
     ) -> xlarge_platform::error::Result<serde_json::Value> {
-        xlarge_platform::once::call(&self.registry, &self.ctx, action, input.clone(), Some(key))
+        self.dispatch(action, input, key)
+            .await
+            .map(|did| did.answer)
+    }
+
+    /// The same press, with whether it waits for an approval.
+    async fn dispatch(
+        &self,
+        action: &str,
+        input: &serde_json::Value,
+        key: &str,
+    ) -> xlarge_platform::error::Result<xlarge_platform::registry::Dispatched> {
+        xlarge_platform::once::dispatch(&self.registry, &self.ctx, action, input.clone(), Some(key))
             .await
     }
 
@@ -869,10 +941,10 @@ async fn an_approved_line_is_held_to_the_card_its_asker_pressed() {
         let line = json!({ "id": quote["id"], "product": product["id"], "qty": "10" });
         let (step, _) = desk.card(RIGHTS, "sales.add_line", line).await;
         let asked = desk
-            .press("sales.add_line", &step.input, &key_of(&step))
+            .dispatch("sales.add_line", &step.input, &key_of(&step))
             .await
             .expect("asked for");
-        assert!(asked["$approval"].is_string(), "{asked}");
+        assert!(asked.approval.is_some(), "{asked:?}");
         if moves {
             desk.call("sales.set_price", price("99.00")).await;
         }
@@ -1025,13 +1097,18 @@ async fn a_record_that_waits_is_a_finished_write_and_its_retry_says_repeated() {
             json!({ "id": job["id"], "version": job["version"], "reason": "All six pass" }),
         ),
     ] {
-        let first = desk.press(action, &input, action).await.expect(action);
+        let first = desk.dispatch(action, &input, action).await.expect(action);
+        assert_eq!(first.approval, None, "{action}");
+        let first = first.answer;
         assert_eq!(first["waiting"], true, "{action} is about a waiting record");
-        assert!(first.get("$approval").is_none(), "{action}");
-        let again = desk.press(action, &input, action).await.expect(action);
+        let again = desk.dispatch(action, &input, action).await.expect(action);
+        assert_eq!(again.approval, None, "{action}");
+        let again = again.answer;
         assert_eq!(again["repeated"], true, "{action}: {again}");
         assert_eq!(again["id"], first["id"], "{action}");
-        assert!(again.get("$approval").is_none(), "{action}");
+        let (status, approval, _) =
+            pressed(&desk.fixture, &desk.owner, action, &input, Some(action)).await;
+        assert_eq!((status, approval), (200, None), "{action}");
     }
 }
 

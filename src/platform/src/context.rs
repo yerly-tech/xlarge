@@ -55,6 +55,11 @@ pub struct Ctx {
     /// (spec 134) is known only once the call has read its definition, and
     /// the chain hides it as it hides a declared one.
     personal: Arc<Mutex<Vec<String>>>,
+    /// The approval request this one call left instead of its write
+    /// (`approval::waiting_answer`). The dispatch reads it here, so a call
+    /// waits for a decision because it asked for one, never because of
+    /// anything its answer says.
+    approval: Arc<Mutex<Option<String>>>,
     /// The workspace's timezone, read once at the door with the rest of the
     /// tenant record, so that "today" is the workspace's day (contract rule 15).
     timezone: String,
@@ -100,6 +105,7 @@ impl Ctx {
             workspace: Arc::new(workspace),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             timezone,
             language: "en".into(),
         })
@@ -134,6 +140,7 @@ impl Ctx {
             workspace: Arc::new(workspace),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             timezone,
             language: "en".into(),
         })
@@ -161,6 +168,7 @@ impl Ctx {
             read_only: Arc::new(read_only),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             timezone,
             language: "en".into(),
         })
@@ -185,6 +193,7 @@ impl Ctx {
             read_only: Arc::new(read_only),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             timezone,
             language: "en".into(),
         })
@@ -209,6 +218,7 @@ impl Ctx {
             read_only: Arc::new(read_only),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             timezone,
             language: "en".into(),
         })
@@ -229,6 +239,7 @@ impl Ctx {
             principal: Principal::outside(kind, account)?,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         })
     }
@@ -252,6 +263,7 @@ impl Ctx {
             handle,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         })
     }
@@ -272,6 +284,7 @@ impl Ctx {
             handle,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         })
     }
@@ -432,7 +445,8 @@ impl Ctx {
         &self.principal.user
     }
 
-    /// The same context with an empty before-image, for one call.
+    /// The same context with an empty before-image and no approval asked, for
+    /// one call.
     ///
     /// The slot is filled once and never cleared, so a context that runs two
     /// calls, as a pass of scheduled jobs does, would hand the first call's
@@ -441,6 +455,7 @@ impl Ctx {
         Self {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         }
     }
@@ -457,6 +472,7 @@ impl Ctx {
             principal: identity::Principal::script(id, grants),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         }
     }
@@ -468,6 +484,7 @@ impl Ctx {
             principal,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
+            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         }
     }
@@ -510,6 +527,19 @@ impl Ctx {
     /// What the handler remembered, if anything.
     pub fn remembered(&self) -> Option<serde_json::Value> {
         self.before.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Say that this call asked for an approval and wrote nothing itself.
+    pub(crate) fn waits_for(&self, request: &str) {
+        match self.approval.lock() {
+            Ok(mut slot) => *slot = Some(request.to_string()),
+            Err(_) => tracing::error!("the approval slot is poisoned; the write will read as made"),
+        }
+    }
+
+    /// The request this call left, if it asked for an approval.
+    pub(crate) fn waiting_for(&self) -> Option<String> {
+        self.approval.lock().ok().and_then(|slot| slot.clone())
     }
 
     /// Say that a field of this call is somebody's personal data, beyond

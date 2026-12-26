@@ -234,6 +234,7 @@ pub fn definitions() -> Vec<ActionDef> {
                         let left_at = day(&leaving.left_at, "leftAt")?;
                         let request = crate::chart::ask_to_leave(&ctx, &leaving, left_at).await?;
                         return answer(xlarge_platform::approval::waiting_answer(
+                            &ctx,
                             &request,
                             serde_json::json!({ "id": leaving.id }),
                         ));

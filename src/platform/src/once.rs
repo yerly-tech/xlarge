@@ -21,7 +21,7 @@ use tracing::Instrument;
 
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
-use crate::registry::{ActionKind, Registry};
+use crate::registry::{ActionKind, Dispatched, Registry};
 
 tokio::task_local! {
     static TURN: Arc<OwnedSemaphorePermit>;
@@ -119,11 +119,26 @@ pub async fn call(
     input: serde_json::Value,
     key: Option<&str>,
 ) -> Result<serde_json::Value> {
+    dispatch(registry, ctx, name, input, key)
+        .await
+        .map(|did| did.answer)
+}
+
+/// [`call`], saying whether the write was made or waits for an approval. A
+/// repeat of one that asked says so too, with where its request stands in the
+/// answer.
+pub async fn dispatch(
+    registry: &Registry,
+    ctx: &Ctx,
+    name: &str,
+    input: serde_json::Value,
+    key: Option<&str>,
+) -> Result<Dispatched> {
     let Some(key) = key else {
-        return registry.call(ctx, name, input).await;
+        return registry.dispatch(ctx, name, input).await;
     };
     if registry.get(name)?.kind != ActionKind::Write {
-        return registry.call(ctx, name, input).await;
+        return registry.dispatch(ctx, name, input).await;
     }
     // Before the retry key is written. A write during an update is refused
     // with nothing recorded (ADR 0049).
@@ -272,7 +287,7 @@ async fn keyed(
     name: &str,
     input: serde_json::Value,
     id: String,
-) -> Result<serde_json::Value> {
+) -> Result<Dispatched> {
     // A key older than a day is no key: it is not cleared here, where two
     // keyed writes at once would collide on the clearing (Yerly, 2026-10-06),
     // but ignored and written over; the door's sweeper clears it.
@@ -300,17 +315,21 @@ async fn keyed(
         if let Some(request) = found["approval"].as_str() {
             let mut answer = status(decision(ctx, request).await?);
             answer["request"] = request.into();
-            answer[crate::approval::PENDING] = request.into();
             answer["repeated"] = true.into();
-            return Ok(answer);
+            return Ok(Dispatched {
+                answer,
+                approval: Some(request.into()),
+            });
         }
         if found["done"].as_bool() != Some(true) {
             return Err(AppError::conflict("once.in_flight"));
         }
-        return Ok(serde_json::json!({ "id": found["written"], "repeated": true }));
+        return Ok(Dispatched::done(
+            serde_json::json!({ "id": found["written"], "repeated": true }),
+        ));
     }
 
-    let result = std::panic::AssertUnwindSafe(registry.call(ctx, name, input))
+    let result = std::panic::AssertUnwindSafe(registry.dispatch(ctx, name, input))
         .catch_unwind()
         .await
         .map_err(|_| {
@@ -320,11 +339,9 @@ async fn keyed(
             AppError::internal("shell.failed")
         })?;
     match result {
-        Ok(answer) => {
-            // Only the approvals door says a write was asked for and not
-            // made. A record may have a `waiting` of its own.
-            let approval = crate::approval::pending(&answer);
-            let written = answer
+        Ok(did) => {
+            let written = did
+                .answer
                 .get("id")
                 .and_then(|id| id.as_str())
                 .map(str::to_string);
@@ -339,8 +356,8 @@ async fn keyed(
                      SET done = $done, written = $written ?? NONE, approval = $approval ?? NONE",
                 )
                 .bind("id", &id)
-                .bind("done", approval.is_none())
-                .bind("approval", approval)
+                .bind("done", did.approval.is_none())
+                .bind("approval", did.approval.as_deref())
                 .bind("written", written)
                 .run()
                 .await;
@@ -350,7 +367,7 @@ async fn keyed(
                 // twice, which is the side to be wrong on.
                 tracing::error!(code = %err.code, action = name, "a retry key was not marked done");
             }
-            Ok(answer)
+            Ok(did)
         }
         Err(refused) => {
             let given_back = ctx

@@ -18,7 +18,9 @@ export type ReviewStep = {
 
 export type ReviewRequest = {
   key?: string;
-  receive: (result: Record<string, unknown>) => void;
+  /** The answer and, when the door said the write waits for another person,
+   *  the request it waits for. Nothing in the answer itself says that. */
+  receive: (result: Record<string, unknown>, approval?: string) => void;
 };
 export type SendStep = (
   action: string,
@@ -43,10 +45,10 @@ export function clearsFields(action?: string): boolean {
   return !!action && !/\.(create|add|record)(_|$)/.test(action);
 }
 
-/** The approvals door puts this on the answer of a write that was asked for
- *  and not made (`approval::PENDING`). A record's own `waiting` field says
- *  nothing about approval. */
-const PENDING = "$approval";
+/** The door's header on the answer of a write that was asked for and not made:
+ *  the request's id (`dispatch.rs`). It stands beside the answer, so no field a
+ *  module answers with can be taken for it. */
+export const APPROVAL = "x-xl-approval";
 
 // The input determines which fields are present. A missing screen label
 // must never make a field disappear, and a masked value stays masked.
@@ -154,6 +156,7 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
     setError(null);
     try {
       let body: Record<string, unknown> = {};
+      let approval: string | undefined;
       let wrongCompany = false;
       let moved = false;
       const ok = await send(step.action, step.input, undefined, "steps", (reason) => {
@@ -161,7 +164,7 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
         moved = reason.code === "agents.review_moved";
         setError(reason);
       },
-        { key, receive: (result) => { body = result; } });
+        { key, receive: (result, request) => { body = result; approval = request; } });
       // Nothing was written, and the old values can no longer be.
       if (!ok && moved) await renew().catch(() => false);
       if (!ok && (wrongCompany || moved)) {
@@ -170,7 +173,7 @@ export function confirmation(original: ReviewStep, send: SendStep, review?: {
         setState("ready");
         return false;
       }
-      if (ok && typeof body[PENDING] === "string") {
+      if (ok && approval) {
         repeated = body.repeated === true;
         setState(body.refused ? "refused" : body.approved ? "approved" : "approval");
         return false;

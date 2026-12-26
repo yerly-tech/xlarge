@@ -37,6 +37,7 @@ import { describe } from "./workspace";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
 import { PosOffline } from "./pos-offline";
+import { APPROVAL } from "./assistant-step";
 import {
   answerKept,
   attemptOf,
@@ -614,7 +615,7 @@ export function createSurface(
         refused(errorOf(body));
         return false;
       }
-      review?.receive((body ?? {}) as Record<string, unknown>);
+      review?.receive((body ?? {}) as Record<string, unknown>, response.headers.get(APPROVAL) ?? undefined);
       if (!ofTheCard(action)) events.acted?.(action);
       return true;
     }

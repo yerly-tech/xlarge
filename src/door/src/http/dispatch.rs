@@ -220,10 +220,10 @@ pub async fn dispatch_from(
         // A write sent again with the same key lands once (spec 032).
         if unnamed {
             api.registry
-                .call(&ctx, &request.name, request.context)
+                .dispatch(&ctx, &request.name, request.context)
                 .await
         } else {
-            xlarge_platform::once::call(
+            xlarge_platform::once::dispatch(
                 &api.registry,
                 &ctx,
                 &request.name,
@@ -234,7 +234,7 @@ pub async fn dispatch_from(
         }
     })
     .await;
-    let result = result?;
+    let did = result?;
     if let Some(chunks) = chunks {
         return Ok(answer_chunks(chunks));
     }
@@ -255,7 +255,31 @@ pub async fn dispatch_from(
         };
         product().traffic(&api.db, act, None).await;
     }
-    Ok(answer_json(result))
+    let mut response = answer_json(did.answer);
+    if let Some(request) = &did.approval {
+        says_it_waits(response.headers_mut(), request);
+    }
+    Ok(response)
+}
+
+/// Names the approval request a write waits for, on the answer of one that was
+/// asked for and not made. Beside the answer and not in it, so that no field of
+/// a module's can be taken for it. The client reads the same name
+/// (`assistant-step.ts`).
+pub const APPROVAL: HeaderName = HeaderName::from_static("x-xl-approval");
+
+fn says_it_waits(headers: &mut HeaderMap, request: &str) {
+    let Ok(request) = axum::http::HeaderValue::from_str(request) else {
+        tracing::error!("an approval request's id is not a header's text");
+        return;
+    };
+    headers.insert(APPROVAL, request);
+    // An app with an origin of its own (spec 073) reads a header only when
+    // the answer says it may.
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        axum::http::HeaderValue::from_static("x-xl-approval"),
+    );
 }
 
 /// A list answer whose page was written straight into one buffer (spec 176).
