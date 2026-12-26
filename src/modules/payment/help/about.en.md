@@ -28,7 +28,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 - An invoice's payment that came by PayTR's notice reads **The system, not a person** as the one who recorded it.
 - A PayTR payment made in test mode reads **Test, no money**, and its reference on the invoice begins with TEST.
 - A test payment closes its invoice as real money does. To undo it, open the payment from the invoice: the owner or a manager presses **Void the payment** and gives a reason, and the invoice is owed again. Its pay link stays used, so test with an invoice your customer will not pay with PayTR.
-- A PayTR payment is given back in PayTR's own panel.
+- A PayTR payment is given back in PayTR's own panel. If you do that after the payment is on the invoice, you are not told here: open the payment from the invoice, press **Void the payment**, and if you gave back only a part, record what you kept as a payment by card. If PayTR says it gave money back before that, the payment is listed under **PayTR payments to look at** and is not put on the invoice by itself.
 - A live workspace cannot turn Demo on.
 - **Live** sends iyzico to its live host. Off uses the sandbox.
 - A transfer shows the IBAN of the company the quote or invoice belongs to, never another company's. You can name an IBAN only for a company you belong to.

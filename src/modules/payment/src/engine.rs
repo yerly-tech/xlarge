@@ -587,6 +587,8 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<()> {
     Ok(())
 }
 
+/// What a write answers when PayTR said meanwhile that the money was given back.
+const RETURNED: &str = r#"{"code":"payment.paytr_given_back"}"#;
 /// What a write answers when another delivery already named this row's
 /// invoice payment: nothing more is recorded.
 const PAID_ALREADY: &str = r#"{"code":"payment.cannot_move","field":"invoicePayment"}"#;
@@ -689,7 +691,10 @@ async fn write_the_invoice_payment(
 ) -> Result<()> {
     ctx.handle()
         .guarded(format!(
-            "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
+            "IF !$even_dealt AND type::record('payment_try', $order).returned_at != NONE {{
+                 THROW '{RETURNED}'
+             }};
+             LET $taken = (UPDATE type::record('payment_transaction', $id) SET
                  invoice_payment = $payment, fee_posted = fee_posted OR $posted,
                  unrecorded = NONE, version = version + 1
              WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = ''
@@ -699,6 +704,10 @@ async fn write_the_invoice_payment(
             written.statement
         ))
         .bind("id", row.id.clone())
+        .bind(
+            "order",
+            row.provider_ref.as_ref().unwrap_or(&row.id).clone(),
+        )
         .bind("payment", payment)
         .bind("posted", posted)
         .bind("even_dealt", even_dealt)

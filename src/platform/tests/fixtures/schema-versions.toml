@@ -170,7 +170,7 @@ extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab
 [[module]]
 key = "identity"
 schema_version = 112
-schema_sha256 = "ead2e99acd124ba99d9d11c058a65806b56c4730f6e63294f4e2c3ef882288c1"
+schema_sha256 = "ca14b23da9d1950ff811fd55e7aa892809d7e36ac70b332ba155f0ee0092f0a8"
 
 [[module]]
 key = "inspection"
@@ -235,7 +235,7 @@ extends_sha256 = "024ff1d31e83de45db421dde4f5dce053156836f553cbc0ed9b6aa5bb0df99
 [[module]]
 key = "payment"
 schema_version = 14
-schema_sha256 = "e097cf856e185e344b6a92b86e40d8faef8ae487031cdecc2b61ef74e1a68f7a"
+schema_sha256 = "b4f7323a65a4a57170b8cbbd7361ad90e1bcf179ce65117d8045607574eab59a"
 extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb8238f"
 
 [[module]]

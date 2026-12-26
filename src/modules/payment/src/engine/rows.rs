@@ -45,6 +45,7 @@ pub(super) async fn enabled(handle: &Handle, kind: &str) -> Result<bool> {
 pub(super) struct Settled {
     pub(super) id: String,
     pub(super) state: String,
+    pub(super) provider_ref: Option<String>,
     pub(super) amount_kurus: i64,
     pub(super) fee_kurus: i64,
     pub(super) provider: String,
@@ -67,7 +68,7 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, state, amount_kurus, fee_kurus, provider,
+            "SELECT record::id(id) AS id, state, provider_ref, amount_kurus, fee_kurus, provider,
                     document_kind, document_id, invoice_payment, fee_profile, fee_posted,
                     done_on, test, unrecorded, dealt_at != NONE AS dealt
              FROM ONLY type::record('payment_transaction', $id)",

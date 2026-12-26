@@ -711,15 +711,17 @@ async fn an_answer_that_does_not_fit_is_left_to_a_person() -> Result<()> {
         (known("12", "12", ""), "payment.not_settled"),
         (known("1200", "1100", ""), "payment.not_settled"),
         (known("1.200", "1.200", ""), "payment.provider_bad_answer"),
-        (
-            known("1200", "1200", r#","returns":[{"return_amount":"1200"}]"#),
-            "payment.paytr_given_back",
-        ),
         ("not json".into(), "payment.provider_bad_answer"),
         (
             r#"{"status":"error","err_no":"001","err_msg":"made up"}"#.into(),
             "payment.provider_refused",
         ),
+        (
+            known("1200", "1200", r#","returns":[{"return_amount":"1200"}]"#),
+            "payment.paytr_given_back",
+        ),
+        // Said once, it is not forgotten for what PayTR answers after.
+        ("not json".into(), "payment.paytr_given_back"),
     ] {
         road.paytr.knows(&order, &answer);
         assert_eq!(road.ask().await?.waiting, 1, "{answer}");

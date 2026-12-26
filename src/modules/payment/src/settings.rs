@@ -115,7 +115,7 @@ pub async fn shown(ctx: &Ctx) -> Result<Shown> {
             });
         providers.push(shown_of(row, keys.as_ref()));
     }
-    let (look_at, look_at_cut) = crate::engine::newest_to_look_at(ctx).await?;
+    let (look_at, look_at_cut) = crate::engine::newest_to_look_at(ctx, None).await?;
     let dealt_with = crate::engine::dealt(ctx).await?;
     Ok(Shown {
         any_dealt_with: !dealt_with.is_empty(),

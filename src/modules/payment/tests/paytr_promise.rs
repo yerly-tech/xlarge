@@ -347,7 +347,11 @@ async fn a_person_marks_an_unplaced_payment_as_dealt_with() -> Result<()> {
     .await?;
     assert_eq!(road.unplaced().await?.len(), 2);
     let choices = road.ready.call("payment.to_deal_with", json!({})).await?;
-    assert_eq!(choices.as_array().map(Vec::len), Some(2), "{choices}");
+    assert_eq!(
+        choices["rows"].as_array().map(Vec::len),
+        Some(2),
+        "{choices}"
+    );
     for one in [order.as_str(), second] {
         road.ready
             .call("payment.dealt_with", json!({ "order": one }))
@@ -656,6 +660,101 @@ async fn a_late_notice_does_not_clear_a_refund_made_at_paytr() -> Result<()> {
         job(&road, &ctx).await?;
         assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
         assert_eq!(road.payments().await?, 0);
+    }
+    Ok(())
+}
+
+/// Rings when the status page was asked, and lets it answer.
+#[derive(Clone, Default)]
+struct Held {
+    asked: std::sync::Arc<tokio::sync::Notify>,
+    answer: std::sync::Arc<tokio::sync::Notify>,
+}
+
+fn held(paytr: &fake::Fake) -> Held {
+    let held = Held::default();
+    let of = held.clone();
+    paytr.answers_after(async move {
+        of.asked.notify_one();
+        of.answer.notified().await;
+    });
+    held
+}
+
+/// PayTR's status page names a return of this much, of a test's 1200 lira.
+fn returned(amount: &str) -> String {
+    format!(
+        r#"{{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"1","returns":[{{"return_amount":"{amount}"}}]}}"#
+    )
+}
+
+/// The invoice refused the money first, and then PayTR said it was given back.
+/// When the invoice could take it again, the job leaves it to a person.
+#[tokio::test]
+async fn a_return_stops_the_job_from_recording_what_was_refused() -> Result<()> {
+    let road = Road::open(false).await?;
+    let began = Utc::now();
+    road.at(began);
+    let order = road.start().await?;
+    road.at(began + Duration::minutes(6));
+    let ctx = machine(&road).await?;
+    let held = held(&road.paytr);
+    road.paytr.knows(&order, &returned("45"));
+    broken(&road, "invoice_payment", "$event = 'CREATE'").await?;
+    let settled = async {
+        held.asked.notified().await;
+        let said = engine::paytr_told(&ctx, &fake::paid(&order, AMOUNT)).await;
+        held.answer.notify_one();
+        said
+    };
+    let (asked, said) = tokio::join!(job(&road, &ctx), settled);
+    asked?;
+    assert_eq!(said?.said, Said::Paid);
+    mended(&road, "invoice_payment").await?;
+    for _ in 0..2 {
+        job(&road, &ctx).await?;
+        assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
+        assert_eq!(road.payments().await?, 0);
+    }
+    Ok(())
+}
+
+/// The invoice was paid another way, or cancelled, while PayTR's page is open:
+/// nobody is sent there any more, and PayTR is still asked about the order.
+#[tokio::test]
+async fn an_open_page_is_not_offered_for_a_document_that_owes_nothing() -> Result<()> {
+    for cancelled in [false, true] {
+        let road = Road::open(false).await?;
+        let began = Utc::now();
+        road.at(began);
+        let order = road.start().await?;
+        let before = engine::pay_page(road.ctx(), &road.link).await?;
+        assert!(before.page.is_some());
+        if cancelled {
+            let version = invoices::get(&road.ready.handle, &road.invoice)
+                .await?
+                .row
+                .version;
+            invoices::cancel(
+                road.ctx(),
+                xlarge_module_invoice::model::At {
+                    id: road.invoice.clone(),
+                    version,
+                },
+            )
+            .await?;
+        } else {
+            pay_in_cash(&road, 1200).await?;
+        }
+        for _ in 0..2 {
+            let after = engine::pay_page(road.ctx(), &road.link).await?;
+            assert_eq!(after.page, None, "cancelled {cancelled}");
+            assert_eq!(after.standing, Standing::Waiting);
+            // The payer presses the button of a page opened before.
+            assert_eq!(road.start().await?, order);
+        }
+        road.at(began + Duration::minutes(6));
+        assert_eq!(job(&road, &machine(&road).await?).await?.asked, 1);
     }
     Ok(())
 }

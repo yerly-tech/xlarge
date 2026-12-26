@@ -541,6 +541,11 @@ async fn call(server: &Fixture, token: &str, action: &str, context: Value) -> Va
 
 /// A real issued invoice of 120.00 and the page its payer is sent to.
 async fn issued(server: &Fixture, owner: &str) -> (Value, String) {
+    issued_for(server, owner, "100").await
+}
+
+/// The same at this price without its 20% of tax.
+async fn issued_for(server: &Fixture, owner: &str, price: &str) -> (Value, String) {
     let partner = call(
         server,
         owner,
@@ -562,7 +567,7 @@ async fn issued(server: &Fixture, owner: &str) -> (Value, String) {
         owner,
         "invoice.add_line",
         json!({ "id": id, "description": "Analysis", "qty": "1",
-                "unitPrice": "100", "vatCode": "KDV20" }),
+                "unitPrice": price, "vatCode": "KDV20" }),
     )
     .await;
     let now = call(server, owner, "invoice.invoice", json!({ "id": id })).await;
@@ -759,4 +764,244 @@ async fn the_payer_reads_the_company_that_issued_the_invoice() {
     assert!(theirs.page.contains("North &amp; Sons"), "{}", theirs.page);
     let ours = open(&server, &first, "en").await;
     assert!(!ours.page.contains("North"), "{}", ours.page);
+}
+
+/// A live store's invoice of 1200.00 with its page open, and a fee on the
+/// payment.
+struct Live {
+    server: Fixture,
+    owner: String,
+    ctx: Ctx,
+    invoice: Value,
+    uri: String,
+    order: String,
+}
+
+const GIVEN_BACK: &str = "payment.paytr_given_back";
+
+impl Live {
+    async fn open(paytr: &Fake) -> Self {
+        let server = ready().await;
+        paytr_on(&server, true).await;
+        let owner = server.owner().await;
+        let ctx = machine(&server).await;
+        let (invoice, uri) = issued_for(&server, &owner, "1000").await;
+        rows(
+            &ctx,
+            "UPDATE payment_transaction SET fee_kurus = 37, fee_profile = 'payment.fee',
+                 version = version + 1;
+             UPSERT type::record('posting_profile', 'payment.fee') SET lines = [
+                 { side: 'debit', amount: 'fee', account: '100', partner: false },
+                 { side: 'credit', amount: 'fee', account: '102', partner: false }]",
+        )
+        .await;
+        send(&server, &uri, PAYER).await;
+        let order = paytr.opened().last().cloned().expect("an order");
+        Self {
+            server,
+            owner,
+            ctx,
+            invoice,
+            uri,
+            order,
+        }
+    }
+
+    async fn job(&self) {
+        rows(
+            &self.ctx,
+            "UPDATE payment_try SET next_ask_at = time::now() - 1m WHERE state = 'open'",
+        )
+        .await;
+        crate::modules::registry()
+            .expect("a registry")
+            .call(&self.ctx, "payment.ask_paytr", json!({}))
+            .await
+            .expect("asked");
+    }
+
+    /// PayTR's signed success of a live store.
+    async fn paid(&self) {
+        let body = fake::notice(
+            &self.order,
+            "success",
+            120_000,
+            "&payment_amount=120000&currency=TL",
+        );
+        assert_eq!(
+            told(&self.server, body).await,
+            (StatusCode::OK, "OK".into())
+        );
+    }
+
+    /// Why each payment is in the settings list.
+    async fn listed(&self) -> Vec<String> {
+        let shown = call(&self.server, &self.owner, "payment.settings", json!({})).await;
+        shown["lookAt"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|row| row["why"].as_str().expect("why").to_string())
+            .collect()
+    }
+
+    /// How many payments the invoice has, whether it is paid, and whether a
+    /// fee was posted.
+    async fn stands(&self) -> (usize, Value, Value) {
+        let invoice = call(
+            &self.server,
+            &self.owner,
+            "invoice.invoice",
+            json!({ "id": self.invoice }),
+        )
+        .await;
+        let payment = rows(&self.ctx, "SELECT fee_posted FROM payment_transaction").await;
+        (
+            invoice["payments"].as_array().expect("payments").len(),
+            invoice["paymentState"].clone(),
+            payment[0]["fee_posted"].clone(),
+        )
+    }
+
+    async fn deal_with(&self) {
+        call(
+            &self.server,
+            &self.owner,
+            "payment.dealt_with",
+            json!({ "order": self.order }),
+        )
+        .await;
+    }
+}
+
+/// Rings when the status page was asked, and lets it answer.
+#[derive(Clone, Default)]
+struct Held {
+    asked: std::sync::Arc<tokio::sync::Notify>,
+    answer: std::sync::Arc<tokio::sync::Notify>,
+}
+
+fn held(paytr: &Fake) -> Held {
+    let held = Held::default();
+    let of = held.clone();
+    paytr.answers_after(async move {
+        of.asked.notify_one();
+        of.answer.notified().await;
+    });
+    held
+}
+
+fn returned(amount: &str) -> String {
+    format!(
+        r#"{{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"0","returns":[{{"return_amount":"{amount}"}}]}}"#
+    )
+}
+
+/// PayTR said that money was given back, and then it could not be reached, or
+/// refused another try of the same order. The success it says late does not
+/// put the money on the invoice, and only a person takes it off the list.
+async fn a_known_return_stays(amount: &str, outage: bool) {
+    let paytr = Fake::new();
+    stand_in_for_this_task(paytr.egress(), async {
+        let what = format!("{amount} outage {outage}");
+        let live = Live::open(&paytr).await;
+        paytr.knows(&live.order, &returned(amount));
+        live.job().await;
+        assert_eq!(live.listed().await, [GIVEN_BACK], "{what}");
+        let page = open(&live.server, &live.uri, "en").await;
+        assert!(!page.page.contains("paytr.com"), "{what}: {}", page.page);
+        if outage {
+            paytr.is_down(true);
+            live.job().await;
+        } else {
+            let body = fake::notice(
+                &live.order,
+                "failed",
+                120_000,
+                "&failed_reason_code=6&failed_reason_msg=made+up",
+            );
+            assert_eq!(told(&live.server, body).await.0, StatusCode::OK, "{what}");
+        }
+        assert_eq!(live.listed().await, [GIVEN_BACK], "{what}");
+        let open_yet = (0, json!("open"), json!(false));
+        for _ in 0..2 {
+            live.paid().await;
+            assert_eq!(live.stands().await, open_yet, "{what}");
+            assert_eq!(live.listed().await, [GIVEN_BACK], "{what}");
+            live.job().await;
+        }
+        live.deal_with().await;
+        live.paid().await;
+        live.job().await;
+        assert_eq!(live.stands().await, open_yet, "{what}");
+        assert!(live.listed().await.is_empty(), "{what}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_known_return_outlives_an_outage() {
+    a_known_return_stays("1200", true).await;
+    a_known_return_stays("45", true).await;
+}
+
+#[tokio::test]
+async fn a_known_return_outlives_a_refusal() {
+    a_known_return_stays("1200", false).await;
+    a_known_return_stays("45", false).await;
+}
+
+/// A person dealt with the return before the success came: it is not listed
+/// again, and the money is not put on the invoice.
+#[tokio::test]
+async fn a_return_dealt_with_early_stays_dealt_with() {
+    let paytr = Fake::new();
+    stand_in_for_this_task(paytr.egress(), async {
+        let live = Live::open(&paytr).await;
+        paytr.knows(&live.order, &returned("1200"));
+        live.job().await;
+        live.deal_with().await;
+        assert!(live.listed().await.is_empty());
+        live.job().await;
+        live.paid().await;
+        live.job().await;
+        assert!(live.listed().await.is_empty());
+        assert_eq!(live.stands().await, (0, json!("open"), json!(false)));
+    })
+    .await;
+}
+
+/// The job asked, the notice settled the invoice, and then PayTR's answer came
+/// with a return in it: the order is listed, and the invoice's payment is left
+/// for a person.
+#[tokio::test]
+async fn a_return_that_comes_after_the_notice_is_listed() {
+    for amount in ["1200", "45"] {
+        let paytr = Fake::new();
+        stand_in_for_this_task(paytr.egress(), async {
+            let live = Live::open(&paytr).await;
+            paytr.knows(&live.order, &returned(amount));
+            let held = held(&paytr);
+            tokio::join!(live.job(), async {
+                held.asked.notified().await;
+                live.paid().await;
+                held.answer.notify_one();
+            });
+            for _ in 0..2 {
+                assert_eq!(live.listed().await, [GIVEN_BACK], "{amount}");
+                assert_eq!(
+                    live.stands().await,
+                    (1, json!("paid"), json!(true)),
+                    "{amount}"
+                );
+                live.job().await;
+                live.paid().await;
+            }
+            live.deal_with().await;
+            live.paid().await;
+            live.job().await;
+            assert!(live.listed().await.is_empty(), "{amount}");
+        })
+        .await;
+    }
 }

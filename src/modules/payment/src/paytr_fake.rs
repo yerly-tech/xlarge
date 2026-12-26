@@ -25,7 +25,11 @@ struct State {
     sent: Vec<(String, String)>,
     refusing: bool,
     down: bool,
+    held: Option<Wait>,
 }
+
+/// What an answer waits for.
+type Wait = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// The stand-in. A clone is the same PayTR.
 #[derive(Clone, Default)]
@@ -72,13 +76,28 @@ impl Fake {
         self.with(|state| state.down = down);
     }
 
+    /// The status page answers the next question once this is over.
+    pub fn answers_after(&self, wait: impl Future<Output = ()> + Send + 'static) {
+        self.with(|state| state.held = Some(Box::pin(wait)));
+    }
+
     pub fn egress(&self) -> Egress {
         let resolve: Resolve =
             Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
         let fake = self.clone();
         let send: Deliver = Arc::new(move |outgoing| {
             let fake = fake.clone();
-            Box::pin(async move { fake.answer(&outgoing) })
+            Box::pin(async move {
+                let held = if outgoing.url.ends_with("/odeme/durum-sorgu") {
+                    fake.with(|state| state.held.take())
+                } else {
+                    None
+                };
+                if let Some(held) = held {
+                    held.await;
+                }
+                fake.answer(&outgoing)
+            })
         });
         Egress::stand_in(resolve, send)
     }

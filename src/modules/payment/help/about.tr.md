@@ -28,7 +28,7 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 - PayTR'nin bildirimiyle gelen bir fatura tahsilatında kaydeden olarak **Sistem (bir kişi değil)** yazar.
 - Test modunda yapılan bir PayTR ödemesi **Test, para yok** diye görünür ve faturadaki referansı TEST ile başlar.
 - Test ödemesi de faturasını gerçek para gibi kapatır. Geri almak için faturadan tahsilatı açın: sahip ya da yönetici gerekçesini yazıp **Tahsilatı iptal et**'e basar ve fatura yeniden açılır. Ödeme bağlantısı kullanılmış kalır; bu yüzden testi, müşterinizin PayTR ile ödemeyeceği bir faturayla yapın.
-- Bir PayTR ödemesi PayTR'nin kendi panelinden iade edilir.
+- Bir PayTR ödemesi PayTR'nin kendi panelinden iade edilir. İadeyi ödeme faturaya kaydedildikten sonra yaparsanız burada haberiniz olmaz: faturadaki tahsilatı kendiniz iptal edin, yalnız bir kısmını iade ettiyseniz sizde kalan tutarı kartla tahsilat olarak yeniden girin. PayTR iadeyi daha önce bildirirse ödeme **Bakılacak PayTR ödemeleri** altında listelenir ve faturaya kendiliğinden kaydedilmez.
 - Canlı bir çalışma alanı Demo'yu açamaz.
 - **Canlı**, iyzico'yu canlı adresine gönderir. Kapalıyken deneme adresi kullanılır.
 - Havale, teklifin ya da faturanın ait olduğu şirketin IBAN'ını gösterir, hiçbir zaman başka bir şirketinkini göstermez. Yalnızca üyesi olduğunuz bir şirket için IBAN adlandırabilirsiniz.

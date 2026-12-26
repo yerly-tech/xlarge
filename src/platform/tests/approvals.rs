@@ -1813,6 +1813,7 @@ async fn whoever_acted_has_a_name() -> Result<()> {
         (owner.as_str(), Some("owner@example.com")),
         ("system", Some("identity.the_machine")),
         ("operator", Some("identity.the_operator")),
+        ("console:7", Some("identity.the_operator")),
         ("script:one", Some("identity.a_script")),
         ("dealer:one", Some("identity.a_dealer")),
         ("portal:one", Some("identity.a_visitor")),

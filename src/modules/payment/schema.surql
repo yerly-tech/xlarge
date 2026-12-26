@@ -222,6 +222,11 @@ DEFINE FIELD OVERWRITE reason ON payment_try TYPE option<string>
 DEFINE FIELD OVERWRITE unplaced ON payment_try TYPE option<string>
     ASSERT $value = NONE OR $value IN ['payment.paytr_paid_twice', 'payment.paytr_closed',
         'payment.paytr_given_back'];
+-- When PayTR first said that money of this order was given back in its own
+-- panel, all of it or a part. What is known of a return is never forgotten:
+-- no later answer, outage or notice takes it away, and the money is not put on
+-- an invoice by itself. A person deals with it (`dealt_by`).
+DEFINE FIELD OVERWRITE returned_at ON payment_try TYPE option<datetime>;
 -- What notices did to this order that the audit chain does not say yet, in
 -- the order they did it: each is added with it, and taken out once the chain
 -- has its line.
@@ -248,6 +253,9 @@ DEFINE FIELD OVERWRITE trouble ON payment_try TYPE option<string>
     ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 80);
 DEFINE INDEX OVERWRITE payment_try_holds ON payment_try FIELDS holds UNIQUE;
 DEFINE INDEX OVERWRITE payment_try_payment ON payment_try FIELDS payment;
+DEFINE EVENT OVERWRITE payment_try_return_stays ON TABLE payment_try
+    WHEN $event = "UPDATE" AND $before.returned_at != NONE AND $after.returned_at = NONE
+    THEN { THROW '{"code":"payment.cannot_move","field":"returnedAt"}' };
 -- Money PayTR collected stays collected: a paid order does not move.
 DEFINE EVENT OVERWRITE payment_try_paid_stays ON TABLE payment_try
     WHEN $event = "UPDATE" AND $before.state = 'paid' AND $after.state != 'paid'

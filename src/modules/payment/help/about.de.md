@@ -28,7 +28,7 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 - Bei einer Rechnungszahlung, die durch die Meldung von PayTR kam, steht als Erfasser **Das System (keine Person)**.
 - Eine PayTR-Zahlung im Testmodus zeigt **Test, kein Geld**, und ihre Referenz auf der Rechnung beginnt mit TEST.
 - Eine Testzahlung schließt ihre Rechnung wie echtes Geld. Um sie zurückzunehmen, öffnen Sie die Zahlung von der Rechnung aus: Der Inhaber oder ein Manager drückt **Zahlung stornieren** und nennt einen Grund, und die Rechnung ist wieder offen. Ihr Zahlungs-Link bleibt verbraucht; testen Sie also mit einer Rechnung, die Ihr Kunde nicht mit PayTR bezahlen wird.
-- Eine PayTR-Zahlung geben Sie im Händlerbereich von PayTR zurück.
+- Eine PayTR-Zahlung geben Sie im Händlerbereich von PayTR zurück. Tun Sie das, nachdem die Zahlung auf der Rechnung steht, erfahren Sie es hier nicht: Stornieren Sie die Zahlung auf der Rechnung selbst, und haben Sie nur einen Teil erstattet, erfassen Sie den behaltenen Betrag neu als Kartenzahlung. Meldet PayTR die Erstattung vorher, steht die Zahlung unter **PayTR-Zahlungen zum Prüfen** und kommt nicht von selbst auf die Rechnung.
 - Ein laufender Arbeitsbereich kann Demo nicht einschalten.
 - **Live** schickt iyzico an den Live-Host. Aus verwendet die Sandbox.
 - Eine Überweisung zeigt die IBAN der Firma, zu der das Angebot oder die Rechnung gehört, nie die einer anderen Firma. Sie können eine IBAN nur für eine Firma nennen, der Sie angehören.

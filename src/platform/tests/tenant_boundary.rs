@@ -539,6 +539,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the transaction that names it are one write (spec 185)",
     ),
     (
+        "modules/payment/src/engine/paytr.rs",
+        "statement",
+        "`published::Written::statement` of the invoice module, this code's own \
+         words, or nothing at all; the values travel bound, so PayTR's settlement \
+         and the invoice's payment are one write",
+    ),
+    (
         "modules/payment/src/engine.rs",
         "body",
         "the refund statement this function wrote itself, followed only by the \

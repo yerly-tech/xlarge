@@ -137,13 +137,16 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: false,
             summary: "The PayTR payments a person may mark as dealt with",
             personal: &[],
-            handler: |ctx, _input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
-                    let mut rows = engine::look_at(&ctx).await?;
+                    let page: xlarge_platform::page::Page =
+                        serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+                    let (mut rows, _) = engine::newest_to_look_at(&ctx, page.searched()).await?;
                     rows.retain(|row| row.may_be_dealt_with);
                     let mut seen = std::collections::BTreeSet::new();
                     rows.retain(|row| seen.insert(row.order.clone()));
-                    serde_json::to_value(rows).map_err(|_| AppError::internal("action.bad_output"))
+                    serde_json::to_value(xlarge_platform::page::Listing::of_all(rows, &page))
+                        .map_err(|_| AppError::internal("action.bad_output"))
                 })
             },
         },
