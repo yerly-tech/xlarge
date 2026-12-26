@@ -574,6 +574,7 @@ async fn one_tool(
     };
     let shown_input = crate::registry::redact(input.clone());
     if waits(def) {
+        let input = card::as_its_form_sends(registry, def, input);
         let card = card::prepare(registry, person, def, &input, references).await;
         let step = Step {
             review: None,

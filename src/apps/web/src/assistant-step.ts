@@ -13,7 +13,18 @@ export type ReviewStep = {
   blocked?: string;
   input: Record<string, unknown>;
   opensAfter?: { screen: string; field: string };
-  preview?: Record<string, ReviewColumn & { value: unknown; currency?: string; columns?: Record<string, ReviewColumn> }>;
+  preview?: Record<string, ReviewField>;
+};
+
+/** One field of a card. `records` names, by id, the records whose ids are in
+ *  `value` as they will be stored: an explanation beside it, never the value.
+ *  `unknown` marks a field the action does not have. */
+export type ReviewField = ReviewColumn & {
+  value: unknown;
+  currency?: string;
+  columns?: Record<string, ReviewColumn>;
+  records?: Record<string, string>;
+  unknown?: boolean;
 };
 
 export type ReviewRequest = {
@@ -71,6 +82,8 @@ export function fieldsOf(step: ReviewStep) {
       format: field?.format,
       currency: field?.currency,
       columns: field?.columns,
+      records: Object.entries(field?.records ?? {}).map(([id, name]) => ({ id, name })),
+      unknown: field?.unknown === true,
     };
   });
 }

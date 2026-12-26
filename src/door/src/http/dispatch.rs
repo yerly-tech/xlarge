@@ -268,7 +268,7 @@ pub async fn dispatch_from(
 /// (`assistant-step.ts`).
 pub const APPROVAL: HeaderName = HeaderName::from_static("x-xl-approval");
 
-fn says_it_waits(headers: &mut HeaderMap, request: &str) {
+pub(super) fn says_it_waits(headers: &mut HeaderMap, request: &str) {
     let Ok(request) = axum::http::HeaderValue::from_str(request) else {
         tracing::error!("an approval request's id is not a header's text");
         return;

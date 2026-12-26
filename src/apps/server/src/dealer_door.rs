@@ -367,6 +367,22 @@ async fn shown(handle: &Handle, places: u32, mut held: Held) -> Result<Value> {
     }))
 }
 
+/// A write of a dealer's order, made or refused. One the business put behind an
+/// approval has written nothing, and an order half of which waits is not one a
+/// dealer may count on: it is refused here, and undone as any refusal is.
+async fn made(
+    registry: &xlarge_platform::registry::Registry,
+    ctx: &Ctx,
+    action: &str,
+    input: Value,
+) -> Result<Value> {
+    let did = registry.dispatch(ctx, action, input).await?;
+    match did.approval {
+        None => Ok(did.answer),
+        Some(_) => Err(AppError::conflict("approvals.write_waiting").with("action", action)),
+    }
+}
+
 /// Make the sales order a held order becomes, as the dealer: the order, its
 /// lines at the prices held, and the link between them; undone when any of it
 /// is refused.
@@ -381,38 +397,38 @@ async fn make_the_sales_order(ctx: &Ctx, held: &Held, business: Option<String>) 
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    let made = async {
-        let order = registry
-            .call(
-                ctx,
-                "sales.create_order",
-                json!({ "partner": held.dealer, "note": note }),
-            )
-            .await?;
+    let written = async {
+        let order = made(
+            &registry,
+            ctx,
+            "sales.create_order",
+            json!({ "partner": held.dealer, "note": note }),
+        )
+        .await?;
         let id = order["id"]
             .as_str()
             .ok_or_else(|| AppError::internal("dealers.no_sales_order"))?
             .to_string();
         let lined = async {
             for line in &held.lines {
-                registry
-                    .call(
-                        ctx,
-                        "sales.add_order_line",
-                        json!({
-                            "id": id, "product": line.sku, "qty": line.qty,
-                            "unitPrice": line.price, "vatCode": line.vat,
-                        }),
-                    )
-                    .await?;
-            }
-            registry
-                .call(
+                made(
+                    &registry,
                     ctx,
-                    "dealers.order_made",
-                    json!({ "id": held.id, "salesOrder": id }),
+                    "sales.add_order_line",
+                    json!({
+                        "id": id, "product": line.sku, "qty": line.qty,
+                        "unitPrice": line.price, "vatCode": line.vat,
+                    }),
                 )
-                .await
+                .await?;
+            }
+            made(
+                &registry,
+                ctx,
+                "dealers.order_made",
+                json!({ "id": held.id, "salesOrder": id }),
+            )
+            .await
         };
         if let Err(err) = lined.await {
             // The draft goes, so nothing half-made is left for the business.
@@ -434,7 +450,7 @@ async fn make_the_sales_order(ctx: &Ctx, held: &Held, business: Option<String>) 
         }
         Ok(())
     };
-    if let Err(err) = made.await {
+    if let Err(err) = written.await {
         if let Err(failed) = registry
             .call(ctx, "dealers.order_failed", json!({ "id": held.id }))
             .await
@@ -474,10 +490,14 @@ async fn place(State(api): State<Api>, headers: HeaderMap, body: axum::body::Byt
     }
     let acted = async {
         let registry = crate::modules::registry()?;
-        let answer =
-            xlarge_platform::once::call(&registry, &ctx, "dealers.place_order", input, Some(retry))
+        let key = Some(retry);
+        let did =
+            xlarge_platform::once::dispatch(&registry, &ctx, "dealers.place_order", input, key)
                 .await?;
-        let id = answer["id"]
+        if did.approval.is_some() && !did.answer["id"].is_string() {
+            return Err(AppError::conflict("approvals.write_waiting"));
+        }
+        let id = did.answer["id"]
             .as_str()
             .ok_or_else(|| AppError::internal("dealers.not_held"))?
             .to_string();

@@ -958,6 +958,24 @@ back or ended, and over its calls this hour. A set's words are
 module's actions grow: a set that quietly becomes the whole surface undoes
 ADR 0013.
 
+**A write that calls another write.** Any call may be behind an approval, so a
+success is not always a write that was made. `calling().call(..)` and
+`once::call` are the safe way: when the call leaves an approval request, the
+write whose handler made it waits for that request too, at any depth, and the
+handler does nothing about it. A handler that goes on by itself after such a
+call says so with `dispatch`, and only then is its own outcome its own:
+
+```rust
+let did = calling().dispatch(&ctx, "sales.create_quote", input).await?;
+if let Some(request) = did.approval {
+    // Nothing of the quote is stored yet. This write goes on without it.
+}
+```
+
+Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
+counts `approval` as waiting. A call made in a context of its own
+(`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
+
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure
 the action works out was left out, the module names a read that answers the
@@ -976,12 +994,31 @@ format = "decimal"            # optional: a price keeps every place it has
 currency = "currency"         # optional: the answer's field with the currency
 ```
 
-A field no read answers for is shown by a record's name only when a screen says
-it holds one: `input = "record"` or `"records"` on the form's field, or a
-column bound with `review_field` that has no `format` or names a
-`review_lookup`. The field a write's subject is in counts too, unless a form
-says otherwise. Any other field is shown exactly as it will be stored, so a
-record sent in a field no screen has is shown as its id.
+A field no read answers for is shown by a record's name when the build says it
+holds one: `input = "record"` or `"records"` on the form's field, or a column
+bound with `review_field` that has no `format` or names a `review_lookup`. The
+field a write's subject is in counts too, unless a form says otherwise. Where no
+form has the field and a person decides about the record in it (a merge, a link,
+a move, a removal, an assignment), the module says so itself:
+
+```toml
+[records]
+"partners.merge" = ["id", "other"]     # a write of this module: its fields
+"sales.set_team_members" = ["members"] # a list of ids; `rows.field` for a row's
+```
+
+Any other field is shown exactly as it will be stored. When the whole of it is
+the id of a record this person can read a name of, that name stands beside the
+value, under `records` in the preview, and never in its place. A card has no
+press when a declared field holds a record nobody can name
+(`agents.card_unnamed`), and also when a field that nothing describes does. A
+field that a form describes as words keeps its press: the id is what is stored.
+
+An input is spelled as the browser sends it (`streetNumber`). A field given in
+the screen file's spelling (`street_number`) is put right before the card is
+drawn. One with an underscore that no form has is marked on the card, which then
+has no press (`agents.card_unknown_field`). The registry does not know what each
+action reads, so another misspelled field is shown and not refused.
 
 The read runs as the person, with their role and company. Its answer goes to
 the card alone: the model is not told it and the write's input does not change.

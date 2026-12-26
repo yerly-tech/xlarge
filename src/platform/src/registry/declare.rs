@@ -195,6 +195,33 @@ impl Registry {
         Ok(())
     }
 
+    /// Name the fields of a module's writes that hold a record where no form
+    /// says so, as its `[records]` table does (ADR 0033). A name that is not
+    /// one of the module's writes stops the boot, so a renamed action cannot
+    /// quietly leave its card with a raw id.
+    pub fn declare_records(
+        &mut self,
+        module: &str,
+        records: &std::collections::BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
+        for (action, fields) in records {
+            let write = self.get(action)?;
+            let (name, kind) = (write.name, write.kind);
+            if kind != ActionKind::Write
+                || super::spoken::owner(name) != module
+                || fields.is_empty()
+            {
+                return Err(AppError::internal("registry.bad_records")
+                    .with("module", module)
+                    .with("action", action.as_str()));
+            }
+            for field in fields {
+                self.tables_mut().records.insert((name, field.clone()));
+            }
+        }
+        Ok(())
+    }
+
     /// What the card of this write shows beside its input, when its module
     /// said.
     pub fn review_of(&self, action: &str) -> Option<&crate::manifest::ReviewDecl> {
@@ -329,16 +356,57 @@ impl Registry {
     /// none has the field, it is the one the write's subject is in. A field
     /// nobody describes, or two screens describe differently, holds words.
     pub fn holds_record(&self, action: &str, path: &str) -> bool {
+        self.field_holds(action, path) == super::Holds::Record
+    }
+
+    /// What the build says a field of a write holds: a record, words, or
+    /// nothing at all. Its module's own `[records]` first, then the forms.
+    pub fn field_holds(&self, action: &str, path: &str) -> super::Holds {
         let at = (action.to_string(), path.to_string());
+        if self
+            .get(action)
+            .is_ok_and(|def| self.tables.records.contains(&(def.name, at.1.clone())))
+        {
+            return super::Holds::Record;
+        }
         let mut said = self
             .screens()
             .filter_map(|screen| screen.review_fields.get(&at))
             .peekable();
         if said.peek().is_some() {
-            return said.all(super::ReviewField::is_record);
+            return if said.all(super::ReviewField::is_record) {
+                super::Holds::Record
+            } else {
+                super::Holds::Words
+            };
         }
-        self.subject_of(action)
-            .is_some_and(|subject| subject.id == path)
+        match self.subject_of(action) {
+            Some(subject) if subject.id == path => super::Holds::Record,
+            _ => super::Holds::Unsaid,
+        }
+    }
+
+    /// Whether the build knows a field of this write by this path: it says
+    /// what the field holds, or what a field of each of its rows does.
+    pub(crate) fn knows_field(&self, action: &str, path: &str) -> bool {
+        self.field_holds(action, path) != super::Holds::Unsaid || self.has_rows(action, path)
+    }
+
+    /// Whether the build says what a field of each row under `path` holds.
+    pub(crate) fn has_rows(&self, action: &str, path: &str) -> bool {
+        let of_a_row = |known: &str| {
+            known
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let forms = self
+            .screens()
+            .flat_map(|screen| screen.review_fields.keys())
+            .map(|(of, known)| (of.as_str(), known));
+        let own = self.tables.records.iter().map(|(of, known)| (*of, known));
+        forms
+            .chain(own)
+            .any(|(of, known)| of == action && of_a_row(known))
     }
 
     /// Remember the written guides (spec 150, part D). A screen the build

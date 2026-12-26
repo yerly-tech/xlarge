@@ -2,23 +2,31 @@ use crate::context::Ctx;
 use crate::error::{AppError, Result};
 
 use super::{
-    ActionKind, CALLING, DECIDE, DECLARED, Dispatched, Gate, Registry, When,
+    ASKED, ActionKind, CALLING, DECIDE, DECLARED, Dispatched, Gate, Registry, When,
     complain_if_it_remembered, conceal, is_unnamed, record, record_a_read, redact,
     said_it_changed_nothing, said_it_is_a_preference, the_guest_s_record,
 };
 
 impl Registry {
     /// Run an action. The one place a call enters the product, whoever sent it.
+    ///
+    /// Called from inside a handler, a write that asks for an approval makes
+    /// the handler's own call wait for that request too: a handler that hands
+    /// its input on has made nothing while its child only asked. One that goes
+    /// on by itself says so by calling [`Registry::dispatch`].
     pub async fn call(
         &self,
         ctx: &Ctx,
         name: &str,
         input: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        self.dispatch(ctx, name, input).await.map(|did| did.answer)
+        self.dispatch(ctx, name, input)
+            .await
+            .map(|did| did.handed_on(ctx))
     }
-    /// [`Registry::call`], saying whether the write was made or waits for an
-    /// approval it asked for.
+    /// Run an action and say whether the write was made or waits for an
+    /// approval. From inside a handler this is the explicit way: the caller is
+    /// told that its child waits, and its own outcome is its own.
     pub async fn dispatch(
         &self,
         ctx: &Ctx,
@@ -27,7 +35,10 @@ impl Registry {
     ) -> Result<Dispatched> {
         // A collision a write did not retry, or retried past its time, is
         // nobody's mistake and changed nothing: busy, try again (spec 141).
-        self.call_once(ctx, name, input, false)
+        // What a hook or a rule asks for on the way is not the handler's that
+        // made this call, so its slot is out of reach until a handler runs.
+        ASKED
+            .scope(Default::default(), self.call_once(ctx, name, input, false))
             .await
             .map_err(crate::db::spent)
     }
@@ -273,6 +284,7 @@ impl Registry {
         let asked = |answer| Dispatched {
             answer,
             approval: ctx.waiting_for(),
+            written: false,
         };
         // A write of many records at once waits for a second person's yes
         // where the owner gave `platform.bulk` a tier (spec 133): asked here,
@@ -315,37 +327,35 @@ impl Registry {
             .map(|def| def.permission)
             .chain(self.tables.declared.iter().copied())
             .collect();
-        let result = CALLING
-            .scope(
-                self.clone(),
-                DECLARED.scope(declared, async {
-                    if def.kind == ActionKind::Read {
-                        let deadline = self.read_budget(crate::db::READ_DEADLINE);
-                        match tokio::time::timeout(
-                            deadline,
-                            (def.handler)(ctx.clone(), input.clone()),
-                        )
-                        .await
-                        {
-                            Ok(result) => result,
-                            Err(_) => {
-                                tracing::warn!(
-                                    action = def.name,
-                                    tenant = ctx.tenant().as_str(),
-                                    millis = deadline.as_millis() as u64,
-                                    "a read ran past its deadline and was cut off"
-                                );
-                                Err(AppError::took_too_long("action.took_too_long")
-                                    .with("action", def.name)
-                                    .with("seconds", deadline.as_secs()))
-                            }
-                        }
-                    } else {
-                        (def.handler)(ctx.clone(), input.clone()).await
+        let handler = ASKED.scope(ctx.asking(), async {
+            if def.kind == ActionKind::Read {
+                let deadline = self.read_budget(crate::db::READ_DEADLINE);
+                match tokio::time::timeout(deadline, (def.handler)(ctx.clone(), input.clone()))
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(_) => {
+                        tracing::warn!(
+                            action = def.name,
+                            tenant = ctx.tenant().as_str(),
+                            millis = deadline.as_millis() as u64,
+                            "a read ran past its deadline and was cut off"
+                        );
+                        Err(AppError::took_too_long("action.took_too_long")
+                            .with("action", def.name)
+                            .with("seconds", deadline.as_secs()))
                     }
-                }),
-            )
+                }
+            } else {
+                (def.handler)(ctx.clone(), input.clone()).await
+            }
+        });
+        let result = CALLING
+            .scope(self.clone(), DECLARED.scope(declared, handler))
             .await?;
+        // Read now: what an after-hook or a rule asks for below is not what
+        // this write waits for.
+        let waits = ctx.waiting_for();
         // What this caller may see of it (spec 023).
         let result = if def.kind == ActionKind::Read && self.tables.policies.contains_key(def.name)
         {
@@ -408,7 +418,11 @@ impl Registry {
                 .await
                 .map(Dispatched::done);
         }
-        Ok(asked(result))
+        Ok(Dispatched {
+            answer: result,
+            approval: waits,
+            written: false,
+        })
     }
 
     /// The action an agent proposed, run once a person approved it (spec 211
@@ -484,11 +498,16 @@ impl Registry {
             Some(shown) => crate::review::pressed(&write.action, shown, run).await,
             None => run.await,
         };
+        // Allowed, and it asked for the next approval, such as the one its
+        // module puts on what it changes: nothing is written until that one is
+        // decided. The request names it, so the asker's retry follows it.
+        let next = ran.as_ref().ok().and_then(|did| did.approval.as_deref());
         let how = match &ran {
+            Ok(_) if next.is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
-        let written = ran.as_ref().ok().and_then(|did| did.answer["id"].as_str());
+        let written = next.or_else(|| ran.as_ref().ok().and_then(|did| did.answer["id"].as_str()));
         if let Err(err) =
             crate::approval::ran_with_record(ctx.handle(), &request, &how, written).await
         {
@@ -499,7 +518,9 @@ impl Registry {
             );
         }
         decided["ran"] = serde_json::Value::String(how.clone());
-        if ran.is_err() {
+        if next.is_some() {
+            decided["said"] = serde_json::json!({ "code": "approvals.write_waits_again" });
+        } else if ran.is_err() {
             decided["said"] = serde_json::json!({
                 "code": "approvals.write_refused",
                 "params": { "code": how },

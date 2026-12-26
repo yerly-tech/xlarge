@@ -22,6 +22,7 @@ use crate::error::{AppError, Result};
 mod definitions;
 mod policy;
 mod request;
+mod standing;
 mod waiting;
 
 pub use definitions::definitions;
@@ -34,6 +35,7 @@ pub use request::{
     ApprovedWrite, Asking, Requests, approved_write, ask, asked_for_any, assign_companies,
     belongs_to, ran, requests_in, waiting_under,
 };
+pub(crate) use standing::{Standing, standings};
 pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};
 
 use request::checked;

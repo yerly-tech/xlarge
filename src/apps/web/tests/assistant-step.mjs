@@ -282,7 +282,7 @@ test("a price that moved is not written, and the next press carries the fresh ca
 });
 
 test("a card that cannot be shown whole is never sent", async () => {
-  for (const blocked of ["agents.card_hidden", "agents.card_unread", "agents.card_unnamed"]) {
+  for (const blocked of ["agents.card_hidden", "agents.card_unread", "agents.card_unnamed", "agents.card_unknown_field"]) {
     let sent = 0;
     const card = confirmation({ ...step, blocked }, async () => { sent += 1; return true; });
     assert.equal(await card.take(), false);
@@ -298,4 +298,43 @@ test("a field the write clears is on the card, and one not given is not", () => 
   // Nothing is removed from a record that does not exist yet.
   const made = { ...changed, action: "partners.create" };
   assert.deepEqual(fieldsOf(made).map(({ key }) => key), ["name"]);
+});
+
+test("a record's name stands beside the id that is stored, never in its place", () => {
+  const noted = {
+    action: "sales.create_quote", outcome: "waiting", input: { note: "id-1", door_code: "7", partner: "id-1" },
+    preview: {
+      note: { value: "id-1", records: { "id-1": "Delta Labs" } },
+      door_code: { value: "7", unknown: true },
+      partner: { value: "Delta Labs" },
+    },
+  };
+  assert.deepEqual(fieldsOf(noted).map(({ key, value, records, unknown }) => [key, value, records, unknown]), [
+    ["note", "id-1", [{ id: "id-1", name: "Delta Labs" }], false],
+    ["door_code", "7", [], true],
+    ["partner", "Delta Labs", [], false],
+  ]);
+});
+
+test("a write whose child asked waits, whatever its own answer looks like", async () => {
+  // A plugin's write hands its input on. Its answer names a record as a
+  // finished write's does, and only the door's header says that it waits.
+  const answer = { id: "relayed" };
+  let decided = {};
+  const asked = [];
+  const card = confirmation({ ...step, reviewKey: "review.1.c.n" }, async (action, _, __, ___, ____, review) => {
+    asked.push(action);
+    if (action === "agents.review_status") review.receive(decided);
+    else review.receive(answer, "first-request second-request");
+    return true;
+  });
+  assert.equal(await card.take(), false);
+  assert.equal(card.state(), "approval");
+  decided = { waiting: true };
+  await card.check();
+  assert.equal(card.state(), "approval");
+  decided = { approved: true, id: "q1" };
+  await card.check();
+  assert.equal(card.state(), "approved");
+  assert.deepEqual(asked, [step.action, "agents.review_status", "agents.review_status"]);
 });

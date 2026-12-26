@@ -727,6 +727,12 @@ export function StepReview(props: {
                     <div class="min-w-0">
                       <dt class="font-semibold">{fieldLabel(field.key, field.label)}</dt>
                       <dd class="whitespace-pre-wrap">{field.removed ? t("agents.step.removed") : display(field.value, field.format, field.columns, undefined, field.currency)}</dd>
+                      <For each={field.records}>
+                        {(record) => <dd class="text-xl-muted" data-step-record>{t("agents.step.record", record)}</dd>}
+                      </For>
+                      <Show when={field.unknown}>
+                        <dd class="text-xl-danger" data-step-unknown>{t("agents.step.unknown_field")}</dd>
+                      </Show>
                     </div>
                   )}
                 </For>

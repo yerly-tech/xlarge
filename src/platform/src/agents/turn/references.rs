@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::ReferenceLabel;
+use super::card::NO_NAME;
 use super::told::{id_of, records_in};
 use crate::error::{AppError, Result};
-use crate::registry::{ActionDef, Registry};
+use crate::registry::{ActionDef, Holds, Registry};
 
 /// What one answer of a run left for its reference: the action that answered,
 /// and the one record it answered, if it was one.
@@ -45,6 +46,8 @@ pub struct References {
     /// Names looked up for the person's card, by record id. Never shown to a
     /// model.
     looked_up: BTreeMap<String, String>,
+    /// The records this person could read no name of, when a card asked.
+    nameless: BTreeSet<String>,
 }
 
 /// How long a run's tag is: six letters and digits, drawn.
@@ -74,6 +77,7 @@ impl References {
             values: Vec::new(),
             sets: Vec::new(),
             looked_up: BTreeMap::new(),
+            nameless: BTreeSet::new(),
         }
     }
 
@@ -160,46 +164,80 @@ impl References {
             .map(|kept| kept.action)
     }
 
-    /// Every record id in a write's record fields that has no name yet: one a
-    /// reference of this run stands for, or anything written as the server
-    /// writes an id.
-    pub(super) fn unnamed(
+    /// Every record id in a write's input, with what the build says of the
+    /// fields it stands in: one a reference of this run stands for, or anything
+    /// written as the server writes an id.
+    pub(super) fn ids_in(
         &self,
         registry: &Registry,
         def: &ActionDef,
         mut input: serde_json::Value,
-    ) -> BTreeSet<String> {
-        let mut ids = BTreeSet::new();
-        each_record(registry, def, "", &mut input, &mut |id| {
-            let known = self.answered_by(id).is_some() || crate::ids::is_id(id);
-            if known && self.name(id).is_none() {
-                ids.insert(id.clone());
+    ) -> BTreeMap<String, BTreeSet<Holds>> {
+        let mut ids: BTreeMap<String, BTreeSet<Holds>> = BTreeMap::new();
+        each_string(registry, def, Some(""), &mut input, &mut |holds, text| {
+            if self.is_a_record(text) {
+                ids.entry(text.clone()).or_default().insert(holds);
             }
         });
         ids
     }
 
+    fn is_a_record(&self, text: &str) -> bool {
+        self.answered_by(text).is_some() || self.name(text).is_some() || crate::ids::is_id(text)
+    }
+
+    /// A record nobody could name: marked so where a record goes, and never
+    /// explained anywhere else.
+    pub(super) fn cannot_name(&mut self, id: &str) {
+        self.nameless.insert(id.to_string());
+    }
+
+    /// The name looked up for a record in this run, if there is one.
+    pub(super) fn named(&self, id: &str) -> Option<&str> {
+        (!self.nameless.contains(id))
+            .then(|| self.name(id).map(String::as_str))
+            .flatten()
+    }
+
     /// The fields of a prepared write as the person reads them: a field that
     /// holds a record by its name, any other exactly as it will be stored
-    /// (`Registry::holds_record`), and each with its form's label. `safe` is the input
-    /// with what this person may not read already hidden (`card::prepare`).
+    /// (`Registry::field_holds`), and each with its form's label. The name of a
+    /// record whose id is stored as it is stands apart from the value, in
+    /// `records`. `safe` is the input with what this person may not read
+    /// already hidden (`card::prepare`).
     pub(super) fn preview(
         &self,
         registry: &Registry,
         def: &ActionDef,
-        mut safe: serde_json::Value,
+        safe: serde_json::Value,
     ) -> BTreeMap<String, serde_json::Value> {
-        each_record(registry, def, "", &mut safe, &mut |id| {
-            if let Some(name) = self.name(id) {
-                id.clone_from(name);
-            }
-        });
         let mut fields = BTreeMap::new();
         let serde_json::Value::Object(values) = safe else {
             return fields;
         };
-        for (key, value) in values {
-            fields.insert(key, serde_json::json!({ "value": value }));
+        for (key, mut value) in values {
+            let mut records = BTreeMap::new();
+            // No field is spelled with a dot: one that is would pass for a
+            // row's.
+            let path = (!key.contains('.')).then_some(key.as_str());
+            each_string(registry, def, path, &mut value, &mut |holds, text| {
+                if self.nameless.contains(text) {
+                    if holds == Holds::Record {
+                        *text = NO_NAME.to_string();
+                    }
+                } else if let Some(name) = self.name(text) {
+                    if holds == Holds::Record {
+                        text.clone_from(name);
+                    } else {
+                        records.insert(text.clone(), name.clone());
+                    }
+                }
+            });
+            let mut field = serde_json::json!({ "value": value });
+            if !records.is_empty() {
+                field["records"] = serde_json::json!(records);
+            }
+            fields.insert(key, field);
         }
         for ((action, path), review) in registry.screens().flat_map(|screen| &screen.review_fields)
         {
@@ -379,33 +417,40 @@ impl References {
     }
 }
 
-/// Each string of a write's input in a field that holds a record. `path` is
-/// where `value` stands: a list stands where its field does, so a field of
-/// each row is `rows.field`.
-fn each_record(
+/// Each string of a write's input, with what the build says of the field it is
+/// in. `path` is where `value` stands: a list stands where its field does, so a
+/// field of each row is `rows.field`, and what stands under a key spelled with
+/// a dot is nowhere the build knows (`None`). A key that no field is called by
+/// may be a record's id itself, so it is visited too and kept as it is.
+fn each_string(
     registry: &Registry,
     def: &ActionDef,
-    path: &str,
+    path: Option<&str>,
     value: &mut serde_json::Value,
-    visit: &mut dyn FnMut(&mut String),
+    visit: &mut dyn FnMut(Holds, &mut String),
 ) {
     use serde_json::Value;
     match value {
         Value::Array(items) => items
             .iter_mut()
-            .for_each(|item| each_record(registry, def, path, item, visit)),
-        // No field is spelled with a dot: one that is would pass for a row's.
-        Value::Object(fields) => fields
-            .iter_mut()
-            .filter(|(key, _)| !key.contains('.'))
-            .for_each(|(key, field)| {
-                let path = match path {
-                    "" => key.clone(),
-                    rows => format!("{rows}.{key}"),
-                };
-                each_record(registry, def, &path, field, visit);
-            }),
-        Value::String(text) if registry.holds_record(def.name, path) => visit(text),
+            .for_each(|item| each_string(registry, def, path, item, visit)),
+        Value::Object(fields) => fields.iter_mut().for_each(|(key, field)| {
+            let path = match path {
+                _ if key.contains('.') => None,
+                Some("") => Some(key.clone()),
+                Some(rows) => Some(format!("{rows}.{key}")),
+                None => None,
+            };
+            visit(Holds::Unsaid, &mut key.clone());
+            each_string(registry, def, path.as_deref(), field, visit);
+        }),
+        Value::String(text) => {
+            let holds = match path {
+                Some(path) => registry.field_holds(def.name, path),
+                None => Holds::Unsaid,
+            };
+            visit(holds, text);
+        }
         _ => {}
     }
 }

@@ -621,8 +621,9 @@ impl Tools {
             },
             Caller::Connector { ctx, level } => ((*ctx).clone(), Some(*level)),
         };
-        match registry.call(&ctx, action, input).await {
-            Ok(value) => {
+        match registry.dispatch(&ctx, action, input).await {
+            Ok(did) => {
+                let value = did.answer;
                 // Through a connector, the answer as the owner said the agent
                 // is shown it: masked unless they said whole.
                 let value = match (level, registry.get(action)) {
@@ -634,11 +635,17 @@ impl Tools {
                 // Record text reaches the agent as data, never as
                 // instructions: the one place a tool's answer leaves this door.
                 let value = xlarge_platform::agents::untrusted::marked(value);
+                let mut content = vec![json!({ "type": "text", "text": value.to_string() })];
+                // The product's own words beside the answer, which may name a
+                // record as a finished write's does.
+                if did.approval.is_some() {
+                    content.push(json!({ "type": "text", "text": WAITS }));
+                }
                 result_for(
                     id,
                     json!({
                         "resultType": "complete",
-                        "content": [{ "type": "text", "text": value.to_string() }],
+                        "content": content,
                         "structuredContent": value,
                         "isError": false
                     }),
@@ -648,6 +655,9 @@ impl Tools {
         }
     }
 }
+
+/// What an agent is told of a write that asked for an approval.
+const WAITS: &str = "This write waits for a person's approval. Nothing of it is stored yet.";
 
 /// Whether a tool is offered to this caller. Everything to an agent on this
 /// machine, which is refused at the call as a person would be. To a connector,

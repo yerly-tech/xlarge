@@ -9,6 +9,11 @@ struct FormFields<'a> {
     reviews: std::collections::BTreeMap<(String, String), ReviewField>,
 }
 
+/// A field as the browser sends it, which is not how a screen's file spells it.
+fn wire(field: &str) -> String {
+    xlarge_catalog::surface::camel_case(field)
+}
+
 /// Every submitting form can supply review labels. Only dialog forms
 /// may be filled by a draft (spec 150, B).
 fn form_fields<'a>(
@@ -55,7 +60,10 @@ fn form_fields<'a>(
                     .and_then(toml::Value::as_str)
                     .unwrap_or("record");
                 fields.reviews.insert(
-                    (action.to_string(), format!("{}.{key}", component.id)),
+                    (
+                        action.to_string(),
+                        format!("{}.{}", component.id, wire(key)),
+                    ),
                     ReviewField {
                         label: label.to_string(),
                         format: format.to_string(),
@@ -98,7 +106,7 @@ fn form_fields<'a>(
             .and_then(toml::Value::as_str)
             .unwrap_or_default();
         fields.reviews.insert(
-            (submit.to_string(), field.to_string()),
+            (submit.to_string(), wire(field)),
             ReviewField {
                 label: label.to_string(),
                 format: input.to_string(),

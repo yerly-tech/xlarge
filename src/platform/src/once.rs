@@ -109,6 +109,10 @@ pub(crate) fn check_review(ctx: &Ctx, key: &str) -> Result<()> {
 /// key in a day; a repeat is answered `{ "id": <what the first wrote>,
 /// "repeated": true }`. A read, or a write with no key, is simply called.
 ///
+/// From inside a handler, a write that waits for an approval makes the
+/// handler's own call wait for it, as with [`Registry::call`]; so does a repeat
+/// of one, until it is approved and written.
+///
 /// A key is taken before the write and given back if the write is refused, so
 /// a refused write may be sent again with the same key. One sent again
 /// while the first is still running is told so (`once.in_flight`).
@@ -121,10 +125,11 @@ pub async fn call(
 ) -> Result<serde_json::Value> {
     dispatch(registry, ctx, name, input, key)
         .await
-        .map(|did| did.answer)
+        .map(|did| did.handed_on(ctx))
 }
 
-/// [`call`], saying whether the write was made or waits for an approval. A
+/// [`call`], as [`Registry::dispatch`] is to [`Registry::call`]: it says whether
+/// the write was made or waits for an approval, and its caller decides. A
 /// repeat of one that asked says so too, with where its request stands in the
 /// answer.
 pub async fn dispatch(
@@ -195,44 +200,15 @@ pub async fn dispatch(
 /// A request and its decision survive the process that accepted the press.
 /// Module effects commit with the decision. An action policy runs afterwards,
 /// so an approved request without its execution result is still pending.
-pub(crate) enum Receipt {
-    Done(Option<String>),
-    Waiting,
-    Refused,
-}
+pub(crate) use crate::approval::Standing as Receipt;
 
-async fn decision(ctx: &Ctx, request: &str) -> Result<Receipt> {
-    let mut result = ctx
-        .handle()
-        .conn()
-        .query(
-            "SELECT state, subject, ran, written FROM type::record('approval_request', $request)",
-        )
-        .bind(("request", request.to_owned()))
-        .await
-        .map_err(AppError::from)?;
-    let rows: Vec<serde_json::Value> = result.take(0).map_err(AppError::from)?;
-    let row = rows
-        .first()
-        .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
-    match row["state"].as_str() {
-        Some("rejected") => Ok(Receipt::Refused),
-        Some("approved") => {
-            if row["subject"]
-                .as_str()
-                .and_then(crate::approval::gated_write)
-                .is_some()
-            {
-                match row["ran"].as_str() {
-                    None => return Ok(Receipt::Waiting),
-                    Some("done") => (),
-                    Some(_) => return Ok(Receipt::Refused),
-                }
-            }
-            Ok(Receipt::Done(row["written"].as_str().map(str::to_owned)))
-        }
-        _ => Ok(Receipt::Waiting),
-    }
+async fn decision(ctx: &Ctx, requests: &str) -> Result<Receipt> {
+    crate::approval::standings(ctx.handle(), &[requests.to_owned()])
+        .await?
+        .into_iter()
+        .next()
+        .flatten()
+        .ok_or_else(|| AppError::conflict("agents.review_ended"))
 }
 
 fn status(receipt: Receipt) -> serde_json::Value {
@@ -313,12 +289,15 @@ async fn keyed(
             return Err(AppError::conflict("once.other_action").with("action", name));
         }
         if let Some(request) = found["approval"].as_str() {
-            let mut answer = status(decision(ctx, request).await?);
+            let receipt = decision(ctx, request).await?;
+            let written = matches!(receipt, Receipt::Done(_));
+            let mut answer = status(receipt);
             answer["request"] = request.into();
             answer["repeated"] = true.into();
             return Ok(Dispatched {
                 answer,
                 approval: Some(request.into()),
+                written,
             });
         }
         if found["done"].as_bool() != Some(true) {

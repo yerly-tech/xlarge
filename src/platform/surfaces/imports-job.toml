@@ -65,7 +65,7 @@ format = "number"
 field = "state"
 label = "imports.field.state"
 enum_prefix = "imports.state."
-tones = { waiting = "info", sent = "info", done = "success", failed = "danger", unknown = "neutral", dropped = "neutral" }
+tones = { waiting = "info", sent = "info", approval = "warning", done = "success", failed = "danger", unknown = "neutral", dropped = "neutral" }
 
 [[components.columns]]
 field = "code"

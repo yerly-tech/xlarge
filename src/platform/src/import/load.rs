@@ -3,6 +3,7 @@ use surrealdb::types::SurrealValue;
 
 use std::collections::BTreeMap;
 
+use crate::approval::Standing;
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
@@ -10,8 +11,8 @@ use crate::page::{Cursor, Listing, SortKey, Source};
 use crate::report::defused;
 
 use super::job::{
-    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, PROBLEM_FIELDS, Problem, SEEN, Stored,
-    counted, job, seen_binds, stored,
+    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, NOT_APPROVED, PROBLEM_FIELDS, Problem, SEEN,
+    Stored, WAITS_APPROVAL, asked_for, counted, job, seen_binds, stored,
 };
 use super::reading::{parse, parse_with};
 use super::value::row_input;
@@ -90,14 +91,21 @@ pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
         }
         let outcome = match by_number.get(&n) {
             Some(cells) => match row_input(cells, &mapping, &target, sheet.delimiter) {
-                Ok(row) => registry.call(ctx, &target.action, row).await,
+                Ok(row) => registry.dispatch(ctx, &target.action, row).await,
                 Err(why) => Err(why),
             },
             None => Err(AppError::new("imports.row_gone")),
         };
         match outcome {
-            Ok(made) => {
-                let made = made.get("id").and_then(|v| v.as_str()).map(str::to_string);
+            // Asked and stored nothing: neither made nor refused, and not to
+            // be sent again, or the next step would ask a second time.
+            Ok(did) if did.approval.is_some() => {
+                let mut why = AppError::new(WAITS_APPROVAL);
+                why.field = did.approval;
+                settle(ctx, &input.id, n, "unknown", Some(&why), None, &target).await?;
+            }
+            Ok(did) => {
+                let made = did.answer["id"].as_str().map(str::to_string);
                 settle(ctx, &input.id, n, "done", None, made, &target).await?;
             }
             Err(why) if why.status >= 500 => {
@@ -301,9 +309,12 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
         .query(
             "SELECT n, code, field_label ?? field AS field_label FROM import_row
              WHERE job = type::record('import_job', $job) AND state IN ['failed', 'unknown']
+                   AND code != $asked
              ORDER BY n",
         )
         .bind(("job", id.to_string()))
+        // Neither refused nor lost: one of these may still go in.
+        .bind(("asked", WAITS_APPROVAL))
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -504,6 +515,11 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
         .clone()
         .ok_or_else(|| AppError::new("field.required").on_field("job"))?;
     super::job::job(handle, &job).await?;
+    let asked: BTreeMap<i64, Standing> = asked_for(handle, std::slice::from_ref(&job))
+        .await?
+        .into_iter()
+        .map(|(_, n, standing)| (n, standing))
+        .collect();
     let page = asking.page();
     let after: i64 = match page.cursor.as_deref() {
         None => 0,
@@ -527,7 +543,23 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
-    Ok(Listing::from_probe(rows, &page, |row: &Problem| {
+    let mut listing = Listing::from_probe(rows, &page, |row: &Problem| {
         Cursor::at(row.n.to_string(), row.id.clone())
-    }))
+    });
+    // A row that asked for an approval is what the decision made of it. After
+    // the page is cut, so the cursor stays where the rows are.
+    listing.rows.retain_mut(|row| {
+        let (state, code) = match asked.get(&row.n) {
+            None => return true,
+            Some(Standing::Done(_)) => return false,
+            Some(Standing::Waiting) => ("approval", WAITS_APPROVAL),
+            Some(Standing::Refused) => ("failed", NOT_APPROVED),
+        };
+        row.state = state.into();
+        row.code = Some(code.into());
+        row.field = None;
+        row.field_label = None;
+        true
+    });
+    Ok(listing)
 }

@@ -7,8 +7,10 @@
 //! of this person in words, the card says so and has no press.
 //!
 //! What the person confirms is what is stored. A field the build says holds a
-//! record (`Registry::holds_record`) is shown by the record's name; every other
-//! field is shown as it will be stored, an id in it included.
+//! record (`Registry::field_holds`) is shown by the record's name; every other
+//! field is shown as it will be stored. An id in one is explained by the
+//! record's name, apart from the value. The build does not say of every field
+//! what it holds, so where nothing does, an id nobody can name has no press.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +20,7 @@ use super::{MASKED, References, masked, waits};
 use crate::context::Ctx;
 use crate::entitlement::module_of;
 use crate::error::{AppError, Result};
-use crate::registry::{ActionDef, ActionKind, PERSONAL, Registry, redact};
+use crate::registry::{ActionDef, ActionKind, Holds, PERSONAL, Registry, redact};
 
 /// A field of the write is not this person's to read.
 const HIDDEN: &str = "agents.card_hidden";
@@ -27,8 +29,11 @@ const UNREAD: &str = "agents.card_unread";
 /// A field that holds a record names one this person can read no name of.
 const UNNAMED: &str = "agents.card_unnamed";
 
+/// The action has no field by this name: what is in it would be dropped.
+const UNKNOWN_FIELD: &str = "agents.card_unknown_field";
+
 /// What stands on the card in place of an id nobody could name.
-const NO_NAME: &str = "[unnamed]";
+pub(super) const NO_NAME: &str = "[unnamed]";
 
 #[derive(Default)]
 pub(super) struct Card {
@@ -68,19 +73,39 @@ pub(super) async fn prepare(
         given.retain(|key, _| !fields.contains_key(key));
     }
     let mut unnamed = false;
-    for id in references.unnamed(registry, def, given) {
-        let from = references.answered_by(&id);
-        let name = name_of(registry, person, &id, from).await;
-        unnamed |= name.is_none();
-        references.learn(&id, name.as_deref().unwrap_or(NO_NAME));
+    for (id, holds) in references.ids_in(registry, def, given) {
+        if references.named(&id).is_none() {
+            let from = references.answered_by(&id);
+            match name_of(registry, person, &id, from).await {
+                Some(name) => references.learn(&id, &name),
+                None => references.cannot_name(&id),
+            }
+        }
+        match references.named(&id) {
+            // Somebody may be called by one of the marks below.
+            Some(name) => hidden |= is_a_mark(name),
+            None => unnamed |= holds.iter().any(|holds| *holds != Holds::Words),
+        }
     }
 
     let input = safe.clone();
     let mut preview = references.preview(registry, def, safe);
+    let mut unknown = false;
+    for key in unknown_fields(registry, def, &input) {
+        if let Some(field) = preview.get_mut(&key) {
+            field["unknown"] = true.into();
+            unknown = true;
+        }
+    }
     preview.extend(fields);
-    let blocked = [(hidden, HIDDEN), (unread, UNREAD), (unnamed, UNNAMED)]
-        .into_iter()
-        .find_map(|(is, code)| is.then(|| code.to_string()));
+    let blocked = [
+        (hidden, HIDDEN),
+        (unread, UNREAD),
+        (unknown, UNKNOWN_FIELD),
+        (unnamed, UNNAMED),
+    ]
+    .into_iter()
+    .find_map(|(is, code)| is.then(|| code.to_string()));
     Card {
         preview,
         input,
@@ -95,11 +120,87 @@ pub(super) async fn prepare(
 /// is stored.
 fn holds_a_mark(value: &Value) -> bool {
     match value {
-        Value::String(text) => [MASKED, PERSONAL, "[redacted]", NO_NAME].contains(&text.as_str()),
+        Value::String(text) => is_a_mark(text),
         Value::Array(items) => items.iter().any(holds_a_mark),
         Value::Object(fields) => fields.values().any(holds_a_mark),
         _ => false,
     }
+}
+
+fn is_a_mark(text: &str) -> bool {
+    [MASKED, PERSONAL, "[redacted]", NO_NAME].contains(&text)
+}
+
+/// The input a model wrote, with each field under the name its form sends it.
+/// A screen's file spells a field `street_number` and the browser sends
+/// `streetNumber`, as every action reads it. Only a name a form of this write
+/// has is put right, and only where the right one is free: what is left over is
+/// refused on the card (`unknown_fields`).
+pub(super) fn as_its_form_sends(registry: &Registry, def: &ActionDef, input: Value) -> Value {
+    renamed(registry, def, "", input)
+}
+
+fn renamed(registry: &Registry, def: &ActionDef, path: &str, value: Value) -> Value {
+    match value {
+        Value::Array(items) => items
+            .into_iter()
+            .map(|item| renamed(registry, def, path, item))
+            .collect(),
+        Value::Object(fields) => {
+            let taken: BTreeSet<String> = fields.keys().cloned().collect();
+            fields
+                .into_iter()
+                .map(|(key, field)| {
+                    let sent = crate::error::camel_case(&key);
+                    let right = sent != key
+                        && !taken.contains(&sent)
+                        && registry.knows_field(def.name, &under(path, &sent));
+                    let key = if right { sent } else { key };
+                    let field = renamed(registry, def, &under(path, &key), field);
+                    (key, field)
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into()
+        }
+        other => other,
+    }
+}
+
+fn under(path: &str, key: &str) -> String {
+    match path {
+        "" => key.to_string(),
+        rows => format!("{rows}.{key}"),
+    }
+}
+
+/// The fields of the input this write cannot know, by their first name: spelled
+/// with an underscore, as nothing an action reads is, and in no form. An action
+/// drops such a field without a word. The registry has no list of what each
+/// action reads, so a misspelled name without one is shown on the card and not
+/// refused. A row is held to this only where a form says what a row has: any
+/// other object may be data, keyed by whatever its owner called things.
+fn unknown_fields(registry: &Registry, def: &ActionDef, input: &Value) -> Vec<String> {
+    let unknown = |path: &str, key: &str| {
+        key.contains('_') && !registry.knows_field(def.name, &under(path, key))
+    };
+    let Value::Object(fields) = input else {
+        return Vec::new();
+    };
+    fields
+        .iter()
+        .filter(|(key, value)| {
+            let rows: &[Value] = match value {
+                Value::Array(items) => items,
+                row => std::slice::from_ref(row),
+            };
+            unknown("", key)
+                || rows.iter().filter_map(Value::as_object).any(|row| {
+                    registry.has_rows(def.name, key)
+                        && row.keys().any(|column| unknown(key, column))
+                })
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
 }
 
 type Worked = (BTreeMap<String, Value>, Option<String>);

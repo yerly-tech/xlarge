@@ -141,6 +141,16 @@ Amended 2026-12-25. What a person approves is what is written:
   gives where words go is stored and shown as the id it stands for: the model
   never had the name, and putting the name into the text would write a value
   nobody typed (amended 2026-12-26).
+- The build does not say of every field what it holds, so the card does not
+  depend on it. A string that is stored as the id of a record this person can
+  read is explained by the record's name, apart from the value. An id nobody can
+  name has no press where a record goes, nor in a field nothing describes. A
+  field a form describes as words keeps its press. Modules declare the fields a
+  person decides by (`[records]`), and the card of a partner merge says which
+  one stays (amended 2026-12-26).
+- A field under its form's spelling is put under the name the form sends. One
+  with an underscore that no form has is refused on the card by name
+  (amended 2026-12-26).
 - A card has no press when a field is hidden from this person, when the
   module's read was refused, or when a field that holds a record names one this
   person can read no name of. It says which in words.
@@ -149,6 +159,10 @@ Amended 2026-12-25. What a person approves is what is written:
   (`registry::Dispatched`), the retry record keeps it, and the browser is told in
   a header, `x-xl-approval`. No field a module answers with says it, whatever it
   is called (amended 2026-12-26).
+- A request a handler's own call leaves is the handler's write's to wait for, at
+  any depth and through a retry. Only a handler that calls with `dispatch` goes
+  on by itself. The header then names each request, with a space between two
+  (amended 2026-12-26).
 - A field the write empties is on the card as removed.
 
 We rejected a background job because it would keep going after the person

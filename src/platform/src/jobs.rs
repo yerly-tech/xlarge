@@ -437,6 +437,9 @@ pub async fn release(
 #[serde(rename_all = "camelCase")]
 pub struct Pass {
     pub ran: usize,
+    /// Asked for an approval instead of being done: nothing is stored until
+    /// somebody decides.
+    pub waiting: usize,
     pub failed: usize,
     pub skipped: usize,
 }
@@ -456,8 +459,17 @@ pub async fn tick(ctx: &Ctx, registry: &Registry, timezone: &str, runner: &str) 
             continue;
         };
         let input = claimed.input.clone().unwrap_or(serde_json::json!({}));
-        let outcome = registry.call(ctx, &claimed.action, input).await;
+        let outcome = registry.dispatch(ctx, &claimed.action, input).await;
         match &outcome {
+            Ok(did) if did.approval.is_some() => {
+                pass.waiting += 1;
+                tracing::info!(
+                    job = claimed.key,
+                    action = claimed.action,
+                    requests = did.approval,
+                    "job waits for an approval"
+                );
+            }
             Ok(_) => {
                 pass.ran += 1;
                 tracing::info!(job = claimed.key, action = claimed.action, "job ran");

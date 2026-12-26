@@ -20,6 +20,30 @@ use crate::files::Store;
 use crate::identity::{self, Principal, Role};
 use crate::tenant;
 
+/// The approval requests one call waits for, shared by every copy of its
+/// context.
+#[derive(Clone, Default)]
+pub(crate) struct Asked(Arc<Mutex<Vec<String>>>);
+
+impl Asked {
+    /// `requests` is one id, or several with a space between them.
+    pub(crate) fn add(&self, requests: &str) {
+        let Ok(mut asked) = self.0.lock() else {
+            tracing::error!("the approval slot is poisoned; the write will read as made");
+            return;
+        };
+        for request in requests.split_whitespace() {
+            if !asked.iter().any(|known| known == request) {
+                asked.push(request.to_string());
+            }
+        }
+    }
+
+    fn all(&self) -> Vec<String> {
+        self.0.lock().map(|asked| asked.clone()).unwrap_or_default()
+    }
+}
+
 /// One request, or one job, with everything it is allowed to touch.
 #[derive(Clone)]
 pub struct Ctx {
@@ -55,11 +79,12 @@ pub struct Ctx {
     /// (spec 134) is known only once the call has read its definition, and
     /// the chain hides it as it hides a declared one.
     personal: Arc<Mutex<Vec<String>>>,
-    /// The approval request this one call left instead of its write
-    /// (`approval::waiting_answer`). The dispatch reads it here, so a call
-    /// waits for a decision because it asked for one, never because of
-    /// anything its answer says.
-    approval: Arc<Mutex<Option<String>>>,
+    /// The approval requests this one call waits for: the one it left instead
+    /// of its write (`approval::waiting_answer`), and those the calls it made
+    /// left (`Registry::call`). The dispatch reads them here, so a call waits
+    /// for a decision because it or a call of its own asked for one, never
+    /// because of anything its answer says.
+    approval: Asked,
     /// The workspace's timezone, read once at the door with the rest of the
     /// tenant record, so that "today" is the workspace's day (contract rule 15).
     timezone: String,
@@ -105,7 +130,7 @@ impl Ctx {
             workspace: Arc::new(workspace),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             timezone,
             language: "en".into(),
         })
@@ -140,7 +165,7 @@ impl Ctx {
             workspace: Arc::new(workspace),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             timezone,
             language: "en".into(),
         })
@@ -168,7 +193,7 @@ impl Ctx {
             read_only: Arc::new(read_only),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             timezone,
             language: "en".into(),
         })
@@ -193,7 +218,7 @@ impl Ctx {
             read_only: Arc::new(read_only),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             timezone,
             language: "en".into(),
         })
@@ -218,7 +243,7 @@ impl Ctx {
             read_only: Arc::new(read_only),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             timezone,
             language: "en".into(),
         })
@@ -239,7 +264,7 @@ impl Ctx {
             principal: Principal::outside(kind, account)?,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             ..self.clone()
         })
     }
@@ -263,7 +288,7 @@ impl Ctx {
             handle,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             ..self.clone()
         })
     }
@@ -284,7 +309,7 @@ impl Ctx {
             handle,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             ..self.clone()
         })
     }
@@ -455,7 +480,7 @@ impl Ctx {
         Self {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
+            approval: Asked::default(),
             ..self.clone()
         }
     }
@@ -466,13 +491,13 @@ impl Ctx {
     /// person's own word, such as an approval (`approval.rs`).
     /// This run of a workspace script (spec 135): named `script:<id>` in the
     /// chain, holding exactly `grants`. The nested `call`s go through the
-    /// registry as this principal.
+    /// registry as this principal. What they ask an approval for, the call this
+    /// context came from waits for too.
     pub fn as_script(&self, id: &str, grants: Vec<String>) -> Self {
         Self {
             principal: identity::Principal::script(id, grants),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         }
     }
@@ -484,7 +509,6 @@ impl Ctx {
             principal,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
-            approval: Arc::new(Mutex::new(None)),
             ..self.clone()
         }
     }
@@ -529,17 +553,27 @@ impl Ctx {
         self.before.lock().ok().and_then(|slot| slot.clone())
     }
 
-    /// Say that this call asked for an approval and wrote nothing itself.
+    /// Say that this call waits for a request: one it left instead of its
+    /// write, or one a call of its own left.
     pub(crate) fn waits_for(&self, request: &str) {
-        match self.approval.lock() {
-            Ok(mut slot) => *slot = Some(request.to_string()),
-            Err(_) => tracing::error!("the approval slot is poisoned; the write will read as made"),
-        }
+        self.approval.add(request);
     }
 
-    /// The request this call left, if it asked for an approval.
+    /// The requests this call waits for, as `Dispatched::approval` says them.
     pub(crate) fn waiting_for(&self) -> Option<String> {
-        self.approval.lock().ok().and_then(|slot| slot.clone())
+        let asked = self.asked();
+        (!asked.is_empty()).then(|| asked.join(" "))
+    }
+
+    /// The approval requests this call and the calls it made have left so far,
+    /// in the order they were asked. A runner reads it to say what waits.
+    pub fn asked(&self) -> Vec<String> {
+        self.approval.all()
+    }
+
+    /// Where the calls of this call's handler say what they asked for.
+    pub(crate) fn asking(&self) -> Asked {
+        self.approval.clone()
     }
 
     /// Say that a field of this call is somebody's personal data, beyond

@@ -185,7 +185,7 @@ fn field_in(message: &str) -> Option<String> {
 }
 
 /// `customs_code` as the wire spells it: `customsCode`.
-fn camel_case(key: &str) -> String {
+pub(crate) fn camel_case(key: &str) -> String {
     let mut out = String::with_capacity(key.len());
     let mut upper = false;
     for ch in key.chars() {

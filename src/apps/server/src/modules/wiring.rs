@@ -317,6 +317,7 @@ macro_rules! wiring_in_this_build {
                 registry.declare_not_tools(&manifest.agent.not_a_tool)?;
                 registry.gate_actions(&manifest.key, &manifest.gates)?;
                 registry.declare_reviews(&manifest.key, &manifest.reviews)?;
+                registry.declare_records(&manifest.key, &manifest.records)?;
                 registry.declare_stage(&manifest.key, manifest.stage.map(|stage| stage.as_str()));
                 // The tables an automation rule may name (spec 178), once the
                 // classes of the actions that change them are in.

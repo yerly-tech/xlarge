@@ -26,12 +26,16 @@ pub enum ActionKind {
 }
 
 /// How a call that was not refused ended: its answer, and the approval request
-/// it left when it asked for one instead of writing. Only
-/// `approval::waiting_answer` leaves one. Nothing in `answer` says it.
+/// it waits for, when it asked for one instead of writing or a call it made
+/// did (`Registry::call`). Several are their ids with a space between them.
+/// Only `approval::waiting_answer` leaves one. Nothing in `answer` says it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dispatched {
     pub answer: serde_json::Value,
     pub approval: Option<String>,
+    /// A repeat (`once`) whose request was approved and written: named still,
+    /// and nothing waits for it.
+    pub(crate) written: bool,
 }
 
 impl Dispatched {
@@ -40,7 +44,19 @@ impl Dispatched {
         Self {
             answer,
             approval: None,
+            written: false,
         }
+    }
+
+    /// The answer for a handler that made this call: the handler's own call
+    /// waits for what this one asked for. `ctx` is the context it was made
+    /// with, which reaches the handler's call from a task of its own too.
+    pub(crate) fn handed_on(self, ctx: &Ctx) -> serde_json::Value {
+        if let Some(requests) = self.approval.as_deref().filter(|_| !self.written) {
+            ctx.waits_for(requests);
+            super::the_handler_waits_for(requests);
+        }
+        self.answer
     }
 }
 
@@ -227,6 +243,18 @@ impl ReviewField {
     pub fn is_record(&self) -> bool {
         self.lookup.is_some() || matches!(self.format.as_str(), "record" | "records")
     }
+}
+
+/// What the build says a field of a write holds (`Registry::field_holds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Holds {
+    /// A record, shown to a person by its name.
+    Record,
+    /// Words, shown as they are stored. So is a field two forms describe
+    /// differently.
+    Words,
+    /// No form and no manifest of the build says.
+    Unsaid,
 }
 
 /// One screen, as `screen.open` needs it (spec 150). The permission is the

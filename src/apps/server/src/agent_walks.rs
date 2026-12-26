@@ -821,7 +821,10 @@ fn every_reviewed_action_has_a_proof_that_it_holds_to_its_card() {
         .filter(|name| registry.review_of(name).is_some())
         .collect();
     reviewed.sort_unstable();
-    assert_eq!(reviewed, ["crm.send_whatsapp", "sales.add_line"]);
+    assert_eq!(
+        reviewed,
+        ["crm.send_whatsapp", "partners.merge", "sales.add_line"]
+    );
 }
 
 /// **The price moves between the card and the press**: the card shows 42.50,
@@ -1171,165 +1174,321 @@ async fn the_note_on_a_quote_s_card_is_the_note_that_is_stored() {
     }
 }
 
-/// **Every write the assistant may prepare, in the wired product**: a known
-/// customer's id in each field stands on the card as it will be stored, unless
-/// the field holds a record, and then by the customer's name. The fields are
-/// those the product's screens send, and one no screen knows, alone and in a
-/// row. The first card and a refreshed one are both read.
-#[tokio::test]
-async fn no_write_s_words_are_shown_as_a_record_s_name() {
-    use serde_json::{Map, Value, json};
-    use std::collections::{BTreeMap, BTreeSet};
-    let fixture = ready().await;
-    for manifest in crate::modules::manifests().expect("manifests") {
-        if manifest.key != "platform" {
-            xlarge_platform::entitlement::grant(
-                &fixture.db,
-                fixture.tenant.as_str(),
-                &manifest.key,
-                None,
-                None,
-            )
+/// The parts of the sweep below, each a test of its own so that they run side
+/// by side: a write belongs to one by its module's first letter, so together
+/// they are every write.
+const PARTS: usize = 6;
+
+fn part_of(action: &str) -> usize {
+    match xlarge_platform::entitlement::module_of(action).as_bytes()[0] {
+        ..=b'b' => 0,
+        b'c'..=b'd' => 1,
+        b'e'..=b'l' => 2,
+        b'm'..=b'p' => 3,
+        b'q'..=b's' => 4,
+        _ => 5,
+    }
+}
+
+/// The product as its owner has it, every module on, with one customer.
+struct Sweep {
+    fixture: Fixture,
+    owner: String,
+    customer: String,
+    registry: xlarge_platform::registry::Registry,
+    ctx: Ctx,
+}
+
+/// What the build says of a field by its path, for each write: whether each
+/// place that says anything says a record.
+type Kinds = std::collections::BTreeMap<(String, String), Vec<bool>>;
+
+impl Sweep {
+    async fn ready() -> Self {
+        use serde_json::json;
+        let fixture = ready().await;
+        for manifest in crate::modules::manifests().expect("manifests") {
+            if manifest.key != "platform" {
+                xlarge_platform::entitlement::grant(
+                    &fixture.db,
+                    fixture.tenant.as_str(),
+                    &manifest.key,
+                    None,
+                    None,
+                )
+                .await
+                .expect("granted");
+            }
+        }
+        let owner = fixture.owner().await;
+        let customer = json!({ "name": "Delta Labs", "kind": "customer" });
+        let customer = call(&fixture, &owner, "partners.create", customer).await;
+        let model = json!({ "place": "local", "endpoint": "in-the-building", "model": "qwen" });
+        call(&fixture, &owner, "agents.set_model", model).await;
+        let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
             .await
-            .expect("granted");
+            .expect("the owner's session");
+        Self {
+            customer: customer["id"].as_str().expect("an id").to_string(),
+            registry: crate::modules::registry().expect("a registry"),
+            fixture,
+            owner,
+            ctx,
         }
     }
-    let owner = fixture.owner().await;
-    let customer = call(
-        &fixture,
-        &owner,
-        "partners.create",
-        json!({ "name": "Delta Labs", "kind": "customer" }),
-    )
-    .await;
-    let customer = customer["id"].as_str().expect("an id");
-    call(
-        &fixture,
-        &owner,
-        "agents.set_model",
-        json!({ "place": "local", "endpoint": "in-the-building", "model": "qwen" }),
-    )
-    .await;
-    let registry = crate::modules::registry().expect("a registry");
-    let ctx = Ctx::open(&fixture.db, &fixture.files, "acme", &owner)
-        .await
-        .expect("the owner's session");
 
-    // What each screen says a field of a write holds, by its path.
-    let mut kinds: BTreeMap<&str, BTreeMap<&str, BTreeSet<bool>>> = BTreeMap::new();
-    for ((action, path), field) in registry.screens().flat_map(|screen| &screen.review_fields) {
-        let record = field.lookup.is_some() || ["record", "records"].contains(&&*field.format);
+    /// What the forms, the subjects and the modules' own `[records]` say.
+    fn kinds(&self) -> Kinds {
+        let mut kinds = Kinds::new();
+        let forms = self.registry.screens();
+        for ((action, path), field) in forms.flat_map(|screen| &screen.review_fields) {
+            let record = field.lookup.is_some() || ["record", "records"].contains(&&*field.format);
+            let at = (action.clone(), path.clone());
+            kinds.entry(at).or_default().push(record);
+        }
+        for def in self.registry.iter() {
+            if let Some(subject) = self.registry.subject_of(def.name) {
+                let at = (def.name.to_string(), subject.id.to_string());
+                kinds.entry(at).or_insert_with(|| vec![true]);
+            }
+        }
+        for manifest in crate::modules::manifests().expect("manifests") {
+            for (action, fields) in manifest.records {
+                for field in fields {
+                    kinds.insert((action.clone(), field), vec![true]);
+                }
+            }
+        }
         kinds
-            .entry(action)
-            .or_default()
-            .entry(path)
-            .or_default()
-            .insert(record);
     }
-    // Every set that lends a write: the product's own, and each module's.
-    let sets: BTreeSet<String> = registry
-        .iter()
-        .map(|def| xlarge_platform::entitlement::module_of(def.name))
-        .map(xlarge_platform::lending::agent_writes_of)
-        .chain(xlarge_platform::lending::catalog().into_keys())
-        .filter(|name| registry.rights(name).is_some())
-        .collect();
-    let mut seen = BTreeSet::new();
-    let (mut words, mut records) = (0, 0);
-    for set in &sets {
-        let writes: Vec<_> = registry
-            .rights(set)
-            .expect("a set")
-            .actions
+
+    /// Every write the assistant may prepare, under the first set that lends
+    /// it: the product's own sets, and each module's.
+    fn writes(&self) -> Vec<(String, Vec<&'static str>)> {
+        let sets: std::collections::BTreeSet<String> = self
+            .registry
             .iter()
-            .filter_map(|name| registry.authorize(&ctx, name).ok())
-            .filter(|def| turn::waits(def) && seen.insert(def.name))
+            .map(|def| xlarge_platform::entitlement::module_of(def.name))
+            .map(xlarge_platform::lending::agent_writes_of)
+            .chain(xlarge_platform::lending::catalog().into_keys())
+            .filter(|name| self.registry.rights(name).is_some())
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        sets.into_iter()
+            .map(|set| {
+                let actions = &self.registry.rights(&set).expect("a set").actions;
+                let writes = actions
+                    .iter()
+                    .filter_map(|name| self.registry.authorize(&self.ctx, name).ok())
+                    .filter(|def| turn::waits(def) && seen.insert(def.name))
+                    .map(|def| def.name)
+                    .collect();
+                (set, writes)
+            })
+            .collect()
+    }
+
+    /// A fresh card of a write, as the screen asks for one.
+    async fn card(&self, action: &str, input: &serde_json::Value) -> serde_json::Value {
+        turn::review_again(
+            &self.registry,
+            &self.ctx,
+            serde_json::json!({
+                "key": format!("review.{}.the.sweep", self.ctx.now().timestamp()),
+                "action": action, "input": input,
+            }),
+        )
+        .await
+        .expect("a fresh card")
+    }
+}
+
+/// Put a value at a path of an input: a field, or a field of a row.
+fn put(into: &mut serde_json::Map<String, serde_json::Value>, path: &str, value: &str) {
+    match path.split_once('.') {
+        Some((rows, key)) => {
+            let rows = into.entry(rows).or_insert_with(|| serde_json::json!([{}]));
+            rows[0][key] = value.into();
+        }
+        None => {
+            into.insert(path.into(), value.into());
+        }
+    }
+}
+
+/// The fields no part of the build describes, alone and in a row.
+const UNSAID: [&str; 2] = ["aFieldNoScreenKnows", "someRows.aWord"];
+
+/// **Every write the assistant may prepare, in the wired product** (one part
+/// of them), held to the one rule of a card. A known customer's id in each
+/// field: where a record goes, the customer's name; anywhere else the id as it
+/// will be stored, with the name beside it and apart from it. An id nobody can
+/// name: no press where nothing says what the field holds, and a press where a
+/// form says that it holds words. The fields are those the product's screens
+/// send and its modules declare, and one nothing describes, alone and in a
+/// row. The first card and a refreshed one are both read.
+async fn sweep(part: usize) {
+    use serde_json::{Map, Value, json};
+    let desk = Sweep::ready().await;
+    let customer = desk.customer.as_str();
+    let kinds = desk.kinds();
+    let stranger = xlarge_platform::ids::new_id();
+    let explained = json!({ customer: "Delta Labs" });
+    for (set, writes) in desk.writes() {
+        let writes: Vec<_> = writes
+            .into_iter()
+            .filter(|action| part_of(action) == part)
             .collect();
         if writes.is_empty() {
             continue;
         }
-        call(&fixture, &owner, "agents.lend", json!({ "rights": set })).await;
+        let lent = json!({ "rights": set });
+        call(&desk.fixture, &desk.owner, "agents.lend", lent).await;
         for batch in writes.chunks(turn::max_steps()) {
             // What each card shows, and the same of its words alone.
             let mut wanted: Vec<(Value, Value)> = Vec::new();
             let mut calls = Vec::new();
-            for def in batch {
-                let fields = kinds.get(def.name).cloned().unwrap_or_default();
-                let subject = registry.subject_of(def.name).map(|subject| subject.id);
-                let mut want = Map::new();
-                let mut said = Map::new();
-                let mut given = Map::new();
-                let mut paths: BTreeSet<&str> = fields.keys().copied().collect();
-                paths.extend(subject);
-                paths.extend(["a_field_no_screen_knows", "some_rows.a_word"]);
-                for path in paths {
-                    let record = match fields.get(path) {
-                        Some(kinds) => kinds.iter().all(|record| *record),
-                        None => subject == Some(path),
-                    };
-                    *if record { &mut records } else { &mut words } += 1;
-                    let shown = if record { "Delta Labs" } else { customer };
-                    let words = (!record).then_some((&mut said, shown));
-                    for (into, value) in [(&mut want, shown), (&mut given, "@n1")]
-                        .into_iter()
-                        .chain(words)
-                    {
-                        match path.split_once('.') {
-                            Some((rows, key)) => {
-                                let rows = into.entry(rows).or_insert_with(|| json!([{}]));
-                                rows[0][key] = value.into();
-                            }
-                            None => {
-                                into.insert(path.into(), value.into());
-                            }
-                        }
+            for action in batch {
+                let [mut want, mut said, mut given] = [Map::new(), Map::new(), Map::new()];
+                let known = kinds
+                    .iter()
+                    .filter(|((of, _), _)| of == action)
+                    .map(|((_, path), says)| (path.as_str(), says.iter().all(|record| *record)));
+                for (path, record) in known.chain(UNSAID.map(|path| (path, false))) {
+                    put(&mut given, path, "@n1");
+                    if record {
+                        put(&mut want, path, "Delta Labs");
+                    } else {
+                        put(&mut want, path, customer);
+                        put(&mut said, path, customer);
                     }
                 }
                 // A secret is on no card, whatever it says.
                 let on_a_card =
                     |fields: Map<_, _>| xlarge_platform::registry::redact(fields.into());
                 wanted.push((on_a_card(want), on_a_card(said)));
-                calls.extend(Reply::calling(def.name, given.into()).calls);
+                calls.extend(Reply::calling(action, given.into()).calls);
             }
             let mut reply = Reply::calling("none", json!({}));
             reply.calls = calls;
             let provider = Scripted::new(vec![reply]);
-            let answer = turn::ask(&registry, &ctx, &provider, "for Delta Labs", set)
+            let answer = turn::ask(&desk.registry, &desk.ctx, &provider, "for Delta Labs", &set)
                 .await
                 .expect("asked");
             assert_eq!(answer.steps.len(), batch.len(), "{set}");
             assert!(!provider.sent().concat().contains("Delta Labs"), "{set}");
             for (step, (want, said)) in answer.steps.iter().zip(&wanted) {
+                let action = step.action.as_str();
                 assert!(matches!(step.outcome, Outcome::Waiting), "{step:?}");
                 // The words alone, stored as they are shown: a record's name
                 // is looked up through every module, and one card of a
                 // quote's proves that a refreshed one has it.
-                let again = turn::review_again(
-                    &registry,
-                    &ctx,
-                    json!({
-                        "key": format!("review.{}.the.sweep", ctx.now().timestamp()),
-                        "action": step.action, "input": said,
-                    }),
-                )
-                .await
-                .expect("a fresh card");
+                let again = desk.card(action, said).await;
                 let first = serde_json::to_value(&step.preview).expect("a preview");
                 for (card, want) in [(&first, want), (&again["preview"], said)] {
                     for (key, value) in want.as_object().expect("fields") {
-                        assert_eq!(&card[key]["value"], value, "{} {key}", step.action);
+                        let field = &card[key];
+                        assert_eq!(&field["value"], value, "{action} {key}");
+                        let beside = if value.to_string().contains(customer) {
+                            &explained
+                        } else {
+                            &Value::Null
+                        };
+                        assert_eq!(&field["records"], beside, "{action} {key}");
                     }
+                }
+                // The same words with an id nobody can name, and then the two
+                // fields nothing describes.
+                let mut words = said.as_object().expect("words").clone();
+                let swap = |value: &Value| {
+                    let text = value.to_string().replace(customer, &stranger);
+                    serde_json::from_str::<Value>(&text).expect("the same fields")
+                };
+                for path in UNSAID {
+                    let key = path.split('.').next().expect("a field");
+                    let field = swap(&words.remove(key).expect("a field nothing describes"));
+                    let card = desk.card(action, &json!({ key: field })).await;
+                    assert_eq!(card["preview"][key]["value"], field, "{action} {key}");
+                    assert_eq!(
+                        card["preview"][key]["records"],
+                        Value::Null,
+                        "{action} {key}"
+                    );
+                    assert!(card["blocked"].is_string(), "{action} {key}: {card}");
+                }
+                // A reviewed write is blocked here by its own read, which
+                // finds no record to read; a secret is hidden.
+                let words = swap(&words.into());
+                let card = desk.card(action, &words).await;
+                assert_ne!(card["blocked"], "agents.card_unnamed", "{action} {card}");
+                for (key, value) in words.as_object().expect("words") {
+                    assert_eq!(&card["preview"][key]["value"], value, "{action} {key}");
                 }
             }
         }
     }
-    assert!(!kinds["sales.create_quote"]["note"].contains(&true));
-    assert!(seen.contains("sales.create_quote"));
+}
+
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name_a_to_b() {
+    sweep(0).await;
+}
+
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name_c_to_d() {
+    sweep(1).await;
+}
+
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name_e_to_l() {
+    sweep(2).await;
+}
+
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name_m_to_p() {
+    sweep(3).await;
+}
+
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name_q_to_s() {
+    sweep(4).await;
+}
+
+#[tokio::test]
+async fn no_write_s_words_are_shown_as_a_record_s_name_t_to_z() {
+    sweep(5).await;
+}
+
+/// The parts above are all of it: every write is in one, none is empty, and
+/// together they are as many writes and fields as one walk read. A write that
+/// decides about a record says which of its fields hold one.
+#[tokio::test]
+async fn the_parts_of_the_sweep_are_every_write() {
+    let desk = Sweep::ready().await;
+    let kinds = desk.kinds();
+    let writes: Vec<&str> = desk.writes().into_iter().flat_map(|(_, w)| w).collect();
+    let mut parts = [0; PARTS];
+    let (mut words, mut records) = (0, 0);
+    for action in &writes {
+        parts[part_of(action)] += 1;
+        words += UNSAID.len();
+        for (_, says) in kinds.iter().filter(|((of, _), _)| of == action) {
+            let record = says.iter().all(|record| *record);
+            *if record { &mut records } else { &mut words } += 1;
+        }
+    }
+    assert!(parts.iter().all(|writes| *writes > 0), "{parts:?}");
     assert!(
-        seen.len() > 500 && words > 1000 && records > 500,
+        writes.len() > 500 && words > 1000 && records > 500,
         "{} writes, {words} fields of words, {records} records",
-        seen.len()
+        writes.len()
     );
+    assert!(writes.contains(&"sales.create_quote"));
+    let of = |action: &str, field: &str| &kinds[&(action.to_string(), field.to_string())];
+    assert!(!of("sales.create_quote", "note").contains(&true));
+    for field in ["id", "other"] {
+        assert_eq!(of("partners.merge", field), &[true], "{field}");
+    }
 }
 
 async fn quotes(desk: &Desk) -> serde_json::Value {
@@ -1451,4 +1610,315 @@ async fn a_press_without_a_key_is_an_old_client_s_only_where_there_is_one_compan
         assert_eq!(answer["code"], "agents.review_ended");
     }
     assert_eq!(count().await, 1);
+}
+
+/// Writes of an installed plugin that hand their input on to
+/// `sales.create_quote`, each in its own way.
+fn relays() -> Vec<xlarge_platform::registry::ActionDef> {
+    use xlarge_platform::registry::{ActionDef, ActionHandler, ActionKind, calling};
+    fn relay(name: &'static str, handler: ActionHandler) -> ActionDef {
+        ActionDef {
+            name,
+            permission: "sales.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Hand a quote on",
+            personal: &[],
+            handler,
+        }
+    }
+    vec![
+        relay("sales.relay", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                registry.call(&ctx, "sales.create_quote", input).await
+            })
+        }),
+        // Says nothing of the child's answer, which only asked.
+        relay("sales.relay_quietly", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                registry.call(&ctx, "sales.create_quote", input).await?;
+                Ok(serde_json::json!({ "id": "relayed" }))
+            })
+        }),
+        relay("sales.relay_once", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                let key = Some("the-relays-own");
+                xlarge_platform::once::call(&registry, &ctx, "sales.create_quote", input, key).await
+            })
+        }),
+        relay("sales.relay_a_relay", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                registry.call(&ctx, "sales.relay", input).await
+            })
+        }),
+        // On a task of its own, which carries no task local with it.
+        relay("sales.relay_from_a_task", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                tokio::spawn(async move { registry.call(&ctx, "sales.create_quote", input).await })
+                    .await
+                    .expect("the task")
+            })
+        }),
+        // Under another context of the same request.
+        relay("sales.relay_as_an_agent", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                let agent = ctx.as_an_agent();
+                registry.call(&agent, "sales.create_quote", input).await
+            })
+        }),
+        // Goes on by itself, and says so by asking how the child ended.
+        relay("sales.relay_and_go_on", |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                let child = registry.dispatch(&ctx, "sales.create_quote", input).await?;
+                Ok(serde_json::json!({ "id": "went-on", "asked": child.approval }))
+            })
+        }),
+    ]
+}
+
+/// The desk's server and registry, with the relays in both.
+async fn relaying(desk: &mut Desk) {
+    desk.registry.add(relays()).expect("the relays");
+    desk.fixture.router = crate::walk_helpers::router(crate::http::Api {
+        db: desk.fixture.db.clone(),
+        files: desk.fixture.files.clone(),
+        registry: desk.registry.clone(),
+        served: crate::workspaces::Served::One(desk.fixture.tenant.clone()),
+        turns: crate::workspaces::Turns::default(),
+        demo: None,
+        sign_up: None,
+        client_header: None,
+        legal: None,
+        site_domain: None,
+    });
+}
+
+/// **A write that hands its input on waits when its child waits** (review of
+/// 2026-12-26, 07:35): with `sales.create_quote` behind an approval, a
+/// plugin's write that calls it has made nothing. The door says so on the
+/// first press and on a retry with the same key, however the child was called:
+/// through `once`, through another relay, on a task of its own. Once the child
+/// is decided, the retry says that. Only a handler that asks how its child
+/// ended (`Registry::dispatch`) and goes on has an outcome of its own.
+#[tokio::test]
+async fn a_write_that_hands_its_input_on_waits_for_what_its_child_asked() {
+    use serde_json::json;
+    let mut desk = desk("agents.reading").await;
+    relaying(&mut desk).await;
+    let manager = desk.fixture.joins(Role::Manager).await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Delta Labs", "kind": "customer" }),
+        )
+        .await;
+    desk.call(
+        "approvals.add_policy",
+        json!({ "subject": "action:sales.create_quote", "firstStep": "manager" }),
+    )
+    .await;
+    let input = json!({ "partner": customer["id"] });
+    let count = async || quotes(&desk).await[0].as_array().expect("quotes").len();
+    let press =
+        |action: &'static str| pressed(&desk.fixture, &desk.owner, action, &input, Some(action));
+
+    let mut made = 0;
+    for action in [
+        "sales.relay",
+        "sales.relay_quietly",
+        "sales.relay_once",
+        "sales.relay_a_relay",
+        "sales.relay_from_a_task",
+        "sales.relay_as_an_agent",
+    ] {
+        let (status, first, answer) = press(action).await;
+        assert_eq!(status, 200, "{action}: {answer}");
+        assert_eq!(count().await, made, "{action} made nothing");
+        assert!(first.is_some(), "{action} waits: {answer}");
+        let (_, again, answer) = press(action).await;
+        assert_eq!(again, first, "{action}: {answer}");
+        assert_eq!(answer["repeated"], true, "{action}");
+        assert_eq!(answer["waiting"], true, "{action}: {answer}");
+
+        let inbox = call(&desk.fixture, &manager, "approvals.inbox", json!({})).await;
+        let rows = inbox["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 1, "{action} asked once: {inbox}");
+        call(
+            &desk.fixture,
+            &manager,
+            "approvals.decide",
+            json!({ "step": rows[0]["id"], "decision": "approved", "reason": "Yes" }),
+        )
+        .await;
+        made += 1;
+        assert_eq!(count().await, made, "{action}");
+        let (_, _, answer) = press(action).await;
+        assert_eq!(answer["approved"], true, "{action}: {answer}");
+        assert!(answer["id"].is_string(), "{action}: {answer}");
+        assert_eq!(count().await, made, "{action} is not made twice");
+    }
+
+    let (status, first, answer) = press("sales.relay_and_go_on").await;
+    assert_eq!((status, first), (200, None), "{answer}");
+    assert_eq!(answer["id"], "went-on");
+    assert!(answer["asked"].is_string(), "{answer}");
+    let (_, again, answer) = press("sales.relay_and_go_on").await;
+    assert_eq!(again, None);
+    assert_eq!(answer, json!({ "id": "went-on", "repeated": true }));
+    assert_eq!(count().await, made);
+}
+
+/// **A write that asked twice waits for both**: a handler whose two children
+/// each asked is not made when the first of them is approved, and is refused
+/// when one of them is.
+#[tokio::test]
+async fn a_write_whose_two_children_asked_waits_for_both() {
+    use serde_json::json;
+    use xlarge_platform::registry::{ActionDef, calling};
+    let mut desk = desk("agents.reading").await;
+    let twice = ActionDef {
+        name: "sales.relay_twice",
+        handler: |ctx, input| {
+            Box::pin(async move {
+                let registry = calling().expect("a registry");
+                registry
+                    .call(&ctx, "sales.create_quote", input.clone())
+                    .await?;
+                registry.call(&ctx, "sales.create_quote", input).await
+            })
+        },
+        ..relays().remove(0)
+    };
+    desk.registry.add([twice]).expect("added");
+    let manager = desk.fixture.joins(Role::Manager).await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Delta Labs", "kind": "customer" }),
+        )
+        .await;
+    desk.call(
+        "approvals.add_policy",
+        json!({ "subject": "action:sales.create_quote", "firstStep": "manager" }),
+    )
+    .await;
+    let input = json!({ "partner": customer["id"] });
+    for (second, says) in [("approved", "approved"), ("rejected", "refused")] {
+        let first = desk
+            .dispatch("sales.relay_twice", &input, second)
+            .await
+            .expect("asked");
+        assert!(first.approval.is_some());
+        for (decision, says) in [("approved", "waiting"), (second, says)] {
+            let inbox = call(&desk.fixture, &manager, "approvals.inbox", json!({})).await;
+            call(
+                &desk.fixture,
+                &manager,
+                "approvals.decide",
+                json!({ "step": inbox["rows"][0]["id"], "decision": decision, "reason": "So" }),
+            )
+            .await;
+            let again = desk
+                .dispatch("sales.relay_twice", &input, second)
+                .await
+                .expect("repeated");
+            assert_eq!(again.answer[says], true, "{second}: {}", again.answer);
+        }
+    }
+}
+
+/// **A merge names both partners and says which one stays** (review of
+/// 2026-12-26, 07:35): the card showed two bare ids and could be pressed.
+/// Whichever way round they are given, the older partner stays, and the card
+/// says it. Two partners of one name are told apart by their codes. A partner
+/// who cannot be read has no press, and the model is sent no name.
+#[tokio::test]
+async fn a_merge_s_card_names_both_partners_and_says_which_one_stays() {
+    use serde_json::json;
+    let desk = desk("agents.reading").await;
+    let mut made = Vec::new();
+    for name in ["Delta Labs", "Delta Labs", "Acme Reagents"] {
+        let input = json!({ "name": name, "kind": "customer" });
+        made.push(desk.call("partners.create", input).await);
+    }
+    let shown = |at: usize| {
+        let word = |key: &str| made[at][key].as_str().expect("text").to_string();
+        format!("{} ({})", word("name"), word("code"))
+    };
+    let rights = xlarge_platform::lending::agent_writes_of("partners");
+    desk.call("agents.lend", json!({ "rights": rights })).await;
+    let input =
+        |id: usize, other: usize| json!({ "id": made[id]["id"], "other": made[other]["id"] });
+    for (id, other) in [(0, 1), (1, 0)] {
+        let (step, sent) = desk.card(&rights, "partners.merge", input(id, other)).await;
+        assert_eq!(step.blocked, None, "{:?}", step.preview);
+        assert_eq!(step.preview["id"]["value"], shown(id));
+        assert_eq!(step.preview["other"]["value"], shown(other));
+        assert_eq!(step.preview["kept"]["value"], shown(0), "the older one");
+        assert_eq!(step.input, input(id, other));
+        assert!(!sent.contains("Delta Labs"), "{sent}");
+    }
+    let gone = json!({ "id": made[0]["id"], "other": "01JF8Z3V6Q7M2K4N5P9R0S1T2W" });
+    let (step, _) = desk.card(&rights, "partners.merge", gone).await;
+    assert!(step.blocked.is_some(), "{:?}", step.preview);
+
+    assert_eq!(
+        desk.on_another_card("partners.merge", &input(1, 0)).await,
+        "agents.review_moved"
+    );
+    // The name on the card is corrected before the press: nothing is merged.
+    let (step, _) = desk.card(&rights, "partners.merge", input(1, 0)).await;
+    desk.call(
+        "partners.update",
+        json!({ "id": made[1]["id"], "version": made[1]["version"], "name": "Delta Clinic" }),
+    )
+    .await;
+    let moved = desk
+        .press("partners.merge", &step.input, &key_of(&step))
+        .await
+        .expect_err("another name now");
+    assert_eq!(moved.code, "agents.review_moved");
+    let (step, _) = desk.card(&rights, "partners.merge", input(1, 2)).await;
+    desk.press("partners.merge", &step.input, &key_of(&step))
+        .await
+        .expect("merged");
+    let kept = desk
+        .call("partners.get", json!({ "id": made[1]["id"] }))
+        .await;
+    assert_eq!(kept["archived"], false, "{kept}");
+}
+
+/// **The street keeps its number** (review of 2026-12-26, 07:35): the form
+/// sends `streetNumber`, a model writes `street_number` as the screen's file
+/// does, and the write the person presses is the form's.
+#[tokio::test]
+async fn a_partner_s_street_keeps_its_number() {
+    use serde_json::json;
+    let desk = desk("agents.reading").await;
+    let rights = xlarge_platform::lending::agent_writes_of("partners");
+    desk.call("agents.lend", json!({ "rights": rights })).await;
+    let input = json!({
+        "name": "Delta Labs", "kind": "customer", "street": "Harbour Road", "street_number": "12",
+    });
+    let (step, _) = desk.card(&rights, "partners.create", input).await;
+    assert_eq!(step.blocked, None, "{:?}", step.preview);
+    assert_eq!(step.preview["streetNumber"]["value"], "12");
+    assert_eq!(
+        step.preview["streetNumber"]["label"],
+        "partners.field.street_number"
+    );
+    let made = desk
+        .press(&step.action, &step.input, &key_of(&step))
+        .await
+        .expect("made");
+    let partner = desk.call("partners.get", json!({ "id": made["id"] })).await;
+    assert_eq!(partner["streetNumber"], "12", "{partner}");
 }

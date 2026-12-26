@@ -572,3 +572,64 @@ async fn a_live_lease_is_pushed_forward_and_a_spent_one_is_not() -> Result<()> {
     );
     Ok(())
 }
+
+/// **A job whose write only asked has not run it** (review of 2026-12-26,
+/// 07:35): the pass counts it as waiting, never as run.
+#[tokio::test]
+async fn a_job_whose_write_waits_for_an_approval_is_counted_as_waiting() -> Result<()> {
+    let (_db, ctx) = ready().await?;
+    let mut registry = registry();
+    registry.add([
+        ActionDef {
+            name: "notes.ask",
+            permission: "notes.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Ask instead of writing",
+            personal: &[],
+            handler: |ctx, _| {
+                Box::pin(async move {
+                    let answer = serde_json::json!({});
+                    Ok(xlarge_platform::approval::waiting_answer(
+                        &ctx, "asked", answer,
+                    ))
+                })
+            },
+        },
+        // The job's own action, which hands the asking on.
+        ActionDef {
+            name: "notes.nightly",
+            permission: "notes.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Call the write that asks",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let registry = xlarge_platform::registry::calling().expect("a registry");
+                    registry.call(&ctx, "notes.ask", input).await?;
+                    Ok(serde_json::json!({ "done": 1 }))
+                })
+            },
+        },
+    ])?;
+    let nightly = NewJob {
+        key: "notes.nightly".into(),
+        action: "notes.nightly".into(),
+        ..every_minute()
+    };
+    for job in [nightly, every_minute()] {
+        jobs::ensure(ctx.handle(), job, "UTC").await?;
+    }
+    jobs::run_now(ctx.handle(), "notes.nightly").await?;
+    jobs::run_now(ctx.handle(), "notes.tidy").await?;
+    let pass = jobs::tick(&ctx, &registry, "UTC", "test").await?;
+    let pass = serde_json::to_value(&pass).expect("a pass");
+    assert_eq!(
+        pass,
+        serde_json::json!({ "ran": 1, "waiting": 1, "failed": 0, "skipped": 0 })
+    );
+    Ok(())
+}

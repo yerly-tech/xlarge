@@ -98,6 +98,11 @@ pub struct ModuleManifest {
     /// (ADR 0033).
     #[serde(default)]
     pub reviews: Vec<ReviewDecl>,
+    /// The fields of a write that hold a record's id where no form says so
+    /// (ADR 0033), by action: `"partners.merge" = ["id", "other"]`. A field of
+    /// each row is `rows.field`.
+    #[serde(default)]
+    pub records: std::collections::BTreeMap<String, Vec<String>>,
     /// What this module puts on the month (spec 111): reads that answer its
     /// dated items for a range of days, each with the word for what they are.
     #[serde(default)]

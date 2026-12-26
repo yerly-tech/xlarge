@@ -2012,7 +2012,10 @@ async fn a_record_on_a_card_is_named_or_the_card_has_no_press() -> Result<()> {
 /// **What a person confirms is what is stored**: only a field the build says
 /// holds a record is shown by a name. Words are shown as they are, a record's
 /// id among them, whoever put it there; so is a field no screen describes, and
-/// one two screens describe differently. The same on a refreshed card.
+/// one two screens describe differently. The same on a refreshed card. A whole
+/// value that is a record's id has the record's name beside it, apart from the
+/// value; and where no form says what a field holds, an id nobody can name has
+/// no press (review of 2026-12-26, 07:35).
 #[tokio::test]
 async fn only_a_field_that_holds_a_record_is_shown_by_its_name() -> Result<()> {
     // An id nobody in this run was told, as a person would paste it.
@@ -2060,7 +2063,7 @@ async fn only_a_field_that_holds_a_record_is_shown_by_its_name() -> Result<()> {
             "book.jot",
             serde_json::json!({
                 "person": person, "people": [person], "text": person, "either": person,
-                "unknown": person, "typed": TYPED,
+                "unknown": person, "told": format!("ask {TYPED}"),
                 "lines": [{ "person": person, "text": person, "unknown": [person] }],
             }),
         );
@@ -2086,11 +2089,26 @@ async fn only_a_field_that_holds_a_record_is_shown_by_its_name() -> Result<()> {
         shown(jotted),
         serde_json::json!({
             "person": NAME, "people": [NAME], "text": ID, "either": ID,
-            "unknown": ID, "typed": TYPED,
+            "unknown": ID, "told": format!("ask {TYPED}"),
             "lines": [{ "person": NAME, "text": ID, "unknown": [ID] }],
         })
     );
     assert_eq!(jotted.blocked, None, "words need no name");
+    // The name of what an id stands for is beside the value, never in it, and
+    // a field already shown by name has nothing to explain.
+    for (field, explained) in [
+        ("person", false),
+        ("people", false),
+        ("told", false),
+        ("text", true),
+        ("either", true),
+        ("unknown", true),
+        ("lines", true),
+    ] {
+        let records = jotted.preview[field].get("records");
+        let want = explained.then(|| serde_json::json!({ ID: NAME }));
+        assert_eq!(records, want.as_ref(), "{field}");
+    }
     assert_eq!(jotted.input["person"], ID);
     assert_eq!(jotted.input["text"], ID);
     assert_eq!(
@@ -2118,6 +2136,139 @@ async fn only_a_field_that_holds_a_record_is_shown_by_its_name() -> Result<()> {
     assert_eq!(fresh["preview"]["person"]["value"], "[unnamed]");
     assert_eq!(fresh["preview"]["text"]["value"], TYPED);
     assert_eq!(fresh["blocked"], "agents.card_unnamed");
+    // Nor is it pressed where no form says what the field holds: alone, in a
+    // list, in a row, under a key a row could be mistaken for, or as a key.
+    for input in [
+        serde_json::json!({ "other": TYPED }),
+        serde_json::json!({ "others": [TYPED] }),
+        serde_json::json!({ "lines": [{ "other": TYPED }] }),
+        serde_json::json!({ "lines.text": TYPED }),
+        serde_json::json!({ "other": { TYPED: true } }),
+        serde_json::json!({ "other": format!("book:{TYPED}") }),
+    ] {
+        let fresh = again(input.clone()).await?;
+        assert_eq!(fresh["blocked"], "agents.card_unnamed", "{input}");
+        let (key, value) = input
+            .as_object()
+            .and_then(|all| all.iter().next())
+            .expect("one");
+        assert_eq!(
+            &fresh["preview"][key]["value"], value,
+            "shown as it is stored"
+        );
+        assert!(fresh["preview"][key].get("records").is_none(), "{fresh}");
+    }
+    Ok(())
+}
+
+/// **A record called by one of the card's own marks is not confirmed**: a
+/// person named `[masked]` would stand on the card as something withheld, in
+/// the field that holds them or beside an id (review of 2026-12-26, 07:35).
+#[tokio::test]
+async fn a_record_named_like_a_mark_has_no_press() -> Result<()> {
+    let mut masked = a_read("book.masked");
+    masked.handler = |_, _| {
+        Box::pin(async {
+            Ok(serde_json::json!({ "items": [{ "id": ID, "name": "[masked]" }], "next": null }))
+        })
+    };
+    let mut ready = ready()
+        .await?
+        .and(vec![masked, a_write("book.file", &[])])
+        .await?;
+    ready.registry.declare_screens(vec![the_form(
+        "book.filing",
+        &[
+            ("book.file", "person", "record"),
+            ("book.file", "remark", "note"),
+        ],
+    )])?;
+    ready.registry.lendable(
+        "book",
+        &[],
+        &[LendsDecl {
+            name: "book.looker".into(),
+            summary: "Look and file".into(),
+            actions: ["book.masked", "book.file"].map(String::from).into(),
+            rate: 60,
+            days: 1,
+        }],
+    )?;
+    ready.lend(&ready.owner, "book.looker").await?;
+    for field in ["person", "remark"] {
+        let provider = Scripted::answering(vec![
+            fixed(Reply::calling("book.masked", serde_json::json!({}))),
+            handing_back("book.file", field),
+        ]);
+        let answer = turn::ask(
+            &ready.registry,
+            &ready.owner,
+            &provider,
+            "file",
+            "book.looker",
+        )
+        .await?;
+        let step = &answer.steps[1];
+        assert_eq!(
+            step.blocked.as_deref(),
+            Some("agents.card_hidden"),
+            "{field}"
+        );
+    }
+    Ok(())
+}
+
+/// **A field is sent under the name its form sends it**, and one the action
+/// cannot know is refused on the card, by name (review of 2026-12-26, 07:35).
+/// A model writes `street_number` where the browser sends `streetNumber`; the
+/// action read the second and dropped the first without a word.
+#[tokio::test]
+async fn a_prepared_field_has_the_name_its_form_sends() -> Result<()> {
+    let mut ready = ready()
+        .await?
+        .and(vec![a_write("book.move_house", &[])])
+        .await?;
+    ready.registry.declare_screens(vec![the_form(
+        "book.moving",
+        &[
+            ("book.move_house", "streetNumber", "text"),
+            ("book.move_house", "lines.unitPrice", "decimal"),
+        ],
+    )])?;
+    for (given, sent, unknown) in [
+        (
+            serde_json::json!({ "street_number": "12", "lines": [{ "unit_price": "4" }] }),
+            serde_json::json!({ "streetNumber": "12", "lines": [{ "unitPrice": "4" }] }),
+            None,
+        ),
+        (
+            serde_json::json!({ "streetNumber": "12", "door_code": "7" }),
+            serde_json::json!({ "streetNumber": "12", "door_code": "7" }),
+            Some("door_code"),
+        ),
+        // Two values for one field: neither is dropped without a word.
+        (
+            serde_json::json!({ "streetNumber": "12", "street_number": "13" }),
+            serde_json::json!({ "streetNumber": "12", "street_number": "13" }),
+            Some("street_number"),
+        ),
+        (
+            serde_json::json!({ "lines": [{ "vat_code": "20" }] }),
+            serde_json::json!({ "lines": [{ "vat_code": "20" }] }),
+            Some("lines"),
+        ),
+    ] {
+        let call = fixed(Reply::calling("book.move_house", given));
+        let (answer, _) = ready.asked(&ready.owner, vec![call]).await?;
+        let step = &answer.steps[0];
+        assert_eq!(step.input, sent);
+        let blocked = unknown.map(|_| "agents.card_unknown_field");
+        assert_eq!(step.blocked.as_deref(), blocked, "{sent}");
+        for (key, field) in &step.preview {
+            let marked = field["unknown"] == true;
+            assert_eq!(marked, unknown == Some(key), "{key}: {field}");
+        }
+    }
     Ok(())
 }
 

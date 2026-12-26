@@ -208,6 +208,46 @@ fn a_review_names_one_write_and_one_read_of_its_module() {
     assert_eq!(twice.expect_err("twice").code, "registry.bad_review");
 }
 
+/// A field declared to hold a record is of one of the module's own writes: a
+/// renamed action stops the boot rather than leaving its card with a raw id.
+#[test]
+fn a_module_says_which_fields_of_its_own_writes_hold_a_record() {
+    let write = |name| ActionDef {
+        kind: ActionKind::Write,
+        ..def(name)
+    };
+    let mut registry = Registry::new();
+    registry
+        .add([write("book.join"), def("book.price"), write("shop.join")])
+        .expect("registered");
+    let records = |action: &str, fields: &[&str]| {
+        let fields = fields.iter().map(ToString::to_string).collect();
+        std::collections::BTreeMap::from([(action.to_string(), fields)])
+    };
+    for (action, fields) in [
+        ("book.price", &["id"][..]),
+        ("shop.join", &["id"]),
+        ("book.join", &[]),
+        ("book.renamed", &["id"]),
+    ] {
+        let refused = registry.declare_records("book", &records(action, fields));
+        assert!(refused.is_err(), "{action}");
+    }
+    registry
+        .declare_records("book", &records("book.join", &["id", "rows.other"]))
+        .expect("declared");
+    for (path, holds) in [
+        ("id", Holds::Record),
+        ("rows.other", Holds::Record),
+        ("rows", Holds::Unsaid),
+        ("note", Holds::Unsaid),
+    ] {
+        assert_eq!(registry.field_holds("book.join", path), holds, "{path}");
+    }
+    assert!(registry.knows_field("book.join", "rows"));
+    assert!(!registry.knows_field("book.join", "note"));
+}
+
 fn closed(_ctx: &Ctx) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
     Box::pin(async { false })
 }

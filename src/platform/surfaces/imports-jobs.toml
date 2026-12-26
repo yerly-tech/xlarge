@@ -51,6 +51,12 @@ field = "waiting"
 label = "imports.field.waiting"
 format = "number"
 
+# Sent, and waiting for somebody's yes: nothing of these is stored yet.
+[[components.columns]]
+field = "awaitingApproval"
+label = "imports.field.awaiting_approval"
+format = "number"
+
 [[components.columns]]
 field = "done"
 label = "imports.field.done"

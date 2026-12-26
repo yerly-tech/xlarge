@@ -9539,6 +9539,14 @@
       "confirm": true
     },
     {
+      "name": "partners.merge_card",
+      "module": "partners",
+      "summary": "The two partners a merge would join, and which one stays",
+      "permission": "partners.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "partners.places",
       "module": "partners",
       "summary": "The contacts and addresses under a company",

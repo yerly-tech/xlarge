@@ -120,6 +120,7 @@
 "audit.action.website.update_post" = "Beitrag geändert"
 "audit.action.website.moderate_comment" = "Kommentar moderiert"
 "website.editor.title" = "Seite bearbeiten"
+"website.editor.waiting" = "Ihre Änderungen wurden zur Freigabe gesendet. Die Seite ändert sich nach der Freigabe."
 "website.editor.add" = "Block hinzufügen"
 "website.editor.up" = "Nach oben"
 "website.editor.down" = "Nach unten"

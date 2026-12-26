@@ -17,7 +17,8 @@ pub(super) struct Phrase {
     shape: String,
 }
 
-fn owner(action: &str) -> &str {
+/// The manifest an action is declared in: its module's, or the platform's.
+pub(super) fn owner(action: &str) -> &str {
     let module = module_of(action);
     if is_platform(module) {
         "platform"

@@ -534,3 +534,42 @@ async fn an_order_that_cannot_be_undone_still_names_the_sales_refusal() {
     );
     crate::dealer_door::set_open(false);
 }
+
+/// The business put adding a line to an order behind its owner's yes. The
+/// dealer is told that the order waits, and no order stands with its lines
+/// still to be decided.
+#[tokio::test]
+async fn an_order_whose_line_waits_for_an_approval_is_not_answered_as_made() {
+    let _walk = ONE_WALK.lock().await;
+    let (server, owner, key) = linked_dealer().await;
+    let tier = json!({ "subject": "action:sales.add_order_line", "firstStep": "owner" });
+    call(&server, &owner, "approvals.add_policy", tier).await;
+    let (status, answer) = door(
+        &server,
+        "POST",
+        "/dealer/v1/orders",
+        Some(&key),
+        Some("r-waits"),
+        Some(json!({ "lines": [{ "sku": "PAPER", "qty": "1" }] })),
+    )
+    .await;
+    assert_eq!(
+        (status, answer["code"].as_str()),
+        (409, Some("approvals.write_waiting")),
+        "{answer}"
+    );
+    let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE state FROM dealer_order; SELECT VALUE state FROM sales_order")
+        .await
+        .expect("the orders");
+    let held: Vec<String> = response.take(0).expect("held orders");
+    let orders: Vec<String> = response.take(1).expect("sales orders");
+    assert_eq!(held, ["failed"]);
+    assert!(
+        orders.iter().all(|state| state == "cancelled"),
+        "{orders:?}"
+    );
+    crate::dealer_door::set_open(false);
+}

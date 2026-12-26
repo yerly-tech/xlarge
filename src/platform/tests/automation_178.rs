@@ -1274,3 +1274,64 @@ async fn summaries(ctx: &Ctx) -> Result<Vec<String>> {
         .filter_map(|row| row["summary"].as_str().map(str::to_string))
         .collect())
 }
+
+/// **A rule whose write waits says so** (review of 2026-12-26, 07:35): with
+/// the write behind an approval, the rule's run has asked and changed nothing.
+/// The person's own write that set the rule off is made all the same.
+#[tokio::test]
+async fn a_rule_whose_write_asks_for_an_approval_says_that_it_waits() -> Result<()> {
+    let (db, ctx) = workspace().await?;
+    let manager = signed(&db, "maya@example.com", Role::Manager).await?;
+    person(&ctx, "second@example.com", Role::Manager).await?;
+    let ada = person(&ctx, "ada@example.com", Role::Operator).await?;
+    let registry = registry()?;
+    registry
+        .call(
+            &manager,
+            "automation.put",
+            serde_json::to_value(Put {
+                name: "Gated note".into(),
+                model: "activity".into(),
+                when: "created".into(),
+                field: None,
+                to_value: None,
+                filter_field: None,
+                filter_equals: None,
+                every_seconds: None,
+                at_hour: None,
+                actions: vec![write_note("by the rule")],
+            })
+            .expect("the rule"),
+        )
+        .await?;
+    ctx.handle()
+        .conn()
+        .query(
+            "CREATE approval_policy SET subject = 'action:activities.set_note',
+                 from_amount = 0dec, steps = ['manager']",
+        )
+        .await?
+        .check()?;
+    let made = registry
+        .dispatch(
+            &ctx,
+            "activities.schedule",
+            serde_json::json!({
+                "type": "todo", "summary": "Hello", "dueOn": "2026-10-20", "assignee": ada,
+            }),
+        )
+        .await?;
+    assert_eq!(made.approval, None, "the person's own write is made");
+    let id = made.answer["id"].as_str().expect("an id");
+    assert_eq!(activities::get(&ctx, id).await?.note, None);
+    let ran = rows(&ctx, "SELECT outcome, detail FROM automation_run").await?;
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(ran[0]["detail"], "approvals.write_waiting", "{ran:?}");
+    let audit = rows(
+        &ctx,
+        "SELECT VALUE after.outcome FROM audit WHERE action = 'automation.run'",
+    )
+    .await?;
+    assert_eq!(audit, vec![serde_json::json!("waiting")]);
+    Ok(())
+}

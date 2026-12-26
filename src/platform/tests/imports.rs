@@ -138,6 +138,9 @@ fn test_registry() -> Result<Registry> {
     let mut registry = Registry::new();
     registry.add(xlarge_platform::actions::definitions())?;
     registry.add(things())?;
+    registry.add(xlarge_platform::approval::definitions(
+        crate::approvals::effects(),
+    ))?;
     registry.add_hooks([HookDef {
         name: "things.refuses_by_name",
         action: "things.create",
@@ -1678,4 +1681,96 @@ fn a_workbook_bytes(code: &str) -> Vec<u8> {
     sheet.write_string(1, 0, code).expect("a cell");
     sheet.write_string(1, 1, "Somewhere").expect("a cell");
     workbook.save_to_buffer().expect("a workbook")
+}
+
+/// **A gated row waits, and is counted as waiting** (review of 2026-12-26,
+/// 07:35): with the form's own write behind an approval, a row loaded has
+/// stored nothing. It is not done, it is not sent again, and once somebody
+/// decides it counts as what the decision made of it.
+#[tokio::test]
+async fn a_row_that_asks_for_an_approval_waits_and_is_not_done() -> Result<()> {
+    let world = World::new("acme").await?;
+    let manager = world.as_("manager").await?;
+    let second = world.as_("second").await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE approval_policy SET subject = 'action:things.create', from_amount = 0dec,
+                 steps = ['manager']",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let file = world
+        .upload(&manager, "two.csv", "code,name\nW-1,One\nW-2,Two\n")
+        .await?;
+    let started = world
+        .registry
+        .call(
+            &manager,
+            "imports.start",
+            serde_json::json!({ "file": file, "action": "things.create", "partial": true }),
+        )
+        .await?;
+    let id = id_of(&started);
+    let counts = |job: &serde_json::Value| {
+        ["awaitingApproval", "done", "failed", "waiting", "unknown"].map(|key| job[key].as_i64())
+    };
+    for _ in 0..2 {
+        let job = world.commit(&manager, &id).await?;
+        assert_eq!(
+            counts(&job),
+            [Some(2), Some(0), Some(0), Some(0), Some(0)],
+            "{job}"
+        );
+        assert!(job["rejectedFile"].is_null(), "nothing was refused: {job}");
+    }
+    assert!(world.things().await?.is_empty());
+    let problems = async || {
+        let input = serde_json::json!({ "job": id });
+        let answer = world
+            .registry
+            .call(&manager, "imports.problems", input)
+            .await?;
+        let rows = answer["rows"].as_array().expect("rows").clone();
+        Ok::<_, AppError>(
+            rows.iter()
+                .map(|row| (row["state"].clone(), row["code"].clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let waits = (
+        serde_json::json!("approval"),
+        serde_json::json!("imports.waits_approval"),
+    );
+    assert_eq!(problems().await?, vec![waits.clone(), waits]);
+
+    for decision in ["approved", "rejected"] {
+        let inbox = world
+            .registry
+            .call(&second, "approvals.inbox", serde_json::json!({}))
+            .await?;
+        world
+            .registry
+            .call(
+                &second,
+                "approvals.decide",
+                serde_json::json!({
+                    "step": inbox["rows"][0]["id"], "decision": decision, "reason": "So",
+                }),
+            )
+            .await?;
+    }
+    assert_eq!(world.things().await?.len(), 1);
+    let job = world.commit(&manager, &id).await?;
+    assert_eq!(
+        counts(&job),
+        [Some(0), Some(1), Some(1), Some(0), Some(0)],
+        "{job}"
+    );
+    let left = problems().await?;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].0, "failed");
+    Ok(())
 }

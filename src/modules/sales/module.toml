@@ -313,3 +313,10 @@ company = "company"
 [[automation]]
 table = "sales_order"
 company = "company"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"sales.assign_team" = ["id", "team"]
+"sales.set_customer_level" = ["partner", "level"]
+"sales.set_team_members" = ["members"]
