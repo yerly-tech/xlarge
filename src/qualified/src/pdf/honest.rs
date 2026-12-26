@@ -7,9 +7,10 @@
 //! cross-reference.
 
 use super::changes::reasons;
-use super::forged::{APPROVAL, Desk, seal, stream, waiting};
+use super::forged::{APPROVAL, Desk, dict, seal, stream, waiting};
 use super::shown;
-use super::tests::{deflate, last_xref, refusal, update};
+use super::tests::{certificate, cover, deflate, last_xref, refusal, update};
+use super::value::{Dict, Value, get};
 use super::*;
 use crate::mint::*;
 
@@ -206,6 +207,349 @@ fn like_acrobat(before: &[u8], plain: &[(u32, String)], packed: &[(u32, String)]
     out
 }
 
+/// How a program saves: what it puts before its first object, its line end,
+/// the line in which it names itself, and what follows the last word.
+struct Save {
+    before: &'static str,
+    line: &'static str,
+    note: &'static str,
+    after: &'static str,
+}
+
+impl Save {
+    /// One save with a classic table, as each of them writes it into a file
+    /// that has one.
+    fn to(&self, before: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
+        let Self {
+            line, note, after, ..
+        } = self;
+        let mut out = before.to_vec();
+        out.extend(self.before.bytes());
+        let file = File::read(before, before).expect("reads");
+        let mut objects = objects.to_vec();
+        objects.sort_unstable();
+        let mut table = format!("0 1{line}0000000000 65535 f\r\n");
+        for (number, body) in &objects {
+            table.push_str(&format!("{number} 1{line}{:010} 00000 n\r\n", out.len()));
+            out.extend(format!("{number} 0 obj{line}{body}{line}endobj{line}").into_bytes());
+        }
+        let last = objects.last().map_or(0, |(number, _)| *number);
+        let mut trailer = file.last().trailer().clone();
+        let mut entry = |name: &str, value| trailer.insert(name.as_bytes().to_vec(), value);
+        entry("Prev", Value::number(file.last().xref_at()));
+        entry("Size", Value::number(last as usize + 1));
+        let at = out.len();
+        let trailer = written(&trailer);
+        out.extend(
+            format!("xref{line}{table}trailer{line}{trailer}{line}{note}startxref{line}{at}{line}%%EOF{after}")
+                .into_bytes(),
+        );
+        out
+    }
+}
+
+fn written(dict: &Dict) -> String {
+    let mut out = Vec::new();
+    Value::Dict(dict.clone()).write(&mut out);
+    String::from_utf8(out).expect("text")
+}
+
+/// The numbers of our catalog, its first page, the information and the
+/// metadata, and the first free one.
+fn numbers(original: &[u8]) -> [u32; 5] {
+    let file = File::read(original, original).expect("reads");
+    let view = file.last();
+    let catalog = view.catalog().expect("a catalog");
+    let number = |value: Option<&Value>| value.and_then(Value::as_ref).expect("a number").0;
+    [
+        view.root().expect("a root"),
+        super::changes::pages(view, &catalog).expect("pages")[0],
+        number(get(view.trailer(), "Info")),
+        number(get(&catalog, "Metadata")),
+        view.size() as u32,
+    ]
+}
+
+/// The dictionary under a number with these entries, or without where there
+/// is nothing.
+fn with(original: &[u8], number: u32, entries: &str) -> String {
+    let file = File::read(original, original).expect("reads");
+    let mut found = file.last().numbered(number).expect("a dictionary");
+    for (name, value) in &dict(entries) {
+        found.insert(name.clone(), value.clone());
+    }
+    written(&found)
+}
+
+/// Our packet as iText and Acrobat write it: what is one word becomes an
+/// attribute.
+fn rewritten(original: &[u8], number: u32) -> String {
+    let file = File::read(original, original).expect("reads");
+    let object = file
+        .last()
+        .object(number)
+        .expect("reads")
+        .expect("a packet");
+    let packet = file.stream(&object).expect("opens").into_owned();
+    let packet = String::from_utf8(packet).expect("text");
+    let (from, to) = ("<pdf:Keywords>", "</pdf:Keywords>");
+    let at = packet.find(from).expect("our keywords");
+    let end = packet.find(to).expect("their end");
+    let words = &packet[at + from.len()..end];
+    let attributes = format!("<rdf:Description pdf:Keywords=\"{words}\" pdf:Producer=\"theirs\"");
+    let packet = format!("{}{}", &packet[..at], &packet[end + to.len()..]).replacen(
+        "<rdf:Description",
+        &attributes,
+        1,
+    );
+    stream("/Type /Metadata /Subtype /XML", &packet)
+}
+
+const EMPTY: &str = "/Type /XObject /Subtype /Form /BBox [0 0 0 0]";
+const DRAWN: &str = "/Type /XObject /Subtype /Form /BBox [0 0 60 30]";
+
+/// A name, how it saves, and what it writes.
+type Program = (&'static str, Save, Vec<(u32, String)>);
+
+/// What each program writes for a signature. `place` is the empty field the
+/// report has for one.
+fn programs(original: &[u8], place: Option<u32>) -> Vec<Program> {
+    let [root, page, information, metadata, free] = numbers(original);
+    let (signature, picture) = (free, free + 1);
+    let field = place.unwrap_or(free + 2);
+    let is_new = place.is_none();
+    let in_form = |more: &str| {
+        let form = format!("/AcroForm << /Fields [{field} 0 R] /SigFlags 3 {more} >>");
+        (root, with(original, root, &format!("<< {form} >>")))
+    };
+    // A field of its own, or what is written into the empty one.
+    let widget = |seen: &str, hidden: &str| {
+        let filled = format!("/V {signature} 0 R /P {page} 0 R /AP << /N {picture} 0 R >>");
+        match place {
+            Some(place) => (
+                place,
+                with(original, place, &format!("<< {filled} {seen} >>")),
+            ),
+            None => (
+                field,
+                format!(
+                    "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature1) /Rect [0 0 0 0] {filled} {hidden} >>"
+                ),
+            ),
+        }
+    };
+    let on_page = is_new.then(|| {
+        (
+            page,
+            with(original, page, &format!("<< /Annots [{field} 0 R] >>")),
+        )
+    });
+    let sig = |more: &str| {
+        (
+            signature,
+            waiting(APPROVAL).replacen("/Filter", &format!("{more} /Filter"), 1),
+        )
+    };
+    let drawing = |seen: bool| {
+        let entries = if is_new || !seen { EMPTY } else { DRAWN };
+        (picture, stream(entries, "q Q"))
+    };
+    let noted = (
+        information,
+        with(
+            original,
+            information,
+            "<< /Producer (theirs; modified using iText) /ModDate (D:20270115080000+03'00') >>",
+        ),
+    );
+    let with_page = |mut objects: Vec<(u32, String)>| {
+        objects.extend(on_page.clone());
+        objects
+    };
+    vec![
+        (
+            "iText 5",
+            Save {
+                before: "\n",
+                line: "\n",
+                note: "%iText-5.5.13.3\n",
+                after: "\n",
+            },
+            with_page(vec![
+                in_form("/DA (/Helv 0 Tf 0 g )"),
+                widget("/F 132", "/F 132"),
+                sig(
+                    "/M (D:20270115080000+03'00') /Reason (Report 7) /Prop_Build << /App << /Name /x >> >>",
+                ),
+                drawing(true),
+                noted.clone(),
+                (metadata, rewritten(original, metadata)),
+            ]),
+        ),
+        (
+            "OpenPDF",
+            Save {
+                before: "\n",
+                line: "\n",
+                note: "",
+                after: "\n",
+            },
+            with_page(vec![
+                in_form(""),
+                widget("/F 132", "/F 132"),
+                sig(""),
+                drawing(true),
+                noted,
+            ]),
+        ),
+        (
+            "PDFBox",
+            Save {
+                before: "\r\n",
+                line: "\n",
+                note: "",
+                after: "\n",
+            },
+            with_page(vec![
+                in_form(
+                    "/DA (/Helv 0 Tf 0 g ) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>",
+                ),
+                widget("/F 4 /Rect [0.0 0.0 0.0 0.0]", "/F 4"),
+                sig("/Name (Ada)"),
+                drawing(false),
+            ]),
+        ),
+        (
+            "Acrobat",
+            Save {
+                before: "\r",
+                line: "\r",
+                note: "",
+                after: "\r\n",
+            },
+            with_page(vec![
+                in_form(""),
+                widget(
+                    "/F 132 /NM (0b1c-7) /Ff 0 /BS << /W 1 /S /S >> /M (D:20270115080000+03'00') /MK << >>",
+                    "/F 132 /NM (0b1c-7) /Ff 0 /BS << /W 0 >> /M (D:20270115080000+03'00') /MK << >>",
+                ),
+                sig("/M (D:20270115080000+03'00')"),
+                drawing(true),
+                (metadata, rewritten(original, metadata)),
+            ]),
+        ),
+        (
+            "one line end more",
+            Save {
+                before: "\n",
+                line: "\r\n",
+                note: "",
+                after: "\r\n\r\n",
+            },
+            with_page(vec![
+                in_form(""),
+                widget("", "/F 132"),
+                sig(""),
+                drawing(true),
+            ]),
+        ),
+    ]
+}
+
+/// Our own page, as it is and with one empty place for a signature, signed by
+/// each program the way its source says (Acrobat's as its files are).
+#[test]
+fn a_page_of_ours_signed_by_any_program_is_taken_and_lasts() {
+    let plain = super::tests::typst_page();
+    let [root, page, .., place] = numbers(&plain);
+    let with_a_place = Save { before: "\n", line: "\n", note: "", after: "\n" }.to(
+        &plain,
+        &[
+            (root, with(&plain, root, &format!("<< /AcroForm << /Fields [{place} 0 R] /SigFlags 1 >> >>"))),
+            (page, with(&plain, page, &format!("<< /Annots [{place} 0 R] >>"))),
+            (place, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [70 10 130 40] /F 4 >>".into()),
+        ],
+    );
+    for (original, place) in [(plain, None), (with_a_place, Some(place))] {
+        let desk = Desk::on(original);
+        for (name, save, objects) in programs(&desk.sheet, place) {
+            // A form that names a way to draw is for a page without one.
+            let objects: Vec<(u32, String)> = objects;
+            let signed = seal(save.to(&desk.sheet, &objects), |message| {
+                desk.world.sign(message, &Style::default())
+            });
+            accepted_twice(&desk.sheet, &signed);
+            assert_eq!(desk.verdicts(&signed)[0], "accepted", "{name} {place:?}");
+            let lasting = desk.lasting(&signed);
+            assert_eq!(desk.verdicts(&lasting), ["accepted"; 2], "{name} {place:?}");
+        }
+    }
+}
+
+/// What a signing program writes into an empty place, and no more.
+#[test]
+fn an_empty_place_takes_what_a_program_writes_and_nothing_else() {
+    let plain = super::tests::typst_page();
+    let [root, page, .., place] = numbers(&plain);
+    let field =
+        "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [70 10 130 40] /F 4 >>";
+    let save = || Save {
+        before: "\n",
+        line: "\n",
+        note: "",
+        after: "\n",
+    };
+    let in_form = |objects: &str| format!("<< /AcroForm << /Fields [{objects}] /SigFlags 3 >> >>");
+    let original = save().to(
+        &plain,
+        &[
+            (root, with(&plain, root, &in_form(&format!("{place} 0 R")))),
+            (
+                page,
+                with(&plain, page, &format!("<< /Annots [{place} 0 R] >>")),
+            ),
+            (place, field.into()),
+        ],
+    );
+    let desk = Desk::on(original);
+    let filled = |entries: &str| {
+        let widget = with(&desk.sheet, place, &format!("<< /V 40 0 R {entries} >>"));
+        desk.alone(&cover(save().to(
+            &desk.sheet,
+            &[
+                (place, widget),
+                (40, waiting(APPROVAL)),
+                (41, "<< /Annots [] >>".into()),
+            ][..2 + usize::from(entries.contains("41 0 R"))],
+        )))
+    };
+    for entries in [
+        "",
+        "/NM (x)",
+        "/Ff 1",
+        "/BS << /W 1 >>",
+        "/Rect [1 1 1 1]",
+        &format!("/P {page} 0 R"),
+    ] {
+        assert_eq!(filled(entries), ["accepted"; 2], "{entries}");
+    }
+    for entries in [
+        "/NM 5",
+        "/Ff (x)",
+        "/Rect [0 0 140 90]",
+        "/P 41 0 R",
+        &format!("/P {root} 0 R"),
+        "/A << /S /Named >>",
+        "/T (Other)",
+        "/FT /Tx",
+        "/Parent 41 0 R",
+    ] {
+        for verdict in filled(entries) {
+            assert_ne!(verdict, "accepted", "{entries}");
+        }
+    }
+}
+
 fn accepted_twice(original: &[u8], file: &[u8]) {
     assert_eq!(refusal(original, file), "accepted");
     let file = File::read(original, file).expect("reads");
@@ -232,7 +576,7 @@ fn a_long_report_signed_by_either_program_is_taken_and_lasts() {
             (5, objects[2].1.replace("0800", "0900")),
             (8, packet("iText 7.2.6")),
             (616, "<</Certs[617 0 R]>>".into()),
-            (617, stream("", "a certificate")),
+            (617, stream("", &certificate("x"))),
         ],
     );
     accepted_twice(&desk.sheet, &later);

@@ -246,6 +246,11 @@ impl Certificate {
 /// The signed part, the algorithm inside it, the one beside it, the signature.
 type Parts<'a> = (&'a [u8], Item<'a>, Item<'a>, &'a [u8]);
 
+/// Whether these bytes are one certificate, whatever it says.
+pub(crate) fn is_certificate(bytes: &[u8]) -> bool {
+    parts(bytes).is_ok()
+}
+
 fn parts(certificate: &[u8]) -> Result<Parts<'_>, Malformed> {
     let mut fields = der::whole(certificate, der::SEQUENCE)?.inside();
     let signed = fields.take(der::SEQUENCE)?;

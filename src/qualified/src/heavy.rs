@@ -201,6 +201,66 @@ fn with_an_object(body: &[u8]) -> Vec<u8> {
     revision(paper(), 9, body)
 }
 
+/// A report of many pages, and what comes after it.
+fn long_report(pages: u32) -> Vec<u8> {
+    let kids: String = (0..pages)
+        .map(|page| format!("{} 0 R ", 10 + page))
+        .collect();
+    let tree = format!("<< /Type /Pages /Kids [{kids}] /Count {pages} >>");
+    let mut bodies = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, tree),
+        (
+            3,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ),
+    ];
+    bodies.extend((0..pages).map(|page| {
+        let body = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>";
+        (10 + page, body.to_string())
+    }));
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut table = String::new();
+    for (number, body) in bodies {
+        table.push_str(&format!("{number} 1\n{:010} 00000 n \n", pdf.len()));
+        pdf.extend(format!("{number} 0 obj\n{body}\nendobj\n").into_bytes());
+    }
+    let at = pdf.len();
+    let size = pages + 10;
+    pdf.extend(
+        format!("xref\n{table}trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n")
+            .into_bytes(),
+    );
+    pdf
+}
+
+/// A long report signed, and then saved so many times: with nothing, or with
+/// another stamp, which is a new note on its first page.
+fn long_and_saved(world: &World, paper: &[u8], times: i64, stamps: bool) -> Vec<u8> {
+    let mut pdf = world.load_on(paper, |message| world.sign(message, &Style::default()));
+    for time in 0..times {
+        if stamps {
+            world.clock.set(NOW + time);
+            let file = File::read(paper, &pdf).expect("reads");
+            let prepared = append_field(&file, &[], Kind::Stamp, 4096).expect("a field");
+            let digest = prepared.digest(crate::algorithm::Hash::Sha256);
+            let token = world.token_by(&world.stamper, &digest, &[1; 16], &Style::default());
+            pdf = prepared.embed(&token).expect("fits");
+        } else {
+            let file = File::read(paper, &pdf).expect("reads");
+            pdf = append_evidence(&file, &[(Evidence::Certificate, world.middle.der.clone())])
+                .expect("evidence");
+        }
+    }
+    pdf
+}
+
+/// Words a viewer looks for when it rebuilds a file, as many as fit.
+fn full_of(text: &str) -> Vec<u8> {
+    let bytes = text.repeat(90 * MIB / text.len());
+    with_an_object(&[b"(".to_vec(), bytes.into_bytes(), b")".to_vec()].concat())
+}
+
 fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
     // Three lists of 23 MiB, five hundred of 38 KiB and 61 stamps over them.
     let mut lists: Vec<(Evidence, Vec<u8>)> = (1..=3)
@@ -295,6 +355,10 @@ fn files(world: &World) -> Vec<(&'static str, Vec<u8>)> {
         ("one object of many values", with_an_object(&values)),
         ("one long string", with_an_object(&text)),
         ("one long comment", with_an_object(&comment)),
+        ("a string of numbers", full_of("1 ")),
+        ("a string of objects", full_of("1 0 obj ")),
+        ("a string of comments", full_of("1%\n")),
+        ("a string of names", full_of("/Root<<")),
         (
             "a stream without an end",
             with_an_object(
@@ -321,7 +385,23 @@ fn the_heaviest_uploads_stay_within_time_and_memory() {
     let place = place();
     std::fs::write(place.join("root"), &world.root.der).expect("written");
     std::fs::write(place.join("stamp_root"), &world.stamp_root.der).expect("written");
-    for (name, pdf) in files(&world) {
+    let mut all: Vec<(&str, Vec<u8>, Vec<u8>)> = files(&world)
+        .into_iter()
+        .map(|(name, pdf)| (name, paper(), pdf))
+        .collect();
+    let long = long_report(195_000);
+    for (name, times, stamps) in [
+        ("195 thousand pages, only signed", 0, false),
+        ("the same, saved twenty times", 20, false),
+        ("the same, stamped seventeen times", 17, true),
+    ] {
+        let pdf = long_and_saved(&world, &long, times, stamps);
+        all.push((name, long.clone(), pdf));
+    }
+    // What our own long report takes when nothing but a signature is added.
+    let mut long_alone = 0;
+    for (name, paper, pdf) in all {
+        std::fs::write(place.join("paper"), &paper).expect("written");
         std::fs::write(place.join("file"), &pdf).expect("written");
         let mut command = if cfg!(target_os = "macos") {
             let mut command = Command::new("/usr/bin/time");
@@ -374,8 +454,12 @@ fn the_heaviest_uploads_stay_within_time_and_memory() {
         }
         if !cfg!(debug_assertions) {
             assert!(longest < 2000, "{name}: {longest} ms");
+            if name.ends_with("only signed") {
+                long_alone = peak;
+                continue;
+            }
             // Three times the file, or of a small one what a server spares.
-            let most = 3 * pdf.len().max(32 * MIB);
+            let most = long_alone + 3 * pdf.len().max(32 * MIB);
             assert!(peak < most, "{name}: {} MiB", peak / MIB);
         }
     }
@@ -385,7 +469,8 @@ fn the_heaviest_uploads_stay_within_time_and_memory() {
 #[ignore = "the other half of the measurement above"]
 fn one_file_in_a_process_of_its_own() {
     let read = |name: &str| std::fs::read(place().join(name)).expect("run the other test");
-    let (pdf, root, stamp_root, paper) = (read("file"), read("root"), read("stamp_root"), paper());
+    let (pdf, root, stamp_root) = (read("file"), read("root"), read("stamp_root"));
+    let paper = read("paper");
     let loaded = Loaded {
         original: &paper,
         file: &pdf,

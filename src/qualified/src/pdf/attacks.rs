@@ -4,7 +4,10 @@
 //! test builds one such file and expects a refusal. The checks on what a page
 //! shows are also asked alone, so that neither leans on the other.
 
-use super::tests::{by_hand, cover, deflate, paper, paper_with, read, refusal, update};
+use super::forged::stream;
+use super::tests::{
+    by_hand, certificate, cover, deflate, paper, paper_with, read, refusal, update,
+};
 use super::*;
 use crate::messages;
 
@@ -317,34 +320,29 @@ fn a_piece_of_evidence_is_not_written_again() {
         )
     };
     let first = with("/DSS 30 0 R");
+    let [one, two, other] = ["x", "y", "z"].map(|text| stream("", &certificate(text)));
     let kept = update(
         &signed,
         &[
             (1, &first),
             (30, "<< /Certs 31 0 R >>"),
             (31, "[32 0 R]"),
-            (32, "<< /Length 1 >>\nstream\nx\nendstream"),
+            (32, &one),
         ],
         "",
     );
     read(&original, &kept).expect("evidence");
-    let new = (33, "<< /Length 1 >>\nstream\ny\nendstream");
+    let new = (33, two.as_str());
     read(
         &original,
         &update(&kept, &[(31, "[32 0 R 33 0 R]"), new], ""),
     )
     .expect("a longer list");
     for (name, changes) in [
-        (
-            "another certificate",
-            vec![(32, "<< /Length 1 >>\nstream\nz\nendstream")],
-        ),
+        ("another certificate", vec![(32, other.as_str())]),
         (
             "a list that is a certificate",
-            vec![
-                (30, "<< /Certs [31 0 R] >>"),
-                (31, "<< /Length 1 >>\nstream\nz\nendstream"),
-            ],
+            vec![(30, "<< /Certs [31 0 R] >>"), (31, other.as_str())],
         ),
     ] {
         assert_eq!(

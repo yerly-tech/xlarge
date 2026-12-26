@@ -10,7 +10,7 @@ use std::process::Command;
 
 use super::changes::reasons;
 use super::shown;
-use super::tests::{cover, update};
+use super::tests::{certificate, cover, update};
 use super::value::{Dict, Value};
 use super::*;
 use crate::lasting::{check_carried, make_lasting};
@@ -77,7 +77,7 @@ pub(super) struct Desk {
 }
 
 impl Desk {
-    fn new(fields: &str) -> Self {
+    pub(super) fn new(fields: &str) -> Self {
         Self::on(sheet(fields))
     }
 
@@ -88,7 +88,7 @@ impl Desk {
         }
     }
 
-    fn signed(&self) -> Vec<u8> {
+    pub(super) fn signed(&self) -> Vec<u8> {
         self.world.load_on(&self.sheet, |message| {
             self.world.sign(message, &Style::default())
         })
@@ -120,7 +120,7 @@ impl Desk {
 
     /// The two checks on what was added, each asked alone. The signature is
     /// in the first revision of all files here.
-    fn alone(&self, file: &[u8]) -> [&'static str; 2] {
+    pub(super) fn alone(&self, file: &[u8]) -> [&'static str; 2] {
         let read = File::read(&self.sheet, file);
         let key = |asked: Result<(), crate::check::Refusal>| {
             asked.map_or_else(|refusal| refusal.key(), |()| "accepted")
@@ -135,7 +135,7 @@ impl Desk {
     }
 
     /// The catalog of the last revision with one more change.
-    fn catalog(&self, file: &[u8], change: impl FnOnce(&mut Dict)) -> String {
+    pub(super) fn catalog(&self, file: &[u8], change: impl FnOnce(&mut Dict)) -> String {
         let file = File::read(&self.sheet, file).expect("reads");
         let mut catalog = file.last().catalog().expect("a catalog").clone();
         change(&mut catalog);
@@ -155,7 +155,7 @@ impl Desk {
     }
 }
 
-fn dict(text: &str) -> Dict {
+pub(super) fn dict(text: &str) -> Dict {
     let read = super::value::Reader::new(text.as_bytes(), 0).value();
     read.expect("reads")
         .as_dict()
@@ -163,7 +163,7 @@ fn dict(text: &str) -> Dict {
         .clone()
 }
 
-fn form(catalog: &mut Dict) -> Dict {
+pub(super) fn form(catalog: &mut Dict) -> Dict {
     let form = super::value::get(catalog, "AcroForm").expect("a form");
     form.as_dict().expect("in place").clone()
 }
@@ -332,7 +332,7 @@ fn redrawn() -> Forged {
 }
 
 /// What Poppler reads and draws for a file.
-fn viewed(name: &str, pdf: &[u8]) -> (String, Vec<u8>) {
+pub(super) fn viewed(name: &str, pdf: &[u8]) -> (String, Vec<u8>) {
     let place = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/forged");
     std::fs::create_dir_all(&place).expect("a folder");
     let file = place.join(format!("{}.pdf", name.replace(' ', "-")));
@@ -380,7 +380,7 @@ fn what_a_viewer_shows_for_the_forged_files() {
 }
 
 /// No answer but a refusal, from both calls and from each check alone.
-fn is_refused(name: &str, desk: &Desk, forged: &[u8]) {
+pub(super) fn is_refused(name: &str, desk: &Desk, forged: &[u8]) {
     for verdict in desk.verdicts(forged) {
         assert_ne!(verdict, "accepted", "{name}");
     }
@@ -422,6 +422,8 @@ fn an_update_ends_exactly() {
         "startxref\nN\n%%EOF\n",
         "startxref\rN\r%%EOF\r",
         "startxref\r\nN\r\n%%EOF\r\n",
+        "startxref\nN\n%%EOF\n\n",
+        "startxref\r\nN\r\n%%EOF\r\n\r\n",
     ] {
         assert_eq!(ending("", text), "accepted", "{text:?}");
     }
@@ -437,7 +439,8 @@ fn an_update_ends_exactly() {
         "startxref\n N\n%%EOF\n",
         "startxref\nN \n%%EOF\n",
         "startxref\nN\n\n%%EOF\n",
-        "startxref\nN\n%%EOF\n\n",
+        "startxref\nN\n%%EOF\n\n\n",
+        "startxref\nN\n%%EOF\n \n",
         "startxref\nN\n%%EOF ",
         "startxref\n%x\nN\n%%EOF\n",
         "startxref\n+N\n%%EOF\n",
@@ -506,8 +509,10 @@ fn an_update_has_no_room_between_its_parts() {
 }
 
 /// Every place where bytes are free after the signature, with the usual end.
+/// An object or a trailer may stand in none of them. A word that makes
+/// neither may: an address ends in "/stream.crl".
 #[test]
-fn no_word_a_viewer_looks_for_is_hidden_after_the_signature() {
+fn nothing_a_viewer_would_find_is_hidden_after_the_signature() {
     let desk = Desk::new("");
     let signed = desk.signed();
     let catalog = |store: &str| {
@@ -533,8 +538,9 @@ fn no_word_a_viewer_looks_for_is_hidden_after_the_signature() {
     let files = |word: &str| {
         let in_a_string = information(word);
         let in_a_name = format!("<< /Certs [40 0 R] /VRI << /{} 40 0 R >> >>", word.trim());
-        let kept = stream("", word);
-        let raw = packed(word);
+        let whole = certificate(word);
+        let kept = stream("", &whole);
+        let raw = packed(&whole);
         let marks = "X".repeat(raw.len());
         let marked = stream("/Filter /FlateDecode", &marks);
         let mut squeezed = update(&signed, &[(1, &stored), (40, &marked)], "");
@@ -548,28 +554,24 @@ fn no_word_a_viewer_looks_for_is_hidden_after_the_signature() {
             ),
             ("a stream with a filter", squeezed),
         ];
-        if !word.trim().contains(char::is_whitespace) {
+        if !word
+            .trim()
+            .contains(|sign: char| sign.is_whitespace() || "/%<".contains(sign))
+        {
             let named = desk.catalog(&signed, |catalog| {
                 catalog.insert(b"DSS".to_vec(), Value::Dict(dict("<< /Certs [40 0 R] >>")));
             });
             let named = named.replace("/DSS << /Certs [40 0 R] >>", &format!("/DSS {in_a_name}"));
             assert!(named.contains(&in_a_name), "{named}");
-            let body = stream("", "a certificate");
+            let body = stream("", &certificate("x"));
             all.push(("a name", update(&signed, &[(1, &named), (40, &body)], "")));
         }
         all
     };
-    for (place, file) in files("anything else") {
-        assert_eq!(
-            super::tests::refusal(&desk.sheet, &file),
-            "accepted",
-            "{place}"
-        );
-    }
     for word in [
-        "\n4 0 obj ",
-        " 4\t0\tobjects",
-        "\n0 obj ",
+        "anything else",
+        "http://crl.example.com/stream.crl",
+        "\nobjects ",
         "\nendobj ",
         " trailer ",
         " xref ",
@@ -580,6 +582,22 @@ fn no_word_a_viewer_looks_for_is_hidden_after_the_signature() {
         "stream",
         "trailer",
         "endobj",
+    ] {
+        for (place, file) in files(word) {
+            let got = super::tests::refusal(&desk.sheet, &file);
+            assert_eq!(got, "accepted", "{word:?} in {place}");
+        }
+    }
+    for word in [
+        "\n4 0 obj ",
+        " 4\t0\tobjects",
+        " 4 0%c\nobj ",
+        "9\n0 obj ",
+        " trailer%c\n<< /Size 9 >> ",
+        " << /Root 4 0 R >> ",
+        "/Encrypt<<",
+        "/Info 4 0 R",
+        "/R#6fot 4 0 R",
     ] {
         for (place, file) in files(word) {
             assert_eq!(
@@ -623,8 +641,10 @@ fn a_signer_may_write_about_a_stream() {
         sign("no objection to waste stream 5 of trailer 7"),
         "accepted"
     );
+    assert_eq!(sign("x\ntrailer"), "accepted", "a word is no trailer");
     assert_eq!(sign("4 0 obj"), messages::UNREADABLE);
-    assert_eq!(sign("x\ntrailer"), messages::UNREADABLE);
+    assert_eq!(sign("x\ntrailer <<"), messages::UNREADABLE);
+    assert_eq!(sign("x << /Root 4 0 R"), messages::UNREADABLE);
 }
 
 /// After the signature a trailer names the parts of the file and nothing else.
@@ -941,6 +961,23 @@ const PIECES: &[&str] = &[
     "/XRefStm 9",
     "/Prev 0",
     "/Size 5",
+    "/Filter [null]",
+    "/Filter /FlateDecode",
+    "/Filter [/FlateDecode null]",
+    "/DecodeParms [null]",
+    "/DecodeParms << /Predictor 12 >>",
+    "/W [1 8 0]",
+    "/W [0 4 0]",
+    "/Index [3 2]",
+    "/Type /ObjStm",
+    "/N 1 /First 4",
+    "/Extends 80 0 R",
+    "/VRI << /A 80 0 R /B 81 0 R >>",
+    "/Root 80 0 R",
+    "81 0 obj\n",
+    "3 0 obj<<",
+    "trailer<</Root 80 0 R>>",
+    "\n%\n",
 ];
 
 /// Whole objects for a revision made up on the spot.
@@ -1043,6 +1080,77 @@ fn made_up(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
     cover(update(good, &objects, ""))
 }
 
+/// A revision with a compressed cross-reference, its rows and the streams it
+/// leads to: mostly written well, and then sometimes damaged.
+fn streamed(noise: &mut Noise, desk: &Desk, good: &[u8]) -> Vec<u8> {
+    let types = [
+        "",
+        "",
+        "/Type /ObjStm",
+        "/Type /XRef",
+        "/Type /EmbeddedFile",
+    ];
+    let entries = [
+        "",
+        "",
+        "",
+        "/N 1 /First 4",
+        "/W [1 4 0]",
+        "/Root 80 0 R",
+        "/Filter [null]",
+        "/Subtype /Form",
+    ];
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 81 0 R >>";
+    let bodies = [
+        certificate("x"),
+        certificate("a longer one"),
+        certificate("\n4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n"),
+        certificate("trailer<</Root 80 0 R>>"),
+        format!("3 0 {page}"),
+        "BT /F1 14 Tf 10 150 Td (FORGED) Tj ET".to_owned(),
+    ];
+    let mut objects: Vec<(u32, Vec<u8>)> = Vec::new();
+    for number in [80, 81] {
+        let entries = format!("{} {}", noise.one_of(&types), noise.one_of(&entries));
+        // Half of them are what a store may hold.
+        let known = if noise.below(2) == 0 { 2 } else { bodies.len() };
+        let body = &bodies[noise.below(known)];
+        objects.push((number, stream(&entries, body).into_bytes()));
+    }
+    let stores = [
+        "<< /Certs [80 0 R 81 0 R] >>",
+        "<< /Certs [80 0 R 81 0 R] >>",
+        "<< /Certs [80 0 R] /OCSPs [81 0 R] >>",
+        "<< /Certs [80 0 R] /VRI << /A 81 0 R >> >>",
+        "<< /VRI << /A << /Cert [80 0 R 81 0 R] >> >> >>",
+    ];
+    let store = Value::Dict(dict(noise.one_of(&stores)));
+    let catalog = desk.catalog(good, |catalog| {
+        catalog.insert(b"DSS".to_vec(), store);
+    });
+    objects.push((1, catalog.into_bytes()));
+    let mut appended = super::hidden::Appended::new(objects);
+    appended.widths = *noise.one_of(&[[1, 4, 0], [1, 4, 0], [1, 4, 2], [1, 5, 2], [1, 8, 0]]);
+    if noise.below(4) == 0 {
+        let most = *noise.one_of(&[0, 1, 65_535, u64::MAX]);
+        appended.free = vec![(79, noise.next().min(most), noise.next().min(65_535))];
+    }
+    if noise.below(2) == 0 {
+        appended.pack = super::tests::deflate;
+        appended.more = noise
+            .one_of(&["/Filter /FlateDecode", "/Filter [/FlateDecode]"])
+            .to_string();
+    }
+    if noise.below(6) == 0 {
+        appended.more.push_str(noise.one_of(PIECES));
+    }
+    let file = appended.after(good);
+    if noise.below(2) == 0 {
+        return file;
+    }
+    changed(noise, &file, good.len())
+}
+
 const MINUTES: u64 = 15;
 
 /// Fifteen minutes of files that are nearly right. None panics or takes long,
@@ -1066,15 +1174,17 @@ fn random_changes_are_refused_or_change_nothing() {
         })
         .collect();
     let mut noise = Noise(0x2545_f491_4f6c_dd1d);
-    let (mut tried, mut taken, mut longest) = ([0u32; 3], [0u32; 3], 0);
+    let (mut tried, mut taken, mut longest) = ([0u32; 4], [0u32; 4], 0);
     while start.elapsed().as_secs() < MINUTES * 60 {
         let (desk, signed, lasting, shown) = &desks[noise.below(desks.len())];
         let good = if noise.below(3) == 0 { signed } else { lasting };
-        let way = noise.below(3);
+        // The last way gets as much time as the others together.
+        let way = noise.below(6).min(3);
         let file = match way {
             0 => changed(&mut noise, good, 0),
             1 => changed(&mut noise, lasting, signed.len()),
-            _ => made_up(&mut noise, desk, good),
+            2 => made_up(&mut noise, desk, good),
+            _ => streamed(&mut noise, desk, good),
         };
         if file == *good {
             continue;
@@ -1097,6 +1207,6 @@ fn random_changes_are_refused_or_change_nothing() {
         }
     }
     println!(
-        "anywhere, after the signature, whole revisions: {tried:?} tried, {taken:?} taken, longest {longest} ms"
+        "anywhere, after the signature, whole revisions, compressed ones: {tried:?} tried, {taken:?} taken, longest {longest} ms"
     );
 }

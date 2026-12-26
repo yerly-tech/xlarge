@@ -11,6 +11,38 @@ const NOTE: &str = "<< /Type /Annot /Subtype /Text /Rect [1 1 9 9] /Contents (se
 const PLACE: &str =
     "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 10 90 40] /F 4 /P 3 0 R >>";
 
+/// The least that is a certificate, with `text` in it. All of it is ASCII, so
+/// it can stand in the text of a test.
+pub(super) fn certificate(text: &str) -> String {
+    String::from_utf8(piece(Evidence::Certificate, text)).expect("a short text")
+}
+
+/// The same of any kind.
+pub(super) fn piece(kind: Evidence, text: &str) -> Vec<u8> {
+    use crate::der::{ENUMERATED, INTEGER, OCTETS, SEQUENCE, TIME, sequence, tlv};
+    let text = tlv(0x16, text.as_bytes());
+    let empty = sequence(&[]);
+    let time = tlv(TIME, b"20270115080000Z");
+    let signature = tlv(crate::der::BITS, &[0]);
+    match kind {
+        Evidence::Certificate => {
+            let signed = sequence(&[&tlv(INTEGER, &[1]), &empty, &text]);
+            sequence(&[&signed, &empty, &signature])
+        }
+        Evidence::Crl => {
+            let signed = sequence(&[&empty, &sequence(&[&text]), &time]);
+            sequence(&[&signed, &empty, &signature])
+        }
+        Evidence::Ocsp => {
+            let signed = sequence(&[&text, &time, &empty]);
+            let basic = sequence(&[&signed, &empty, &signature]);
+            let named = crate::mint::name("1.3.6.1.5.5.7.48.1.1");
+            let answer = tlv(SEQUENCE, &[named, tlv(OCTETS, &basic)].concat());
+            sequence(&[&tlv(ENUMERATED, &[0]), &tlv(0xa0, &answer)])
+        }
+    }
+}
+
 /// Append objects the way a program with a classic table does.
 pub(super) fn update(before: &[u8], objects: &[(u32, &str)], trailer: &str) -> Vec<u8> {
     let mut out = before.to_vec();
@@ -143,10 +175,12 @@ pub(super) fn deflate(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("in memory")
 }
 
-fn typst_page() -> Vec<u8> {
+/// What the product hands out: a classic table, no form, no packed objects,
+/// and no line end after the last word.
+pub(super) fn typst_page() -> Vec<u8> {
     let engine = typst_as_lib::TypstEngine::builder()
         .main_file(
-            "#set document(title: \"Report 7\")\n#set page(width: 140pt, height: 90pt)\n= Hello\n",
+            "#set document(title: \"Report 7\", author: \"Lab\", keywords: (\"waste\", \"pH\"))\n#set page(width: 140pt, height: 90pt)\n= Hello\n",
         )
         .fonts(xlarge_platform::fonts::typst())
         .build();
@@ -259,14 +293,16 @@ fn a_signature_is_read_from_every_form_of_file() {
         assert!(judged.stamps.is_empty() && judged.evidence.is_empty());
 
         let file = File::read(&original, &signed).expect("reads");
+        let [answer, list, certificate] =
+            [Evidence::Ocsp, Evidence::Crl, Evidence::Certificate].map(|kind| piece(kind, "x"));
         let evidence = [
-            (Evidence::Ocsp, b"an answer".to_vec()),
-            (Evidence::Crl, b"a list".to_vec()),
+            (Evidence::Ocsp, answer.clone()),
+            (Evidence::Crl, list.clone()),
         ];
         let kept = append_evidence(&file, &evidence).expect("evidence");
         let stamped = sign(&original, &kept, Kind::Stamp);
         let file = File::read(&original, &stamped).expect("reads");
-        let more = append_evidence(&file, &[(Evidence::Certificate, b"a certificate".to_vec())])
+        let more = append_evidence(&file, &[(Evidence::Certificate, certificate.clone())])
             .expect("more evidence");
         let judged = read(&original, &more).expect("evidence and a stamp");
         assert_eq!(judged.stamps.len(), 1);
@@ -279,9 +315,9 @@ fn a_signature_is_read_from_every_form_of_file() {
         assert_eq!(
             found,
             [
-                (Evidence::Ocsp, 1, &b"an answer"[..]),
-                (Evidence::Crl, 1, b"a list"),
-                (Evidence::Certificate, 3, b"a certificate"),
+                (Evidence::Ocsp, 1, &answer[..]),
+                (Evidence::Crl, 1, &list),
+                (Evidence::Certificate, 3, &certificate),
             ]
         );
     }
@@ -434,10 +470,18 @@ fn an_object_the_signature_shows_cannot_be_swapped_as_evidence() {
             ],
         )
     };
-    let signed = sign(&shared, drawing);
-    read(&original, &signed).expect("strange, but nothing changed yet");
-    let swapped = update(&signed, &[(24, &drawing.replace("\nQ\n", "\nq\n"))], "");
-    assert_eq!(refusal(&original, &swapped), messages::ADDED_AFTER);
+    // A drawing is no certificate, and does not become one.
+    let both = sign(&shared, drawing);
+    assert_eq!(refusal(&original, &both), messages::SOMETHING_ADDED);
+    let signed = sign(&format!("{form} >>"), drawing);
+    read(&original, &signed).expect("a drawing");
+    for swapped in [
+        drawing.replace("\nQ\n", "\nq\n"),
+        super::forged::stream("", &certificate("x")),
+    ] {
+        let swapped = update(&signed, &[(1, &shared), (24, &swapped)], "");
+        assert_eq!(refusal(&original, &swapped), messages::ADDED_AFTER);
+    }
 
     // Neither can an object that was left out on purpose arrive later.
     let hole = drawing.replace("/Length", "/Resources 40 0 R /Length");

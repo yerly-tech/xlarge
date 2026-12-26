@@ -12,8 +12,8 @@
 use std::collections::BTreeSet;
 
 use super::changes::{
-    differing, is_drawn, is_signature_field, is_widget, leans_on_the_form, list, pages, same,
-    shows_a_widget,
+    differing, is_drawn, is_filled_in, is_signature_field, is_widget, leans_on_the_form, list,
+    notes_of, same, shows_a_widget,
 };
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
@@ -37,8 +37,6 @@ struct Shown<'f, 'a> {
     root: u32,
     /// Every object followed so far.
     objects: BTreeSet<u32>,
-    pages: Vec<u32>,
-    leaves: BTreeSet<u32>,
     /// Whether an earlier revision has the signature.
     signed: bool,
     /// The key for a refusal in the revision that is looked at.
@@ -50,14 +48,11 @@ struct Shown<'f, 'a> {
 pub(super) fn unchanged(file: &File<'_>, signed_in: usize) -> Result<(), Refusal> {
     let original = file.view(0);
     let catalog = original.catalog()?;
-    let pages = pages(original, &catalog)?;
     let mut shown = Shown {
         file,
         ours: original.size(),
         root: original.root()?,
         objects: BTreeSet::new(),
-        leaves: pages.iter().copied().collect(),
-        pages,
         signed: false,
         key: messages::CONTENT_CHANGED,
     };
@@ -126,15 +121,24 @@ impl Shown<'_, '_> {
         }
         let (old_form, new_form) = (form(before, &old)?, form(after, &new)?);
         let places = self.places(before, &old_form)?;
-        let lists = self.lists(before)?;
         let revision = &self.file.revisions[index];
-        // Before anything this revision brought is followed.
-        let (listed, touched): (Vec<u32>, Vec<u32>) = revision
+        let numbers: BTreeSet<u32> = revision
             .objects
             .keys()
             .chain(&revision.scaffolding)
-            .filter(|number| self.objects.contains(number) || lists.contains(number))
-            .partition(|number| lists.contains(number) || self.leaves.contains(number));
+            .copied()
+            .collect();
+        let pages = self.file.pages()?.touched_by(before, &numbers)?;
+        // The pages, and the lists of annotations that are objects of their own.
+        let mut listed = pages.clone();
+        for page in &pages {
+            listed.extend(notes_of(before, *page)?);
+        }
+        // Before anything this revision brought is followed.
+        let touched: Vec<u32> = numbers
+            .into_iter()
+            .filter(|number| self.objects.contains(number) && !listed.contains(number))
+            .collect();
         for number in &touched {
             match (before.object(*number)?, after.object(*number)?) {
                 (Some(old), Some(new)) if same(self.file, &old, &new) => {}
@@ -147,9 +151,7 @@ impl Shown<'_, '_> {
                 _ => return self.refuse(),
             }
         }
-        if !listed.is_empty() {
-            self.annotations(before, after)?;
-        }
+        self.annotations(before, after, &pages)?;
         self.fields(before, after, &old_form, &new_form)
     }
 
@@ -167,20 +169,6 @@ impl Shown<'_, '_> {
         Ok(places)
     }
 
-    /// The lists of annotations that are objects of their own.
-    fn lists(&self, view: View<'_, '_>) -> Result<BTreeSet<u32>, Refusal> {
-        let mut lists = BTreeSet::new();
-        for page in &self.pages {
-            let page = view.numbered(*page)?;
-            lists.extend(
-                get(&page, "Annots")
-                    .and_then(Value::as_ref)
-                    .map(|(list, _)| list),
-            );
-        }
-        Ok(lists)
-    }
-
     fn filled(
         &mut self,
         after: View<'_, '_>,
@@ -189,7 +177,7 @@ impl Shown<'_, '_> {
         new: &Dict,
     ) -> Result<(), Refusal> {
         for name in differing(old, new) {
-            if !matches!(name, b"V" | b"AP" | b"MK" | b"DA" | b"F" | b"M") {
+            if name != b"V" && !is_filled_in(after, number, new, name)? {
                 return self.refuse();
             }
             if let Some(value) = new.get(name) {
@@ -207,11 +195,16 @@ impl Shown<'_, '_> {
         Ok(())
     }
 
-    /// Each page is what it was, and its list of annotations only gained
+    /// Each page that was touched is what it was, and its list of annotations only gained
     /// places nobody sees.
-    fn annotations(&mut self, before: View<'_, '_>, after: View<'_, '_>) -> Result<(), Refusal> {
-        for number in self.pages.clone() {
-            let (old, new) = (before.numbered(number)?, after.numbered(number)?);
+    fn annotations(
+        &mut self,
+        before: View<'_, '_>,
+        after: View<'_, '_>,
+        pages: &BTreeSet<u32>,
+    ) -> Result<(), Refusal> {
+        for number in pages {
+            let (old, new) = (before.numbered(*number)?, after.numbered(*number)?);
             if differing(&old, &new).iter().any(|name| *name != b"Annots") {
                 return self.refuse();
             }

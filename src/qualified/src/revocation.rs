@@ -501,6 +501,26 @@ pub(crate) fn crl(bytes: &[u8], certificate: &Certificate, issuer: &Certificate)
     List::read(bytes, issuer, &number)?.about(certificate)
 }
 
+/// Whether these bytes are one OCSP answer, whatever it says.
+pub(crate) fn is_answer(bytes: &[u8]) -> bool {
+    Basic::read(bytes).is_ok()
+}
+
+/// Whether these bytes are one list, whatever it says.
+pub(crate) fn is_list(bytes: &[u8]) -> bool {
+    let read = || {
+        let mut fields = ListParts::read(bytes)?.rest;
+        fields.any()?.time()?;
+        if let Some(der::UTC_TIME | der::TIME) = fields.peek() {
+            fields.any()?.time()?;
+        }
+        fields.maybe(der::SEQUENCE)?;
+        fields.maybe(0xa0)?;
+        fields.end()
+    };
+    read().is_ok()
+}
+
 /// Whether a list says it is this issuer's. Whether it is, the signature says.
 pub(crate) fn is_list_of(bytes: &[u8], issuer: &Certificate) -> bool {
     ListParts::read(bytes).is_ok_and(|parts| parts.issuer.whole == issuer.subject)

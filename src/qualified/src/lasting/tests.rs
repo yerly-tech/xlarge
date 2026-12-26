@@ -75,6 +75,23 @@ fn a_lasting_file_proves_itself_years_later_without_a_network() {
     }
 }
 
+/// The words a viewer looks for may stand in a certificate that we write into
+/// the file ourselves.
+#[test]
+fn a_certificate_that_speaks_of_a_stream_is_kept_and_the_file_still_lasts() {
+    for address in ["stream.crl", "trailer", "startxref/endobj.crl"] {
+        let mut world = World::new(Scheme::P256);
+        let mut draft = person("Ada", NAMED, 3);
+        draft.extensions.pop();
+        draft.extensions.push(asks_crl(address));
+        world.signer = draft.mint(Scheme::P256, Some(&world.middle));
+        let lasting = last(&world, &signed(&world), NOW).expect(address);
+        carried(&world, &lasting, NOW + YEAR).expect(address);
+        let renewed = again(&world, &lasting, NOW + YEAR).expect(address);
+        carried(&world, &renewed, NOW + 2 * YEAR).expect(address);
+    }
+}
+
 #[test]
 fn a_further_stamp_takes_over_before_the_last_one_ends() {
     let mut world = World::new(Scheme::P384);

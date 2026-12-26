@@ -7,7 +7,7 @@
 //! refusal, so a new trick has to look like a signature to get past here.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -15,8 +15,10 @@ use super::file::{File, Object, Revision, View};
 use super::shown;
 use super::value::{Dict, List, Value, get};
 use super::xmp;
+use crate::certificate::is_certificate;
 use crate::check::Refusal;
 use crate::messages;
+use crate::revocation::{is_answer, is_list};
 
 /// Pages and page-tree nodes, and nodes of the parent tree.
 const MAX_NODES: usize = 200_000;
@@ -243,6 +245,10 @@ struct Step<'f, 'a> {
     new: BTreeSet<u32>,
     explained: BTreeSet<u32>,
     widgets: BTreeSet<u32>,
+    /// What a signature's own widgets are drawn with.
+    pictures: Vec<Value>,
+    /// The streams the lists of the evidence name.
+    evidence: BTreeSet<u32>,
     signatures: Vec<Signature>,
     filled: Vec<u32>,
     left_open: Vec<u32>,
@@ -295,6 +301,8 @@ impl<'f, 'a> Step<'f, 'a> {
             new,
             explained: BTreeSet::new(),
             widgets: BTreeSet::new(),
+            pictures: Vec::new(),
+            evidence: BTreeSet::new(),
             signatures: Vec::new(),
             filled: Vec::new(),
             left_open: Vec::new(),
@@ -326,7 +334,7 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.added_key);
         }
         self.form(&before, &after)?;
-        self.pages(&before)?;
+        self.pages()?;
         self.evidence(&before, &after)?;
         self.information()?;
         self.metadata(&before, &after)?;
@@ -345,7 +353,7 @@ impl<'f, 'a> Step<'f, 'a> {
         {
             return refuse(self.added_key);
         }
-        Ok(())
+        self.streams(&after)
     }
 
     fn trailer(&self) -> Result<(), Refusal> {
@@ -380,6 +388,14 @@ impl<'f, 'a> Step<'f, 'a> {
 
     /// Explain every new object `value` leads to.
     fn mark(&mut self, value: Option<&Value>) -> Result<(), Refusal> {
+        let mut explained = std::mem::take(&mut self.explained);
+        let marked = self.new_behind(value, &mut explained);
+        self.explained = explained;
+        marked
+    }
+
+    /// Add every new object `value` leads to to those that are `known`.
+    fn new_behind(&self, value: Option<&Value>, known: &mut BTreeSet<u32>) -> Result<(), Refusal> {
         let mut waiting = Vec::new();
         if let Some(value) = value {
             value.refs(&mut waiting);
@@ -387,10 +403,52 @@ impl<'f, 'a> Step<'f, 'a> {
         self.file.work.values(waiting.len())?;
         while let Some(number) = waiting.pop() {
             if self.new.contains(&number)
-                && self.explained.insert(number)
+                && known.insert(number)
                 && let Some(object) = self.revision.objects.get(&number)
             {
                 object.value.refs(&mut waiting);
+            }
+        }
+        Ok(())
+    }
+
+    /// What a widget is drawn with has a reason, and may hold streams.
+    fn picture(&mut self, value: Option<&Value>) -> Result<(), Refusal> {
+        self.pictures.extend(value.cloned());
+        self.mark(value)
+    }
+
+    /// Every stream that came is one of three things, and says nothing else of
+    /// itself: evidence, the metadata, or what a signature is drawn with. The
+    /// streams that hold the file together are matched with it in `file`. A
+    /// stream anywhere else could be anything, and somebody would have to find
+    /// out what each viewer takes it for.
+    fn streams(&self, catalog: &Dict) -> Result<(), Refusal> {
+        let mut drawn = BTreeSet::new();
+        for picture in &self.pictures {
+            self.new_behind(Some(picture), &mut drawn)?;
+        }
+        let metadata = get(catalog, "Metadata").and_then(Value::as_ref);
+        for number in self.changed.union(&self.new) {
+            let Some(object) = self.revision.objects.get(number) else {
+                continue;
+            };
+            if object.data.is_none() {
+                continue;
+            }
+            let kind = object.value.as_dict().and_then(|dict| get(dict, "Type"));
+            let is_one_of = |names: &[&str]| {
+                kind.is_none_or(|kind| names.iter().any(|name| kind.is_name(name)))
+            };
+            let fits = if self.evidence.contains(number) {
+                kind.is_none()
+            } else if metadata.is_some_and(|(metadata, _)| metadata == *number) {
+                is_one_of(&["Metadata"])
+            } else {
+                drawn.contains(number) && is_one_of(&["XObject", "Pattern", "CMap"])
+            };
+            if !fits {
+                return refuse(self.added_key);
             }
         }
         Ok(())
@@ -525,10 +583,11 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.added_key);
         }
         self.widgets.insert(number);
-        for name in ["AP", "MK", "BS", "OC"] {
+        for name in ["BS", "OC"] {
             self.mark(get(widget, name))?;
         }
-        Ok(())
+        self.picture(get(widget, "AP"))?;
+        self.picture(get(widget, "MK"))
     }
 
     /// An empty signature field that was there is signed in this revision.
@@ -577,10 +636,8 @@ impl<'f, 'a> Step<'f, 'a> {
         is_field: bool,
     ) -> Result<(), Refusal> {
         for name in differing(old, new) {
-            match name {
-                b"AP" | b"MK" | b"DA" | b"F" | b"M" => {}
-                b"V" if is_field => {}
-                _ => return refuse(self.changed_key),
+            if !(name == b"V" && is_field || is_filled_in(self.after, number, new, name)?) {
+                return refuse(self.changed_key);
             }
         }
         // A place we drew for a signature may show the one signature there
@@ -595,8 +652,9 @@ impl<'f, 'a> Step<'f, 'a> {
             }
         }
         self.explained.insert(number);
-        self.mark(get(new, "AP"))?;
-        self.mark(get(new, "MK"))
+        self.mark(get(new, "BS"))?;
+        self.picture(get(new, "AP"))?;
+        self.picture(get(new, "MK"))
     }
 
     fn signature(&mut self, value: &Value) -> Result<(), Refusal> {
@@ -665,7 +723,7 @@ impl<'f, 'a> Step<'f, 'a> {
     }
 
     /// Pages may list the new widgets. Nothing else about a page may change.
-    fn pages(&mut self, catalog: &Dict) -> Result<(), Refusal> {
+    fn pages(&mut self) -> Result<(), Refusal> {
         if self
             .changed
             .iter()
@@ -673,7 +731,7 @@ impl<'f, 'a> Step<'f, 'a> {
         {
             return Ok(());
         }
-        for number in pages(self.before, catalog)? {
+        for number in self.file.pages()?.touched_by(self.before, &self.changed)? {
             let old = self.before.numbered(number)?;
             let new = self.after.numbered(number)?;
             let (old_notes, new_notes) = (get(&old, "Annots"), get(&new, "Annots"));
@@ -720,6 +778,11 @@ impl<'f, 'a> Step<'f, 'a> {
             )
         }) {
             return refuse(self.added_key);
+        }
+        for (name, _) in EVIDENCE {
+            let named = list(self.after, get(&dict, name))?;
+            let named = named.iter().filter_map(Value::as_ref);
+            self.evidence.extend(named.map(|(number, _)| number));
         }
         self.mark(Some(store))?;
         self.mark(Some(&Value::Dict(dict)))?;
@@ -1041,9 +1104,10 @@ impl<'f, 'a> Step<'f, 'a> {
 /// (`AcroFormDefaultsProcessor`), and so do the stamping programs built on it.
 /// Where nothing leans on them they draw nothing.
 pub(super) fn leans_on_the_form(view: View<'_, '_>, catalog: &Dict) -> Result<bool, Refusal> {
+    // Free text listens to a form that is not there yet, too.
     let form = match get(catalog, "AcroForm") {
         Some(form) => view.dict(Some(form))?,
-        None => return Ok(false),
+        None => Dict::new(),
     };
     let signs = |dict: &Dict, above: bool| match get(dict, "FT") {
         Some(_) => is_signature_field(dict),
@@ -1073,12 +1137,35 @@ pub(super) fn leans_on_the_form(view: View<'_, '_>, catalog: &Dict) -> Result<bo
                 Some(parent) if is_kind("Widget") => is_signature_field(&view.dict(Some(parent))?),
                 _ => false,
             };
-            if is_kind("FreeText") || is_kind("Widget") && !signs(&note, above) {
+            let listens = is_kind("Widget") || get(&note, "DA").is_some();
+            if is_kind("FreeText") || listens && !signs(&note, above) {
                 return Ok(true);
             }
         }
     }
     Ok(false)
+}
+
+/// Whether a signing program writes this into an empty place it fills, as it
+/// is in `widget`. iText and OpenPDF set /P and /F, PDFBox /F and, when the
+/// signature is not to be seen, an empty rectangle.
+pub(super) fn is_filled_in(
+    view: View<'_, '_>,
+    number: u32,
+    widget: &Dict,
+    name: &[u8],
+) -> Result<bool, Refusal> {
+    Ok(match (name, widget.get(name)) {
+        (b"AP" | b"MK" | b"DA" | b"F" | b"M" | b"BS", _) => true,
+        (b"NM", Some(Value::Text(_))) | (b"Ff", Some(Value::Number(_))) => true,
+        (b"Rect", Some(_)) => !is_drawn(view, widget)?,
+        // The page that lists it, and no other.
+        (b"P", Some(page)) => list(view, get(&view.dict(Some(page))?, "Annots"))?
+            .iter()
+            .filter_map(Value::as_ref)
+            .any(|(note, _)| note == number),
+        _ => false,
+    })
 }
 
 /// Whether a note is the kind that stands for a field. Another kind is drawn
@@ -1147,6 +1234,61 @@ fn is_widget_key(name: &[u8]) -> bool {
     )
 }
 
+/// The pages of the file we handed out. No revision that is taken changes
+/// which they are, so they are looked up once, and a revision only looks at
+/// those it touches.
+pub(crate) struct Pages {
+    leaves: BTreeSet<u32>,
+    /// The pages whose list of annotations is this object.
+    listed: BTreeMap<u32, Vec<u32>>,
+}
+
+impl Pages {
+    pub(super) fn read(original: View<'_, '_>) -> Result<Self, Refusal> {
+        let leaves = pages(original, &original.catalog()?)?;
+        let mut listed: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for page in &leaves {
+            if let Some(notes) = notes_of(original, *page)? {
+                listed.entry(notes).or_default().push(*page);
+            }
+        }
+        Ok(Self {
+            leaves: leaves.into_iter().collect(),
+            listed,
+        })
+    }
+
+    pub(super) fn has(&self, number: u32) -> bool {
+        self.leaves.contains(&number)
+    }
+
+    /// The pages among `numbers`, and those whose list of annotations is
+    /// among them.
+    pub(super) fn touched_by(
+        &self,
+        view: View<'_, '_>,
+        numbers: &BTreeSet<u32>,
+    ) -> Result<BTreeSet<u32>, Refusal> {
+        let edited = view.edited().filter(|number| self.has(*number));
+        let listing = numbers.iter().filter_map(|number| self.listed.get(number));
+        let mut touched = BTreeSet::new();
+        for page in listing.flatten().copied().chain(edited) {
+            if notes_of(view, page)?.is_some_and(|notes| numbers.contains(&notes)) {
+                touched.insert(page);
+            }
+        }
+        touched.extend(numbers.iter().filter(|number| self.has(**number)));
+        Ok(touched)
+    }
+}
+
+/// The object that is a page's list of annotations, when it is one.
+pub(super) fn notes_of(view: View<'_, '_>, page: u32) -> Result<Option<u32>, Refusal> {
+    let page = view.numbered(page)?;
+    let notes = get(&page, "Annots").and_then(Value::as_ref);
+    Ok(notes.map(|(notes, _)| notes))
+}
+
 /// The page objects, in order.
 pub(crate) fn pages(view: View<'_, '_>, catalog: &Dict) -> Result<Vec<u32>, Refusal> {
     let named = |place: Option<&Value>| {
@@ -1195,7 +1337,15 @@ fn number_nodes(view: View<'_, '_>, tree: Option<&Value>) -> Result<BTreeSet<u32
     Ok(nodes)
 }
 
-/// Every certificate, OCSP answer and CRL the file carries.
+/// The lists of a store and what each is made of.
+const EVIDENCE: [(&str, Evidence); 3] = [
+    ("Certs", Evidence::Certificate),
+    ("OCSPs", Evidence::Ocsp),
+    ("CRLs", Evidence::Crl),
+];
+
+/// Every certificate, OCSP answer and CRL the file carries, each of them that
+/// to its last byte.
 fn evidence<'a>(file: &File<'a>) -> Result<Vec<Carried<'a>>, Refusal> {
     let mut seen = BTreeSet::new();
     let mut carried = Vec::new();
@@ -1205,11 +1355,7 @@ fn evidence<'a>(file: &File<'a>) -> Result<Vec<Carried<'a>>, Refusal> {
             continue;
         };
         let store = view.dict(Some(&store))?;
-        for (name, kind) in [
-            ("Certs", Evidence::Certificate),
-            ("OCSPs", Evidence::Ocsp),
-            ("CRLs", Evidence::Crl),
-        ] {
+        for (name, kind) in EVIDENCE {
             for item in list(view, get(&store, name))? {
                 let Some((number, _)) = item.as_ref() else {
                     return refuse(messages::UNREADABLE);
@@ -1223,10 +1369,19 @@ fn evidence<'a>(file: &File<'a>) -> Result<Vec<Carried<'a>>, Refusal> {
                     if carried.len() >= MAX_EVIDENCE {
                         return refuse(messages::TOO_LARGE);
                     }
+                    let bytes = file.stream(&object)?;
+                    let is_whole = match kind {
+                        Evidence::Certificate => is_certificate(&bytes),
+                        Evidence::Ocsp => is_answer(&bytes),
+                        Evidence::Crl => is_list(&bytes),
+                    };
+                    if !is_whole {
+                        return refuse(messages::UNREADABLE);
+                    }
                     carried.push(Carried {
                         kind,
                         revision: since,
-                        bytes: file.stream(&object)?,
+                        bytes,
                     });
                 }
             }

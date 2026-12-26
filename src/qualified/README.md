@@ -43,23 +43,36 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    A second check asks for no reasons. It follows everything a page shows or
    runs from the page tree of the original, and refuses when any of it is not
    the same bytes with the same meaning in a later revision.
-   A viewer that cannot follow the cross-reference rebuilds the file from
-   every `4 0 obj` and `trailer` it finds. So what is appended is written one
-   way: each part begins a line, a table has no room in it, and the end is
-   `startxref`, a line end, the number, a line end, `%%EOF` and at most one
-   more line end. And the words such a viewer looks for stand only where our
-   own reading found that object, table or end. In what the signer signed they
-   count where a viewer would take them for one, so a reason may speak of a
-   waste stream. After the signature they count anywhere: in a string, a name
-   or a stream.
+   **Two readings, one document.** A viewer that stumbles over the
+   cross-reference rebuilds the file from the objects and trailers it finds.
+   So the file is read twice: as its cross-references say, and as such a viewer
+   does it. The second reading takes every heading of an object, every trailer
+   and every packed object that Poppler, pdf.js or MuPDF would take, and the
+   last of each number counts. Both readings have to find the same objects at
+   the same places and the same root. Any difference is a refusal. A word that
+   makes no object and no trailer is no difference, so a certificate may give
+   `/stream.crl` as an address and a reason may speak of a trailer.
+   **Every stream after our bytes is what it says.** A signature brings streams
+   of few kinds: a certificate, an answer or a list, each read to its last
+   byte; metadata; the drawing of a signature; packed objects and the
+   cross-reference. Any other stream is refused, and so is one whose `/Type`
+   says something else.
+   **A cross-reference after our bytes is written one way.** Compressed, it has
+   `/FlateDecode` or no filter, no `null` in a list, columns no wider than one,
+   five and two bytes, and free rows that point inside the file. As a table it
+   has no room in it. The end is `startxref`, the number, `%%EOF` and at most
+   two line ends.
 2. **What a reader sees.** A signature drawn on the page is refused, because a
    drawing can cover a result. It is allowed only in an empty signature field
    the original already had, and only for the one signature. Nothing that is
    filled or added after it may be seen, and a timestamp never: anybody can buy
    one. The form may say how fields are drawn (`/DA`, `/DR`) only when no field
-   and no free text listens to it. PDFBox writes both into every form it opens.
+   and no free text listens to it, also when the report had no form before.
+   PDFBox writes both into every form it opens.
    After the signature the form gains nothing else but its fields and its
-   signature flags.
+   signature flags. The place for the signature may gain what programs write
+   into it: its page, a name, flags, a border and a picture. A picture is seen
+   only there, and only its own description is checked, not what it draws.
 3. **The signature.** Exactly one approval signature. Its byte range covers the
    whole revision except its own contents. After it only evidence and document
    timestamps may come. A certifying signature is refused.
@@ -98,7 +111,10 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    time the stamp proves: a certificate revoked after that time still signed
    validly, one revoked before did not. This is ETSI EN 319 102-1 V1.3.1,
    5.5.4, step 4 a: without a trusted time the best time known is now, so a
-   key that was stolen counts as stolen from the start.
+   key that was stolen counts as stolen from the start. When an answer says that
+   a key was stolen but not since when, the same rule holds with the day of the
+   revocation: a signature stamped before that day stands, because it is the
+   earliest day anybody named.
 8. **Stamps.** An RFC 3161 request with a nonce. The reply must carry the same
    nonce and imprint, an accepted policy, a certificate that is for time
    stamping only, and a chain to a listed root.
@@ -111,7 +127,7 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    and link between certificates is checked once, however many stamps lean on
    it. An answer costs the signatures it makes us check, at most five, and a
    string its bytes; what one revision left as it was is not copied for the
-   next. The sum is counted, and a file that needs more than about a second and
+   next. The sum is counted, both readings in it, and a file that needs more than about a second and
    a half of one core is refused, on every machine or on none. Its limits:
    96 MiB, 64 revisions, 20 of them after the signature (files in use have
    fewer than ten, and each renewal takes two), 512 pieces of evidence, 24 MiB
@@ -143,12 +159,21 @@ it, and what to do where there is something to do.
 - A signature or a stamp that is drawn on the page, except the signature in the
   place the report has for one.
 - A second person's signature. One report has one signer here.
-- A file that was saved in another shape: rewritten as a whole, with comments
-  or wide gaps between its parts, with a table after a compressed
-  cross-reference, or with more than 20 revisions after the signature.
-- A file that another program stamped later, when it wrote the title again and
-  the title has the word "stream" or "trailer" in it. `make_lasting` and
-  `renew` do not write the title.
+- A file that was saved in another shape: rewritten as a whole, or with
+  comments or wide gaps between its parts. The person signs the downloaded
+  file again and saves it with the signing itself, not with "save as" or
+  "print".
+- A file with more than 20 revisions after the signature. The person loads the
+  file as it was right after signing.
+- A table after a compressed cross-reference, or both at once. None of the
+  libraries we read (iText 5 and 7, OpenPDF, PDFBox) writes that. The person
+  signs the downloaded file with another program.
+- A program that adds a file, a script, a layer or any other stream of its own
+  beside the signature. The person turns that off, or signs with another
+  program.
+- A reason, a place or a title that holds the heading of an object, such as
+  "4 0 obj", or a trailer with its dictionary. The person signs again with
+  another text.
 - A signature checked in the first hours of a certificate, while the newest
   revocation list is older than the certificate. It is taken as soon as there
   is a newer list or an OCSP answer.
@@ -161,7 +186,10 @@ Limits to know:
   hold none. The rules above follow RFC 5280 and ETSI EN 319 412.
 - A program that rewrites the PDF instead of appending to it is refused: its
   file is no longer the one we handed out. So is one that leaves unused objects
-  behind. No real signing program or provider has been tried yet.
+  behind. No real signing program or provider has been tried yet: the files in
+  the tests are written as the sources of iText 5, OpenPDF and PDFBox say, and
+  for Acrobat, which has no public source, as we know its files. Kamu SM's own program is built on PDFBox since 2021 and
+  was built on iText before.
 - A file `issue` signed is checked by `check_signed_pdf`, not by these calls.
 - The issuer may delegate its answers to a responder. Whether that responder's
   own certificate was revoked is not asked.
@@ -190,6 +218,23 @@ Every file, certificate, answer and stamp is minted in the tests.
       2026-12-24)
 - [x] a lasting file, its renewal, and its check years later without a network
       (`lasting::tests`, 2026-12-24)
+- [x] a second document hidden for a viewer that rebuilds the file, each rule
+      alone and all together (`pdf::hidden`, 2026-12-26)
+- [x] the second reading finds what Poppler, pdf.js and MuPDF find
+      (`pdf::rebuilt`, 2026-12-26)
+- [x] a report of ours signed and saved as iText 5, OpenPDF, PDFBox and Acrobat
+      do it is taken and made to last
+      (`pdf::honest::a_page_of_ours_signed_by_any_program_is_taken_and_lasts`,
+      2026-12-26)
+- [x] 815,000 random changes to good files in fifteen minutes, half of them to
+      a compressed cross-reference and the streams it leads to: none panics,
+      none takes 0.1 s, and Poppler shows nothing new for the 9,750 that are
+      taken (`pdf::forged::random_changes_are_refused_or_change_nothing`,
+      ignored, release build, 2026-12-26)
+- [x] the heaviest uploads take less than half a second on an Apple laptop, the
+      second reading in it
+      (`heavy::the_heaviest_uploads_stay_within_time_and_memory`, ignored,
+      release build, 2026-12-26)
 - [x] OpenSSL 4.1.1 agrees on the extracted signature, timestamps and answers, and
       this crate takes what OpenSSL signs, answers and stamps
       (`just test-lib xlarge-qualified "openssl_tests -- --ignored --nocapture"`,

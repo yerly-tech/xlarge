@@ -7,14 +7,6 @@
 
 /// The elements a reader shows.
 const SHOWN: &[&str] = &["title", "creator", "description", "subject", "Keywords"];
-/// The same, written as attributes, with or without a space before the sign.
-const BESIDE: &[&str] = &[
-    ":title",
-    ":creator",
-    ":description",
-    ":subject",
-    ":Keywords",
-];
 
 /// The shown elements and their words, sorted. `None` means the packet uses
 /// something this does not follow.
@@ -43,10 +35,14 @@ fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
         let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))?;
         let name = &rest[..end];
         let tag_end = end_of_tag(rest)?;
-        // A shown value may also be written as an attribute.
+        // A shown value may also be written as an attribute. iText does that
+        // with the keywords.
         let inside = rest.get(end..tag_end)?;
-        if BESIDE.iter().any(|shown| inside.contains(shown)) {
-            return None;
+        match name.chars().next() {
+            Some('?') => {}
+            Some(_) => shown_beside(inside, &mut found)?,
+            None if inside.contains('=') => return None,
+            None => {}
         }
         let local = name.rsplit(':').next().unwrap_or(name);
         let empty = rest[..tag_end].ends_with('/');
@@ -64,6 +60,33 @@ fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
     }
     found.sort();
     Some(found)
+}
+
+/// Add the shown values among the attributes of a tag.
+fn shown_beside(attributes: &str, found: &mut Vec<(String, String)>) -> Option<()> {
+    let mut rest = attributes.trim_end_matches('/').trim();
+    while !rest.is_empty() {
+        let (name, after) = rest.split_once('=')?;
+        let after = after.trim_start();
+        let quote = after
+            .chars()
+            .next()
+            .filter(|sign| matches!(sign, '"' | '\''))?;
+        let (value, after) = after[1..].split_once(quote)?;
+        let name = name.trim_end();
+        if name.contains(char::is_whitespace) {
+            return None;
+        }
+        let words = words(value)?;
+        if let Some((_, local)) = name.rsplit_once(':')
+            && SHOWN.contains(&local)
+            && !words.is_empty()
+        {
+            found.push((local.to_string(), words));
+        }
+        rest = after.trim_start();
+    }
+    Some(())
 }
 
 /// Where the tag that `rest` begins in ends. The sign that ends it may also
@@ -156,9 +179,11 @@ mod tests {
         assert_ne!(described(hidden), described(hidden));
         // The sign that ends a tag does not end it inside quotes.
         for (hidden, is_followed) in [
-            ("<x:y a=\">\" dc:title=\"Report 8\"/>", false),
-            ("<x:y a='>' dc:title='Report 8'/>", false),
-            ("<x:y a=\"'>\" dc:title=\"Report 8\"/>", false),
+            ("<x:y a=\">\" dc:title=\"Report 8\"/>", true),
+            ("<x:y a='>' dc:title='Report 8'/>", true),
+            ("<x:y a=\"'>\" dc:title = \"Report 8\"/>", true),
+            ("<x:y a dc:title=\"Report 8\"/>", false),
+            ("</x:y dc:title=\"Report 8\">", false),
             ("<x:y a=\">\"/><dc:title>Report 7</dc:title>", true),
             (
                 "<dc:title><rdf:li a=\">Report 8\">Report 7</rdf:li></dc:title>",
@@ -181,7 +206,7 @@ mod tests {
                 "{hidden}"
             );
             let ours = read == described(b"<dc:title>Report 7</dc:title>");
-            assert_eq!(ours, is_followed && !hidden.contains("8</"), "{hidden}");
+            assert_eq!(ours, is_followed && hidden.contains("Report 7"), "{hidden}");
         }
         assert_ne!(described(b"<dc:title>"), described(b"<dc:title>"));
         assert_ne!(described(&[0xff]), described(&[0xff]));

@@ -1,14 +1,16 @@
 //! Reading and extending a PDF somebody else signed.
 //!
 //! `value` reads values, `file` reads our bytes and the revisions after them,
-//! and `changes` says whether those revisions are a signature and nothing else.
+//! `rebuilt` reads them again as a viewer that stumbles does, `changes` says
+//! whether those revisions are a signature and nothing else, and `shown` that
+//! a page shows what it did.
 
 mod append;
 mod changes;
 mod file;
+mod rebuilt;
 mod shown;
 mod value;
-mod words;
 mod xmp;
 
 pub(crate) use append::{append_evidence, append_field};
@@ -21,6 +23,8 @@ pub(crate) use file::File;
 mod attacks;
 #[cfg(test)]
 mod forged;
+#[cfg(test)]
+mod hidden;
 #[cfg(test)]
 mod honest;
 #[cfg(test)]

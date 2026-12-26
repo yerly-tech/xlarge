@@ -3,17 +3,22 @@
 //! The original is read the way a reader does, from its last cross-reference
 //! back. What was added is read the other way, from its first byte on: each
 //! byte belongs to an object, a cross-reference, a trailer or a gap, and the
-//! cross-reference names exactly the objects that are there. Two programs
-//! that read such a file differently have nothing left to differ about.
+//! cross-reference names exactly the objects that are there.
+//!
+//! All of it is then read a second time as `rebuilt` says, without the
+//! cross-reference. Both readings have to give one document: the same root,
+//! and under each number the same object. Whatever makes a viewer stumble and
+//! rebuild the file, it finds nothing that was not looked at.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::changes::Pages;
+use super::rebuilt::{Rebuilt, TRAILER_KEYS, poses};
 use super::value::{Broken, Dict, Places, Reader, Value, get, is_space};
-use super::words;
 use crate::check::Refusal;
 use crate::messages;
 use crate::work::Work;
@@ -38,9 +43,16 @@ const MAX_HOPS: usize = 8;
 /// White space between two parts of an update. Programs write a line end or
 /// two.
 const MAX_GAP: usize = 8;
+/// Line ends after `%%EOF`. Some programs write one more.
+const MAX_LINE_ENDS: usize = 2;
 /// White space between two values. Programs leave room for the byte range of a
 /// signature and fill what is left with spaces: iText takes 80 for it.
 const MAX_PADDING: usize = 256;
+/// The widths of a compressed cross-reference in an update. iText 5 and 7 and
+/// OpenPDF write 1, up to 5 and 2 (`PdfCrossReferenceTable`, `PdfXrefTable`),
+/// PDFBox as few as its numbers need (`PDFXRefStream`), Acrobat 1, 2 to 4 and
+/// 1 or 2, and this crate 1, 5 and 2.
+const WIDTHS: [usize; 3] = [1, 5, 2];
 /// Lines before `startxref` in which a program names itself. iText writes one
 /// for each of its parts, such as `%iText-7.2.5`.
 const MAX_NOTES: usize = 8;
@@ -116,6 +128,8 @@ pub(crate) struct Original<'a> {
     pub(crate) xref_at: usize,
     pub(crate) xref_is_stream: bool,
     read: RefCell<BTreeMap<u32, Option<Rc<Object>>>>,
+    /// Where its cross-references begin.
+    sections: Vec<usize>,
     budget: Budget,
 }
 
@@ -150,9 +164,8 @@ pub(crate) struct File<'a> {
     pub(crate) revisions: Vec<Revision>,
     /// The revisions that have an object under a number, in their order.
     touched: BTreeMap<u32, Vec<usize>>,
-    /// A revision so far has a signature.
-    is_signed: bool,
     budget: Budget,
+    pages: OnceCell<Pages>,
     /// What the whole check of this file may still cost.
     pub(crate) work: Work,
 }
@@ -180,9 +193,12 @@ impl<'a> File<'a> {
             budget: Budget::for_added(),
             work: Work::new(),
             touched: BTreeMap::new(),
-            is_signed: false,
+            pages: OnceCell::new(),
         };
+        file.work.bytes(original.len())?;
+        file.original.is_the_same_rebuilt()?;
         let mut at = original.len();
+        let mut is_signed = false;
         let mut later = 0;
         while at < bytes.len() {
             if file.revisions.len() >= MAX_REVISIONS || later > MAX_LATER {
@@ -200,11 +216,11 @@ impl<'a> File<'a> {
             }
             let revision = file.revision(at)?;
             at = revision.end;
-            file.is_signed |= revision.objects.values().any(|object| {
+            is_signed |= revision.objects.values().any(|object| {
                 let dict = object.value.as_dict();
                 dict.is_some_and(|dict| get(dict, "ByteRange").is_some())
             });
-            later += usize::from(file.is_signed);
+            later += usize::from(is_signed);
             for number in revision.objects.keys().chain(&revision.scaffolding) {
                 let touched = file.touched.entry(*number).or_default();
                 touched.push(file.revisions.len());
@@ -220,6 +236,15 @@ impl<'a> File<'a> {
             file: self,
             revisions,
         }
+    }
+
+    /// The pages of the original.
+    pub(crate) fn pages(&self) -> Result<&Pages, Refusal> {
+        if let Some(known) = self.pages.get() {
+            return Ok(known);
+        }
+        let read = Pages::read(self.view(0))?;
+        Ok(self.pages.get_or_init(|| read))
     }
 
     /// A stream's bytes, opened.
@@ -254,7 +279,7 @@ impl<'a> File<'a> {
         };
         let mut reader =
             Reader::limited(self.bytes, start, &self.budget.values).with_spaces(MAX_PADDING);
-        let (section, trailer, xref_at, xref_is_stream) = loop {
+        let (section, trailer, xref_at, span) = loop {
             next_line(&mut reader)?;
             if reader.starts_with(b"xref") {
                 let xref_at = reader.at;
@@ -264,37 +289,48 @@ impl<'a> File<'a> {
                 if before.xref_is_stream() {
                     return Err(unreadable());
                 }
-                scan.words.push(xref_at);
                 let section = table(&mut reader, &self.budget, true)?;
                 next_line(&mut reader)?;
-                scan.word(&mut reader, b"trailer")?;
+                let from = reader.at;
+                reader.word(b"trailer")?;
                 let trailer = dict(reader.value()?)?;
-                break (section, trailer, xref_at, false);
+                break (section, trailer, xref_at, from..reader.at);
             }
             let xref_at = reader.at;
             if let Some((section, trailer)) = scan.object(&mut reader, &self.budget)? {
-                break (section, trailer, xref_at, true);
+                break (section, trailer, xref_at, xref_at..reader.at);
             }
         };
+        let xref_is_stream = span.start == xref_at;
         reader.settle(&self.budget.values);
         notes(&mut reader)?;
-        scan.word(&mut reader, b"startxref")?;
+        reader.word(b"startxref")?;
         line_end(&mut reader)?;
         if reader.digits()? != xref_at {
             return Err(unreadable());
         }
         line_end(&mut reader)?;
-        scan.word(&mut reader, b"%%EOF")?;
+        reader.word(b"%%EOF")?;
         let eof_at = reader.at;
-        if reader
-            .peek()
-            .is_some_and(|byte| matches!(byte, b'\r' | b'\n'))
-        {
-            line_end(&mut reader)?;
+        for _ in 0..MAX_LINE_ENDS {
+            if matches!(reader.peek(), Some(b'\r' | b'\n')) {
+                line_end(&mut reader)?;
+            }
         }
         let end = reader.at;
         self.work.bytes(end - start)?;
-        if words::has_another(self.bytes, start..end, &scan.words, self.is_signed) {
+        let mut headings: Vec<usize> = scan.found.values().map(|(at, ..)| *at).collect();
+        headings.extend(xref_is_stream.then_some(xref_at));
+        headings.sort_unstable();
+        let rebuilt = Rebuilt::read(self.bytes, start..end);
+        let keys = TRAILER_KEYS
+            .iter()
+            .filter(|key| get(&trailer, key).is_some());
+        if rebuilt.headings != headings
+            || rebuilt.trailers.iter().any(|at| *at != span.start)
+            || rebuilt.keys.iter().any(|(at, _)| !span.contains(at))
+            || rebuilt.keys.len() > keys.count()
+        {
             return Err(unreadable());
         }
 
@@ -306,8 +342,15 @@ impl<'a> File<'a> {
         {
             return Err(unreadable());
         }
-        scan.settle_lengths(before)?;
+        scan.settle_lengths(self.bytes, before)?;
         let objects = scan.settle(self.bytes, &section, before)?;
+        let root = get(&trailer, "Root").and_then(Value::as_ref);
+        if objects.iter().any(|(number, object)| {
+            let is_root = root.is_some_and(|(root, _)| root == *number);
+            poses(object, is_root)
+        }) {
+            return Err(unreadable());
+        }
         let size = get(&trailer, "Size")
             .and_then(Value::as_usize)
             .ok_or_else(unreadable)?;
@@ -361,6 +404,7 @@ fn notes(reader: &mut Reader<'_>) -> Result<(), Refusal> {
         let note = &reader.bytes[start..reader.at];
         if note.len() > MAX_NOTE
             || note.starts_with(b"%PDF-")
+            || note.starts_with(b"%%EOF")
             || !note.iter().all(|byte| matches!(byte, b' '..=b'~'))
         {
             break;
@@ -379,17 +423,9 @@ struct Scan {
     scaffolding: BTreeSet<u32>,
     /// Somebody appended this, so it has to be written the usual way.
     is_exact: bool,
-    /// Where the words are that a viewer looks for when it rebuilds a file.
-    words: Vec<usize>,
 }
 
 impl Scan {
-    /// Read a word that holds the file together, and note where it is.
-    fn word(&mut self, reader: &mut Reader<'_>, word: &[u8]) -> Result<(), Refusal> {
-        self.words.push(reader.at);
-        Ok(reader.word(word)?)
-    }
-
     /// Read one object. A cross-reference stream ends the revision.
     fn object(
         &mut self,
@@ -401,13 +437,11 @@ impl Scan {
         }
         let at = reader.at;
         let (number, generation) = heading(reader, self.is_exact)?;
-        self.words.push(reader.at - b"obj".len());
         let (value, places) = reader.placed_dict()?;
         reader.gap();
         let mut data = None;
         if reader.starts_with(b"stream") {
             let entries = value.as_dict().ok_or_else(unreadable)?;
-            self.words.push(reader.at);
             let start = stream_start(reader)?;
             let range = match get(entries, "Length") {
                 Some(Value::Ref(to, generation)) => {
@@ -431,11 +465,11 @@ impl Scan {
             if reader.at - range.end > 2 {
                 return Err(unreadable());
             }
-            self.word(reader, b"endstream")?;
+            reader.word(b"endstream")?;
             reader.gap();
             data = Some(range);
         }
-        self.word(reader, b"endobj")?;
+        reader.word(b"endobj")?;
         let object = Object {
             value,
             generation,
@@ -460,10 +494,9 @@ impl Scan {
                 return Err(unreadable());
             }
             let trailer = dict(object.value.clone())?;
-            let section = stream_section(reader.bytes, &object, budget)?;
+            let mut section = stream_section(reader.bytes, &object, budget, self.is_exact)?;
             self.scaffolding.insert(number);
             // It may name itself or not; both are common.
-            let mut section = section;
             if let Some(place) = section.remove(&number)
                 && place
                     != (Place::At {
@@ -489,7 +522,7 @@ impl Scan {
     }
 
     /// A length that is an object of its own has to be the length we measured.
-    fn settle_lengths(&mut self, before: View<'_, '_>) -> Result<(), Refusal> {
+    fn settle_lengths(&mut self, bytes: &[u8], before: View<'_, '_>) -> Result<(), Refusal> {
         for (number, (to, _), measured) in std::mem::take(&mut self.lengths) {
             let length = match self.found.get(&to) {
                 Some((_, _, object)) => object.value.as_usize(),
@@ -500,7 +533,8 @@ impl Scan {
             .ok_or_else(unreadable)?;
             let end = measured.start.checked_add(length).ok_or_else(unreadable)?;
             // The measured end includes the line end before the keyword.
-            if end > measured.end || measured.end - end > 2 {
+            let rest = bytes.get(end..measured.end).ok_or_else(unreadable)?;
+            if rest.len() > 2 || !rest.iter().copied().all(is_space) {
                 return Err(unreadable());
             }
             if let Some((_, _, object)) = self.found.get_mut(&number) {
@@ -738,7 +772,16 @@ fn add(section: &mut Section, number: Option<usize>, place: Place) -> Result<(),
 }
 
 /// The cross-reference a stream holds.
-fn stream_section(bytes: &[u8], object: &Object, budget: &Budget) -> Result<Section, Refusal> {
+///
+/// In an update (`is_exact`) its numbers have the room real programs give them
+/// and no row has one a viewer cannot hold, also where the row says that its
+/// number is free.
+fn stream_section(
+    bytes: &[u8],
+    object: &Object,
+    budget: &Budget,
+    is_exact: bool,
+) -> Result<Section, Refusal> {
     let entries = object.value.as_dict().ok_or_else(unreadable)?;
     let widths: Vec<usize> = get(entries, "W")
         .and_then(Value::as_list)
@@ -749,7 +792,12 @@ fn stream_section(bytes: &[u8], object: &Object, budget: &Budget) -> Result<Sect
     let [kind_width, one_width, two_width] = widths[..] else {
         return Err(unreadable());
     };
-    if kind_width > 1 || one_width > 8 || two_width > 8 || one_width == 0 {
+    let most = if is_exact { WIDTHS } else { [1, 8, 8] };
+    if one_width == 0 || widths.iter().zip(most).any(|(width, most)| *width > most) {
+        return Err(unreadable());
+    }
+    let parameters = get(entries, "DecodeParms").and_then(Value::as_list);
+    if is_exact && parameters.is_some_and(|list| list.contains(&Value::Null)) {
         return Err(unreadable());
     }
     let size = get(entries, "Size")
@@ -781,6 +829,10 @@ fn stream_section(bytes: &[u8], object: &Object, budget: &Budget) -> Result<Sect
             let kind = if kind_width == 0 { 1 } else { field(0, 1) };
             let one = field(kind_width, one_width);
             let two = field(kind_width + one_width, two_width);
+            // The first number of a free row is the next free object.
+            if is_exact && kind == 0 && one > size as u64 {
+                return Err(unreadable());
+            }
             let place = match kind {
                 0 => Place::Free,
                 1 => Place::At {
@@ -879,7 +931,6 @@ fn open<'a>(bytes: &'a [u8], object: &Object, budget: &Budget) -> Result<Cow<'a,
     }
     let single = |name| match get(entries, name) {
         Some(Value::List(list)) => match &list[..] {
-            [] | [Value::Null] => Ok(None),
             [only] => Ok(Some(only)),
             _ => Err(unreadable()),
         },
@@ -888,9 +939,11 @@ fn open<'a>(bytes: &'a [u8], object: &Object, budget: &Budget) -> Result<Cow<'a,
     let none = Dict::new();
     let parameters = match single("DecodeParms")? {
         Some(Value::Dict(parameters)) => parameters,
+        None | Some(Value::Null) => &none,
         Some(_) => return Err(unreadable()),
-        None => &none,
     };
+    // A list with a null, or with nothing, is no filter to one reader and an
+    // error to another.
     match single("Filter")? {
         Some(filter) if filter.is_name("FlateDecode") => {}
         None if parameters.is_empty() => return Ok(Cow::Borrowed(raw)),
@@ -1017,6 +1070,7 @@ impl<'a> Original<'a> {
             xref_at,
             xref_is_stream: false,
             read: RefCell::default(),
+            sections: Vec::new(),
             budget: Budget::for_ours(),
         };
         let mut next = Some(xref_at);
@@ -1052,6 +1106,7 @@ impl<'a> Original<'a> {
                 original.places.entry(number).or_insert(place);
             }
             if let Some(at) = number(&trailer, "XRefStm")? {
+                original.sections.push(at);
                 let mut reader = Reader::new(bytes, at);
                 let (section, _) = Scan::default()
                     .object(&mut reader, &original.budget)?
@@ -1060,6 +1115,7 @@ impl<'a> Original<'a> {
                     original.places.entry(number).or_insert(place);
                 }
             }
+            original.sections.push(at);
             next = number(&trailer, "Prev")?;
             if original.trailer.is_empty() {
                 original.trailer = trailer;
@@ -1071,6 +1127,81 @@ impl<'a> Original<'a> {
             return Err(unreadable());
         }
         Ok(original)
+    }
+
+    /// Hold our own bytes against what a viewer finds that rebuilds them. A
+    /// title is somebody's text too. Of several objects under one number, and
+    /// of several trailers, the last one counts.
+    fn is_the_same_rebuilt(&self) -> Result<(), Refusal> {
+        let rebuilt = Rebuilt::read(self.bytes, 0..self.bytes.len());
+        let after_spaces = |at: usize| {
+            let mut reader = Reader::new(self.bytes, at);
+            reader.spaces();
+            reader.at
+        };
+        let mut found: Vec<(u32, usize, Option<usize>)> = Vec::new();
+        for at in &rebuilt.headings {
+            let number = Reader::new(self.bytes, *at).digits()?;
+            let number = u32::try_from(number).map_err(|_| unreadable())?;
+            found.push((number, *at, None));
+        }
+        for at in &rebuilt.packed {
+            let above = rebuilt.headings.partition_point(|heading| heading < at);
+            let (container, heading, _) = *found[..above].last().ok_or_else(unreadable)?;
+            let stream = match self.places.get(&container) {
+                Some(Place::At { offset, generation }) if after_spaces(*offset) == heading => {
+                    self.at(container, *offset, *generation)?
+                }
+                _ => return Err(unreadable()),
+            };
+            let held = open_container(self.bytes, &stream, &self.budget)?;
+            let held = held.into_iter().enumerate();
+            found.extend(held.map(|(index, (number, _))| (number, heading, Some(index))));
+        }
+        found.sort_unstable();
+        for found in found.chunk_by(|one, next| one.0 == next.0) {
+            let Some((number, at, index)) = found.last().copied() else {
+                continue;
+            };
+            let is_ours = match (self.places.get(&number), index) {
+                (Some(Place::At { offset, .. }), None) => after_spaces(*offset) == at,
+                (
+                    Some(Place::Packed {
+                        container,
+                        index: ours,
+                    }),
+                    Some(index),
+                ) => {
+                    let container = self.places.get(container);
+                    *ours == index
+                        && matches!(container, Some(Place::At { offset, .. }) if after_spaces(*offset) == at)
+                }
+                _ => false,
+            };
+            // A compressed cross-reference may leave itself out.
+            if !is_ours
+                && !self
+                    .sections
+                    .iter()
+                    .any(|section| after_spaces(*section) == at)
+            {
+                return Err(unreadable());
+            }
+        }
+        for key in TRAILER_KEYS {
+            let last = rebuilt.keys.iter().rfind(|(_, found)| *found == key);
+            let last = last
+                .map(|(at, _)| {
+                    let mut reader = Reader::new(self.bytes, *at);
+                    reader.name()?;
+                    reader.value()
+                })
+                .transpose()?;
+            if last.is_some() && last.as_ref() != get(&self.trailer, key) {
+                return Err(unreadable());
+            }
+        }
+        Ok(())
     }
 
     fn object(&self, number: u32) -> Result<Option<Rc<Object>>, Refusal> {
@@ -1144,6 +1275,12 @@ impl<'a> Original<'a> {
 impl<'f> View<'f, '_> {
     fn added(&self) -> &'f [Revision] {
         &self.file.revisions[..self.revisions]
+    }
+
+    /// Every number a revision so far wrote.
+    pub(crate) fn edited(self) -> impl Iterator<Item = u32> + use<'f> {
+        let added = self.added().iter();
+        added.flat_map(|revision| revision.objects.keys().copied())
     }
 
     /// The object under this number, or nothing when the number is not used.
