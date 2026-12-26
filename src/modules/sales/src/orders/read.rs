@@ -35,14 +35,17 @@ pub(crate) async fn lines_of(handle: &Handle, ids: &[String]) -> Result<Vec<Line
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {LINE_FIELDS} FROM sales_order_line
-             WHERE sales_order IN $orders.map(|$id| type::record('sales_order', $id))
+            "LET $records = $orders.map(|$id| type::record('sales_order', $id));
+             SELECT {LINE_FIELDS} FROM sales_order_line
+             WHERE sales_order IN $records
              ORDER BY sales_order, position"
         ))
         .bind(("orders", ids.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let found: Vec<LineRow> = response.take(0).map_err(AppError::from)?;
+    let found: Vec<LineRow> = response.take(1).map_err(AppError::from)?;
     crate::actions::named_variants(handle, found).await
 }
 
