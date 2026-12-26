@@ -923,12 +923,15 @@ async fn an_older_payment_can_still_be_chosen_and_searched() -> Result<()> {
     }
     road.rows(&format!(
         "FOR $n IN 200..261 {{ CREATE type::record('payment_try', 'ORDER' + <string>$n) SET
-             payment = {payment}, {twice} }}"
+             payment = {payment}, {twice},
+             created_at = time::now() - <duration>(<string>$n + 'm') }}"
     ))
     .await?;
     let mut seen = std::collections::BTreeSet::new();
     let mut cursor = Value::Null;
-    loop {
+    // 62 orders by 17 are four pages.
+    for page_number in 1..=5 {
+        assert!(page_number < 5, "the list does not end");
         let page = road
             .ready
             .call(
@@ -945,5 +948,82 @@ async fn an_older_payment_can_still_be_chosen_and_searched() -> Result<()> {
         }
     }
     assert_eq!(seen.len(), 62);
+    Ok(())
+}
+
+/// PayTR gave back a part of the first order's money while the payer had a
+/// second page open: nobody is sent to that page either until a person has
+/// seen to the return, and money that comes by it is still taken.
+#[tokio::test]
+async fn a_second_page_is_not_offered_while_a_return_waits_for_a_person() -> Result<()> {
+    let road = Road::open(false).await?;
+    let began = Utc::now();
+    road.at(began);
+    let back = road.start().await?;
+    road.at(began + Duration::minutes(6));
+    road.paytr.knows(&back, &returned("45"));
+    let ctx = machine(&road).await?;
+    let held = held(&road.paytr);
+    let again = async {
+        held.asked.notified().await;
+        road.told(&fake::refused(&back, AMOUNT)).await?;
+        let order = road.start().await;
+        held.answer.notify_one();
+        order
+    };
+    let (asked, second) = tokio::join!(job(&road, &ctx), again);
+    asked?;
+    let second = second?;
+    engine::paytr_told(&ctx, &fake::paid(&back, AMOUNT)).await?;
+    for _ in 0..2 {
+        let page = engine::pay_page(road.ctx(), &road.link).await?;
+        assert_eq!((page.standing, page.page), (Standing::Waiting, None));
+        // The button of a page opened before leads nowhere new.
+        assert_eq!(road.start().await?, second);
+    }
+    engine::dealt_with(road.ctx(), &back).await?;
+    let page = engine::pay_page(road.ctx(), &road.link).await?;
+    assert!(page.page.is_some(), "a person has seen to it");
+    engine::paytr_told(&ctx, &fake::paid(&second, AMOUNT)).await?;
+    assert_eq!(road.payments().await?, 1);
+    Ok(())
+}
+
+/// A person closed a full return of an order that was still open: the order
+/// ends and the payer may pay again. PayTR is asked about it to its last turn,
+/// and a success that comes for it after all neither pays the invoice nor
+/// undoes what the person closed.
+#[tokio::test]
+async fn a_returned_order_ends_when_a_person_deals_with_it() -> Result<()> {
+    let road = Road::open(false).await?;
+    let mut now = Utc::now();
+    road.at(now);
+    let order = road.start().await?;
+    road.paytr.knows(&order, &returned("1200"));
+    road.ask().await?;
+    assert_eq!(road.standing().await?, Standing::Waiting);
+    engine::dealt_with(road.ctx(), &order).await?;
+    assert_eq!(road.standing().await?, Standing::Ready);
+    let ctx = machine(&road).await?;
+    let mut asked = 1;
+    for _ in 0..(5 * 24) {
+        now += Duration::hours(1);
+        road.at(now);
+        asked += job(&road, &ctx).await?.asked;
+    }
+    assert_eq!(asked, 11);
+    assert_eq!(road.standing().await?, Standing::Ready);
+    let body = fake::paid(&order, AMOUNT);
+    for said in [Said::Unplaced, Said::Before] {
+        assert_eq!(engine::paytr_told(&ctx, &body).await?.said, said);
+        assert_eq!(road.payments().await?, 0);
+        assert!(road.unplaced().await?.is_empty());
+    }
+    let shown = settings(&road).await?;
+    assert_eq!(shown["dealtWith"][0]["order"], order.as_str(), "{shown}");
+    let again = road.start().await?;
+    assert_ne!(again, order);
+    engine::paytr_told(&ctx, &fake::paid(&again, AMOUNT)).await?;
+    assert_eq!(road.payments().await?, 1);
     Ok(())
 }

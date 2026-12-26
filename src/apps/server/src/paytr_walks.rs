@@ -1005,3 +1005,49 @@ async fn a_return_that_comes_after_the_notice_is_listed() {
         .await;
     }
 }
+
+/// PayTR gave back 45 of the first order's 1200 while the payer had a second
+/// page open. Neither the link nor the button sends anybody to that page until
+/// a person has seen to the return.
+#[tokio::test]
+async fn no_page_is_handed_out_while_a_return_waits_for_a_person() {
+    let paytr = Fake::new();
+    stand_in_for_this_task(paytr.egress(), async {
+        let live = Live::open(&paytr).await;
+        paytr.knows(&live.order, &returned("45"));
+        let held = held(&paytr);
+        tokio::join!(live.job(), async {
+            held.asked.notified().await;
+            let refusal = fake::notice(
+                &live.order,
+                "failed",
+                120_000,
+                "&failed_reason_code=6&failed_reason_msg=made+up",
+            );
+            assert_eq!(told(&live.server, refusal).await.0, StatusCode::OK);
+            send(&live.server, &live.uri, PAYER).await;
+            held.answer.notify_one();
+        });
+        let second = paytr.opened().last().cloned().expect("an order");
+        assert_ne!(second, live.order);
+        live.paid().await;
+        assert_eq!(live.listed().await, [GIVEN_BACK]);
+        for seen in [
+            open(&live.server, &live.uri, "en").await,
+            send(&live.server, &live.uri, PAYER).await,
+        ] {
+            assert_eq!(seen.status, StatusCode::OK);
+            assert!(!seen.page.contains("paytr.com"), "{}", seen.page);
+        }
+        assert_eq!(paytr.opened().last(), Some(&second), "no third order");
+        live.deal_with().await;
+        let link = format!("paytr.com/odeme/guvenli/page{second}");
+        for seen in [
+            open(&live.server, &live.uri, "en").await,
+            send(&live.server, &live.uri, PAYER).await,
+        ] {
+            assert!(seen.page.contains(&link), "{}", seen.page);
+        }
+    })
+    .await;
+}

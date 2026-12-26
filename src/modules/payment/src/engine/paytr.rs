@@ -277,7 +277,9 @@ impl Try {
     /// Claimed, and never given a page: the server stopped in between. PayTR
     /// gave nobody its page, so nobody can pay by this number.
     fn was_dropped(&self, now: DateTime<Utc>) -> bool {
-        self.page.is_none() && now > self.created_at + Duration::seconds(STARTING_SECONDS)
+        self.state == "open"
+            && self.page.is_none()
+            && now > self.created_at + Duration::seconds(STARTING_SECONDS)
     }
 
     fn page_is_open(&self, now: DateTime<Utc>) -> bool {
@@ -292,10 +294,9 @@ pub async fn pay_page(ctx: &Ctx, link: &str) -> Result<PayPage> {
     let (label, owes) = document(ctx, &row).await?;
     let open = owes && enabled(ctx.handle(), "paytr").await?;
     let now = ctx.now();
+    let waits = waits_for_a_person(ctx.handle(), &row.id).await?;
     let standing = match standing_of(&row, last.as_ref(), open, now) {
-        next if next.may_start() && waits_for_a_person(ctx.handle(), &row.id).await? => {
-            Standing::Closed
-        }
+        next if next.may_start() && waits => Standing::Closed,
         next => next,
     };
     let test = match (row.test, standing, &last) {
@@ -303,13 +304,14 @@ pub async fn pay_page(ctx: &Ctx, link: &str) -> Result<PayPage> {
         (None, Standing::Waiting, Some(last)) => last.test,
         _ => !crate::settings::is_live(ctx.handle(), "paytr").await?,
     };
-    // A document that owes nothing now, and an order PayTR gave money of back,
-    // send nobody to pay. What PayTR says of the order is still waited for.
+    // A document that owes nothing now, an order PayTR gave money of back, and a
+    // return of any order nobody has seen to send nobody to pay. What PayTR says of the order is still waited for.
     let page = match last {
         Some(last)
             if standing == Standing::Waiting
                 && owes
                 && !last.returned
+                && !waits
                 && last.page_is_open(now) =>
         {
             last.page.as_deref().map(opened_page).transpose()?.flatten()
@@ -939,7 +941,7 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
         };
         match taken {
             Ok(Some(_)) => came_to.paid += 1,
-            Ok(None) if one.is_over(now) => {
+            Ok(None) if one.state == "open" && one.is_over(now) => {
                 lapse(ctx, &one.order).await?;
                 came_to.lapsed += 1;
             }
@@ -1034,13 +1036,17 @@ impl Try {
     }
 }
 
-/// The open orders, oldest first: every one, or those due at `due`.
+/// The open orders, oldest first: every one, or those due at `due`. One a
+/// person ended for its return is asked about to its last turn, as PayTR may
+/// name another return.
 async fn open_tries(handle: &Handle, due: Option<DateTime<Utc>>) -> Result<Vec<Try>> {
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {TRY_FIELDS}, id FROM payment_try
-             WHERE state = 'open' AND ($due = NONE OR next_ask_at <= $due)
+             WHERE (state = 'open'
+                    OR (state = 'lapsed' AND returned_at != NONE AND next_ask_at != NONE))
+                   AND ($due = NONE OR next_ask_at <= $due)
                    AND ($due = NONE OR next_ask_at != NONE)
              ORDER BY id LIMIT {MOST_AT_ONCE}"
         ))
@@ -1060,7 +1066,7 @@ async fn ask_later(ctx: &Ctx, one: &Try, now: DateTime<Utc>, trouble: Option<&st
             "UPDATE type::record('payment_try', $order) SET
                  asks = asks + 1, trouble = $trouble ?? NONE,
                  next_ask_at = IF $next = NULL OR $next = NONE { NONE } ELSE { <datetime>$next }
-             WHERE state = 'open'",
+             WHERE state = 'open' OR (state = 'lapsed' AND returned_at != NONE)",
         )
         .bind("order", one.order.clone())
         .bind("trouble", trouble)
@@ -1185,7 +1191,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                    AND (!$closable OR state != 'open' OR returned_at != NONE)
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE
                         OR (state = 'open' AND closes_at < $now))
-             ORDER BY id DESC LIMIT $most;
+             ORDER BY created_at DESC, `order` DESC LIMIT $most;
              SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
                     test ?? false AS test, unrecorded ?? $not_yet AS unrecorded,
                     unrecorded != NONE AS over, created_at
@@ -1196,7 +1202,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                    AND (unrecorded != NONE
                         OR (state = 'done' AND document_kind = 'invoice'
                             AND (invoice_payment ?? '') = ''))
-             ORDER BY created_at DESC LIMIT $most;
+             ORDER BY created_at DESC, `order` DESC LIMIT $most;
              SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
                     test ?? false AS test, $not_given AS unrecorded, false AS over, created_at
              FROM payment_transaction
@@ -1204,7 +1210,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                    AND string::contains(string::uppercase(provider_ref ?? record::id(id)), $typed)
                    AND !$closable
                    AND document_id IN $credits
-             ORDER BY created_at DESC LIMIT $most"
+             ORDER BY created_at DESC, `order` DESC LIMIT $most"
         ))
         .bind(("now", ctx.now()))
         .bind(("typed", typed.to_uppercase()))
@@ -1220,7 +1226,8 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         let some: Vec<LookRow> = response.take(of).map_err(AppError::from)?;
         rows.extend(some);
     }
-    rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
+    // The queries' own order, so that a page goes on where the last one ended.
+    rows.sort_by(|a, b| (b.created_at, &b.order).cmp(&(a.created_at, &a.order)));
     rows.truncate(most);
     let mut listed = Vec::with_capacity(rows.len());
     for row in rows {
@@ -1296,7 +1303,8 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
 /// panel, or agreed otherwise. It leaves the list, and neither the job nor a
 /// notice said again puts it on the invoice. An order PayTR may still say the
 /// end of, and one the machine is to finish, is not a person's to close, unless
-/// PayTR said its money was given back.
+/// PayTR said its money was given back: that one ends here, and its payer may
+/// pay again.
 pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
     if ctx.principal().is_system() {
         return Err(AppError::new("payment.needs_a_person"));
@@ -1309,6 +1317,9 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
                    AND (returned_at != NONE
                         OR (state != 'open' AND (unplaced != NONE OR refused_notice != NONE)))
              RETURN VALUE id);
+             UPDATE type::record('payment_try', $order) SET
+                 state = 'lapsed', holds = NONE, page = NONE
+             WHERE state = 'open' AND id IN $orders;
              LET $payments = (UPDATE payment_transaction SET
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by),
                  version = version + 1
