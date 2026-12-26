@@ -273,8 +273,12 @@ pub(crate) fn paper() -> Vec<u8> {
 impl World {
     /// The paper, signed the way a program on somebody's computer does.
     pub(crate) fn load(&self, sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
-        let paper = paper();
-        let file = File::read(&paper, &paper).expect("reads");
+        self.load_on(&paper(), sign)
+    }
+
+    /// The same on another paper.
+    pub(crate) fn load_on(&self, paper: &[u8], sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+        let file = File::read(paper, paper).expect("reads");
         let prepared = append_field(&file, &[], Kind::Approval, 12 * 1024).expect("a field");
         let signature = sign(&prepared.covered());
         prepared.embed(&signature).expect("fits")
@@ -287,9 +291,20 @@ impl World {
         now: i64,
         ask: impl FnOnce(&Loaded<'_>) -> Result<T, Refusal>,
     ) -> Result<T, &'static str> {
+        self.about_on(&paper(), file, now, ask)
+    }
+
+    /// The same about a file that began as another paper.
+    pub(crate) fn about_on<T>(
+        &self,
+        original: &[u8],
+        file: &[u8],
+        now: i64,
+        ask: impl FnOnce(&Loaded<'_>) -> Result<T, Refusal>,
+    ) -> Result<T, &'static str> {
         self.clock.set(now);
         ask(&Loaded {
-            original: &paper(),
+            original,
             file,
             named: &[NAMED],
             trust: Trust {

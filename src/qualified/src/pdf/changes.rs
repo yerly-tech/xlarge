@@ -80,6 +80,19 @@ fn refuse<T>(key: &'static str) -> Result<T, Refusal> {
 
 /// Every revision is a signature, a stamp or evidence, and nothing else.
 pub(crate) fn judge<'a>(file: &File<'a>) -> Result<Judged<'a>, Refusal> {
+    let (approval, stamps) = reasons(file)?;
+    // The last word is not about reasons: whatever a page shows is the same.
+    shown::unchanged(file, approval.revision)?;
+    Ok(Judged {
+        approval,
+        stamps,
+        evidence: evidence(file)?,
+    })
+}
+
+/// Every object of every revision has a reason to be there. Returns the
+/// signature and the stamps.
+pub(super) fn reasons(file: &File<'_>) -> Result<(Signature, Vec<Signature>), Refusal> {
     if already_signed(file)? {
         return refuse(messages::MORE_THAN_ONE);
     }
@@ -129,13 +142,7 @@ pub(crate) fn judge<'a>(file: &File<'a>) -> Result<Judged<'a>, Refusal> {
             return refuse(messages::NOT_COVERED);
         }
     }
-    // The last word is not about reasons: whatever a page shows is the same.
-    shown::unchanged(file, approval.revision)?;
-    Ok(Judged {
-        approval,
-        stamps,
-        evidence: evidence(file)?,
-    })
+    Ok((approval, stamps))
 }
 
 /// The original must not already carry somebody's signature.
@@ -344,6 +351,17 @@ impl<'f, 'a> Step<'f, 'a> {
     fn trailer(&self) -> Result<(), Refusal> {
         let (before, after) = (self.before.trailer(), self.after.trailer());
         if get(before, "Root") != get(after, "Root") {
+            return refuse(self.changed_key);
+        }
+        // After the signature a trailer says what all of them say, and no more.
+        let is_usual = |name: &&[u8]| {
+            matches!(
+                *name,
+                b"Size" | b"Root" | b"Info" | b"ID" | b"Prev" | b"Type" | b"W" | b"Index"
+            ) || matches!(*name, b"Filter" | b"DecodeParms" | b"Length")
+        };
+        let mut said = differing(before, after).into_iter();
+        if self.signed && !said.all(|name| is_usual(&name) || !after.contains_key(name)) {
             return refuse(self.changed_key);
         }
         // A trailer may leave the id out. One that has it has ours.

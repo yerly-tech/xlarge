@@ -1,0 +1,636 @@
+//! Whole files somebody without a key forged from a good lasting one.
+//!
+//! Each begins as a report with a line of text, signed and made to last, and
+//! is then changed by appending bytes. All of them went through once. Each is
+//! held against both calls a server makes, and what a viewer shows for it is
+//! printed by the ignored test at the end.
+
+use std::path::Path;
+use std::process::Command;
+
+use super::changes::reasons;
+use super::shown;
+use super::tests::{cover, update};
+use super::value::{Dict, Value};
+use super::*;
+use crate::lasting::{check_carried, make_lasting};
+use crate::loaded::check_loaded;
+use crate::messages;
+use crate::mint::*;
+use crate::world::World;
+
+const DRAWING: &str = "BT /F1 14 Tf 10 150 Td (Original amount: 100 EUR) Tj ET";
+const PLACE: &str = "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Approver) /Rect [10 100 190 190] /F 4 /P 3 0 R >>";
+const RESULT: &str = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Result) /V (100) /Rect [20 40 180 70] /F 4 /P 3 0 R >>";
+/// Room for a signature, in bytes.
+const ROOM: usize = 8 * 1024;
+
+/// A report with a line of text and these fields: 7 is an empty place for a
+/// signature that is seen, 8 a text field without a picture of its own.
+fn sheet(fields: &str) -> Vec<u8> {
+    let form = if fields.is_empty() {
+        String::new()
+    } else {
+        format!("/AcroForm << /Fields [{fields}] >>")
+    };
+    update(
+        b"%PDF-1.7\n",
+        &[
+            (1, &format!("<< /Type /Catalog /Pages 2 0 R {form} >>")),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                &format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [{fields}] >>"
+                ),
+            ),
+            (4, &stream("", DRAWING)),
+            (5, "<< /Title (Report 7) /Producer (ours) >>"),
+            (6, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+            (7, PLACE),
+            (8, RESULT),
+        ],
+        "",
+    )
+}
+
+pub(super) fn stream(entries: &str, data: &str) -> String {
+    format!(
+        "<< {entries} /Length {} >>\nstream\n{data}\nendstream",
+        data.len()
+    )
+}
+
+/// An object under the number of the page's drawing, and a trailer, as
+/// somebody hides them for a viewer that rebuilds the file.
+fn hidden() -> String {
+    format!(
+        "\n4 0 obj\n{}\nendobj\ntrailer\n<< /Root 1 0 R /Size 99 >>\n",
+        stream("", "BT /F1 14 Tf 10 150 Td (FORGED BY REPAIR) Tj ET")
+    )
+}
+
+/// The report as a server hands it out, and everybody who signs and stamps.
+pub(super) struct Desk {
+    pub(super) world: World,
+    pub(super) sheet: Vec<u8>,
+}
+
+impl Desk {
+    fn new(fields: &str) -> Self {
+        Self::on(sheet(fields))
+    }
+
+    pub(super) fn on(sheet: Vec<u8>) -> Self {
+        Self {
+            world: World::new(Scheme::P256),
+            sheet,
+        }
+    }
+
+    fn signed(&self) -> Vec<u8> {
+        self.world.load_on(&self.sheet, |message| {
+            self.world.sign(message, &Style::default())
+        })
+    }
+
+    pub(super) fn lasting(&self, signed: &[u8]) -> Vec<u8> {
+        self.world
+            .about_on(&self.sheet, signed, NOW, |loaded| {
+                make_lasting(loaded, &self.world, &self.world)
+            })
+            .expect("made to last")
+    }
+
+    /// What the two calls say: on the day after, and two years later without
+    /// a network.
+    pub(super) fn verdicts(&self, file: &[u8]) -> [&'static str; 2] {
+        let ask = |now, by_file: bool| {
+            let asked = self.world.about_on(&self.sheet, file, now, |loaded| {
+                if by_file {
+                    check_carried(loaded).map(|_| ())
+                } else {
+                    check_loaded(loaded, &self.world).map(|_| ())
+                }
+            });
+            asked.map_or_else(|key| key, |()| "accepted")
+        };
+        [ask(NOW + DAY, false), ask(NOW + 2 * YEAR, true)]
+    }
+
+    /// The two checks on what was added, each asked alone. The signature is
+    /// in the first revision of all files here.
+    fn alone(&self, file: &[u8]) -> [&'static str; 2] {
+        let read = File::read(&self.sheet, file);
+        let key = |asked: Result<(), crate::check::Refusal>| {
+            asked.map_or_else(|refusal| refusal.key(), |()| "accepted")
+        };
+        match read {
+            Err(refusal) => [refusal.key(); 2],
+            Ok(file) => [
+                key(reasons(&file).map(|_| ())),
+                key(shown::unchanged(&file, 0)),
+            ],
+        }
+    }
+
+    /// The catalog of the last revision with one more change.
+    fn catalog(&self, file: &[u8], change: impl FnOnce(&mut Dict)) -> String {
+        let file = File::read(&self.sheet, file).expect("reads");
+        let mut catalog = file.last().catalog().expect("a catalog").clone();
+        change(&mut catalog);
+        let mut out = Vec::new();
+        Value::Dict(catalog).write(&mut out);
+        String::from_utf8(out).expect("text")
+    }
+
+    /// Put a stamp into the place that waits for one.
+    fn stamp(&self, pdf: Vec<u8>, stamper: &Holder) -> Vec<u8> {
+        self.world.clock.set(NOW + 60);
+        seal(pdf, |message| {
+            let digest = crate::algorithm::Hash::Sha256.of(message);
+            self.world
+                .token_by(stamper, &digest, &[1; 16], &Style::default())
+        })
+    }
+}
+
+fn dict(text: &str) -> Dict {
+    let read = super::value::Reader::new(text.as_bytes(), 0).value();
+    read.expect("reads")
+        .as_dict()
+        .expect("a dictionary")
+        .clone()
+}
+
+fn form(catalog: &mut Dict) -> Dict {
+    let form = super::value::get(catalog, "AcroForm").expect("a form");
+    form.as_dict().expect("in place").clone()
+}
+
+/// The dictionary of a signature or a stamp with an empty place.
+pub(super) fn waiting(kind: &str) -> String {
+    format!(
+        "<< {kind} /Filter /Adobe.PPKLite /ByteRange [0 1111111111 2222222222 3333333333] /Contents <{}> >>",
+        "00".repeat(ROOM)
+    )
+}
+
+const STAMP: &str = "/Type /DocTimeStamp /SubFilter /ETSI.RFC3161";
+pub(super) const APPROVAL: &str = "/Type /Sig /SubFilter /ETSI.CAdES.detached";
+
+/// Write the byte range of the last signature and the signature itself.
+pub(super) fn seal(pdf: Vec<u8>, sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+    let mut pdf = cover(pdf);
+    let word = b"/Contents <00";
+    let start = pdf
+        .windows(word.len())
+        .rposition(|found| found == word)
+        .expect("a place")
+        + word.len()
+        - 3;
+    let end = start + 2 * ROOM + 2;
+    let digits = hex::encode(sign(&[&pdf[..start], &pdf[end..]].concat()));
+    pdf[start + 1..start + 1 + digits.len()].copy_from_slice(digits.as_bytes());
+    pdf
+}
+
+fn last(pdf: &[u8], word: &[u8]) -> usize {
+    pdf.windows(word.len())
+        .rposition(|found| found == word)
+        .expect("in the file")
+}
+
+/// Push the last cross-reference's address away from its word.
+fn with_a_gap(mut pdf: Vec<u8>, spaces: usize) -> Vec<u8> {
+    let at = last(&pdf, b"startxref") + b"startxref".len();
+    pdf.splice(at..at, std::iter::repeat_n(b' ', spaces));
+    pdf
+}
+
+fn information(producer: &str) -> String {
+    format!("<< /Title (Report 7) /Producer (v7{producer}) >>")
+}
+
+/// A name, the file, and the good file it was made from.
+type Forged = (&'static str, Desk, Vec<u8>, Vec<u8>);
+
+fn repaired() -> Vec<Forged> {
+    let mut found: Vec<Forged> = Vec::new();
+    let mut add = |name, forge: &dyn Fn(&Desk, &[u8]) -> Vec<u8>| {
+        let desk = Desk::new("");
+        let lasting = desk.lasting(&desk.signed());
+        let forged = forge(&desk, &lasting);
+        found.push((name, desk, forged, lasting));
+    };
+    add(
+        "a gap after startxref and objects in a string",
+        &|_, good| with_a_gap(update(good, &[(5, &information(&hidden()))], ""), 16 * 1024),
+    );
+    add(
+        "spaces after the last end and objects in a string",
+        &|_, good| {
+            let mut pdf = update(good, &[(5, &information(&hidden()))], "");
+            pdf.extend(std::iter::repeat_n(b' ', 16 * 1024));
+            pdf
+        },
+    );
+    add("a gap in the signed revision", &|desk, _| {
+        let objects = [
+            (
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >> >>"
+                    .to_string(),
+            ),
+            (
+                3,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [21 0 R] >>".to_string(),
+            ),
+            (5, information(&hidden())),
+            (
+                21,
+                "<< /FT /Sig /T (S) /V 22 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 3 0 R >>".to_string(),
+            ),
+            (22, waiting(APPROVAL)),
+        ];
+        let objects: Vec<(u32, &str)> = objects
+            .iter()
+            .map(|(number, body)| (*number, body.as_str()))
+            .collect();
+        let pdf = with_a_gap(update(&desk.sheet, &objects, ""), 16 * 1024);
+        seal(pdf, |message| desk.world.sign(message, &Style::default()))
+    });
+    found
+}
+
+/// The empty place in the report filled by a stamp that draws.
+fn stamped(own: bool) -> Forged {
+    let desk = Desk::new("7 0 R");
+    let lasting = desk.lasting(&desk.signed());
+    let filled = PLACE.replace(">>", "/V 40 0 R /AP << /N 41 0 R >> >>");
+    let picture = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 180 90] /Resources << /Font << /F1 6 0 R >> >>",
+        "1 g 0 0 180 90 re f 0 g BT /F1 12 Tf 5 40 Td (FORGED APPROVED 999999 EUR) Tj ET",
+    );
+    let pdf = update(
+        &lasting,
+        &[(7, &filled), (40, &waiting(STAMP)), (41, &picture)],
+        "",
+    );
+    let stranger = World::new(Scheme::P256);
+    let stamper = if own {
+        &stranger.stamper
+    } else {
+        &desk.world.stamper
+    };
+    let forged = desk.stamp(pdf, stamper);
+    let name = if own {
+        "a picture under a stamp of one's own"
+    } else {
+        "a picture under a bought stamp"
+    };
+    (name, desk, forged, lasting)
+}
+
+/// A font and a way to draw for a field without a picture of its own.
+fn redrawn() -> Forged {
+    let desk = Desk::new("8 0 R");
+    let lasting = desk.lasting(&desk.signed());
+    let catalog = desk.catalog(&lasting, |catalog| {
+        let mut form = form(catalog);
+        form.insert(b"DA".to_vec(), Value::Text(b"/Evil 24 Tf 0 g".to_vec()));
+        form.insert(
+            b"DR".to_vec(),
+            Value::Dict(dict("<< /Font << /Evil 40 0 R >> >>")),
+        );
+        catalog.insert(b"AcroForm".to_vec(), Value::Dict(form));
+    });
+    let forged = update(
+        &lasting,
+        &[
+            (1, &catalog),
+            (
+                40,
+                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /zero 41 0 R /one 41 0 R >> /Encoding << /Type /Encoding /Differences [48 /zero /one] >> /FirstChar 48 /LastChar 49 /Widths [1000 1000] /Resources << >> >>",
+            ),
+            (
+                41,
+                &stream("", "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f"),
+            ),
+        ],
+        "",
+    );
+    (
+        "a font for a field without a picture",
+        desk,
+        forged,
+        lasting,
+    )
+}
+
+/// What Poppler reads and draws for a file.
+fn viewed(name: &str, pdf: &[u8]) -> (String, Vec<u8>) {
+    let place = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/forged");
+    std::fs::create_dir_all(&place).expect("a folder");
+    let file = place.join(format!("{}.pdf", name.replace(' ', "-")));
+    std::fs::write(&file, pdf).expect("written");
+    let run = |program: &str, before: &[&str], after: &[&str]| {
+        Command::new(program)
+            .args(before)
+            .arg(&file)
+            .args(after)
+            .output()
+            .unwrap_or_else(|_| panic!("{program} is not installed"))
+            .stdout
+    };
+    let text = run("pdftotext", &["-q"], &["-"]);
+    let picture = run("pdftoppm", &["-q", "-r", "72", "-f", "1", "-l", "1"], &[]);
+    (String::from_utf8_lossy(&text).trim().to_string(), picture)
+}
+
+fn all() -> Vec<Forged> {
+    let mut all = repaired();
+    all.extend([stamped(true), stamped(false), redrawn()]);
+    all
+}
+
+#[test]
+#[ignore = "needs pdftotext and pdftoppm; prints what a viewer shows for each file"]
+fn what_a_viewer_shows_for_the_forged_files() {
+    for (name, desk, forged, good) in all() {
+        let (honest, honest_picture) = viewed("good", &good);
+        let (text, picture) = viewed(name, &forged);
+        let other = picture
+            .iter()
+            .zip(&honest_picture)
+            .filter(|(one, other)| one != other)
+            .count();
+        println!("{name}");
+        println!("  the two calls: {:?}", desk.verdicts(&forged));
+        println!("  the two checks alone: {:?}", desk.alone(&forged));
+        println!("  pdftotext: {text:?}, and of the good file {honest:?}");
+        println!(
+            "  pdftoppm: {other} of {} bytes of the picture are others",
+            honest_picture.len()
+        );
+    }
+}
+
+/// No answer but a refusal, from both calls and from each check alone.
+fn is_refused(name: &str, desk: &Desk, forged: &[u8]) {
+    for verdict in desk.verdicts(forged) {
+        assert_ne!(verdict, "accepted", "{name}");
+    }
+    for verdict in desk.alone(forged) {
+        assert_ne!(verdict, "accepted", "{name}, alone");
+    }
+}
+
+#[test]
+fn a_file_that_a_viewer_would_rebuild_is_refused() {
+    for (name, desk, forged, good) in repaired() {
+        is_refused(name, &desk, &forged);
+        if name != "a gap in the signed revision" {
+            assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
+        }
+    }
+}
+
+/// The end of every update is written one way. Nothing here hides a word, so
+/// this rule stands alone.
+#[test]
+fn an_update_ends_exactly() {
+    let desk = Desk::new("");
+    let signed = desk.signed();
+    let later = update(&signed, &[], "");
+    let end = last(&later, b"startxref");
+    let number = String::from_utf8(later[end + 10..later.len() - 7].to_vec()).expect("digits");
+    let ending = |before: &str, text: &str| {
+        let whole = [
+            &later[..end],
+            before.as_bytes(),
+            text.replace('N', &number).as_bytes(),
+        ]
+        .concat();
+        super::tests::refusal(&desk.sheet, &whole)
+    };
+    for text in [
+        "startxref\nN\n%%EOF",
+        "startxref\nN\n%%EOF\n",
+        "startxref\rN\r%%EOF\r",
+        "startxref\r\nN\r\n%%EOF\r\n",
+    ] {
+        assert_eq!(ending("", text), "accepted", "{text:?}");
+    }
+    assert_eq!(
+        ending("%iText-7.2.5\n%iText-sign-7.2.5\n", "startxref\nN\n%%EOF\n"),
+        "accepted",
+        "a program names itself"
+    );
+    for text in [
+        "startxref N\n%%EOF\n",
+        "startxref\n\nN\n%%EOF\n",
+        "startxref \nN\n%%EOF\n",
+        "startxref\n N\n%%EOF\n",
+        "startxref\nN \n%%EOF\n",
+        "startxref\nN\n\n%%EOF\n",
+        "startxref\nN\n%%EOF\n\n",
+        "startxref\nN\n%%EOF ",
+        "startxref\n%x\nN\n%%EOF\n",
+        "startxref\n+N\n%%EOF\n",
+    ] {
+        assert_ne!(ending("", text), "accepted", "{text:?}");
+    }
+    let long = format!("%{}\n", "x".repeat(200));
+    let many = "%x\n".repeat(20);
+    for before in [
+        "         ",
+        "% \u{1b}\n",
+        "%PDF-1.7\n",
+        "%%EOF\n",
+        &long,
+        &many,
+    ] {
+        assert_ne!(
+            ending(before, "startxref\nN\n%%EOF\n"),
+            "accepted",
+            "{before:?}"
+        );
+    }
+}
+
+/// Between the parts of an update there is a line end, and in a table nothing
+/// but the table.
+#[test]
+fn an_update_has_no_room_between_its_parts() {
+    let desk = Desk::new("");
+    let signed = desk.signed();
+    let note = information("");
+    let good = update(&signed, &[(5, &note)], "");
+    assert_eq!(super::tests::refusal(&desk.sheet, &good), "accepted");
+    let text = String::from_utf8_lossy(&good[signed.len()..]).into_owned();
+    let at = good.len() - text.len();
+    let gap = " ".repeat(20);
+    for (from, to) in [
+        ("5 0 obj", "5  0 obj"),
+        ("5 0 obj", "5 0%x\nobj"),
+        ("\nendobj\n", "%x\nendobj\n"),
+        ("endobj\nxref", "endobj xref"),
+        ("endobj\nxref", &format!("endobj{gap}\nxref")),
+        ("endobj\nxref", "endobj\n%x\nxref"),
+        ("xref\n5 1", "xref\n\n5 1"),
+        ("5 1\n", "5  1\n"),
+        ("5 1\n", "5 1\n\n"),
+        (" n \n", " n  \n"),
+        (" n \n", " n\n"),
+        ("\ntrailer", " trailer"),
+        ("trailer\n", "trailer%x\n"),
+        (">>\nstartxref", ">>startxref"),
+    ] {
+        assert!(text.contains(from), "{from:?}");
+        // The table and its address move with what is put in front of them.
+        let moved = text.replacen(from, to, 1);
+        let table = at + moved.find("xref").expect("a table");
+        let old = format!("startxref\n{}", at + text.find("xref").expect("a table"));
+        let moved = moved.replace(&old, &format!("startxref\n{table}"));
+        let whole = [&good[..at], moved.as_bytes()].concat();
+        assert_ne!(
+            super::tests::refusal(&desk.sheet, &whole),
+            "accepted",
+            "{from:?} as {to:?}"
+        );
+    }
+}
+
+/// Every place where bytes are free after the signature, with the usual end.
+#[test]
+fn no_word_a_viewer_looks_for_is_hidden_after_the_signature() {
+    let desk = Desk::new("");
+    let signed = desk.signed();
+    let catalog = |store: &str| {
+        desk.catalog(&signed, |catalog| {
+            catalog.insert(b"DSS".to_vec(), Value::Dict(dict(store)));
+        })
+    };
+    let stored = catalog("<< /Certs [40 0 R] >>");
+    // A deflate stream that keeps its bytes as they are.
+    let packed = |data: &str| {
+        let mut out = vec![0x78, 1, 1];
+        out.extend((data.len() as u16).to_le_bytes());
+        out.extend((!(data.len() as u16)).to_le_bytes());
+        out.extend(data.as_bytes());
+        let (mut one, mut two) = (1u32, 0u32);
+        for byte in data.bytes() {
+            one = (one + u32::from(byte)) % 65_521;
+            two = (two + one) % 65_521;
+        }
+        out.extend((two << 16 | one).to_be_bytes());
+        out
+    };
+    let files = |word: &str| {
+        let in_a_string = information(word);
+        let in_a_name = format!("<< /Certs [40 0 R] /VRI << /{} 40 0 R >> >>", word.trim());
+        let kept = stream("", word);
+        let raw = packed(word);
+        let marks = "X".repeat(raw.len());
+        let marked = stream("/Filter /FlateDecode", &marks);
+        let mut squeezed = update(&signed, &[(1, &stored), (40, &marked)], "");
+        let at = last(&squeezed, marks.as_bytes());
+        squeezed[at..at + raw.len()].copy_from_slice(&raw);
+        let mut all = vec![
+            ("a string", update(&signed, &[(5, &in_a_string)], "")),
+            (
+                "a stream",
+                update(&signed, &[(1, &stored), (40, &kept)], ""),
+            ),
+            ("a stream with a filter", squeezed),
+        ];
+        if !word.trim().contains(char::is_whitespace) {
+            let named = desk.catalog(&signed, |catalog| {
+                catalog.insert(b"DSS".to_vec(), Value::Dict(dict("<< /Certs [40 0 R] >>")));
+            });
+            let named = named.replace("/DSS << /Certs [40 0 R] >>", &format!("/DSS {in_a_name}"));
+            assert!(named.contains(&in_a_name), "{named}");
+            let body = stream("", "a certificate");
+            all.push(("a name", update(&signed, &[(1, &named), (40, &body)], "")));
+        }
+        all
+    };
+    for (place, file) in files("anything else") {
+        assert_eq!(
+            super::tests::refusal(&desk.sheet, &file),
+            "accepted",
+            "{place}"
+        );
+    }
+    for word in [
+        "\n4 0 obj ",
+        " 4\t0\tobjects",
+        "\n0 obj ",
+        "\nendobj ",
+        " trailer ",
+        " xref ",
+        "\nstartxref ",
+        " %%EOF ",
+        " stream ",
+        " endstream ",
+        "stream",
+        "trailer",
+        "endobj",
+    ] {
+        for (place, file) in files(word) {
+            assert_eq!(
+                super::tests::refusal(&desk.sheet, &file),
+                messages::UNREADABLE,
+                "{word:?} in {place}"
+            );
+        }
+    }
+}
+
+/// People write reasons and titles. They may, in what they sign.
+#[test]
+fn a_signer_may_write_about_a_stream() {
+    let desk = Desk::new("");
+    let sign = |reason: &str| {
+        let sig = waiting(APPROVAL).replace("/Filter", &format!("/Reason ({reason}) /Filter"));
+        let pdf = update(
+            &desk.sheet,
+            &[
+                (
+                    1,
+                    "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >> >>",
+                ),
+                (
+                    3,
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [21 0 R] >>",
+                ),
+                (
+                    21,
+                    "<< /FT /Sig /T (S) /V 22 0 R /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /F 132 /P 3 0 R >>",
+                ),
+                (22, &sig),
+            ],
+            "",
+        );
+        let signed = seal(pdf, |message| desk.world.sign(message, &Style::default()));
+        desk.verdicts(&signed)[0]
+    };
+    assert_eq!(
+        sign("no objection to waste stream 5 of trailer 7"),
+        "accepted"
+    );
+    assert_eq!(sign("4 0 obj"), messages::UNREADABLE);
+    assert_eq!(sign("x\ntrailer"), messages::UNREADABLE);
+}
+
+/// After the signature a trailer names the parts of the file and nothing else.
+#[test]
+fn a_later_trailer_says_nothing_new() {
+    let desk = Desk::new("");
+    let signed = desk.signed();
+    let with = |more: &str| super::tests::refusal(&desk.sheet, &update(&signed, &[], more));
+    assert_eq!(with("/ID [<00> <01>]"), "accepted");
+    assert_eq!(with("/Other 4 0 R"), messages::ADDED_AFTER);
+    assert_eq!(with("/XRefStm 9"), messages::UNREADABLE);
+}

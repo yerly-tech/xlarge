@@ -8,6 +8,7 @@ mod changes;
 mod file;
 mod shown;
 mod value;
+mod words;
 mod xmp;
 
 pub(crate) use append::{append_evidence, append_field};
@@ -18,5 +19,7 @@ pub(crate) use file::File;
 
 #[cfg(test)]
 mod attacks;
+#[cfg(test)]
+mod forged;
 #[cfg(test)]
 mod tests;

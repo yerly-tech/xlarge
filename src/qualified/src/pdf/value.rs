@@ -179,6 +179,8 @@ pub(crate) struct Reader<'a> {
     /// Values that may be read, and how many of them are left.
     given: usize,
     left: usize,
+    /// The most spaces in one place. A reader that has it takes no comment.
+    most: Option<usize>,
 }
 
 impl<'a> Reader<'a> {
@@ -189,6 +191,15 @@ impl<'a> Reader<'a> {
             at: at.min(bytes.len()),
             given: MAX_VALUES,
             left: MAX_VALUES,
+            most: None,
+        }
+    }
+
+    /// Between two values take at most so many spaces, and nothing else.
+    pub(crate) fn with_spaces(self, most: usize) -> Self {
+        Self {
+            most: Some(most),
+            ..self
         }
     }
 
@@ -224,8 +235,15 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Skip spaces and comments.
+    /// Skip spaces and comments, or only as many spaces as this reader takes.
     pub(crate) fn gap(&mut self) {
+        if let Some(most) = self.most {
+            let end = self.at.saturating_add(most);
+            while self.at < end && self.peek().is_some_and(is_space) {
+                self.at += 1;
+            }
+            return;
+        }
         loop {
             self.spaces();
             if self.peek() != Some(b'%') {

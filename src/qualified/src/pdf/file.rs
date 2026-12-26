@@ -13,6 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::value::{Broken, Dict, Places, Reader, Value, get, is_space};
+use super::words;
 use crate::check::Refusal;
 use crate::messages;
 use crate::work::Work;
@@ -30,6 +31,16 @@ const MAX_OPENED: u64 = 64 * 1024 * 1024;
 const MAX_ADDED: usize = 250_000;
 /// How far one reference may lead to another before a value.
 const MAX_HOPS: usize = 8;
+/// White space between two parts of an update. Programs write a line end or
+/// two.
+const MAX_GAP: usize = 8;
+/// White space between two values. Programs leave room for the byte range of a
+/// signature and fill what is left with spaces: iText takes 80 for it.
+const MAX_PADDING: usize = 256;
+/// Lines before `startxref` in which a program names itself. iText writes one
+/// for each of its parts, such as `%iText-7.2.5`.
+const MAX_NOTES: usize = 8;
+const MAX_NOTE: usize = 128;
 
 /// One indirect object.
 #[derive(Debug, Clone)]
@@ -135,6 +146,8 @@ pub(crate) struct File<'a> {
     pub(crate) revisions: Vec<Revision>,
     /// The revisions that have an object under a number, in their order.
     touched: BTreeMap<u32, Vec<usize>>,
+    /// A revision so far has a signature.
+    is_signed: bool,
     budget: Budget,
     /// What the whole check of this file may still cost.
     pub(crate) work: Work,
@@ -163,6 +176,7 @@ impl<'a> File<'a> {
             budget: Budget::for_added(),
             work: Work::new(),
             touched: BTreeMap::new(),
+            is_signed: false,
         };
         let mut at = original.len();
         while at < bytes.len() {
@@ -172,12 +186,19 @@ impl<'a> File<'a> {
             let mut ahead = Reader::new(bytes, at);
             ahead.spaces();
             if ahead.at == bytes.len() {
-                // Spaces nobody signed are judged by the signature that ends
-                // before them.
-                break;
+                if file.revisions.is_empty() {
+                    break;
+                }
+                // Spaces nobody signed. Enough of them push the end out of
+                // the place where a viewer looks for it.
+                return Err(Refusal::new(messages::NOT_COVERED));
             }
             let revision = file.revision(at)?;
             at = revision.end;
+            file.is_signed |= revision.objects.values().any(|object| {
+                let dict = object.value.as_dict();
+                dict.is_some_and(|dict| get(dict, "ByteRange").is_some())
+            });
             for number in revision.objects.keys().chain(&revision.scaffolding) {
                 let touched = file.touched.entry(*number).or_default();
                 touched.push(file.revisions.len());
@@ -220,10 +241,14 @@ impl<'a> File<'a> {
 
     fn revision(&self, start: usize) -> Result<Revision, Refusal> {
         let before = self.last();
-        let mut scan = Scan::default();
-        let mut reader = Reader::limited(self.bytes, start, &self.budget.values);
+        let mut scan = Scan {
+            is_exact: true,
+            ..Scan::default()
+        };
+        let mut reader =
+            Reader::limited(self.bytes, start, &self.budget.values).with_spaces(MAX_PADDING);
         let (section, trailer, xref_at, xref_is_stream) = loop {
-            outside_gap(&mut reader)?;
+            next_line(&mut reader)?;
             if reader.starts_with(b"xref") {
                 let xref_at = reader.at;
                 // ISO 32000-1, 7.5.8.4: a table leads to a stream only by
@@ -232,9 +257,10 @@ impl<'a> File<'a> {
                 if before.xref_is_stream() {
                     return Err(unreadable());
                 }
-                let section = table(&mut reader, &self.budget)?;
-                reader.gap();
-                reader.word(b"trailer")?;
+                scan.words.push(xref_at);
+                let section = table(&mut reader, &self.budget, true)?;
+                next_line(&mut reader)?;
+                scan.word(&mut reader, b"trailer")?;
                 let trailer = dict(reader.value()?)?;
                 if get(&trailer, "XRefStm").is_some() {
                     return Err(unreadable());
@@ -247,17 +273,26 @@ impl<'a> File<'a> {
             }
         };
         reader.settle(&self.budget.values);
-        outside_gap(&mut reader)?;
-        reader.word(b"startxref")?;
-        reader.spaces();
+        notes(&mut reader)?;
+        scan.word(&mut reader, b"startxref")?;
+        line_end(&mut reader)?;
         if reader.digits()? != xref_at {
             return Err(unreadable());
         }
-        reader.spaces();
-        reader.word(b"%%EOF")?;
+        line_end(&mut reader)?;
+        scan.word(&mut reader, b"%%EOF")?;
         let eof_at = reader.at;
-        reader.spaces();
+        if reader
+            .peek()
+            .is_some_and(|byte| matches!(byte, b'\r' | b'\n'))
+        {
+            line_end(&mut reader)?;
+        }
         let end = reader.at;
+        self.work.bytes(end - start)?;
+        if words::has_another(self.bytes, start..end, &scan.words, self.is_signed) {
+            return Err(unreadable());
+        }
 
         if get(&trailer, "Encrypt").is_some()
             || get(&trailer, "Prev").and_then(Value::as_usize) != Some(before.xref_at())
@@ -285,19 +320,46 @@ impl<'a> File<'a> {
     }
 }
 
-/// Between objects there may be spaces and comments. A comment that would
-/// start another file is not one.
-fn outside_gap(reader: &mut Reader<'_>) -> Result<(), Refusal> {
-    loop {
-        reader.spaces();
+/// Each part of an update begins a line, a few spaces after the last part.
+/// There is nothing else between them.
+fn next_line(reader: &mut Reader<'_>) -> Result<(), Refusal> {
+    let start = reader.at;
+    reader.spaces();
+    let begins = reader.at > 0 && matches!(reader.bytes[reader.at - 1], b'\r' | b'\n');
+    if !begins || reader.at - start > MAX_GAP {
+        return Err(unreadable());
+    }
+    Ok(())
+}
+
+/// One line end, in one of its three forms.
+fn line_end(reader: &mut Reader<'_>) -> Result<(), Refusal> {
+    reader.at += match (reader.peek(), reader.starts_with(b"\r\n")) {
+        (_, true) => 2,
+        (Some(b'\r' | b'\n'), _) => 1,
+        _ => return Err(unreadable()),
+    };
+    Ok(())
+}
+
+/// The few lines in which a program names itself before `startxref`.
+fn notes(reader: &mut Reader<'_>) -> Result<(), Refusal> {
+    for _ in 0..=MAX_NOTES {
+        next_line(reader)?;
         if reader.peek() != Some(b'%') {
             return Ok(());
         }
-        if reader.starts_with(b"%PDF-") || reader.starts_with(b"%%EOF") {
-            return Err(unreadable());
-        }
+        let start = reader.at;
         reader.comment();
+        let note = &reader.bytes[start..reader.at];
+        if note.len() > MAX_NOTE
+            || note.starts_with(b"%PDF-")
+            || !note.iter().all(|byte| matches!(byte, b' '..=b'~'))
+        {
+            break;
+        }
     }
+    Err(unreadable())
 }
 
 /// The objects of one revision, in the order they were written.
@@ -308,9 +370,19 @@ struct Scan {
     /// that was measured, with and without the line end before the keyword.
     lengths: Vec<(u32, (u32, u16), Range<usize>)>,
     scaffolding: BTreeSet<u32>,
+    /// Somebody appended this, so it has to be written the usual way.
+    is_exact: bool,
+    /// Where the words are that a viewer looks for when it rebuilds a file.
+    words: Vec<usize>,
 }
 
 impl Scan {
+    /// Read a word that holds the file together, and note where it is.
+    fn word(&mut self, reader: &mut Reader<'_>, word: &[u8]) -> Result<(), Refusal> {
+        self.words.push(reader.at);
+        Ok(reader.word(word)?)
+    }
+
     /// Read one object. A cross-reference stream ends the revision.
     fn object(
         &mut self,
@@ -321,12 +393,14 @@ impl Scan {
             return Err(Refusal::new(messages::TOO_LARGE));
         }
         let at = reader.at;
-        let (number, generation) = heading(reader)?;
+        let (number, generation) = heading(reader, self.is_exact)?;
+        self.words.push(reader.at - b"obj".len());
         let (value, places) = reader.placed_dict()?;
         reader.gap();
         let mut data = None;
         if reader.starts_with(b"stream") {
             let entries = value.as_dict().ok_or_else(unreadable)?;
+            self.words.push(reader.at);
             let start = stream_start(reader)?;
             let range = match get(entries, "Length") {
                 Some(Value::Ref(to, generation)) => {
@@ -350,11 +424,11 @@ impl Scan {
             if reader.at - range.end > 2 {
                 return Err(unreadable());
             }
-            reader.word(b"endstream")?;
+            self.word(reader, b"endstream")?;
             reader.gap();
             data = Some(range);
         }
-        reader.word(b"endobj")?;
+        self.word(reader, b"endobj")?;
         let object = Object {
             value,
             generation,
@@ -521,11 +595,19 @@ fn measure(bytes: &[u8], start: usize) -> Option<Range<usize>> {
     Some(start..start + found)
 }
 
-fn heading(reader: &mut Reader<'_>) -> Result<(u32, u16), Refusal> {
+fn heading(reader: &mut Reader<'_>, is_exact: bool) -> Result<(u32, u16), Refusal> {
+    let apart = |reader: &mut Reader<'_>| {
+        let start = reader.at;
+        reader.gap();
+        if is_exact && reader.bytes[start..reader.at] != *b" " {
+            return Err(unreadable());
+        }
+        Ok(())
+    };
     let number = u32::try_from(reader.digits()?).map_err(|_| unreadable())?;
-    reader.gap();
+    apart(reader)?;
     let generation = u16::try_from(reader.digits()?).map_err(|_| unreadable())?;
-    reader.gap();
+    apart(reader)?;
     if !reader.starts_with(b"obj") || number == 0 {
         return Err(unreadable());
     }
@@ -560,18 +642,37 @@ fn dict(value: Value) -> Result<Dict, Refusal> {
 }
 
 /// A classic cross-reference table. The reader stops before `trailer`.
-fn table(reader: &mut Reader<'_>, budget: &Budget) -> Result<Section, Refusal> {
+///
+/// A row is twenty bytes, and a reader may go to one by counting. In an update
+/// (`is_exact`) there is no other space either.
+fn table(reader: &mut Reader<'_>, budget: &Budget, is_exact: bool) -> Result<Section, Refusal> {
+    let line = |reader: &mut Reader<'_>| {
+        if !is_exact {
+            reader.spaces();
+            return Ok(());
+        }
+        if reader.peek() == Some(b' ') {
+            reader.at += 1;
+        }
+        line_end(reader)
+    };
     reader.word(b"xref")?;
+    line(reader)?;
     let mut section = Section::new();
     loop {
-        reader.spaces();
         if !reader.peek().is_some_and(|byte| byte.is_ascii_digit()) {
             return Ok(section);
         }
         let first = reader.digits()?;
-        reader.spaces();
+        if is_exact && reader.peek() != Some(b' ') {
+            return Err(unreadable());
+        }
+        reader.at += usize::from(is_exact);
+        if !is_exact {
+            reader.spaces();
+        }
         let count = reader.digits()?;
-        reader.spaces();
+        line(reader)?;
         for step in 0..count {
             let line = reader
                 .bytes
@@ -591,7 +692,15 @@ fn table(reader: &mut Reader<'_>, budget: &Budget) -> Result<Section, Refusal> {
                 _ => return Err(unreadable()),
             };
             reader.at += 18;
-            reader.spaces();
+            if is_exact {
+                let end = reader.bytes.get(reader.at..reader.at + 2);
+                if !matches!(end, Some(b" \n" | b" \r" | b"\r\n")) {
+                    return Err(unreadable());
+                }
+                reader.at += 2;
+            } else {
+                reader.spaces();
+            }
             budget.row()?;
             add(&mut section, first.checked_add(step), place)?;
         }
@@ -914,7 +1023,7 @@ impl<'a> Original<'a> {
             let mut reader = Reader::new(bytes, at);
             let (section, trailer) = if reader.starts_with(b"xref") {
                 from_a_table = true;
-                let section = table(&mut reader, &original.budget)?;
+                let section = table(&mut reader, &original.budget, false)?;
                 reader.gap();
                 reader.word(b"trailer")?;
                 (section, dict(reader.value()?)?)
@@ -1011,7 +1120,7 @@ impl<'a> Original<'a> {
                 return Err(unreadable());
             };
             let mut reader = Reader::new(self.bytes, *offset);
-            if heading(&mut reader)? != (to, *generation) {
+            if heading(&mut reader, false)? != (to, *generation) {
                 return Err(unreadable());
             }
             let length = reader.value()?.as_usize().ok_or_else(unreadable)?;
