@@ -222,12 +222,23 @@ impl Save {
     /// One save with a classic table, as each of them writes it into a file
     /// that has one.
     pub(super) fn to(&self, before: &[u8], objects: &[(u32, String)]) -> Vec<u8> {
+        self.after(before, before, objects)
+    }
+
+    /// The same into a file that was saved before. `original` is what we
+    /// handed out.
+    pub(super) fn after(
+        &self,
+        original: &[u8],
+        before: &[u8],
+        objects: &[(u32, String)],
+    ) -> Vec<u8> {
         let Self {
             line, note, after, ..
         } = self;
         let mut out = before.to_vec();
         out.extend(self.before.bytes());
-        let file = File::read(before, before).expect("reads");
+        let file = File::read(original, before).expect("reads");
         let mut objects = objects.to_vec();
         objects.sort_unstable();
         let mut table = format!("0 1{line}0000000000 65535 f\r\n");
@@ -253,7 +264,7 @@ impl Save {
     }
 }
 
-fn written(dict: &Dict) -> String {
+pub(super) fn written(dict: &Dict) -> String {
     let mut out = Vec::new();
     Value::Dict(dict.clone()).write(&mut out);
     String::from_utf8(out).expect("text")

@@ -66,6 +66,9 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    its colour profile and the way up. If they are still in it, or in any other
    stream, the same bytes are written in digits behind `/ASCIIHexDecode`. A page
    without such words is what typst wrote, byte for byte.
+   In the metadata, which is XML, the letters of such words are written as
+   numbers, only where they are text: `&lt;` is one letter, and a tag stays as it
+   is. A reader of XML finds the same title, author and keywords.
    One thing cannot be said in other words: a name in somebody else's PDF whose
    pages were added to ours, such as a drawing called `/Info`. `ready_to_sign`
    refuses that page before it goes out (`qualified.cannot_go_out`).
@@ -80,13 +83,14 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    where a signature must touch it: the catalog's form and evidence, one page's
    list of annotations, the form's list of fields, the structure tree's entry
    for the field, and the dates and producer in the document information.
-   Metadata may be rewritten when its title, author and description stay. An
-   old object gets no reason from a new reference to it: the same place led to
+   Metadata may be rewritten when its title, author, description and keywords
+   stay, and what it says of rights. An old object gets no reason from a new reference to it: the same place led to
    it before and it is still the same kind of thing, or its number was free.
    What programs write beside a signature is measured (below) and taken as it
    is: the length of the metadata as a number of its own, the order of the tab
    key on the page, the structure's list of numbers as a new object with the old
-   numbers in it, the keywords a second time one by one, a font that is only
+   numbers in it (they rise, none is there twice, and a list that says which it
+   begins and ends with is right), the keywords a second time one by one, a font that is only
    called one, and a note that covers nothing and is on no page. pyHanko's first
    object begins right behind our last word. A viewer that rebuilds the file may
    miss it and then shows the page without it, which is the page as it was.
@@ -135,6 +139,20 @@ policies. They are the caller's configuration. Nothing here fetches a root.
    A border is nought or one wide. A place
    that was added hidden is not shown later. A picture is seen only in the place
    of ours, and only its own description is checked, not what it draws.
+   **What a reader hears.** A screen reader, and a program that takes the text
+   out of a page, follow the structure and not the drawing. An element that
+   came after our bytes says where the place of a signature is and has no words
+   of its own. It names its type, its kind (`/Form`), the element that really has
+   it among its kids, the page and its kids. A kid is a reference to the
+   signature's widget: `/Type /OBJR`, `/Obj` and at most the page that lists the
+   widget. It may stand behind one reference, and none leads further. Any other
+   key is a refusal, in the element and in its kids. The elements that were
+   there keep all they say, and so do the language, the names of the kinds
+   (`/RoleMap`, `/ClassMap`) and the title.
+   Once the file is signed, the field of a stamp brings no text but the name
+   every field has to have (`/T`) and the word `Timestamp`, with which pyHanko
+   describes it (`/TU`). The stamp itself gives no name, reason, place or
+   contact. The person who signs may say all that, because they sign it.
 4. **The signature.** Exactly one approval signature. Its byte range covers the
    whole revision except its own contents. After it only evidence and document
    timestamps may come. A certifying signature is refused. A timestamp kept beside
@@ -256,6 +274,9 @@ it, and what to do where there is something to do.
 - A program that adds a file, a script, a layer or any other stream of its own
   beside the signature. The person turns that off, or signs with another
   program.
+- A stamp behind the signature that says why or where it was given, or whose
+  field is described in words of its own. No program we measured writes that. The
+  person loads the file as it was right after signing.
 - A reason, a place or a title that holds the heading of an object, such as
   "4 0 obj", or a trailer with its dictionary. The person signs again with
   another text.
@@ -272,6 +293,9 @@ Limits to know:
 - A program that rewrites the PDF instead of appending to it is refused: its
   file is no longer the one we handed out. So is one that leaves unused objects
   behind, but for the two iText 7 leaves.
+- Every field needs a name, and its maker chooses it. A viewer that finds no
+  description may read the name of a stamp's field aloud. The producer in the
+  document information is as free: iText writes it again with each save.
 - What real programs write was measured on 2026-12-26 with PDFBox 2.0.37 and
   3.0.8, OpenPDF 1.4.4 and 2.4.1, iText 5.5.13.7, 7.2.7 and 8.0.7, and pyHanko
   0.38.2, on three pages of ours, each with our place for a signature and
@@ -321,6 +345,12 @@ Every file, certificate, answer and stamp is minted in the tests.
 - [x] every page the product prints can be signed, whatever words stand in its
       title, its names, its lines and its pictures, chosen and at random
       (`pdf::printed`, `xlarge-pdf-words`, 2026-12-26)
+- [x] an element, a field and a stamp that came after our bytes bring no words,
+      key by key, with the signature, in the place that was there and behind the
+      signature; the numbers of the structure rise (`pdf::spoken`, 2026-12-26)
+- [x] a reader of XML finds the same title, author and keywords in 20,000 random
+      packets before and after the words are written as numbers
+      (`xlarge-pdf-words`, 2026-12-26)
 - [x] sixteen files that PDFBox, OpenPDF, iText and pyHanko wrote after a page of
       ours have a shape that is taken, the twelve of them without a stamp are
       made to last, and one step away from each new shape is a refusal

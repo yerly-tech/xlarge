@@ -136,7 +136,7 @@ impl Desk {
     }
 
     /// Put a stamp into the place that waits for one.
-    fn stamp(&self, pdf: Vec<u8>, stamper: &Holder) -> Vec<u8> {
+    pub(super) fn stamp(&self, pdf: Vec<u8>, stamper: &Holder) -> Vec<u8> {
         self.world.clock.set(NOW + 60);
         seal(pdf, |message| {
             let digest = crate::algorithm::Hash::Sha256.of(message);
@@ -167,7 +167,7 @@ pub(super) fn waiting(kind: &str) -> String {
     )
 }
 
-const STAMP: &str = "/Type /DocTimeStamp /SubFilter /ETSI.RFC3161";
+pub(super) const STAMP: &str = "/Type /DocTimeStamp /SubFilter /ETSI.RFC3161";
 pub(super) const APPROVAL: &str = "/Type /Sig /SubFilter /ETSI.CAdES.detached";
 
 /// Write the byte range of the last signature and the signature itself.

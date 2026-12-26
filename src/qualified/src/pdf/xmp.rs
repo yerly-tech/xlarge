@@ -5,8 +5,21 @@
 //! so those have to stay. This is not an XML reader: it compares words, and a
 //! packet it cannot follow is not equal to anything.
 
-/// The elements a reader shows.
-const SHOWN: &[&str] = &["title", "creator", "description", "subject", "Keywords"];
+/// The elements a reader shows: what every one shows, and what Acrobat has in
+/// its window for the rest, the rights and who wrote the description.
+const SHOWN: &[&str] = &[
+    "title",
+    "creator",
+    "description",
+    "subject",
+    "Keywords",
+    "rights",
+    "Marked",
+    "UsageTerms",
+    "WebStatement",
+    "AuthorsPosition",
+    "CaptionWriter",
+];
 
 /// The shown elements and their words, sorted. `None` means the packet uses
 /// something this does not follow.
@@ -223,6 +236,14 @@ mod tests {
             );
             let ours = read == described(b"<dc:title>Report 7</dc:title>");
             assert_eq!(ours, is_followed && hidden.contains("Report 7"), "{hidden}");
+        }
+        for more in [
+            "<dc:rights>Paid</dc:rights>",
+            "<x:y xmpRights:Marked='True'/>",
+        ] {
+            let title = "<dc:title>Report 7</dc:title>";
+            let said = described(format!("{title}{more}").as_bytes());
+            assert_ne!(said, described(title.as_bytes()), "{more}");
         }
         assert_ne!(described(b"<dc:title>"), described(b"<dc:title>"));
         assert_ne!(described(&[0xff]), described(&[0xff]));

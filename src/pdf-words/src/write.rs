@@ -5,7 +5,8 @@
 //! somebody else's PDF brought along. An object that holds such words is written
 //! again so that it says the same in other bytes: its strings in hexadecimal
 //! digits, the data of its stream in hexadecimal digits with the filter that
-//! reads them put in front, and the metadata with the letters as numbers. A page
+//! reads them put in front, and the text of the metadata with the letters as
+//! numbers. A page
 //! without such words comes back byte for byte.
 //!
 //! One thing cannot be said in other bytes: a name in somebody else's PDF, such
@@ -327,7 +328,9 @@ fn read_by_digits(mut entries: Entries) -> Option<Entries> {
 }
 
 /// XML where each word that is found begins with its letters as numbers. A
-/// reader of the metadata reads the same.
+/// reader of the metadata reads the same: a sign that is an entity is one
+/// letter, and a tag stays as it is. Words that begin inside a tag go on behind
+/// it only over a line end, as behind a comment, and are broken there.
 fn in_numbers(xml: &[u8]) -> Vec<u8> {
     let found = Rebuilt::read(xml, 0..xml.len());
     let keys = found.keys.iter().map(|(at, _)| *at);
@@ -339,15 +342,105 @@ fn in_numbers(xml: &[u8]) -> Vec<u8> {
         .collect();
     let mut out = Vec::with_capacity(xml.len());
     let mut in_a_word = false;
-    for (at, byte) in xml.iter().enumerate() {
-        in_a_word = (in_a_word || places.contains(&at)) && byte.is_ascii_graphic();
+    let mut broken = Broken::Not;
+    let mut at = 0;
+    while at < xml.len() {
+        let (piece, length) = Piece::at(&xml[at..]);
+        let end = at + length;
+        let letter = match piece {
+            Piece::Letter(letter) => letter,
+            Piece::Tag => {
+                in_a_word = false;
+                if places.range(at..end).next().is_some() {
+                    broken = Broken::BehindTheLine;
+                } else if broken == Broken::Here {
+                    broken = Broken::Not;
+                }
+                out.extend(&xml[at..end]);
+                at = end;
+                continue;
+            }
+        };
+        let is_graphic = letter.is_ascii_graphic();
+        let begins = places.contains(&at) || broken == Broken::Here;
+        in_a_word = (in_a_word || begins) && is_graphic;
+        broken = match broken {
+            Broken::BehindTheLine if matches!(letter, b'\r' | b'\n') => Broken::Here,
+            Broken::Here if is_graphic => Broken::Not,
+            other => other,
+        };
         if in_a_word {
-            out.extend(format!("&#{byte};").into_bytes());
+            out.extend(format!("&#{letter};").into_bytes());
         } else {
-            out.push(*byte);
+            out.extend(&xml[at..end]);
         }
+        at = end;
     }
     out
+}
+
+/// Where words that began inside a tag are broken.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Broken {
+    Not,
+    BehindTheLine,
+    /// At the next letter.
+    Here,
+}
+
+/// What XML is made of.
+enum Piece {
+    /// One byte of a text, or the sign an entity stands for.
+    Letter(u8),
+    /// A tag, a comment or anything else in angle brackets.
+    Tag,
+}
+
+impl Piece {
+    /// The piece `rest` begins with, and how long it is.
+    fn at(rest: &[u8]) -> (Self, usize) {
+        const ENTITIES: [(&[u8], u8); 5] = [
+            (b"&lt;", b'<'),
+            (b"&gt;", b'>'),
+            (b"&amp;", b'&'),
+            (b"&apos;", b'\''),
+            (b"&quot;", b'"'),
+        ];
+        let entity = ENTITIES.iter().find(|(name, _)| rest.starts_with(name));
+        if let Some((name, sign)) = entity {
+            return (Self::Letter(*sign), name.len());
+        }
+        match rest {
+            // A number is written as one already.
+            [b'&', b'#', ..] => {
+                let end = rest.iter().position(|byte| *byte == b';');
+                (Self::Tag, end.map_or(rest.len(), |end| end + 1))
+            }
+            [b'<', next, ..] if next.is_ascii_alphabetic() || b"/?!_:".contains(next) => {
+                (Self::Tag, tag_end(rest))
+            }
+            _ => (Self::Letter(rest[0]), 1),
+        }
+    }
+}
+
+/// How long the tag is. One that does not end goes on to the last byte.
+fn tag_end(tag: &[u8]) -> usize {
+    let ends: [(&[u8], &[u8]); 3] = [(b"<!--", b"-->"), (b"<![CDATA[", b"]]>"), (b"<?", b"?>")];
+    if let Some((_, end)) = ends.iter().find(|(word, _)| tag.starts_with(word)) {
+        let at = tag.windows(end.len()).position(|bytes| bytes == *end);
+        return at.map_or(tag.len(), |at| at + end.len());
+    }
+    let mut quote = None;
+    for (at, byte) in tag.iter().enumerate() {
+        match (quote, byte) {
+            (None, b'>') => return at + 1,
+            (None, b'"' | b'\'') => quote = Some(byte),
+            (Some(open), _) if open == byte => quote = None,
+            _ => {}
+        }
+    }
+    tag.len()
 }
 
 #[cfg(test)]

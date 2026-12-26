@@ -41,4 +41,6 @@ mod printed;
 #[cfg(test)]
 mod real;
 #[cfg(test)]
+mod spoken;
+#[cfg(test)]
 mod tests;

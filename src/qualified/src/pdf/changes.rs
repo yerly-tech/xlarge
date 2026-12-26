@@ -7,7 +7,7 @@
 //! refusal, so a new trick has to look like a signature to get past here.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -247,6 +247,15 @@ struct Step<'f, 'a> {
     widgets: BTreeSet<u32>,
     /// The places that were filled and name their element of the structure.
     tagged: Vec<(u32, usize)>,
+    /// Every element that came, under what it was found at: the element that
+    /// has it among its kids, or none while only a number leads to it.
+    came: BTreeMap<u32, Option<u32>>,
+    /// The widgets each of them stands for, once it is looked at.
+    elements: BTreeMap<u32, Vec<u32>>,
+    /// The new objects a field leads to that have no text in them.
+    wordless: BTreeSet<u32>,
+    /// The notes of the pages that were asked for.
+    notes: BTreeMap<u32, BTreeSet<u32>>,
     /// What a signature's own widgets are drawn with.
     pictures: Vec<Value>,
     /// The streams the lists of the evidence name.
@@ -304,6 +313,10 @@ impl<'f, 'a> Step<'f, 'a> {
             explained: BTreeSet::new(),
             widgets: BTreeSet::new(),
             tagged: Vec::new(),
+            came: BTreeMap::new(),
+            elements: BTreeMap::new(),
+            wordless: BTreeSet::new(),
+            notes: BTreeMap::new(),
             pictures: Vec::new(),
             evidence: BTreeSet::new(),
             signatures: Vec::new(),
@@ -582,7 +595,7 @@ impl<'f, 'a> Step<'f, 'a> {
                 (b"Alt", Value::Text(_)) => true,
                 _ => is_widget_key(name),
             };
-            if !is_known {
+            if !is_known || !self.is_wordless(name, value) {
                 return refuse(self.added_key);
             }
         }
@@ -597,6 +610,11 @@ impl<'f, 'a> Step<'f, 'a> {
                 || get(&widget, "Parent").and_then(Value::as_ref) != Some(number)
             {
                 return refuse(self.added_key);
+            }
+            for (name, value) in &widget {
+                if !self.is_wordless(name, value) {
+                    return refuse(self.added_key);
+                }
             }
             self.explained.insert(kid);
             self.new_widget(kid, &widget)?;
@@ -626,6 +644,41 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         self.picture(get(widget, "AP"))?;
         self.picture(get(widget, "MK"))
+    }
+
+    /// Whether an entry of a field brings no words for a person. What the signer
+    /// says of the field is signed with the page. A stamp comes later and
+    /// anybody can buy one, so its field has the name every field needs and the
+    /// one word pyHanko describes it with, and no other text.
+    fn is_wordless(&mut self, name: &[u8], value: &Value) -> bool {
+        if !self.signed {
+            return true;
+        }
+        match name {
+            // Its name, a name for programs, a date and how a text would be
+            // set; the signature and the drawing are looked at by themselves.
+            b"T" | b"NM" | b"M" | b"DA" | b"V" | b"AP" => true,
+            b"TU" => matches!(value, Value::Text(words) if words.as_slice() == b"Timestamp"),
+            _ => !self.has_words(value),
+        }
+    }
+
+    /// Whether there is a text in a value or in a new object it leads to. One
+    /// text is a refusal of the whole, so no object is looked at twice.
+    fn has_words(&mut self, value: &Value) -> bool {
+        let mut waiting = Vec::new();
+        value.refs(&mut waiting);
+        let mut is_found = has_text(value);
+        while let Some(number) = waiting.pop().filter(|_| !is_found) {
+            if self.new.contains(&number)
+                && self.wordless.insert(number)
+                && let Some(object) = self.revision.objects.get(&number)
+            {
+                is_found = has_text(&object.value);
+                object.value.refs(&mut waiting);
+            }
+        }
+        is_found
     }
 
     /// An empty signature field that was there is signed in this revision.
@@ -676,6 +729,11 @@ impl<'f, 'a> Step<'f, 'a> {
             if !(name == b"V" && is_field || is_filled_in(self.after, number, new, name)?) {
                 return refuse(self.changed_key);
             }
+            if let Some(value) = new.get(name)
+                && !self.is_wordless(name, value)
+            {
+                return refuse(self.changed_key);
+            }
         }
         // A place we drew for a signature may show the one signature there
         // is. A field somebody added may not, and nothing that is filled
@@ -720,6 +778,16 @@ impl<'f, 'a> Step<'f, 'a> {
         };
         if !known {
             return refuse(messages::SIGNATURE_UNREADABLE);
+        }
+        // A person may say why they sign. A stamp says when, and a viewer
+        // would show the rest beside the signature.
+        let says = |name: &&str| get(&dict, name).is_some();
+        if kind == Kind::Stamp
+            && ["Name", "Reason", "Location", "ContactInfo"]
+                .iter()
+                .any(says)
+        {
+            return refuse(self.added_key);
         }
         for reference in list(self.after, get(&dict, "Reference"))? {
             let reference = self.after.dict(Some(&reference))?;
@@ -1034,6 +1102,9 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         let tree = self.before.numbered(root)?;
         let nodes = number_nodes(self.before, get(&tree, "ParentTree"))?;
+        let is_counted = left
+            .iter()
+            .any(|number| *number == root || nodes.contains(number));
         for number in left {
             let old = self.before.numbered(number)?;
             let new = self.after.numbered(number)?;
@@ -1048,53 +1119,51 @@ impl<'f, 'a> Step<'f, 'a> {
                         get(&new, "ParentTreeNextKey"),
                         None | Some(Value::Number(_))
                     )
-                    && self.kids_grew(&old, &new)?
+                    && self.kids_grew(number, &old, &new)?
                     && self.parents_grew(get(&old, "ParentTree"), get(&new, "ParentTree"))?
             } else if nodes.contains(&number) {
                 self.numbers_grew(&old, &new)?
             } else {
                 is_element
                     && names.iter().all(|name| *name == b"K")
-                    && self.kids_grew(&old, &new)?
+                    && self.kids_grew(number, &old, &new)?
             };
             if !fits {
                 return refuse(self.changed_key);
             }
             self.explained.insert(number);
         }
+        let numbers = get(&self.after.numbered(root)?, "ParentTree").cloned();
+        if is_counted && !numbers_rise(self.after, numbers.as_ref())? {
+            return refuse(self.changed_key);
+        }
+        for (element, holder) in std::mem::take(&mut self.came) {
+            let Some(widgets) = self.stands_for(element, holder)? else {
+                return refuse(self.changed_key);
+            };
+            self.explained.insert(element);
+            self.elements.insert(element, widgets);
+        }
         Ok(())
     }
 
     /// A place that says under which number the structure knows it is known
     /// there, by an element that came with it and stands for nothing else.
+    /// What such an element may say was asked when it came.
     fn places_have_an_element(&self, catalog: &Dict) -> Result<(), Refusal> {
         for (place, key) in &self.tagged {
             let tree = self.after.dict(get(catalog, "StructTreeRoot"))?;
             let element = under(self.after, get(&tree, "ParentTree"), *key)?;
-            let Some(element) = element.filter(|element| self.explained.contains(element)) else {
-                return refuse(self.changed_key);
-            };
-            let element = self.after.numbered(element)?;
-            let kids = match get(&element, "K").map(|kid| self.after.resolve(kid)) {
-                Some(kids) => kids?,
-                None => Value::Null,
-            };
-            let kids = match kids {
-                Value::List(kids) => kids,
-                kid => vec![kid].into(),
-            };
-            let [kid] = &kids[..] else {
-                return refuse(self.changed_key);
-            };
-            let kid = self.after.dict(Some(kid))?;
-            if get(&kid, "Obj") != Some(&Value::Ref(*place)) {
+            let widgets = element.and_then(|element| self.elements.get(&element));
+            if widgets.is_none_or(|widgets| widgets[..] != [*place]) {
                 return refuse(self.changed_key);
             }
         }
         Ok(())
     }
 
-    fn kids_grew(&mut self, old: &Dict, new: &Dict) -> Result<bool, Refusal> {
+    /// An element, or the root, has its old kids and new elements among them.
+    fn kids_grew(&mut self, number: u32, old: &Dict, new: &Dict) -> Result<bool, Refusal> {
         let kids = |view: View<'_, '_>, dict: &Dict| match get(dict, "K") {
             None => Ok::<_, Refusal>(List::default()),
             Some(value) => match view.resolve(value)? {
@@ -1108,7 +1177,16 @@ impl<'f, 'a> Step<'f, 'a> {
         if let Some(kids) = get(new, "K") {
             self.explain_new(kids);
         }
-        self.all_form_elements(&added)
+        for element in &added {
+            let Some(element) = element.as_ref() else {
+                return Ok(false);
+            };
+            // An element has one place.
+            if self.came.insert(element, Some(number)).flatten().is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn explain_new(&mut self, value: &Value) {
@@ -1143,7 +1221,6 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         let old = list(self.before, get(old, "Nums"))?;
         let mut old = old.chunks(2).peekable();
-        let mut elements = Vec::new();
         for pair in list(self.after, get(new, "Nums"))?.chunks(2) {
             let [Value::Number(key), element] = pair else {
                 return Ok(false);
@@ -1152,10 +1229,15 @@ impl<'f, 'a> Step<'f, 'a> {
             match was {
                 Some([_, was]) if self.is_a_copy(was, element)? => self.explain_new(element),
                 Some(_) => return Ok(false),
-                None => elements.push(element.clone()),
+                None => {
+                    let Some(element) = element.as_ref() else {
+                        return Ok(false);
+                    };
+                    self.came.entry(element).or_default();
+                }
             }
         }
-        Ok(old.next().is_none() && self.all_form_elements(&elements)?)
+        Ok(old.next().is_none())
     }
 
     /// Whether the same place leads to the same thing. iText writes the list
@@ -1169,36 +1251,85 @@ impl<'f, 'a> Step<'f, 'a> {
         Ok(is_new && matches!(found, Value::List(_)) && found == self.before.resolve(was)?)
     }
 
-    fn all_form_elements(&mut self, added: &[Value]) -> Result<bool, Refusal> {
-        for element in added {
-            let (number, _, dict) = self.new_dict(element)?;
-            let known = dict
-                .keys()
-                .all(|name| matches!(name.as_slice(), b"Type" | b"S" | b"P" | b"K" | b"Pg"));
-            if !known || !get(&dict, "S").is_some_and(|kind| kind.is_name("Form")) {
-                return Ok(false);
-            }
-            let kids = match get(&dict, "K")
-                .map(|kid| self.after.resolve(kid))
-                .transpose()?
-            {
-                Some(Value::List(kids)) => kids,
-                Some(kid) => vec![kid].into(),
-                None => List::default(),
+    /// The widgets a new element stands for, or nothing when it says anything
+    /// but that. A screen reader and whoever takes the text out of a page read
+    /// what an element and its kids say, in place of what the page shows and
+    /// between its lines. So the element names its kind, the element that
+    /// really has it, its page and its kids, each kid is a reference to a
+    /// widget of this signature, and neither has another key.
+    fn stands_for(
+        &mut self,
+        number: u32,
+        holder: Option<u32>,
+    ) -> Result<Option<Vec<u32>>, Refusal> {
+        let (_, _, dict) = self.new_dict(&Value::Ref(number))?;
+        let is_one = dict.iter().all(|(name, value)| match name.as_slice() {
+            b"Type" => value.is_name("StructElem"),
+            b"S" => value.is_name("Form"),
+            b"P" => holder.is_some() && value.as_ref() == holder,
+            b"K" | b"Pg" => true,
+            _ => false,
+        });
+        let (Some(kids), true) = (get(&dict, "K"), is_one) else {
+            return Ok(None);
+        };
+        if get(&dict, "S").is_none() || get(&dict, "P").is_none() {
+            return Ok(None);
+        }
+        self.explain_new(kids);
+        let kids = match self.after.resolve(kids)? {
+            Value::List(kids) => kids,
+            _ => vec![kids.clone()].into(),
+        };
+        let mut widgets = Vec::new();
+        for kid in &kids {
+            self.explain_new(kid);
+            let Value::Dict(kid) = self.after.resolve(kid)? else {
+                return Ok(None);
             };
-            for kid in &kids {
-                let kid = self.after.dict(Some(kid))?;
-                if !get(&kid, "Obj")
-                    .and_then(Value::as_ref)
-                    .is_some_and(|number| self.widgets.contains(&number))
-                {
-                    return Ok(false);
+            let is_one = kid.iter().all(|(name, value)| match name.as_slice() {
+                b"Type" => value.is_name("OBJR"),
+                b"Obj" | b"Pg" => true,
+                _ => false,
+            });
+            let widget = get(&kid, "Obj").and_then(Value::as_ref);
+            let widget = widget.filter(|widget| self.widgets.contains(widget));
+            let (Some(widget), Some(_), true) = (widget, get(&kid, "Type"), is_one) else {
+                return Ok(None);
+            };
+            for page in [get(&dict, "Pg"), get(&kid, "Pg")].into_iter().flatten() {
+                if !self.is_on(widget, page)? {
+                    return Ok(None);
                 }
             }
-            self.explained.insert(number);
-            self.mark(get(&dict, "K"))?;
+            widgets.push(widget);
         }
-        Ok(true)
+        Ok((!widgets.is_empty()).then_some(widgets))
+    }
+
+    /// Whether this is the page that lists the widget.
+    fn is_on(&mut self, widget: u32, page: &Value) -> Result<bool, Refusal> {
+        let ours = self.file.pages()?;
+        let Some(page) = page.as_ref().filter(|page| ours.contains(page)) else {
+            return Ok(false);
+        };
+        if !self.notes.contains_key(&page) {
+            let notes = self.after.numbered(page)?;
+            let notes = list(self.after, get(&notes, "Annots"))?;
+            let notes = notes.iter().filter_map(Value::as_ref).collect();
+            self.notes.insert(page, notes);
+        }
+        Ok(self.notes[&page].contains(&widget))
+    }
+}
+
+/// Whether there is a text anywhere in a value.
+fn has_text(value: &Value) -> bool {
+    match value {
+        Value::Text(_) => true,
+        Value::List(list) => list.iter().any(has_text),
+        Value::Dict(dict) => dict.values().any(has_text),
+        _ => false,
     }
 }
 
@@ -1425,6 +1556,58 @@ fn number_nodes(view: View<'_, '_>, tree: Option<&Value>) -> Result<BTreeSet<u32
         waiting.extend(list(view, get(&node, "Kids"))?);
     }
     Ok(nodes)
+}
+
+/// Whether the numbers of a tree rise from its first to its last and none is
+/// there twice, and each node that says which it begins and ends with is right.
+/// Two viewers would find two different things under a number otherwise.
+fn numbers_rise(view: View<'_, '_>, tree: Option<&Value>) -> Result<bool, Refusal> {
+    enum Next {
+        Node(Value),
+        /// Behind a node: its limits, and how many numbers came before it.
+        Limits(Value, usize),
+    }
+    let mut waiting = Vec::from_iter(tree.cloned().map(Next::Node));
+    let mut seen = BTreeSet::new();
+    let mut numbers: Vec<usize> = Vec::new();
+    let mut steps = 0;
+    while let Some(next) = waiting.pop() {
+        steps += 1;
+        if steps > MAX_NODES {
+            return refuse(messages::TOO_LARGE);
+        }
+        let node = match next {
+            Next::Node(node) => node,
+            Next::Limits(limits, from) => {
+                let limits = list(view, Some(&limits))?;
+                let limits: Vec<Option<usize>> = limits.iter().map(Value::as_usize).collect();
+                let held = &numbers[from..];
+                if held.is_empty() || limits != [held.first().copied(), held.last().copied()] {
+                    return Ok(false);
+                }
+                continue;
+            }
+        };
+        if node.as_ref().is_some_and(|number| !seen.insert(number)) {
+            return Ok(false);
+        }
+        let node = view.dict(Some(&node))?;
+        if let Some(limits) = get(&node, "Limits") {
+            waiting.push(Next::Limits(limits.clone(), numbers.len()));
+        }
+        for pair in list(view, get(&node, "Nums"))?.chunks(2) {
+            let Some(number) = pair[0].as_usize() else {
+                return Ok(false);
+            };
+            if pair.len() != 2 || numbers.last().is_some_and(|last| *last >= number) {
+                return Ok(false);
+            }
+            numbers.push(number);
+        }
+        let kids = list(view, get(&node, "Kids"))?;
+        waiting.extend(kids.iter().rev().cloned().map(Next::Node));
+    }
+    Ok(true)
 }
 
 /// The lists of a store and what each is made of.

@@ -12883,6 +12883,9 @@ dependencies = [
 [[package]]
 name = "xlarge-pdf-words"
 version = "0.1.0"
+dependencies = [
+ "roxmltree",
+]
 
 [[package]]
 name = "xlarge-platform"

@@ -166,7 +166,9 @@ fn a_page_with_any_words_on_it_can_be_signed() {
 /// a name.
 #[test]
 fn what_else_typst_writes_as_text_can_be_signed() {
-    for words in &WORDS[..10] {
+    // In the metadata a sign is an entity, and words go on behind a tag.
+    let signs = ["4%<\n0 obj & more", "\n0 obj > 4%", "'4%' /Root 1 0 R <"];
+    for words in WORDS[..10].iter().chain(&signs) {
         let words = words.replace('\\', "\\\\");
         let source = format!(
             "#set document(title: \"{words}\", author: \"{words}\", keywords: (\"{words}\",), description: \"{words}\")
@@ -179,7 +181,14 @@ fn what_else_typst_writes_as_text_can_be_signed() {
         );
         let page = typst(&source);
         assert_ne!(verdict(&page), "ours", "{words}: typst writes it as it is");
-        is_taken(&words, without_words(page));
+        let quiet = without_words(page.clone());
+        let [before, after] = [&page, &quiet].map(|page| {
+            let at = |word: &[u8]| page.windows(word.len()).position(|found| found == word);
+            let packet = at(b"<?xpacket begin").expect("one")..at(b"<?xpacket end").expect("one");
+            super::xmp::described(&page[packet])
+        });
+        assert_eq!(before, after, "{words}");
+        is_taken(&words, quiet);
     }
 }
 
