@@ -18,7 +18,7 @@ use crate::model::{
 
 const FIELDS: &str = "record::id(id) AS id, title, starts_at, ends_at, all_day, day, last_day, \
      place, note, audience, department, team, record::id(organiser) AS organiser, \
-     organiser.email AS organiser_email, state, reason, event_type, \
+     fn::named(organiser) AS organiser_email, state, reason, event_type, \
      { LET $event_id = $this.id; \
          count(SELECT VALUE id FROM event_answer WHERE event = $event_id AND coming = true) } AS coming, \
      version";

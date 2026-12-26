@@ -27,17 +27,17 @@ const PAYMENT_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoi
      refunded, held, \
      IF voided_at != NONE THEN 'voided' ELSE IF refunded = 0dec THEN 'recorded' \
         ELSE IF held > 0dec THEN 'partly_refunded' ELSE 'refunded' END AS state, \
-     method, reference, created_by.email AS recorded_by, \
+     method, reference, fn::named(created_by) AS recorded_by, \
      IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at, \
-     IF voided_by = NONE THEN NONE ELSE voided_by.email END AS voided_by, void_reason, version, \
+     fn::named(voided_by) AS voided_by, void_reason, version, \
      voided_at = NONE AS live, voided_at = NONE AND refunded = 0dec AS voidable";
 
 const RETURN_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
      invoice.number AS invoice_number, invoice.customer_name AS customer_name, \
      invoice.currency AS currency, kind AS document_kind, number AS document_number, \
-     document_on, note, created_by.email AS recorded_by, \
+     document_on, note, fn::named(created_by) AS recorded_by, \
      IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at, \
-     IF voided_by = NONE THEN NONE ELSE voided_by.email END AS voided_by, void_reason, version, \
+     fn::named(voided_by) AS voided_by, void_reason, version, \
      voided_at = NONE AS live";
 
 /// A child row is kept with its invoice. The child has no company of its own.

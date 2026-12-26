@@ -575,6 +575,8 @@ pub use crate::payee::SellerAccount;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvoiceToPay {
     pub id: String,
+    /// What the payer knows it by, once issued.
+    pub number: Option<String>,
     pub currency: String,
     /// The currency's own places: the minor units a card is charged in.
     pub places: i64,
@@ -593,6 +595,7 @@ pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
     let places = crate::invoices::places_of(handle, &invoice.row.currency).await?;
     Ok(InvoiceToPay {
         id: invoice.row.id,
+        number: invoice.row.number,
         currency: invoice.row.currency,
         places: i64::from(places),
         counted: invoice.row.places,

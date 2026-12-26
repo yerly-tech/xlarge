@@ -1015,6 +1015,24 @@ async fn walk_every_field_of_every_form() {
             cheque["id"].as_str().expect("a cheque").to_string(),
         )
     };
+    // Money PayTR took twice, for the form that marks one as dealt with. PayTR
+    // is not called in this walk, so the row is written as its notice leaves it.
+    server
+        .db
+        .tenant(&server.tenant)
+        .await
+        .expect("a handle")
+        .conn()
+        .query(
+            "CREATE payment_transaction:twice SET provider = 'paytr', document_kind = 'cart',
+                 document_id = 'cart-1', amount_kurus = 1200, currency = 'TRY', link = 'taken-twice';
+             CREATE type::record('payment_try', '01TAKENTWICE') SET payment = payment_transaction:twice,
+                 state = 'paid', unplaced = 'payment.paytr_paid_twice'",
+        )
+        .await
+        .expect("the database")
+        .check()
+        .expect("a payment to look at");
     // A folder, a document with an earlier version kept, a signature
     // asked for it and a contract, for the documents screens (spec 021).
     let (folder, document, revision, signature, contract) = {

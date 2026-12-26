@@ -190,7 +190,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// and no old row is rewritten. Import tables are private to the editor.
 /// 110 holds a refused letter for the owner and remembers why.
 /// 111 defines `fn::name_key`, what a module's index on whole names holds.
-pub const SCHEMA_VERSION: u32 = 111;
+/// 112 defines `fn::named`, who a row names when that is no account.
+pub const SCHEMA_VERSION: u32 = 112;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

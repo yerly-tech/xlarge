@@ -900,6 +900,26 @@ DEFINE FUNCTION OVERWRITE fn::who($id: option<string>) -> option<string> {
     RETURN type::record('app_user', $id).email ?? $id;
 };
 
+-- The same for a link to an account on a row, as its screen reads it: a row
+-- something other than a person wrote is linked to an id no account has, and
+-- its address is then nothing, which a screen's text may not be. The machine,
+-- whoever runs the server (from their console too), a script, a dealer's or a customer's own door have a name each, a code the
+-- screen says in words. A link to none, and to an id that is no account and
+-- none of these, is nothing.
+DEFINE FUNCTION OVERWRITE fn::named($link: option<record<app_user>>) -> option<string> {
+    IF $link = NONE { RETURN NONE };
+    LET $email = $link.email;
+    IF $email != NONE { RETURN $email };
+    LET $id = <string> record::id($link);
+    RETURN IF $id = 'system' { 'identity.the_machine' }
+        ELSE IF $id = 'operator' OR string::starts_with($id, 'console:') { 'identity.the_operator' }
+        ELSE IF string::starts_with($id, 'script:') { 'identity.a_script' }
+        ELSE IF string::starts_with($id, 'dealer:') { 'identity.a_dealer' }
+        ELSE IF $id = 'public' OR string::starts_with($id, 'portal:')
+            OR string::starts_with($id, 'guest:') { 'identity.a_visitor' }
+        ELSE { NONE };
+};
+
 -- Money as a document works it out (spec 026): an amount rounded half up — away
 -- from nought — to a currency's places, as `money::Rounding::HalfUp` does, and
 -- a line's gross: its net, the quantity times the price less its discount, at

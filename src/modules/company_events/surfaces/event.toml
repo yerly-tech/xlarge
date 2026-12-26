@@ -73,7 +73,7 @@ rows = [
   { field = "place", label = "company_events.field.place", edit = { input = "text" } },
   { field = "audience", label = "company_events.field.audience", enum_prefix = "company_events.audience." },
   { field = "for_whom", label = "company_events.field.for_whom" },
-  { field = "organiser_email", label = "company_events.field.organiser" },
+  { field = "organiser_email", label = "company_events.field.organiser", enum_prefix = "" },
   { field = "note", label = "company_events.field.note", edit = { input = "note" } },
   { field = "state", label = "company_events.field.state", enum_prefix = "company_events.state.", edit = { input = "choice", options = ["new", "booked", "announced", "done"], option_prefix = "company_events.state." } },
   { field = "reason", label = "company_events.field.reason" },

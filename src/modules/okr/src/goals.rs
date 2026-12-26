@@ -405,7 +405,7 @@ pub async fn key_result(ctx: &Ctx, id: &str) -> Result<KeyResultOpen> {
         .handle()
         .conn()
         .query(
-            "SELECT record::id(id) AS id, value, measured_on, written_by.email AS written_by
+            "SELECT record::id(id) AS id, value, measured_on, fn::named(written_by) AS written_by
                  FROM key_result_value WHERE key_result = type::record('key_result', $id)
                  ORDER BY measured_on DESC, at DESC LIMIT $limit",
         )

@@ -31,7 +31,7 @@ const TICKET_FIELDS: &str = "record::id(id) AS id, record::id(company ?? type::r
      sender_unproved ?? false AS sender_unproved, created_at, version";
 
 const MESSAGE_FIELDS: &str = "record::id(id) AS id, body, internal, from_portal, \
-     author.email AS author, files, created_at";
+     fn::named(author) AS author, files, created_at";
 
 const ARTICLE_FIELDS: &str = "record::id(id) AS id, record::id(company ?? type::record('company', 'the')) AS company, title, category, tags, body, \
      published_title, published_body, revision, published_on, archived, version";

@@ -722,5 +722,5 @@ pub use crate::credits::{
 
 /// Credit minting belongs to the payment engine, not the general module API.
 pub mod payment {
-    pub use crate::credits::{open_purchase, settle_purchase, top_up};
+    pub use crate::credits::{open_purchase, purchases_waiting, settle_purchase, top_up};
 }
