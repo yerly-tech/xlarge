@@ -46,6 +46,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       suite: ${{ github.event_name != 'pull_request' || steps.paths.outputs.suite != 'false' }}
+      phone: ${{ github.event_name != 'pull_request' || steps.paths.outputs.phone != 'false' }}
     steps:
       - name: fetch this commit
         shell: bash
@@ -98,6 +99,19 @@ jobs:
             esac
           done <<< "$changed"
           echo "suite=$suite" >> "$GITHUB_OUTPUT"
+          # The phone app, the colours its builds are written from, its
+          # recipes, the surface protocol it speaks, the web client's rule of
+          # a write's key, which it shares, and what its job runs on.
+          phone=false
+          while IFS= read -r path; do
+            case "$path" in
+              *.[mM][dD]|*.markdown) continue ;;
+              src/apps/phone/*|src/apps/web/src/write-key.ts|src/catalog/*|design/safir/tokens.json|stack.just|.github/workflows/ci.yml|.github/actions/rust/*|.github/actions/node/*)
+                phone=true
+                break ;;
+            esac
+          done <<< "$changed"
+          echo "phone=$phone" >> "$GITHUB_OUTPUT"
 
   licences:
     # deny.toml (`just licences`): every crate in the build under an allowed
@@ -140,6 +154,8 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
       - run: cargo deny check licenses
+      # The phone app's crate, by its own lock; `just licences` runs the same.
+      - run: cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config deny.toml check licenses -A license-exception-not-encountered -A license-not-encountered
       # The crates under fixtures/ have lock files of their own, which the
       # workspace build does not read. One that is behind stops `just lint`.
       - name: the lock files of the fixtures are up to date
@@ -190,6 +206,9 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
       - run: cargo deny check advisories
+      # The phone app's crate, by its own lock and its own list of what does not
+      # reach it; `just advisories` runs the same.
+      - run: cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config src/apps/phone/safe/deny.toml check advisories
 
   changed:
     needs: paths
@@ -373,9 +392,78 @@ jobs:
       - uses: ./.github/actions/rust
       - run: cargo test --workspace --doc --no-fail-fast
 
+  phone:
+    # The phone app on nsh, headless: no display, simulator or emulator.
+    needs: paths
+    if: github.event_name != 'schedule' && needs.paths.outputs.phone == 'true'
+    runs-on: ubuntu-latest
+    # 12 and 17 minutes with an empty cache (2026-12-25), most of it the
+    # build of nsh's headless runner.
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      # nsh builds the app's Rust part once for each of its four apps. One
+      # folder for all of them, so that the later ones find it built.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/phone
+    steps:
+      - name: fetch this commit
+        shell: bash
+        env:
+          # 1: the commit alone.
+          FETCH_DEPTH: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          # The token reaches git on its command line, never .git/config,
+          # where every later step of the job could read it.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          if [ "$FETCH_DEPTH" = "0" ]; then
+            git -c http.extraheader="$auth" fetch -q origin \
+              "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+            git checkout -q --detach "$GITHUB_SHA"
+          else
+            git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_SHA"
+            git checkout -q --detach FETCH_HEAD
+          fi
+          git log -1 --oneline
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/node
+      - name: restore Rust dependencies and save only on main
+        uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          workspaces: src/apps/phone/tests/.nsh/rust -> ../../../../../../target/phone
+          key: ${{ hashFiles('src/apps/phone/safe/Cargo.lock') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: install just
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: just@1.58.0
+      - name: install nsh, checked against the sum written here
+        env:
+          # The version the app is written for (stack.just, safe/Cargo.toml).
+          # The two move together.
+          NSH_VERSION: "0.10.1"
+          NSH_SHA256: 2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6
+        run: |
+          archive="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
+          curl -sSfL --retry 3 -o "$archive" \
+            "https://github.com/longbridge/nsh/releases/download/v${NSH_VERSION}/nsh-linux-x86_64.tar.gz"
+          echo "$NSH_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/nsh/bin/nsh" --version | grep -F "nsh $NSH_VERSION "
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      # On this runner the tests' face of its crate; `just lint` on a Mac looks
+      # at the iOS and the Android one.
+      - run: just phone-lint
+      - run: just phone-check
+      - run: just phone-test
+
   tests:
     if: always() && github.event_name != 'schedule'
-    needs: [paths, changed, build, part, doctests, browser-path]
+    needs: [paths, changed, build, part, doctests, browser-path, phone]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -410,6 +498,8 @@ jobs:
           PART: ${{ needs.part.result }}
           DOCTESTS: ${{ needs.doctests.result }}
           BROWSER_PATH: ${{ needs.browser-path.result }}
+          PHONE_CHANGED: ${{ needs.paths.outputs.phone }}
+          PHONE: ${{ needs.phone.result }}
         run: |
           test "$PATHS" = success
           if [ "$SUITE" != false ]; then
@@ -422,6 +512,9 @@ jobs:
               success|skipped) ;;
               *) echo "browser-path: $BROWSER_PATH"; exit 1 ;;
             esac
+          fi
+          if [ "$PHONE_CHANGED" != false ]; then
+            test "$PHONE" = success
           fi
 
   community-build:

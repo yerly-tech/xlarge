@@ -1,0 +1,21 @@
+# The RustSec advisories of the phone app's own lock that do not reach the app:
+# `just advisories` and CI. `just licences` reads the root's deny.toml, whose
+# allow list is one for every crate of the product.
+#
+# docs/advisories.toml is the source, under `phone.triaged`: the full reason, the
+# day to look again and what would make the reason wrong. This list repeats its
+# ids, and src/platform/tests/advisories.rs fails when the two differ.
+
+[graph]
+# What nsh packages, and the machines the tests run on.
+all-features = false
+
+[advisories]
+# A crate nobody maintains is asked about however deep it is: nearly all of this
+# lock is nsh's, so the default, our own dependencies only, would say nothing.
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "rsa comes with the feature that gives the app its random numbers; the app holds no RSA key and does no RSA" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode is marked unmaintained, not vulnerable; it reads only the syntax files compiled into the app" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained, not vulnerable; nsh's calendar needs it and has no feature that leaves it out" },
+]

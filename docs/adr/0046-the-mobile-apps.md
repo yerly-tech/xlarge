@@ -227,3 +227,162 @@ a2ui-nsh. None is a wrapped web view.
   and a new kind enters the catalog with a renderer test. Nothing goes to
   Apple before Z12, and the listing on sale stays until the new app replaces it.
 - Desktop: [ADR 0047](0047-the-desktop-apps.md) carries the same amendment.
+
+## Amended 2026-12-24: the client's first screens
+
+The nsh client is in `src/apps/phone`: one client, packaged as Yerly XL and as
+Yerly+, which differ in one settings file each (spec 236). It connects, signs
+in with the server's own screens, and draws the customers and one record. It is
+not in a store, and a phone still opens the web client in its browser until it
+is.
+
+Two things of a surface are laid out by the app and not by a2ui-nsh, whose
+parts keep a text on one line: a list whose rows open a record is drawn in two
+wrapping lines on a window under 640 points, and a card's heading goes on a
+line under its state. Both are about width alone: the values, the words and the
+actions stay the server's. They go when the renderer wraps.
+
+## Amended 2026-12-25: what holds after the security review
+
+**The session.** A token is in the phone's own safe and nowhere else. A safe
+that refuses, on a locked phone for one, is not an empty safe: nothing is
+dropped, the person is told to unlock the phone and try again, and may sign in
+anew instead. Keeping and forgetting take turns, in the app and in the native
+part, so a token that was forgotten does not come back. On iOS an item is added,
+and changed where it is when there is one. On Android each workspace has a key
+of its own in the Keystore, and its file is written under another name and put
+in place in one step. A key the system no longer honours is replaced, with the
+one token it encrypted. A token from before, when one key encrypted them all, is
+read with that key until it is kept again or removed.
+
+**Signing out.** The phone forgets first and asks nobody for it: the pages are
+cleared and the token is removed from the safe before anything is sent. Then the
+server is told, with the token taken along for that one request. A phone with no
+connection shows that nobody is signed in and why there is no sign-in page yet; a
+server that was not told ends the session when it runs out. What was asked for
+in a session that is over changes nothing in the next one, a refusal of the old
+token included.
+
+**A session the server ended.** The sign-in is put over the pages, and nobody
+goes back past it. They are there again when the same person signs in, by the
+e-mail the server says the session is of (`shell.describe`, and the sign-in's own
+answer), with what was typed on them. For anybody else, and when the server had
+not said yet whose the session was, they are dropped; in that second case the
+person is told that what they typed could not be kept, and the record that was
+open is not opened for whoever signs in next.
+
+**What was typed.** It stays in its box until the server has said that the write
+was done, in every kind of part. The renderer takes an action for sent as soon as
+the app has it, so the app answers it itself, when the server has
+(`client/sending.ts`). A refusal, a lost answer and a lost connection leave the
+box as it was, and the words beside it say which it was; when the page has been
+closed meanwhile they say that instead. While the write is on its way the part
+that sent it takes no typing, and is one element to a screen reader that says so
+(nsh 0.10.1 does not say it of a box inside a disabled view, measured): the
+renderer empties the whole part when the write was done, so what was added
+meanwhile would go with it. The rest of the page stays open, and the person can
+leave it. An answer that comes late changes the page
+it was sent from and no other. A page read again after a write takes the new
+values and keeps its boxes when the server sends the same parts; a page with
+other parts, or with a list that is searched, is drawn anew, and what was typed
+elsewhere on it is lost.
+
+**A write.** Every write that somebody signed in pressed for carries the server's
+retry key, by the web client's own rule (`src/apps/web/src/write-key.ts`): the
+same input sent again is the same key, and the server does it once. The server
+names a retry by the person and the key together (`src/platform/src/once.rs`), so
+a key that one person made is a new one when another sends it. A session that
+ends, a person who changes and an owner the server never named therefore change
+nothing about the keys. A session that is over is said before the server looks at
+the key, so it settles nothing.
+"It was not sent" is said only when no connection was made. Otherwise the app
+says that it may have been done. The server takes no such key at the door,
+before a sign-in, nor with what is sent without a name, and the words there do
+not promise that it is done once.
+
+**The key outlives the app** (`client/unresolved.ts`). It is stored before the
+write leaves, for one server and workspace, and goes when everybody who sent it
+was answered and a page has shown it, or after a day, which is how long the server
+knows a key. Stored are the key, the time, a digest of the part and what it sent,
+and a digest of each person who sent it with the key. All of it lies in the
+phone's safe, and the app's plain storage says only that it is there: a short text
+is guessed from its digest, and nsh's storage file keeps what was removed readable
+for a while. What the safe has and cannot be read as this counts as nothing. A
+safe that does not open is left as it is, and nothing is stored until it does.
+
+**A key is let go only for the person whose write was answered** (2026-12-26).
+That somebody was answered is written in the app's plain storage, as the digest of
+the person and the key. The key is 128 random bits, so that digest tells nothing
+about the text or the person, and it holds when the safe refuses the change. What
+that person sends next is a new write with a new key; for another person the key
+is still there, and the server tells the two apart. A person is the e-mail the
+session is of. As long as the server has not named it, who sends is somebody, a
+different one in each session, whose key stays for its day unless that same
+session is answered. Who sends is kept with the session's token and goes with it,
+the person as a digest and somebody as a random name, so it is the same after the
+app was closed; what somebody sent and was answered counts for the person once the
+server names them, and a person who is only remembered opens no page. When
+neither the plain storage nor the safe takes it that a write was answered, the
+person is told to look before entering the same again.
+
+That the same sent again is not done twice is said only while the key is stored
+and less than a day old. The person is told to look at the record first, and
+nothing is sent, when the same waited for more than a day, and when the plain
+storage says that keys are in the safe and the safe does not open, for then nobody
+knows whether the same is among them. What they send after that is a new write.
+Where the plain storage says nothing is there, a safe that refuses stops no write,
+and nothing is promised. When the clock was set back, the key is still used, since
+an old key is never worse than a new one, and nothing is promised of it. A clock
+that was changed and is past the time of the key again is not noticed.
+
+Twenty may wait in a workspace, and none is thrown away for another. The next new
+write is not sent, and the person is told how many wait; one of the twenty sent
+again still goes, and makes room when it is answered.
+
+That a person was told to look is known for as long as the app is open. When they
+then sent the same as a new write, and the app was closed before the safe opened
+again, the key from before is still there the next time: the same words are then
+answered as done already, the person is told so, and the time after that is new.
+
+**Whose page it is.** The server's host is in the app's own bar on every page,
+above what the server draws, on a surface nothing of the server's can cover or
+copy. The key of a workspace is sent only to a server that has said it is ours.
+An address is a host and a port; anything more is refused with words, and
+`<key>.<host>` is tried only under a host's name.
+
+**What a screen starts by itself.** An action that came without a press is sent
+when the server describes it as a read, or when it is on the list in
+`client/pressed.ts` with its reason. One is: `talk.seen`, which carries no retry
+key, since doing it twice changes nothing. Anything else is not
+sent, and the person is told. The renderer calls everything it sends a press,
+but it takes the clock on which it waits for somebody to stop typing from the
+app, so the app knows what was typed and what was pressed. An action may be both
+in one part: it is decided by what happened, however deep in the part it is
+named. A press still counts only from a part's own button: a form sends its write
+from there and from nowhere else.
+
+**Pictures.** The app draws the catalog's `Image` itself, and gives the renderer's
+`QrCode` what it draws: the server's own drawing when it is shapes alone, with
+only the attributes the server's codes have and no side over 2,000 pixels, and any
+address through the app's door. No other part of the renderer takes an address to
+the phone; `tests/pictures.test.tsx` lists them all and fails when one comes that
+nobody has looked at. A picture is let go of at 20 MB while it is read, and four
+are asked for at once. A picture is asked
+for only at the server the person joined, with no redirect and no cookies, and
+the session goes only to `/api/v1/files/`. PNG, JPEG, GIF and WebP are drawn;
+anything else, and any other host, shows the picture's words. The catalog
+promises no picture of another host.
+
+**The list of open apps.** On iOS the app covers itself with its name while it
+is not in use. On Android its window is `FLAG_SECURE`, which also refuses
+screenshots, a person's own among them. nsh 0.10.1 has no setting for either;
+both are the app's (`client/PhoneApp.tsx`, `safe/src/android.rs`) and go when it
+has one.
+
+**What it is built from.** `src/apps/phone/safe` has its own `Cargo.lock`.
+`just licences`, `just advisories` and `just lint` ask about it as they do
+about the workspace, and so does CI, where only the half the tests run on is
+compiled: the Keychain's needs a Mac and the Keystore's an NDK. The lock holds
+what nsh builds into the Android app. The runtime nsh brings for iOS is not in
+it. The advisories that do not reach the app are in `docs/advisories.toml` under
+`phone.triaged`, each with a day to look again and what would make it wrong.
