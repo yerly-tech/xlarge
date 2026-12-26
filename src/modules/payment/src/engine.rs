@@ -12,15 +12,21 @@ mod links;
 mod money;
 mod notice;
 mod orders;
+mod paytr;
 mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, paytr_notice, webhook};
-pub use links::{LinkView, for_document, open_link};
+pub use checkout::{Page, Payer, checkout, webhook};
+pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
 pub use orders::{Opened, opened, release_failed, take_order, take_order_keyed};
+pub use paytr::{
+    AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
+    noted, pay_page, pay_start, paytr_ask, paytr_notice, paytr_told, unnoted,
+};
+pub(crate) use paytr::{may_be_dealt_with, newest_to_look_at};
 pub use provider::{Demo, Hosted, Iyzico, Provider, Reply, Taken, Transfer};
 pub use script::{
     Step, Stop, clear_script, overlap_for_test, script, scripted, stop_once_for_test,
@@ -152,7 +158,8 @@ async fn begin_with_key(
         return Err(AppError::new("payment.demo_live"));
     }
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
-    let link = ids::new_id();
+    // Whoever has the link has the payer's page, so no other id leads to it.
+    let link = ids::unguessable();
     // A transfer has nothing to show until the document's company named an
     // account IBAN for this currency. That IBAN is copied onto the transfer,
     // so one named later does not change what it shows. The reference is the
@@ -490,7 +497,9 @@ enum Finish {
 /// leaves the transaction `done`, records no payment and marks the row with
 /// what the invoice refused it with (`unrecorded`), so the money taken shows
 /// as waiting to be reconciled and a later delivery can try again; the one
-/// that records it clears the mark. A fee that cannot be posted stays
+/// that records it clears the mark. When neither the payment nor the mark can
+/// be written the delivery fails, so whoever brought it brings it again. Money a
+/// person has dealt with is left alone. A fee that cannot be posted stays
 /// unposted and does not move the version.
 ///
 /// A settlement delivered twice, at the same moment or after a stop half way,
@@ -504,7 +513,8 @@ async fn finish(ctx: &Ctx, id: &str) -> Result<Attempt> {
 
 async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     let row = settled(ctx.handle(), id).await?;
-    if row.state != "done" {
+    // Money PayTR gave back waits for a person: nothing is made of it here.
+    if row.state != "done" || row.unrecorded.as_deref() == Some(paytr::GIVEN_BACK) {
         return load(ctx.handle(), id).await;
     }
     // A second delivery may have read this same row. The pause is only on in
@@ -515,7 +525,7 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     let recovering = matches!(mode, Finish::Refund);
     if recovering
         && row.invoice_payment.as_deref().is_none_or(str::is_empty)
-        && record_the_invoice(ctx, &row, false).await.is_err()
+        && record_the_invoice(ctx, &row, false, true).await.is_err()
         && settled(ctx.handle(), id)
             .await?
             .invoice_payment
@@ -536,10 +546,10 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
         .as_deref()
         .is_some_and(|payment| !payment.is_empty());
     let mut marked = false;
-    if row.document_kind == "invoice" && !paid_already && !recovering {
-        match record_the_invoice(ctx, &row, posted).await {
+    if row.document_kind == "invoice" && !paid_already && !recovering && !row.dealt {
+        match record_the_invoice(ctx, &row, posted, false).await {
             Ok(()) => marked = true,
-            Err(refused) => mark_unrecorded(ctx, &row, refused).await,
+            Err(refused) => mark_unrecorded(ctx, &row, refused).await?,
         }
     }
     stopped(&row.id, Stop::AfterPayment)?;
@@ -577,6 +587,8 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<()> {
     Ok(())
 }
 
+/// What a write answers when PayTR said meanwhile that the money was given back.
+const RETURNED: &str = r#"{"code":"payment.paytr_given_back"}"#;
 /// What a write answers when another delivery already named this row's
 /// invoice payment: nothing more is recorded.
 const PAID_ALREADY: &str = r#"{"code":"payment.cannot_move","field":"invoicePayment"}"#;
@@ -609,7 +621,13 @@ async fn invoice_payment_for(
                 .unwrap_or_else(|| ctx.today().to_string()),
             amount,
             method: method.to_string(),
-            reference: Some(row.id.clone()),
+            // A test's money is none, and the invoice's own screen says so
+            // where the payment is listed.
+            reference: Some(if row.test == Some(true) {
+                format!("TEST {}", row.id)
+            } else {
+                row.id.clone()
+            }),
         },
     )
     .await
@@ -620,12 +638,18 @@ async fn invoice_payment_for(
 /// that same write. A payment worked out against
 /// an invoice another document moved meanwhile is worked out again, three
 /// times at most. Only delivery marks a refused payment for reconciliation.
-async fn record_the_invoice(ctx: &Ctx, row: &Settled, posted: bool) -> Result<()> {
+/// `even_dealt` for a person's own refund, which needs the payment it is of.
+async fn record_the_invoice(
+    ctx: &Ctx,
+    row: &Settled,
+    posted: bool,
+    even_dealt: bool,
+) -> Result<()> {
     let mut tries = 0;
     loop {
         tries += 1;
         let written = match invoice_payment_for(ctx, row).await {
-            Ok(written) => write_the_invoice_payment(ctx, row, posted, written).await,
+            Ok(written) => write_the_invoice_payment(ctx, row, posted, even_dealt, written).await,
             Err(err) => Err(err),
         };
         match written {
@@ -638,47 +662,61 @@ async fn record_the_invoice(ctx: &Ctx, row: &Settled, posted: bool) -> Result<()
     }
 }
 
-async fn mark_unrecorded(ctx: &Ctx, row: &Settled, refused: AppError) {
+/// Keep on the row why its money is not on the invoice. A row that another
+/// delivery recorded, or a refund moved, is not marked.
+async fn mark_unrecorded(ctx: &Ctx, row: &Settled, refused: AppError) -> Result<()> {
     if refused.code == "payment.cannot_move" {
-        return;
+        return Ok(());
     }
-    let _ = ctx
-        .handle()
+    ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
                  unrecorded = $code, version = version + 1
-             WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = '' AND (unrecorded ?? '') != $code",
+             WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = ''
+                   AND dealt_at = NONE AND (unrecorded ?? '') != $code",
         )
         .bind("id", row.id.clone())
         .bind("code", refused.code)
         .run()
-        .await;
+        .await
+        .map(|_| ())
 }
 
 async fn write_the_invoice_payment(
     ctx: &Ctx,
     row: &Settled,
     posted: bool,
+    even_dealt: bool,
     (payment, written): (String, xlarge_module_invoice::published::Written),
 ) -> Result<()> {
     ctx.handle()
         .guarded(format!(
-            "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
+            "IF !$even_dealt AND type::record('payment_try', $order).returned_at != NONE {{
+                 THROW '{RETURNED}'
+             }};
+             LET $taken = (UPDATE type::record('payment_transaction', $id) SET
                  invoice_payment = $payment, fee_posted = fee_posted OR $posted,
                  unrecorded = NONE, version = version + 1
-             WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = '' RETURN VALUE id);
+             WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = ''
+                   AND ($even_dealt OR dealt_at = NONE) RETURN VALUE id);
              IF array::len($taken) = 0 {{ THROW '{PAID_ALREADY}' }};
              {}",
             written.statement
         ))
         .bind("id", row.id.clone())
+        .bind(
+            "order",
+            row.provider_ref.as_ref().unwrap_or(&row.id).clone(),
+        )
         .bind("payment", payment)
         .bind("posted", posted)
+        .bind("even_dealt", even_dealt)
         .bind(written.bind, written.values)
         .run()
         .await
         .map(|_| ())
 }
+
 async fn post_the_fee(ctx: &Ctx, row: &Settled, profile: &str) -> bool {
     let places = match row.document_kind.as_str() {
         "invoice" => {

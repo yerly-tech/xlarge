@@ -55,7 +55,7 @@ pub struct Removing {
 }
 
 const FIELDS: &str = "record::id(id) AS id, record::id(id) AS module, text, audience, \
-     written_by.email AS written_by_email, version";
+     fn::named(written_by) AS written_by_email, version";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,5 +1,6 @@
 # The pay link for one quote (spec 185), hung in the quote's work slot.
-# It shows the link. It does not take a card.
+# It shows the link, and with PayTR the page to send to the payer, whether the
+# money is a test's, and what is still open. It does not take a card.
 
 surface = "payment.quote_link"
 title = "payment.title.link"
@@ -8,6 +9,12 @@ fills = "sales.quote#work"
 [[reads]]
 action = "payment.for_document"
 key = "pay"
+about = "quote"
+with = { documentKind = "quote" }
+
+[[reads]]
+action = "payment.offers"
+key = "offers"
 about = "quote"
 with = { documentKind = "quote" }
 
@@ -30,3 +37,28 @@ label = "payment.field.link"
 field = "state"
 label = "payment.field.state"
 enum_prefix = "payment.state."
+
+[[components.columns]]
+field = "page"
+label = "payment.field.page"
+format = "link"
+
+[[components.columns]]
+field = "mode"
+label = "payment.field.mode"
+enum_prefix = ""
+
+[[components.columns]]
+field = "note"
+label = "payment.field.note"
+enum_prefix = ""
+
+[[components]]
+id = "open_paytr"
+type = "Button"
+parent = "root"
+label = "payment.action.open_paytr_link"
+action = "payment.open_paytr_link"
+when = "/offers/paytr"
+after = "screen:sales.quote"
+icon = "link"

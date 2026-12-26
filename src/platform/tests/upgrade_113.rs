@@ -1,9 +1,9 @@
-//! A workspace at identity schema 110 taking 112, which added four optional
-//! fields: the company on an assistant step, the approval request on a retry
+//! A workspace at identity schema 110, and one at 112, taking 113, which added
+//! four optional fields: the company on an assistant step, the approval request on a retry
 //! key, and on an approval request the record its write made and what the card
 //! its asker pressed had shown.
 //!
-//! Kept as the file that shipped rather than rebuilt from today's, because the
+//! Each is kept as the file that shipped rather than rebuilt from today's, because the
 //! point is a database somebody really has.
 
 use xlarge_platform::agents::memory;
@@ -16,6 +16,8 @@ use xlarge_platform::tenant::{self, NewTenant};
 use xlarge_platform::{approval, schema};
 
 const TENANT_SCHEMA_V110: &str = include_str!("fixtures/tenant-schema-v110.surql");
+/// What 112 shipped: `fn::named`, and none of the four fields.
+const TENANT_SCHEMA_V112: &str = include_str!("fixtures/tenant-schema-v112.surql");
 
 const TABLES: [&str; 5] = [
     "agent_conversation",
@@ -41,11 +43,11 @@ async fn rows(handle: &Handle) -> Result<Vec<Vec<serde_json::Value>>> {
 
 /// The version a workspace carries, put back so the whole file is applied
 /// again, as it is when a boot stopped before it wrote the version down.
-async fn back_to_110(handle: &Handle) -> Result<()> {
+async fn back_to(handle: &Handle, version: u32) -> Result<()> {
     handle
         .conn()
         .query(format!(
-            "UPDATE type::record('{table}', 'identity') SET version = 110, fingerprint = NONE",
+            "UPDATE type::record('{table}', 'identity') SET version = {version}, fingerprint = NONE",
             table = schema::VERSION_TABLE
         ))
         .await
@@ -58,6 +60,17 @@ async fn back_to_110(handle: &Handle) -> Result<()> {
 #[tokio::test]
 async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiting_approvals()
 -> Result<()> {
+    upgrades_twice(110, TENANT_SCHEMA_V110).await
+}
+
+/// The version before this one had the number these fields were first given, so
+/// a workspace already there has to get them too.
+#[tokio::test]
+async fn a_workspace_at_112_gets_the_four_fields_and_keeps_its_rows() -> Result<()> {
+    upgrades_twice(112, TENANT_SCHEMA_V112).await
+}
+
+async fn upgrades_twice(from: u32, shipped: &str) -> Result<()> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -71,7 +84,7 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
     )
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
-    assert!(schema::apply(&handle, "identity", 110, TENANT_SCHEMA_V110).await?);
+    assert!(schema::apply(&handle, "identity", from, shipped).await?);
     let mut people = Vec::new();
     for (email, role) in [
         ("asker@example.com", Role::Operator),
@@ -91,7 +104,7 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
     }
     let (asker, decider) = (&people[0], &people[1]);
 
-    // What 110 wrote: a conversation whose last step waits, a key already
+    // What it wrote: a conversation whose last step waits, a key already
     // spent and a request nobody has decided.
     handle
         .conn()
@@ -119,6 +132,13 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
+    // The shipped file knows none of the four, so a write of one is refused.
+    let too_early = handle
+        .conn()
+        .query("UPDATE approval_request:waiting SET written = 'note:second'")
+        .await
+        .and_then(|response| response.check());
+    assert!(too_early.is_err(), "{from} has no such field yet");
     let before = rows(&handle).await?;
     assert_eq!(
         before.iter().map(Vec::len).collect::<Vec<_>>(),
@@ -133,12 +153,12 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
             "{round}"
         );
         assert!(
-            schema::current_version(&handle, "identity").await? > Some(110),
-            "{round} is a step past 110"
+            schema::current_version(&handle, "identity").await? > Some(from),
+            "{round} is a step past {from}"
         );
         assert_eq!(rows(&handle).await?, before, "{round} changed a row");
         assert!(!identity::migrate(&handle).await?, "{round} is finished");
-        back_to_110(&handle).await?;
+        back_to(&handle, from).await?;
     }
     identity::migrate(&handle).await?;
 
@@ -152,7 +172,7 @@ async fn a_workspace_at_110_upgrades_twice_and_keeps_its_conversations_and_waiti
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].request, "waiting");
 
-    // And 112's four fields are there to be written.
+    // And 113's four fields are there to be written.
     handle
         .conn()
         .query(

@@ -1,5 +1,6 @@
 # The pay link for one invoice (spec 185), hung beside the invoice.
-# It shows the link. It does not take a card.
+# It shows the link, and with PayTR the page to send to the payer, whether the
+# money is a test's, and what is still open. It does not take a card.
 
 surface = "payment.invoice_link"
 title = "payment.title.link"
@@ -8,6 +9,12 @@ fills = "invoice.invoice#pay"
 [[reads]]
 action = "payment.for_document"
 key = "pay"
+about = "id"
+with = { documentKind = "invoice" }
+
+[[reads]]
+action = "payment.offers"
+key = "offers"
 about = "id"
 with = { documentKind = "invoice" }
 
@@ -30,3 +37,28 @@ label = "payment.field.link"
 field = "state"
 label = "payment.field.state"
 enum_prefix = "payment.state."
+
+[[components.columns]]
+field = "page"
+label = "payment.field.page"
+format = "link"
+
+[[components.columns]]
+field = "mode"
+label = "payment.field.mode"
+enum_prefix = ""
+
+[[components.columns]]
+field = "note"
+label = "payment.field.note"
+enum_prefix = ""
+
+[[components]]
+id = "open_paytr"
+type = "Button"
+parent = "root"
+label = "payment.action.open_paytr_link"
+action = "payment.open_paytr_link"
+when = "/offers/paytr"
+after = "screen:invoice.invoice"
+icon = "link"

@@ -1768,3 +1768,81 @@ async fn the_inbox_pages_by_key_and_honours_the_limit_it_was_given() -> Result<(
     );
     Ok(())
 }
+
+/// A dealer's order and a script's change wait for a yes as a person's do, and
+/// neither asker has an account: the inbox is still read, and says who asked.
+#[tokio::test]
+async fn an_inbox_with_a_request_no_person_made_is_read() -> Result<()> {
+    let (db, handle) = ready().await?;
+    let owner = acting_as(&db, &handle, "owner@example.com").await?;
+    for asker in ["dealer:abc", "script:abc", "system"] {
+        let request = a_request(&handle, asker).await?;
+        a_step(&handle, &request, 1, "owner").await?;
+    }
+    let mut asked_by: Vec<String> = approval::inbox(&handle, &whoever(&owner))
+        .await?
+        .into_iter()
+        .map(|row| row.requested_by)
+        .collect();
+    asked_by.sort();
+    assert_eq!(
+        asked_by,
+        [
+            "identity.a_dealer",
+            "identity.a_script",
+            "identity.the_machine"
+        ]
+    );
+    // Typed into, it is read too.
+    let page = xlarge_platform::page::Page {
+        query: Some("adjustment".into()),
+        ..Default::default()
+    };
+    let found = approval::inbox_page(&handle, &whoever(&owner), &page).await?;
+    assert_eq!(found.rows.len(), 3);
+    Ok(())
+}
+
+/// Who a row names, for each who may write one: a word a screen can say, never
+/// an empty text, and an address only where there is an account.
+#[tokio::test]
+async fn whoever_acted_has_a_name() -> Result<()> {
+    let (_db, handle) = ready().await?;
+    let owner = person(&handle, "owner@example.com").await?;
+    for (id, name) in [
+        (owner.as_str(), Some("owner@example.com")),
+        ("system", Some("identity.the_machine")),
+        ("operator", Some("identity.the_operator")),
+        ("console:7", Some("identity.the_operator")),
+        ("script:one", Some("identity.a_script")),
+        ("dealer:one", Some("identity.a_dealer")),
+        ("portal:one", Some("identity.a_visitor")),
+        ("guest:one", Some("identity.a_visitor")),
+        ("public", Some("identity.a_visitor")),
+        ("nobody-we-know", None),
+    ] {
+        let mut response = handle
+            .conn()
+            .query("RETURN fn::named(type::record('app_user', $id))")
+            .bind(("id", id.to_string()))
+            .await
+            .map_err(AppError::from)?;
+        let named: Option<String> = response.take(0).map_err(AppError::from)?;
+        assert_eq!(named.as_deref(), name, "{id}");
+        for lang in ["en", "tr", "de"] {
+            let Some(code) = name.filter(|name| name.starts_with("identity.")) else {
+                continue;
+            };
+            let said = xlarge_platform::i18n::say(lang, code, &[]);
+            assert!(!said.is_empty() && said != code, "{lang} {code}");
+        }
+    }
+    let mut response = handle
+        .conn()
+        .query("RETURN fn::named(NONE)")
+        .await
+        .map_err(AppError::from)?;
+    let nobody: Option<String> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(nobody, None);
+    Ok(())
+}

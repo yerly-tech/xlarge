@@ -122,6 +122,9 @@ mod pay;
 mod pay_port;
 #[cfg(test)]
 mod pay_walks;
+mod paytr_door;
+#[cfg(test)]
+mod paytr_walks;
 #[cfg(test)]
 mod people_walks;
 mod personnel_walks;
