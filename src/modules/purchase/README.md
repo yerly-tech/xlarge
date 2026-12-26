@@ -151,11 +151,12 @@ What the laboratory buys, and what people ask for (spec 019).
     refused (`purchase.intercompany_withholding`) and stays a draft, because
     the withheld part has no account yet. A bill whose invoice was issued to
     another customer is refused (`purchase.intercompany_other_customer`).
-  - **In the workspace currency** each side converts and rounds once: the
-    seller each part of the invoice, the buyer the stock, the cost, the VAT
-    and the rounding of the bill. An invoice in the workspace currency is the
-    same on both sides. In another currency, at the same rate, the VAT is the
-    same and the totals may differ by one kuruş. The buyer takes the listed
+  - **In the workspace currency** both sides post one amount at one rate: 320
+    here is 120 there, to the kuruş, and so are the VAT and the rounding. Each
+    side converts the total, the VAT and the rounding once, and the net is what
+    the VAT leaves. The buyer splits that net into stock and cost, each
+    converted once; what their roundings leave over is on the larger, and is
+    one kuruş at most. The buyer takes the listed
     rate of the issue day; when the seller's invoice has another rate, the
     difference is the amount times the difference between the two rates.
   - **A posted bill is never changed.** One posted ahead of its invoice by an
@@ -170,8 +171,12 @@ What the laboratory buys, and what people ask for (spec 019).
     warning.
   - **A draft an earlier version wrote** has no figures. At the next boot it
     is written from its issued invoice, under the same id and the next
-    version. When the invoice kept no figures either, because it is older
-    still, the bill is calculated from its lines as before and says so
+    version. An invoice that kept no figures either keeps first what its
+    screen shows. When that is not what its own books took at issue (the tax
+    policy has changed since), or the invoice cannot be read, nothing is
+    guessed: posting is refused and the draft says why
+    (`purchase.intercompany_no_figures`). A bill posted without figures by an
+    earlier version still shows the ones worked out from its lines
     (`warning`: `purchase.intercompany_calculated`).
 
   Bills an earlier version left different from their issued invoice are not

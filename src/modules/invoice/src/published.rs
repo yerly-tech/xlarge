@@ -15,6 +15,7 @@ pub use crate::exemption::ExemptionList;
 pub use crate::intercompany::{
     AS_ISSUED, Billed, Bills, Mirror, MirrorLine, Standing, standing as intercompany_standing,
 };
+pub use crate::invoices::keep_figures;
 pub use crate::model::{Identity, Invoice, PaymentInstallment, PaymentSchedule};
 pub use crate::purchases::{Bought, Purchases, SentBack};
 pub use crate::terms::PaymentTerm;

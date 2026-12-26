@@ -78,8 +78,9 @@ pub struct Bill {
     pub rounding_account: Option<String>,
     /// What the supplier is owed: net, VAT and rounding, less the withheld part.
     pub payable: Decimal,
-    /// `purchase.intercompany_calculated` when the bill stores no figures, and
-    /// these are worked out from its lines.
+    /// Said when the bill stores no figures and these are worked out from its
+    /// lines: `purchase.intercompany_no_figures` on a draft, which is not posted
+    /// so, and `purchase.intercompany_calculated` on one that was.
     pub warning: Option<String>,
     pub lines: Vec<BillLine>,
 }
@@ -205,7 +206,14 @@ async fn whole(handle: &Handle, found: StoredBill) -> Result<Bill> {
                 withheld,
                 at_places(Decimal::ZERO),
                 net + vat - withheld,
-                Some(CALCULATED.to_string()),
+                Some(
+                    if found.state == "draft" {
+                        NO_FIGURES
+                    } else {
+                        CALCULATED
+                    }
+                    .to_string(),
+                ),
             )
         }
     };
@@ -230,7 +238,10 @@ async fn whole(handle: &Handle, found: StoredBill) -> Result<Bill> {
     })
 }
 
-/// Said of a bill that stores no figures.
+/// Said of a draft that stores no figures, and why it is not posted.
+const NO_FIGURES: &str = "purchase.intercompany_no_figures";
+
+/// Said of a posted or cancelled bill that stores no figures.
 const CALCULATED: &str = "purchase.intercompany_calculated";
 
 /// Accept the draft. The company wall is the same one a read uses: a person
@@ -248,6 +259,8 @@ const CALCULATED: &str = "purchase.intercompany_calculated";
 /// A bill whose invoice has no number is refused too: it may still change. So
 /// is one whose invoice went to another customer in the end. A bill that stores
 /// no figures while its invoice kept them takes them first, and is read again.
+/// When its invoice kept none, nothing is calculated in their place: the bill is
+/// refused and stays a draft.
 pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
     let handle = ctx.handle();
     let found = get(handle, &at.id).await?;
@@ -268,7 +281,10 @@ pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
     if !is_the_customer(handle, &found.company, &invoice.partner).await? {
         return Err(AppError::new("purchase.intercompany_other_customer"));
     }
-    if found.warning.is_some() && invoice.kept {
+    if found.warning.is_some() {
+        if !invoice.kept {
+            return Err(AppError::new(NO_FIGURES));
+        }
         take_figures_of(
             handle,
             &found.id,
@@ -287,7 +303,7 @@ pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
         cost,
         vat,
         rounding,
-    } = in_base(ctx, &found).await?;
+    } = in_base(ctx, &found, invoice.whole).await?;
     let (open, companies) = company::bound(handle);
     let books_statement = books::statement();
     handle
@@ -365,9 +381,13 @@ struct Amounts {
 /// The bill's net split into stock and cost of goods, its VAT and its rounding,
 /// in the workspace currency. A stocked or consumable line is stock. A service,
 /// or a line with no product, is the cost of goods; an advance taken off comes
-/// off the cost, where the advance's own bill put it. Each of the four is
-/// converted and rounded once.
-async fn in_base(ctx: &Ctx, bill: &Bill) -> Result<Amounts> {
+/// off the cost, where the advance's own bill put it.
+///
+/// The seller converts the total and the VAT, and its net is what is left
+/// (`whole`), so the bill does the same: at one rate 320 here is 120 there. Stock
+/// and cost are converted each, and what their roundings leave of the net is on
+/// the larger. An invoice older than that rule had its net converted instead.
+async fn in_base(ctx: &Ctx, bill: &Bill, whole: bool) -> Result<Amounts> {
     let handle = ctx.handle();
     let mut stock = Decimal::ZERO;
     let mut cost = Decimal::ZERO;
@@ -401,10 +421,23 @@ async fn in_base(ctx: &Ctx, bill: &Bill) -> Result<Amounts> {
             .rate
     };
     let into = |amount: Decimal| crate::orders::money(amount * rate, base_places);
+    let vat = into(bill.vat);
+    let net = if whole {
+        into(bill.net + bill.vat) - vat
+    } else {
+        into(bill.net)
+    };
+    let (mut stock_base, mut cost_base) = (into(stock), into(cost));
+    let left = net - stock_base - cost_base;
+    if stock.abs() > cost.abs() {
+        stock_base += left;
+    } else {
+        cost_base += left;
+    }
     Ok(Amounts {
-        stock: into(stock),
-        cost: into(cost),
-        vat: into(bill.vat),
+        stock: stock_base,
+        cost: cost_base,
+        vat,
         rounding: into(bill.rounding),
     })
 }
@@ -651,9 +684,12 @@ async fn take_figures_of(
 }
 
 /// At every boot: a draft bill from before bills stored figures takes them from
-/// its issued invoice, which kept them. Left as it is: a bill whose invoice
-/// kept none, or has no number, or is another customer's; and one that cannot
-/// be written now, which posting asks again. A posted or cancelled bill is
+/// its issued invoice. One whose invoice kept none has it keep them first, as
+/// invoice's own step does: that step runs once in a workspace, so an invoice it
+/// passed over, or that lost its figures since, was never asked again. Left as it
+/// is: a bill whose invoice's figures cannot be established, or that has no
+/// number, or is another customer's; and one that cannot be written now, which
+/// posting asks again. A posted or cancelled bill is
 /// never touched. Returns how many took their figures.
 pub async fn take_figures(handle: &Handle) -> Result<u32> {
     let mut response = handle
@@ -668,11 +704,14 @@ pub async fn take_figures(handle: &Handle) -> Result<u32> {
     for bill in waiting {
         let invoice =
             xlarge_module_invoice::published::intercompany_standing(handle, &bill.source).await?;
-        let Some(invoice) = invoice.filter(|invoice| invoice.state == "issued" && invoice.kept)
-        else {
+        let Some(invoice) = invoice.filter(|invoice| invoice.state == "issued") else {
             continue;
         };
         if is_the_customer(handle, &bill.company, &invoice.partner).await?
+            && (invoice.kept
+                || xlarge_module_invoice::published::keep_figures(handle, &bill.source)
+                    .await
+                    .unwrap_or(false))
             && take_figures_of(
                 handle,
                 &bill.id,

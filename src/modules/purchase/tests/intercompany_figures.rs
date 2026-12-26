@@ -642,14 +642,35 @@ async fn a_special_base_leaves_no_number_and_no_bill() -> Result<()> {
     Ok(())
 }
 
-/// In the invoice's currency both companies keep one amount. In the
-/// workspace's, at one rate, the VAT is the same and the totals are at most
-/// one kurus apart: the buyer rounds the goods and the cost on their own.
+/// The buyer's goods, its cost and its VAT, in the workspace's currency.
+async fn parts(world: &World, bill: &str) -> Result<[Decimal; 3]> {
+    let told = told(world, bill).await?;
+    let of = |kind: &str| told.iter().filter(|(k, _)| k == kind).map(|(_, a)| a).sum();
+    Ok([of("receipt.stock"), of("dropship.cost"), of("supplier.vat")])
+}
+
+async fn issue_at(world: &World, id: &str, rate: &str) -> Result<Invoice> {
+    let now = invoices::get(&world.handle, id).await?;
+    invoices::issue(
+        &world.owner,
+        Issuing {
+            id: id.to_string(),
+            version: now.row.version,
+            rate: Some(d(rate)),
+        },
+    )
+    .await
+}
+
+/// At one rate the two companies' books of one invoice are the same to the
+/// kurus. The VAT and the rounding are converted as the seller converts them,
+/// and the goods and the cost take what is left of the total: a kurus that
+/// their own roundings leave over is on the larger of the two.
 #[tokio::test]
-async fn at_one_rate_the_books_are_a_kurus_apart_at_most() -> Result<()> {
+async fn at_one_rate_the_books_are_the_same() -> Result<()> {
     let world = ready().await?;
     acid(&world).await?;
-    let mut apart = 0;
+    let mut left_over = 0;
     for (day, rate) in [
         ("2026-11-16", "41.123457"),
         ("2026-11-17", "39.98765"),
@@ -665,26 +686,59 @@ async fn at_one_rate_the_books_are_a_kurus_apart_at_most() -> Result<()> {
         let (id, _) = draft(&world).await?;
         change(&world, &id, json!({ "currency": "EUR" })).await?;
         run(&world.handle, GOODS_AND_FREIGHT, &id).await?;
-        let now = invoices::get(&world.handle, &id).await?;
-        let issued = invoices::issue(
-            &world.owner,
-            Issuing {
-                id: id.clone(),
-                version: now.row.version,
-                rate: Some(d(rate)),
-            },
-        )
-        .await?;
+        let issued = issue_at(&world, &id, rate).await?;
         post(&world, &id).await?;
         let bill = the_bill(&world, &id).await?;
         assert_eq!(bill.payable, Some(issued.gross));
-        let (ours, theirs) = (sold(&world, &id).await?, bought(&world, &bill.id).await?);
-        assert_eq!(ours.vat, theirs.vat, "{rate}");
-        let gap = (ours.total - theirs.total).abs();
-        assert!(gap <= d("0.01"), "{rate}: {ours:?} {theirs:?}");
-        apart += i32::from(!gap.is_zero());
+        assert_eq!(
+            sold(&world, &id).await?,
+            bought(&world, &bill.id).await?,
+            "{rate}"
+        );
+        let alone = |net: Decimal| xlarge_platform::money::Rounding::HalfUp.apply(net * d(rate), 2);
+        let [goods, freight, _] = parts(&world, &bill.id).await?;
+        assert_eq!(freight, alone(issued.lines[1].net), "{rate}: the smaller");
+        left_over += i32::from(goods != alone(issued.lines[0].net));
     }
-    assert!(apart > 0, "the README's kurus is never seen here");
+    assert!(left_over > 0, "no kurus was ever left over here");
+    Ok(())
+}
+
+/// 12.00 dinars at 47.500001 are 570.00 lira on 120 and on 320: 96.43 of VAT,
+/// 7.60 of rounding down, and 481.17 of cost, not the 481.18 of 10.13 alone.
+#[tokio::test]
+async fn dinars_rounded_to_cash_are_one_amount_in_both_books() -> Result<()> {
+    let world = ready().await?;
+    dinar_rate(&world, "2026-11-16").await?;
+    run(
+        &world.handle,
+        "UPDATE exchange_rate SET rate = 47.500001dec;",
+        "",
+    )
+    .await?;
+    let asset = position(&world, "555").await?;
+    south_is_at(&world, Some(&asset)).await?;
+    cash_step(&world, Some("1.00")).await?;
+    let (id, _) = draft(&world).await?;
+    change(&world, &id, json!({ "currency": "KWD" })).await?;
+    run(
+        &world.handle,
+        "DELETE invoice_line WHERE invoice = type::record('invoice', $id) AND position = 2;",
+        &id,
+    )
+    .await?;
+    run(&world.handle, DINARS, &id).await?;
+    let issued = issue_at(&world, &id, "47.500001").await?;
+    assert_eq!(issued.gross, d("12.00"));
+    post(&world, &id).await?;
+    let bill = the_bill(&world, &id).await?;
+    let ours = sold(&world, &id).await?;
+    assert_eq!(ours.total, d("570.00"));
+    assert_eq!(bought(&world, &bill.id).await?, ours);
+    assert_eq!(
+        parts(&world, &bill.id).await?,
+        [d("0"), d("481.17"), d("96.43")]
+    );
     Ok(())
 }
 
@@ -980,6 +1034,58 @@ async fn posted_with_other_sums(world: &World) -> Result<Vec<serde_json::Value>>
     response.take(0).map_err(Into::into)
 }
 
+/// The lines of an issued invoice as a version left them that kept no figures.
+async fn lost(world: &World, invoice: &str) -> Result<()> {
+    run(
+        &world.handle,
+        "REMOVE EVENT IF EXISTS invoice_line_only_on_a_draft ON invoice_line;
+         UPDATE invoice_line UNSET issued_net, issued_vat, issued_withheld
+             WHERE invoice = type::record('invoice', $id);",
+        invoice,
+    )
+    .await
+}
+
+/// An invoice whose figures cannot be established, because what its screen
+/// works out now is not what its own books took at issue: nothing is guessed.
+/// The bill is not posted, stays a draft and says why. Once they can be, it
+/// takes them.
+#[tokio::test]
+async fn a_bill_without_its_invoice_s_figures_is_not_posted() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, true, "line").await?;
+    let (id, _) = draft(&world).await?;
+    issue(&world, &id).await?;
+    run(
+        &world.handle,
+        "DELETE intercompany_bill_line; DELETE intercompany_bill;",
+        "",
+    )
+    .await?;
+    let days = ("2026-11-16", "2026-11-30");
+    earlier(&world, &id, days, ("50", "30"), "draft").await?;
+    lost(&world, &id).await?;
+    policy(&world, false, "line").await?;
+    for _ in 0..2 {
+        upgrade(&world).await?;
+        let bill = the_bill(&world, &id).await?;
+        assert_eq!((bill.version, bill.net), (1, None), "nothing is guessed");
+        let err = post(&world, &id).await.expect_err("no figures");
+        assert_eq!(err.code, "purchase.intercompany_no_figures");
+        assert_eq!(the_bill(&world, &id).await?, bill);
+        assert!(told(&world, &bill.id).await?.is_empty());
+        let read = json!(intercompany::get(world.owner.handle(), &bill.id).await?);
+        assert_eq!(read["state"], json!("draft"));
+        assert_eq!(read["warning"], json!("purchase.intercompany_no_figures"));
+    }
+    policy(&world, true, "line").await?;
+    upgrade(&world).await?;
+    post(&world, &id).await?;
+    let theirs = bought(&world, &format!("before{id}")).await?;
+    assert_eq!((theirs.total, theirs.vat), (d("144.00"), d("24.00")));
+    Ok(())
+}
+
 /// From 28 and from 29: a draft takes the figures its invoice kept, a
 /// cancelled and a posted bill stay as they are, and a second boot changes
 /// nothing.
@@ -1016,14 +1122,7 @@ async fn an_upgrade_gives_a_draft_its_invoice_s_figures() -> Result<()> {
             earlier(&world, id, days, ("50", second), state).await?;
         }
         // An invoice so old that its lines kept nothing.
-        run(
-            &world.handle,
-            "REMOVE EVENT invoice_line_only_on_a_draft ON invoice_line;
-             UPDATE invoice_line UNSET issued_net, issued_vat, issued_withheld
-                 WHERE invoice = type::record('invoice', $id);",
-            older,
-        )
-        .await?;
+        lost(&world, older).await?;
         let finished = async || {
             Ok::<_, xlarge_platform::error::AppError>((
                 stored(&world, gone).await?,
@@ -1033,7 +1132,7 @@ async fn an_upgrade_gives_a_draft_its_invoice_s_figures() -> Result<()> {
         let before = finished().await?;
 
         upgrade(&world).await?;
-        for id in [waiting, other] {
+        for id in [waiting, other, older] {
             let bill = the_bill(&world, id).await?;
             assert_eq!(bill.id, format!("before{id}"));
             assert_eq!((bill.state.as_str(), bill.version), ("draft", 2));
@@ -1044,8 +1143,6 @@ async fn an_upgrade_gives_a_draft_its_invoice_s_figures() -> Result<()> {
             assert_eq!(read["lines"][1]["unitPrice"], json!("30"), "{read}");
             assert!(read["warning"].is_null(), "{read}");
         }
-        let bill = the_bill(&world, older).await?;
-        assert_eq!((bill.version, bill.net), (1, None), "nothing is guessed");
         assert_eq!(finished().await?, before);
 
         let once = everything(&world).await?;
@@ -1056,18 +1153,14 @@ async fn an_upgrade_gives_a_draft_its_invoice_s_figures() -> Result<()> {
             "a second boot, from {version}"
         );
 
-        // Posted, the draft is the invoice's 144.00. The one whose invoice
-        // kept nothing is worked out as before, and says so.
-        post(&world, waiting).await?;
-        let theirs = bought(&world, &format!("before{waiting}")).await?;
-        assert_eq!(theirs.total, d("144.00"));
-        let calculated = json!(post(&world, older).await?);
-        assert_eq!(
-            calculated["warning"],
-            json!("purchase.intercompany_calculated")
-        );
-        let theirs = bought(&world, &format!("before{older}")).await?;
-        assert_eq!(theirs.total, d("172.80"));
+        // Posted, each draft is the invoice's 144.00, and so is the one whose
+        // invoice had kept nothing: it kept what its screen shows first.
+        for id in [waiting, older] {
+            post(&world, id).await?;
+            let theirs = bought(&world, &format!("before{id}")).await?;
+            assert_eq!(theirs, sold(&world, id).await?);
+            assert_eq!((theirs.total, theirs.vat), (d("144.00"), d("24.00")));
+        }
 
         // The posted bill that taxed the price twice is found.
         let found = posted_with_other_sums(&world).await?;

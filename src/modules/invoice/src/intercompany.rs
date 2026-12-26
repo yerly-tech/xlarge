@@ -214,6 +214,9 @@ pub struct Standing {
     pub partner: String,
     /// Every line kept what it came to when the invoice was issued.
     pub kept: bool,
+    /// Its books took the total converted once, with the net what the VAT left
+    /// of it. An invoice older than that has its net and its VAT converted each.
+    pub whole: bool,
 }
 
 /// The invoice behind a bill, once it has a number.
@@ -224,7 +227,7 @@ pub async fn standing(handle: &Handle, invoice_id: &str) -> Result<Option<Standi
             "SELECT state, record::id(partner) AS partner, array::len((
                  SELECT id FROM invoice_line WHERE invoice = $parent.id
                      AND (issued_net = NONE OR issued_vat = NONE OR issued_withheld = NONE)
-             )) = 0 AS kept
+             )) = 0 AS kept, base_net != NONE AS whole
              FROM type::record('invoice', $id) WHERE number != NONE",
         )
         .bind(("id", invoice_id.to_string()))

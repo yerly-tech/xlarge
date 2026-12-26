@@ -367,6 +367,7 @@
 "purchase.intercompany_not_issued" = "Kaynak fatura henüz kesilmedi, bu fatura hâlâ değişebilir. Kaynak fatura numarasını alınca işleyin."
 "purchase.intercompany_posted_otherwise" = "{company} bu fatura için başka bir müşteriyle ya da başka tutarlarla zaten bir fatura işledi, bu yüzden numara alınmadı. Müşteriyi ve satırları o faturayla aynı yapıp yeniden kesin; ya da bu taslağı silin, işlenen faturayı {company} muhasebecisi kendi defterinde düzeltsin ve yeni bir fatura yazın."
 "purchase.intercompany_calculated" = "Bu fatura, kaynak faturanın tutarlarını saklamıyor; tutarlar satırlarından hesaplandı ve kaynak faturadan farklı olabilir."
+"purchase.intercompany_no_figures" = "Bu faturada kaynak faturanın tutarları yok, çünkü kaynak fatura kesildiği tutarları saklamamış; bu yüzden işlenemez. Görünen tutarlar satırlardan hesaplandı ve farklı olabilir. Faturayı kesen şirketten onu iptal edip yeniden kesmesini isteyin."
 "purchase.intercompany_other_customer" = "Bu faturanın kaynağı başka bir müşteriye kesildi, bu yüzden işlenmez."
 "purchase.intercompany_figures" = "Fatura, kesilen kaynak faturanın tutarlarını olduğu gibi saklar."
 "purchase.no_such_intercompany" = "Böyle bir şirketler arası fatura yok."

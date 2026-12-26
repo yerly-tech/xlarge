@@ -367,6 +367,7 @@
 "purchase.intercompany_not_issued" = "Its invoice is not issued yet, so this bill can still change. Post it once the invoice has its number."
 "purchase.intercompany_posted_otherwise" = "{company} has already posted a bill for this invoice, for another customer or with other amounts, so no number was taken. Make the customer and the lines the same as that bill and issue again, or delete this draft, have {company}'s accountant correct the posted bill in its books, and write a new invoice."
 "purchase.intercompany_calculated" = "This bill stores no amounts from its invoice, so they are worked out from its lines and may differ from the invoice."
+"purchase.intercompany_no_figures" = "This bill has no amounts from its invoice, because the invoice did not keep the ones it was issued with, so it cannot be posted. The amounts shown are worked out from the lines and may differ. Ask the company that sent the invoice to cancel it and issue it again."
 "purchase.intercompany_other_customer" = "This bill's invoice was issued to another customer, so it is not posted."
 "purchase.intercompany_figures" = "A bill keeps the amounts of its issued invoice as they are."
 "purchase.no_such_intercompany" = "There is no such intercompany bill."
