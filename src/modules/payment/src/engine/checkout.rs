@@ -8,7 +8,7 @@ use xlarge_platform::error::{AppError, Result};
 use crate::model::NoticeIn;
 
 use super::rows::{held, settled};
-use super::{Attempt, finish, invoice_needs};
+use super::{Attempt, can_be_recorded, finish};
 
 /// Who pays. Not stored on the transaction. The caller supplies `ip`.
 #[derive(Clone)]
@@ -46,7 +46,7 @@ pub async fn checkout(ctx: &Ctx, id: &str, payer: Payer, callback_url: &str) -> 
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
     let about = settled(ctx.handle(), &row.id).await?;
-    invoice_needs(
+    can_be_recorded(
         ctx,
         &about.document_kind,
         &about.document_id,

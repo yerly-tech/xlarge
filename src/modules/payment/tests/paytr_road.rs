@@ -819,3 +819,90 @@ async fn the_road_leaves_no_secret_and_no_payer_behind() -> Result<()> {
     }
     Ok(())
 }
+
+/// A dinar has three places and its invoice counts at two. PayTR's road gives
+/// the answers the card's gives: neither opens a link in dinars, and a link
+/// already out for an amount the invoice cannot record asks nobody for it.
+#[tokio::test]
+async fn a_three_place_invoice_is_answered_as_on_the_card_s_road() -> Result<()> {
+    let ready = ready().await?;
+    let invoice = books::an_invoice(
+        &ready.db,
+        "acme",
+        &ready.owner,
+        &ready.handle,
+        (Some("KWD"), "10", "KDV0", Some("41.50")),
+    )
+    .await?;
+    assert_eq!(invoice.places, 2, "what the invoice counts at");
+    for save in [
+        json!({ "kind": "paytr", "enabled": true, "live": false, "version": 0,
+                "storeNumber": fake::STORE, "apiKey": fake::KEY, "merchantSalt": fake::SALT }),
+        json!({ "kind": "iyzico", "enabled": true, "version": 0,
+                "apiKey": "acme-key", "secret": "acme-secret" }),
+        json!({ "kind": "demo", "enabled": true, "version": 0 }),
+    ] {
+        ready.call("payment.save", save).await?;
+    }
+    for (provider, code) in [
+        ("iyzico", "payment.currency"),
+        ("paytr", "payment.provider_currency"),
+    ] {
+        let err = engine::open_link(&ready.owner, provider, "invoice", &invoice.id)
+            .await
+            .expect_err("no card provider here takes dinars");
+        assert_eq!(err.code, code);
+    }
+    let err = engine::begin(&ready.owner, "demo", "invoice", &invoice.id, 1005, "KWD")
+        .await
+        .expect_err("a third decimal");
+    assert_eq!(err.code, "payment.amount_places");
+
+    // A link an earlier version left out, for 1.005.
+    let opened = engine::begin(&ready.owner, "demo", "invoice", &invoice.id, 1010, "KWD").await?;
+    let link = engine::opened(&ready.owner, &opened.id).await?.link;
+    let left_out = |provider: &'static str| {
+        ready
+            .handle
+            .conn()
+            .query("OPTION IMPORT; UPDATE payment_transaction SET provider = $provider, amount_kurus = 1005")
+            .bind(("provider", provider))
+    };
+    left_out("iyzico").await?.check()?;
+    let person = engine::Payer {
+        id: "payer".into(),
+        name: "Ayse".into(),
+        surname: "Payer".into(),
+        email: "payer@example.test".into(),
+        identity_number: "11111111111".into(),
+        address: "Payer Street 7".into(),
+        city: "Istanbul".into(),
+        country: "Turkey".into(),
+        zip: "34000".into(),
+        ip: "203.0.113.77".into(),
+    };
+    let card = engine::checkout(&ready.owner, &opened.id, person, RETURN)
+        .await
+        .expect_err("the card's road");
+    left_out("paytr").await?.check()?;
+    let paytr = Fake::new();
+    let started = stand_in_for_this_task(
+        paytr.egress(),
+        engine::pay_start(&ready.owner, &link, &payer(), "Invoice", RETURN, "en"),
+    )
+    .await
+    .expect_err("PayTR's road");
+    assert_eq!(
+        (card.code.as_str(), started.code.as_str()),
+        ("payment.amount_places", "payment.amount_places")
+    );
+    assert!(paytr.opened().is_empty(), "PayTR was asked for nothing");
+    let mut orders = ready
+        .handle
+        .conn()
+        .query("SELECT VALUE state FROM payment_try")
+        .await?;
+    let orders: Vec<String> = orders.take(0)?;
+    assert!(orders.is_empty(), "no order holds the payment");
+    Ok(())
+}

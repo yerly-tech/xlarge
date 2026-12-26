@@ -158,8 +158,7 @@ async fn begin_with_key(
     if kind == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
         return Err(AppError::new("payment.demo_live"));
     }
-    invoice_needs(ctx, document_kind, document_id, amount_kurus).await?;
-    invoice_counts(ctx, document_kind, document_id, amount_kurus).await?;
+    can_be_recorded(ctx, document_kind, document_id, amount_kurus).await?;
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
     // Whoever has the link has the payer's page, so no other id leads to it.
     let link = ids::unguessable();
@@ -217,6 +216,13 @@ async fn begin_with_key(
     load(ctx.handle(), &id).await
 }
 
+/// Asked wherever a payer is about to be asked for money: when a payment is
+/// opened, and before a provider is asked for its page.
+async fn can_be_recorded(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    invoice_needs(ctx, kind, id, minor_units).await?;
+    invoice_counts(ctx, kind, id, minor_units).await
+}
+
 /// What the invoice of an order's prepayment will need, asked before anybody
 /// is charged: the money cannot be taken for an invoice that cannot be
 /// issued. Any other document has its invoice already, or needs none.
@@ -227,8 +233,8 @@ async fn invoice_needs(ctx: &Ctx, kind: &str, id: &str, amount_kurus: i64) -> Re
     xlarge_module_invoice::published::check_down_payment(ctx, id, amount_kurus).await
 }
 
-/// Money an invoice cannot record is not asked for. Asked when a payment is
-/// opened and not when it lands: what has been paid is taken in, and can be
+/// Money an invoice cannot record is not asked for. It is asked before
+/// the money and not when it lands: what has been paid is taken in, and can be
 /// given back whole.
 async fn invoice_counts(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
     if kind != "invoice" {
@@ -649,7 +655,7 @@ async fn settle_or_mark(ctx: &Ctx, row: &Settled) -> Result<()> {
         }
         Err(refused) => {
             let failed = (refused.status >= 500).then(|| refused.clone());
-            mark_unrecorded(ctx, row, refused).await;
+            mark_unrecorded(ctx, row, refused).await?;
             failed.map_or(Ok(()), Err)
         }
     }
