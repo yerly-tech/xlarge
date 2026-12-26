@@ -141,10 +141,16 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let page: xlarge_platform::page::Page =
                         serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
-                    let (mut rows, _) = engine::newest_to_look_at(&ctx, page.searched()).await?;
-                    rows.retain(|row| row.may_be_dealt_with);
-                    let mut seen = std::collections::BTreeSet::new();
-                    rows.retain(|row| seen.insert(row.order.clone()));
+                    // Up to this page's end and one more, which says there is
+                    // another page.
+                    let from = page
+                        .cursor
+                        .as_deref()
+                        .and_then(|cursor| cursor.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    let most = from.saturating_add(page.probe()) as usize;
+                    let rows = engine::may_be_dealt_with(&ctx, page.searched().unwrap_or(""), most)
+                        .await?;
                     serde_json::to_value(xlarge_platform::page::Listing::of_all(rows, &page))
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })

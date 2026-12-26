@@ -227,6 +227,10 @@ DEFINE FIELD OVERWRITE unplaced ON payment_try TYPE option<string>
 -- no later answer, outage or notice takes it away, and the money is not put on
 -- an invoice by itself. A person deals with it (`dealt_by`).
 DEFINE FIELD OVERWRITE returned_at ON payment_try TYPE option<datetime>;
+-- A digest of the returns PayTR named last, in a fixed order: the same answer
+-- again is no news, and another one lists the order again.
+DEFINE FIELD OVERWRITE returned_what ON payment_try TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9a-f]{64}$');
 -- What notices did to this order that the audit chain does not say yet, in
 -- the order they did it: each is added with it, and taken out once the chain
 -- has its line.
@@ -256,6 +260,9 @@ DEFINE INDEX OVERWRITE payment_try_payment ON payment_try FIELDS payment;
 DEFINE EVENT OVERWRITE payment_try_return_stays ON TABLE payment_try
     WHEN $event = "UPDATE" AND $before.returned_at != NONE AND $after.returned_at = NONE
     THEN { THROW '{"code":"payment.cannot_move","field":"returnedAt"}' };
+-- An earlier build of this version kept a return as the last trouble.
+UPDATE payment_try SET returned_at = time::now()
+    WHERE trouble = 'payment.paytr_given_back' AND returned_at = NONE;
 -- Money PayTR collected stays collected: a paid order does not move.
 DEFINE EVENT OVERWRITE payment_try_paid_stays ON TABLE payment_try
     WHEN $event = "UPDATE" AND $before.state = 'paid' AND $after.state != 'paid'

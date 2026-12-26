@@ -22,11 +22,11 @@ pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_li
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
 pub use orders::{Opened, opened, release_failed, take_order, take_order_keyed};
-pub(crate) use paytr::newest_to_look_at;
 pub use paytr::{
     AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
     noted, pay_page, pay_start, paytr_ask, paytr_notice, paytr_told, unnoted,
 };
+pub(crate) use paytr::{may_be_dealt_with, newest_to_look_at};
 pub use provider::{Demo, Hosted, Iyzico, Provider, Reply, Taken, Transfer};
 pub use script::{
     Step, Stop, clear_script, overlap_for_test, script, scripted, stop_once_for_test,

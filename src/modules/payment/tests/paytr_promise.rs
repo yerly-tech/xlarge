@@ -655,7 +655,7 @@ async fn a_late_notice_does_not_clear_a_refund_made_at_paytr() -> Result<()> {
     let ctx = machine(&road).await?;
     job(&road, &ctx).await?;
     let body = fake::paid(&order, AMOUNT);
-    for said in [Said::Paid, Said::Before] {
+    for said in [Said::Unplaced, Said::Before] {
         assert_eq!(engine::paytr_told(&ctx, &body).await?.said, said);
         job(&road, &ctx).await?;
         assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
@@ -756,5 +756,194 @@ async fn an_open_page_is_not_offered_for_a_document_that_owes_nothing() -> Resul
         road.at(began + Duration::minutes(6));
         assert_eq!(job(&road, &machine(&road).await?).await?.asked, 1);
     }
+    Ok(())
+}
+
+/// An order whose return an earlier build of version 14 kept as its last
+/// trouble keeps it through the upgrade, run twice, and a late success does
+/// not put the money on the invoice.
+#[tokio::test]
+async fn an_upgrade_keeps_a_return_that_was_kept_as_trouble() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    for sql in [
+        "REMOVE EVENT IF EXISTS payment_try_return_stays ON TABLE payment_try",
+        "REMOVE FIELD IF EXISTS returned_at ON TABLE payment_try",
+        "REMOVE FIELD IF EXISTS returned_what ON TABLE payment_try",
+        "UPDATE payment_try SET trouble = 'payment.paytr_given_back'",
+    ] {
+        road.rows(sql).await?;
+    }
+    let mut seen = Vec::new();
+    for version in [97, 98] {
+        xlarge_platform::schema::apply(
+            &road.ready.handle,
+            "payment",
+            version,
+            include_str!("../schema.surql"),
+        )
+        .await?;
+        seen.push(road.rows("SELECT * FROM payment_try").await?);
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(engine::pay_page(road.ctx(), &road.link).await?.page, None);
+    let ctx = machine(&road).await?;
+    for _ in 0..2 {
+        assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
+        assert_eq!(road.payments().await?, 0);
+        engine::paytr_told(&ctx, &fake::paid(&order, AMOUNT)).await?;
+    }
+    Ok(())
+}
+
+/// A person closed a return of 45, and PayTR says the same again: it stays
+/// closed. Then PayTR names another return, and the order is listed again.
+#[tokio::test]
+async fn a_return_that_grows_is_listed_again() -> Result<()> {
+    let road = Road::open(false).await?;
+    let mut now = Utc::now();
+    road.at(now);
+    let order = road.start().await?;
+    let answers = |returns: &str| {
+        format!(
+            r#"{{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"1","returns":[{returns}]}}"#
+        )
+    };
+    let first = r#"{"return_amount":"45","date":"1"}"#;
+    let further = r#"{"return_amount":"1155","date":"2"}"#;
+    for (returns, news) in [
+        (first.to_string(), true),
+        (r#"{"date":"1","return_amount":"45"}"#.to_string(), false),
+        (format!("{first},{further}"), true),
+        (format!("{further},{first}"), false),
+    ] {
+        now += Duration::minutes(1);
+        road.at(now);
+        road.paytr.knows(&order, &answers(&returns));
+        road.ask().await?;
+        let listed = road.unplaced().await?;
+        assert_eq!(!listed.is_empty(), news, "{returns}: {listed:?}");
+        if news {
+            assert_eq!(listed, ["payment.paytr_given_back"]);
+            engine::dealt_with(road.ctx(), &order).await?;
+        }
+    }
+    assert_eq!(road.payments().await?, 0);
+    Ok(())
+}
+
+/// Two orders of one payment, and PayTR gave the first one's money back. In
+/// whichever order their successes come, the second one's money is on the
+/// invoice and the first one is listed for its return.
+#[tokio::test]
+async fn a_returned_order_leaves_the_payment_to_one_that_was_kept() -> Result<()> {
+    for returned_first in [true, false] {
+        let road = Road::open(false).await?;
+        let began = Utc::now();
+        road.at(began);
+        let back = road.start().await?;
+        road.at(began + Duration::minutes(6));
+        road.paytr.knows(&back, &returned("1200"));
+        let ctx = machine(&road).await?;
+        let held = held(&road.paytr);
+        // Refused, tried again, and then PayTR's answer on the first arrives.
+        let again = async {
+            held.asked.notified().await;
+            road.told(&fake::refused(&back, AMOUNT)).await?;
+            let order = road.start().await;
+            held.answer.notify_one();
+            order
+        };
+        let (asked, kept) = tokio::join!(job(&road, &ctx), again);
+        asked?;
+        let kept = kept?;
+        assert_ne!(kept, back);
+        let mut orders = [&back, &kept];
+        if !returned_first {
+            orders.reverse();
+        }
+        for order in orders {
+            engine::paytr_told(&ctx, &fake::paid(order, AMOUNT)).await?;
+        }
+        job(&road, &ctx).await?;
+        assert_eq!(road.payments().await?, 1, "returned first {returned_first}");
+        assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
+        let payment = engine::opened(road.ctx(), &road.payment).await?;
+        assert_eq!(payment.provider_ref.as_deref(), Some(kept.as_str()));
+    }
+    Ok(())
+}
+
+/// Money came and PayTR gave some of it back. Nobody is sent to pay again
+/// until a person has seen to it.
+#[tokio::test]
+async fn a_returned_payment_is_not_offered_again_before_a_person_saw_it() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    road.paytr.knows(&order, &returned("45"));
+    road.ask().await?;
+    road.told(&fake::paid(&order, AMOUNT)).await?;
+    assert_eq!(road.standing().await?, Standing::Closed);
+    assert_eq!(road.start().await?, order, "no second order");
+    engine::dealt_with(road.ctx(), &order).await?;
+    assert_eq!(road.standing().await?, Standing::Ready);
+    Ok(())
+}
+
+/// Newer orders nobody can close do not hide an older one a person can, the
+/// list goes on past fifty, and an order number is found however it is typed.
+#[tokio::test]
+async fn an_older_payment_can_still_be_chosen_and_searched() -> Result<()> {
+    let road = Road::open(false).await?;
+    let payment = format!("type::record('payment_transaction', '{}')", road.payment);
+    let twice = "test = true, state = 'paid', unplaced = 'payment.paytr_paid_twice'";
+    road.rows(&format!(
+        "CREATE type::record('payment_try', 'Amixed') SET payment = {payment}, {twice},
+             created_at = time::now() - 1d"
+    ))
+    .await?;
+    road.rows(&format!(
+        "FOR $n IN 100..151 {{ CREATE type::record('payment_try', 'ORDER' + <string>$n) SET
+             payment = {payment}, holds = <string>$n, closes_at = time::now() - 1h }}"
+    ))
+    .await?;
+    assert_eq!(settings(&road).await?["anyToDealWith"], true);
+    let first = |answer: &Value| answer["rows"][0]["order"].clone();
+    for context in [
+        json!({}),
+        json!({ "query": "Amixed" }),
+        json!({ "query": "amix" }),
+        json!({ "query": "AMIX" }),
+    ] {
+        let found = road
+            .ready
+            .call("payment.to_deal_with", context.clone())
+            .await?;
+        assert_eq!(first(&found), "Amixed", "{context}: {found}");
+    }
+    road.rows(&format!(
+        "FOR $n IN 200..261 {{ CREATE type::record('payment_try', 'ORDER' + <string>$n) SET
+             payment = {payment}, {twice} }}"
+    ))
+    .await?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut cursor = Value::Null;
+    loop {
+        let page = road
+            .ready
+            .call(
+                "payment.to_deal_with",
+                json!({ "limit": 17, "cursor": cursor }),
+            )
+            .await?;
+        for row in page["rows"].as_array().expect("rows") {
+            assert!(seen.insert(row["order"].to_string()), "twice: {row}");
+        }
+        cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 62);
     Ok(())
 }

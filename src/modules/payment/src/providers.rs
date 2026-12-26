@@ -866,7 +866,8 @@ impl Adapter {
             _ => false,
         };
         if given_back {
-            return Err(AppError::new("payment.paytr_given_back"));
+            return Err(AppError::new("payment.paytr_given_back")
+                .with("returns", digest_of_returns(&row.returns)));
         }
         let asked = hundredths(&text_of(&row.payment_amount)).ok_or_else(bad)?;
         let total = hundredths(&text_of(&row.payment_total)).ok_or_else(bad)?;
@@ -1314,6 +1315,30 @@ struct PayTrStatus {
     test_mode: serde_json::Value,
     #[serde(default)]
     returns: serde_json::Value,
+}
+
+/// The returns PayTR named, as something to compare and nothing to read. The
+/// order of the list and of each entry's fields does not count.
+fn digest_of_returns(returns: &serde_json::Value) -> String {
+    fn in_order(value: &serde_json::Value) -> String {
+        let (open, mut parts, close) = match value {
+            serde_json::Value::Array(rows) => ('[', rows.iter().map(in_order).collect(), ']'),
+            serde_json::Value::Object(rows) => (
+                '{',
+                rows.iter()
+                    .map(|(key, value)| format!("{key:?}:{}", in_order(value)))
+                    .collect::<Vec<_>>(),
+                '}',
+            ),
+            other => return other.to_string(),
+        };
+        parts.sort();
+        format!("{open}{}{close}", parts.join(","))
+    }
+    hex::encode(egress::hmac_sha256(
+        b"payment.paytr.returns",
+        in_order(returns).as_bytes(),
+    ))
 }
 
 #[derive(Deserialize)]
