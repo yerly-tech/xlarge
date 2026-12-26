@@ -425,3 +425,131 @@ async fn an_earlier_draft_in_dinars_takes_the_file_s_places() -> Result<()> {
     assert_eq!(file(&world, &after).await?, kept);
     Ok(())
 }
+
+async fn edit(world: &World, sale: &Invoice, change: serde_json::Value) -> Result<Invoice> {
+    let now = invoices::get(&world.handle, &sale.row.id).await?;
+    let mut change = change;
+    change["id"] = json!(now.row.id);
+    change["version"] = json!(now.row.version);
+    invoices::update(
+        &world.ctx,
+        serde_json::from_value(change).expect("a change"),
+    )
+    .await
+}
+
+/// A draft with one line of 100 and 20% VAT, and this many minor units off.
+async fn discounted(world: &World, buyer: &str, currency: &str, off: i64) -> Result<Invoice> {
+    let sale = sale(world, buyer, currency, &["100"], None).await?;
+    raw(
+        world,
+        &format!(
+            "UPDATE invoice_line SET loyalty_discount = {off}
+                 WHERE invoice = type::record('invoice', $id);"
+        ),
+        &sale.row.id,
+    )
+    .await?;
+    invoices::get(&world.handle, &sale.row.id).await
+}
+
+/// The currency sent again as it is moves no amount: a draft left in
+/// thousandths, with 1.005 dinars off, is still 118.995 and still refused.
+#[tokio::test]
+async fn the_same_currency_sent_again_moves_no_amount() -> Result<()> {
+    let world = ready().await?;
+    let buyers = buyers(&world).await?;
+    in_use(&world, "KWD").await?;
+    let sale = discounted(&world, &buyers.ordinary, "KWD", 1005).await?;
+    raw(
+        &world,
+        "UPDATE type::record('invoice', $id) SET places = 3, version = version + 1;",
+        &sale.row.id,
+    )
+    .await?;
+    for currency in ["KWD", " kwd "] {
+        let after = edit(&world, &sale, json!({ "currency": currency })).await?;
+        assert_eq!(
+            (
+                after.row.places,
+                after.lines[0].row.loyalty_discount,
+                after.gross
+            ),
+            (3, 1005, d("118.995"))
+        );
+        let err = issue(&world, &after, Some(RATE))
+            .await
+            .expect_err("more than the file holds");
+        assert_eq!(err.code, "invoice.file_has_two_places");
+    }
+    // Another currency has no thousandths either: refused, and nothing moved.
+    let before = invoices::get(&world.handle, &sale.row.id).await?;
+    let err = edit(&world, &sale, json!({ "currency": "TRY", "note": "x" }))
+        .await
+        .expect_err("1.005 is not kurus");
+    assert_eq!(err.code, "invoice.currency_does_not_fit");
+    assert_eq!(err.params["amount"], "1.005");
+    assert_eq!(err.params["currency"], "TRY");
+    let left = invoices::get(&world.handle, &sale.row.id).await?;
+    assert_eq!(
+        serde_json::to_value(&left).expect("one"),
+        serde_json::to_value(&before).expect("one")
+    );
+    Ok(())
+}
+
+/// A new currency keeps each amount that is written in minor units, whatever
+/// its places are, or is refused before anything is written.
+#[tokio::test]
+async fn a_new_currency_keeps_what_was_taken_off() -> Result<()> {
+    let world = ready().await?;
+    let buyers = buyers(&world).await?;
+    in_use(&world, "KWD").await?;
+    in_use(&world, "JPY").await?;
+    // 10 yen off stay 10 dinars off, and 10 yen again.
+    let sale = discounted(&world, &buyers.ordinary, "JPY", 10).await?;
+    assert_eq!(sale.gross, d("110"));
+    for (currency, places, kept) in [("KWD", 2, 1000), ("TRY", 2, 1000), ("JPY", 0, 10)] {
+        let after = edit(&world, &sale, json!({ "currency": currency })).await?;
+        assert_eq!(
+            (after.row.places, after.lines[0].row.loyalty_discount),
+            (places, kept),
+            "{currency}"
+        );
+        assert_eq!(after.gross, d("110"), "{currency}");
+    }
+    let dinars = edit(&world, &sale, json!({ "currency": "KWD" })).await?;
+    let sold = issue(&world, &dinars, Some(RATE)).await?;
+    let xml = file(&world, &sold).await?;
+    assert_eq!(printed(&xml, "PayableAmount"), Some(d("110.00")));
+
+    // 10.50 is no whole yen; an advance of 5.01 taken off is none either.
+    let half = discounted(&world, &buyers.ordinary, "TRY", 1050).await?;
+    let advance = discounted(&world, &buyers.ordinary, "TRY", 0).await?;
+    raw(
+        &world,
+        "CREATE invoice_line SET invoice = type::record('invoice', $id), position = 2,
+             description = 'Advance', qty = 1dec, unit_price = -4.18dec, discount = 0dec,
+             vat_code = 'KDV20', vat_rate = 20dec, line_kind = 'down_payment',
+             signed_gross = -5.01dec;",
+        &advance.row.id,
+    )
+    .await?;
+    for (sale, amount, line) in [(&half, "10.5", "Press"), (&advance, "5.01", "Advance")] {
+        let before = invoices::get(&world.handle, &sale.row.id).await?;
+        let err = edit(&world, sale, json!({ "currency": "JPY" }))
+            .await
+            .expect_err("no whole yen");
+        assert_eq!(err.code, "invoice.currency_does_not_fit");
+        assert_eq!(
+            (&*err.params["amount"], &*err.params["line"]),
+            (amount, line)
+        );
+        let left = invoices::get(&world.handle, &sale.row.id).await?;
+        assert_eq!(
+            (left.row.version, left.gross),
+            (before.row.version, before.gross)
+        );
+    }
+    Ok(())
+}

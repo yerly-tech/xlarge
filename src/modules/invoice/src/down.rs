@@ -282,7 +282,9 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
     let written = ctx
         .handle()
         .guarded(
-            "IF record::exists(type::record('invoice_down_deduction', $down)) {
+            "LET $taken_by = (SELECT VALUE invoice
+                 FROM type::record('invoice_down_deduction', $down))[0];
+             IF $taken_by != NONE AND record::exists($taken_by) {
                  THROW '{\"code\":\"invoice.down_payment_deducted\",\"field\":\"downPayment\"}';
              };
              LET $taken = SELECT VALUE position FROM invoice_line
@@ -297,6 +299,8 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
                  signed_gross = type::decimal($gross),
                  down_payment = type::record('invoice', $down),
                  withholding_code = NONE, withholding_fraction = NONE;
+             -- One an earlier version left for a draft that is gone.
+             DELETE type::record('invoice_down_deduction', $down);
              CREATE type::record('invoice_down_deduction', $down) SET
                  invoice = type::record('invoice', $invoice),
                  down_payment = type::record('invoice', $down);",
@@ -319,13 +323,18 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
     }
 }
 
+/// Whether an invoice that is there has taken this advance off.
 async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
     let mut response = handle
         .conn()
-        .query("RETURN record::exists(type::record('invoice_down_deduction', $down))")
+        .query(
+            "LET $taken_by = (SELECT VALUE invoice
+                 FROM type::record('invoice_down_deduction', $down))[0];
+             RETURN $taken_by != NONE AND record::exists($taken_by);",
+        )
         .bind(("down", down_id.to_string()))
         .await
         .map_err(AppError::from)?;
-    let found: Option<bool> = response.take(0).map_err(AppError::from)?;
+    let found: Option<bool> = response.take(1).map_err(AppError::from)?;
     Ok(found.unwrap_or(false))
 }

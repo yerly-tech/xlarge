@@ -58,7 +58,9 @@ name it (spec 020).
   before its money is asked for (`invoice.file_has_two_places`). A draft of an
   earlier version takes the two places at the next boot; an invoice already
   issued keeps its figures and its file, and so do the price notes and returns
-  on it.
+  on it. A draft moved to another currency keeps a discount or an advance taken
+  off as the same amount, or the change is refused before anything is written
+  (`invoice.currency_does_not_fit`); the same currency sent again moves nothing.
   TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
   TEVKIFATIADE. A

@@ -1,3 +1,4 @@
+use super::issuing::LINES_AS_THEY_ARE;
 use super::*;
 
 /// Change a draft's customer, currency, payment terms or note. A new customer
@@ -18,9 +19,18 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
         Some(currency) => Some(currency_named(handle, Some(currency), &found.base_currency).await?),
         None => None,
     };
-    let places = match &currency {
-        Some(currency) => Some(file_places_of(handle, currency, &found.base_currency).await?),
-        None => None,
+    // The same currency sent again moves nothing. A new one keeps the amounts
+    // that are written in the old one's minor units; a line moves no version,
+    // so the lines that were read are held to themselves below.
+    let currency = currency.filter(|currency| *currency != found.currency);
+    let (places, rescaled, lines_seen) = match &currency {
+        Some(currency) => {
+            let seen = issuing::lines_as_they_are(handle, &found.id).await?;
+            let places = file_places_of(handle, currency, &found.base_currency).await?;
+            let lines = rescaled(&get(handle, &found.id).await?, currency, places)?;
+            (Some(places), lines, Some(seen))
+        }
+        None => (None, Vec::new(), None),
     };
     // A person who may sign in to this workspace, by the address they sign in
     // with; an empty one clears it.
@@ -46,7 +56,10 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "LET $changed = (UPDATE type::record('invoice', $id) SET
+            "IF ($lines_seen ?? NONE) != NONE AND ({LINES_AS_THEY_ARE}) != $lines_seen {{
+                 THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}'
+             }};
+             LET $changed = (UPDATE type::record('invoice', $id) SET
                  partner = IF ($customer ?? NONE) = NONE THEN partner
                            ELSE type::record('partner', $customer.id) END,
                  customer_name = $customer.name ?? customer_name,
@@ -75,9 +88,14 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
                  registered_export = $registered_export ?? registered_export ?? false,
                  version = version + 1
              WHERE version = $version AND {READ_IN} RETURN VALUE id);
-             IF array::len($changed) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
+             IF array::len($changed) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+             FOR $line IN $rescaled {{
+                 UPDATE type::record('invoice_line', $line.id) SET loyalty_discount = $line.loyalty;
+             }};",
         ))
         .bind("id", found.id.clone())
+        .bind("lines_seen", lines_seen)
+        .bind("rescaled", rescaled)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("version", change.version)
@@ -301,6 +319,8 @@ pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
             "LET $invoice = type::record('invoice', $id);
              DELETE invoice_line WHERE invoice = $invoice;
              DELETE invoice_payment_line WHERE invoice = $invoice;
+             -- The advances it took off are free for the next invoice.
+             DELETE invoice_down_deduction WHERE invoice = $invoice;
              IF ($order ?? NONE) != NONE { DELETE type::record('invoice_of_order', $order); };
              DELETE $invoice;",
         )

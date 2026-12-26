@@ -250,10 +250,10 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
 }
 
 /// Every line of the invoice `$id`, whole, as one word to compare.
-const LINES_AS_THEY_ARE: &str = "crypto::sha256(<string> (SELECT * FROM invoice_line
+pub(super) const LINES_AS_THEY_ARE: &str = "crypto::sha256(<string> (SELECT * FROM invoice_line
     WHERE invoice = type::record('invoice', $id) ORDER BY position))";
 
-async fn lines_as_they_are(handle: &Handle, id: &str) -> Result<String> {
+pub(super) async fn lines_as_they_are(handle: &Handle, id: &str) -> Result<String> {
     let mut response = handle
         .conn()
         .query(format!("RETURN {LINES_AS_THEY_ARE}"))

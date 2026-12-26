@@ -144,6 +144,34 @@ pub(crate) fn fits(amount: Decimal, places: u32, line: &str, currency: &str) -> 
         .on_field("lines"))
 }
 
+/// What each discount kept in minor units is in another currency of `places`:
+/// the same amount. One that has no such amount refuses the change before
+/// anything is written, and so does an advance taken off, whose gross is typed
+/// and never rounded.
+fn rescaled(found: &Invoice, currency: &str, places: u32) -> Result<Vec<serde_json::Value>> {
+    let from = u32::try_from(found.row.places).unwrap_or(2);
+    let mut out = Vec::new();
+    for line in &found.lines {
+        let row = &line.row;
+        let off = xlarge_module_sales::published::money_of(row.loyalty_discount, from);
+        for amount in [off, row.signed_gross.unwrap_or(Decimal::ZERO).abs()] {
+            if amount.normalize().scale() > places {
+                return Err(AppError::new("invoice.currency_does_not_fit")
+                    .with("line", &row.description)
+                    .with("amount", amount.normalize().to_string())
+                    .with("currency", currency)
+                    .on_field("currency"));
+            }
+        }
+        if row.loyalty_discount != 0 {
+            out.push(serde_json::json!({
+                "id": row.id, "loyalty": crate::allocation::minor(off, places)?,
+            }));
+        }
+    }
+    Ok(out)
+}
+
 /// A discount in the currency's own minor units, in the invoice's.
 pub(crate) async fn loyalty_at(
     handle: &Handle,

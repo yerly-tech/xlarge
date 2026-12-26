@@ -364,3 +364,113 @@ async fn a_third_decimal_is_refused_before_the_money_is_taken() -> Result<()> {
     assert_eq!(stored_total(&world.handle, &last.row.id).await?, d("7.15"));
     Ok(())
 }
+
+/// How many advances are marked as taken off.
+async fn taken_off(world: &rules::World) -> Result<usize> {
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice_down_deduction")
+        .await?;
+    let found: Vec<String> = response.take(0)?;
+    Ok(found.len())
+}
+
+/// A draft thrown away gives back the advances it had taken off, by hand or
+/// because one of them could not be: the order is invoiced once the cause is
+/// gone. A mark an earlier version left behind stops nobody either.
+#[tokio::test]
+async fn a_draft_thrown_away_gives_its_advances_back() -> Result<()> {
+    let world = rules::ready().await?;
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("A visit".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("100")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let found = orders::get(&world.handle, &order.row.id).await?;
+    orders::confirm(
+        &world.ctx,
+        At {
+            id: order.row.id.clone(),
+            version: found.row.version,
+        },
+    )
+    .await?;
+    let first = down::issue_down_payment(&world.ctx, &order.row.id, "one", 201).await?;
+    let second = down::issue_down_payment(&world.ctx, &order.row.id, "two", 302).await?;
+    let finer = async |id: &str, gross: &str| -> Result<()> {
+        world
+            .handle
+            .conn()
+            .query(format!(
+                "OPTION IMPORT; UPDATE invoice_line SET signed_gross = {gross}dec
+                     WHERE invoice = type::record('invoice', $id);"
+            ))
+            .bind(("id", id.to_string()))
+            .await?
+            .check()?;
+        Ok(())
+    };
+    // Whichever is taken off first, the other is refused after it.
+    for (id, gross) in [(&first, "2.01"), (&second, "3.02")] {
+        finer(id, "2.015").await?;
+        for _ in 0..2 {
+            let err = invoices::from_order(&world.ctx, &order.row.id)
+                .await
+                .expect_err("a third decimal");
+            assert_eq!(err.code, "invoice.file_has_two_places");
+            assert_eq!(taken_off(&world).await?, 0);
+        }
+        finer(id, gross).await?;
+    }
+
+    let last = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert_eq!((last.gross, taken_off(&world).await?), (d("114.97"), 2));
+    invoices::delete_draft(
+        &world.ctx,
+        xlarge_module_invoice::model::At {
+            id: last.row.id.clone(),
+            version: last.row.version,
+        },
+    )
+    .await?;
+    assert_eq!(taken_off(&world).await?, 0);
+
+    // As an earlier version left it: marked for a draft that is gone.
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT; CREATE type::record('invoice_down_deduction', $down) SET
+                 invoice = type::record('invoice', $gone),
+                 down_payment = type::record('invoice', $down);",
+        )
+        .bind(("down", first.clone()))
+        .bind(("gone", last.row.id.clone()))
+        .await?
+        .check()?;
+    let last = invoices::from_order(&world.ctx, &order.row.id).await?;
+    assert_eq!((last.gross, taken_off(&world).await?), (d("114.97"), 2));
+    Ok(())
+}
