@@ -226,84 +226,6 @@ fn encode(text: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::net::Ipv4Addr;
-    use std::sync::{Arc, Mutex};
-    use xlarge_platform::egress::{Answer, Deliver, Outgoing, Resolve};
-
-    #[tokio::test]
-    async fn nominatim_reads_a_place_from_a_fake_server() -> Result<()> {
-        let seen = Arc::new(Mutex::new(Vec::<Outgoing>::new()));
-        let resolve: Resolve =
-            Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
-        let captured = seen.clone();
-        let send: Deliver = Arc::new(move |outgoing| {
-            captured.lock().expect("seen").push(outgoing);
-            Box::pin(async {
-                Ok(Answer {
-                    status: 200,
-                    body: "[{\"display_name\":\"Atatürk Bulvarı 1, Ankara\",\"lat\":\"39.9208\",\"lon\":\"32.8541\"}]"
-                        .as_bytes()
-                        .to_vec(),
-                })
-            })
-        });
-        let port = Nominatim::at(Egress::stand_in(resolve, send), DEFAULT_BASE);
-        let place = port
-            .lookup("Atatürk Bulvarı 1 Ankara")
-            .await?
-            .expect("a place");
-        assert_eq!(place.display_name, "Atatürk Bulvarı 1, Ankara");
-        assert_eq!(place.latitude.to_string(), "39.9208");
-        let calls = seen.lock().expect("seen");
-        assert!(
-            calls[0]
-                .url
-                .contains("q=Atat%C3%BCrk+Bulvar%C4%B1+1+Ankara")
-        );
-        assert_eq!(calls[0].method, "GET");
-        Ok(())
-    }
-
-    /// The module comment says the public host is used only when an operator
-    /// names it. An unset `XLARGE_NOMINATIM` must not fall back to that host.
-    #[tokio::test]
-    async fn an_unnamed_base_is_not_the_public_host() {
-        let named = std::env::var(BASE)
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        if named.is_some() {
-            return;
-        }
-        assert!(base_from_environment().is_none());
-        let refused = geocoder()
-            .lookup("Ankara")
-            .await
-            .expect_err("not configured");
-        assert_eq!(refused.code, "partners.geocode_refused");
-    }
-
-    #[tokio::test]
-    async fn a_missing_answer_is_no_place() -> Result<()> {
-        let resolve: Resolve =
-            Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
-        let send: Deliver = Arc::new(|_| {
-            Box::pin(async {
-                Ok(Answer {
-                    status: 200,
-                    body: b"[]".to_vec(),
-                })
-            })
-        });
-        let port = Nominatim::at(Egress::stand_in(resolve, send), DEFAULT_BASE);
-        assert!(port.lookup("nowhere").await?.is_none());
-        Ok(())
-    }
-}
-
 // ───────────────────────────── the product's use of the port ─────────────────────────────
 
 /// Where the map page's tiles come from. A setting, because a workspace may
@@ -450,4 +372,82 @@ pub async fn suggestions(asked: Suggestion) -> Result<Vec<Suggested>> {
 /// one down.
 pub async fn page(handle: &xlarge_platform::db::Handle) -> Result<Value> {
     map(handle).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+    use std::sync::{Arc, Mutex};
+    use xlarge_platform::egress::{Answer, Deliver, Outgoing, Resolve};
+
+    #[tokio::test]
+    async fn nominatim_reads_a_place_from_a_fake_server() -> Result<()> {
+        let seen = Arc::new(Mutex::new(Vec::<Outgoing>::new()));
+        let resolve: Resolve =
+            Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
+        let captured = seen.clone();
+        let send: Deliver = Arc::new(move |outgoing| {
+            captured.lock().expect("seen").push(outgoing);
+            Box::pin(async {
+                Ok(Answer {
+                    status: 200,
+                    body: "[{\"display_name\":\"Atatürk Bulvarı 1, Ankara\",\"lat\":\"39.9208\",\"lon\":\"32.8541\"}]"
+                        .as_bytes()
+                        .to_vec(),
+                })
+            })
+        });
+        let port = Nominatim::at(Egress::stand_in(resolve, send), DEFAULT_BASE);
+        let place = port
+            .lookup("Atatürk Bulvarı 1 Ankara")
+            .await?
+            .expect("a place");
+        assert_eq!(place.display_name, "Atatürk Bulvarı 1, Ankara");
+        assert_eq!(place.latitude.to_string(), "39.9208");
+        let calls = seen.lock().expect("seen");
+        assert!(
+            calls[0]
+                .url
+                .contains("q=Atat%C3%BCrk+Bulvar%C4%B1+1+Ankara")
+        );
+        assert_eq!(calls[0].method, "GET");
+        Ok(())
+    }
+
+    /// The module comment says the public host is used only when an operator
+    /// names it. An unset `XLARGE_NOMINATIM` must not fall back to that host.
+    #[tokio::test]
+    async fn an_unnamed_base_is_not_the_public_host() {
+        let named = std::env::var(BASE)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if named.is_some() {
+            return;
+        }
+        assert!(base_from_environment().is_none());
+        let refused = geocoder()
+            .lookup("Ankara")
+            .await
+            .expect_err("not configured");
+        assert_eq!(refused.code, "partners.geocode_refused");
+    }
+
+    #[tokio::test]
+    async fn a_missing_answer_is_no_place() -> Result<()> {
+        let resolve: Resolve =
+            Arc::new(|_| Box::pin(async { Ok(vec![Ipv4Addr::new(93, 184, 216, 34).into()]) }));
+        let send: Deliver = Arc::new(|_| {
+            Box::pin(async {
+                Ok(Answer {
+                    status: 200,
+                    body: b"[]".to_vec(),
+                })
+            })
+        });
+        let port = Nominatim::at(Egress::stand_in(resolve, send), DEFAULT_BASE);
+        assert!(port.lookup("nowhere").await?.is_none());
+        Ok(())
+    }
 }

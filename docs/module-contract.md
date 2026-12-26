@@ -653,6 +653,19 @@ expression is its value. No `RETURN` in the block: inside a `WHERE`, a
 instead of its rows. `cargo test -p xlarge-platform --test it parent_lookups::`
 refuses both, in `.rs` and `.surql` files alike.
 
+**A list in a condition is worked out before the query.**
+`WHERE id IN $ids.map(|$id| type::record('employees', $id))` works the whole
+list out again for every row it reads: 3,000 ids over 3,000 rows took 2.4
+seconds on SurrealDB 4.1.5, and 13 ms with the list in a `LET` first. Write
+`LET $cards = $ids.map(…); SELECT … WHERE id IN $cards`, and mind three things:
+the `LET` is a statement, so the answer is `take(1)`; `.check()` before it keeps
+an id the database refuses an error, where the query alone would find nothing;
+and a plain list may be read by an index, so say `ORDER BY` where the order of
+the rows matters.
+`cargo test -p xlarge-platform --test it source::a_list_in_a_condition` refuses
+a closure over a parameter beside `IN`, `INSIDE` or `CONTAINS`, in `.rs` and
+`.surql` files alike.
+
 **`group` is two fields.** `[[extends.nav]].group` is the menu heading your
 screen hangs under; the top-level `group` is how the module is filed. The menu
 has the previous panel's seven groups, in its order and its colours (spec 007,
