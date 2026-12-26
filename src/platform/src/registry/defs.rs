@@ -25,6 +25,81 @@ pub enum ActionKind {
     Write,
 }
 
+/// How a call that was not refused ended: its answer, and the approval request
+/// it waits for, when it asked for one instead of writing or a call it made
+/// did (`Registry::call`). Several are their ids with a space between them.
+/// Only `approval::waiting_answer` leaves one. Nothing in `answer` says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dispatched {
+    pub answer: serde_json::Value,
+    pub approval: Option<String>,
+    /// What became of it. An action's own answer can hold any field, so this
+    /// is the one place that says it, and the door hands it on as it is.
+    pub became: Became,
+    /// Whether this call was sent again with the same key (`once`) and so ran
+    /// nothing: `became` is then what became of the first one.
+    pub repeat: bool,
+}
+
+/// What became of a call that was not refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Became {
+    /// It was made, and asked nobody.
+    Done,
+    /// Its approval request is not decided, or not carried out yet.
+    Waiting,
+    /// Approved and written. The request is named still, and nothing waits.
+    Approved,
+    /// The approval was refused, or the write was when it ran.
+    Refused,
+}
+
+impl Became {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Waiting => "waiting",
+            Self::Approved => "approved",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+impl Dispatched {
+    /// A call that did what it was asked.
+    pub(crate) fn done(answer: serde_json::Value) -> Self {
+        Self::first(answer, None)
+    }
+
+    /// A call that ran, and the requests it waits for when it asked for any.
+    pub(crate) fn first(answer: serde_json::Value, approval: Option<String>) -> Self {
+        Self {
+            answer,
+            became: match approval {
+                Some(_) => Became::Waiting,
+                None => Became::Done,
+            },
+            approval,
+            repeat: false,
+        }
+    }
+
+    /// The answer for a handler that made this call: the handler's own call
+    /// waits for what this one asked for. `ctx` is the context it was made
+    /// with, which reaches the handler's call from a task of its own too.
+    pub(crate) fn handed_on(self, ctx: &Ctx) -> serde_json::Value {
+        if let Some(requests) = self
+            .approval
+            .as_deref()
+            .filter(|_| self.became != Became::Approved)
+        {
+            ctx.waits_for(requests);
+            super::the_handler_waits_for(requests);
+        }
+        self.answer
+    }
+}
+
 #[derive(Clone)]
 pub struct ActionDef {
     /// `module.verb`, the name a screen, an agent and a URL all use.
@@ -200,6 +275,40 @@ pub struct ReviewField {
     pub format: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lookup: Option<String>,
+    /// Whether a record goes in by something other than its id (`value` of its
+    /// picker).
+    #[serde(skip)]
+    pub coded: bool,
+}
+
+impl ReviewField {
+    /// Whether the field holds a record: a picker of one or of several, or a
+    /// column whose name is read by the code the write accepts.
+    pub fn is_record(&self) -> bool {
+        self.lookup.is_some() || matches!(self.format.as_str(), "record" | "records")
+    }
+}
+
+/// What the build says a field of a write holds (`Registry::field_holds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Holds {
+    /// A record by its id, shown to a person by its name.
+    Record,
+    /// A record by a code of its own, a currency's or an article's: the code
+    /// is what the write takes, and is shown as it is.
+    Coded,
+    /// Words, shown as they are stored. So is a field two forms describe
+    /// differently.
+    Words,
+    /// No form and no manifest of the build says.
+    Unsaid,
+}
+
+impl Holds {
+    /// Whether it is a record, whatever it goes in by.
+    pub fn is_a_record(self) -> bool {
+        matches!(self, Self::Record | Self::Coded)
+    }
 }
 
 /// One screen, as `screen.open` needs it (spec 150). The permission is the
@@ -214,6 +323,9 @@ pub struct ScreenFact {
     pub module: String,
     pub permission: Option<String>,
     pub has_query: bool,
+    /// The read behind a screen about one record, and the field of its input
+    /// the record's id goes in. A person's card names a record through it.
+    pub record: Option<(String, String)>,
     pub reads: bool,
     pub only_writes: bool,
     pub submits: Vec<String>,

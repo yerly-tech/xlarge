@@ -84,6 +84,22 @@ pub(crate) fn text_of(value: &serde_json::Value, field: &str) -> String {
     value[field].as_str().unwrap_or_default().to_string()
 }
 
+/// A command's write, made; or nothing, once the terminal has been told that it
+/// waits: a change the owner put behind an approval has not happened yet.
+pub(crate) async fn made(
+    registry: &xlarge_platform::registry::Registry,
+    ctx: &Ctx,
+    action: &str,
+    input: serde_json::Value,
+) -> Result<Option<serde_json::Value>> {
+    let did = registry.dispatch(ctx, action, input).await?;
+    if let Some(requests) = did.approval {
+        println!("{action} waits for an approval and is not done yet: request {requests}");
+        return Ok(None);
+    }
+    Ok(Some(did.answer))
+}
+
 /// The user commands. Each one opens the tenant it was given and nothing else,
 /// and each one that changes somebody goes through the registry.
 pub(crate) async fn user_command(db: &Db, store: &Store, command: UserCommand) -> Result<()> {
@@ -95,17 +111,20 @@ pub(crate) async fn user_command(db: &Db, store: &Store, command: UserCommand) -
             role,
         } => {
             let (ctx, registry) = as_the_machine(db, store, &tenant).await?;
-            let user = registry
-                .call(
-                    &ctx,
-                    "identity.invite",
-                    serde_json::json!({
-                        "name": name.unwrap_or_else(|| email.clone()),
-                        "email": email,
-                        "role": role.as_str(),
-                    }),
-                )
-                .await?;
+            let Some(user) = made(
+                &registry,
+                &ctx,
+                "identity.invite",
+                serde_json::json!({
+                    "name": name.unwrap_or_else(|| email.clone()),
+                    "email": email,
+                    "role": role.as_str(),
+                }),
+            )
+            .await?
+            else {
+                return Ok(());
+            };
             let email = text_of(&user, "email");
             println!("{email} invited as {}", text_of(&user, "role"));
             print_code(ctx.handle(), &tenant, &email).await
@@ -122,13 +141,16 @@ pub(crate) async fn user_command(db: &Db, store: &Store, command: UserCommand) -
         }
         UserCommand::Role { tenant, email, to } => {
             let (ctx, registry) = as_the_machine(db, store, &tenant).await?;
-            let user = registry
-                .call(
-                    &ctx,
-                    "identity.set_role",
-                    serde_json::json!({ "email": email, "role": to.as_str() }),
-                )
-                .await?;
+            let Some(user) = made(
+                &registry,
+                &ctx,
+                "identity.set_role",
+                serde_json::json!({ "email": email, "role": to.as_str() }),
+            )
+            .await?
+            else {
+                return Ok(());
+            };
             println!(
                 "{} is now {}; their sessions have ended",
                 text_of(&user, "email"),
@@ -148,13 +170,16 @@ pub(crate) async fn user_command(db: &Db, store: &Store, command: UserCommand) -
             };
             // The same rule as anywhere else, and the password itself never
             // reaches the chain: the registry takes it out before writing.
-            let user = registry
-                .call(
-                    &ctx,
-                    "identity.set_password",
-                    serde_json::json!({ "email": email, "password": password }),
-                )
-                .await?;
+            let Some(user) = made(
+                &registry,
+                &ctx,
+                "identity.set_password",
+                serde_json::json!({ "email": email, "password": password }),
+            )
+            .await?
+            else {
+                return Ok(());
+            };
             println!(
                 "{} has a new password; their sessions have ended",
                 text_of(&user, "email")
@@ -206,13 +231,17 @@ pub(crate) async fn user_command(db: &Db, store: &Store, command: UserCommand) -
         }
         UserCommand::Revoke { tenant, email } => {
             let (ctx, registry) = as_the_machine(db, store, &tenant).await?;
-            registry
-                .call(
-                    &ctx,
-                    "identity.revoke",
-                    serde_json::json!({ "email": email }),
-                )
-                .await?;
+            if made(
+                &registry,
+                &ctx,
+                "identity.revoke",
+                serde_json::json!({ "email": email }),
+            )
+            .await?
+            .is_none()
+            {
+                return Ok(());
+            }
             println!("every session of {email} has ended");
             Ok(())
         }

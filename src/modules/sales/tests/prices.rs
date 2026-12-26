@@ -80,9 +80,16 @@ async fn the_first_rule_prices_a_quote_an_order_and_not_a_typed_or_foreign_price
         },
     )
     .await?;
+    // What the person reads before the line is there is what is written.
+    let shown =
+        xlarge_module_sales::actions::line_price(&world.ctx, line_on(&quote.row.id, None)).await?;
+    assert_eq!(shown.quote_label, quote.label);
+    assert_eq!(shown.currency, quote.row.currency);
     let added =
         xlarge_module_sales::actions::add_line(&world.ctx, line_on(&quote.row.id, None)).await?;
+    assert_eq!(added.line.row.position, 1, "asking the price added no line");
     assert_eq!(kurus(added.line.row.unit_price), 40_000);
+    assert_eq!(shown.unit_price, Some(added.line.row.unit_price));
 
     let kept =
         xlarge_module_sales::actions::add_line(&world.ctx, line_on(&quote.row.id, Some("123")))
@@ -113,6 +120,16 @@ async fn the_first_rule_prices_a_quote_an_order_and_not_a_typed_or_foreign_price
         },
     )
     .await?;
+    let unpriced =
+        xlarge_module_sales::actions::line_price(&world.ctx, line_on(&foreign.row.id, None))
+            .await?;
+    assert_eq!(unpriced.quote_label, foreign.label);
+    assert_eq!(unpriced.unit_price, None);
+    let typed =
+        xlarge_module_sales::actions::line_price(&world.ctx, line_on(&foreign.row.id, Some("123")))
+            .await?;
+    assert_eq!(typed.unit_price, Some(d("123")));
+    assert_eq!(typed.currency, "USD");
     let refused =
         xlarge_module_sales::actions::add_line(&world.ctx, line_on(&foreign.row.id, None)).await;
     assert_eq!(

@@ -10,7 +10,7 @@ answers_by_name = ["partners.list"]
 # to wonder whether this module touches something or simply forgot to say.
 [extends]
 schema = []       # fields this module adds to another module's tables
-actions = ["partners.create", "partners.update", "partners.archive", "partners.restore", "partners.list", "partners.suppliers", "partners.get", "partners.similar", "partners.tags", "partners.add_tag", "partners.update_tag", "partners.set_tags", "partners.add_place", "partners.places", "partners.add_bank", "partners.banks", "partners.archive_bank", "partners.duplicates", "partners.merge", "partners.geocode", "partners.fill_from_company", "partners.suggest_address", "partners.map", "partners.by_email", "partners.set_auto_post"]
+actions = ["partners.create", "partners.update", "partners.archive", "partners.restore", "partners.list", "partners.suppliers", "partners.get", "partners.similar", "partners.tags", "partners.add_tag", "partners.update_tag", "partners.set_tags", "partners.add_place", "partners.places", "partners.add_bank", "partners.banks", "partners.archive_bank", "partners.duplicates", "partners.merge_card", "partners.merge", "partners.geocode", "partners.fill_from_company", "partners.suggest_address", "partners.map", "partners.by_email", "partners.set_auto_post"]
 hooks = ["partners.similar_create", "partners.similar_update"]
 events = []       # domain events this module subscribes to
 approvals = []  # this module's actions that wait on somebody else's yes
@@ -156,6 +156,39 @@ show = true
 # Its kind, so a quote is refused for a partner that is only a supplier, by the
 # quote's own schema, through the link (spec 013).
 fields = ["partner.name", "partner.address", "partner.city", "partner.kind", "partner.auto_post"]
+
+# What the card of a prepared merge shows in place of two ids: each partner by
+# its name and code, and which one stays, since the older one does whichever
+# way round they are named. `partners.merge` checks the same answer again.
+[[reviews]]
+action = "partners.merge"
+reads = "partners.merge_card"
+
+[[reviews.fields]]
+field = "id"
+from = "one"
+label = "partners.field.merge_one"
+
+[[reviews.fields]]
+field = "other"
+from = "other"
+label = "partners.field.merge_other"
+
+[[reviews.fields]]
+field = "kept"
+from = "kept"
+label = "partners.field.merge_kept"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"partners.archive_bank" = ["id"]
+"partners.merge" = ["id", "other"]
+"partners.set_tags" = ["tags"]
+
+# A merge's own card, for the person who presses.
+[agent]
+not_a_tool = ["partners.merge_card"]
 
 # What only a person may run here (spec 211 §3): a supplier's bank account is
 # where the company's money goes when it pays that supplier, so adding one or

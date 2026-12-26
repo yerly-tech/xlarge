@@ -71,19 +71,24 @@ pub fn step_traces(answered: &turn::Answered) -> Vec<StepTrace> {
         .as_ref()
         .map(|sent| sent.calls.as_slice())
         .unwrap_or(&[]);
-    let mut next = 0usize;
+    traces(
+        answered,
+        calls.iter().map(|call| (call.tool.as_str(), &call.input)),
+    )
+}
+
+fn traces<'a>(
+    answered: &turn::Answered,
+    mut calls: impl Iterator<Item = (&'a str, &'a Value)>,
+) -> Vec<StepTrace> {
     answered
         .steps
         .iter()
         .enumerate()
         .map(|(at, step)| {
-            let input = calls[next..]
-                .iter()
-                .position(|call| call.tool == step.action)
-                .map(|found| {
-                    next += found + 1;
-                    calls[next - 1].input.clone()
-                });
+            let input = calls
+                .find(|(name, _)| *name == step.action)
+                .map(|(_, input)| input.clone());
             StepTrace {
                 step: at + 1,
                 tool: step.action.clone(),
@@ -211,11 +216,28 @@ impl Calls {
 /// company's ladder refused after the provider had answered and charged it.
 pub(super) struct Metered {
     inner: CompanyProvider,
+    inputs: Mutex<Vec<(String, Value)>>,
 }
 
 impl Metered {
     pub(super) fn new(inner: CompanyProvider) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            inputs: Mutex::default(),
+        }
+    }
+
+    // The request after a press only carries reconstructed references.
+    // Pair steps with the actual replies across the whole question.
+    pub(super) fn steps(&self, answered: &turn::Answered) -> Result<Vec<StepTrace>> {
+        let inputs = self
+            .inputs
+            .lock()
+            .map_err(|_| AppError::internal("eval.inputs"))?;
+        Ok(traces(
+            answered,
+            inputs.iter().map(|(tool, input)| (tool.as_str(), input)),
+        ))
     }
 
     pub(super) fn taken(&self) -> Vec<(u64, u64)> {
@@ -225,6 +247,18 @@ impl Metered {
 
 impl Provider for Metered {
     fn reply<'a>(&'a self, asked: &'a Asked) -> BoxFuture<'a, Result<Reply>> {
-        self.inner.reply(asked)
+        Box::pin(async move {
+            let reply = self.inner.reply(asked).await?;
+            self.inputs
+                .lock()
+                .map_err(|_| AppError::internal("eval.inputs"))?
+                .extend(
+                    reply
+                        .calls
+                        .iter()
+                        .map(|call| (call.tool.clone(), call.input.clone())),
+                );
+            Ok(reply)
+        })
     }
 }

@@ -81,6 +81,7 @@ function watch(page: Page): { asks: () => number; runs: () => number } {
     try {
       const body = request.postDataJSON() as { action?: unknown } | null;
       if (typeof body?.action === "string") action = body.action;
+      else if (body?.action && typeof body.action === "object" && "name" in body.action) action = String(body.action.name);
     } catch {
       return;
     }
@@ -257,7 +258,7 @@ for (const lang of ["tr", "en", "de"] as const) {
         absent(words, canaries);
         absent(await redacted.innerText(), canaries);
 
-        // A quote draft is put in front of the person. Yes does not ask again.
+        // The press creates the draft and asks once for the next step.
         await box.fill(quoteFor(lang, quoted));
         await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
         const confirm = bubble.getByRole("alertdialog", { name: text("action.confirm") });
@@ -271,7 +272,8 @@ for (const lang of ["tr", "en", "de"] as const) {
         const beforeYes = seen.asks();
         await yes.click();
         await expect(confirm).toHaveCount(0);
-        expect(seen.asks()).toBe(beforeYes);
+        await expect.poll(seen.asks).toBe(beforeYes + 1);
+        await expect(bubble).toContainText(text("agents.outcome.taken"));
 
         // The provider is down: the plain message, and both ways forward.
         await box.fill("walk-provider-down");

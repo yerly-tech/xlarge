@@ -42,13 +42,21 @@ import {
   attemptOf,
   intentHolder,
   intentSlot,
-  isRepeated,
+  isMade,
+  learnt,
+  outcomeOf,
   payloadOf,
   withRetryKey,
+  whyNotMade,
   type Attempt,
+  type Outcome,
 } from "./write-key";
 import { newKey } from "./pos-queue";
 import { runPasskey } from "./passkey";
+
+/** What a confirmation card asks for itself. None of these writes a record. */
+const ofTheCard = (action: string) =>
+  action === "agents.ask" || action === "agents.review_status" || action === "agents.review_again";
 
 /** One in-flight stored-card charge. A second click of the same form sends
  *  the same key, so the charge is taken once. Cleared when that charge is
@@ -133,7 +141,8 @@ export type SurfaceEvents = {
 };
 
 /** What an action says it did, in the reader's words (spec 008). */
-export type Told = { code: string; params?: Record<string, string> };
+/** `waits`: it is asked for, and not made yet. */
+export type Told = { code: string; params?: Record<string, string>; waits?: boolean };
 
 /**
  * @param home Where this client opens, asked for rather than held: the menu
@@ -468,6 +477,27 @@ export function createSurface(
     };
   }
 
+  /** Send what carries a retry key, or none, and say what became of it. A key
+   *  whose answer does not say is asked about once more. Without a key there is
+   *  nothing to ask by, and only what the door said counts against it. Nor is
+   *  a sign-in asked about: its code is good once, and it writes no record. */
+  async function askTheDoor(init: RequestInit, atTheDoor = false): Promise<{ response: Response; body: unknown; outcome: Outcome; unmade: boolean }> {
+    const send = () => request(toServer("/api/v1/action"), init);
+    const read = await askedBody(send);
+    if ("failed" in read) throw new Error(read.failed);
+    const { response, body } = read;
+    const keyed = !atTheDoor && new Headers(init.headers).has("idempotency-key");
+    const outcome = response.ok && keyed ? await learnt(response, send) : outcomeOf(response);
+    const unmade = response.ok && (keyed || outcome.became !== "unknown") && !isMade(outcome);
+    return { response, body, outcome, unmade };
+  }
+
+  /** What a write's key is worth after its answer. */
+  function attemptAfter(response: Response, body: unknown, outcome: Outcome, unmade: boolean, atTheDoor?: boolean): Attempt {
+    if (!response.ok) return attemptOf(response.status, errorOf(body).code, atTheDoor);
+    return unmade && outcome.became === "unknown" ? "uncertain" : "landed";
+  }
+
   /** Send an action, then follow wherever the screen said to go next.
    *  Answers whether it went through: false when it was refused, whether on a
    *  field, on the screen or at the door. */
@@ -478,6 +508,7 @@ export function createSurface(
     from?: string,
     fromPalette = false,
     refused?: (error: AppError) => void,
+    review?: import("./assistant-step").ReviewRequest,
   ): Promise<boolean> {
     // Every screen asked for is numbered, and a refresh is known by its own
     // number rather than by a flag: a person who pressed back while their
@@ -551,29 +582,24 @@ export function createSurface(
         context: sent,
       },
     };
-    const retry = retryHeaders(action, from, context ?? {});
-    const read = await askedBody(() =>
-      request(toServer("/api/v1/action"), {
-        method: "POST",
-        headers: retry.headers,
-        body: JSON.stringify(payload),
-      }),
-    );
-    if ("failed" in read) {
+    const retry = review && (review.key || ofTheCard(action))
+      ? { headers: review.key ? withRetryKey(headers(), review.key) : headers(), atTheDoor: false, finish: (_attempt: Attempt) => {} }
+      : retryHeaders(action, from, context ?? {});
+    const read = await askTheDoor({ method: "POST", headers: retry.headers, body: JSON.stringify(payload) }, retry.atTheDoor)
+      .catch(() => null);
+    if (!read) {
       // The answer never arrived. The same press sends the same key.
       retry.finish("uncertain");
       if (turn !== 0) lostTurn = turn;
-      (refused ?? setNotice)({ code: read.failed });
+      (refused ?? setNotice)({ code: "shell.failed" });
       return false;
     }
-    const { response, body } = read;
-    if (response.ok && !refused && opened === generation && (after || screenNext(body))) {
+    const { response, body, outcome, unmade } = read;
+    if (response.ok && (!unmade || outcome.became === "waiting") && !refused && opened === generation && (after || screenNext(body))) {
       // The page is read again after this, and the write is over once it is.
       unshown.push({ turn: screenTurn, settle: () => retry.finish("landed") });
     } else {
-      retry.finish(
-        response.ok ? "landed" : attemptOf(response.status, errorOf(body).code, retry.atTheDoor),
-      );
+      retry.finish(attemptAfter(response, body, outcome, unmade, retry.atTheDoor));
     }
 
     // No session, or one the server no longer honours. Whatever was being
@@ -613,7 +639,8 @@ export function createSurface(
         refused(errorOf(body));
         return false;
       }
-      events.acted?.(action);
+      review?.receive((body ?? {}) as Record<string, unknown>, outcome);
+      if (!ofTheCard(action)) events.acted?.(action);
       return true;
     }
 
@@ -650,7 +677,22 @@ export function createSurface(
       return false;
     }
 
+    // Answered, and not made: what the answer holds is no record. One that
+    // waits is asked for, so the screen goes on; one that was refused, or that
+    // nobody can say of, leaves what was typed where it is.
+    if (unmade && outcome.became !== "waiting") {
+      setNotice({ code: whyNotMade(outcome) });
+      return false;
+    }
+
     if (once) chargeKeys.delete(chargeSlot(context));
+
+    if (unmade) {
+      events.acted?.(action);
+      if (opened === generation) await goOn(after);
+      setTold({ code: whyNotMade(outcome), waits: true });
+      return true;
+    }
 
     // A screen answers with messages; a record answers with itself.
     if (Array.isArray(body)) {
@@ -687,7 +729,7 @@ export function createSurface(
     // A write sent again after it had already landed (spec 032). The door
     // kept the id, not the first answer. A session's secret was that answer,
     // so it cannot be finished from here; the next press is a new intent.
-    if (isRepeated(body)) {
+    if (outcome.repeat) {
       const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
       setAnswer(record);
       events.acted?.(action);
@@ -695,19 +737,7 @@ export function createSurface(
         setNotice({ code: "shell.failed" });
         return false;
       }
-      if (opened === generation) {
-        if (after === BACK) {
-          window.history.back();
-        } else if (after) {
-          const onwards =
-            after.startsWith("screen:") && typeof about === "object" && about !== null
-              ? (about as Record<string, unknown>)
-              : undefined;
-          await dispatch(after, onwards);
-        } else {
-          await again();
-        }
-      }
+      if (opened === generation) await goOn(after);
       return true;
     }
     // A sign-in that waits for its second step (spec 031) answers with a
@@ -799,6 +829,22 @@ export function createSurface(
     return true;
   }
 
+  /** After a write whose answer is not to be shown: where the screen says to
+   *  go, or the same screen read again. */
+  async function goOn(after: string | undefined): Promise<void> {
+    if (after === BACK) {
+      window.history.back();
+    } else if (after) {
+      const onwards =
+        after.startsWith("screen:") && typeof about === "object" && about !== null
+          ? (about as Record<string, unknown>)
+          : undefined;
+      await dispatch(after, onwards);
+    } else {
+      await again();
+    }
+  }
+
   /**
    * A screen taken away as a file: `export:<screen>?shape=<shape>`.
    *
@@ -874,6 +920,10 @@ export function createSurface(
     });
     const body = (await response.json()) as { id?: unknown } & AppError;
     if (!response.ok) throw body;
+    // An upload somebody has to agree to is no file yet: what it answered with
+    // is the request's id.
+    const outcome = outcomeOf(response);
+    if (outcome.became !== "unknown" && !isMade(outcome)) throw { code: whyNotMade(outcome) } as AppError;
     return String(body.id);
   }
 
@@ -1052,13 +1102,12 @@ export function createSurface(
     };
     let settled = false;
     try {
-      const response = await request(toServer("/api/v1/action"), {
+      const { response, body, outcome, unmade } = await askTheDoor({
         method: "POST",
         headers: retry.headers,
         body: JSON.stringify(payload),
       });
-      const body = await response.json();
-      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
+      retry.finish(attemptAfter(response, body, outcome, unmade));
       settled = true;
       if (response.status === 401) {
         setToken(null);
@@ -1067,8 +1116,11 @@ export function createSurface(
         return null;
       }
       if (!response.ok) return body as AppError;
+      const waits = unmade && outcome.became === "waiting";
+      if (unmade && !waits) return { code: whyNotMade(outcome) } as AppError;
       events.acted?.(action);
       await again();
+      if (waits) setTold({ code: whyNotMade(outcome), waits });
       return null;
     } finally {
       if (!settled) retry.finish("uncertain");
@@ -1095,19 +1147,20 @@ export function createSurface(
     };
     const retry = retryHeaders(action, "ask", context, lang);
     try {
-      const response = await request(toServer("/api/v1/action"), {
+      const { response, body: read, outcome, unmade } = await askTheDoor({
         method: "POST",
         headers: retry.headers,
         body: JSON.stringify(payload),
       });
-      const body = (await response.json()) as Record<string, unknown>;
-      retry.finish(response.ok ? "landed" : attemptOf(response.status, errorOf(body).code));
+      const body = read as Record<string, unknown>;
+      retry.finish(attemptAfter(response, body, outcome, unmade));
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();
         await dispatch(SIGN_IN);
         return { refused: body as AppError };
       }
+      if (unmade) return { refused: { code: whyNotMade(outcome) } as AppError };
       return response.ok ? { answer: body } : { refused: body as AppError };
     } catch {
       retry.finish("uncertain");
@@ -1258,7 +1311,7 @@ export function createSurface(
   const ctx: RenderContext = {
     model,
     dispatch: (action, context, after) => void dispatch(action, context, after),
-    send: (action, context, after, from, refused) => dispatch(action, context, after, from, false, refused),
+    send: (action, context, after, from, refused, review) => dispatch(action, context, after, from, false, refused, review),
     section,
     about: () => about,
     upload,

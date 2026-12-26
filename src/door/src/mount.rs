@@ -191,6 +191,8 @@ impl Mount {
         let manifests = self.manifests()?;
         for manifest in &manifests {
             registry.gate_actions(&manifest.key, &manifest.gates)?;
+            registry.declare_reviews(&manifest.key, &manifest.reviews)?;
+            registry.declare_records(&manifest.key, &manifest.records)?;
         }
         // Some queries are supplied by the host. Omit their screens when
         // absent, before checking the promises made by spoken declarations.

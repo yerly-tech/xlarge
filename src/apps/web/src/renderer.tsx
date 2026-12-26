@@ -21,11 +21,11 @@ import { count, decimal, minorUnits, moment, money, monthDay } from "./workspace
 import { defaultOf, draftKey, refusals } from "./checks";
 import { Icon } from "./icons";
 import { ACCENT, accentOf, toneOf, type Tone } from "./look";
-import { headers } from "./session";
+import { headers, token } from "./session";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
 import { language, loadWholeWords, t } from "./i18n";
-import { confirmation, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
+import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
 import { Badge } from "./components/badge";
@@ -435,11 +435,37 @@ type AgentStep = ReviewStep & {
  *  to take. Drawn by the product from the answer, never by the model. */
 function Steps(props: Props): JSX.Element {
   const p = () => props.component.properties ?? {};
-  const answered = () => props.ctx.answer();
+  type Result = Record<string, unknown>;
+  const [continuation, setContinuation] = createSignal<{ original: unknown; body: Result } | null>(null);
+  const answered = () => {
+    const more = continuation();
+    return more && more.original === props.ctx.answer() ? more.body : props.ctx.answer();
+  };
   const steps = () =>
     (answered()?.[String(p().answer ?? "steps")] as AgentStep[] | undefined) ?? [];
   const [asking, setAsking] = createSignal<AgentStep | null>(null);
   const [taken, setTaken] = createSignal<AgentStep[]>([]);
+  const batch = createMemo(() => {
+    const original = props.ctx.answer();
+    const here = answered();
+    const session = token();
+    if (!here || !steps().some((step) => step.outcome === "waiting")) return;
+    const group = reviewBatch({ steps: steps(), resume: here.resume as Resume }, props.ctx.send,
+      () => answered() === here && token() === session,
+      (body) => setContinuation({ original, body }));
+    window.addEventListener("pagehide", group.stop);
+    onCleanup(() => {
+      window.removeEventListener("pagehide", group.stop);
+      group.stop();
+    });
+    return group;
+  });
+  const decision = (step: AgentStep) => {
+    const state = batch()?.card(step)?.state();
+    return state === "approval" || state === "approved" || state === "refused" || state === "unknown" ? state : undefined;
+  };
+  const cancelled = (step: AgentStep) => batch()?.card(step)?.state() === "cancelled";
+  const failed = (step: AgentStep) => batch()?.card(step)?.state() === "failed";
   // A write has its words in the chain's dictionary; a read is a look, into
   // the module's own list when its menu names one.
   const named = (action: string) => {
@@ -457,12 +483,13 @@ function Steps(props: Props): JSX.Element {
   // person, or else the last one. Marked by a shape and by aria-current, never
   // by colour alone. Each step's own outcome is the server's.
   const current = () => {
-    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !taken().includes(step));
+    const waiting = steps().findIndex((step) => step.outcome === "waiting" && !decision(step) && !taken().includes(step) && !cancelled(step) && !failed(step));
     return waiting >= 0 ? waiting : steps().length - 1;
   };
   const stateOf = (step: AgentStep) =>
-    step.outcome === "waiting" && taken().includes(step) ? "taken" : step.outcome;
-  const MARK: Record<string, string> = { done: "check", taken: "check", refused: "x", waiting: "circle" };
+    decision(step) ?? (failed(step) || cancelled(step) ? "refused" :
+    step.outcome === "waiting" && taken().includes(step) ? "taken" : step.outcome);
+  const MARK: Record<string, string> = { done: "check", taken: "check", approved: "check", refused: "x", waiting: "circle" };
   return (
     <Show when={answered() && Array.isArray(answered()?.[String(p().answer ?? "steps")])}>
       <section class="flex flex-col gap-3" aria-live="polite">
@@ -500,9 +527,9 @@ function Steps(props: Props): JSX.Element {
                         <Show when={step.outcome === "refused"}>
                           <Badge tone="danger">{props.ctx.t(step.code ?? "agents.outcome.refused")}</Badge>
                         </Show>
-                        <Show when={step.outcome === "waiting"}>
+                        <Show when={step.outcome === "waiting" && !failed(step) && !decision(step)}>
                           <Show
-                            when={taken().includes(step)}
+                            when={taken().includes(step) || cancelled(step)}
                             fallback={
                               <>
                                 <Badge tone="warning">{props.ctx.t("agents.outcome.waiting")}</Badge>
@@ -518,7 +545,7 @@ function Steps(props: Props): JSX.Element {
                             }
                           >
                             <span tabindex="-1" ref={(element) => queueMicrotask(() => element.focus())}>
-                              <Badge tone="success">{props.ctx.t("agents.outcome.taken")}</Badge>
+                              <Badge tone={cancelled(step) ? "warning" : "success"}>{props.ctx.t(cancelled(step) ? "agents.outcome.cancelled" : "agents.outcome.taken")}</Badge>
                             </span>
                           </Show>
                         </Show>
@@ -534,10 +561,10 @@ function Steps(props: Props): JSX.Element {
                           )}
                         </Show>
                       </div>
-                      <Show when={asking() === step}>
+                      <Show when={asking() === step || decision(step)}>
                         <StepReview
                           step={step}
-                          card={confirmation(step, props.ctx.send)}
+                          card={batch()?.card(step) ?? confirmation(step, props.ctx.send)}
                           onClose={(done) => {
                             if (done) setTaken((previous) => [...previous, step]);
                             setAsking((current) => current === step ? null : current);
@@ -589,6 +616,7 @@ export function StepReview(props: {
   onClose?: (done: boolean) => void;
 }): JSX.Element {
   const card = props.card;
+  const step = card.step;
   const description = createUniqueId();
   const previous = document.activeElement;
   let submitted = false;
@@ -618,7 +646,8 @@ export function StepReview(props: {
     const fallback = label(`${props.step.action.split(".")[0]}.field.${snake}`, readable);
     return code && code !== key ? label(code, fallback) : fallback;
   };
-  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string): JSX.Element => {
+  const display = (value: unknown, format?: string, columns?: Record<string, ReviewColumn>, lookup?: string, currency?: string, inRow = false): JSX.Element => {
+    if (value === "[unnamed]") return t("agents.step.unnamed");
     if (value === "[personal]" || value === "[masked]" || value === "[redacted]") return t("agents.step.hidden");
     if (typeof value === "string" && lookup) return <ReviewName lookup={lookup} code={value} />;
     if (typeof value === "boolean") return t(value ? "agents.step.yes" : "agents.step.no");
@@ -626,12 +655,13 @@ export function StepReview(props: {
       if (!value.length) return "[]";
       return (
         <ol class="list-decimal space-y-2 ps-5">
-          <For each={value}>{(row) => <li>{display(row, format, columns)}</li>}</For>
+          <For each={value}>{(row) => <li>{display(row, format, columns, undefined, undefined, true)}</li>}</For>
         </ol>
       );
     }
     if (value && typeof value === "object") {
-      const entries = presentFields(value);
+      // A row is written whole, so an empty cell of it removes nothing.
+      const entries = presentFields(value, !inRow && clearsFields(props.step.action));
       if (!entries.length) return "{}";
       return (
         <dl class="grid min-w-0 gap-1">
@@ -639,7 +669,8 @@ export function StepReview(props: {
             {([key, item]) => (
               <div class="min-w-0">
                 <dt class="font-semibold">{fieldLabel(key, columns?.[key]?.label)}</dt>
-                <dd>{display(item, columns?.[key]?.format, undefined, columns?.[key]?.lookup)}</dd>
+                <dd>{item == null || item === "" ? t("agents.step.removed")
+                  : display(item, columns?.[key]?.format, undefined, columns?.[key]?.lookup, undefined, inRow)}</dd>
               </div>
             )}
           </For>
@@ -648,10 +679,29 @@ export function StepReview(props: {
     }
     if (value == null || value === "") return "";
     const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-    return shown(value, format || (date ? "date" : ""), props.step.input.currency) || String(value);
+    const words = shown(value, format || (date ? "date" : ""), currency ?? props.step.input.currency) || String(value);
+    // A price keeps every place it has, so its currency stands beside it.
+    return format === "decimal" && currency ? `${words} ${currency}` : words;
   };
   return (
-    <Show when={card.state() !== "cancelled"}>
+    <Show when={card.state() !== "cancelled"} fallback={<p>{t("agents.outcome.cancelled")}</p>}>
+      <Show when={card.state() !== "failed"} fallback={
+        <p role="alert">{card.error()?.code === "shell.failed" || card.error()?.code === "once.in_flight"
+          ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
+      }>
+      <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved" || card.state() === "unknown"}>
+        <Show when={props.step.companyName}>
+          <p>{t("agents.review_in", { company: props.step.companyName! })}</p>
+        </Show>
+        <p role="status">{t(card.state() === "approval" ? "agents.approval_waiting" :
+          card.state() === "approved" ? "agents.approval_done" :
+          card.state() === "unknown" ? "shell.write_unknown" : "agents.approval_refused")}</p>
+        <Show when={(card.state() === "approval" || card.state() === "unknown") && card.canCheck}>
+          <button type="button" class="xl-button" disabled={card.checking()} onClick={card.check}>{t("agents.check_approval")}</button>
+          <Show when={card.error()}>{(reason) => <p role="alert">{t(reason().code, reason().params)}</p>}</Show>
+        </Show>
+      </Show>
+      <Show when={card.state() === "ready" || card.state() === "sending" || card.state() === "taken"}>
       <Show when={card.state() !== "taken"} fallback={<p tabindex="-1" ref={focusAnswer}>{t("agents.outcome.taken")}</p>}>
         <div
           role="alertdialog"
@@ -666,24 +716,40 @@ export function StepReview(props: {
         >
           <div id={description} class="w-full min-w-0">
             <p class="xl-confirm-words">
-              {t("action.confirm")} — {label(`audit.action.${props.step.action}`, props.step.action)}
+              {t("agents.outcome.waiting")} — {label(`audit.action.${props.step.action}`, props.step.action)}
             </p>
+            <Show when={props.step.companyName}>
+              <p>{t("agents.review_in", { company: props.step.companyName! })}</p>
+            </Show>
             <Show when={props.step.outcome === "waiting"}>
               <dl class="grid w-full min-w-0 gap-1">
-                <For each={fieldsOf(props.step)}>
+                <For each={fieldsOf(step())}>
                   {(field) => (
                     <div class="min-w-0">
                       <dt class="font-semibold">{fieldLabel(field.key, field.label)}</dt>
-                      <dd class="whitespace-pre-wrap">{display(field.value, field.format, field.columns)}</dd>
+                      <dd class="whitespace-pre-wrap">{field.removed ? t("agents.step.removed") : display(field.value, field.format, field.columns, undefined, field.currency)}</dd>
+                      <For each={field.records}>
+                        {(record) => <dd class="text-xl-muted" data-step-record>{t("agents.step.record", record)}</dd>}
+                      </For>
+                      <Show when={field.twice}>
+                        <dd class="text-xl-danger" data-step-twice>{t("agents.step.field_twice")}</dd>
+                      </Show>
+                      <Show when={field.unknown}>
+                        <dd class="text-xl-danger" data-step-unknown>{t("agents.step.unknown_field")}</dd>
+                      </Show>
                     </div>
                   )}
                 </For>
               </dl>
             </Show>
           </div>
+          <Show when={step().blocked}>
+            {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason())}</p>}
+          </Show>
           <Show when={card.error()}>
             {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason().code, reason().params)}</p>}
           </Show>
+          <Show when={!step().blocked}>
           <button
             type="button"
             class="xl-button xl-button-danger"
@@ -691,17 +757,19 @@ export function StepReview(props: {
             onClick={async () => {
               submitted = true;
               if (await card.take()) props.onClose?.(true);
+              else if (["approval", "approved", "refused", "unknown"].includes(card.state())) props.onClose?.(false);
               if (props.step.outcome !== "waiting") restoreFocus();
             }}
           >
             {t("action.yes_go_ahead")}
           </button>
+          </Show>
           <button
             type="button"
             class="xl-button"
             disabled={busy()}
             onClick={() => {
-              if (!card.cancel()) return;
+              if (!(props.onClose ? card.dismiss() : card.cancel())) return;
               props.onClose?.(false);
               restoreFocus();
             }}
@@ -709,6 +777,8 @@ export function StepReview(props: {
             {t("action.cancel")}
           </button>
         </div>
+      </Show>
+      </Show>
       </Show>
     </Show>
   );

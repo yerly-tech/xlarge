@@ -58,7 +58,7 @@ async function enableAsking(page: Page, token: string) {
   }
 }
 
-test("review a waiting step by keyboard, cancel, retry a refusal and send once", async ({ page }) => {
+test("review a waiting step by keyboard, cancel, retry a refusal and send once", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const token = await signIn(page);
   const text = await labels(page);
@@ -71,6 +71,8 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
       amount: { label: "invoice.field.amount", value: input.amount, format: "decimal" },
       partner: { label: "sales.field.partner", value: "Acme" },
       phone: { value: "[masked]" },
+      // Worked out by the server for the card: nobody typed it.
+      unitPrice: { label: "sales.field.unit_price", value: "42.5075", format: "decimal", currency: "EUR" },
     },
   };
   const writes: unknown[] = [];
@@ -78,12 +80,12 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
     const body = route.request().postDataJSON();
     const call = typeof body.action === "string" ? body : body.action;
     if (["agents.ask", "help.ask"].includes(call.name ?? call.action)) {
-      return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
+      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step] } });
     }
     if ((call.name ?? call.action) !== step.action) return route.continue();
     writes.push(call.context);
     if (writes.length === 1) return route.fulfill({ status: 422, json: { code: "action.bad_input" } });
-    return route.fulfill({ json: null });
+    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: null });
   });
   await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
   const bubble = page.getByRole("dialog", { name: text("helper.title") });
@@ -97,6 +99,7 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   await expect(card).toContainText("22.12.2026");
   await expect(card).toContainText("Acme");
   await expect(card.getByText("1.234,50", { exact: true })).toBeVisible();
+  await expect(card.getByText("42,5075 EUR", { exact: true })).toBeVisible();
   await expect(card).toContainText("Extra");
   await expect(card).toContainText(input.extra);
   await expect(card).not.toContainText("private");
@@ -118,8 +121,40 @@ test("review a waiting step by keyboard, cancel, retry a refusal and send once",
   expect(writes).toEqual([input, input]);
 });
 
+test("a card says what will be removed, and one that cannot be shown whole has no press", { tag: "@path" }, async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  await enableAsking(page, token);
+  const change = { action: "partners.update", outcome: "waiting", input: { id: "7", note: null }, preview: { id: { value: "Acme" } } };
+  let step: object = change;
+  await page.route("**/api/v1/action", async (route) => {
+    const { action } = route.request().postDataJSON();
+    if (["agents.ask", "help.ask"].includes(typeof action === "string" ? action : action.name)) {
+      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step] } });
+    }
+    return route.continue();
+  });
+  await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+  const bubble = page.getByRole("dialog", { name: text("helper.title") });
+  const card = bubble.getByRole("alertdialog", { name: text("action.confirm") });
+  const press = card.getByRole("button", { name: text("action.yes_go_ahead") });
+  const ask = async () => {
+    await bubble.getByRole("textbox", { name: text("helper.ask") }).fill("change the partner");
+    await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+  };
+  await ask();
+  await expect(card).toContainText(text("agents.step.removed"));
+  await expect(press).toBeVisible();
+  await card.getByRole("button", { name: text("action.cancel") }).click();
+  step = { ...change, blocked: "agents.card_unnamed", preview: { id: { value: "[unnamed]" } } };
+  await ask();
+  await expect(card.getByRole("alert")).toContainText(text("agents.card_unnamed"));
+  await expect(card).toContainText(text("agents.step.unnamed"));
+  await expect(press).toHaveCount(0);
+});
+
 for (const source of ["bubble", "form"] as const) {
-  test(`a lost answer and an in-flight retry create one partner from the ${source}`, async ({ page }) => {
+  test(`a lost answer and an in-flight retry create one partner from the ${source}`, { tag: "@path" }, async ({ page }) => {
     const token = await signIn(page);
     const text = await labels(page);
     const name = `Retry ${unique()}`;
@@ -130,7 +165,7 @@ for (const source of ["bubble", "form"] as const) {
       const { action } = request.postDataJSON();
       const called = typeof action === "string" ? action : action.name;
       if (called === "agents.ask" || called === "help.ask") {
-        return route.fulfill({ json: { covered: true, used: [], steps: [step] } });
+        return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step] } });
       }
       if (called !== step.action) return route.continue();
       keys.push(await request.headerValue("idempotency-key"));
@@ -178,7 +213,7 @@ for (const source of ["bubble", "form"] as const) {
   });
 }
 
-test("the first waiting card keeps focus and shows each journal line", async ({ page }) => {
+test("the first waiting card keeps focus and shows each journal line", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const token = await signIn(page);
   const text = await labels(page);
@@ -213,7 +248,7 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   await page.route("**/api/v1/action", (route) => {
     const { action } = route.request().postDataJSON();
     if (action !== "agents.ask" && action !== "help.ask") return route.continue();
-    return route.fulfill({ json: { covered: true, used: [], steps: [step, step] } });
+    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step, step] } });
   });
   await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
   const bubble = page.getByRole("dialog", { name: text("helper.title") });
@@ -252,3 +287,75 @@ test("the first waiting card keeps focus and shows each journal line", async ({ 
   await expect(cards).toHaveCount(0);
   await expect(bubble.getByText(text("agents.outcome.taken"), { exact: true }).last()).toBeFocused();
 });
+
+for (const leave of ["cancel", "close", "reload", "second tab", "lost answer", "session ended", "continue"]) {
+  test(`a prepared write in the bubble — ${leave}`, { tag: "@path" }, async ({ page, context }) => {
+    const token = await signIn(page);
+    const text = await labels(page);
+    await enableAsking(page, token);
+    const resume = { conversation: unique(), rights: "sales.drafting_quotes", keys: [unique()] };
+    const step = { action: "sales.create_quote", outcome: "waiting", input: { partner: "customer" } };
+    const writes: string[] = [];
+    let continued = 0;
+    await context.route("**/api/v1/action", async (route) => {
+      const request = route.request();
+      const body = request.postDataJSON();
+      const call = typeof body.action === "string" ? body : body.action;
+      const name = call.name ?? call.action;
+      if (name === "agents.ask" || name === "help.ask") {
+        if (call.context.resume) {
+          continued++;
+          expect(call.context.resume).toEqual(resume);
+          return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { steps: [{ ...step, action: "sales.add_line" }],
+            resume: { ...resume, keys: [unique()] } } });
+        }
+        return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { covered: true, used: [], steps: [step], resume } });
+      }
+      if (!["sales.create_quote", "sales.add_line"].includes(name)) return route.continue();
+      writes.push(name);
+      expect(await request.headerValue("idempotency-key")).toBe(resume.keys[0]);
+      if (leave === "lost answer") return route.abort();
+      if (leave === "session ended") return route.fulfill({ status: 401, json: { code: "auth.required" } });
+      return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { id: "made" } });
+    });
+    await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+    const bubble = page.getByRole("dialog", { name: text("helper.title") });
+    await bubble.getByRole("textbox", { name: text("helper.ask") }).fill("prepare a quote");
+    await bubble.getByRole("button", { name: text("agents.action.ask"), exact: true }).click();
+    const card = bubble.getByRole("alertdialog");
+    await expect(card).toBeVisible();
+    expect(writes).toEqual([]);
+    if (leave === "cancel") {
+      await card.getByRole("button", { name: text("action.cancel") }).click();
+      await expect(bubble).toContainText(text("agents.outcome.cancelled"));
+    } else if (leave === "close") {
+      await page.keyboard.press("Escape");
+      await expect(bubble).toBeHidden();
+      await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
+      await expect(bubble).toContainText(text("agents.outcome.cancelled"));
+    } else if (leave === "reload" || leave === "second tab") {
+      const next = leave === "reload" ? page : await context.newPage();
+      if (next === page) await page.reload();
+      else await signIn(next);
+      await expect(next.getByRole("button", { name: text("helper.open"), exact: true })).toBeVisible();
+      await expect(next.locator("[data-waiting-step]")).toHaveCount(0);
+    } else {
+      await card.getByRole("button", { name: text("action.yes_go_ahead") }).evaluate((button) => {
+        (button as HTMLElement).click();
+        (button as HTMLElement).click();
+      });
+      if (leave === "continue") {
+        await expect(bubble).toContainText(text("agents.outcome.taken"));
+        await expect(card).toHaveCount(1);
+        await expect.poll(() => continued).toBe(1);
+      } else if (leave === "lost answer") {
+        await expect(bubble).toContainText(text("agents.outcome.uncertain"));
+      } else {
+        await expect(card).toBeHidden();
+      }
+      expect(writes).toEqual([step.action]);
+    }
+    expect(continued).toBe(leave === "continue" ? 1 : 0);
+    expect(writes.length).toBe(["lost answer", "session ended", "continue"].includes(leave) ? 1 : 0);
+  });
+}

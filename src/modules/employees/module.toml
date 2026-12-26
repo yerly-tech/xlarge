@@ -351,3 +351,13 @@ kind = "datetime"
 filter = true
 sort = true
 show = true
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"employees.set_position_skill" = ["position", "skill"]
+"employees.set_skill" = ["employee", "skill", "id"]
+"employees.set_tags" = ["tags"]
+"employees.take_off_position_skill" = ["id"]
+"employees.take_off_resume" = ["id"]
+"employees.take_off_skill" = ["id"]

@@ -153,11 +153,11 @@ pub async fn issue(ctx: &Ctx, input: Moving) -> Result<serde_json::Value> {
         Some(&company),
     )
     .await?;
-    Ok(serde_json::json!({
-        "request": request,
-        "waiting": true,
-        "said": { "code": "stock.issue_waiting" },
-    }))
+    Ok(approval::waiting_answer(
+        ctx,
+        &request,
+        serde_json::json!({ "said": { "code": "stock.issue_waiting" } }),
+    ))
 }
 
 async fn location_kind(handle: &Handle, location: &str) -> Result<Option<String>> {

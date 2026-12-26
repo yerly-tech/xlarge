@@ -2,22 +2,43 @@ use crate::context::Ctx;
 use crate::error::{AppError, Result};
 
 use super::{
-    ActionKind, CALLING, DECIDE, DECLARED, Gate, Registry, When, complain_if_it_remembered,
-    conceal, is_unnamed, record, record_a_read, redact, said_it_changed_nothing,
-    said_it_is_a_preference, the_guest_s_record,
+    ASKED, ActionKind, CALLING, DECIDE, DECLARED, Dispatched, Gate, Registry, When,
+    complain_if_it_remembered, conceal, is_unnamed, record, record_a_read, redact,
+    said_it_changed_nothing, said_it_is_a_preference, the_guest_s_record,
 };
 
 impl Registry {
     /// Run an action. The one place a call enters the product, whoever sent it.
+    ///
+    /// Called from inside a handler, a write that asks for an approval makes
+    /// the handler's own call wait for that request too: a handler that hands
+    /// its input on has made nothing while its child only asked. One that goes
+    /// on by itself says so by calling [`Registry::dispatch`].
     pub async fn call(
         &self,
         ctx: &Ctx,
         name: &str,
         input: serde_json::Value,
     ) -> Result<serde_json::Value> {
+        self.dispatch(ctx, name, input)
+            .await
+            .map(|did| did.handed_on(ctx))
+    }
+    /// Run an action and say whether the write was made or waits for an
+    /// approval. From inside a handler this is the explicit way: the caller is
+    /// told that its child waits, and its own outcome is its own.
+    pub async fn dispatch(
+        &self,
+        ctx: &Ctx,
+        name: &str,
+        input: serde_json::Value,
+    ) -> Result<Dispatched> {
         // A collision a write did not retry, or retried past its time, is
         // nobody's mistake and changed nothing: busy, try again (spec 141).
-        self.call_once(ctx, name, input, false)
+        // What a hook or a rule asks for on the way is not the handler's that
+        // made this call, so its slot is out of reach until a handler runs.
+        ASKED
+            .scope(Default::default(), self.call_once(ctx, name, input, false))
             .await
             .map_err(crate::db::spent)
     }
@@ -29,7 +50,7 @@ impl Registry {
         name: &str,
         input: serde_json::Value,
         approved: bool,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<Dispatched> {
         // The door streams the list this call returns. A list this call asks
         // for itself stays a value, so the caller can read its rows (spec 176).
         let _entered = crate::page::enter_call();
@@ -115,7 +136,9 @@ impl Registry {
                 Gate::None => "confirm",
                 class => class.as_str(),
             };
-            return crate::proposal::propose(ctx, def, gate, input).await;
+            return crate::proposal::propose(ctx, def, gate, input)
+                .await
+                .map(Dispatched::done);
         }
         // A script never answers the question a confirm is. The person who
         // approved the script is not sitting at that call.
@@ -126,6 +149,18 @@ impl Registry {
                 "refused: a script asked for something that needs a person"
             );
             return Err(AppError::forbidden("scripts.needs_the_person").with("action", def.name));
+        }
+        // A press on an assistant's card is refused when what the module
+        // works out for it is no longer what the card showed (`crate::review`):
+        // before a second person is asked, and before the action runs. The
+        // action checks once more with the values it writes.
+        if let Some(review) = self.review_of(def.name)
+            && let Some(shown) = crate::review::seen(def.name)
+        {
+            let now = Box::pin(self.call_once(ctx, &review.reads, input.clone(), false)).await?;
+            if crate::review::digest(&now.answer) != shown {
+                return Err(crate::review::moved());
+            }
         }
         // What an agent's write does decides the rest: whatever it reaches
         // that posts, pays, sends or publishes refuses at that line, though no
@@ -143,7 +178,7 @@ impl Registry {
         def: &super::ActionDef,
         input: serde_json::Value,
         approved: bool,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<Dispatched> {
         let input = the_guest_s_record(ctx, input)?;
 
         // One sent without a name (spec 129) says nobody's, here too.
@@ -244,7 +279,9 @@ impl Registry {
         approved: bool,
         shown: serde_json::Value,
         opened: Option<&crate::audit::Opened>,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<Dispatched> {
+        // What was asked for, by this call and no other: `ctx` is this call's.
+        let asked = |answer| Dispatched::first(answer, ctx.waiting_for());
         // A write of many records at once waits for a second person's yes
         // where the owner gave `platform.bulk` a tier (spec 133): asked here,
         // once every guard and before-hook agreed, so what is asked is what
@@ -256,7 +293,7 @@ impl Registry {
             && let Some(waiting) = crate::approval::asked_for_many(ctx, def.name, &input).await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
-            return Ok(waiting);
+            return Ok(asked(waiting));
         }
         // Any write the owner put behind a second person's yes (spec 134):
         // asked here, after the guards and the before-hooks, as a write of
@@ -272,7 +309,7 @@ impl Registry {
             && let Some(waiting) = crate::approval::asked_for_any(ctx, def.name, &input).await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
-            return Ok(waiting);
+            return Ok(asked(waiting));
         }
 
         // A read that runs past its deadline is cut off and says so. A write is
@@ -286,37 +323,35 @@ impl Registry {
             .map(|def| def.permission)
             .chain(self.tables.declared.iter().copied())
             .collect();
-        let result = CALLING
-            .scope(
-                self.clone(),
-                DECLARED.scope(declared, async {
-                    if def.kind == ActionKind::Read {
-                        let deadline = self.read_budget(crate::db::READ_DEADLINE);
-                        match tokio::time::timeout(
-                            deadline,
-                            (def.handler)(ctx.clone(), input.clone()),
-                        )
-                        .await
-                        {
-                            Ok(result) => result,
-                            Err(_) => {
-                                tracing::warn!(
-                                    action = def.name,
-                                    tenant = ctx.tenant().as_str(),
-                                    millis = deadline.as_millis() as u64,
-                                    "a read ran past its deadline and was cut off"
-                                );
-                                Err(AppError::took_too_long("action.took_too_long")
-                                    .with("action", def.name)
-                                    .with("seconds", deadline.as_secs()))
-                            }
-                        }
-                    } else {
-                        (def.handler)(ctx.clone(), input.clone()).await
+        let handler = ASKED.scope(ctx.asking(), async {
+            if def.kind == ActionKind::Read {
+                let deadline = self.read_budget(crate::db::READ_DEADLINE);
+                match tokio::time::timeout(deadline, (def.handler)(ctx.clone(), input.clone()))
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(_) => {
+                        tracing::warn!(
+                            action = def.name,
+                            tenant = ctx.tenant().as_str(),
+                            millis = deadline.as_millis() as u64,
+                            "a read ran past its deadline and was cut off"
+                        );
+                        Err(AppError::took_too_long("action.took_too_long")
+                            .with("action", def.name)
+                            .with("seconds", deadline.as_secs()))
                     }
-                }),
-            )
+                }
+            } else {
+                (def.handler)(ctx.clone(), input.clone()).await
+            }
+        });
+        let result = CALLING
+            .scope(self.clone(), DECLARED.scope(declared, handler))
             .await?;
+        // Read now: what an after-hook or a rule asks for below is not what
+        // this write waits for.
+        let waits = ctx.waiting_for();
         // What this caller may see of it (spec 023).
         let result = if def.kind == ActionKind::Read && self.tables.policies.contains_key(def.name)
         {
@@ -368,12 +403,18 @@ impl Registry {
             record_a_read(ctx, def, input, &result).await;
         }
         if def.name == DECIDE && result["outcome"] == "approved" {
-            return self.run_the_approved_write(ctx, result).await;
+            return self
+                .run_the_approved_write(ctx, result)
+                .await
+                .map(Dispatched::done);
         }
         if def.name == crate::proposal::APPROVE {
-            return self.run_the_proposal(ctx, result).await;
+            return self
+                .run_the_proposal(ctx, result)
+                .await
+                .map(Dispatched::done);
         }
-        Ok(result)
+        Ok(Dispatched::first(result, waits))
     }
 
     /// The action an agent proposed, run once a person approved it (spec 211
@@ -397,9 +438,7 @@ impl Registry {
         };
         let ran = Box::pin(self.call_once(ctx, &action, input, false)).await;
         let how = match &ran {
-            Ok(answer) if answer.get("waiting") == Some(&serde_json::Value::Bool(true)) => {
-                "waiting".to_string()
-            }
+            Ok(did) if did.approval.is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
@@ -412,7 +451,7 @@ impl Registry {
         }
         approved["ran"] = serde_json::Value::String(how.clone());
         match ran {
-            Ok(answer) => approved["answer"] = answer,
+            Ok(did) => approved["answer"] = did.answer,
             Err(_) => {
                 approved["said"] = serde_json::json!({
                     "code": "agents.proposal_run_refused",
@@ -441,16 +480,29 @@ impl Registry {
         let Some(request) = decided["request"].as_str().map(str::to_string) else {
             return Ok(decided);
         };
-        let Some((action, asked)) = crate::approval::approved_write(ctx.handle(), &request).await?
-        else {
+        let Some(write) = crate::approval::approved_write(ctx.handle(), &request).await? else {
             return Ok(decided);
         };
-        let ran = Box::pin(self.call_once(ctx, &action, asked, true)).await;
+        let run = Box::pin(self.call_once(ctx, &write.action, write.input, true));
+        // Asked from an assistant's card: held to what that card showed, now
+        // that somebody has decided on it.
+        let ran = match &write.reviewed {
+            Some(shown) => crate::review::pressed(&write.action, shown, run).await,
+            None => run.await,
+        };
+        // Allowed, and it asked for the next approval, such as the one its
+        // module puts on what it changes: nothing is written until that one is
+        // decided. The request names it, so the asker's retry follows it.
+        let next = ran.as_ref().ok().and_then(|did| did.approval.as_deref());
         let how = match &ran {
+            Ok(_) if next.is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
             Err(err) => err.code.to_string(),
         };
-        if let Err(err) = crate::approval::ran(ctx.handle(), &request, &how).await {
+        let written = next.or_else(|| ran.as_ref().ok().and_then(|did| did.answer["id"].as_str()));
+        if let Err(err) =
+            crate::approval::ran_with_record(ctx.handle(), &request, &how, written).await
+        {
             tracing::error!(
                 request,
                 error = %err,
@@ -458,7 +510,9 @@ impl Registry {
             );
         }
         decided["ran"] = serde_json::Value::String(how.clone());
-        if ran.is_err() {
+        if next.is_some() {
+            decided["said"] = serde_json::json!({ "code": "approvals.write_waits_again" });
+        } else if ran.is_err() {
             decided["said"] = serde_json::json!({
                 "code": "approvals.write_refused",
                 "params": { "code": how },

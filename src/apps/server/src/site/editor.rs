@@ -54,14 +54,17 @@ async fn editor_session(
     Some((ctx, token))
 }
 
+/// A save somebody else must approve first.
+const WAITS: &str = "website.editor.waiting";
+
 fn editor_refusal(headers: &HeaderMap, code: &str) -> Response {
     if code == "website.not_found" {
         return missing_page(headers);
     }
-    let status = if code == "website.stale" {
-        StatusCode::CONFLICT
-    } else {
-        StatusCode::BAD_REQUEST
+    let status = match code {
+        "website.stale" => StatusCode::CONFLICT,
+        WAITS => StatusCode::ACCEPTED,
+        _ => StatusCode::BAD_REQUEST,
     };
     let language = language_of(headers);
     let title = escape(&xlarge_module_website::draw::word(
@@ -117,9 +120,15 @@ pub(super) async fn edit_submit(
     let save = async |save: xlarge_module_website::model::BlocksSave| {
         let input = serde_json::to_value(&save)
             .map_err(|_| xlarge_platform::error::AppError::internal("website.editor.bad"))?;
-        api.registry
-            .call(&ctx, "website.save_blocks", input)
+        let did = api
+            .registry
+            .dispatch(&ctx, "website.save_blocks", input)
             .await?;
+        // The page is as it was until somebody approves: not one to show as
+        // saved.
+        if did.approval.is_some() {
+            return Err(xlarge_platform::error::AppError::conflict(WAITS));
+        }
         xlarge_module_website::actions::get(ctx.handle(), &save.id).await
     };
     match xlarge_module_website::editor::submit(

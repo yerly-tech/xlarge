@@ -20,10 +20,9 @@
 //! the id or anything worked out from it, and it is in no log line and no
 //! chain entry: the chain holds what the action was given, the id. It is
 //! resolved again at every use with the person's authority, as the registry
-//! holds it then, so it leads to nothing the person may not read. And an
-//! action that asks to be confirmed is never taken by the model, reference or
-//! not: it is put in front of the person, with the record the reference stood
-//! for, and the model is told it waits for them.
+//! holds it then, so it leads to nothing the person may not read. And a
+//! write always waits for the person, who sees the fields with the
+//! referenced record in place.
 
 use std::collections::BTreeMap;
 
@@ -70,7 +69,9 @@ pub const MASKED: &str = "[masked]";
 pub const SHOWN: &str = "You act for one person in a business's records. Do what they ask by \
 calling the tools, one step at a time, and stop when it is done. You are shown what each \
 tool answers, with a reference such as @k3v9qa.1 for it; a field shown as [masked] is \
-withheld from you. When something needs the person, say so in one sentence and stop.";
+withheld from you. Every write waits for the person. Say prepared until it succeeds. \
+Never request a dependent write until the first returns a reference. When something \
+needs the person, say so in one sentence and stop.";
 
 /// How the workspace's model may be shown its records, now: what its owner
 /// set, and blind whatever was set if a cloud model is at *full* with no
@@ -92,7 +93,7 @@ pub enum Outcome {
     Done { answer: serde_json::Value },
     /// Refused, with the code a screen puts in words.
     Refused { code: String },
-    /// An action that asks to be confirmed: not taken, left for the person.
+    /// A prepared write awaiting the person.
     Waiting,
     /// Several records have the name the person used. The model has not been
     /// called; the person chooses one, and the next ask names it (spec 148,
@@ -102,15 +103,37 @@ pub enum Outcome {
     },
 }
 
+/// Only the person sees the company and the retry key of a prepared write.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    pub company: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company_name: Option<String>,
+    /// Empty, and left out, on a card that cannot be pressed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub review_key: String,
+}
+
 /// One tool the model asked for: which action, what it was given once the
 /// references were put in, and what came of it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Step {
+    #[serde(flatten)]
+    pub review: Option<Review>,
     pub action: String,
     pub input: serde_json::Value,
     /// Display values for the person alone. The call still uses input.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub preview: BTreeMap<String, serde_json::Value>,
+    /// Why this card cannot be pressed, as a dictionary code: a part of it
+    /// could not be shown to the person in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    /// The digest of what the module worked out for the card (`crate::review`).
+    /// It reaches the person as a part of the card's key.
+    #[serde(skip)]
+    pub shown: Option<String>,
     #[serde(flatten)]
     pub outcome: Outcome,
     /// The record a write made or changed, when its module says what it is
@@ -130,6 +153,17 @@ pub struct Step {
     /// told the id and the step count, not these steps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guide: Option<super::guide::Shown>,
+}
+
+impl Step {
+    /// The key this card is pressed with: the step's own, with what the card
+    /// shows on it. None, and so empty, for a card that cannot be pressed.
+    pub(crate) fn key_of(&self, key: &str) -> String {
+        match self.blocked {
+            Some(_) => String::new(),
+            None => crate::once::showing(key, self.shown.as_deref()),
+        }
+    }
 }
 
 /// A record a step made or changed: its kind and its id.
@@ -227,6 +261,8 @@ pub struct Answered {
     /// The conversation this run was kept in (spec 095), when it was kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<super::memory::Resume>,
     /// The person's words after part C, exactly as the model was sent them
     /// (spec 148): the conversation keeps this, not the spelling with names
     /// and numbers in it.
@@ -268,6 +304,8 @@ pub enum ReferenceLabel {
 #[derive(Debug, Clone, Default)]
 pub struct Before {
     pub said: Vec<Said>,
+    /// Earlier steps in this request, verified by the conversation owner.
+    pub completed: Vec<super::memory::StepKept>,
     pub workspace: Option<String>,
     /// The records the person chose when a name had several matches (spec 148,
     /// part C). Their ids, from the card the last ask returned.
@@ -287,18 +325,20 @@ pub async fn level_now(ctx: &Ctx) -> Result<Level> {
     Ok(level_of(&model))
 }
 
+mod card;
 mod references;
 mod run;
 mod told;
 mod tools;
 
+pub use card::review_again;
 pub use references::*;
 pub use run::*;
 pub use told::*;
 pub use tools::*;
 
 pub(crate) use references::is_record_reference;
-pub(crate) use told::masked;
+pub(crate) use told::{id_of, masked};
 #[cfg(test)]
 use {
     super::guard,

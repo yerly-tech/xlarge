@@ -185,8 +185,10 @@ async fn receive_as(
         "about": recorded.about,
         "retention": header("x-file-retention"),
     });
-    match api.registry.call(&ctx, "files.attach", input).await {
-        Ok(result) => Ok(Json(result).into_response()),
+    match api.registry.dispatch(&ctx, "files.attach", input).await {
+        // An upload that waits for an approval keeps its bytes: the approved
+        // write attaches them.
+        Ok(did) => Ok(super::dispatch::answer_of(did)),
         Err(err) => {
             // A retention nobody recognises, a record that is not there: the
             // bytes that came in for it go back out.

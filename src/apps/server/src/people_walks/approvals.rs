@@ -107,6 +107,86 @@ async fn a_change_to_a_person_waits_for_a_second_yes_when_the_owner_asks_for_one
     assert_eq!(role_of("operator@example.com").await.state, "disabled");
 }
 
+/// **An approved write that asks again waits for the next approval** (review of
+/// 2026-12-26, 07:35): with the act itself and what it changes both behind a
+/// yes, the first yes runs the write, which only asks for the second. The
+/// approver is told so, the role is what it was, and the asker's retry says it
+/// waits until the second is decided, and then how that went.
+#[tokio::test]
+async fn an_approved_write_that_asks_again_waits_for_the_next_approval() {
+    use serde_json::json;
+    for (decision, says, role) in [
+        ("approved", "approved", "accountant"),
+        ("rejected", "refused", "operator"),
+    ] {
+        let server = ready().await;
+        let owner = server.owner().await;
+        let second = server
+            .joins_as("second-owner@example.com", Role::Owner)
+            .await;
+        let manager = server.joins(Role::Manager).await;
+        server.joins(Role::Operator).await;
+        let post = async |token: &str, action: &str, context: serde_json::Value| {
+            let (status, answer) = server
+                .post(
+                    json!({ "surfaceId": "", "action": action, "context": context }),
+                    Some(token),
+                )
+                .await;
+            assert_eq!(status, 200, "{action}: {answer}");
+            answer
+        };
+        for subject in ["action:identity.set_role", "identity.role_change"] {
+            let tier = json!({ "subject": subject, "firstStep": "owner" });
+            post(&owner, "approvals.add_policy", tier).await;
+        }
+        let registry = crate::modules::registry().expect("a registry");
+        let ctx = Ctx::open(&server.db, &server.files, "acme", &manager)
+            .await
+            .expect("the manager");
+        let press = async || {
+            xlarge_platform::once::dispatch(
+                &registry,
+                &ctx,
+                "identity.set_role",
+                json!({ "email": "operator@example.com", "role": "accountant" }),
+                Some("one-press"),
+            )
+            .await
+            .expect("pressed")
+        };
+        let role_now = async || {
+            xlarge_platform::identity::get_user(ctx.handle(), "operator@example.com")
+                .await
+                .expect("the person")
+                .role
+        };
+        let decide = async |token: &str, decision: &str| {
+            let inbox = post(token, "approvals.inbox", json!({})).await;
+            let rows = inbox["rows"].as_array().expect("rows");
+            assert_eq!(rows.len(), 1, "{inbox}");
+            let input = json!({ "step": rows[0]["id"], "decision": decision, "reason": "So" });
+            post(token, "approvals.decide", input).await
+        };
+
+        let first = press().await;
+        assert!(first.approval.is_some());
+        let decided = decide(&owner, "approved").await;
+        assert_eq!(decided["ran"], "waiting", "{decided}");
+        assert_eq!(decided["said"]["code"], "approvals.write_waits_again");
+        assert_eq!(role_now().await, "operator", "not yet");
+        let again = press().await;
+        assert_eq!(again.answer["waiting"], true, "{}", again.answer);
+        assert_eq!(again.answer.get("approved"), None);
+
+        decide(&second, decision).await;
+        assert_eq!(role_now().await, role);
+        let again = press().await;
+        assert_eq!(again.answer[says], true, "{}", again.answer);
+        assert_eq!(again.answer.get("waiting"), None);
+    }
+}
+
 /// An owner closed or demoted through the approvals tier ends the delegations
 /// that named them, as the direct actions do: the
 /// effect closed the account and kept the manager's copy of the owner's

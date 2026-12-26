@@ -94,6 +94,15 @@ pub struct ModuleManifest {
     /// 033, ADR 0013).
     #[serde(default)]
     pub lends: Vec<LendsDecl>,
+    /// What the card of a prepared write shows beside what was given
+    /// (ADR 0033).
+    #[serde(default)]
+    pub reviews: Vec<ReviewDecl>,
+    /// The fields of a write that hold a record's id where no form says so
+    /// (ADR 0033), by action: `"partners.merge" = ["id", "other"]`. A field of
+    /// each row is `rows.field`.
+    #[serde(default)]
+    pub records: std::collections::BTreeMap<String, Vec<String>>,
     /// What this module puts on the month (spec 111): reads that answer its
     /// dated items for a range of days, each with the word for what they are.
     #[serde(default)]
@@ -272,6 +281,33 @@ pub struct LendsDecl {
     pub actions: Vec<String>,
     pub rate: u32,
     pub days: u32,
+}
+
+/// What a person reads on the card of a write an assistant prepared, when its
+/// input alone does not say it: a quote's number where the input has an id,
+/// the price a line will be written at. `reads` is a read of the same module,
+/// given the write's own input and called as the person. The write's input is
+/// not changed by it, and the model is not told its answer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewDecl {
+    pub action: String,
+    pub reads: String,
+    pub fields: Vec<ReviewFieldDecl>,
+}
+
+/// One field of that card: the write's `field`, shown as the answer's `from`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFieldDecl {
+    pub field: String,
+    pub from: String,
+    pub label: String,
+    #[serde(default)]
+    pub format: Option<String>,
+    /// The answer's field that says which currency the value is in.
+    #[serde(default)]
+    pub currency: Option<String>,
 }
 
 /// A record somebody may follow (spec 032): a table session, followed by

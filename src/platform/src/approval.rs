@@ -22,6 +22,7 @@ use crate::error::{AppError, Result};
 mod definitions;
 mod policy;
 mod request;
+mod standing;
 mod waiting;
 
 pub use definitions::definitions;
@@ -29,10 +30,12 @@ pub use policy::{
     ANY_WRITE, BULK, Policy, any_write, applies, ensure_default_policy, gated_write, may_be_gated,
     policy_for,
 };
+pub(crate) use request::ran_with_record;
 pub use request::{
-    Asking, Requests, approved_write, ask, asked_for_any, assign_companies, belongs_to, ran,
-    requests_in, waiting_under,
+    ApprovedWrite, Asking, Requests, approved_write, ask, asked_for_any, assign_companies,
+    belongs_to, ran, requests_in, waiting_under,
 };
+pub(crate) use standing::{Standing, standings};
 pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};
 
 use request::checked;
@@ -61,7 +64,8 @@ const WRITE_REQUESTS: &str = "
                      ELSE type::decimal($ask.amount) END,
             requested_by = type::record('app_user', $ask.asker),
             company = type::record('company', $ask.company),
-            action = $ask.action, input = $ask.input;
+            action = $ask.action, input = $ask.input,
+            reviewed = $ask.reviewed ?? NONE;
         FOR $at IN $ask.steps {
             -- The id is the server's, and sortable (ADR 0007): lexicographic
             -- order is creation order. The inbox pages by it, so what has
@@ -105,15 +109,33 @@ pub async fn asked_for_many(
         },
     )
     .await?;
-    Ok(Some(serde_json::json!({
-        "request": request,
-        "waiting": true,
-        "count": count,
-        "said": {
-            "code": if count == 1 { "approvals.one_waiting" } else { "approvals.many_waiting" },
-            "params": { "count": count.to_string() }
-        },
-    })))
+    Ok(Some(waiting_answer(
+        ctx,
+        &request,
+        serde_json::json!({
+            "count": count,
+            "said": {
+                "code": if count == 1 { "approvals.one_waiting" } else { "approvals.many_waiting" },
+                "params": { "count": count.to_string() }
+            },
+        }),
+    )))
+}
+
+/// The answer of a write that asked for an approval instead of being made:
+/// `answer` with the request on it. It also tells the call (`ctx`) so, and that
+/// is what makes the write a pending one (`registry::Dispatched`): the fields
+/// are for whoever reads the answer, and a record may have its own of the same
+/// name.
+pub fn waiting_answer(
+    ctx: &Ctx,
+    request: &str,
+    mut answer: serde_json::Value,
+) -> serde_json::Value {
+    ctx.waits_for(request);
+    answer["request"] = request.into();
+    answer["waiting"] = true.into();
+    answer
 }
 
 /// [`ask`], by a module that knows whose company the work lands in: a stock

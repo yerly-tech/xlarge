@@ -64,6 +64,7 @@ pub(super) async fn execute(
         registry,
         depth,
     };
+    let asked = ctx.asked().len();
     let text = version.text.clone();
     let limits = limits_of(version);
     let now = build()?.now;
@@ -75,7 +76,7 @@ pub(super) async fn execute(
     // an answer. A crash before this still leaves the claim, which the screen
     // lists once it is old.
     let started = std::time::Instant::now();
-    let outcome =
+    let mut outcome =
         match tokio::task::spawn_blocking(move || run(limits, now, &text, given, Arc::new(door)))
             .await
         {
@@ -85,14 +86,17 @@ pub(super) async fn execute(
                 log: vec![err.code],
                 ended: Ended::Error,
                 elapsed: started.elapsed(),
+                waits: 0,
             },
             Err(_) => Outcome {
                 answer: serde_json::json!({ "code": "scripts.stopped" }),
                 log: vec!["scripts.stopped".to_string()],
                 ended: Ended::Error,
                 elapsed: started.elapsed(),
+                waits: 0,
             },
         };
+    say_what_waits(&mut outcome, ctx.asked().len() - asked);
     let run_id = xlarge_platform::ids::new_id();
     let event_id = event.unwrap_or("");
     write_run(
@@ -111,6 +115,16 @@ pub(super) async fn execute(
     )
     .await?;
     Ok((outcome, run_id))
+}
+
+/// The calls of a run that asked for an approval stored nothing. The run ended
+/// as it ended, and what waits is said on it and in its log. The call that ran
+/// the script waits for the same requests (`Ctx::as_script`).
+fn say_what_waits(outcome: &mut Outcome, waits: usize) {
+    outcome.waits = waits;
+    if waits > 0 {
+        outcome.log.push("approvals.write_waiting".to_string());
+    }
 }
 
 pub(super) struct Recorded<'a> {
@@ -188,13 +202,14 @@ pub async fn run_narrow(
         registry,
         depth: current + 1,
     };
+    let asked = ctx.asked().len();
     let text = source.to_string();
     let given = input.clone();
     let limits = Limits::default();
     let now = build()?.now;
     let _seat = admit(ctx.tenant().as_str()).await;
     let started = std::time::Instant::now();
-    let outcome =
+    let mut outcome =
         match tokio::task::spawn_blocking(move || run(limits, now, &text, given, Arc::new(door)))
             .await
         {
@@ -204,14 +219,17 @@ pub async fn run_narrow(
                 log: vec![err.code],
                 ended: Ended::Error,
                 elapsed: started.elapsed(),
+                waits: 0,
             },
             Err(_) => Outcome {
                 answer: serde_json::json!({ "code": "scripts.stopped" }),
                 log: vec!["scripts.stopped".to_string()],
                 ended: Ended::Error,
                 elapsed: started.elapsed(),
+                waits: 0,
             },
         };
+    say_what_waits(&mut outcome, ctx.asked().len() - asked);
     let run_id = xlarge_platform::ids::new_id();
     write_run(
         ctx,
@@ -252,5 +270,6 @@ pub(super) async fn run_now(ctx: &Ctx, asked: Running) -> Result<serde_json::Val
         "answer": outcome.answer,
         "log": outcome.log,
         "elapsedMs": outcome.elapsed.as_millis(),
+        "waiting": outcome.waits,
     }))
 }

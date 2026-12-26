@@ -167,6 +167,26 @@ impl Registry {
             .flat_map(|policy| policy.fields.iter().cloned())
             .collect()
     }
+
+    /// The fields these reads hide from this person now: what their own card
+    /// of a prepared write leaves hidden (ADR 0033).
+    pub(crate) async fn hidden_from(&self, ctx: &Ctx, reads: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut hidden = Vec::new();
+        for (action, policies) in &self.tables.policies {
+            if !reads(action) {
+                continue;
+            }
+            for policy in policies {
+                if policy.hidden_from.contains(&ctx.principal().role)
+                    && policy_applies(policy, ctx).await
+                {
+                    hidden.extend(policy.fields.iter().cloned());
+                }
+            }
+        }
+        hidden
+    }
+
     /// One read of a file taken away, through its policies: what the export
     /// asks once for the whole file, after masking every page.
     pub async fn record_export(&self, ctx: &Ctx, action: &str, shown: &serde_json::Value) {

@@ -63,6 +63,18 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| Box::pin(async move { crate::thread::status(&ctx, input).await }),
         },
         ActionDef {
+            name: "crm.whatsapp_recipient",
+            permission: "crm.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: true,
+            summary: "Who a WhatsApp reply on a lead or its deal would go to, before it is sent",
+            personal: &["to", "phone", "userId"],
+            handler: |ctx, input| {
+                Box::pin(async move { out(&crate::thread::recipient(&ctx, input).await?) })
+            },
+        },
+        ActionDef {
             name: "crm.send_whatsapp",
             permission: "crm.write",
             kind: ActionKind::Write,

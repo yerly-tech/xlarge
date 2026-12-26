@@ -94,6 +94,7 @@ export async function request(
     const retry = response.headers.get("retry-after");
     if ((response.status !== 429 && response.status !== 503) || retry === null) return response;
     const ms = retryAfterMs(retry);
+    if (action.key?.startsWith("review.")) return response;
     const repeatable = action.key !== null || (action.name !== null && isRead(action.name));
     if (ms === null || !repeatable || attempt >= MOST_TRIES) return response;
     const seconds = Math.ceil(ms / 1000);

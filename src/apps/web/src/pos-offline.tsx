@@ -3,7 +3,7 @@
 // The screen names the flush and the words. While the door is unreachable
 // the clerk rings a sale here. It waits in IndexedDB with its idempotency
 // key. When the line is back the queue is sent in order, and the badge says
-// how many are still waiting.
+// how many are still waiting, and how many of those wait for an approval.
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
@@ -12,6 +12,7 @@ import { toServer } from "./door";
 import { PROTOCOL_VERSION, type Component } from "./protocol";
 import { request } from "./request";
 import { headers } from "./session";
+import type { Outcome } from "./write-key";
 import {
   OFFLINE_QUEUE,
   badgeText,
@@ -19,6 +20,8 @@ import {
   enqueue,
   offlineSpec,
   replay,
+  sendBatch,
+  standing,
   type QueueStore,
   type QueuedLine,
 } from "./pos-queue";
@@ -59,6 +62,7 @@ export function PosOffline(props: {
 }): JSX.Element {
   const spec = () => offlineSpec(props.components());
   const [count, setCount] = createSignal(0);
+  const [held, setHeld] = createSignal(standing([]));
   const [online, setOnline] = createSignal(lineIsUp());
   const [till, setTill] = createSignal(rememberedTill());
   const [product, setProduct] = createSignal("");
@@ -76,13 +80,15 @@ export function PosOffline(props: {
     try {
       const rows = await bag().list();
       setCount(rows.length);
+      setHeld(standing(rows));
     } catch {
       // No IndexedDB: the till still draws, and nothing is waiting here.
       setCount(0);
+      setHeld(standing([]));
     }
   }
 
-  async function send(action: string, body: { till: string; sales: unknown[] }): Promise<boolean> {
+  async function send(action: string, body: { till: string; sales: unknown[] }, key: string): Promise<Outcome> {
     const payload = {
       version: PROTOCOL_VERSION,
       action: {
@@ -93,23 +99,17 @@ export function PosOffline(props: {
         context: body,
       },
     };
-    try {
-      const response = await request(toServer("/api/v1/action"), {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify(payload),
-      });
-      return response.ok;
-    } catch {
-      return false;
-    }
+    const said = JSON.stringify(payload);
+    return sendBatch(key, headers(), (with_) =>
+      request(toServer("/api/v1/action"), { method: "POST", headers: with_, body: said }),
+    );
   }
 
   async function flush(): Promise<void> {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      await replay(bag(), (body) => send(named.action, body));
+      await replay(bag(), (body, key) => send(named.action, body, key));
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }
@@ -182,6 +182,12 @@ export function PosOffline(props: {
                 class="bg-xl-warning-tint px-4 py-2 text-sm font-medium text-xl-warning"
               >
                 {said()}
+                <Show when={held().waiting > 0}>
+                  {" "}{t("shell.write_till_waiting", { n: String(held().waiting) })}
+                </Show>
+                <Show when={held().refused > 0}>
+                  {" "}{t("shell.write_till_refused", { n: String(held().refused) })}
+                </Show>
               </p>
             )}
           </Show>
