@@ -78,11 +78,12 @@ if (lost.key(slot, same) !== kept) {
   throw new Error("a write that may have been done drew a new key after a sign-in");
 }
 const once = readFileSync(new URL("../../../platform/src/once.rs", import.meta.url), "utf8");
-if (!once.includes('digest_of(&format!("{}\\0{key}", ctx.actor()))')) {
+// A card's key carries when it was drawn, which is no part of its name.
+if (!once.includes('digest_of(&format!("{}\\0{card}", ctx.actor()))') || !once.includes("card_of(key)")) {
   throw new Error("the door does not name a retry by its person any more: a kept key may be another's");
 }
 const days = [...once.matchAll(/time::now\(\) - (\d+)d\b/g)].map(([, count]) => Number(count));
-if (days.length !== 1 || SERVER_KEEPS_MS !== days[0] * 86_400_000) {
+if (!days.length || days.some((count) => SERVER_KEEPS_MS !== count * 86_400_000)) {
   throw new Error(`the door keeps a key for ${days} days, and the client for ${SERVER_KEEPS_MS} ms`);
 }
 

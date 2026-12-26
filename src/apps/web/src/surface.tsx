@@ -558,7 +558,7 @@ export function createSurface(
       },
     };
     const retry = review && (review.key || ofTheCard(action))
-      ? { headers: review.key ? withRetryKey(headers(), review.key) : headers(), finish: (_attempt: Attempt) => {} }
+      ? { headers: review.key ? withRetryKey(headers(), review.key) : headers(), atTheDoor: false, finish: (_attempt: Attempt) => {} }
       : retryHeaders(action, from, context ?? {});
     const read = await askedBody(() =>
       request(toServer("/api/v1/action"), {
