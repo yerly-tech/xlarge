@@ -569,3 +569,76 @@ fn an_answer_with_impossible_dates_leaves_the_standing_unknown() {
         );
     }
 }
+
+/// Without a trusted time nothing says that the signature came first, also
+/// when the issuer names a later hour for a key that was stolen.
+#[test]
+fn a_stolen_key_counts_from_the_start_when_nothing_proves_the_time() {
+    let world = World::new(Scheme::P256);
+    let (plain, stamped) = (signed(&world), stamped(&world));
+    let at = NOW + 60;
+    for (reason, unproven) in [
+        (Some(1), Err(messages::REVOKED)),
+        (Some(2), Err(messages::REVOKED)),
+        (None, Err(messages::REVOKED)),
+        (Some(4), Ok(())),
+    ] {
+        let said = Said {
+            revoked: Some((at, reason)),
+            ..Said::good(NOW)
+        };
+        let network = Instead(&world, ocsp(&said, 3, &world.middle, &world.responder));
+        let ask = |file: &[u8]| {
+            world
+                .about(file, NOW, |loaded| check_loaded(loaded, &network))
+                .map(|_| ())
+        };
+        assert_eq!(ask(&plain), unproven, "{reason:?}");
+        assert_eq!(ask(&stamped), Ok(()), "{reason:?}, after the stamp");
+    }
+}
+
+/// Purposes that are not critical are a hint, but a certificate for a web
+/// server and nothing else is no person's.
+#[test]
+fn a_hint_that_names_only_machines_is_taken() {
+    let with = |purposes: &[&str]| {
+        let world = with_signer(|draft| draft.extensions.push(purpose(false, purposes)));
+        check(&world, &signed(&world), NOW).map(|_| ())
+    };
+    for purposes in [&[WEB_SERVER][..], &[STAMPING], &[ANSWERING, WEB_SERVER]] {
+        assert_eq!(
+            with(purposes),
+            Err(messages::NOT_FOR_SIGNING),
+            "{purposes:?}"
+        );
+    }
+    with(&[WEB_SERVER, WEB_CLIENT]).expect("a person's too");
+}
+
+/// An issuer for people logging on is an issuer for people, and whether its
+/// certificate insists on that changes nothing.
+#[test]
+fn an_issuers_purposes_are_read_one_way() {
+    for critical in [false, true] {
+        let with = |purposes: &[&str]| {
+            let world = with_middle(|extensions| extensions.push(purpose(critical, purposes)));
+            check(&world, &signed(&world), NOW).map(|_| ())
+        };
+        for purposes in [
+            &[WEB_CLIENT][..],
+            &[DOCUMENTS],
+            &[MAIL, WEB_CLIENT],
+            &[ANYTHING],
+        ] {
+            assert_eq!(with(purposes), Ok(()), "{purposes:?} {critical}");
+        }
+        for purposes in [&[WEB_SERVER][..], &[STAMPING], &[ANSWERING]] {
+            assert_eq!(
+                with(purposes),
+                Err(messages::NOT_ON_THE_LIST),
+                "{purposes:?} {critical}"
+            );
+        }
+    }
+}

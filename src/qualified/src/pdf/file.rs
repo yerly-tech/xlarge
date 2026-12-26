@@ -269,9 +269,6 @@ impl<'a> File<'a> {
                 next_line(&mut reader)?;
                 scan.word(&mut reader, b"trailer")?;
                 let trailer = dict(reader.value()?)?;
-                if get(&trailer, "XRefStm").is_some() {
-                    return Err(unreadable());
-                }
                 break (section, trailer, xref_at, false);
             }
             let xref_at = reader.at;
@@ -301,7 +298,10 @@ impl<'a> File<'a> {
             return Err(unreadable());
         }
 
+        // A second cross-reference beside this one, of either kind, is one that
+        // some readers follow and others do not.
         if get(&trailer, "Encrypt").is_some()
+            || get(&trailer, "XRefStm").is_some()
             || get(&trailer, "Prev").and_then(Value::as_usize) != Some(before.xref_at())
         {
             return Err(unreadable());

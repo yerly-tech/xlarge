@@ -859,3 +859,50 @@ fn no_object_of_a_signed_file_is_written_again_for_any_reason() {
     }
     assert_eq!(tried, 12 * 7 * 13 * 2);
 }
+
+/// Both kinds of cross-reference may point at a second one in other files.
+/// None in an update does.
+#[test]
+fn a_stream_does_not_name_a_second_cross_reference() {
+    let original = paper();
+    let with = |more: &str| {
+        let reference = format!("/Type /XRef /W [1 2 1] /Index [INDEX] /Size 42 {more}");
+        let made = Packed {
+            reference: &reference,
+            ..honest()
+        };
+        refusal(&original, &made.write(&original))
+    };
+    assert_eq!(with(""), "accepted");
+    assert_eq!(with("/XRefStm 9"), messages::UNREADABLE);
+    assert_eq!(with("/XRefStm /None"), messages::UNREADABLE);
+}
+
+/// An outline names its place in the structure tree under /SE, which grows.
+/// The same word anywhere else leads to something a page may show.
+#[test]
+fn only_an_outline_may_point_at_what_grows() {
+    let with = |place: &str| {
+        let original = paper_with(
+            &catalog(&format!("/Metadata 8 0 R /Outlines << /First {place} >>")),
+            &format!("<< {PAGE} /Annots [6 0 R] >>"),
+        );
+        let same = catalog(&format!(
+            "/Metadata 8 0 R /Outlines << /First {place} >> /AcroForm 20 0 R"
+        ));
+        let grown = "<< /S /Document /P 1 0 R /K [] >>";
+        let forged = by_hand(&original, &[(1, &same), (7, grown)]);
+        shown_alone(&original, 0, &forged)
+    };
+    assert_eq!(
+        with("<< /Title (One) /Parent 6 0 R /SE 7 0 R >>"),
+        "accepted"
+    );
+    for place in [
+        "<< /SE 7 0 R >>",
+        "<< /Type /Font /Title (One) /Parent 6 0 R /SE 7 0 R >>",
+        "<< /Title (One) /SE 7 0 R >>",
+    ] {
+        assert_eq!(with(place), messages::CONTENT_CHANGED, "{place}");
+    }
+}

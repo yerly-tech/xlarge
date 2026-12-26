@@ -42,7 +42,7 @@ fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
         rest = &rest[at + 1..];
         let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))?;
         let name = &rest[..end];
-        let tag_end = rest.find('>')?;
+        let tag_end = end_of_tag(rest)?;
         // A shown value may also be written as an attribute.
         let inside = rest.get(end..tag_end)?;
         if BESIDE.iter().any(|shown| inside.contains(shown)) {
@@ -66,21 +66,42 @@ fn read(packet: &[u8]) -> Option<Vec<(String, String)>> {
     Some(found)
 }
 
+/// Where the tag that `rest` begins in ends. The sign that ends it may also
+/// stand inside the quotes of an attribute. Quotes anywhere else, and a tag
+/// inside a tag, are not XML, and readers differ about what is not.
+fn end_of_tag(rest: &str) -> Option<usize> {
+    if rest.starts_with('?') {
+        return rest.find("?>").map(|at| at + 1);
+    }
+    let mut quote = None;
+    let mut last = ' ';
+    for (at, letter) in rest.char_indices() {
+        match (quote, letter) {
+            (_, '<') => return None,
+            (None, '>') => return Some(at),
+            (None, '"' | '\'') if last == '=' => quote = Some(letter),
+            (None, '"' | '\'') => return None,
+            (Some(open), _) if open == letter => quote = None,
+            _ => {}
+        }
+        if !letter.is_whitespace() {
+            last = letter;
+        }
+    }
+    None
+}
+
 /// The text between the tags, with single spaces and plain letters.
 fn words(inner: &str) -> Option<String> {
     let mut plain = String::new();
-    let mut in_tag = false;
-    for letter in inner.chars() {
-        match letter {
-            '<' => {
-                in_tag = true;
-                plain.push(' ');
-            }
-            '>' => in_tag = false,
-            _ if !in_tag => plain.push(letter),
-            _ => {}
-        }
+    let mut left = inner;
+    while let Some(at) = left.find('<') {
+        plain.push_str(&left[..at]);
+        plain.push(' ');
+        left = &left[at + 1..];
+        left = &left[end_of_tag(left)? + 1..];
     }
+    plain.push_str(left);
     let mut out = String::new();
     let mut rest = plain.as_str();
     while let Some(at) = rest.find('&') {
@@ -133,6 +154,35 @@ mod tests {
         );
         let hidden = b"<!-- --><rdf:Description/>";
         assert_ne!(described(hidden), described(hidden));
+        // The sign that ends a tag does not end it inside quotes.
+        for (hidden, is_followed) in [
+            ("<x:y a=\">\" dc:title=\"Report 8\"/>", false),
+            ("<x:y a='>' dc:title='Report 8'/>", false),
+            ("<x:y a=\"'>\" dc:title=\"Report 8\"/>", false),
+            ("<x:y a=\">\"/><dc:title>Report 7</dc:title>", true),
+            (
+                "<dc:title><rdf:li a=\">Report 8\">Report 7</rdf:li></dc:title>",
+                true,
+            ),
+            ("<x:y a=\">", false),
+            ("<?x '?><dc:title>Report 8</dc:title><?x '?>", true),
+            ("<?x a=\">\"?><dc:title>Report 7</dc:title>", true),
+            ("<x:y '><dc:title>Report 8</dc:title><x:y '>", false),
+            (
+                "<x:y></x:y '><dc:title>Report 8</dc:title><x:y a='>'/>",
+                false,
+            ),
+            ("<x:y a=\"<dc:title>Report 8</dc:title>\"/>", false),
+        ] {
+            let read = described(hidden.as_bytes());
+            assert_eq!(
+                read == described(hidden.as_bytes()),
+                is_followed,
+                "{hidden}"
+            );
+            let ours = read == described(b"<dc:title>Report 7</dc:title>");
+            assert_eq!(ours, is_followed && !hidden.contains("8</"), "{hidden}");
+        }
         assert_ne!(described(b"<dc:title>"), described(b"<dc:title>"));
         assert_ne!(described(&[0xff]), described(&[0xff]));
     }

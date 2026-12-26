@@ -288,16 +288,28 @@ impl Shown<'_, '_> {
     }
 }
 
-/// Every reference in a value. An outline names its place in the structure
-/// tree, which no page shows and which grows with a signature.
+/// Every reference in a value. An entry of an outline names its place in the
+/// structure tree, which no page shows and which grows with a signature.
 fn links(value: &Value, out: &mut Vec<(u32, u16)>) {
     match value {
         Value::Ref(number, generation) => out.push((*number, *generation)),
         Value::List(list) => list.iter().for_each(|item| links(item, out)),
-        Value::Dict(dict) => dict
-            .iter()
-            .filter(|(name, _)| name.as_slice() != b"SE")
-            .for_each(|(_, item)| links(item, out)),
+        Value::Dict(dict) => {
+            let is_entry = is_outline_entry(dict);
+            dict.iter()
+                .filter(|(name, _)| !is_entry || name.as_slice() != b"SE")
+                .for_each(|(_, item)| links(item, out));
+        }
         _ => {}
     }
+}
+
+/// An outline's entry has a title and something above it, and no type: that is
+/// how it is told from all that a page shows (ISO 32000-1, table 153).
+fn is_outline_entry(dict: &Dict) -> bool {
+    get(dict, "Title").is_some()
+        && get(dict, "Parent").is_some()
+        && ["Type", "Subtype", "S"]
+            .iter()
+            .all(|name| get(dict, name).is_none())
 }

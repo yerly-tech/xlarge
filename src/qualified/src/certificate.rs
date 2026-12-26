@@ -50,6 +50,11 @@ const DOCUMENTS: &[&[u8]] = &[
     &[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 10, 3, 12],
     &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x2f, 1, 1, 5],
 ];
+/// Purposes only a machine has: a web server, signing programs, stamping, and
+/// answering about certificates. They follow 1.3.6.1.5.5.7.3.
+const MACHINES: [u8; 4] = [1, 3, 8, 9];
+/// Logging on to a server, which people do with the card they sign with.
+const LOGGING_ON: u8 = 2;
 /// 2.5.29.37.0
 const ANY_PURPOSE: &[u8] = &[0x55, 0x1d, 0x25, 0];
 
@@ -62,6 +67,10 @@ pub(crate) struct Purpose {
     /// One of them is signing documents, or stamping.
     documents: bool,
     stamps: bool,
+    /// One of them is something people do: signing documents or logging on.
+    people: bool,
+    /// All of them are a machine's.
+    only_machines: bool,
     /// Critical, and time stamping and nothing else (RFC 3161, 2.3).
     pub(crate) only_stamps: bool,
     pub(crate) answers_ocsp: bool,
@@ -70,16 +79,18 @@ pub(crate) struct Purpose {
 impl Purpose {
     /// Whether a person may sign a document with it. Purposes that are not
     /// critical are a hint here: national certificates for signatures list
-    /// what else the card does, logging on for one.
+    /// what else the card does, logging on for one. A certificate for a web
+    /// server and nothing else is no hint about a person.
     pub(crate) fn lets_a_person_sign(&self) -> bool {
-        !self.is_critical || self.documents
+        self.documents || !self.is_critical && !self.only_machines
     }
 
-    /// Whether an authority with it may stand above such a certificate.
+    /// Whether an authority with it may stand above such a certificate. What
+    /// an authority names holds for all below it, whether it insists or not.
     fn lets_issue_for(&self, role: Role) -> bool {
         !self.is_named
             || match role {
-                Role::Signer | Role::Unproven => self.documents,
+                Role::Signer | Role::Unproven => self.people,
                 Role::Stamp => self.stamps,
             }
     }
@@ -274,10 +285,15 @@ fn purpose(value: &[u8], critical: bool) -> Result<Purpose, Malformed> {
     let purposes = der::whole(value, der::SEQUENCE)?.inside().all(der::OID)?;
     let is = |item: &Item<'_>, last: u8| item.body.strip_prefix(ID_PKIX) == Some(&[3, last]);
     let any = purposes.iter().any(|item| item.body == ANY_PURPOSE);
+    let documents = purposes.iter().any(|item| DOCUMENTS.contains(&item.body));
     Ok(Purpose {
         is_named: true,
         is_critical: critical,
-        documents: purposes.iter().any(|item| DOCUMENTS.contains(&item.body)),
+        documents,
+        people: documents || purposes.iter().any(|item| is(item, LOGGING_ON)),
+        only_machines: purposes
+            .iter()
+            .all(|item| MACHINES.iter().any(|last| is(item, *last))),
         stamps: any || purposes.iter().any(|item| is(item, 8)),
         only_stamps: critical && matches!(&purposes[..], [only] if is(only, 8)),
         answers_ocsp: purposes.iter().any(|item| is(item, 9)),
