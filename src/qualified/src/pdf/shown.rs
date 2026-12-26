@@ -12,7 +12,8 @@
 use std::collections::BTreeSet;
 
 use super::changes::{
-    differing, is_drawn, is_signature_field, is_widget, list, pages, same, shows_a_widget,
+    differing, is_drawn, is_signature_field, is_widget, leans_on_the_form, list, pages, same,
+    shows_a_widget,
 };
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
@@ -231,10 +232,13 @@ impl Shown<'_, '_> {
         for name in differing(old, new) {
             match (name, new.get(name)) {
                 (b"Fields" | b"SigFlags", _) => {}
-                (b"DA" | b"DR", Some(value)) if !old.contains_key(name) => {
+                (b"DA" | b"DR", Some(value))
+                    if !old.contains_key(name)
+                        && !leans_on_the_form(before, &before.catalog()?)? =>
+                {
                     self.follow(after, value)?;
                 }
-                (b"NeedAppearances", Some(Value::Bool(false))) => {}
+                (b"NeedAppearances", Some(Value::Bool(false))) if !self.signed => {}
                 _ => return self.refuse(),
             }
         }

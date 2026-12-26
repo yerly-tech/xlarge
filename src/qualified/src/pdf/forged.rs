@@ -780,3 +780,91 @@ fn a_hidden_place_is_hidden_for_everybody() {
         }
     }
 }
+
+#[test]
+fn the_form_says_nothing_new_about_a_field_without_a_picture() {
+    let (name, desk, forged, good) = redrawn();
+    is_refused(name, &desk, &forged);
+    assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
+    assert_eq!(desk.alone(&forged), [messages::ADDED_AFTER; 2], "{name}");
+}
+
+/// What is said for all fields is taken only where no field listens: PDFBox
+/// writes both into any form it opens.
+#[test]
+fn the_form_gains_its_fields_and_little_else_after_the_signature() {
+    let free_text = "<< /Type /Annot /Subtype /FreeText /Contents (100) /DA (/Helv 9 Tf) /Rect [20 40 180 70] >>";
+    let unlisted = RESULT;
+    let kid_of_text = "<< /FT /Tx /T (Result) /V (100) /Kids [9 0 R] >>";
+    for (name, fields, notes, objects, leans) in [
+        ("no other field", "", "", vec![], false),
+        ("a place for a signature", "7 0 R", "7 0 R", vec![], false),
+        ("a text field", "8 0 R", "8 0 R", vec![], true),
+        (
+            "a text field the form does not list",
+            "",
+            "8 0 R",
+            vec![(8, unlisted)],
+            true,
+        ),
+        ("a text field nobody shows", "8 0 R", "", vec![], true),
+        (
+            "a text field above its widget",
+            "8 0 R",
+            "9 0 R",
+            vec![
+                (8, kid_of_text),
+                (
+                    9,
+                    "<< /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [20 40 180 70] >>",
+                ),
+            ],
+            true,
+        ),
+        ("free text", "", "8 0 R", vec![(8, free_text)], true),
+    ] {
+        let base = sheet(fields);
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [{notes}] >>"
+        );
+        let mut all = vec![(3, page.as_str())];
+        all.extend(objects);
+        let desk = Desk::on(update(&base, &all, ""));
+        let signed = desk.signed();
+        let with = |entry: &str, value: Value| {
+            let catalog = desk.catalog(&signed, |catalog| {
+                let mut form = form(catalog);
+                form.insert(entry.as_bytes().to_vec(), value);
+                catalog.insert(b"AcroForm".to_vec(), Value::Dict(form));
+            });
+            desk.alone(&update(&signed, &[(1, &catalog)], ""))
+        };
+        let expected = if leans {
+            [messages::ADDED_AFTER; 2]
+        } else {
+            ["accepted"; 2]
+        };
+        let font = Value::Dict(dict("<< /Font << /Helv 6 0 R >> >>"));
+        assert_eq!(with("DR", font), expected, "{name}");
+        let appearance = Value::Text(b"/Helv 0 Tf 0 g ".to_vec());
+        assert_eq!(with("DA", appearance), expected, "{name}");
+        for (entry, value) in [
+            ("NeedAppearances", Value::Bool(true)),
+            ("NeedAppearances", Value::Bool(false)),
+            ("Q", Value::number(2)),
+            ("CO", Value::List(Vec::new())),
+            ("XFA", Value::Text(b"x".to_vec())),
+        ] {
+            assert_eq!(
+                with(entry, value),
+                [messages::ADDED_AFTER; 2],
+                "{name} {entry}"
+            );
+        }
+        assert_eq!(
+            with("SigFlags", Value::number(1)),
+            ["accepted"; 2],
+            "{name}"
+        );
+    }
+}

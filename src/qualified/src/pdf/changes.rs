@@ -425,8 +425,9 @@ impl<'f, 'a> Step<'f, 'a> {
             let fresh = !old_form.contains_key(name);
             match (name, new_form.get(name)) {
                 (b"Fields", Some(_)) | (b"SigFlags", Some(Value::Number(_))) => {}
-                (b"DA", Some(Value::Text(_))) | (b"DR", Some(_)) if fresh => {}
-                (b"NeedAppearances", Some(Value::Bool(false))) if fresh => {}
+                (b"DA", Some(Value::Text(_))) | (b"DR", Some(_))
+                    if fresh && !leans_on_the_form(self.before, before)? => {}
+                (b"NeedAppearances", Some(Value::Bool(false))) if fresh && !self.signed => {}
                 _ => return refuse(self.changed_key),
             }
         }
@@ -1031,6 +1032,53 @@ impl<'f, 'a> Step<'f, 'a> {
         }
         Ok(true)
     }
+}
+
+/// Whether anything is drawn the way the form says for all its fields: a
+/// field that is not a signature, or free text on a page.
+///
+/// PDFBox writes /DA and /DR into any form it opens without them
+/// (`AcroFormDefaultsProcessor`), and so do the stamping programs built on it.
+/// Where nothing leans on them they draw nothing.
+pub(super) fn leans_on_the_form(view: View<'_, '_>, catalog: &Dict) -> Result<bool, Refusal> {
+    let form = match get(catalog, "AcroForm") {
+        Some(form) => view.dict(Some(form))?,
+        None => return Ok(false),
+    };
+    let signs = |dict: &Dict, above: bool| match get(dict, "FT") {
+        Some(_) => is_signature_field(dict),
+        None => above,
+    };
+    let fields = list(view, get(&form, "Fields"))?;
+    let mut waiting: Vec<(Value, bool)> = fields.into_iter().map(|field| (field, false)).collect();
+    let mut seen = 0;
+    while let Some((field, above)) = waiting.pop() {
+        seen += 1;
+        if seen > MAX_NODES {
+            return refuse(messages::UNREADABLE);
+        }
+        let field = view.dict(Some(&field))?;
+        let is_signature = signs(&field, above);
+        let kids = list(view, get(&field, "Kids"))?;
+        if kids.is_empty() && !is_signature {
+            return Ok(true);
+        }
+        waiting.extend(kids.into_iter().map(|kid| (kid, is_signature)));
+    }
+    for page in pages(view, catalog)? {
+        for note in list(view, get(&view.numbered(page)?, "Annots"))? {
+            let note = view.dict(Some(&note))?;
+            let is_kind = |name| get(&note, "Subtype").is_some_and(|kind| kind.is_name(name));
+            let above = match get(&note, "Parent") {
+                Some(parent) if is_kind("Widget") => is_signature_field(&view.dict(Some(parent))?),
+                _ => false,
+            };
+            if is_kind("FreeText") || is_kind("Widget") && !signs(&note, above) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a note is the kind that stands for a field. Another kind is drawn
