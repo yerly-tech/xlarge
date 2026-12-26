@@ -189,12 +189,18 @@ impl Value {
         }
     }
 
-    /// A number that may be a fraction, however it is written.
-    pub(crate) fn as_f64(&self) -> Option<f64> {
-        match self {
-            Self::Number(number) => number.text.parse().ok(),
-            _ => None,
-        }
+    /// The digits before and behind the point of a number that is not below
+    /// nought, without the noughts that say nothing: `1`, `1.0` and `01.` are
+    /// the same.
+    pub(crate) fn as_digits(&self) -> Option<(&str, &str)> {
+        let Self::Number(number) = self else {
+            return None;
+        };
+        let text = number.text.strip_prefix('+').unwrap_or(&number.text);
+        let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+        let mut digits = whole.bytes().chain(part.bytes()).peekable();
+        let is_one = digits.peek().is_some() && digits.all(|byte| byte.is_ascii_digit());
+        is_one.then(|| (whole.trim_start_matches('0'), part.trim_end_matches('0')))
     }
 
     pub(crate) fn is_name(&self, text: &str) -> bool {

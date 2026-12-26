@@ -1223,11 +1223,11 @@ pub(super) fn is_filled_in(
             _ => false,
         },
         (b"Border", Some(Value::List(sides))) => {
-            let is_one_of = |side: &Value, among: &[f64]| {
-                side.as_f64().is_some_and(|side| among.contains(&side))
-            };
-            matches!(&sides[..], [across, up, width] if is_one_of(across, &[0.0])
-                && is_one_of(up, &[0.0]) && is_one_of(width, &[0.0, 1.0]))
+            let sides: Vec<_> = sides.iter().map(Value::as_digits).collect();
+            matches!(
+                sides[..],
+                [Some(("", "")), Some(("", "")), Some(("" | "1", ""))]
+            )
         }
         // What it looks like while somebody presses on it.
         (b"H", Some(Value::Name(how))) => {
@@ -1235,10 +1235,9 @@ pub(super) fn is_filled_in(
         }
         (b"C", Some(Value::List(colour))) => {
             matches!(colour.len(), 0 | 1 | 3 | 4)
-                && colour.iter().all(|part| {
-                    part.as_f64()
-                        .is_some_and(|part| (0.0..=1.0).contains(&part))
-                })
+                && colour
+                    .iter()
+                    .all(|part| matches!(part.as_digits(), Some(("", _) | ("1", ""))))
         }
         // Which element that is, `changes` asks.
         (b"StructParent", Some(element)) => element.as_usize().is_some(),
