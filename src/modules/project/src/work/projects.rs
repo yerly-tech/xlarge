@@ -49,17 +49,20 @@ async fn counts(handle: &Handle, ids: &[String]) -> Result<Vec<(String, i64, i64
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(project) AS project, count() AS tasks, count(state = 'done') AS done
+            "LET $projects = array::map($ids, |$id| type::record('project', $id));
+             SELECT record::id(project) AS project, count() AS tasks, count(state = 'done') AS done
              FROM project_task
-             WHERE project IN array::map($ids, |$id| type::record('project', $id)) {READ_AND}
+             WHERE project IN $projects {READ_AND}
              GROUP BY project"
         ))
         .bind(("ids", ids.to_vec()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<Count> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Count> = response.take(1).map_err(AppError::from)?;
     Ok(rows
         .into_iter()
         .map(|c| (c.project, c.tasks, c.done))

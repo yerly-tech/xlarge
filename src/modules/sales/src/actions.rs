@@ -122,14 +122,17 @@ async fn lines_of(handle: &Handle, ids: &[String]) -> Result<Vec<LineRow>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {LINE_FIELDS} FROM quote_line
-             WHERE quote IN $quotes.map(|$id| type::record('quote', $id))
+            "LET $records = $quotes.map(|$id| type::record('quote', $id));
+             SELECT {LINE_FIELDS} FROM quote_line
+             WHERE quote IN $records
              ORDER BY quote, position"
         ))
         .bind(("quotes", ids.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let found: Vec<LineRow> = response.take(0).map_err(AppError::from)?;
+    let found: Vec<LineRow> = response.take(1).map_err(AppError::from)?;
     let found = named_variants(handle, found).await?;
     mark_included(handle, found).await
 }
@@ -146,13 +149,16 @@ async fn mark_included(handle: &Handle, mut lines: Vec<LineRow>) -> Result<Vec<L
     let mut response = handle
         .conn()
         .query(
-            "SELECT VALUE record::id(line) FROM quote_line_choice
-             WHERE quote IN $quotes.map(|$id| type::record('quote', $id))",
+            "LET $records = $quotes.map(|$id| type::record('quote', $id));
+             SELECT VALUE record::id(line) FROM quote_line_choice
+             WHERE quote IN $records",
         )
         .bind(("quotes", quotes))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let chosen: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let chosen: Vec<String> = response.take(1).map_err(AppError::from)?;
     let chosen: std::collections::HashSet<String> = chosen.into_iter().collect();
     for line in &mut lines {
         line.included = !line.optional || chosen.contains(&line.id);

@@ -27,16 +27,19 @@ pub async fn message_counts(
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(channel) AS channel, count() AS messages
+            "LET $records = array::map($channels, |$id| type::record('channel', $id));
+             SELECT record::id(channel) AS channel, count() AS messages
              FROM channel_message
-             WHERE channel IN array::map($channels, |$id| type::record('channel', $id))
+             WHERE channel IN $records
                AND text IS NOT NONE
              GROUP BY channel",
         )
         .bind(("channels", channels.to_vec()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<Count> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Count> = response.take(1).map_err(AppError::from)?;
     Ok(rows
         .into_iter()
         .map(|count| (count.channel, count.messages))
