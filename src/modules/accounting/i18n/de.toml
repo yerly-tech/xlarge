@@ -164,6 +164,8 @@
 "accounting.profile.supplier.dearer" = "Lieferantenrechnung über dem Wert des Wareneingangs"
 "accounting.profile.supplier.cheaper" = "Lieferantenrechnung unter dem Wert des Wareneingangs"
 "accounting.profile.supplier.debit" = "Lieferanten-Lastschrift: Nettobetrag und Vorsteuer"
+"accounting.profile.supplier.rounding.up" = "Lieferantenrechnung: Rundung, auf"
+"accounting.profile.supplier.rounding.down" = "Lieferantenrechnung: Rundung, ab"
 "accounting.intake_is_kept" = "Was die Bücher für bewegte Ware schulden, bleibt so, wie es kam."
 "accounting.title.profitability" = "Rentabilität"
 "accounting.profitability.books_from" = "Die Summen stammen aus dem Hauptbuch; die Zeilen nach Produkt und Kunde werden aus Rechnungen und Lieferungen gelesen und stimmen mit den Summen überein, sobald die nächtliche Buchung gelaufen ist. Die Kosten der verkauften Ware stehen ab dem Tag in den Büchern, an dem diese Version den Arbeitsbereich erreicht hat; frühere Lieferungen werden nicht nachträglich gebucht, die Eröffnungsbuchung macht Ihr Steuerberater."

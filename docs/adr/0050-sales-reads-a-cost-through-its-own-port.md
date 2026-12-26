@@ -60,8 +60,9 @@ the number was then refused, the bill stayed with what the draft had said, the
 buyer could post it, and the next issue found it and left it.
 
 **The implementation now writes nothing. It answers with the statement, and
-the issue runs it in the transaction that takes the number.** The bill's lines
-are read from the invoice's in that transaction. There is a bill when there is
+the issue runs it in the transaction that takes the number.** The bill is
+read from the invoice in that transaction, once the invoice has its figures.
+There is a bill when there is
 a number, and neither without the other.
 
 Two other ways were set aside. Writing the draft bill anew on each try keeps a
@@ -71,5 +72,17 @@ after the issue with a job that repeats leaves an issued invoice without its
 bill until the job has run.
 
 A draft bill the first way left behind is replaced by the issue of its
-invoice, and is not posted before that. A posted bill is never changed: the
-issue leaves it and says so.
+invoice, and is not posted before that. A posted bill is never changed: when
+it is the bill this invoice would write, the issue goes on and says so, and
+when it is not, the issue is refused before the number.
+
+**The bill carries figures and calculates none.** It first copied quantity,
+price, discount and rate, and purchase worked the net and the VAT out again,
+without the seller's settings: a price with its VAT inside was taxed twice and
+a cash rounding was lost. A second calculation would have to follow every
+setting the first one reads. The bill now stores what each line and the whole
+invoice came to, and posting uses only that.
+
+**A cancel goes the same way.** The port hands back the statement that cancels
+the draft bill, and the cancel runs it in its own transaction, so a refused
+cancel leaves both the invoice and its bill.

@@ -1,0 +1,1086 @@
+//! The other company's books take the figures the invoice was issued with
+//! (spec 189, ADR 0050). Whatever setting worked them out, what the seller is
+//! owed is what the buyer owes, and the VAT is the same VAT.
+
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use serde_json::json;
+use surrealdb::types::SurrealValue;
+use xlarge_module_invoice::model::{Invoice, Issuing};
+use xlarge_module_invoice::{fiscal, identity as papers, invoices, rounding, tax_engine};
+use xlarge_module_purchase::intercompany;
+use xlarge_module_purchase::model::At;
+use xlarge_platform::clock::Clock;
+use xlarge_platform::error::Result;
+use xlarge_platform::schema;
+
+use crate::intercompany::{World, d, lines_of, post_due, ready};
+use crate::intercompany_issued::{
+    an_ordinary_customer, change, draft, issue, line, meanwhile_cancelled, north, run, south,
+};
+
+/// The bill of an invoice, with the figures it stores.
+#[derive(Debug, Clone, PartialEq, Deserialize, SurrealValue)]
+struct Stored {
+    id: String,
+    company: String,
+    state: String,
+    version: i64,
+    net: Option<Decimal>,
+    vat: Option<Decimal>,
+    withheld: Option<Decimal>,
+    rounding: Option<Decimal>,
+    payable: Option<Decimal>,
+}
+
+async fn stored(world: &World, source: &str) -> Result<Vec<Stored>> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, record::id(company) AS company, state, version,
+                 net, vat, withheld, rounding, payable
+             FROM intercompany_bill WHERE source = $source",
+        )
+        .bind(("source", source.to_string()))
+        .await?;
+    response.take(0).map_err(Into::into)
+}
+
+async fn the_bill(world: &World, source: &str) -> Result<Stored> {
+    let mut found = stored(world, source).await?;
+    assert_eq!(found.len(), 1, "one bill: {found:?}");
+    Ok(found.remove(0))
+}
+
+/// One side of the same invoice in the books, in the workspace's currency.
+#[derive(Debug, Default, PartialEq)]
+struct Side {
+    total: Decimal,
+    vat: Decimal,
+    rounding: Decimal,
+}
+
+/// What the seller posts of this invoice: the receivable, the VAT and the
+/// rounding.
+async fn sold(world: &World, invoice: &str) -> Result<Side> {
+    let mut side = Side::default();
+    for document in
+        xlarge_module_invoice::published::to_post(&world.handle, "Europe/Istanbul").await?
+    {
+        if document.document == format!("invoice:{invoice}") {
+            side.total += document.gross - document.withheld;
+            side.vat += document.vat;
+        }
+        if document.document == format!("rounding:{invoice}") {
+            let signed = if document.profile == "sale.rounding.up" {
+                document.gross
+            } else {
+                -document.gross
+            };
+            side.total += signed;
+            side.rounding += signed;
+        }
+    }
+    Ok(side)
+}
+
+/// The events the buyer's bill told the books: each one's kind and amount.
+async fn told(world: &World, bill: &str) -> Result<Vec<(String, Decimal)>> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due'
+                 AND string::contains(payload.document, $bill)",
+        )
+        .bind(("bill", bill.to_string()))
+        .await?;
+    let due: Vec<serde_json::Value> = response.take(0)?;
+    Ok(due
+        .iter()
+        .map(|one| {
+            assert_eq!(one["company"], json!("south"));
+            (
+                one["kind"].as_str().expect("a kind").to_string(),
+                d(one["amount"].as_str().expect("an amount")),
+            )
+        })
+        .collect())
+}
+
+/// What the buyer posts of this invoice.
+async fn bought(world: &World, bill: &str) -> Result<Side> {
+    let mut side = Side::default();
+    for (kind, amount) in told(world, bill).await? {
+        let signed = if kind == "supplier.rounding.down" {
+            -amount
+        } else {
+            amount
+        };
+        side.total += signed;
+        match kind.as_str() {
+            "supplier.vat" => side.vat += signed,
+            "supplier.rounding.up" | "supplier.rounding.down" => side.rounding += signed,
+            "receipt.stock" | "dropship.cost" => {}
+            other => panic!("{other} is not a bill's"),
+        }
+    }
+    Ok(side)
+}
+
+/// Post the bill of this issued invoice as it is.
+async fn post(world: &World, source: &str) -> Result<intercompany::Bill> {
+    let bill = the_bill(world, source).await?;
+    intercompany::post(
+        &world.owner,
+        At {
+            id: bill.id,
+            version: bill.version,
+        },
+    )
+    .await
+}
+
+async fn policy(world: &World, included: bool, rounded: &str) -> Result<()> {
+    tax_engine::set_policy(
+        &world.owner,
+        tax_engine::PolicyChange {
+            price_included: included,
+            rounding: rounded.into(),
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
+async fn cash_step(world: &World, step: Option<&str>) -> Result<()> {
+    rounding::set(
+        &world.owner,
+        serde_json::from_value(json!({
+            "enabled": step.is_some(), "step": step.unwrap_or("0.01"), "account": "679",
+        }))
+        .expect("a setting"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// A fiscal position that keeps 20% VAT and names this code.
+async fn position(world: &World, code: &str) -> Result<String> {
+    let made = fiscal::save(
+        &world.handle,
+        serde_json::from_value(json!({ "name": code, "exemptionCode": code })).expect("one"),
+    )
+    .await?;
+    fiscal::map_tax(
+        &world.handle,
+        serde_json::from_value(json!({
+            "position": made.id, "fromCode": "KDV20", "toCode": "KDV20", "exemptionCode": code,
+        }))
+        .expect("a map"),
+    )
+    .await?;
+    Ok(made.id)
+}
+
+async fn south_is_at(world: &World, position: Option<&str>) -> Result<()> {
+    let partner = south(world).await?;
+    let now = papers::partner_fiscal(&world.handle, &partner).await?;
+    papers::set_partner_fiscal(
+        &world.owner,
+        serde_json::from_value(json!({
+            "id": partner, "version": now.version, "fiscalPosition": position,
+        }))
+        .expect("a change"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Prices that include the VAT: the VAT is not added a second time.
+#[tokio::test]
+async fn a_price_with_its_vat_is_not_taxed_again() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, true, "line").await?;
+    let (id, _) = draft(&world).await?;
+    let issued = issue(&world, &id).await?;
+    assert_eq!(
+        (issued.net, issued.vat, issued.gross),
+        (d("120.00"), d("24.00"), d("144.00"))
+    );
+    post(&world, &id).await?;
+    let bill = the_bill(&world, &id).await?;
+    let theirs = bought(&world, &bill.id).await?;
+    assert_eq!(theirs.total, d("144.00"), "what the buyer owes");
+    assert_eq!(theirs.vat, d("24.00"));
+    assert_eq!(sold(&world, &id).await?, theirs);
+    assert_eq!(bill.net, Some(d("120")));
+    assert_eq!(bill.vat, Some(d("24")));
+    assert_eq!(bill.payable, Some(d("144")));
+    Ok(())
+}
+
+/// Code 555 with a cash step of one lira, through both ledgers: 144.00 net,
+/// 28.80 VAT and 0.20 rounding are 173.00 on 120 and on 320.
+#[tokio::test]
+async fn a_cash_total_is_owed_with_its_rounding() -> Result<()> {
+    let world = ready().await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "accounting", None, None).await?;
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    xlarge_module_accounting::extend(&world.handle).await?;
+    xlarge_module_accounting::ledger::seed(&world.handle).await?;
+    xlarge_module_accounting::posting::seed(&world.handle).await?;
+    let asset = position(&world, "555").await?;
+    south_is_at(&world, Some(&asset)).await?;
+    cash_step(&world, Some("1.00")).await?;
+    let (id, _) = draft(&world).await?;
+    let issued = issue(&world, &id).await?;
+    assert_eq!(issued.lines[0].row.exemption_code.as_deref(), Some("555"));
+    assert_eq!(issued.row.rounding, d("0.20"));
+    assert_eq!(issued.gross, d("173.00"));
+    post(&world, &id).await?;
+    let bill = the_bill(&world, &id).await?;
+    let theirs = bought(&world, &bill.id).await?;
+    assert_eq!(theirs.total, d("173.00"), "what the buyer owes");
+    assert_eq!((theirs.vat, theirs.rounding), (d("28.80"), d("0.20")));
+    assert_eq!(sold(&world, &id).await?, theirs);
+
+    post_due(&world).await?;
+    let mut owed = Decimal::ZERO;
+    for document in ["invoice", "rounding"] {
+        for (account, debit, credit, _) in
+            lines_of(&world.handle, &format!("{document}:{id}")).await?
+        {
+            if account == "120" {
+                owed += debit - credit;
+            }
+        }
+    }
+    let mut owing = Decimal::ZERO;
+    let mut own = Decimal::ZERO;
+    for part in [":cost", ":rounding", ""] {
+        let document = format!("supplier_invoice:{}{part}", bill.id);
+        for (account, debit, credit, partner) in lines_of(&world.handle, &document).await? {
+            match account.as_str() {
+                "320" => {
+                    assert!(partner.is_some(), "{document} names the supplier");
+                    owing += credit - debit;
+                }
+                "679" => own += debit - credit,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!((owed, owing), (d("173.00"), d("173.00")));
+    assert_eq!(own, d("0.20"), "the rounding is on its own account");
+    Ok(())
+}
+
+/// The same with the cash step down: one line of 10.13 is 12.16 with its VAT
+/// and 12.00 to pay, and the VAT stays 2.03.
+#[tokio::test]
+async fn a_rounding_down_is_apart_from_the_cost_and_the_vat() -> Result<()> {
+    let world = ready().await?;
+    let asset = position(&world, "555").await?;
+    south_is_at(&world, Some(&asset)).await?;
+    cash_step(&world, Some("1.00")).await?;
+    let (id, _) = draft(&world).await?;
+    run(
+        &world.handle,
+        "DELETE invoice_line WHERE invoice = type::record('invoice', $id) AND position = 2;
+         UPDATE invoice_line SET qty = 1dec, unit_price = 10.13dec, discount = 0dec
+             WHERE invoice = type::record('invoice', $id);",
+        &id,
+    )
+    .await?;
+    let issued = issue(&world, &id).await?;
+    assert_eq!(issued.gross, d("12.00"));
+    post(&world, &id).await?;
+    let bill = the_bill(&world, &id).await?;
+    let mut told = told(&world, &bill.id).await?;
+    told.sort();
+    let expected = [
+        ("dropship.cost", "10.13"),
+        ("supplier.rounding.down", "0.16"),
+        ("supplier.vat", "2.03"),
+    ]
+    .map(|(kind, amount)| (kind.to_string(), d(amount)));
+    assert_eq!(told, expected);
+    let theirs = bought(&world, &bill.id).await?;
+    assert_eq!((theirs.total, theirs.rounding), (d("12.00"), d("-0.16")));
+    assert_eq!(sold(&world, &id).await?, theirs);
+    Ok(())
+}
+
+/// One way an invoice can come to its figures.
+struct Setting {
+    name: &'static str,
+    /// The price includes the VAT.
+    included: bool,
+    /// `line` or `total`.
+    rounded: &'static str,
+    step: Option<&'static str>,
+    code_555: bool,
+    currency: Option<&'static str>,
+    /// Run on the draft's lines before it is issued.
+    lines: &'static str,
+    /// What the seller is owed, in the invoice's currency.
+    owed: &'static str,
+}
+
+const PLAIN: Setting = Setting {
+    name: "a price without VAT, rounded by line",
+    included: false,
+    rounded: "line",
+    step: None,
+    code_555: false,
+    currency: None,
+    lines: "",
+    owed: "172.80",
+};
+
+/// Three lines of 0.33, whose VAT is 0.21 by line and 0.20 by document.
+const THIRDS: &str = "
+    UPDATE invoice_line SET qty = 1dec, unit_price = 0.33dec, discount = 0dec
+        WHERE invoice = type::record('invoice', $id);
+    CREATE invoice_line SET invoice = type::record('invoice', $id), position = 3,
+        description = 'Third', qty = 1dec, unit_price = 0.33dec, discount = 0dec,
+        vat_code = 'KDV20', vat_rate = 20dec;";
+
+/// The first line is goods, the second a charge beside them.
+const GOODS_AND_FREIGHT: &str = "
+    UPDATE invoice_line SET description = 'Acid', unit_price = 33.33dec,
+        product = (SELECT VALUE id FROM product WHERE sku = 'ACID')[0]
+        WHERE invoice = type::record('invoice', $id) AND position = 1;
+    UPDATE invoice_line SET description = 'Freight', qty = 1dec, discount = 0dec
+        WHERE invoice = type::record('invoice', $id) AND position = 2;";
+
+const SETTINGS: &[Setting] = &[
+    PLAIN,
+    Setting {
+        name: "a price with VAT, rounded by line",
+        included: true,
+        owed: "144.00",
+        ..PLAIN
+    },
+    Setting {
+        name: "rounded by line, thirds",
+        lines: THIRDS,
+        owed: "1.20",
+        ..PLAIN
+    },
+    Setting {
+        name: "rounded by document",
+        rounded: "total",
+        lines: THIRDS,
+        owed: "1.19",
+        ..PLAIN
+    },
+    Setting {
+        name: "a price with VAT, rounded by document",
+        included: true,
+        rounded: "total",
+        lines: THIRDS,
+        // Net 0.825 and VAT 0.165, each rounded half up once.
+        owed: "1.00",
+        ..PLAIN
+    },
+    Setting {
+        name: "a discount of the document",
+        lines: "UPDATE invoice_line SET loyalty_discount = 1001
+                    WHERE invoice = type::record('invoice', $id) AND position = 1;",
+        owed: "162.79",
+        ..PLAIN
+    },
+    Setting {
+        name: "goods and an extra charge",
+        lines: GOODS_AND_FREIGHT,
+        owed: "107.99",
+        ..PLAIN
+    },
+    Setting {
+        name: "goods and an extra charge, prices with VAT",
+        included: true,
+        lines: GOODS_AND_FREIGHT,
+        owed: "89.99",
+        ..PLAIN
+    },
+    Setting {
+        name: "a VAT that is a formula",
+        lines: "UPDATE invoice_line SET vat_formula = 'quantity * 1.005'
+                    WHERE invoice = type::record('invoice', $id) AND position = 1;",
+        owed: "156.81",
+        ..PLAIN
+    },
+    Setting {
+        name: "an advance taken off",
+        lines: "CREATE invoice_line SET invoice = type::record('invoice', $id), position = 3,
+                    description = 'Advance', qty = 1dec, unit_price = -20dec, discount = 0dec,
+                    vat_code = 'KDV20', vat_rate = 20dec, line_kind = 'down_payment',
+                    signed_gross = -24dec;",
+        owed: "148.80",
+        ..PLAIN
+    },
+    Setting {
+        name: "code 555, no cash step",
+        code_555: true,
+        ..PLAIN
+    },
+    Setting {
+        name: "a cash step, up",
+        step: Some("1.00"),
+        code_555: true,
+        owed: "173.00",
+        ..PLAIN
+    },
+    Setting {
+        name: "a cash step, down",
+        step: Some("1.00"),
+        code_555: true,
+        lines: "UPDATE invoice_line SET qty = 1dec, unit_price = 53.5dec, discount = 0dec
+                    WHERE invoice = type::record('invoice', $id) AND position = 2;",
+        owed: "172.00",
+        ..PLAIN
+    },
+    Setting {
+        name: "a cash step without code 555",
+        step: Some("0.50"),
+        owed: "173.00",
+        ..PLAIN
+    },
+    Setting {
+        name: "a cash step, prices with VAT, rounded by document",
+        included: true,
+        rounded: "total",
+        step: Some("0.10"),
+        code_555: true,
+        lines: GOODS_AND_FREIGHT,
+        owed: "90.00",
+        ..PLAIN
+    },
+    Setting {
+        name: "euros",
+        currency: Some("EUR"),
+        ..PLAIN
+    },
+    Setting {
+        name: "euros, prices with VAT, a cash step",
+        included: true,
+        step: Some("1.00"),
+        code_555: true,
+        currency: Some("EUR"),
+        lines: GOODS_AND_FREIGHT,
+        owed: "90.00",
+        ..PLAIN
+    },
+];
+
+/// An exchange rate the buyer's books read.
+async fn euro_rate(world: &World, day: &str, rate: &str) -> Result<()> {
+    run(
+        &world.handle,
+        &format!(
+            "CREATE exchange_rate SET day = '{day}', rate = {rate}dec,
+                 currency = (SELECT VALUE id FROM currency WHERE code = 'EUR')[0],
+                 source = 'manual', entered_by = 'test';"
+        ),
+        "",
+    )
+    .await
+}
+
+async fn acid(world: &World) -> Result<()> {
+    xlarge_module_products::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "sku": "ACID", "name": "Sulphuric acid", "unit": "KG" }))
+            .expect("a product"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Every setting that moves a figure when an invoice is issued: the seller's
+/// receivable is the buyer's payable, and the VAT is the same.
+#[tokio::test]
+async fn whatever_worked_it_out_both_companies_post_the_same() -> Result<()> {
+    let world = ready().await?;
+    acid(&world).await?;
+    euro_rate(&world, "2026-11-16", "40").await?;
+    let asset = position(&world, "555").await?;
+    let mut wrong = Vec::new();
+    for setting in SETTINGS {
+        let name = setting.name;
+        policy(&world, setting.included, setting.rounded).await?;
+        cash_step(&world, setting.step).await?;
+        south_is_at(&world, setting.code_555.then_some(asset.as_str())).await?;
+        let (id, _) = draft(&world).await?;
+        if let Some(currency) = setting.currency {
+            change(&world, &id, json!({ "currency": currency })).await?;
+        }
+        if !setting.lines.is_empty() {
+            run(&world.handle, setting.lines, &id).await?;
+        }
+        let issued = match issue(&world, &id).await {
+            Ok(issued) => issued,
+            Err(err) => {
+                wrong.push(format!("{name}: not issued, {} {:?}", err.code, err.params));
+                continue;
+            }
+        };
+        if issued.gross - issued.withheld != d(setting.owed) {
+            wrong.push(format!("{name}: issued at {}", issued.gross));
+        }
+        // The workspace's settings change afterwards; the bill does not.
+        policy(&world, !setting.included, "line").await?;
+        if let Err(err) = post(&world, &id).await {
+            wrong.push(format!("{name}: not posted, {}", err.code));
+            continue;
+        }
+        let bill = the_bill(&world, &id).await?;
+        let (ours, theirs) = (sold(&world, &id).await?, bought(&world, &bill.id).await?);
+        if ours != theirs {
+            wrong.push(format!(
+                "{name}: the seller posts {ours:?}, the buyer {theirs:?}"
+            ));
+        }
+        let kept = [
+            bill.net,
+            bill.vat,
+            bill.withheld,
+            bill.rounding,
+            bill.payable,
+        ];
+        let said = [
+            issued.net,
+            issued.vat,
+            issued.withheld,
+            issued.row.rounding,
+            issued.gross - issued.withheld,
+        ]
+        .map(Some);
+        if kept != said {
+            wrong.push(format!(
+                "{name}: the bill keeps {kept:?}, the invoice {said:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// The withheld part is the invoice's, with nothing worked out again. The bill
+/// still waits for its account.
+#[tokio::test]
+async fn a_withheld_part_is_the_invoice_s() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, true, "line").await?;
+    let (id, _) = draft(&world).await?;
+    line(&world, &id, "Advice", "1000", true).await?;
+    let issued = issue(&world, &id).await?;
+    let bill = the_bill(&world, &id).await?;
+    assert_eq!(bill.withheld, Some(issued.withheld));
+    assert_eq!(bill.payable, Some(issued.gross - issued.withheld));
+    assert_eq!(bill.vat, Some(issued.vat));
+    let read = intercompany::get(world.owner.handle(), &bill.id).await?;
+    assert_eq!(read.withheld, issued.withheld);
+    let err = post(&world, &id).await.expect_err("it has no account");
+    assert_eq!(err.code, "purchase.intercompany_withholding");
+    assert!(told(&world, &bill.id).await?.is_empty());
+    Ok(())
+}
+
+/// A special base (801) is refused before the number, so there is no bill
+/// that could carry it wrongly.
+#[tokio::test]
+async fn a_special_base_leaves_no_number_and_no_bill() -> Result<()> {
+    let world = ready().await?;
+    let special = position(&world, "801").await?;
+    south_is_at(&world, Some(&special)).await?;
+    let (id, _) = draft(&world).await?;
+    let err = issue(&world, &id).await.expect_err("it has no file");
+    assert_eq!(err.params.get("code").map(String::as_str), Some("801"));
+    assert_eq!(invoices::get(&world.handle, &id).await?.row.number, None);
+    assert!(stored(&world, &id).await?.is_empty());
+    Ok(())
+}
+
+/// In the invoice's currency both companies keep one amount. In the
+/// workspace's, at one rate, the VAT is the same and the totals are at most
+/// one kurus apart: the buyer rounds the goods and the cost on their own.
+#[tokio::test]
+async fn at_one_rate_the_books_are_a_kurus_apart_at_most() -> Result<()> {
+    let world = ready().await?;
+    acid(&world).await?;
+    let mut apart = 0;
+    for (day, rate) in [
+        ("2026-11-16", "41.123457"),
+        ("2026-11-17", "39.98765"),
+        ("2026-11-18", "40.555551"),
+        ("2026-11-19", "38.123456"),
+        ("2026-11-20", "42.000123"),
+        ("2026-11-21", "40.333333"),
+    ] {
+        euro_rate(&world, day, rate).await?;
+        world
+            .db
+            .set_clock(Clock::fixed(&format!("{day}T09:00:00Z")).expect("an instant"));
+        let (id, _) = draft(&world).await?;
+        change(&world, &id, json!({ "currency": "EUR" })).await?;
+        run(&world.handle, GOODS_AND_FREIGHT, &id).await?;
+        let now = invoices::get(&world.handle, &id).await?;
+        let issued = invoices::issue(
+            &world.owner,
+            Issuing {
+                id: id.clone(),
+                version: now.row.version,
+                rate: Some(d(rate)),
+            },
+        )
+        .await?;
+        post(&world, &id).await?;
+        let bill = the_bill(&world, &id).await?;
+        assert_eq!(bill.payable, Some(issued.gross));
+        let (ours, theirs) = (sold(&world, &id).await?, bought(&world, &bill.id).await?);
+        assert_eq!(ours.vat, theirs.vat, "{rate}");
+        let gap = (ours.total - theirs.total).abs();
+        assert!(gap <= d("0.01"), "{rate}: {ours:?} {theirs:?}");
+        apart += i32::from(!gap.is_zero());
+    }
+    assert!(apart > 0, "the README's kurus is never seen here");
+    Ok(())
+}
+
+/// A bill as an earlier version wrote it, in South, with the two lines of
+/// [`draft`] at these prices.
+async fn earlier(
+    world: &World,
+    source: &str,
+    days: (&str, &str),
+    prices: (&str, &str),
+    state: &str,
+) -> Result<()> {
+    run(
+        &world.handle,
+        &format!(
+            "LET $bill = type::record('intercompany_bill', 'before' + $id);
+             CREATE $bill SET
+                 company = type::record('company', 'south'), source = $id,
+                 supplier = (SELECT VALUE partner FROM type::record('company', 'the'))[0],
+                 currency = 'TRY', issued_on = '{}', due_on = '{}', state = 'draft';
+             CREATE intercompany_bill_line SET bill = $bill, position = 1,
+                 qty = 2dec, unit_price = {}dec, vat_rate = 20dec, discount = 10dec;
+             CREATE intercompany_bill_line SET bill = $bill, position = 2,
+                 qty = 2dec, unit_price = {}dec, vat_rate = 20dec, discount = 10dec;
+             UPDATE $bill SET state = '{state}', version = version + 1
+                 WHERE '{state}' != 'draft';",
+            days.0, days.1, prices.0, prices.1
+        ),
+        source,
+    )
+    .await
+}
+
+/// One somebody posted ahead of its invoice's number.
+async fn posted_before(world: &World, source: &str, second: &str) -> Result<()> {
+    earlier(
+        world,
+        source,
+        ("2026-11-02", "2026-11-16"),
+        ("50", second),
+        "posted",
+    )
+    .await
+}
+
+/// Refused with the company's name, no number is taken and nothing moves.
+async fn refused_for_south(world: &World, id: &str) -> Result<()> {
+    let before = stored(world, id).await?;
+    let err = issue(world, id)
+        .await
+        .expect_err("South posted another bill");
+    assert_eq!(err.code, "purchase.intercompany_posted_otherwise");
+    assert_eq!(err.params.get("company").map(String::as_str), Some("South"));
+    let left = invoices::get(&world.handle, id).await?.row;
+    assert_eq!((left.state.as_str(), left.number), ("draft", None));
+    assert_eq!(stored(world, id).await?, before);
+    Ok(())
+}
+
+/// South has posted the bill, and the customer is North now.
+#[tokio::test]
+async fn a_bill_another_company_posted_stops_the_issue() -> Result<()> {
+    let world = ready().await?;
+    let north = north(&world).await?;
+    let (id, _) = draft(&world).await?;
+    posted_before(&world, &id, "30").await?;
+    change(&world, &id, json!({ "partner": north })).await?;
+    refused_for_south(&world, &id).await?;
+    // Somebody who is no company at all is another customer too.
+    let customer = an_ordinary_customer(&world).await?;
+    change(&world, &id, json!({ "partner": customer })).await?;
+    refused_for_south(&world, &id).await?;
+    // The next invoice takes the first number.
+    let (next, _) = draft(&world).await?;
+    let next = issue(&world, &next).await?;
+    assert_eq!(next.row.number.as_deref(), Some("EAR2026000000001"));
+    Ok(())
+}
+
+/// The company is the same and the figures are not, by a line or by a setting.
+#[tokio::test]
+async fn a_bill_posted_with_other_figures_stops_the_issue() -> Result<()> {
+    let world = ready().await?;
+    let (id, _) = draft(&world).await?;
+    posted_before(&world, &id, "31").await?;
+    refused_for_south(&world, &id).await?;
+
+    let (id, _) = draft(&world).await?;
+    posted_before(&world, &id, "30").await?;
+    cash_step(&world, Some("1.00")).await?;
+    refused_for_south(&world, &id).await?;
+    cash_step(&world, None).await?;
+    policy(&world, true, "line").await?;
+    refused_for_south(&world, &id).await?;
+
+    // The same bill lets it be issued, and stays as it was posted.
+    policy(&world, false, "line").await?;
+    let before = stored(&world, &id).await?;
+    let issued = issue(&world, &id).await?;
+    assert_eq!(issued.row.state, "issued");
+    assert_eq!(
+        issued.intercompany_warning.as_deref(),
+        Some("purchase.intercompany_posted")
+    );
+    assert_eq!(stored(&world, &id).await?, before);
+    Ok(())
+}
+
+/// The daily job leaves such a draft with the reason, and does not count it.
+#[tokio::test]
+async fn the_daily_job_leaves_a_draft_another_company_has_posted() -> Result<()> {
+    let world = ready().await?;
+    let north = north(&world).await?;
+    let (stuck, _) = draft(&world).await?;
+    posted_before(&world, &stuck, "30").await?;
+    change(&world, &stuck, json!({ "partner": north })).await?;
+    let (fine, _) = draft(&world).await?;
+    for id in [&stuck, &fine] {
+        run(
+            &world.handle,
+            "UPDATE type::record('invoice', $id) SET auto_post = 'at_date',
+                 post_on = '2026-11-16', version = version + 1;",
+            id,
+        )
+        .await?;
+    }
+    run(
+        &world.handle,
+        "UPDATE partner SET auto_post = true, version = version + 1;",
+        "",
+    )
+    .await?;
+    assert_eq!(invoices::autopost_due(&world.owner).await?, 1);
+    let left = invoices::get(&world.handle, &stuck).await?.row;
+    assert_eq!((left.state.as_str(), left.number), ("draft", None));
+    assert_eq!(
+        left.post_refused.as_deref(),
+        Some("purchase.intercompany_posted_otherwise")
+    );
+    let params = left.post_refused_params.expect("what it was refused with");
+    assert_eq!(params.get("company").map(String::as_str), Some("South"));
+    let issued = invoices::get(&world.handle, &fine).await?.row;
+    assert_eq!(issued.state, "issued");
+    Ok(())
+}
+
+async fn cancel(world: &World, id: &str) -> Result<Invoice> {
+    let now = invoices::get(&world.handle, id).await?;
+    invoices::cancel(
+        &world.owner,
+        xlarge_module_invoice::model::At {
+            id: id.to_string(),
+            version: now.row.version,
+        },
+    )
+    .await
+}
+
+/// A cancel that is refused leaves the invoice issued and its bill a draft.
+#[tokio::test]
+async fn a_refused_cancel_leaves_the_bill() -> Result<()> {
+    let world = ready().await?;
+    let (id, _) = draft(&world).await?;
+    issue(&world, &id).await?;
+    let before = the_bill(&world, &id).await?;
+    meanwhile_cancelled(
+        &id,
+        "UPDATE type::record('invoice', $id) SET version = version + 1;",
+    );
+    let err = cancel(&world, &id).await.expect_err("it moved meanwhile");
+    assert_eq!(err.code, "invoice.stale");
+    let left = invoices::get(&world.handle, &id).await?;
+    assert_eq!(left.row.state, "issued");
+    assert_eq!(the_bill(&world, &id).await?, before);
+
+    // Asked again, both go.
+    let cancelled = cancel(&world, &id).await?;
+    assert_eq!(cancelled.row.state, "cancelled");
+    assert!(cancelled.intercompany_warning.is_none());
+    assert_eq!(the_bill(&world, &id).await?.state, "cancelled");
+    Ok(())
+}
+
+/// The buyer posts the bill while its invoice is being cancelled: nothing is
+/// cancelled, and the next try says the bill is posted.
+#[tokio::test]
+async fn a_bill_posted_during_the_cancel_is_said() -> Result<()> {
+    let world = ready().await?;
+    let (id, _) = draft(&world).await?;
+    issue(&world, &id).await?;
+    let before = the_bill(&world, &id).await?;
+    // The first read sees a draft; the buyer posts before the write.
+    meanwhile_cancelled(
+        &id,
+        "UPDATE intercompany_bill SET state = 'posted', version = version + 1
+             WHERE source = $id AND state = 'draft';",
+    );
+    let err = cancel(&world, &id)
+        .await
+        .expect_err("it was posted meanwhile");
+    assert_eq!(err.code, "purchase.stale");
+    let left = invoices::get(&world.handle, &id).await?;
+    assert_eq!(left.row.state, "issued");
+    let bill = the_bill(&world, &id).await?;
+    assert_eq!(
+        (bill.state.as_str(), bill.version),
+        ("posted", before.version + 1)
+    );
+    let cancelled = cancel(&world, &id).await?;
+    assert_eq!(
+        cancelled.intercompany_warning.as_deref(),
+        Some("purchase.intercompany_posted")
+    );
+    assert_eq!(the_bill(&world, &id).await?, bill);
+    Ok(())
+}
+
+/// The schema as version 28 or 29 had it before the bill kept figures, on a
+/// workspace that already carries today's.
+async fn back_to(world: &World, version: u32) -> Result<()> {
+    let begins = "-- The figures of the issued invoice";
+    let ends = "-- The end of the figures.\n";
+    let mut old = String::new();
+    let mut rest = xlarge_module_purchase::SCHEMA;
+    let mut cut = 0;
+    while let Some(from) = rest.find(begins) {
+        old.push_str(&rest[..from]);
+        let after = &rest[from..];
+        rest = &after[after.find(ends).expect("the end of the figures") + ends.len()..];
+        cut += 1;
+    }
+    old.push_str(rest);
+    assert_eq!(cut, 2, "the bill's figures and its line's");
+    if version == 28 {
+        let kept = "WHEN ($event = \"DELETE\" AND $before.state = 'posted') OR ($event";
+        assert!(old.contains(kept));
+        old = old.replace(kept, "WHEN $event = \"DELETE\" OR ($event");
+    }
+    run(
+        &world.handle,
+        "DELETE _schema_version WHERE module = 'purchase';
+         REMOVE EVENT intercompany_bill_figures ON intercompany_bill;
+         REMOVE EVENT intercompany_bill_line_figures ON intercompany_bill_line;
+         REMOVE FIELD net ON intercompany_bill;
+         REMOVE FIELD vat ON intercompany_bill;
+         REMOVE FIELD withheld ON intercompany_bill;
+         REMOVE FIELD rounding ON intercompany_bill;
+         REMOVE FIELD rounding_account ON intercompany_bill;
+         REMOVE FIELD payable ON intercompany_bill;
+         REMOVE FIELD net ON intercompany_bill_line;
+         REMOVE FIELD vat ON intercompany_bill_line;
+         REMOVE FIELD withheld ON intercompany_bill_line;",
+        "",
+    )
+    .await?;
+    assert!(
+        schema::one_shot(schema::apply(&world.handle, "purchase", version, &old)).await?,
+        "version {version} is applied"
+    );
+    Ok(())
+}
+
+/// Every bill and every line as they are in the database.
+async fn everything(world: &World) -> Result<String> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "RETURN <string> (SELECT * FROM intercompany_bill ORDER BY id);
+             RETURN <string> (SELECT * FROM intercompany_bill_line ORDER BY id);",
+        )
+        .await?;
+    let bills: Option<String> = response.take(0)?;
+    let lines: Option<String> = response.take(1)?;
+    Ok(format!("{bills:?}\n{lines:?}"))
+}
+
+/// A boot: the schema, and what is given again every time.
+async fn upgrade(world: &World) -> Result<()> {
+    schema::one_shot(xlarge_module_purchase::migrate(&world.handle)).await?;
+    xlarge_module_purchase::seed(&world.handle).await?;
+    Ok(())
+}
+
+/// The README's second query: posted bills whose sums are not the invoice's.
+async fn posted_with_other_sums(world: &World) -> Result<Vec<serde_json::Value>> {
+    let query = include_str!("../README.md")
+        .split("```surql")
+        .nth(2)
+        .and_then(|rest| rest.split("```").next())
+        .expect("the README's second query");
+    let mut response = world.handle.conn().query(query).await?.check()?;
+    response.take(0).map_err(Into::into)
+}
+
+/// From 28 and from 29: a draft takes the figures its invoice kept, a
+/// cancelled and a posted bill stay as they are, and a second boot changes
+/// nothing.
+#[tokio::test]
+async fn an_upgrade_gives_a_draft_its_invoice_s_figures() -> Result<()> {
+    for version in [28, 29] {
+        let world = ready().await?;
+        policy(&world, true, "line").await?;
+        let mut ids = Vec::new();
+        for _ in 0..5 {
+            let (id, _) = draft(&world).await?;
+            issue(&world, &id).await?;
+            ids.push(id);
+        }
+        run(
+            &world.handle,
+            "DELETE intercompany_bill_line; DELETE intercompany_bill;",
+            "",
+        )
+        .await?;
+        back_to(&world, version).await?;
+        let [waiting, other, older, gone, done] = ids.as_slice() else {
+            unreachable!("five invoices");
+        };
+        for (id, second, state) in [
+            (waiting, "30", "draft"),
+            // Written before a line of its invoice was changed.
+            (other, "99", "draft"),
+            (older, "30", "draft"),
+            (gone, "30", "cancelled"),
+            (done, "30", "posted"),
+        ] {
+            let days = ("2026-11-16", "2026-11-30");
+            earlier(&world, id, days, ("50", second), state).await?;
+        }
+        // An invoice so old that its lines kept nothing.
+        run(
+            &world.handle,
+            "REMOVE EVENT invoice_line_only_on_a_draft ON invoice_line;
+             UPDATE invoice_line UNSET issued_net, issued_vat, issued_withheld
+                 WHERE invoice = type::record('invoice', $id);",
+            older,
+        )
+        .await?;
+        let finished = async || {
+            Ok::<_, xlarge_platform::error::AppError>((
+                stored(&world, gone).await?,
+                stored(&world, done).await?,
+            ))
+        };
+        let before = finished().await?;
+
+        upgrade(&world).await?;
+        for id in [waiting, other] {
+            let bill = the_bill(&world, id).await?;
+            assert_eq!(bill.id, format!("before{id}"));
+            assert_eq!((bill.state.as_str(), bill.version), ("draft", 2));
+            assert_eq!(bill.net, Some(d("120")), "{version}");
+            assert_eq!(bill.vat, Some(d("24")), "{version}");
+            assert_eq!(bill.payable, Some(d("144")), "{version}");
+            let read = json!(intercompany::get(world.owner.handle(), &bill.id).await?);
+            assert_eq!(read["lines"][1]["unitPrice"], json!("30"), "{read}");
+            assert!(read["warning"].is_null(), "{read}");
+        }
+        let bill = the_bill(&world, older).await?;
+        assert_eq!((bill.version, bill.net), (1, None), "nothing is guessed");
+        assert_eq!(finished().await?, before);
+
+        let once = everything(&world).await?;
+        upgrade(&world).await?;
+        assert_eq!(
+            everything(&world).await?,
+            once,
+            "a second boot, from {version}"
+        );
+
+        // Posted, the draft is the invoice's 144.00. The one whose invoice
+        // kept nothing is worked out as before, and says so.
+        post(&world, waiting).await?;
+        let theirs = bought(&world, &format!("before{waiting}")).await?;
+        assert_eq!(theirs.total, d("144.00"));
+        let calculated = json!(post(&world, older).await?);
+        assert_eq!(
+            calculated["warning"],
+            json!("purchase.intercompany_calculated")
+        );
+        let theirs = bought(&world, &format!("before{older}")).await?;
+        assert_eq!(theirs.total, d("172.80"));
+
+        // The posted bill that taxed the price twice is found.
+        let found = posted_with_other_sums(&world).await?;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0]["source"], json!(done));
+        let sum = |field: &str| d(found[0][field].as_str().expect("a sum"));
+        assert_eq!(
+            (sum("payable"), sum("invoice_payable")),
+            (d("172.8"), d("144"))
+        );
+    }
+    Ok(())
+}
+
+/// A draft bill of a company that is not its invoice's customer any more is
+/// neither filled nor posted.
+#[tokio::test]
+async fn a_bill_of_another_customer_s_invoice_is_not_posted() -> Result<()> {
+    let world = ready().await?;
+    let customer = an_ordinary_customer(&world).await?;
+    let (id, _) = draft(&world).await?;
+    change(&world, &id, json!({ "partner": customer })).await?;
+    issue(&world, &id).await?;
+    let days = ("2026-11-16", "2026-11-30");
+    earlier(&world, &id, days, ("50", "30"), "draft").await?;
+    upgrade(&world).await?;
+    assert_eq!(the_bill(&world, &id).await?.net, None);
+    let err = post(&world, &id).await.expect_err("it is not South's");
+    assert_eq!(err.code, "purchase.intercompany_other_customer");
+    Ok(())
+}
+
+/// What a bill stores is not written over, by whatever writes to the table.
+#[tokio::test]
+async fn the_database_keeps_the_figures() -> Result<()> {
+    let world = ready().await?;
+    let (id, _) = draft(&world).await?;
+    issue(&world, &id).await?;
+    for sql in [
+        "UPDATE intercompany_bill SET vat = 1dec, payable = 145dec, version = version + 1;",
+        "UPDATE intercompany_bill SET net = NONE, vat = NONE, withheld = NONE, rounding = NONE,
+             payable = NONE, version = version + 1;",
+        "UPDATE intercompany_bill_line SET net = 1dec;",
+        "CREATE intercompany_bill SET company = type::record('company', 'south'), source = 'x',
+             supplier = (SELECT VALUE partner FROM type::record('company', 'the'))[0],
+             currency = 'TRY', issued_on = '2026-11-02', due_on = '2026-11-16',
+             net = 1dec, vat = 1dec, withheld = 0dec, rounding = 0dec, payable = 3dec;",
+    ] {
+        let err = run(&world.handle, sql, "").await.expect_err(sql);
+        assert_eq!(err.code, "purchase.intercompany_figures", "{sql}");
+    }
+    Ok(())
+}

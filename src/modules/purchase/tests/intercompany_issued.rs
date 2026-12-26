@@ -26,6 +26,9 @@ use crate::intercompany::{World, d, ready};
 /// What somebody else does while this invoice is being issued, by its id.
 static MEANWHILE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
+/// What somebody else does while this issued invoice is being cancelled.
+static MEANWHILE_CANCELLED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
 /// The invoices that were still there when their bill was taken back.
 static STILL_THERE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -57,7 +60,7 @@ impl Bills for Meanwhile {
         &'a self,
         handle: &'a Handle,
         source: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Billed>> + Send + 'a>> {
         Box::pin(async move {
             let mut response = handle
                 .conn()
@@ -70,12 +73,21 @@ impl Bills for Meanwhile {
                     .expect("the list")
                     .push(source.to_string());
             }
-            BILLS.source_cancelled(handle, source).await
+            let taken = BILLS.source_cancelled(handle, source).await?;
+            let sql = MEANWHILE_CANCELLED
+                .lock()
+                .expect("the list")
+                .as_mut()
+                .and_then(|list| list.remove(source));
+            if let Some(sql) = sql {
+                run(handle, &sql, source).await?;
+            }
+            Ok(taken)
         })
     }
 }
 
-fn meanwhile(invoice: &str, sql: &str) {
+pub(crate) fn meanwhile(invoice: &str, sql: &str) {
     MEANWHILE
         .lock()
         .expect("the list")
@@ -83,7 +95,15 @@ fn meanwhile(invoice: &str, sql: &str) {
         .insert(invoice.to_string(), sql.to_string());
 }
 
-async fn run(handle: &Handle, sql: &str, id: &str) -> Result<()> {
+pub(crate) fn meanwhile_cancelled(invoice: &str, sql: &str) {
+    MEANWHILE_CANCELLED
+        .lock()
+        .expect("the list")
+        .get_or_insert_default()
+        .insert(invoice.to_string(), sql.to_string());
+}
+
+pub(crate) async fn run(handle: &Handle, sql: &str, id: &str) -> Result<()> {
     handle
         .conn()
         .query(sql.to_string())
@@ -96,14 +116,41 @@ async fn run(handle: &Handle, sql: &str, id: &str) -> Result<()> {
 }
 
 /// Company B's partner.
-async fn south(world: &World) -> Result<String> {
+pub(crate) async fn south(world: &World) -> Result<String> {
     Ok(identity::company_of(&world.handle, "south")
         .await?
         .partner
         .expect("company B has a partner"))
 }
 
-async fn an_ordinary_customer(world: &World) -> Result<String> {
+/// A third company, and its partner.
+pub(crate) async fn north(world: &World) -> Result<String> {
+    let session = world.owner.principal().session.clone();
+    identity::add_company(
+        &world.handle,
+        session.as_deref(),
+        world.owner.actor(),
+        &["the".to_string(), "south".to_string()],
+        Some("the"),
+        "north",
+        "North",
+    )
+    .await?;
+    xlarge_module_invoice::company_partner::ensure_all(&world.handle).await?;
+    run(
+        &world.handle,
+        "UPDATE partner SET tax_number = '3333333334', version = version + 1
+             WHERE name = 'North';",
+        "",
+    )
+    .await?;
+    Ok(identity::company_of(&world.handle, "north")
+        .await?
+        .partner
+        .expect("company C has a partner"))
+}
+
+pub(crate) async fn an_ordinary_customer(world: &World) -> Result<String> {
     Ok(xlarge_module_partners::actions::create(
         &world.handle,
         serde_json::from_value(json!({
@@ -115,7 +162,13 @@ async fn an_ordinary_customer(world: &World) -> Result<String> {
     .id)
 }
 
-async fn line(world: &World, id: &str, words: &str, price: &str, held: bool) -> Result<String> {
+pub(crate) async fn line(
+    world: &World,
+    id: &str,
+    words: &str,
+    price: &str,
+    held: bool,
+) -> Result<String> {
     Ok(invoices::add_line(
         &world.owner,
         NewLine {
@@ -136,7 +189,7 @@ async fn line(world: &World, id: &str, words: &str, price: &str, held: bool) -> 
 }
 
 /// A draft to company B with two lines, and the ids of the lines.
-async fn draft(world: &World) -> Result<(String, Vec<String>)> {
+pub(crate) async fn draft(world: &World) -> Result<(String, Vec<String>)> {
     xlarge_module_invoice::published::load_withholding_codes(
         &world.handle,
         &[xlarge_module_invoice::published::WithholdingToLoad {
@@ -164,7 +217,7 @@ async fn draft(world: &World) -> Result<(String, Vec<String>)> {
 }
 
 /// Issue the draft as it is now.
-async fn issue(world: &World, id: &str) -> Result<Invoice> {
+pub(crate) async fn issue(world: &World, id: &str) -> Result<Invoice> {
     let now = invoices::get(world.owner.handle(), id).await?;
     invoices::issue(
         &world.owner,
@@ -185,7 +238,7 @@ async fn refused(world: &World, id: &str, sql: &str) -> Result<()> {
     Ok(())
 }
 
-async fn change(world: &World, id: &str, change: serde_json::Value) -> Result<Invoice> {
+pub(crate) async fn change(world: &World, id: &str, change: serde_json::Value) -> Result<Invoice> {
     let now = invoices::get(world.owner.handle(), id).await?;
     let mut whole = json!({ "id": id, "version": now.row.version });
     for (key, value) in change.as_object().expect("an object") {
@@ -497,13 +550,16 @@ async fn a_posted_bill_is_never_changed() -> Result<()> {
         .bind(("id", bill.clone()))
         .await?
         .check()?;
+    // It says other lines than the invoice now has, so there is no number: the
+    // two books would never agree. `intercompany_figures.rs` has the bill that
+    // is the same, which lets the issue go on with the warning.
     let before = intercompany::get(world.owner.handle(), &bill).await?;
-    let issued = issue(&world, &id).await?;
-    assert_eq!(issued.row.state, "issued");
-    assert_eq!(
-        issued.intercompany_warning.as_deref(),
-        Some("purchase.intercompany_posted")
-    );
+    let err = issue(&world, &id)
+        .await
+        .expect_err("the bill says otherwise");
+    assert_eq!(err.code, "purchase.intercompany_posted_otherwise");
+    let left = xlarge_module_invoice::invoices::get(world.owner.handle(), &id).await?;
+    assert_eq!((left.row.state.as_str(), left.row.number), ("draft", None));
     let after = intercompany::get(world.owner.handle(), &bill).await?;
     assert_eq!(json!(after), json!(before));
     assert_eq!(bills(&world, &id).await?.len(), 1);
@@ -555,29 +611,7 @@ async fn a_customer_who_is_a_third_company_has_the_bill() -> Result<()> {
     let world = ready().await?;
     let (id, _) = draft(&world).await?;
     left_behind(&world, &id).await?;
-    let session = world.owner.principal().session.clone();
-    identity::add_company(
-        &world.handle,
-        session.as_deref(),
-        world.owner.actor(),
-        &["the".to_string(), "south".to_string()],
-        Some("the"),
-        "north",
-        "North",
-    )
-    .await?;
-    xlarge_module_invoice::company_partner::ensure_all(&world.handle).await?;
-    run(
-        &world.handle,
-        "UPDATE partner SET tax_number = '3333333334', version = version + 1
-             WHERE name = 'North';",
-        "",
-    )
-    .await?;
-    let north = identity::company_of(&world.handle, "north")
-        .await?
-        .partner
-        .expect("company C has a partner");
+    let north = north(&world).await?;
     change(&world, &id, json!({ "partner": north })).await?;
     issue(&world, &id).await?;
     let mut response = world

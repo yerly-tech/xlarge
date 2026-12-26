@@ -687,7 +687,7 @@ async fn bill_for(handle: &Handle, source: &str) -> Result<String> {
         .ok_or_else(|| AppError::not_found("purchase.no_such_intercompany"))
 }
 
-async fn post_due(world: &World) -> Result<()> {
+pub(crate) async fn post_due(world: &World) -> Result<()> {
     let mut response = world
         .handle
         .conn()
@@ -720,7 +720,7 @@ async fn journal_of(handle: &Handle, document: &str) -> Result<(String, String)>
     ))
 }
 
-async fn lines_of(
+pub(crate) async fn lines_of(
     handle: &Handle,
     document: &str,
 ) -> Result<Vec<(String, Decimal, Decimal, Option<String>)>> {

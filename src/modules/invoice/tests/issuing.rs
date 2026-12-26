@@ -49,9 +49,9 @@ impl Bills for SomebodyElse {
         &'a self,
         _handle: &'a Handle,
         source: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Billed>> + Send + 'a>> {
         GONE.lock().expect("the list").push(source.to_string());
-        Box::pin(async { Ok(None) })
+        Box::pin(async { Ok(Billed::default()) })
     }
 }
 

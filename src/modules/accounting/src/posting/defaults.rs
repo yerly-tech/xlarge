@@ -256,6 +256,23 @@ pub(super) fn defaults() -> Vec<(&'static str, Vec<DefaultLine>)> {
                 ("credit", "gross", "320", true),
             ],
         ),
+        // The cash rounding on a supplier's invoice, posted apart from its
+        // cost and VAT: the buyer's side of `sale.rounding`. `*` is the
+        // account the invoice copied from the seller's setting.
+        (
+            "supplier.rounding.up",
+            vec![
+                ("debit", "gross", OWN_ACCOUNT, false),
+                ("credit", "gross", "320", true),
+            ],
+        ),
+        (
+            "supplier.rounding.down",
+            vec![
+                ("debit", "gross", "320", true),
+                ("credit", "gross", OWN_ACCOUNT, false),
+            ],
+        ),
         // A counter sale (spec 088): the money in the till, due from the
         // card's bank or in the bank by transfer (spec 178, A47), the revenue
         // and its VAT; reversed, the other way. A session closed over or short

@@ -89,14 +89,14 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         .map_err(|_| AppError::internal("invoice.bad_identity"))?;
     let letters = letters_of(profile, &parties.seller).to_string();
     // B's bill is asked for here and written below, with the number: a refused
-    // issue leaves none, and an issued one has the bill of its own lines
-    // (spec 189, ADR 0050). An ordinary customer has none.
-    let billed =
-        crate::intercompany::with_issue(handle, &found.row, &company, &today, &due_on).await?;
+    // issue leaves none, and an issued one has the bill of its own figures
+    // (spec 189, ADR 0050). An ordinary customer has none. A bill B posted that
+    // is not this one refuses the issue here, before the number.
+    let billed = crate::intercompany::with_issue(handle, &found, plug, &company).await?;
     let bill = billed
         .write
         .as_ref()
-        .map(|write| format!("{COMPANY_BILL_LINES}{}", write.statement))
+        .map(|write| format!("{}{}", crate::intercompany::AS_ISSUED, write.statement))
         .unwrap_or_default();
     // The first company keeps the series already printed. Another company
     // counts from one, on its own key.
@@ -149,7 +149,6 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                      exemption_code = $line.code, exemption_reason = $line.reason,
                      customs_code = $line.customs ?? NONE;
              }};
-             {bill}
              {KEEP_FIGURES}
              UPDATE type::record('invoice', $id) SET state = 'issued', number = $number,
                  profile = $profile, sold_abroad = $sold_abroad ?? NONE,
@@ -174,6 +173,8 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
                  post_refused = NONE, post_refused_params = NONE,
                  version = version + 1
              WHERE {READ_IN};
+             -- The other company's bill is read from the invoice as it now is.
+             {bill}
              LET $event_payload = {{
                  invoice: $id, number: $number, profile: $profile, partner: $partner,
                  customer: $customer, currency: $currency, gross: $gross, issuedOn: $today,
@@ -247,11 +248,6 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
     crate::letters::on_issued(ctx, &issued).await?;
     Ok(issued)
 }
-
-/// The lines of the invoice `$id` as the other company's bill copies them.
-const COMPANY_BILL_LINES: &str = "LET $company_bill_lines = (SELECT position, product, qty,
-        unit_price, vat_rate, discount, withholding_code, withholding_fraction
-    FROM invoice_line WHERE invoice = type::record('invoice', $id) ORDER BY position);";
 
 /// Every line of the invoice `$id`, whole, as one word to compare.
 const LINES_AS_THEY_ARE: &str = "crypto::sha256(<string> (SELECT * FROM invoice_line
@@ -641,27 +637,31 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
         format!("cancel:{}", found.id),
         &today,
     )?;
-    // The other company's draft is cancelled first. A posted bill stays, and
-    // the warning rides on the answer. A failed cancel leaves this invoice
-    // issued, so the cancel can be retried (spec 189).
-    let warning = crate::intercompany::on_cancelled(handle, &found.id).await?;
+    // The other company's draft is cancelled in this transaction: both go or
+    // neither does. A posted bill stays, and the warning rides on the answer
+    // (spec 189).
+    let billed = crate::intercompany::with_cancel(handle, &found.id).await?;
+    let bill = billed.write.as_ref().map_or("", |write| write.statement);
     let (open, companies) = company::bound(handle);
-    handle
+    let mut cancelling = handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('invoice', $id) SET state = 'cancelled', cancelled_on = $today,
                  settlement_fx = array::concat(settlement_fx ?? [], $differences),
                  version = version + 1 WHERE version = $seen AND {READ_IN} RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};",
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}' }};
+             {bill}",
         ))
         .bind("id", found.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("today", today)
         .bind("seen", standing.version)
-        .bind("differences", differences)
-        .run()
-        .await?;
+        .bind("differences", differences);
+    if let Some(write) = billed.write {
+        cancelling = cancelling.bind(write.bind, write.values);
+    }
+    cancelling.run().await?;
     let mut invoice = get(handle, &found.id).await?;
-    invoice.intercompany_warning = warning;
+    invoice.intercompany_warning = billed.warning;
     Ok(invoice)
 }

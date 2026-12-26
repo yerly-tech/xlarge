@@ -1,7 +1,10 @@
 -- purchase, schema version 29: an intercompany bill that is not posted may be
 -- deleted. The issue of its invoice writes the bill, and takes away one an
 -- earlier version wrote before that invoice had a number. A posted bill is kept
--- as before. No field is added and no row is rewritten. Versions 1 to 28 stay.
+-- as before. The bill and its lines store the figures of the issued invoice:
+-- net, VAT, what is withheld, the cash rounding and the payable. A draft from
+-- before takes them from its invoice at the next boot, in code
+-- (`intercompany::take_figures`); no row is rewritten here. Versions 1 to 28 stay.
 --
 -- purchase, schema version 28: type request lines and isolate the payment lookup.
 --
@@ -854,6 +857,34 @@ DEFINE EVENT OVERWRITE intercompany_bill_kept ON TABLE intercompany_bill
             $before.state != 'draft' OR $after.state NOT IN ['posted', 'cancelled']))
         OR $after.version != $before.version + 1))
     THEN { THROW '{"code":"purchase.intercompany_cannot_move"}' };
+-- The figures of the issued invoice (schema version 29), in its currency. The
+-- bill does not calculate: they are written with the bill, all or none, they
+-- add up, and they are never written over. A bill from before has none.
+DEFINE FIELD OVERWRITE net ON intercompany_bill TYPE option<decimal>;
+DEFINE FIELD OVERWRITE vat ON intercompany_bill TYPE option<decimal>;
+DEFINE FIELD OVERWRITE withheld ON intercompany_bill TYPE option<decimal>;
+DEFINE FIELD OVERWRITE rounding ON intercompany_bill TYPE option<decimal>;
+DEFINE FIELD OVERWRITE rounding_account ON intercompany_bill TYPE option<string>;
+DEFINE FIELD OVERWRITE payable ON intercompany_bill TYPE option<decimal>;
+DEFINE EVENT OVERWRITE intercompany_bill_figures ON TABLE intercompany_bill
+    WHEN $event != "DELETE"
+    THEN {
+        LET $figures = [$after.net, $after.vat, $after.withheld, $after.rounding, $after.payable];
+        LET $stored = array::len($figures[WHERE $this != NONE]);
+        IF $event = "UPDATE" AND (
+                $figures != [$before.net, $before.vat, $before.withheld, $before.rounding,
+                    $before.payable]
+                OR $after.rounding_account != $before.rounding_account)
+            OR $stored NOT IN [0, 5] {
+            THROW '{"code":"purchase.intercompany_figures"}'
+        };
+        IF $stored = 5 {
+            IF $after.payable != $after.net + $after.vat + $after.rounding - $after.withheld {
+                THROW '{"code":"purchase.intercompany_figures"}'
+            };
+        };
+    };
+-- The end of the figures.
 
 DEFINE TABLE OVERWRITE intercompany_bill_line SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE bill ON intercompany_bill_line TYPE record<intercompany_bill> READONLY
@@ -862,8 +893,9 @@ DEFINE FIELD OVERWRITE position ON intercompany_bill_line TYPE int READONLY ASSE
 DEFINE FIELD OVERWRITE product ON intercompany_bill_line TYPE option<record<product>> READONLY
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE qty ON intercompany_bill_line TYPE decimal READONLY ASSERT $value > 0dec;
+-- Below nought only on an advance taken off, whose net is below nought too.
 DEFINE FIELD OVERWRITE unit_price ON intercompany_bill_line TYPE decimal READONLY
-    ASSERT $value >= 0dec;
+    ASSERT $value >= 0dec OR ($this.net ?? 0dec) < 0dec;
 DEFINE FIELD OVERWRITE vat_rate ON intercompany_bill_line TYPE decimal READONLY;
 DEFINE FIELD OVERWRITE discount ON intercompany_bill_line TYPE decimal READONLY
     ASSERT $value >= 0dec AND $value <= 100dec;
@@ -874,6 +906,15 @@ DEFINE FIELD OVERWRITE discount ON intercompany_bill_line TYPE decimal READONLY
 DEFINE FIELD OVERWRITE withholding_code ON intercompany_bill_line TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE withholding_fraction ON intercompany_bill_line TYPE option<decimal> READONLY
     ASSERT $value = NONE OR ($value > 0dec AND $value <= 1dec);
+-- The figures of the issued invoice's line, as it kept them.
+DEFINE FIELD OVERWRITE net ON intercompany_bill_line TYPE option<decimal>;
+DEFINE FIELD OVERWRITE vat ON intercompany_bill_line TYPE option<decimal>;
+DEFINE FIELD OVERWRITE withheld ON intercompany_bill_line TYPE option<decimal>;
+DEFINE EVENT OVERWRITE intercompany_bill_line_figures ON TABLE intercompany_bill_line
+    WHEN $event = "UPDATE" AND ($after.net != $before.net OR $after.vat != $before.vat
+        OR $after.withheld != $before.withheld)
+    THEN { THROW '{"code":"purchase.intercompany_figures"}' };
+-- The end of the figures.
 DEFINE INDEX OVERWRITE intercompany_bill_line_place ON intercompany_bill_line
     FIELDS bill, position UNIQUE;
 

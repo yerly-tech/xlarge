@@ -195,8 +195,13 @@ quantities = [
   "purchase_blanket_draw.qty",
   # Company B's bill of company A's invoice (spec 189). The counter moves
   # when the draft is posted, cancelled or written anew. A line copies the invoice: its
-  # place, how much, the price, the VAT rate and the discount.
+  # place, how much, the price, the VAT rate and the discount. The figures are
+  # what the issued invoice came to, in its currency.
   "intercompany_bill.version",
+  "intercompany_bill.net", "intercompany_bill.vat", "intercompany_bill.withheld",
+  "intercompany_bill.rounding", "intercompany_bill.payable",
+  "intercompany_bill_line.net", "intercompany_bill_line.vat",
+  "intercompany_bill_line.withheld",
   "intercompany_bill_line.position", "intercompany_bill_line.qty",
   "intercompany_bill_line.unit_price", "intercompany_bill_line.vat_rate",
   "intercompany_bill_line.discount", "intercompany_bill_line.withholding_fraction",

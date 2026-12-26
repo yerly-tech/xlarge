@@ -12,7 +12,9 @@ use xlarge_platform::error::{AppError, Result};
 
 pub use crate::down::{check_down_payment, issue_down_payment};
 pub use crate::exemption::ExemptionList;
-pub use crate::intercompany::{Billed, Bills, Mirror};
+pub use crate::intercompany::{
+    AS_ISSUED, Billed, Bills, Mirror, MirrorLine, Standing, standing as intercompany_standing,
+};
 pub use crate::model::{Identity, Invoice, PaymentInstallment, PaymentSchedule};
 pub use crate::purchases::{Bought, Purchases, SentBack};
 pub use crate::terms::PaymentTerm;
@@ -132,21 +134,6 @@ pub struct ReturnLine {
 /// binds `xl_open` and `xl_companies`.
 pub async fn return_to_supplier(ctx: &Ctx, input: ReturnToSupplier) -> Result<(String, Written)> {
     crate::invoices::return_write(ctx, input).await
-}
-
-/// Whether an invoice has its number, whichever company it is of: the buyer
-/// who asks about the seller's invoice need not be in the seller's company. A
-/// number once taken is kept, so the answer only ever turns to yes. An invoice
-/// that is gone has none.
-pub async fn has_a_number(handle: &Handle, id: &str) -> Result<bool> {
-    let mut response = handle
-        .conn()
-        .query("SELECT VALUE number != NONE FROM type::record('invoice', $id)")
-        .bind(("id", id.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let found: Option<bool> = response.take(0).map_err(AppError::from)?;
-    Ok(found.unwrap_or(false))
 }
 
 /// An invoice's number, once issued.
