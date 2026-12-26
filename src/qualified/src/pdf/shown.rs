@@ -6,11 +6,14 @@
 //! through its contents, its resources, what it inherits and its annotations,
 //! and each of them has to be the same bytes with the same meaning in every
 //! later revision. What a signature adds to a page is followed from then on
-//! too. The one thing that may change is an empty place for a signature.
+//! too. The one thing that may change is an empty place for a signature, and
+//! once the file is signed only a place nobody sees.
 
 use std::collections::BTreeSet;
 
-use super::changes::{differing, is_drawn, is_signature_field, list, pages, same};
+use super::changes::{
+    differing, is_drawn, is_signature_field, is_widget, list, pages, same, shows_a_widget,
+};
 use super::file::{File, View};
 use super::value::{Dict, Value, get};
 use crate::check::Refusal;
@@ -35,6 +38,8 @@ struct Shown<'f, 'a> {
     objects: BTreeSet<u32>,
     pages: Vec<u32>,
     leaves: BTreeSet<u32>,
+    /// Whether an earlier revision has the signature.
+    signed: bool,
     /// The key for a refusal in the revision that is looked at.
     key: &'static str,
 }
@@ -52,6 +57,7 @@ pub(super) fn unchanged(file: &File<'_>, signed_in: usize) -> Result<(), Refusal
         objects: BTreeSet::new(),
         leaves: pages.iter().copied().collect(),
         pages,
+        signed: false,
         key: messages::CONTENT_CHANGED,
     };
     for (name, value) in &catalog {
@@ -70,6 +76,7 @@ pub(super) fn unchanged(file: &File<'_>, signed_in: usize) -> Result<(), Refusal
     }
     for index in 0..file.revisions.len() {
         if index > signed_in {
+            shown.signed = true;
             shown.key = messages::ADDED_AFTER;
         }
         shown.step(index)?;
@@ -188,7 +195,12 @@ impl Shown<'_, '_> {
                 self.follow(after, value)?;
             }
         }
-        if number as usize >= self.ours && is_drawn(after, new)? {
+        let is_seen = if self.signed {
+            shows_a_widget(after, new)?
+        } else {
+            number as usize >= self.ours && is_drawn(after, new)?
+        };
+        if is_seen {
             return self.refuse();
         }
         Ok(())
@@ -258,6 +270,7 @@ impl Shown<'_, '_> {
             if before.object(number)?.is_some()
                 || !(is_signature_field(&dict) || is_signature_field(&parent))
                 || acts
+                || !is_widget(&dict)
                 || is_drawn(after, &dict)?
             {
                 return self.refuse();

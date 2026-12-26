@@ -520,6 +520,9 @@ impl<'f, 'a> Step<'f, 'a> {
         if is_drawn(self.after, widget)? {
             return refuse(messages::DRAWN);
         }
+        if !is_widget(widget) {
+            return refuse(self.added_key);
+        }
         self.widgets.insert(number);
         for name in ["AP", "MK", "BS", "OC"] {
             self.mark(get(widget, name))?;
@@ -546,6 +549,10 @@ impl<'f, 'a> Step<'f, 'a> {
             return refuse(self.changed_key);
         };
         self.appearance(number, old, new, true)?;
+        // A widget that was drawn all along would show the new signature.
+        if self.signed && shows_a_widget(self.after, new)? {
+            return refuse(self.changed_key);
+        }
         for kid in list(self.before, get(old, "Kids"))? {
             let Some((kid, _)) = kid.as_ref().filter(|(kid, _)| self.changed.contains(kid)) else {
                 continue;
@@ -575,10 +582,16 @@ impl<'f, 'a> Step<'f, 'a> {
                 _ => return refuse(self.changed_key),
             }
         }
-        // A place we drew for a signature may show one. A field somebody
-        // added may not.
-        if number as usize >= self.ours && is_drawn(self.after, new)? {
-            return refuse(messages::DRAWN);
+        // A place we drew for a signature may show the one signature there
+        // is. A field somebody added may not, and nothing that is filled
+        // after the signature may, least of all a stamp: anybody can buy one.
+        if is_drawn(self.after, new)? {
+            if self.signed {
+                return refuse(self.changed_key);
+            }
+            if number as usize >= self.ours {
+                return refuse(messages::DRAWN);
+            }
         }
         self.explained.insert(number);
         self.mark(get(new, "AP"))?;
@@ -1020,11 +1033,30 @@ impl<'f, 'a> Step<'f, 'a> {
     }
 }
 
+/// Whether a note is the kind that stands for a field. Another kind is drawn
+/// by rules of its own, whatever its rectangle.
+pub(super) fn is_widget(note: &Dict) -> bool {
+    get(note, "Subtype").is_none_or(|kind| kind.is_name("Widget"))
+}
+
+/// Whether one of a field's widgets covers any of its page.
+pub(super) fn shows_a_widget(view: View<'_, '_>, field: &Dict) -> Result<bool, Refusal> {
+    for kid in list(view, get(field, "Kids"))? {
+        if is_drawn(view, &view.dict(Some(&kid))?)? {
+            return Ok(true);
+        }
+    }
+    is_drawn(view, field)
+}
+
 /// Whether the widget covers any of the page.
 pub(super) fn is_drawn(view: View<'_, '_>, widget: &Dict) -> Result<bool, Refusal> {
     const HIDDEN: usize = 2;
+    // Ten flags are defined. A viewer keeps as many bits as it has room for.
+    const ALL: usize = 0xffff;
     match get(widget, "F").map(Value::as_usize) {
         Some(None) => return refuse(messages::UNREADABLE),
+        Some(Some(flags)) if flags > ALL => return refuse(messages::UNREADABLE),
         Some(Some(flags)) if flags & HIDDEN != 0 => return Ok(false),
         _ => {}
     }

@@ -634,3 +634,149 @@ fn a_later_trailer_says_nothing_new() {
     assert_eq!(with("/Other 4 0 R"), messages::ADDED_AFTER);
     assert_eq!(with("/XRefStm 9"), messages::UNREADABLE);
 }
+
+/// Whoever buys a stamp, or makes one, does not draw with it.
+#[test]
+fn a_stamp_draws_nothing_in_a_place_that_was_empty() {
+    for own in [true, false] {
+        let (name, desk, forged, good) = stamped(own);
+        is_refused(name, &desk, &forged);
+        assert_eq!(desk.verdicts(&good), ["accepted"; 2], "{name}");
+        // The two checks each say it, so neither leans on the other.
+        assert_eq!(desk.alone(&forged), [messages::ADDED_AFTER; 2], "{name}");
+    }
+}
+
+/// What it is called, the place, the place under it, what changes and whether
+/// that is taken.
+type Case<'a> = (&'a str, &'a str, Option<&'a str>, Vec<(u32, String)>, bool);
+
+/// A place nobody sees may hold a stamp. A place that is seen holds nothing
+/// new after the signature, by whatever road it is filled.
+#[test]
+fn only_a_hidden_place_is_filled_after_the_signature() {
+    let hidden = PLACE.replace("/F 4", "/F 6");
+    let flat = PLACE.replace("[10 100 190 190]", "[0 0 0 0]");
+    let parent = "<< /FT /Sig /T (Approver) /Kids [9 0 R] >>";
+    let kid = PLACE.replace("/FT /Sig /T (Approver)", "/Parent 7 0 R");
+    let hidden_kid = kid.replace("/F 4", "/F 6");
+    let filled = |place: &str| place.replacen(" >>", " /V 40 0 R >>", 1);
+    let seen = |place: &str| place.replace("/F 6", "/F 4");
+    let cases: Vec<Case<'_>> = vec![
+        ("hidden", &hidden, None, vec![(7, filled(&hidden))], true),
+        ("flat", &flat, None, vec![(7, filled(&flat))], true),
+        (
+            "no picture yet",
+            PLACE,
+            None,
+            vec![(7, filled(PLACE))],
+            false,
+        ),
+        (
+            "shown now",
+            &hidden,
+            None,
+            vec![(7, filled(&seen(&hidden)))],
+            false,
+        ),
+        (
+            "a hidden kid",
+            parent,
+            Some(&hidden_kid),
+            vec![(7, filled(parent))],
+            true,
+        ),
+        (
+            "a kid that is seen",
+            parent,
+            Some(&kid),
+            vec![(7, filled(parent))],
+            false,
+        ),
+        (
+            "a kid that is shown now",
+            parent,
+            Some(&hidden_kid),
+            vec![(7, filled(parent)), (9, seen(&hidden_kid))],
+            false,
+        ),
+    ];
+    for (name, place, kid, changes, is_taken) in cases {
+        for kind in [STAMP, APPROVAL] {
+            let mut sheet = sheet("7 0 R");
+            let mut objects = vec![(7, place)];
+            objects.extend(kid.map(|kid| (9, kid)));
+            sheet = update(&sheet, &objects, "");
+            let desk = Desk::on(sheet);
+            let signed = desk.signed();
+            let sig = waiting(kind);
+            let mut changes: Vec<(u32, &str)> = changes
+                .iter()
+                .map(|(number, body)| (*number, body.as_str()))
+                .collect();
+            changes.push((40, &sig));
+            let pdf = cover(update(&signed, &changes, ""));
+            let alone = desk.alone(&pdf);
+            assert_eq!(alone[1] == "accepted", is_taken, "{name} {kind}: {alone:?}");
+            let expected = match (is_taken, kind) {
+                (false, _) => messages::ADDED_AFTER,
+                (true, STAMP) => "accepted",
+                (true, _) => messages::MORE_THAN_ONE,
+            };
+            assert_eq!(alone[0], expected, "{name} {kind}");
+        }
+    }
+}
+
+/// A new field is a widget. Another kind of note is drawn by its own rules,
+/// also when its rectangle is a point.
+#[test]
+fn a_field_is_no_other_kind_of_note() {
+    let desk = Desk::new("");
+    let lasting = desk.lasting(&desk.signed());
+    let with = |kind: &str| {
+        let file = File::read(&desk.sheet, &lasting).expect("reads");
+        let prepared = append_field(&file, &[], Kind::Stamp, 64).expect("a field");
+        let pdf = prepared.embed(b"a stamp").expect("fits");
+        let word = b"/Subtype /Widget";
+        let at = last(&pdf, word);
+        let mut pdf = pdf;
+        pdf[at..at + word.len()].copy_from_slice(format!("/Subtype {kind}").as_bytes());
+        desk.alone(&pdf)
+    };
+    assert_eq!(with("/Widget"), ["accepted"; 2]);
+    assert_eq!(with("/Link  "), [messages::ADDED_AFTER; 2]);
+    assert_eq!(with("/Stamp "), [messages::ADDED_AFTER; 2]);
+}
+
+/// A place is hidden when every viewer says so. A flag written as a fraction
+/// or past a viewer's room is none there.
+#[test]
+fn a_hidden_place_is_hidden_for_everybody() {
+    let desk = Desk::new("");
+    let with = |flags: &str| {
+        let field = PLACE
+            .replace("/F 4", &format!("/F {flags}"))
+            .replace(" >>", " /V 22 0 R >>");
+        let objects = [
+            (
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [21 0 R] /SigFlags 3 >> >>",
+            ),
+            (
+                3,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> /Annots [21 0 R] >>",
+            ),
+            (21, &field),
+            (22, &waiting(APPROVAL)),
+        ];
+        desk.alone(&cover(update(&desk.sheet, &objects, "")))
+    };
+    assert_eq!(with("2"), ["accepted"; 2]);
+    assert_eq!(with("+6"), ["accepted"; 2]);
+    for flags in ["2.0", "2.", "4294967298", "65538", "-2", "4"] {
+        for verdict in with(flags) {
+            assert_ne!(verdict, "accepted", "{flags}");
+        }
+    }
+}

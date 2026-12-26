@@ -30,13 +30,48 @@ pub(crate) type Places = BTreeMap<Vec<u8>, Range<usize>>;
 pub(crate) enum Value {
     Null,
     Bool(bool),
-    /// The number in one spelling: `1.50` and `+1.5` are both `1.5`.
-    Number(String),
+    Number(Number),
     Text(Vec<u8>),
     Name(Vec<u8>),
     List(Vec<Value>),
     Dict(Dict),
     Ref(u32, u16),
+}
+
+/// A number in one spelling: `1.50` and `+1.5` are both `1.5`.
+///
+/// `2` and `2.0` are two things. A viewer that wants a whole number, for the
+/// width of a picture, the turn of a page or the flags of a note, finds none in
+/// `2.0` and goes on without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Number {
+    text: String,
+    is_whole: bool,
+}
+
+/// The rectangles of pages and notes. Their sides may be fractions, so there
+/// every reader takes `200` and `200.0` for the same.
+const RECTANGLES: &[&[u8]] = &[
+    b"MediaBox",
+    b"CropBox",
+    b"BleedBox",
+    b"TrimBox",
+    b"ArtBox",
+    b"Rect",
+    b"BBox",
+];
+
+/// Forget how the sides of a rectangle were written.
+fn as_sides(name: &[u8], value: &mut Value) {
+    if RECTANGLES.contains(&name)
+        && let Value::List(sides) = value
+    {
+        for side in sides.iter_mut() {
+            if let Value::Number(number) = side {
+                number.is_whole = !number.text.contains('.');
+            }
+        }
+    }
 }
 
 impl Value {
@@ -45,7 +80,10 @@ impl Value {
     }
 
     pub(crate) fn number(value: usize) -> Self {
-        Self::Number(value.to_string())
+        Self::Number(Number {
+            text: value.to_string(),
+            is_whole: true,
+        })
     }
 
     pub(crate) fn as_dict(&self) -> Option<&Dict> {
@@ -71,7 +109,7 @@ impl Value {
 
     pub(crate) fn as_usize(&self) -> Option<usize> {
         match self {
-            Self::Number(text) => text.parse().ok(),
+            Self::Number(number) if number.is_whole => number.text.parse().ok(),
             _ => None,
         }
     }
@@ -112,7 +150,12 @@ impl Value {
             Self::Null => out.extend(b"null"),
             Self::Bool(true) => out.extend(b"true"),
             Self::Bool(false) => out.extend(b"false"),
-            Self::Number(text) => out.extend(text.as_bytes()),
+            Self::Number(number) => {
+                out.extend(number.text.as_bytes());
+                if !number.is_whole && !number.text.contains('.') {
+                    out.extend(b".0");
+                }
+            }
             Self::Text(bytes) => {
                 out.push(b'<');
                 out.extend(hex::encode(bytes).into_bytes());
@@ -327,7 +370,8 @@ impl<'a> Reader<'a> {
                     let name = self.name()?;
                     self.gap();
                     let start = self.at;
-                    let value = self.nested(depth + 1, &mut None)?;
+                    let mut value = self.nested(depth + 1, &mut None)?;
+                    as_sides(&name, &mut value);
                     if let Some(places) = places
                         && name == b"Contents"
                     {
@@ -505,7 +549,11 @@ impl<'a> Reader<'a> {
             }
             self.at = after;
         }
-        canonical(raw).map(Value::Number).ok_or(Broken)
+        let text = canonical(raw).ok_or(Broken)?;
+        Ok(Value::Number(Number {
+            text,
+            is_whole: !raw.contains(&b'.'),
+        }))
     }
 
     fn rest_of_reference(&mut self, number: &[u8]) -> Option<Value> {
@@ -577,18 +625,23 @@ mod tests {
             ),
             (b"[ 3 0 R null ]", b"[3  0 % a comment\n R null]"),
             (b"(a\\\nb)", b"(ab)"),
-            (b"-0.0", b"0"),
+            (b"-0.0", b"0."),
+            (b"<< /Rect [-0.0 7] >>", b"<< /Rect [0 7.00] >>"),
         ] {
             assert_eq!(read(one).expect("reads"), read(other).expect("reads"));
         }
         assert_ne!(read(b"(1)"), read(b"1"));
         assert_ne!(read(b"3 0 R"), read(b"3 1 R"));
+        // No viewer takes the second for a width or for flags.
+        assert_ne!(read(b"64"), read(b"64.0"));
+        assert_ne!(read(b"<< /W [1 2] >>"), read(b"<< /W [1 2.] >>"));
+        assert_eq!(read(b"64.0").expect("reads").as_usize(), None);
     }
 
     #[test]
     fn a_value_is_written_the_way_it_reads() {
-        let value =
-            read(b"<< /A [1 -2.5 (x) /N#20x true] /B 4 0 R /C << /D null >> >>").expect("reads");
+        let value = read(b"<< /A [1 1.0 -2.5 (x) /N#20x true] /B 4 0 R /C << /D null >> >>")
+            .expect("reads");
         let mut out = Vec::new();
         value.write(&mut out);
         assert_eq!(read(&out).expect("reads again"), value);
