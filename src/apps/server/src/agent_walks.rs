@@ -1331,3 +1331,124 @@ async fn no_write_s_words_are_shown_as_a_record_s_name() {
         seen.len()
     );
 }
+
+async fn quotes(desk: &Desk) -> serde_json::Value {
+    let mut found = desk
+        .ctx
+        .handle()
+        .conn()
+        .query("SELECT note FROM quote; SELECT record::id(id) AS id FROM quote_line")
+        .await
+        .expect("asked");
+    let quotes: Vec<serde_json::Value> = found.take(0).expect("quotes");
+    let lines: Vec<serde_json::Value> = found.take(1).expect("lines");
+    serde_json::json!([quotes, lines])
+}
+
+/// **A card with no press writes nothing over HTTP either**, whoever sends its
+/// call past the client: with the empty key it has, with a key made up without
+/// what the card shows, or with none. With none, one company's workspace takes
+/// the call for an ordinary one (the next test): the action refuses a record
+/// that is not there, and a note that is only a mark would be an ordinary note,
+/// so that one case is not asked here. With several companies the door refuses
+/// each.
+#[tokio::test]
+async fn a_blocked_card_pressed_over_http_writes_nothing() {
+    use serde_json::json;
+    const RIGHTS: &str = "sales.drafting_quotes";
+    const NOBODY: &str = "01JF8Z3V6Q7M2K4N5P9R0S1T2W";
+    let desk = desk(RIGHTS).await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Delta Labs", "kind": "customer" }),
+        )
+        .await;
+    let quote = desk
+        .call("sales.create_quote", json!({ "partner": customer["id"] }))
+        .await;
+    let before = quotes(&desk).await;
+    let made_up = format!("review.{}.the.made-up", desk.ctx.now().timestamp());
+    let unread = json!({ "id": quote["id"], "product": NOBODY, "qty": "1" });
+    let unnamed = json!({ "partner": NOBODY });
+    let hidden = json!({ "partner": customer["id"], "note": turn::MASKED });
+    for companies in [1, 2] {
+        if companies == 2 {
+            desk.call(
+                "identity.add_company",
+                json!({ "id": "north", "name": "North" }),
+            )
+            .await;
+        }
+        for (action, input, blocked) in [
+            ("sales.add_line", &unread, "agents.card_unread"),
+            ("sales.create_quote", &unnamed, "agents.card_unnamed"),
+            ("sales.create_quote", &hidden, "agents.card_hidden"),
+        ] {
+            let (step, _) = desk.card(RIGHTS, action, input.clone()).await;
+            assert_eq!(step.blocked.as_deref(), Some(blocked));
+            assert_eq!(key_of(&step), "", "{blocked}: no key to press with");
+            let mut keys = vec![Some("")];
+            if blocked == "agents.card_unread" {
+                keys.push(Some(made_up.as_str()));
+            }
+            if companies == 2 || blocked != "agents.card_hidden" {
+                keys.push(None);
+            }
+            for key in keys {
+                let (status, _, answer) =
+                    pressed(&desk.fixture, &desk.owner, action, &step.input, key).await;
+                assert!(status >= 400, "{blocked} {key:?}: {answer}");
+                assert_eq!(quotes(&desk).await, before, "{blocked} {key:?}");
+            }
+        }
+    }
+}
+
+/// **A press with no key at all is an old client's, on purpose**: the cards of
+/// a client from before the keys sent none, and a workspace with one company
+/// has only one place such a card can be from, so the door runs it as the
+/// ordinary call it was. It is not a new client that left its key out: that
+/// one's key is there and empty, and is refused. With a second company nobody
+/// can say where an old card is from, and it is refused too.
+#[tokio::test]
+async fn a_press_without_a_key_is_an_old_client_s_only_where_there_is_one_company() {
+    use serde_json::json;
+    let desk = desk("sales.drafting_quotes").await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({ "name": "Delta Labs", "kind": "customer" }),
+        )
+        .await;
+    let input = json!({ "partner": customer["id"] });
+    let press = |key| {
+        pressed(
+            &desk.fixture,
+            &desk.owner,
+            "sales.create_quote",
+            &input,
+            key,
+        )
+    };
+    let count = async || quotes(&desk).await[0].as_array().expect("quotes").len();
+
+    let (status, _, answer) = press(Some("")).await;
+    assert_eq!((status, &answer["code"]), (400, &json!("once.bad_key")));
+    assert_eq!(count().await, 0);
+    let (status, approval, answer) = press(None).await;
+    assert_eq!((status, approval), (200, None), "{answer}");
+    assert_eq!(count().await, 1, "the old client's card is run");
+
+    desk.call(
+        "identity.add_company",
+        json!({ "id": "north", "name": "North" }),
+    )
+    .await;
+    for key in [None, Some("")] {
+        let (status, _, answer) = press(key).await;
+        assert_eq!(status, 409, "{answer}");
+        assert_eq!(answer["code"], "agents.review_ended");
+    }
+    assert_eq!(count().await, 1);
+}
