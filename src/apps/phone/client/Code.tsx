@@ -26,6 +26,15 @@ const ATTRIBUTES = new Set([
 /** A tag with its attributes, whose values call nothing and escape nothing. */
 const TAG = /^\/?([\w-]+)((?:\s+[\w:-]+="[^"\\()&]*")*)\s*\/?$/;
 
+/** The largest side drawn, in pixels: the server's largest code has 1480, and a
+ *  drawing takes memory for each of them. */
+const LARGEST = 2_000;
+
+/** Whether what says how large something is says a number it can be drawn at. */
+const isDrawable = (name: string, value: string): boolean =>
+  !["width", "height", "viewBox"].includes(name) ||
+  value.split(/[\s,]+/).every((each) => /^\d+(\.\d+)?$/.test(each) && Number(each) <= LARGEST);
+
 /** Whether a drawing is shapes alone, with nothing on them but what a code
  *  has. SVG is a document: a picture, a style or an entity in it may name an
  *  address, and then it is not drawn. */
@@ -35,7 +44,9 @@ function onlyShapes(drawing: string): boolean {
   return [...body.matchAll(/<([^<>]*)>/g)].every(([, inside]) => {
     const [, name, attributes] = TAG.exec(inside ?? "") ?? [];
     if (name === undefined || !SHAPES.has(name)) return false;
-    return [...(attributes ?? "").matchAll(/([\w:-]+)="/g)].every(([, each]) => ATTRIBUTES.has(each ?? ""));
+    return [...(attributes ?? "").matchAll(/([\w:-]+)="([^"]*)"/g)].every(
+      ([, each = "", value = ""]) => ATTRIBUTES.has(each) && isDrawable(each, value),
+    );
   });
 }
 

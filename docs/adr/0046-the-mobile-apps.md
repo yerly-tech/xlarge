@@ -342,7 +342,7 @@ from there and from nowhere else.
 
 **Pictures.** The app draws the catalog's `Image` itself, and gives the renderer's
 `QrCode` what it draws: the server's own drawing when it is shapes alone, with
-only the attributes the server's codes have, and any
+only the attributes the server's codes have and no side over 2,000 pixels, and any
 address through the app's door. No other part of the renderer takes an address to
 the phone; `tests/pictures.test.tsx` lists them all and fails when one comes that
 nobody has looked at. A picture is let go of at 20 MB while it is read, and four

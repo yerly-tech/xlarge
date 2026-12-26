@@ -171,6 +171,19 @@ describe("a code to scan", () => {
       await app.waitFor(PART);
       expect([has, drawn(app), askedFor(app)]).toEqual([has, 0, []]);
     }
+    // A size nobody can draw, wherever it is said. The largest code is 1480.
+    for (const huge of [
+      CODE.replace('width="232"', 'width="100000"'),
+      CODE.replace('height="232"', 'height="1e9"'),
+      CODE.replace('width="232" height="232" viewBox="0 0 232 232"', 'viewBox="0 0 100000 100000"'),
+      CODE.replace('height="232"', 'height="9000%"'),
+    ]) {
+      const { app } = await code(huge);
+      await app.waitFor(PART);
+      expect([huge, drawn(app)]).toEqual([huge, 0]);
+    }
+    const { app: largest } = await code(CODE.replaceAll("232", "1480"));
+    await largest.waitUntil(() => drawn(largest) === 1);
     const outside = CODE.replace("<svg", '<!DOCTYPE svg [<!ENTITY a SYSTEM "https://tracker.example.net/a">]><svg');
     const { app } = await code(outside);
     expect([drawn(app), askedFor(app)]).toEqual([0, []]);
