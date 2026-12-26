@@ -55,8 +55,9 @@ impl Layout {
         let count = number(&rest[..line])?;
         let from = pdf.len() - rest.len() + line + 1;
         let trailer_at = from.checked_add(count.checked_mul(ROW)?)?;
-        let rows = pdf.get(from..trailer_at)?.chunks_exact(ROW).skip(1);
-        let places: Vec<usize> = rows.map(|row| number(&row[..10])).collect::<Option<_>>()?;
+        let rows = pdf.get(from..trailer_at)?.as_chunks::<ROW>().0;
+        let places = rows.iter().skip(1).map(|row| number(&row[..10]));
+        let places: Vec<usize> = places.collect::<Option<_>>()?;
         let is_whole = pdf[trailer_at..].starts_with(b"trailer\n")
             && places.is_sorted()
             && (1..).zip(&places).all(|(number, at)| {

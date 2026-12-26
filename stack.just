@@ -194,7 +194,7 @@ test-lib crate="xlarge-server" filter="":
     env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) RUST_MIN_STACK=16777216 {{nice}} cargo test -p {{crate}} --lib {{filter}}
 
 # The measurements that say how long something takes mean nothing in a debug
-# build: `just test-release xlarge-qualified "heavy -- --ignored --nocapture"`.
+# build: `just test-release xlarge-qualified "the_heaviest -- --ignored --nocapture"`.
 [group('rust')]
 [doc("One crate's lib tests in an optimised build, for its measurements")]
 test-release crate filter="":

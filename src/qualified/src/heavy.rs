@@ -3,7 +3,7 @@
 //! Each file is as heavy as the limits allow, or a little heavier. It is
 //! written first and then judged in a process of its own, so that the memory
 //! of building it is not counted. Run it in a release build:
-//! `just test-release xlarge-qualified "heavy -- --ignored --nocapture"`
+//! `just test-release xlarge-qualified "the_heaviest -- --ignored --nocapture"`
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
