@@ -93,6 +93,8 @@ pub struct PayTrTold {
     pub event: Event,
     /// The money was a test's, which is none.
     pub test: bool,
+    /// It named no test mark at all, which is read as real money.
+    pub unmarked: bool,
     /// PayTR's number for why it refused. Its words are not read: they are
     /// Turkish alone, and may say something of the payer.
     pub reason: Option<String>,
@@ -743,24 +745,14 @@ impl Adapter {
     /// The signature covers four fields, so a form that could be read two ways
     /// is not read.
     fn paytr_notice(&self, body: &[u8]) -> Result<PayTrTold> {
-        let store = self.paytr_store()?;
         let bad = || AppError::new("payment.provider_bad_answer");
-        let fields = form_fields(body).ok_or_else(bad)?;
-        let field = |name: &str| {
-            fields
-                .iter()
-                .find(|(key, _)| key == name)
-                .map_or("", |(_, value)| value.as_str())
-        };
+        let fields = self.paytr_signed(body)?;
+        let field = |name: &str| field_of(&fields, name);
         let (order, status, total) = (
             field("merchant_oid"),
             field("status"),
             field("total_amount"),
         );
-        let signed = self.paytr_token(&format!("{order}{}{status}{total}", store.merchant_salt))?;
-        if !egress::same(signed.as_bytes(), field("hash").as_bytes()) {
-            return Err(AppError::new("payment.bad_signature"));
-        }
         let whole = |text: &str| text.parse::<i64>().ok().filter(|units| *units >= 0);
         if order.is_empty() {
             return Err(bad());
@@ -791,12 +783,39 @@ impl Adapter {
                 state: state.into(),
             },
             test,
+            unmarked: field("test_mode").is_empty(),
             reason: (state == "failed"
                 && (1..=4).contains(&reason.len())
                 && reason.bytes().all(|byte| byte.is_ascii_digit()))
             .then(|| reason.to_string()),
         })
     }
+
+    /// The fields of a form PayTR signed. Any other is refused.
+    fn paytr_signed(&self, body: &[u8]) -> Result<Vec<(String, String)>> {
+        let store = self.paytr_store()?;
+        let fields =
+            form_fields(body).ok_or_else(|| AppError::new("payment.provider_bad_answer"))?;
+        let field = |name: &str| field_of(&fields, name);
+        let signed = self.paytr_token(&format!(
+            "{}{}{}{}",
+            field("merchant_oid"),
+            store.merchant_salt,
+            field("status"),
+            field("total_amount")
+        ))?;
+        if !egress::same(signed.as_bytes(), field("hash").as_bytes()) {
+            return Err(AppError::new("payment.bad_signature"));
+        }
+        Ok(fields)
+    }
+}
+
+fn field_of<'a>(fields: &'a [(String, String)], name: &str) -> &'a str {
+    fields
+        .iter()
+        .find(|(key, _)| key == name)
+        .map_or("", |(_, value)| value.as_str())
 }
 
 impl Adapter {
@@ -874,6 +893,7 @@ impl Adapter {
                 state: "done".into(),
             },
             test,
+            unmarked: text_of(&row.test_mode).is_empty(),
             reason: None,
         }))
     }
@@ -1025,6 +1045,13 @@ impl PayTr {
     /// The form PayTR posts, once its signature is checked.
     pub fn told(&self, body: &[u8]) -> Result<PayTrTold> {
         self.0.paytr_notice(body)
+    }
+
+    /// The order a form PayTR signed is of, for one that is refused all the
+    /// same. None for a form PayTR did not sign.
+    pub fn signed_order(&self, body: &[u8]) -> Option<String> {
+        let fields = self.0.paytr_signed(body).ok()?;
+        Some(field_of(&fields, "merchant_oid").to_string()).filter(|order| !order.is_empty())
     }
 }
 

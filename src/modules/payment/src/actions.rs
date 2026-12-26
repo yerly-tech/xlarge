@@ -118,7 +118,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, _input| {
                 Box::pin(async move {
                     let came_to = engine::paytr_ask(&ctx).await?;
-                    let nothing = came_to.asked == 0;
+                    let nothing = came_to.is_nothing();
                     let answer = serde_json::to_value(came_to)
                         .map_err(|_| AppError::internal("action.bad_output"))?;
                     Ok(if nothing {
@@ -126,6 +126,45 @@ pub fn definitions() -> Vec<ActionDef> {
                     } else {
                         answer
                     })
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.to_deal_with",
+            permission: "payment.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "The PayTR payments a person may mark as dealt with",
+            personal: &[],
+            handler: |ctx, _input| {
+                Box::pin(async move {
+                    let mut rows = engine::look_at(&ctx).await?;
+                    rows.retain(|row| row.may_be_dealt_with);
+                    let mut seen = std::collections::BTreeSet::new();
+                    rows.retain(|row| seen.insert(row.order.clone()));
+                    serde_json::to_value(rows).map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.dealt_with",
+            permission: "payment.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Mark a PayTR payment that is on no invoice as dealt with",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    #[derive(serde::Deserialize)]
+                    struct Of {
+                        order: String,
+                    }
+                    let of: Of =
+                        serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+                    engine::dealt_with(&ctx, &of.order).await?;
+                    Ok(serde_json::json!({ "order": of.order.trim() }))
                 })
             },
         },

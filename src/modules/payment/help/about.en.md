@@ -16,14 +16,16 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 5. For **PayTR**, type the **Store number**, the **Merchant key** and the **Merchant salt** from the Information page of PayTR's merchant panel, then **Save PayTR**. Leave the key and the salt empty later to keep the ones already stored.
 6. Copy the **Address for PayTR's notice** from the same screen into the notification address (Bildirim URL) in PayTR's merchant panel. PayTR calls it when a payment ends.
 7. Pay one invoice yourself while **Live** is off. The page says it is a test and no money is taken. When PayTR has switched your store to live, turn **Live** on and save.
-8. To be paid, open the invoice or the quote, press **Open a PayTR pay link** and send the **Page for the payer** to your customer.
+8. To be paid, open the invoice, or a quote you have sent, press **Open a PayTR pay link** and send the **Page for the payer** to your customer.
 
 ## Good to know
 - The key, the secret and PayTR's salt are sealed. The screen, a takeout and the log do not show them. **Secret kept** says only that one is there.
 - PayTR set up before the store number and the salt were asked for keeps its key. The screen says which of the two to add.
 - The customer types the card on PayTR's page, never here. Until PayTR confirms, both of you read that we are waiting for PayTR, even if PayTR's page already said success.
-- If PayTR refuses the card the customer can try again from the same page. Two people with one link are sent to one PayTR page, so the invoice is paid once.
-- If PayTR's notice does not arrive, PayTR is asked by itself, first after five minutes. What stays unclear, money PayTR collected twice, and money whose invoice did not take the payment are listed under **PayTR payments to look at**.
+- If PayTR refuses the card the customer can try again from the same page. Two people with one link are sent to one PayTR page, so the invoice is paid once. The page names the company that issued the document. A quote you have not sent, or that was turned down, cannot be paid.
+- If PayTR's notice does not arrive, PayTR is asked by itself, first after five minutes. What stays unclear, a notice that did not fit the payment, money PayTR collected twice, and money whose invoice did not take the payment are listed under **PayTR payments to look at**, the newest 50.
+- Money that is not on its invoice yet is tried again every few minutes. Once you have given it back in PayTR's panel, or settled it another way, choose its order number and press **Mark as dealt with**. It then leaves the list and is not put on the invoice later. The screen keeps who marked it and when.
+- An invoice's payment that came by PayTR's notice reads **The system, not a person** as the one who recorded it.
 - A PayTR payment made in test mode reads **Test, no money**, and its reference on the invoice begins with TEST.
 - A test payment closes its invoice as real money does. To undo it, open the payment from the invoice: the owner or a manager presses **Void the payment** and gives a reason, and the invoice is owed again. Its pay link stays used, so test with an invoice your customer will not pay with PayTR.
 - A PayTR payment is given back in PayTR's own panel.

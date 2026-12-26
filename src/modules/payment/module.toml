@@ -11,7 +11,7 @@ uses = ["accounting"]
 
 [extends]
 schema = []
-actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.ask_paytr", "payment.for_document", "payment.offers", "payment.open_link", "payment.open_paytr_link", "payment.confirm", "payment.refund", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
+actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.ask_paytr", "payment.to_deal_with", "payment.dealt_with", "payment.for_document", "payment.offers", "payment.open_link", "payment.open_paytr_link", "payment.confirm", "payment.refund", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
 hooks = []
 events = []
 approvals = ["payment.save"]  # a change of a transfer IBAN already named waits for a yes
@@ -73,6 +73,7 @@ money = [
   "payment.save",
   "payment.iyzico_webhook",
   "payment.ask_paytr",
+  "payment.dealt_with",
   "payment.open_link",
   "payment.open_paytr_link",
   "payment.confirm",

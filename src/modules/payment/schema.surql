@@ -1,8 +1,11 @@
 -- payment, schema version 14: each time a payer opens PayTR's page is a row of
 -- its own (`payment_try`), its id the order number PayTR is given, because
 -- PayTR takes an order number once. A payment has one open at a time. A
--- transaction says whether it was a test store's (`test`). A row written before
--- version 14 says neither. Versions 1 to 13 stay.
+-- transaction says whether it was a test store's (`test`). A PayTR payment of an
+-- invoice goes done only with the invoice's payment or with why there is none.
+-- A person who saw to money that is on no invoice is named, with when
+-- (`dealt_by`, `dealt_at`). A row written before version 14 says none of these.
+-- Versions 1 to 13 stay.
 --
 -- payment, schema version 13: a provider keeps the store's number PayTR gives
 -- (`store_number`), which is shown. PayTR's salt is sealed beside its key on
@@ -136,6 +139,11 @@ DEFINE FIELD OVERWRITE iban ON payment_transaction TYPE option<string>
 -- Whether the money was a test store's, which is none (schema version 14).
 -- NONE on a provider that does not say, and on a row written before it.
 DEFINE FIELD OVERWRITE test ON payment_transaction TYPE option<bool>;
+-- Who saw to money that is not on its invoice, and when: given back at the
+-- provider, or agreed otherwise (schema version 14). Nothing records it after.
+DEFINE FIELD OVERWRITE dealt_at ON payment_transaction TYPE option<datetime>;
+DEFINE FIELD OVERWRITE dealt_by ON payment_transaction TYPE option<record<app_user>>
+    ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON payment_transaction TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE payment_transaction_link ON payment_transaction FIELDS link UNIQUE;
@@ -177,6 +185,14 @@ DEFINE EVENT OVERWRITE payment_transaction_moves ON TABLE payment_transaction
              ['partly_refunded', 'refunded']]
     THEN { THROW '{"code":"payment.cannot_move","field":"state"}' };
 
+-- A PayTR payment of an invoice does not go done alone: the same write names
+-- the invoice's payment, or why it could not be recorded.
+DEFINE EVENT OVERWRITE payment_transaction_paytr_is_placed ON TABLE payment_transaction
+    WHEN $event = "UPDATE" AND $before.state = 'pending' AND $after.state = 'done'
+         AND $after.provider = 'paytr' AND $after.document_kind = 'invoice'
+         AND ($after.invoice_payment ?? '') = '' AND ($after.unrecorded ?? '') = ''
+    THEN { THROW '{"code":"payment.cannot_move","field":"invoicePayment"}' };
+
 -- ─────────────────────────── PayTR's orders ───────────────────────────
 --
 -- One opening of PayTR's page for one payment (schema version 14). The row's id
@@ -202,13 +218,24 @@ DEFINE FIELD OVERWRITE test ON payment_try TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE reason ON payment_try TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{1,4}$');
 -- Why money PayTR collected is not on the payment: it was already paid, or
--- closed. A person gives it back in PayTR's panel.
+-- closed. A person gives it back in PayTR's panel, or it was given back there.
 DEFINE FIELD OVERWRITE unplaced ON payment_try TYPE option<string>
-    ASSERT $value = NONE OR $value IN ['payment.paytr_paid_twice', 'payment.paytr_closed'];
--- What a notice did to this order that the audit chain does not say yet: set
--- with it, and cleared once the chain has the line.
-DEFINE FIELD OVERWRITE unnoted ON payment_try TYPE option<string>
-    ASSERT $value = NONE OR $value IN ['paid', 'refused', 'unplaced'];
+    ASSERT $value = NONE OR $value IN ['payment.paytr_paid_twice', 'payment.paytr_closed',
+        'payment.paytr_given_back'];
+-- What notices did to this order that the audit chain does not say yet, in
+-- the order they did it: each is added with it, and taken out once the chain
+-- has its line.
+DEFINE FIELD OVERWRITE unnoted ON payment_try TYPE array<string> DEFAULT []
+    ASSERT $value ALLINSIDE ['paid', 'refused', 'unplaced'];
+-- Why a notice PayTR signed for this order was not believed. NONE again once
+-- the order is paid.
+DEFINE FIELD OVERWRITE refused_notice ON payment_try TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['payment.notice.amount', 'payment.notice.other_money',
+        'payment.notice.no_test_mark', 'payment.notice.unreadable'];
+-- Who saw to what this order is listed for, and when.
+DEFINE FIELD OVERWRITE dealt_at ON payment_try TYPE option<datetime>;
+DEFINE FIELD OVERWRITE dealt_by ON payment_try TYPE option<record<app_user>>
+    ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 DEFINE FIELD OVERWRITE created_at ON payment_try TYPE datetime DEFAULT time::now() READONLY;
 -- When PayTR closes its page. NONE on a row a notice made.
 DEFINE FIELD OVERWRITE closes_at ON payment_try TYPE option<datetime>;

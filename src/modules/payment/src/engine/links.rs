@@ -29,6 +29,11 @@ pub async fn open_link(
         if quote.gross <= Decimal::ZERO {
             return Err(AppError::new("payment.nothing_due"));
         }
+        // PayTR's link has a page a customer pays on: not for a draft, nor for
+        // a quote that was said no to.
+        if provider == "paytr" && !quote.stands() {
+            return Err(AppError::new("payment.quote_not_sent").on_field("documentId"));
+        }
         (quote.currency, quote.places, quote.gross)
     } else {
         let invoice =
@@ -59,11 +64,18 @@ pub async fn for_document(ctx: &Ctx, input: &serde_json::Value) -> Result<Vec<Li
         .handle()
         .conn()
         .query(
-            "SELECT link, state, provider, unrecorded, id FROM payment_transaction
+            "SELECT link, state, provider, id,
+                    IF dealt_at != NONE { NONE }
+                    ELSE IF unrecorded != NONE { 'payment.note.unrecorded' }
+                    ELSE IF state = 'done' AND document_kind = 'invoice'
+                        AND (invoice_payment ?? '') = '' { $not_yet }
+                    ELSE { NONE } AS unrecorded
+             FROM payment_transaction
              WHERE document_kind = $kind AND document_id = $id ORDER BY id LIMIT 1",
         )
         .bind(("kind", kind))
         .bind(("id", id))
+        .bind(("not_yet", super::paytr::NOT_YET))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
@@ -94,13 +106,12 @@ struct Row {
     link: String,
     state: String,
     provider: String,
+    /// The code of why its money is not on the invoice.
     unrecorded: Option<String>,
 }
 
 async fn viewed(ctx: &Ctx, row: Row) -> Result<LinkView> {
-    let unrecorded = row
-        .unrecorded
-        .map(|_| "payment.note.unrecorded".to_string());
+    let unrecorded = row.unrecorded;
     if row.provider != "paytr" {
         return Ok(LinkView {
             link: row.link,
@@ -133,7 +144,8 @@ async fn viewed(ctx: &Ctx, row: Row) -> Result<LinkView> {
 /// What the screen offers for one quote or invoice.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Offers {
-    /// PayTR is on, and this document has no payment yet.
+    /// PayTR is on, and this document has no payment yet. A quote is one its
+    /// customer was sent and has not said no to.
     pub paytr: bool,
 }
 
@@ -144,8 +156,17 @@ pub async fn offers(ctx: &Ctx, input: &serde_json::Value) -> Result<Offers> {
         return Ok(Offers::default());
     };
     let paytr = enabled(ctx.handle(), "paytr").await?
-        && existing_document(ctx.handle(), &kind, &id).await?.is_none();
+        && existing_document(ctx.handle(), &kind, &id).await?.is_none()
+        && (kind != "quote" || quote_stands(ctx, &id).await?);
     Ok(Offers { paytr })
+}
+
+async fn quote_stands(ctx: &Ctx, id: &str) -> Result<bool> {
+    match xlarge_module_sales::published::quote_to_pay(ctx.handle(), id).await {
+        Ok(quote) => Ok(quote.stands()),
+        Err(err) if err.status == 404 => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 /// Open the pay link with PayTR for the document whose screen this is. A

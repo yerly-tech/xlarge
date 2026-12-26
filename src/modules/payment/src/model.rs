@@ -29,6 +29,13 @@ pub struct Shown {
     pub look_at: Vec<crate::engine::LookAt>,
     /// Whether there is one, for the screen.
     pub any_to_look_at: bool,
+    /// There are more than the list shows.
+    pub look_at_cut: bool,
+    /// Whether one of them is a person's to mark as dealt with.
+    pub any_to_deal_with: bool,
+    /// What a person marked so, with who and when.
+    pub dealt_with: Vec<crate::engine::Dealt>,
+    pub any_dealt_with: bool,
     /// Where PayTR's notice is to be sent, to copy into its panel. None where
     /// this server was not told the workspace's address.
     pub paytr_notice_address: Option<String>,

@@ -18,18 +18,18 @@ use crate::books;
 use crate::secrets::{Ready, ready};
 
 /// One invoice of 1200 lira, and the pay link PayTR takes it by.
-struct Road {
-    ready: Ready,
-    paytr: Fake,
-    invoice: String,
-    payment: String,
-    link: String,
+pub(crate) struct Road {
+    pub(crate) ready: Ready,
+    pub(crate) paytr: Fake,
+    pub(crate) invoice: String,
+    pub(crate) payment: String,
+    pub(crate) link: String,
 }
 
-const AMOUNT: i64 = 120_000;
+pub(crate) const AMOUNT: i64 = 120_000;
 const RETURN: &str = "https://acme.example.test/pay/back";
 
-fn payer() -> Buyer {
+pub(crate) fn payer() -> Buyer {
     Buyer {
         name: "Ayse Payer".into(),
         email: "payer@example.test".into(),
@@ -40,7 +40,7 @@ fn payer() -> Buyer {
 }
 
 impl Road {
-    async fn open(live: bool) -> Result<Self> {
+    pub(crate) async fn open(live: bool) -> Result<Self> {
         let ready = ready().await?;
         let invoice = books::one_invoice(&ready.db, "acme", &ready.owner, &ready.handle).await?;
         ready
@@ -63,12 +63,12 @@ impl Road {
         })
     }
 
-    fn ctx(&self) -> &Ctx {
+    pub(crate) fn ctx(&self) -> &Ctx {
         &self.ready.owner
     }
 
     /// The payer opens PayTR's page. The order PayTR was given.
-    async fn start(&self) -> Result<String> {
+    pub(crate) async fn start(&self) -> Result<String> {
         stand_in_for_this_task(
             self.paytr.egress(),
             engine::pay_start(self.ctx(), &self.link, &payer(), "Invoice", RETURN, "en"),
@@ -77,21 +77,21 @@ impl Road {
         Ok(self.paytr.opened().last().cloned().unwrap_or_default())
     }
 
-    async fn told(&self, body: &[u8]) -> Result<Said> {
+    pub(crate) async fn told(&self, body: &[u8]) -> Result<Said> {
         Ok(engine::paytr_told(self.ctx(), body).await?.said)
     }
 
-    async fn ask(&self) -> Result<engine::AskedAbout> {
+    pub(crate) async fn ask(&self) -> Result<engine::AskedAbout> {
         stand_in_for_this_task(self.paytr.egress(), engine::paytr_ask(self.ctx())).await
     }
 
-    async fn standing(&self) -> Result<Standing> {
+    pub(crate) async fn standing(&self) -> Result<Standing> {
         Ok(engine::pay_page(self.ctx(), &self.link).await?.standing)
     }
 
     /// The payments the invoice has. The ledger writes one entry for each, and
     /// is handed the same number.
-    async fn payments(&self) -> Result<usize> {
+    pub(crate) async fn payments(&self) -> Result<usize> {
         let kept = invoices::get(&self.ready.handle, &self.invoice)
             .await?
             .payments
@@ -105,7 +105,7 @@ impl Road {
         Ok(kept)
     }
 
-    async fn rows(&self, sql: &str) -> Result<Vec<Value>> {
+    pub(crate) async fn rows(&self, sql: &str) -> Result<Vec<Value>> {
         let mut response = self
             .ready
             .handle
@@ -117,7 +117,7 @@ impl Road {
     }
 
     /// Why each order's money is on no payment, for those where it is not.
-    async fn unplaced(&self) -> Result<Vec<String>> {
+    pub(crate) async fn unplaced(&self) -> Result<Vec<String>> {
         Ok(engine::look_at(self.ctx())
             .await?
             .into_iter()
@@ -126,7 +126,7 @@ impl Road {
     }
 
     /// The store is switched to live or back while the link is out.
-    async fn switch(&self, live: bool) -> Result<()> {
+    pub(crate) async fn switch(&self, live: bool) -> Result<()> {
         self.ready
             .call(
                 "payment.save",
@@ -137,7 +137,7 @@ impl Road {
     }
 
     /// Every payment the invoice still counts.
-    async fn void_what_is_paid(&self) -> Result<()> {
+    pub(crate) async fn void_what_is_paid(&self) -> Result<()> {
         for paid in invoices::get(&self.ready.handle, &self.invoice)
             .await?
             .payments
@@ -157,17 +157,17 @@ impl Road {
         Ok(())
     }
 
-    fn at(&self, at: DateTime<Utc>) {
+    pub(crate) fn at(&self, at: DateTime<Utc>) {
         self.ready
             .db
             .set_clock(Clock::fixed(&at.to_rfc3339()).expect("an instant"));
     }
 }
 
-struct Overlap;
+pub(crate) struct Overlap;
 
 impl Overlap {
-    fn on() -> Self {
+    pub(crate) fn on() -> Self {
         engine::overlap_for_test(true);
         Self
     }

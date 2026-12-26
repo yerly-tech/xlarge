@@ -16,14 +16,16 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 5. Für **PayTR** tippen Sie die **Händlernummer**, den **Händlerschlüssel** und das **Händler-Salt** von der Seite Information des PayTR-Händlerbereichs, dann **PayTR speichern**. Schlüssel und Salt später leer lassen behält die hinterlegten.
 6. Kopieren Sie die **Adresse für die Meldung von PayTR** vom selben Bildschirm in das Feld Bildirim URL im PayTR-Händlerbereich. PayTR ruft sie auf, wenn eine Zahlung endet.
 7. Bezahlen Sie bei ausgeschaltetem **Live** selbst eine Rechnung. Die Seite sagt, dass es ein Test ist, und es wird kein Geld eingezogen. Wenn PayTR Ihr Geschäft auf live gestellt hat, schalten Sie **Live** ein und speichern.
-8. Um bezahlt zu werden, öffnen Sie die Rechnung oder das Angebot, drücken **PayTR-Zahlungs-Link öffnen** und senden die **Seite für den Zahler** an Ihren Kunden.
+8. Um bezahlt zu werden, öffnen Sie die Rechnung oder ein gesendetes Angebot, drücken **PayTR-Zahlungs-Link öffnen** und senden die **Seite für den Zahler** an Ihren Kunden.
 
 ## Gut zu wissen
 - Schlüssel, Geheimnis und das Salt von PayTR werden versiegelt. Der Bildschirm, eine Mitnahme und das Protokoll zeigen sie nicht. **Geheimnis hinterlegt** sagt nur, dass eines da ist.
 - Ein PayTR, das vor der Frage nach Händlernummer und Salt eingerichtet wurde, behält seinen Schlüssel. Der Bildschirm sagt, was davon fehlt.
 - Der Kunde gibt die Karte auf der Seite von PayTR ein, nie hier. Bis PayTR bestätigt, lesen Sie beide, dass auf PayTR gewartet wird, auch wenn die Seite von PayTR schon Erfolg gemeldet hat.
-- Lehnt PayTR die Karte ab, kann der Kunde es auf derselben Seite erneut versuchen. Zwei Personen mit einem Link kommen auf eine Seite von PayTR, die Rechnung wird also einmal bezahlt.
-- Kommt die Meldung von PayTR nicht an, wird PayTR von selbst gefragt, zuerst nach fünf Minuten. Was unklar bleibt, Geld, das PayTR zweimal eingezogen hat, und Geld, dessen Zahlung die Rechnung nicht angenommen hat, steht unter **PayTR-Zahlungen zum Prüfen**.
+- Lehnt PayTR die Karte ab, kann der Kunde es auf derselben Seite erneut versuchen. Zwei Personen mit einem Link kommen auf eine Seite von PayTR, die Rechnung wird also einmal bezahlt. Die Seite nennt die Firma, die das Dokument ausgestellt hat. Ein Angebot, das Sie nicht gesendet haben oder das abgelehnt wurde, kann nicht bezahlt werden.
+- Kommt die Meldung von PayTR nicht an, wird PayTR von selbst gefragt, zuerst nach fünf Minuten. Was unklar bleibt, eine Meldung, die nicht zur Zahlung passt, Geld, das PayTR zweimal eingezogen hat, und Geld, dessen Zahlung die Rechnung nicht angenommen hat, steht unter **PayTR-Zahlungen zum Prüfen**, die neuesten 50.
+- Geld, das noch nicht auf seiner Rechnung steht, wird alle paar Minuten erneut versucht. Haben Sie es im Händlerbereich von PayTR zurückgegeben oder anders geregelt, wählen Sie die Bestellnummer und drücken **Als erledigt vermerken**. Die Zahlung verlässt die Liste und kommt später nicht mehr auf die Rechnung. Der Bildschirm behält, wer das wann vermerkt hat.
+- Bei einer Rechnungszahlung, die durch die Meldung von PayTR kam, steht als Erfasser **Das System (keine Person)**.
 - Eine PayTR-Zahlung im Testmodus zeigt **Test, kein Geld**, und ihre Referenz auf der Rechnung beginnt mit TEST.
 - Eine Testzahlung schließt ihre Rechnung wie echtes Geld. Um sie zurückzunehmen, öffnen Sie die Zahlung von der Rechnung aus: Der Inhaber oder ein Manager drückt **Zahlung stornieren** und nennt einen Grund, und die Rechnung ist wieder offen. Ihr Zahlungs-Link bleibt verbraucht; testen Sie also mit einer Rechnung, die Ihr Kunde nicht mit PayTR bezahlen wird.
 - Eine PayTR-Zahlung geben Sie im Händlerbereich von PayTR zurück.

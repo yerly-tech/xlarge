@@ -16,8 +16,8 @@ use xlarge_platform::ids;
 
 use crate::providers::{self, Hosted, Order, PayTr, PayTrTold};
 
-use super::rows::enabled;
-use super::{Attempt, decimal_of, finish, load, overlap};
+use super::rows::{enabled, settled};
+use super::{Attempt, decimal_of, document_company, finish, invoice_payment_for, load, overlap};
 
 /// How long PayTR's page stays open: `timeout_limit`, thirty minutes when it is
 /// not sent (https://dev.paytr.com/en/iframe-api/iframe-api-1-adim, read
@@ -36,6 +36,11 @@ const GRACE_MINUTES: i64 = 5;
 const ASK_AFTER: [i64; 11] = [5, 5, 10, 15, 30, 60, 120, 240, 720, 1440, 1440];
 /// The most orders one pass asks about.
 const MOST_AT_ONCE: usize = 20;
+/// The most payments left half way one pass finishes. They are drawn at
+/// random, so one that never fits does not keep another waiting.
+const MOST_LEFT: usize = 100;
+/// The most lines the seller's list shows.
+const MOST_LISTED: usize = 50;
 
 /// What a notice did, for the chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +169,8 @@ pub struct PayPage {
     pub test: bool,
     /// PayTR's page, while the one already opened may still be used.
     pub page: Option<String>,
+    /// The company the document is of. None when it has no name.
+    pub seller: Option<String>,
 }
 
 /// Who pays. Sent to PayTR, which asks for each, and written nowhere. It has
@@ -210,8 +217,20 @@ async fn linked(handle: &Handle, link: &str) -> Result<Linked> {
 
 /// What the document is called, and whether it still owes what the payment
 /// is for. An invoice paid or cancelled another way since the link was opened
-/// owes less, and its payer is not sent to pay it again.
+/// owes less, and its payer is not sent to pay it again; nor is the payer of a
+/// quote that was not sent, or was said no to. A document that is gone leaves
+/// nothing to pay and no page, unless its money was taken.
 async fn document(ctx: &Ctx, row: &Linked) -> Result<(String, bool)> {
+    match standing_document(ctx, row).await {
+        Err(err) if err.status == 404 && row.state == "pending" => {
+            Err(AppError::not_found("payment.no_such_link"))
+        }
+        Err(err) if err.status == 404 => Ok((String::new(), false)),
+        read => read,
+    }
+}
+
+async fn standing_document(ctx: &Ctx, row: &Linked) -> Result<(String, bool)> {
     let owed = |open: Decimal, places: i64| -> Result<bool> {
         Ok(decimal_of(row.amount_kurus, places)? <= open)
     };
@@ -227,7 +246,7 @@ async fn document(ctx: &Ctx, row: &Linked) -> Result<(String, bool)> {
             let quote =
                 xlarge_module_sales::published::quote_to_pay(ctx.handle(), &row.document_id)
                     .await?;
-            let owes = owed(quote.gross, quote.places)?;
+            let owes = quote.stands() && owed(quote.gross, quote.places)?;
             Ok((quote.label, owes))
         }
         _ => Ok((String::new(), true)),
@@ -284,7 +303,14 @@ pub async fn pay_page(ctx: &Ctx, link: &str) -> Result<PayPage> {
         _ => None,
     };
     let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
+    let company = document_company(ctx, &row.document_kind, &row.document_id).await?;
+    let seller = match xlarge_platform::identity::company_of(ctx.handle(), &company).await {
+        Ok(company) => Some(company.name).filter(|name| !name.trim().is_empty()),
+        Err(err) if err.status == 404 => None,
+        Err(err) => return Err(err),
+    };
     Ok(PayPage {
+        seller,
         standing,
         document_kind: row.document_kind,
         label,
@@ -460,13 +486,26 @@ pub async fn paytr_notice(ctx: &Ctx, body: &[u8]) -> Result<Attempt> {
 
 /// PayTR's notice, checked and stored. A wrong signature, an order this
 /// workspace did not open, another amount or currency than the payment's, and
-/// a test mark that is not the order's own are refused and write nothing. A
+/// a test mark that is not the order's own are refused and move nothing; of a
+/// notice PayTR signed, the order keeps why, for the seller to read. A
 /// refusal is kept on its order and leaves the payment pending, as another try
 /// may still pay it. PayTR repeats a notice until it is answered: one stored
 /// before moves nothing.
 pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
     let paytr = providers::paytr(ctx.handle(), xlarge_platform::egress::current()).await?;
-    let told = paytr.told(body)?;
+    let told = match paytr.told(body) {
+        Ok(told) => told,
+        Err(err) => {
+            if let Some(order) = paytr.signed_order(body) {
+                let why = match err.code.as_str() {
+                    "payment.not_settled" => "payment.notice.amount",
+                    _ => "payment.notice.unreadable",
+                };
+                not_believed(ctx, &order, why).await?;
+            }
+            return Err(err);
+        }
+    };
     let order = told.event.reference.clone();
     let kept = try_of(ctx.handle(), &order).await?;
     // An order with no row is the payment's own id, as a payment begun under
@@ -477,10 +516,24 @@ pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
         return Err(AppError::new("payment.cannot_move").on_field("provider"));
     }
     // An order with no row has no mark of its own, and follows the store.
-    same_money(
-        &told,
-        kept.as_ref().map_or(!paytr.is_live(), |kept| kept.test),
-    )?;
+    let test = kept.as_ref().map_or(!paytr.is_live(), |kept| kept.test);
+    if let Err(err) = same_money(&told, test) {
+        let why = if told.unmarked {
+            NO_TEST_MARK
+        } else {
+            "payment.notice.other_money"
+        };
+        not_believed(ctx, &order, why).await?;
+        return Err(err);
+    }
+    if told.event.state == "done"
+        && let Err(err) = same_sum(ctx, &attempt, &told).await
+    {
+        if err.status < 500 {
+            not_believed(ctx, &order, "payment.notice.amount").await?;
+        }
+        return Err(err);
+    }
     if kept.is_some_and(|kept| kept.state == "paid") {
         // The first delivery may have stopped before the invoice's payment.
         let attempt = finish(ctx, &attempt.id).await?;
@@ -493,7 +546,26 @@ pub async fn paytr_told(ctx: &Ctx, body: &[u8]) -> Result<Told> {
     if told.event.state != "done" {
         return refused(ctx, attempt, order, &told).await;
     }
-    take(ctx, &attempt, order, &told, true).await
+    settle(ctx, &attempt, order, told.test, true).await
+}
+
+/// The code of a test's order whose money came with no test mark.
+const NO_TEST_MARK: &str = "payment.notice.no_test_mark";
+
+/// Keep on its order why a notice PayTR signed was not believed. PayTR says it
+/// again and again, and what a person has dealt with stays dealt with.
+async fn not_believed(ctx: &Ctx, order: &str, why: &str) -> Result<()> {
+    ctx.handle()
+        .guarded(
+            "UPDATE type::record('payment_try', $order) SET
+                 refused_notice = $why, dealt_at = NONE, dealt_by = NONE
+             WHERE refused_notice != $why",
+        )
+        .bind("order", order.to_string())
+        .bind("why", why)
+        .run()
+        .await
+        .map(|_| ())
 }
 
 /// PayTR does not sign its test mark, so it has to be the one the order was
@@ -506,22 +578,16 @@ fn same_money(told: &PayTrTold, test: bool) -> Result<()> {
     Err(AppError::new("payment.not_settled").on_field("status"))
 }
 
-/// PayTR says this order was paid: believed only for the payment's own amount
-/// and currency. `noticed` when its notice says so, which the chain then says.
-async fn take(
-    ctx: &Ctx,
-    attempt: &Attempt,
-    order: String,
-    told: &PayTrTold,
-    noticed: bool,
-) -> Result<Told> {
+/// PayTR says an order was paid: believed only for the payment's own amount
+/// and currency.
+async fn same_sum(ctx: &Ctx, attempt: &Attempt, told: &PayTrTold) -> Result<()> {
     let places = xlarge_module_sales::published::places_of(ctx.handle(), &attempt.currency).await?;
     if told.event.currency != attempt.currency
         || told.event.minor_at(places)? != attempt.amount_kurus
     {
         return Err(AppError::new("payment.not_settled").on_field("amountKurus"));
     }
-    settle(ctx, attempt, order, told.test, noticed).await
+    Ok(())
 }
 
 /// PayTR took no money for this order. Kept on the order, whose payment stays
@@ -536,7 +602,7 @@ async fn refused(ctx: &Ctx, attempt: Attempt, order: String, told: &PayTrTold) -
              UPSERT type::record('payment_try', $order) SET
                  payment = type::record('payment_transaction', $id),
                  state = 'refused', holds = NONE, page = NONE, next_ask_at = NONE,
-                 trouble = NONE, unnoted = 'refused',
+                 trouble = NONE, unnoted = array::append(unnoted ?? [], 'refused'),
                  test = $test, reason = $reason ?? NONE;
              RETURN 'refused'",
         )
@@ -557,10 +623,54 @@ async fn refused(ctx: &Ctx, attempt: Attempt, order: String, told: &PayTrTold) -
     })
 }
 
-/// PayTR took the money for this order. The order is paid and the payment
-/// goes done in one transaction, once. A payment another order paid first, or
-/// one that is closed, does not move: the money is kept on this order, by
-/// name, for a person to give back.
+/// What the payment's invoice is given in the write that settles it.
+enum Placing {
+    /// The payment is of no invoice, or is not waiting any more.
+    Nothing,
+    Payment(String, xlarge_module_invoice::published::Written),
+    /// The invoice does not take it: the code of why.
+    Refused(String),
+}
+
+/// PayTR said that money of an order was given back in its own panel. How much
+/// is not read, so a person puts what is left on the invoice.
+pub(super) const GIVEN_BACK: &str = "payment.paytr_given_back";
+
+async fn given_back(handle: &Handle, order: &str) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE trouble FROM ONLY type::record('payment_try', $order)")
+        .bind(("order", order.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let trouble: Option<String> = response.take(0).map_err(AppError::from)?;
+    Ok(trouble.as_deref() == Some(GIVEN_BACK))
+}
+
+async fn placing(ctx: &Ctx, payment: &str, order: &str, test: bool, day: &str) -> Result<Placing> {
+    // A notice that comes late does not undo what is known of a refund.
+    if given_back(ctx.handle(), order).await? {
+        return Ok(Placing::Refused(GIVEN_BACK.to_string()));
+    }
+    let mut row = settled(ctx.handle(), payment).await?;
+    if row.state != "pending" || row.document_kind != "invoice" {
+        return Ok(Placing::Nothing);
+    }
+    row.test = Some(test);
+    row.done_on = Some(day.to_string());
+    Ok(match invoice_payment_for(ctx, &row).await {
+        Ok((id, written)) => Placing::Payment(id, written),
+        Err(err) => Placing::Refused(err.code),
+    })
+}
+
+/// PayTR took the money for this order. The order is paid, the payment goes
+/// done and its invoice is given the payment in one transaction, once: a stop
+/// leaves all of it or none, and none is said again by PayTR. An invoice that
+/// does not take it leaves why on the payment in that same write. A payment
+/// another order paid first, or one that is closed, does not move: the money is
+/// kept on this order, by name, for a person to give back. `noticed` when
+/// PayTR's notice says so, which the chain then says.
 async fn settle(
     ctx: &Ctx,
     attempt: &Attempt,
@@ -571,39 +681,30 @@ async fn settle(
     // A second delivery may have read this same row. The pause is only on in
     // a test.
     overlap().await;
-    let mut written = ctx
-        .handle()
-        .guarded(
-            "LET $kept = type::record('payment_try', $order).state;
-             IF $kept = 'paid' { RETURN 'before' };
-             UPDATE type::record('payment_transaction', $id) SET
-                 state = 'done', done_on = $day, provider_ref = $order, test = $test,
-                 version = version + 1
-             WHERE state = 'pending';
-             LET $now = type::record('payment_transaction', $id).*;
-             LET $unplaced = IF $now.provider_ref = $order { NONE }
-                 ELSE IF $now.state = 'failed' { 'payment.paytr_closed' }
-                 ELSE { 'payment.paytr_paid_twice' };
-             LET $said = IF $unplaced = NONE { 'paid' } ELSE { 'unplaced' };
-             UPSERT type::record('payment_try', $order) SET
-                 payment = type::record('payment_transaction', $id),
-                 state = 'paid', holds = NONE, page = NONE, next_ask_at = NONE,
-                 trouble = NONE, reason = NONE,
-                 unnoted = IF $noticed { $said } ELSE { unnoted },
-                 test = $test, unplaced = $unplaced;
-             RETURN $said",
-        )
-        .bind("order", order.clone())
-        .bind("id", attempt.id.clone())
-        .bind("test", test)
-        .bind("noticed", noticed)
-        .bind("day", ctx.today().to_string())
-        .run_block()
-        .await?;
-    let said = match written.answer::<Option<String>>()?.as_deref() {
-        Some("paid") => Said::Paid,
-        Some("unplaced") => Said::Unplaced,
-        _ => Said::Before,
+    let day = ctx.today().to_string();
+    let mut tries = 0;
+    let said = loop {
+        tries += 1;
+        let placing = placing(ctx, &attempt.id, &order, test, &day).await?;
+        let placed = matches!(placing, Placing::Payment(..));
+        let settling = Settling {
+            payment: &attempt.id,
+            order: &order,
+            test,
+            noticed,
+            day: &day,
+        };
+        match settling.write(ctx, placing).await {
+            Ok(said) => break said,
+            // The invoice or the order moved meanwhile: worked out again.
+            Err(err) if MOVED.contains(&err.code.as_str()) && tries < 3 => {}
+            // The payment could not be written: the money is, with why. When
+            // that cannot be written either, nothing is.
+            Err(err) if placed => {
+                break settling.write(ctx, Placing::Refused(err.code)).await?;
+            }
+            Err(err) => return Err(err),
+        }
     };
     if said == Said::Unplaced {
         tracing::warn!(
@@ -618,25 +719,102 @@ async fn settle(
     })
 }
 
-/// What a notice did to this order that the chain does not say yet. Written
-/// with what it did, so a line lost after that is still owed.
-pub async fn unnoted(ctx: &Ctx, order: &str) -> Result<Option<String>> {
+/// The write is worked out again on these.
+const MOVED: [&str; 3] = ["invoice.stale", "payment.stale", "db.busy"];
+/// What the write was worked out from has moved.
+const STALE: &str = r#"{"code":"payment.stale","field":"order"}"#;
+
+/// One settlement: which payment, by which order, and what is kept of it.
+struct Settling<'a> {
+    payment: &'a str,
+    order: &'a str,
+    test: bool,
+    noticed: bool,
+    day: &'a str,
+}
+
+impl Settling<'_> {
+    async fn write(&self, ctx: &Ctx, placing: Placing) -> Result<Said> {
+        let (payment, written, refused) = match placing {
+            Placing::Nothing => (None, None, None),
+            Placing::Payment(id, written) => (Some(id), Some(written), None),
+            Placing::Refused(code) => (None, None, Some(code)),
+        };
+        let mut guarded = ctx
+            .handle()
+            .guarded(format!(
+                "LET $kept = type::record('payment_try', $order).state;
+                 IF $kept = 'paid' {{ RETURN 'before' }};
+                 LET $given_back = type::record('payment_try', $order).trouble = $known;
+                 IF $given_back AND $refused != $known {{ THROW '{STALE}' }};
+                 LET $went = (UPDATE type::record('payment_transaction', $id) SET
+                     state = 'done', done_on = $day, provider_ref = $order, test = $test,
+                     invoice_payment = $payment ?? NONE, unrecorded = $refused ?? NONE,
+                     version = version + 1
+                 WHERE state = 'pending' RETURN VALUE id);
+                 IF array::len($went) > 0 {{ {} }};
+                 LET $now = type::record('payment_transaction', $id).*;
+                 LET $unplaced = IF $now.provider_ref = $order {{ NONE }}
+                     ELSE IF $given_back {{ $known }}
+                     ELSE IF $now.state = 'failed' {{ 'payment.paytr_closed' }}
+                     ELSE {{ 'payment.paytr_paid_twice' }};
+                 LET $said = IF $unplaced = NONE {{ 'paid' }} ELSE {{ 'unplaced' }};
+                 UPSERT type::record('payment_try', $order) SET
+                     payment = type::record('payment_transaction', $id),
+                     state = 'paid', holds = NONE, page = NONE, next_ask_at = NONE,
+                     trouble = NONE, reason = NONE, refused_notice = NONE,
+                     dealt_at = NONE, dealt_by = NONE,
+                     unnoted = IF $noticed {{ array::append(unnoted ?? [], $said) }}
+                         ELSE {{ unnoted ?? [] }},
+                     test = $test, unplaced = $unplaced;
+                 RETURN $said",
+                written.as_ref().map_or("", |written| written.statement)
+            ))
+            .bind("order", self.order)
+            .bind("id", self.payment)
+            .bind("test", self.test)
+            .bind("noticed", self.noticed)
+            .bind("day", self.day)
+            .bind("payment", payment)
+            .bind("refused", refused)
+            .bind("known", GIVEN_BACK);
+        if let Some(written) = written {
+            guarded = guarded.bind(written.bind, written.values);
+        }
+        let mut done = guarded.run_block().await?;
+        Ok(match done.answer::<Option<String>>()?.as_deref() {
+            Some("paid") => Said::Paid,
+            Some("unplaced") => Said::Unplaced,
+            _ => Said::Before,
+        })
+    }
+}
+
+/// What notices did to this order that the chain does not say yet, first to
+/// last. Written with what they did, so a line lost after that is still owed.
+pub async fn unnoted(ctx: &Ctx, order: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Owed {
+        unnoted: Vec<String>,
+    }
     let mut response = ctx
         .handle()
         .conn()
-        .query("SELECT VALUE unnoted FROM ONLY type::record('payment_try', $order)")
+        .query("SELECT unnoted FROM ONLY type::record('payment_try', $order)")
         .bind(("order", order.to_string()))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    let owed: Option<Owed> = response.take(0).map_err(AppError::from)?;
+    Ok(owed.map(|owed| owed.unnoted).unwrap_or_default())
 }
 
-/// The chain says it now. What another notice did meanwhile stays owed.
+/// The chain says it now. What another notice did stays owed.
 pub async fn noted(ctx: &Ctx, order: &str, said: &str) -> Result<()> {
     ctx.handle()
         .guarded(
-            "UPDATE type::record('payment_try', $order) SET unnoted = NONE
-             WHERE unnoted = $said",
+            "UPDATE type::record('payment_try', $order) SET
+                 unnoted = array::complement(unnoted, [$said])
+             WHERE unnoted CONTAINS $said",
         )
         .bind("order", order.to_string())
         .bind("said", said.to_string())
@@ -657,16 +835,33 @@ pub struct AskedAbout {
     pub lapsed: usize,
     /// Still not known.
     pub waiting: usize,
+    /// Payments that were done and on no invoice, or whose credits were not
+    /// given, and now are.
+    pub finished: usize,
+    /// The same, that still do not fit: the row now says why.
+    pub marked: usize,
+}
+
+impl AskedAbout {
+    /// Nobody was asked and nothing moved.
+    pub fn is_nothing(&self) -> bool {
+        self.asked == 0 && self.finished == 0 && self.marked == 0
+    }
 }
 
 /// Ask PayTR's status page about the orders whose notice has not come. The job
 /// asks about those whose turn it is; a person who asks is answered about
 /// every open one. An order PayTR does not answer for clearly stays open, with
 /// what went wrong, and once the last ask is spent it waits for a person.
+///
+/// Before that, what is done and unfinished is finished: a payment with
+/// neither the invoice's payment nor why there is none, one whose reason may
+/// be gone by now, and credits that were paid for and not given.
 pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
     let now = ctx.now();
-    let due = open_tries(ctx.handle(), ctx.principal().is_system().then_some(now)).await?;
     let mut came_to = AskedAbout::default();
+    finish_what_is_left(ctx, &mut came_to).await?;
+    let due = open_tries(ctx.handle(), ctx.principal().is_system().then_some(now)).await?;
     if due.is_empty() {
         return Ok(came_to);
     }
@@ -687,10 +882,14 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
             Ok(Some(told)) => match same_money(&told, one.test) {
                 Ok(()) => {
                     let attempt = load(ctx.handle(), &one.payment).await?;
-                    take(ctx, &attempt, one.order.clone(), &told, false)
-                        .await
-                        .map(Some)
+                    match same_sum(ctx, &attempt, &told).await {
+                        Ok(()) => settle(ctx, &attempt, one.order.clone(), told.test, false)
+                            .await
+                            .map(Some),
+                        Err(err) => Err(err),
+                    }
                 }
+                Err(_) if told.unmarked => Err(AppError::new(NO_TEST_MARK)),
                 Err(err) => Err(err),
             },
             Ok(None) => Ok(None),
@@ -718,6 +917,66 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
         }
     }
     Ok(came_to)
+}
+
+/// The credit purchases whose payment is done and whose credits are not given.
+async fn credits_not_given(handle: &Handle) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE document_id FROM payment_transaction
+             WHERE document_kind = 'credit' AND state = 'done' AND unrecorded = NONE",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let paid: Vec<String> = response.take(0).map_err(AppError::from)?;
+    if paid.is_empty() {
+        return Ok(paid);
+    }
+    xlarge_module_partners::published::payment::purchases_waiting(handle, paid).await
+}
+
+/// Done payments whose second half is missing. Any provider's: only PayTR's
+/// settlement is one write, and a row an older build left may be anybody's.
+/// Money a person has dealt with, or that PayTR gave back, is not taken up.
+async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Left {
+        id: String,
+        unrecorded: Option<String>,
+    }
+    let credits = credits_not_given(ctx.handle()).await?;
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, unrecorded FROM payment_transaction
+             WHERE state = 'done' AND refunded_kurus = 0
+                   AND (unrecorded ?? '') != $given_back
+                   AND ((document_kind = 'invoice' AND (invoice_payment ?? '') = ''
+                         AND dealt_at = NONE)
+                        OR (document_kind = 'credit' AND document_id IN $credits))
+             ORDER BY RAND() LIMIT {MOST_LEFT}"
+        ))
+        .bind(("credits", credits))
+        .bind(("given_back", GIVEN_BACK))
+        .await
+        .map_err(AppError::from)?;
+    let left: Vec<Left> = response.take(0).map_err(AppError::from)?;
+    for one in left {
+        match finish(ctx, &one.id).await {
+            Ok(now) if now.unrecorded.is_none() => came_to.finished += 1,
+            Ok(now) if now.unrecorded != one.unrecorded => came_to.marked += 1,
+            Ok(_) => {}
+            // It stays in the list, and the next pass takes it up again.
+            Err(err) => tracing::warn!(
+                payment = %one.id,
+                code = %err.code,
+                "a payment that is done could not be finished"
+            ),
+        }
+    }
+    Ok(())
 }
 
 impl Try {
@@ -776,6 +1035,9 @@ pub struct LookAt {
     /// The code of why.
     pub why: String,
     pub opened_at: DateTime<Utc>,
+    /// A person may say it is dealt with. Not while PayTR or the machine may
+    /// still finish it.
+    pub may_be_dealt_with: bool,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -785,9 +1047,14 @@ struct LookRow {
     currency: String,
     test: bool,
     unplaced: Option<String>,
+    refused_notice: Option<String>,
     trouble: Option<String>,
     unrecorded: Option<String>,
+    /// Neither PayTR nor the machine will move it by itself.
+    over: bool,
     created_at: DateTime<Utc>,
+    dealt_by: Option<String>,
+    dealt_at: Option<DateTime<Utc>>,
 }
 
 impl LookRow {
@@ -799,44 +1066,80 @@ impl LookRow {
                 "invoice.no_rate_for_the_day" => "payment.unrecorded.no_rate",
                 "invoice.pays_more_than_open" => "payment.unrecorded.more_than_open",
                 "invoice.not_issued" => "payment.unrecorded.not_issued",
+                GIVEN_BACK => GIVEN_BACK,
+                NOT_YET => NOT_YET,
+                CREDITS_NOT_GIVEN => CREDITS_NOT_GIVEN,
                 _ => "payment.note.unrecorded",
             }
             .to_string()
         });
         unrecorded
             .or(self.unplaced)
+            .or(self.refused_notice)
             .or(self.trouble)
             .unwrap_or_else(|| "payment.paytr_not_said".to_string())
     }
 }
 
-/// The payments PayTR has not settled by itself: money it collected that is on
-/// no payment, or whose invoice did not take the payment, and orders whose
-/// page is closed with nothing said.
+/// Done, with neither the invoice's payment nor why there is none.
+pub(super) const NOT_YET: &str = "payment.unrecorded.not_yet";
+/// Paid for, and the credits are not on the wallet.
+const CREDITS_NOT_GIVEN: &str = "payment.credits_not_given";
+
+/// The payments PayTR has not settled by itself, newest first and fifty at
+/// most: money it collected that is on no payment, whose invoice did not take
+/// the payment or whose credits were not given, notices it signed that were not
+/// believed, and orders whose page is closed with nothing said.
 pub async fn look_at(ctx: &Ctx) -> Result<Vec<LookAt>> {
+    Ok(newest_to_look_at(ctx).await?.0)
+}
+
+/// [`look_at`], and whether there are more than it shows.
+pub(crate) async fn newest_to_look_at(ctx: &Ctx) -> Result<(Vec<LookAt>, bool)> {
+    let credits = credits_not_given(ctx.handle()).await?;
+    let most = MOST_LISTED + 1;
     let mut response = ctx
         .handle()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS order, payment.amount_kurus AS amount_kurus,
-                    payment.currency AS currency, test, unplaced, trouble, created_at, id
+                    payment.currency AS currency, test, unplaced, refused_notice, trouble,
+                    state != 'open' AS over, created_at, id
              FROM payment_try
-             WHERE payment.amount_kurus != NONE
-                   AND (unplaced != NONE OR (state = 'open' AND closes_at < $now))
-             ORDER BY id DESC LIMIT 50;
+             WHERE payment.amount_kurus != NONE AND dealt_at = NONE
+                   AND (unplaced != NONE OR refused_notice != NONE
+                        OR (state = 'open' AND closes_at < $now))
+             ORDER BY id DESC LIMIT {most};
              SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
-                    test ?? false AS test, unrecorded, created_at
+                    test ?? false AS test, unrecorded ?? $not_yet AS unrecorded,
+                    unrecorded != NONE AS over, created_at
              FROM payment_transaction
-             WHERE provider = 'paytr' AND unrecorded != NONE
-             ORDER BY created_at DESC LIMIT 50",
-        )
+             WHERE provider = 'paytr' AND dealt_at = NONE
+                   AND (unrecorded != NONE
+                        OR (state = 'done' AND document_kind = 'invoice'
+                            AND (invoice_payment ?? '') = ''))
+             ORDER BY created_at DESC LIMIT {most};
+             SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
+                    test ?? false AS test, $not_given AS unrecorded, false AS over, created_at
+             FROM payment_transaction
+             WHERE provider = 'paytr' AND state = 'done' AND document_kind = 'credit'
+                   AND document_id IN $credits
+             ORDER BY created_at DESC LIMIT {most}"
+        ))
         .bind(("now", ctx.now()))
+        .bind(("not_yet", NOT_YET))
+        .bind(("not_given", CREDITS_NOT_GIVEN))
+        .bind(("credits", credits))
         .await
         .map_err(AppError::from)?;
-    let mut rows: Vec<LookRow> = response.take(0).map_err(AppError::from)?;
-    let unrecorded: Vec<LookRow> = response.take(1).map_err(AppError::from)?;
-    rows.extend(unrecorded);
+    let mut rows: Vec<LookRow> = Vec::new();
+    for of in 0..3 {
+        let some: Vec<LookRow> = response.take(of).map_err(AppError::from)?;
+        rows.extend(some);
+    }
     rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
+    let cut = rows.len() > MOST_LISTED;
+    rows.truncate(MOST_LISTED);
     let mut listed = Vec::with_capacity(rows.len());
     for row in rows {
         let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
@@ -846,10 +1149,95 @@ pub async fn look_at(ctx: &Ctx) -> Result<Vec<LookAt>> {
             currency: row.currency.clone(),
             test: row.test,
             opened_at: row.created_at,
+            may_be_dealt_with: row.over,
+            why: row.why(),
+        });
+    }
+    Ok((listed, cut))
+}
+
+/// A listed payment a person has seen to, with who and when.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Dealt {
+    pub order: String,
+    pub amount: Decimal,
+    pub currency: String,
+    /// The code of why it was listed.
+    pub why: String,
+    pub dealt_by: Option<String>,
+    pub dealt_at: Option<DateTime<Utc>>,
+}
+
+/// What was dealt with last, newest first.
+pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS order, payment.amount_kurus ?? 0 AS amount_kurus,
+                    payment.currency ?? 'TRY' AS currency, test, unplaced, refused_notice,
+                    true AS over, created_at, fn::named(dealt_by) AS dealt_by, dealt_at
+             FROM payment_try WHERE dealt_at != NONE
+             ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
+             SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
+                    test ?? false AS test, unrecorded, true AS over, created_at,
+                    fn::named(dealt_by) AS dealt_by, dealt_at
+             FROM payment_transaction WHERE dealt_at != NONE
+             ORDER BY dealt_at DESC LIMIT {MOST_LISTED}"
+        ))
+        .await
+        .map_err(AppError::from)?;
+    let mut rows: Vec<LookRow> = response.take(0).map_err(AppError::from)?;
+    let unrecorded: Vec<LookRow> = response.take(1).map_err(AppError::from)?;
+    rows.extend(unrecorded);
+    rows.sort_by_key(|row| std::cmp::Reverse(row.dealt_at));
+    rows.truncate(MOST_LISTED);
+    let mut listed = Vec::with_capacity(rows.len());
+    for row in rows {
+        let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
+        listed.push(Dealt {
+            order: row.order.clone(),
+            amount: decimal_of(row.amount_kurus, i64::from(places))?,
+            currency: row.currency.clone(),
+            dealt_by: row.dealt_by.clone(),
+            dealt_at: row.dealt_at,
             why: row.why(),
         });
     }
     Ok(listed)
+}
+
+/// A person says the money of this order was seen to: given back in PayTR's
+/// panel, or agreed otherwise. It leaves the list, and neither the job nor a
+/// notice said again puts it on the invoice. An order PayTR may still say the
+/// end of, and one the machine is to finish, is not a person's to close.
+pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
+    if ctx.principal().is_system() {
+        return Err(AppError::new("payment.needs_a_person"));
+    }
+    ctx.handle()
+        .guarded(
+            "LET $orders = (UPDATE type::record('payment_try', $order) SET
+                 dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by)
+             WHERE dealt_at = NONE AND state != 'open'
+                   AND (unplaced != NONE OR refused_notice != NONE) RETURN VALUE id);
+             LET $payments = (UPDATE payment_transaction SET
+                 dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by),
+                 version = version + 1
+             WHERE provider = 'paytr' AND dealt_at = NONE AND unrecorded != NONE
+                   AND (invoice_payment ?? '') = ''
+                   AND (provider_ref ?? record::id(id)) = $order RETURN VALUE id);
+             IF array::len($orders) + array::len($payments) = 0 {
+                 THROW '{\"code\":\"payment.nothing_to_deal_with\",\"field\":\"order\"}'
+             };",
+        )
+        .bind("order", order.trim().to_string())
+        .bind("now", ctx.now().to_rfc3339())
+        .bind("by", ctx.principal().user.clone())
+        .run()
+        .await
+        .map(|_| ())
 }
 
 /// What a quote's or an invoice's own screen is told of its PayTR payment:
@@ -863,7 +1251,7 @@ pub(super) async fn of_document(ctx: &Ctx, link: &str) -> Result<(PayPage, Optio
         .query(
             "SELECT VALUE unplaced FROM payment_try
              WHERE payment = type::record('payment_transaction', $payment)
-                   AND unplaced != NONE LIMIT 1",
+                   AND unplaced != NONE AND dealt_at = NONE LIMIT 1",
         )
         .bind(("payment", row.id))
         .await

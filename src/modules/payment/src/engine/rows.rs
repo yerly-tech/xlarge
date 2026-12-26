@@ -57,6 +57,10 @@ pub(super) struct Settled {
     pub(super) done_on: Option<String>,
     /// The money was a test store's.
     pub(super) test: Option<bool>,
+    /// Why the money is not on its invoice.
+    pub(super) unrecorded: Option<String>,
+    /// A person saw to the money another way.
+    pub(super) dealt: bool,
 }
 
 pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
@@ -65,7 +69,7 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
         .query(
             "SELECT record::id(id) AS id, state, amount_kurus, fee_kurus, provider,
                     document_kind, document_id, invoice_payment, fee_profile, fee_posted,
-                    done_on, test
+                    done_on, test, unrecorded, dealt_at != NONE AS dealt
              FROM ONLY type::record('payment_transaction', $id)",
         )
         .bind(("id", id.trim().to_string()))

@@ -527,3 +527,236 @@ async fn the_job_asks_paytr_and_an_empty_pass_is_not_in_the_chain() {
     })
     .await;
 }
+
+async fn call(server: &Fixture, token: &str, action: &str, context: Value) -> Value {
+    let (status, answer) = server
+        .post(
+            json!({ "surfaceId": "", "action": action, "context": context }),
+            Some(token),
+        )
+        .await;
+    assert_eq!(status, 200, "{action}: {answer}");
+    answer
+}
+
+/// A real issued invoice of 120.00 and the page its payer is sent to.
+async fn issued(server: &Fixture, owner: &str) -> (Value, String) {
+    let partner = call(
+        server,
+        owner,
+        "partners.create",
+        json!({ "name": "Deniz Su", "kind": "customer" }),
+    )
+    .await["id"]
+        .clone();
+    let id = call(
+        server,
+        owner,
+        "invoice.create",
+        json!({ "partner": partner }),
+    )
+    .await["id"]
+        .clone();
+    call(
+        server,
+        owner,
+        "invoice.add_line",
+        json!({ "id": id, "description": "Analysis", "qty": "1",
+                "unitPrice": "100", "vatCode": "KDV20" }),
+    )
+    .await;
+    let now = call(server, owner, "invoice.invoice", json!({ "id": id })).await;
+    call(
+        server,
+        owner,
+        "invoice.issue",
+        json!({ "id": id, "version": now["version"] }),
+    )
+    .await;
+    call(
+        server,
+        owner,
+        "payment.open_paytr_link",
+        json!({ "id": id }),
+    )
+    .await;
+    let shown = pay_link(server, owner, &id).await;
+    let uri = format!("/pay/{}", shown["link"].as_str().expect("a link"));
+    (id, uri)
+}
+
+async fn pay_link(server: &Fixture, owner: &str, invoice: &Value) -> Value {
+    call(
+        server,
+        owner,
+        "payment.for_document",
+        json!({ "documentKind": "invoice", "documentId": invoice }),
+    )
+    .await[0]
+        .clone()
+}
+
+/// How PayTR's word reaches the workspace in a walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    Notice,
+    Job,
+}
+
+/// The whole road on a real invoice, as the machine brings it: PayTR's word
+/// comes by its notice or by the job, with the server stopping where `stop`
+/// says. Then everything the seller and the payer open is opened.
+async fn a_real_invoice_is_paid(by: By, stop: Option<engine::Stop>) {
+    let paytr = Fake::new();
+    stand_in_for_this_task(paytr.egress(), async {
+        let server = ready().await;
+        paytr_on(&server, false).await;
+        let owner = server.owner().await;
+        let ctx = machine(&server).await;
+        let (id, uri) = issued(&server, &owner).await;
+        send(&server, &uri, PAYER).await;
+        let order = paytr.opened().last().cloned().expect("an order");
+        let what = format!("{by:?} {stop:?}");
+        if let Some(stop) = stop {
+            let payment = rows(&ctx, "SELECT record::id(id) AS id FROM payment_transaction").await;
+            engine::stop_once_for_test(payment[0]["id"].as_str().expect("an id"), stop);
+        }
+        match by {
+            By::Notice => {
+                let body = fake::paid(&order, 12_000);
+                let first = told(&server, body.clone()).await;
+                assert_eq!(first.0.is_success(), stop.is_none(), "{what}");
+                // PayTR says it until it is answered.
+                assert_eq!(told(&server, body).await, (StatusCode::OK, "OK".into()), "{what}");
+            }
+            By::Job => {
+                paytr.knows(
+                    &order,
+                    r#"{"status":"success","payment_amount":"120","payment_total":"120","currency":"TL","test_mode":"1"}"#,
+                );
+                rows(&ctx, "UPDATE payment_try SET next_ask_at = time::now() - 1m").await;
+                let registry = crate::modules::registry().expect("a registry");
+                for _ in 0..2 {
+                    registry
+                        .call(&ctx, "payment.ask_paytr", json!({}))
+                        .await
+                        .expect("asked");
+                }
+            }
+        }
+
+        let invoice = call(&server, &owner, "invoice.invoice", json!({ "id": id })).await;
+        let payments = invoice["payments"].as_array().expect("payments");
+        assert_eq!(payments.len(), 1, "{what}: {invoice}");
+        assert_eq!(payments[0]["recordedBy"], "identity.the_machine", "{what}");
+        assert_eq!(invoice["paymentState"], "paid", "{what}: {invoice}");
+
+        let page = open(&server, &uri, "en").await;
+        assert_eq!(page.status, StatusCode::OK, "{what}");
+        assert!(page.page.contains("The test payment went through"), "{what}: {}", page.page);
+        assert_eq!(pay_link(&server, &owner, &id).await["state"], "done", "{what}");
+        let settings = call(&server, &owner, "payment.settings", json!({})).await;
+        assert_eq!(settings["lookAt"], json!([]), "{what}");
+
+        let ran = call(&server, &owner, "accounting.post", json!({})).await;
+        assert_eq!(ran["refused"], json!([]), "{what}: {ran}");
+        assert_eq!(ran["posted"], 2, "the invoice and its payment, {what}: {ran}");
+
+        let paid = call(
+            &server,
+            &owner,
+            "invoice.payment",
+            json!({ "id": payments[0]["id"] }),
+        )
+        .await;
+        call(
+            &server,
+            &owner,
+            "invoice.void_payment",
+            json!({ "id": paid["id"], "version": paid["version"], "voidReason": "a test" }),
+        )
+        .await;
+        let owed = call(&server, &owner, "invoice.invoice", json!({ "id": id })).await;
+        assert_eq!(owed["paymentState"], "open", "{what}: {owed}");
+        assert_eq!(owed["payments"][0]["voidedBy"], "owner@example.com", "{what}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_real_invoice_is_paid_by_the_notice_and_opens_everywhere() {
+    a_real_invoice_is_paid(By::Notice, None).await;
+    a_real_invoice_is_paid(By::Notice, Some(engine::Stop::AfterFee)).await;
+    a_real_invoice_is_paid(By::Notice, Some(engine::Stop::AfterPayment)).await;
+}
+
+#[tokio::test]
+async fn a_real_invoice_is_paid_by_the_job_and_opens_everywhere() {
+    a_real_invoice_is_paid(By::Job, None).await;
+    a_real_invoice_is_paid(By::Job, Some(engine::Stop::AfterFee)).await;
+    a_real_invoice_is_paid(By::Job, Some(engine::Stop::AfterPayment)).await;
+}
+
+/// The refusal's line could not be written and the money came next: both are
+/// in the chain, once each and in their order.
+#[tokio::test]
+async fn a_refusal_the_chain_lost_is_written_after_a_success() {
+    let server = ready().await;
+    paytr_on(&server, false).await;
+    let ctx = machine(&server).await;
+    engine::begin_keyed(&ctx, "paytr", "cart", "cart-1", 1234, "TRY", "ORDER1")
+        .await
+        .expect("a payment");
+    rows(
+        &ctx,
+        "DEFINE EVENT chain_is_lost ON TABLE audit
+             WHEN $event = 'CREATE' AND $after.action = 'payment.paytr_notice'
+             THEN { THROW 'lost' }",
+    )
+    .await;
+    let lost = told(&server, fake::refused("ORDER1", 1234)).await;
+    assert_eq!(lost.0, StatusCode::SERVICE_UNAVAILABLE);
+    let lost = told(&server, fake::paid("ORDER1", 1234)).await;
+    assert_eq!(lost.0, StatusCode::SERVICE_UNAVAILABLE);
+    rows(&ctx, "REMOVE EVENT chain_is_lost ON TABLE audit").await;
+    for _ in 0..2 {
+        let again = told(&server, fake::paid("ORDER1", 1234)).await;
+        assert_eq!(again, (StatusCode::OK, "OK".into()));
+    }
+    let chain = rows(
+        &ctx,
+        "SELECT * FROM audit WHERE action = 'payment.paytr_notice' ORDER BY id",
+    )
+    .await;
+    let said: Vec<&Value> = chain.iter().map(|entry| &entry["input"]["said"]).collect();
+    assert_eq!(said, [&json!("refused"), &json!("paid")], "{chain:?}");
+}
+
+/// The payer reads who issued the invoice, not whose workspace it is.
+#[tokio::test]
+async fn the_payer_reads_the_company_that_issued_the_invoice() {
+    let server = ready().await;
+    paytr_on(&server, false).await;
+    let owner = server.owner().await;
+    call(
+        &server,
+        &owner,
+        "identity.add_company",
+        json!({ "id": "north", "name": "North & Sons" }),
+    )
+    .await;
+    let (_, first) = issued(&server, &owner).await;
+    call(
+        &server,
+        &owner,
+        "shell.set_company",
+        json!({ "company": "north" }),
+    )
+    .await;
+    let (_, second) = issued(&server, &owner).await;
+    let theirs = open(&server, &second, "en").await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    assert!(theirs.page.contains("North &amp; Sons"), "{}", theirs.page);
+    let ours = open(&server, &first, "en").await;
+    assert!(!ours.page.contains("North"), "{}", ours.page);
+}

@@ -29,7 +29,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use xlarge_module_payment::engine::{self, Buyer, PayPage, Said, Standing, Told};
+use xlarge_module_payment::engine::{self, Buyer, PayPage, Standing, Told};
 use xlarge_platform::cldr;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::AppError;
@@ -149,28 +149,29 @@ fn not_stored(err: &AppError) -> Response {
 /// What PayTR said, in the workspace's own chain: the payment, the order and
 /// the word. Written by the machine, once. The money is already in the books,
 /// so a chain that cannot be written is said loudly and PayTR is not answered:
-/// it says the same again, and the line still owed is written then.
+/// it says the same again, and every line still owed is written then, in the
+/// order things happened.
 async fn note(ctx: &Ctx, told: &Told) -> Result<(), AppError> {
     /// Two deliveries of one notice would both find its line missing.
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    if engine::unnoted(ctx, &told.order).await?.is_none() {
+    if engine::unnoted(ctx, &told.order).await?.is_empty() {
         return Ok(());
     }
     let _turn = ONE_AT_A_TIME.lock().await;
-    let Some(said) = engine::unnoted(ctx, &told.order).await? else {
-        return Ok(());
-    };
-    // Written before, by a server that stopped before it could say so.
-    if told.said != Said::Before || !in_the_chain(ctx, &told.order, &said).await? {
-        crate::note_in_the_chain_by_the_machine(
-            ctx.handle(),
-            ctx.tenant().as_str(),
-            "payment.paytr_notice",
-            serde_json::json!({ "id": told.attempt.id, "order": told.order, "said": said }),
-        )
-        .await?;
+    for said in engine::unnoted(ctx, &told.order).await? {
+        // Written before, by a server that stopped before it could say so.
+        if told.said.as_str() == said || !in_the_chain(ctx, &told.order, &said).await? {
+            crate::note_in_the_chain_by_the_machine(
+                ctx.handle(),
+                ctx.tenant().as_str(),
+                "payment.paytr_notice",
+                serde_json::json!({ "id": told.attempt.id, "order": told.order, "said": said }),
+            )
+            .await?;
+        }
+        engine::noted(ctx, &told.order, &said).await?;
     }
-    engine::noted(ctx, &told.order, &said).await
+    Ok(())
 }
 
 async fn in_the_chain(ctx: &Ctx, order: &str, said: &str) -> Result<bool, AppError> {
@@ -359,8 +360,12 @@ fn trouble(lang: &str, err: &AppError) -> Response {
     )
 }
 
-/// The seller's name, as the workspace has it.
-async fn seller(ctx: &Ctx, api: &Api) -> Result<String, AppError> {
+/// Who is paid: the company that issued the document, and the workspace when it
+/// has no name.
+async fn seller(ctx: &Ctx, api: &Api, shown: &PayPage) -> Result<String, AppError> {
+    if let Some(company) = &shown.seller {
+        return Ok(company.clone());
+    }
     Ok(xlarge_platform::tenant::get(&api.db, ctx.tenant().as_str())
         .await?
         .name)
@@ -389,7 +394,7 @@ async fn shown(
     link: &str,
 ) -> Result<String, AppError> {
     let shown = engine::pay_page(ctx, link).await?;
-    let seller = seller(ctx, api).await?;
+    let seller = seller(ctx, api, &shown).await?;
     if shown.standing.may_start() && back_to(ctx, headers, link).is_none() {
         return Ok(no_way_back(lang, &seller, &shown));
     }
@@ -479,7 +484,7 @@ async fn go(
         ip,
     };
     let started = engine::pay_start(ctx, link, &buyer, &goods(lang, &before), &back, lang).await;
-    let seller = seller(ctx, api).await?;
+    let seller = seller(ctx, api, &before).await?;
     if let Err(err) = started {
         // What the payer can put right is said beside the form; the rest is
         // the seller's or PayTR's, and its code goes to the log.

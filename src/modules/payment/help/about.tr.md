@@ -16,14 +16,16 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 5. **PayTR** için PayTR mağaza panelindeki Bilgi sayfasından **Mağaza no**, **Mağaza parolası** ve **Mağaza gizli anahtarı** değerlerini yazın, sonra **PayTR'yi kaydet**. Parolayı ve gizli anahtarı sonra boş bırakmak, saklı olanları tutar.
 6. Aynı ekrandaki **PayTR bildirim adresi**ni PayTR mağaza panelindeki Bildirim URL alanına kopyalayın. PayTR bir ödeme bitince bu adresi çağırır.
 7. **Canlı** kapalıyken bir faturayı kendiniz ödeyin. Sayfa bunun test olduğunu söyler ve para çekilmez. PayTR mağazanızı canlıya geçirince **Canlı**'yı açıp kaydedin.
-8. Tahsilat için faturayı ya da teklifi açın, **PayTR ödeme bağlantısı aç** düğmesine basın ve **Ödeyenin sayfası**nı müşterinize gönderin.
+8. Tahsilat için faturayı ya da gönderdiğiniz bir teklifi açın, **PayTR ödeme bağlantısı aç** düğmesine basın ve **Ödeyenin sayfası**nı müşterinize gönderin.
 
 ## Bilmekte fayda var
 - Anahtar, sır ve PayTR gizli anahtarı mühürlenir. Ekran, dışa aktarma ve günlük onları göstermez. **Sır saklı** yalnızca birinin durduğunu söyler.
 - Mağaza numarası ve gizli anahtar sorulmadan önce kurulan PayTR, anahtarını korur. Ekran ikisinden hangisinin ekleneceğini söyler.
 - Müşteri kartını PayTR'nin sayfasına yazar, buraya değil. PayTR onaylayana kadar ikiniz de PayTR'nin beklendiğini okursunuz; PayTR'nin sayfası başarılı demiş olsa bile.
-- PayTR kartı reddederse müşteri aynı sayfadan yeniden deneyebilir. Aynı bağlantıyı açan iki kişi tek bir PayTR sayfasına gider, bu yüzden fatura bir kez ödenir.
-- PayTR'nin bildirimi gelmezse PayTR'ye kendiliğinden sorulur, ilk kez beş dakika sonra. Belirsiz kalanlar, PayTR'nin iki kez tahsil ettiği para ve alındığı halde faturaya kaydedilemeyen para **Bakılacak PayTR ödemeleri** altında listelenir.
+- PayTR kartı reddederse müşteri aynı sayfadan yeniden deneyebilir. Aynı bağlantıyı açan iki kişi tek bir PayTR sayfasına gider, bu yüzden fatura bir kez ödenir. Sayfada belgeyi düzenleyen şirketin adı yazar. Göndermediğiniz ya da reddedilen bir teklif ödenemez.
+- PayTR'nin bildirimi gelmezse PayTR'ye kendiliğinden sorulur, ilk kez beş dakika sonra. Belirsiz kalanlar, ödemeye uymayan bir bildirim, PayTR'nin iki kez tahsil ettiği para ve alındığı halde faturaya kaydedilemeyen para **Bakılacak PayTR ödemeleri** altında listelenir; en yeni 50 tanesi gösterilir.
+- Faturasına henüz kaydedilmeyen para birkaç dakikada bir yeniden denenir. Parayı PayTR'nin panelinden iade ettiyseniz ya da başka türlü çözdüyseniz sipariş numarasını seçip **Halledildi olarak işaretle**'ye basın. Ödeme listeden çıkar ve sonradan faturaya kaydedilmez. Ekran kimin, ne zaman işaretlediğini saklar.
+- PayTR'nin bildirimiyle gelen bir fatura tahsilatında kaydeden olarak **Sistem (bir kişi değil)** yazar.
 - Test modunda yapılan bir PayTR ödemesi **Test, para yok** diye görünür ve faturadaki referansı TEST ile başlar.
 - Test ödemesi de faturasını gerçek para gibi kapatır. Geri almak için faturadan tahsilatı açın: sahip ya da yönetici gerekçesini yazıp **Tahsilatı iptal et**'e basar ve fatura yeniden açılır. Ödeme bağlantısı kullanılmış kalır; bu yüzden testi, müşterinizin PayTR ile ödemeyeceği bir faturayla yapın.
 - Bir PayTR ödemesi PayTR'nin kendi panelinden iade edilir.

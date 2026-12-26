@@ -325,6 +325,15 @@ pub struct QuoteToPay {
     pub currency: String,
     pub places: i64,
     pub gross: Decimal,
+    /// `draft`, `sent`, `accepted`, `rejected` or `superseded`.
+    pub state: String,
+}
+
+impl QuoteToPay {
+    /// Its customer has it and has not said no: it may be paid.
+    pub fn stands(&self) -> bool {
+        matches!(self.state.as_str(), "sent" | "accepted")
+    }
 }
 
 /// The quote a pay link would collect.
@@ -336,6 +345,7 @@ pub async fn quote_to_pay(handle: &Handle, id: &str) -> Result<QuoteToPay> {
         currency: quote.row.currency,
         places: quote.places,
         gross: quote.gross,
+        state: quote.row.state,
     })
 }
 

@@ -300,6 +300,33 @@ label = "payment.field.note"
 enum_prefix = ""
 
 [[components]]
+id = "look_at_cut"
+type = "Text"
+parent = "look_at"
+code = "payment.text.look_at_cut"
+when = "/shown/lookAtCut"
+
+[[components]]
+id = "deal_with"
+type = "Form"
+parent = "look_at"
+submit = "payment.dealt_with"
+submit_label = "payment.action.dealt_with"
+after = "screen:payment.settings"
+when = "/shown/anyToDealWith"
+
+[[components]]
+id = "deal_with_order"
+type = "Field"
+parent = "deal_with"
+field = "order"
+label = "payment.field.paytr_order"
+input = "record"
+from = "payment.to_deal_with"
+show = "order"
+value = "order"
+
+[[components]]
 id = "ask_paytr"
 type = "Button"
 parent = "look_at"
@@ -307,6 +334,47 @@ label = "payment.action.ask_paytr"
 action = "payment.ask_paytr"
 after = "screen:payment.settings"
 icon = "search"
+
+[[components]]
+id = "dealt"
+type = "Card"
+parent = "root"
+title = "payment.title.dealt_with"
+when = "/shown/anyDealtWith"
+
+[[components]]
+id = "dealt_rows"
+type = "Table"
+parent = "dealt"
+rows = "/shown/dealtWith"
+
+[[components.columns]]
+field = "dealtAt"
+label = "payment.field.dealt_at"
+format = "datetime"
+
+[[components.columns]]
+field = "dealtBy"
+label = "payment.field.dealt_by"
+enum_prefix = ""
+
+[[components.columns]]
+field = "order"
+label = "payment.field.paytr_order"
+
+[[components.columns]]
+field = "amount"
+label = "payment.field.amount"
+format = "decimal"
+
+[[components.columns]]
+field = "currency"
+label = "payment.field.currency"
+
+[[components.columns]]
+field = "why"
+label = "payment.field.note"
+enum_prefix = ""
 
 [[components]]
 id = "save_paytr"

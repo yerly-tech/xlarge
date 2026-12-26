@@ -115,8 +115,13 @@ pub async fn shown(ctx: &Ctx) -> Result<Shown> {
             });
         providers.push(shown_of(row, keys.as_ref()));
     }
-    let look_at = crate::engine::look_at(ctx).await?;
+    let (look_at, look_at_cut) = crate::engine::newest_to_look_at(ctx).await?;
+    let dealt_with = crate::engine::dealt(ctx).await?;
     Ok(Shown {
+        any_dealt_with: !dealt_with.is_empty(),
+        dealt_with,
+        any_to_deal_with: look_at.iter().any(|row| row.may_be_dealt_with),
+        look_at_cut,
         any_to_look_at: !look_at.is_empty(),
         look_at,
         paytr_notice_address: address_at(ctx, PAYTR_NOTICE_PATH),
