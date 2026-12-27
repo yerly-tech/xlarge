@@ -61,6 +61,10 @@ name it (spec 020).
   on it. A draft moved to another currency keeps a discount or an advance taken
   off as the same amount, or the change is refused before anything is written
   (`invoice.currency_does_not_fit`); the same currency sent again moves nothing.
+  A line, a discount or an advance is written only to the draft it was meant
+  for: one that is issued, or in another currency, by the time of the write
+  answers `invoice.stale`. An advance taken off is asked once more of the draft
+  as it is then, and an order whose draft cannot take it leaves no draft.
   TICARI and KAMU share the e-Fatura series. A draft marked
   registered export is type IHRACKAYITLI. A withheld return is type
   TEVKIFATIADE. A

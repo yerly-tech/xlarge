@@ -54,6 +54,12 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
     let days = change.payment_days.unwrap_or(found.payment_days);
     let due = day_after(&found.written_on, days)?;
     let (open, companies) = company::bound(handle);
+    // In turn with whoever writes a line to this draft by the currency it had
+    // ([`onto`]): the later of the two sees the other.
+    let _turn = match &currency {
+        Some(_) => Some(xlarge_platform::series::hold(handle).await),
+        None => None,
+    };
     handle
         .guarded(format!(
             "IF ($lines_seen ?? NONE) != NONE AND ({LINES_AS_THEY_ARE}) != $lines_seen {{
@@ -207,8 +213,8 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<Line> {
     // A new line meets no row an issue reads, so the database alone cannot
     // tell the two apart: they take turns, and the later one sees the other.
     let turn = xlarge_platform::series::hold(handle).await;
-    handle
-        .guarded(
+    onto(handle, &found)
+        .and(
             "LET $invoice = type::record('invoice', $invoice_id);
              LET $next = array::len(SELECT VALUE id FROM invoice_line WHERE invoice = $invoice) + 1;
              CREATE type::record('invoice_line', $id) SET invoice = $invoice, position = $next,

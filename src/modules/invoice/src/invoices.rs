@@ -19,7 +19,7 @@ use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::{ids, series};
@@ -87,8 +87,9 @@ pub(crate) async fn set_line_loyalty(
         .find(|one| one.row.id == line)
         .map_or("", |one| one.row.description.as_str());
     let loyalty = loyalty_at(ctx.handle(), &found.row, loyalty, said).await?;
-    ctx.handle()
-        .guarded(
+    let _turn = xlarge_platform::series::hold(ctx.handle()).await;
+    onto(ctx.handle(), &found.row)
+        .and(
             "UPDATE type::record('invoice_line', $line) SET loyalty_discount = $loyalty
              WHERE invoice = type::record('invoice', $invoice)",
         )
@@ -142,6 +143,34 @@ pub(crate) fn fits(amount: Decimal, places: u32, line: &str, currency: &str) -> 
         .with("amount", amount.normalize().to_string())
         .with("currency", currency)
         .on_field("lines"))
+}
+
+/// The start of a write to a draft's lines: the draft is held to what it was
+/// when the line's amounts were asked whether they fit it, still a draft, in
+/// the same currency at the same places. Somebody who changed it in between is
+/// found inside the write's own transaction, and nothing is written. The caller
+/// adds its statements with `and`, and holds the workspace's turn, as an issue
+/// and a change of currency do: a new line meets no row of theirs, so the
+/// database alone would let both through.
+pub(crate) fn onto<'a>(handle: &'a Handle, draft: &InvoiceRow) -> Guarded<'a> {
+    let (open, companies) = company::bound(handle);
+    handle
+        .guarded(format!(
+            "LET $onto_now = (SELECT state, currency, places
+                 FROM type::record('invoice', $onto.id) WHERE {READ_IN})[0];
+             IF $onto_now = NONE OR $onto_now.state != 'draft'
+                 OR $onto_now.currency != $onto.currency OR $onto_now.places != $onto.places {{
+                 THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}'
+             }}"
+        ))
+        .bind(
+            "onto",
+            serde_json::json!({
+                "id": draft.id, "currency": draft.currency, "places": draft.places,
+            }),
+        )
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
 }
 
 /// What each discount kept in minor units is in another currency of `places`:
@@ -314,8 +343,7 @@ mod reading;
 
 pub use drafts::*;
 pub use editing::*;
-pub(crate) use figures::{KEEP_FIGURES, figures_of};
-pub(crate) use figures::Base;
+pub(crate) use figures::{Base, KEEP_FIGURES, figures_of};
 pub use figures::{backfill_figures, drafts_at_the_file_s_places, keep_figures};
 pub use issuing::*;
 pub use orders::*;

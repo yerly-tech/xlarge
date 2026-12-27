@@ -474,3 +474,236 @@ async fn a_draft_thrown_away_gives_its_advances_back() -> Result<()> {
     assert_eq!((last.gross, taken_off(&world).await?), (d("114.97"), 2));
     Ok(())
 }
+
+/// Yen and dollars beside the lira.
+async fn other_currencies(world: &rules::World) -> Result<()> {
+    world
+        .handle
+        .conn()
+        .query("UPDATE currency SET in_use = true, version = version + 1 WHERE code IN ['JPY', 'USD'];")
+        .await?
+        .check()?;
+    Ok(())
+}
+
+/// Another person's change of a draft's currency, as another server writes it.
+async fn switched(world: &rules::World, id: &str, currency: &str, places: i64) -> Result<()> {
+    world
+        .handle
+        .conn()
+        .query(
+            "UPDATE type::record('invoice', $id) SET
+                 currency = $currency, places = $places, version = version + 1",
+        )
+        .bind(("id", id.to_string()))
+        .bind(("currency", currency.to_string()))
+        .bind(("places", places))
+        .await?
+        .check()?;
+    Ok(())
+}
+
+/// An order of 1,920.00 with 5.01 paid ahead, whose advance an earlier version
+/// left marked as taken by a draft that is gone.
+async fn order_with_a_lost_advance(world: &rules::World) -> Result<(String, String)> {
+    let order = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    orders::add_line(
+        &world.ctx,
+        NewLine {
+            id: order.row.id.clone(),
+            version: None,
+            panel: None,
+            product: None,
+            variant: None,
+            description: Some("A visit".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("1600")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let found = orders::get(&world.handle, &order.row.id).await?;
+    orders::confirm(
+        &world.ctx,
+        At {
+            id: order.row.id.clone(),
+            version: found.row.version,
+        },
+    )
+    .await?;
+    let down = down::issue_down_payment(&world.ctx, &order.row.id, "ahead", 501).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT; CREATE type::record('invoice_down_deduction', $down) SET
+                 invoice = type::record('invoice', 'gone'), down_payment = type::record('invoice', $down);",
+        )
+        .bind(("down", down.clone()))
+        .await?
+        .check()?;
+    Ok((order.row.id, down))
+}
+
+/// The draft made for this order, and how many lines it has.
+async fn drafted_for(world: &rules::World, order: &str) -> Result<Option<(String, usize)>> {
+    let mut response = world
+        .handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM invoice
+             WHERE sales_order = type::record('sales_order', $order) AND kind = 'sale'",
+        )
+        .bind(("order", order.to_string()))
+        .await?;
+    let found: Vec<String> = response.take(0)?;
+    let Some(id) = found.into_iter().next() else {
+        return Ok(None);
+    };
+    let lines = invoices::get(&world.handle, &id).await?.lines.len();
+    Ok(Some((id, lines)))
+}
+
+/// Lets the workspace's writers go one at a time until the order's draft has
+/// its line and its advance has been asked whether it fits, then changes the
+/// draft's currency and lets the advance be written.
+async fn switch_before_the_advance(
+    world: &rules::World,
+    order: &str,
+    currency: &str,
+    places: i64,
+) -> Result<()> {
+    let mut turn = xlarge_platform::series::hold(&world.handle).await;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        match drafted_for(world, order).await? {
+            Some((id, 1)) => {
+                switched(world, &id, currency, places).await?;
+                drop(turn);
+                return Ok(());
+            }
+            _ => {
+                let (next, ()) =
+                    tokio::join!(xlarge_platform::series::hold(&world.handle), async {
+                        drop(turn);
+                    });
+                turn = next;
+            }
+        }
+    }
+}
+
+/// An advance is asked whether it fits the draft and then waits its turn. When
+/// the draft moves to another currency in that moment it is asked again: 5.01
+/// is no amount in yen, so nothing is written, the draft goes and the order is
+/// invoiced afterwards. In dollars it fits, and is taken off once.
+#[tokio::test]
+async fn an_advance_is_held_to_the_draft_it_was_asked_of() -> Result<()> {
+    let world = rules::ready().await?;
+    other_currencies(&world).await?;
+    let (order, down) = order_with_a_lost_advance(&world).await?;
+    let (made, switched) = tokio::join!(
+        invoices::from_order(&world.ctx, &order),
+        switch_before_the_advance(&world, &order, "JPY", 0)
+    );
+    switched?;
+    let err = made.expect_err("5.01 is not an amount in yen");
+    assert_eq!(err.code, "invoice.file_has_two_places");
+    assert_eq!(drafted_for(&world, &order).await?, None);
+
+    let (made, switched) = tokio::join!(
+        invoices::from_order(&world.ctx, &order),
+        switch_before_the_advance(&world, &order, "USD", 2)
+    );
+    switched?;
+    let made = made?;
+    assert_eq!(
+        (made.row.currency.as_str(), made.gross),
+        ("USD", d("1914.99"))
+    );
+    let taken: Vec<_> = made
+        .lines
+        .iter()
+        .filter_map(|line| line.row.signed_gross)
+        .collect();
+    assert_eq!(taken, [d("-5.01")]);
+    assert_eq!(taken_off(&world).await?, 1, "{down}");
+    Ok(())
+}
+
+/// The same for a line somebody adds: the draft they wrote it for is not in
+/// that currency any more. By the screen's own change of currency, one of the
+/// two is told; by another server's, the line is.
+#[tokio::test]
+async fn an_added_line_is_held_to_the_draft_it_was_written_for() -> Result<()> {
+    let world = rules::ready().await?;
+    other_currencies(&world).await?;
+    let more = |id: &str| xlarge_module_invoice::model::NewLine {
+        id: id.to_string(),
+        product: None,
+        description: Some("More".into()),
+        qty: d("1"),
+        unit: None,
+        unit_price: d("5.01"),
+        discount: None,
+        vat_code: "KDV20".into(),
+        withholding_code: None,
+    };
+    for by_the_screen in [true, false] {
+        let made = invoices::create(
+            &world.ctx,
+            xlarge_module_invoice::model::NewInvoice {
+                partner: world.customer.clone(),
+                currency: None,
+                payment_days: None,
+                note: None,
+            },
+        )
+        .await?;
+        let id = made.row.id.clone();
+        let turn = xlarge_platform::series::hold(&world.handle).await;
+        let (added, changed) = tokio::join!(invoices::add_line(&world.ctx, more(&id)), async {
+            // The line has been checked and waits for its turn.
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            if !by_the_screen {
+                switched(&world, &id, "JPY", 0).await?;
+                drop(turn);
+                return Ok(());
+            }
+            let change = serde_json::from_value(serde_json::json!({
+                "id": id, "version": made.row.version, "currency": "JPY",
+            }))
+            .expect("a change");
+            let (changed, ()) = tokio::join!(invoices::update(&world.ctx, change), async {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                drop(turn);
+            });
+            changed.map(|_| ())
+        });
+        let now = invoices::get(&world.handle, &id).await?;
+        if by_the_screen {
+            let refused = match (added, changed) {
+                (Ok(_), Err(refused)) => refused,
+                (Err(refused), Ok(())) => refused,
+                other => panic!("one of the two: {other:?}"),
+            };
+            assert_eq!(refused.code, "invoice.stale");
+            assert_eq!(now.lines.len(), usize::from(now.row.currency == "TRY"));
+        } else {
+            changed?;
+            assert_eq!(added.expect_err("yen now").code, "invoice.stale");
+            assert_eq!((now.row.currency.as_str(), now.lines.len()), ("JPY", 0));
+        }
+    }
+    Ok(())
+}

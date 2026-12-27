@@ -169,8 +169,9 @@ async fn ensure_line(
     let counted = u32::try_from(invoice.row.places).unwrap_or(2);
     crate::invoices::fits(gross, counted, &description, &invoice.row.currency)?;
     let (net, _) = split_signed(gross, vat_rate, counted)?;
-    ctx.handle()
-        .guarded(
+    let _turn = xlarge_platform::series::hold(ctx.handle()).await;
+    crate::invoices::onto(ctx.handle(), &invoice.row)
+        .and(
             "CREATE invoice_line SET
                  invoice = type::record('invoice', $invoice), position = 1, product = NONE,
                  description = $description, qty = 1dec, unit = NONE,
@@ -270,6 +271,26 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
         line.ok_or_else(|| AppError::new("invoice.down_payment_is_one_line").on_field("lines"))?;
     let net = -line.unit_price;
     let gross = -line.signed_gross.unwrap_or(Decimal::ZERO);
+    match take_off(ctx, invoice_id, down_id, &line, net, gross).await {
+        // Somebody changed the draft in between: asked again of what it is
+        // now, once.
+        Err(err) if err.code == "invoice.stale" => {
+            take_off(ctx, invoice_id, down_id, &line, net, gross).await
+        }
+        done => done,
+    }
+}
+
+/// The advance's line on the draft and the mark that it is taken, together or
+/// not at all, for the draft as it was asked whether the advance fits it.
+async fn take_off(
+    ctx: &Ctx,
+    invoice_id: &str,
+    down_id: &str,
+    line: &DownLine,
+    net: Decimal,
+    gross: Decimal,
+) -> Result<()> {
     let onto = crate::invoices::get(ctx.handle(), invoice_id).await?.row;
     crate::invoices::fits(
         gross.abs(),
@@ -279,9 +300,8 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
     )?;
     // In turn with an issue, as every new line of a draft is.
     let _turn = xlarge_platform::series::hold(ctx.handle()).await;
-    let written = ctx
-        .handle()
-        .guarded(
+    let written = crate::invoices::onto(ctx.handle(), &onto)
+        .and(
             "LET $taken_by = (SELECT VALUE invoice
                  FROM type::record('invoice_down_deduction', $down))[0];
              IF $taken_by != NONE AND record::exists($taken_by) {
@@ -307,9 +327,9 @@ async fn deduct_one(ctx: &Ctx, invoice_id: &str, down_id: &str) -> Result<()> {
         )
         .bind("down", down_id.to_string())
         .bind("invoice", invoice_id.to_string())
-        .bind("description", line.description)
+        .bind("description", line.description.clone())
         .bind("net", net.to_string())
-        .bind("vat_code", line.vat_code)
+        .bind("vat_code", line.vat_code.clone())
         .bind("rate", line.vat_rate.to_string())
         .bind("gross", gross.to_string())
         .run()
